@@ -1,0 +1,3 @@
+### Changed
+
+- **Every add-on has its own settings page**: below Settings → Add-ons the tab list now has one indented page for each add-on, in the order of the names. The page has the add-on's status, its settings, its accounts and the settings of its pushes (the XWiki push moved here from Settings → Publishing, which keeps a link). An add-on that is switched off is dimmed in the list and its page offers to switch it on, showing its settings as they are stored. The Add-ons page only lists the add-ons and links to each page. The settings search finds a setting on its page, and the page by the add-on's name. Nothing in the settings file changed (EXT-230 to EXT-236, #1093).

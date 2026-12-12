@@ -519,7 +519,7 @@ fn ui_scroll_lines(fx: &mut Fixtures, lines: usize) -> Body {
 
 fn ui_graph(fx: &mut Fixtures, size: Size) -> Body {
     let mut rig = Rig::new(&fx.vault(size));
-    rig.show(View::Graph);
+    rig.show(View::graph());
     frame_body(rig)
 }
 

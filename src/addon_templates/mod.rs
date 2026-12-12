@@ -112,15 +112,19 @@ pub(crate) fn work() -> usize {
 /// Forget what was read and what it was made for: the next [`refresh`] lists the add-ons and reads their templates again.
 #[cfg(test)]
 pub(crate) fn invalidate() {
+    register();
     globals(|g| {
         g.seen = None;
         g.cache = None;
     });
 }
 
-/// A number that changes whenever what the add-ons offer changes: the menus' cache of the template list is built again when it does.
-pub fn generation() -> u64 {
-    globals(|g| g.state.generation)
+/// The name this module's source has in the engine's registry.
+const SOURCE: &str = "addons";
+
+/// Register the add-ons' templates as a source of the template engine (TPL-066): the window does it at start, the engine names no add-on.
+pub fn register() {
+    crate::templates::register(SOURCE, || Box::new(Addons));
 }
 
 /// The templates of the add-ons that are switched on, offered or not.
@@ -247,6 +251,11 @@ impl Shipped for Addons {
         globals(|g| g.state.entries.iter().find(|e| e.key == key && e.sink_on).map(|e| e.text.to_string()))
     }
 
+    /// A number that changes whenever what the add-ons offer changes: the menus' cache of the template list is built again when it does.
+    fn generation(&self) -> u64 {
+        globals(|g| g.state.generation)
+    }
+
     /// One line for each group whose templates wait for a sink that is off: "<group> templates: set up <add-on name>…" (TPL-065).
     fn hints(&self) -> Vec<Hint> {
         let mut out: Vec<Hint> = Vec::new();
@@ -254,7 +263,7 @@ impl Shipped for Addons {
             for e in g.state.entries.iter().filter(|e| !e.sink_on) {
                 let id = format!("templates.hint.{}.{}", e.addon, e.group);
                 if !out.iter().any(|h| h.id == id) {
-                    out.push(Hint { id, text: format!("{} templates: set up {}…", e.group, e.addon_name) });
+                    out.push(Hint { id, text: format!("{} templates: set up {}…", e.group, e.addon_name), addon: e.addon.clone() });
                 }
             }
         });

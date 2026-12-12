@@ -1,4 +1,4 @@
-//! The dialog of an importer (EXT-144, EXT-145, EXT-147): the one dialog every importer of every add-on gets, drawn by the host from the
+//! The form of an importer (EXT-243, EXT-144, EXT-145, EXT-147): the one form every importer of every add-on gets on its add-on's page, drawn by the host from the
 //! manifest's text. The person picks the source with the host's file picker (or types its path), names the **new folder** (that choice is the
 //! consent for this one run: nothing is stored and no grant dialog appears) and starts it; the run goes on in a task of the busy list with
 //! Cancel, and the dialog says what was made and opens the report. It holds no name of any add-on: the importer is data.
@@ -7,6 +7,7 @@ use super::catalog::Importer;
 use super::run::{Control, Stop};
 use super::start::{start, Done, Request, System};
 use crate::busy::{Busy, Job, Key};
+use crate::i18n::tr;
 use crate::theme;
 use eframe::egui::{self, Ui};
 use std::path::PathBuf;
@@ -28,7 +29,8 @@ pub enum Act {
     Cancel,
     /// open the report note of a finished import (from the vault root)
     OpenReport(PathBuf),
-    Close,
+    /// clear the form (Cancel of an idle form, or "Import another" after a run)
+    Reset,
 }
 
 /// A run that goes on: where its result arrives, and the step it last told.
@@ -70,6 +72,16 @@ impl Control for JobControl {
 impl ImportDialog {
     pub fn new(importer: Importer, media: String) -> ImportDialog {
         ImportDialog { importer, source: String::new(), folder: String::new(), media, error: None, running: None, done: None }
+    }
+
+    /// Clear what was typed and what the last run told, for the next import. A run that goes on is not touched.
+    pub fn reset(&mut self) {
+        if !self.is_running() {
+            self.source.clear();
+            self.folder.clear();
+            self.error = None;
+            self.done = None;
+        }
     }
 
     pub fn is_running(&self) -> bool {
@@ -156,11 +168,10 @@ fn result_text(done: &Done) -> Vec<String> {
     lines
 }
 
-/// Draw the dialog's content and buttons; what the person asked for.
+/// Draw the form's content and buttons (the section heading is the page's); what the person asked for.
 pub fn show(ui: &mut Ui, d: &mut ImportDialog) -> Option<Act> {
     let mut act = None;
     let idle = !d.is_running() && d.done.is_none();
-    ui.label(egui::RichText::new(&d.importer.decl.name).strong());
     if let Some(done) = &d.done {
         for line in result_text(done) {
             ui.add(egui::Label::new(line).wrap());
@@ -175,17 +186,17 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog) -> Option<Act> {
                     act = Some(Act::OpenReport(PathBuf::from(format!("{}/{report}", done.folder))));
                 }
             }
-            if ui.button("Close").clicked() {
-                act = Some(Act::Close);
+            if ui.button(tr("importer-page-another")).clicked() {
+                act = Some(Act::Reset);
             }
         });
         return act;
     }
     ui.add_space(4.0);
     ui.add_enabled_ui(idle, |ui| {
-        ui.label("Read from");
+        ui.label(tr("importer-page-read-from"));
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut d.source).hint_text("a folder or file, or choose one").desired_width(360.0));
+            crate::text_menu::edit(ui, &mut d.source, |t| t.hint_text("a folder or file, or choose one").desired_width(360.0));
             if d.importer.decl.input.takes_folder() && ui.button("Choose folder…").clicked() {
                 act = Some(Act::ChooseFolder);
             }
@@ -194,8 +205,8 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog) -> Option<Act> {
             }
         });
         ui.add_space(4.0);
-        ui.label("Into a new folder of the vault");
-        ui.add(egui::TextEdit::singleline(&mut d.folder).hint_text("a folder that does not exist yet").desired_width(360.0));
+        ui.label(tr("importer-page-into-folder"));
+        crate::text_menu::edit(ui, &mut d.folder, |t| t.hint_text("a folder that does not exist yet").desired_width(360.0));
     });
     ui.add_space(4.0);
     ui.add(egui::Label::new(crate::app::muted(format!("The notes go into this new folder, and pictures and files into {}. Naming the folder is your permission for this one import: nothing is stored for the next one. What is already in the vault is never replaced, and nothing is written if anything fails.", if d.media.is_empty() { "the media folder" } else { &d.media }))).wrap());
@@ -216,8 +227,8 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog) -> Option<Act> {
             if ui.add_enabled(!d.folder.trim().is_empty() && !d.source.trim().is_empty(), egui::Button::new(egui::RichText::new(&d.importer.decl.menu_label).strong())).clicked() {
                 act = Some(Act::Start);
             }
-            if ui.button("Close").clicked() {
-                act = Some(Act::Close);
+            if ui.button(tr("importer-page-cancel")).clicked() {
+                act = Some(Act::Reset);
             }
         }
     });

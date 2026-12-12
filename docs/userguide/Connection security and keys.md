@@ -47,6 +47,27 @@ What you allowed is listed in Settings, Data, under *Servers a connection may be
 
 A DNS alias (a name that points to another name) is not a redirect: only the server's own answer "go to this address" is.
 
+# How curl and git reach the network
+
+The programs Shale starts to talk to a server (curl for calendars, downloads and the update check, git for sync) run in a sandbox that has **no network at all and cannot look up a name**. Shale makes the connection for them: a small helper of Shale (started for each run, with no access to your files or your keys) looks up the name, checks it against the list of servers that connection may reach (the same lists as above), and passes the bytes through. The encryption stays between the program and the server, so the helper never sees a password or a certificate. When the program ends, the helper ends with it.
+
+For you this changes nothing to set up: the same servers, the same questions about redirects, and the connections show up in the log as before. Your system's proxy is used by the helper; the program itself sees no proxy setting. These can show up:
+
+- **A program that is too old.** This needs curl 7.84.0 (June 2022) or newer and git 2.47.0 or newer (git 2.47.0, October 2024, is the release that fixed the path of a SOCKS proxy on a unix socket, as its release notes say). With an older one Shale does not connect and says which program to update; it never falls back to a connection without the check.
+- **If the helper cannot start** (for example, no temporary folder), the program does not run and the message says why.
+- **Git LFS transfers and `git://` addresses** do not go through the helper yet and are refused with a message (LFS is planned, #1244).
+- **Windows** does not have the helper yet: curl and git keep the network access they had, limited by the kind of address (the internet, your local network or this computer), and *Settings, Help* says that the connection helper is missing. The checks of the list still apply to what Shale itself sends.
+
+# The log of connections
+
+Shale writes one line for every connection it makes for a calendar, a feed account, Paperless, a git server or an add-on, and one for every connection it refuses. *Settings, Data, Connections* shows the log, newest first: the time, who asked (the connection's name, for example `caldav/dav.example:443`, or the add-on and its account), the server and port, whether it was allowed, refused or ended by a limit or an error (with the reason in words), how many bytes were sent and received, and how long it took. The byte counts of a web request are approximate: they count the data of the request and of the answer, not the headers.
+
+- **What it holds:** only the server's name and port. Never the rest of an address (the path and the query), a header, a login, a password or any content of a note, a message or a file.
+- **Where it is:** `connections.log` in Shale's data folder on this computer. It is never sent anywhere.
+- **How long:** lines older than 30 days are dropped, and the file never grows past 5 MB (the oldest lines go first).
+- **Clear** deletes the whole log after a question. This cannot be undone. Shale starts a new log with the next connection.
+- The section shows the newest 200 lines and says when there are more in the file.
+
 # In short
 
 | Where | Today | What to do |

@@ -206,7 +206,7 @@ fn tpl_042_a_note_from_a_chosen_template_keeps_its_own_and_a_note_made_by_a_link
     w.settle();
     assert!(!w.asking());
     assert_eq!(w.read("Work/Linked.md"), "");
-    assert_eq!(w.read("Work/Imported.md"), "imported\n");
+    assert_eq!(crate::note_props::unstamped(&w.read("Work/Imported.md")), "imported\n", "no template text; the dates are the host's (VAULT-070)");
 }
 
 // spec: TPL-044
@@ -290,6 +290,6 @@ fn tpl_046_the_dismissed_hints_are_listed_only_when_there_is_one_and_show_again_
 #[test]
 fn tpl_046_the_templates_section_is_found_by_the_settings_search() {
     let hits = crate::settings::registry::ENTRIES.iter().filter(|e| e.tab == SettingsTab::Templates).map(|e| e.id).collect::<Vec<_>>();
-    assert_eq!(hits, ["templates.folder_rules", "templates.problems", "templates.dismissed_hints"]);
+    assert_eq!(hits, ["templates.folder_rules", "templates.examples", "templates.problems", "templates.dismissed_hints"]);
     assert_eq!(SettingsTab::Templates.label(), "Templates");
 }

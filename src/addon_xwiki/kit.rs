@@ -2,6 +2,7 @@
 //! `crates/shale-addon-xwiki` in process over the pipe transport, a vault with notes and the settings of the sink, and a pretend XWiki behind a real
 //! local HTTP server (the host's own network code, curl, talks to it, EXT-135). Every request is counted, never timed: the server of a test takes exactly the
 //! number of requests the scenario makes.
+#![cfg(test)]
 
 use crate::extension::app::testkit::{linux, quick, VERSION};
 use crate::extension::app::{AddonsApp, Env, Launchers};

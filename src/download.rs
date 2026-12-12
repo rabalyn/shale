@@ -40,30 +40,27 @@ fn protos(r: &Request, url: &str) -> &'static str {
     }
 }
 
-/// The sandbox policy of the curl run of one hop that writes the file `to` (SEC-060): the system and the
-/// certificates to read, no home, the folder of `to` to write in, the port of the address; the kind of address curl is
-/// pinned to is the hop's.
-fn policy(r: &Request, url: &str, target: Target, to: &Path, left: Duration) -> crate::sandbox::Policy {
-    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] });
-    policy.target = target;
-    policy
-}
-
 /// What curl prints after the answer of one hop: the status and the address of its `Location`.
 const MARK: &str = "shale-hop ";
 
-/// The curl command of one hop that writes the file `to` (without the arguments that name the file and the address).
-fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Command {
-    let mut c = crate::program::confined("curl", &policy(r, hop.url, hop.pin.target, to, left));
+/// The curl command of one hop that writes the file `to` (without the arguments that name the file and the address). Confined
+/// (SEC-060): the system and the certificates to read, no home, the folder of `to` to write in. Where there is a connection broker
+/// (SEC-071) curl has no network and goes through the broker's endpoint, which resolves and checks the hop's host (public addresses
+/// only for a stranger); elsewhere (Windows) the port of the address is open and the address is pinned. Keep the command until curl ended.
+fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Result<Command, String> {
+    let fetch = crate::sandbox::curl::Fetch { url: hop.url, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] };
+    let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, hop.pin.target, "download")?;
     c.args(["-q", "-sS", "-g", "-f", "--path-as-is", "--max-redirs", "0", "--proto", protos(r, hop.url), "--proto-redir", protos(r, hop.url), "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
-    if let Some(pin) = &hop.pin.resolve_arg {
+    if let Some(socket) = &endpoint {
+        c.args(crate::sandbox::curl::proxy_args(socket));
+    } else if let Some(pin) = &hop.pin.resolve_arg {
         c.arg("--resolve").arg(pin);
     }
     c.arg("-w").arg(format!("\n{MARK}%{{http_code}} %{{redirect_url}}\n"));
     for h in r.headers {
         c.arg("-H").arg(h);
     }
-    c
+    Ok(c)
 }
 
 /// Who may be reached: a server of this computer or its network that the person named (a local mirror) is its own, with
@@ -71,8 +68,8 @@ fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Command {
 /// asset), public ones only, with no login (SEC-050, SEC-066).
 fn grant_for(url: &str) -> Grant {
     let Ok(origin) = http_curl::check_url(url) else { return Grant::any() };
-    let ips = netguard::addresses(&origin.host, origin.port, &netguard::system_resolve);
-    if !ips.is_empty() && netguard::most_internal(&ips) != Target::Public {
+    let ips = netguard::own_addresses(&origin.host, origin.port, &netguard::system_resolve).unwrap_or_default();
+    if !ips.is_empty() && netguard::most_internal(&ips).is_ok_and(|kind| kind != Target::Public) {
         if let Ok(own) = Grant::new().own_url(url) {
             return own;
         }
@@ -86,7 +83,7 @@ fn fetch_hop(cancel: &AtomicBool, r: &Request, hop: &Hop, to: &Path, started: In
         return Err(format!("the server sent the download on to {}, which is not an https address", hop.url));
     }
     let left = r.timeout.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or("the download took too long and was stopped")?;
-    let mut c = command(r, hop, to, left);
+    let mut c = command(r, hop, to, left)?;
     c.arg("-o").arg(to).arg(hop.url);
     let run = proc::run(c, left, Some(cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     match run.ending {
@@ -135,7 +132,7 @@ mod tests {
         Request { url, max_bytes: 10, timeout: Duration::from_secs(5), allow_http, headers: &[] }
     }
 
-    // spec: UPD-003, UPD-021
+    // spec: UPD-003, UPD-021, SEC-066
     #[test]
     fn http_is_accepted_only_when_the_request_allows_it_and_redirects_only_lead_to_https() {
         for (url, allow, expected) in [("https://example.org/a", false, "=https"), ("https://example.org/a", true, "=https"), ("http://127.0.0.1:1/a", false, "=https"), ("http://127.0.0.1:1/a", true, "=http,https")] {
@@ -143,11 +140,15 @@ mod tests {
         }
         let pin = http_redirect::Pin { resolve_arg: Some("example.org:443:93.184.216.34".into()), target: Target::Public };
         let hop = Hop { method: "GET", url: "https://example.org/a", body: "", upload: None, credentials: false, pin: &pin };
-        let args: Vec<String> = command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<String> = command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]) && args.contains(&"-q".to_string()), "{args:?}");
-        // curl follows nothing itself, and is pinned to the address the core checked (SEC-066)
+        // curl follows nothing itself (SEC-066), and where there is a broker it is given its socket and never an address (SEC-071)
         assert!(args.windows(2).any(|w| w == ["--max-redirs", "0"]) && !args.contains(&"-L".to_string()), "{args:?}");
-        assert!(args.windows(2).any(|w| w == ["--resolve", "example.org:443:93.184.216.34"]), "{args:?}");
+        if crate::sandbox::BROKERED {
+            assert!(!args.contains(&"--resolve".to_string()) && args.iter().any(|a| a.starts_with("socks5h://localhost/")), "{args:?}");
+        } else {
+            assert!(args.windows(2).any(|w| w == ["--resolve", "example.org:443:93.184.216.34"]), "{args:?}");
+        }
     }
 
     // spec: UPD-003, UPD-021

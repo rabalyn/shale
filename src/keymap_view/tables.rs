@@ -219,7 +219,7 @@ pub const BUILTIN: &[Builtin] = &[
     Builtin { keys: "Super+F", systems: "m", label: "Char right (Emacs)", scope: Where::Text, cat: Category::Text, note: "" },
     Builtin { keys: "Super+K", systems: "m", label: "Delete to paragraph end (Emacs)", scope: Where::Text, cat: Category::Text, note: "" },
     Builtin { keys: "Super+H", systems: "m", label: "Delete char left (Emacs)", scope: Where::Text, cat: Category::Text, note: "" },
-    Builtin { keys: "Ctrl+U", systems: "lw", label: "Deletes to paragraph start!", scope: Where::Text, cat: Category::Text, note: "egui's Emacs binding, applied on every system. In vim normal mode it is half a page up (EDIT-294)." },
+    Builtin { keys: "Ctrl+U", systems: "lw", label: "Deletes to paragraph start!", scope: Where::Text, cat: Category::Text, note: "egui's Emacs binding, applied on every system. In vim normal mode it is half a page up." },
     Builtin { keys: "Shift+Delete", systems: "w", label: "Cut", scope: Where::Text, cat: Category::Text, note: "" },
     Builtin { keys: "Ctrl+Insert", systems: "w", label: "Copy", scope: Where::Text, cat: Category::Text, note: "" },
     Builtin { keys: "Shift+Insert", systems: "w", label: "Paste", scope: Where::Text, cat: Category::Text, note: "" },

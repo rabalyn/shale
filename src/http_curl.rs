@@ -106,8 +106,8 @@ impl Origin {
 /// A host in its one canonical form, for [`Origin`] and for the grants of `connect::Grant` (SEC-065): lower case, a name
 /// in its IDNA punycode form (`bücher.example` is `xn--bcher-kva.example`), one trailing dot removed, an IPv4 address in
 /// dotted decimal and an IPv6 address in its shortest form in brackets (also when it came without them). Text that is no
-/// host (an empty name, `a..b`, a name ending in a number such as `0x7f.1` or `2130706433` that a resolver would read as an address, a
-/// name IDNA refuses) is an error.
+/// host (an empty name, `a..b`, a name ending in a number such as `0x7f.1`, `0177.0.0.1` or `2130706433` that a resolver would read as an address, a
+/// zone id such as `fe80::1%eth0`, a name IDNA refuses) is an error.
 pub fn normalize_host(host: &str) -> Result<String, String> {
     let h = host.trim();
     let bad = || format!("bad server name {host:?}");
@@ -124,10 +124,9 @@ pub fn normalize_host(host: &str) -> Result<String, String> {
     if let Ok(a) = h.parse::<Ipv4Addr>() {
         return Ok(a.to_string());
     }
-    // a name whose last label is a number (`127.1`, `0x7f.1`, `2130706433`) is an address to a resolver, not a name
-    let last = h.rsplit('.').next().unwrap_or("");
-    let hex = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
-    if last.chars().all(|c| c.is_ascii_digit()) || hex.is_some_and(|r| r.chars().all(|c| c.is_ascii_hexdigit())) {
+    // a name whose last label is a number (`127.1`, `0x7f.1`, `2130706433`, `0177.0.0.1`, `1.2.3.04`) is an address to a
+    // resolver, not a name: refused, never interpreted (SEC-073)
+    if crate::netguard::number_like(h) {
         return Err(bad());
     }
     let ascii = idna::domain_to_ascii(h).map_err(|_| bad())?.to_ascii_lowercase();
@@ -408,7 +407,7 @@ fn plain_upload(upload: Upload) -> Result<(), String> {
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
-fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: (Option<&str>, crate::sandbox::Target), upload: Option<&std::path::Path>) -> std::process::Command {
+fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: (Option<&str>, crate::sandbox::Target), upload: Option<&std::path::Path>) -> Result<std::process::Command, String> {
     let (pin, target) = pin;
     // the sandbox (SEC-060): the system and the certificates to read and no home, nothing to write (the answer goes to
     // standard output), only the port of `url` (and of the proxy) to connect to, no redirect (SEC-051) and a clean environment
@@ -418,14 +417,16 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     let test_ca: Vec<std::path::PathBuf> = Vec::new();
     // the file of an upload is read by curl itself (named in the configuration on standard input)
     let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(upload).collect();
-    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads });
-    // the kind of address curl is pinned to (a Windows AppContainer chooses its network capability by it; other systems ignore it)
-    policy.target = target;
-    let mut curl = crate::program::confined("curl", &policy);
+    // where there is a connection broker (SEC-067, SEC-071) curl has no network and no resolver and goes through the broker's endpoint, which
+    // resolves, checks and pins the name itself; elsewhere (Windows) the kind of address chooses the capability and the address is pinned
+    let fetch = crate::sandbox::curl::Fetch { url, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads };
+    let (mut curl, endpoint) = crate::sandbox::curl::confined_curl(&fetch, target, "curl")?;
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
     curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
-    if let Some(p) = pin {
+    if let Some(socket) = &endpoint {
+        curl.args(crate::sandbox::curl::proxy_args(socket));
+    } else if let Some(p) = pin {
         curl.args(["--resolve", p]);
     }
     // tests only: trust the test environment's certificate authority (tests/caldav-env/, CALENV-002)
@@ -434,7 +435,7 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
         curl.arg("--cacert").arg(ca);
     }
     curl.args(["-X", method, "-w", WRITE_OUT, "-K", "-", url]);
-    curl
+    Ok(curl)
 }
 
 /// One request, and the redirects of its answer when `how.follow`: the core `http_redirect::follow` makes each hop a
@@ -516,7 +517,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084)
     let mut again = repeatable(method);
     let out = loop {
-        let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.resolve_arg.as_deref(), pin.target), upload_file);
+        let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.resolve_arg.as_deref(), pin.target), upload_file)?;
         let child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
         let out = feed_and_finish(child, cfg.as_bytes(), max_bytes)?;
         if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
@@ -530,16 +531,17 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     drop(cfg);
     // curl failed: whatever status line was parsed (the last 302 of a redirect loop, the 200 of an answer
     // cut short) is not an answer, so the person gets the reason in words (CAL-030)
-    match out.status.code() {
+    match exit_of(&out) {
         Some(0) => {}
         // a refusal that reached curl before the server cut the connection (it answered 401 without reading the body, and
         // its reset came while curl was reading) is the refusal: the status says all, the unread body does not matter
         Some(code) if refusal_cut_short(code, &out.stdout) => {}
         Some(code) => {
             // a server that refuses the login and closes before it read the body can reset the connection before curl has the
-            // answer (the kernel drops what it had received): ask once more without a body, which it has nothing to leave unread
+            // answer (the kernel drops what it had received; through the connection broker curl sees the end of the connection and no reset, which
+            // is exit 52 after a large body, that a server may have left unread): ask once more without a body, which it has nothing to leave unread
             // of, so the refusal is told as a refusal and not as a broken connection (EXT-084)
-            if matches!(code, 18 | 55 | 56) && !acct.username.is_empty() && (!body.is_empty() || upload.is_some()) {
+            if (matches!(code, 18 | 55 | 56) || (code == 52 && (upload.is_some() || body.len() >= RESET_BODY))) && !acct.username.is_empty() && (!body.is_empty() || upload.is_some()) {
                 if let Some(refusal) = refusal_probe(hop, acct) {
                     return Ok(refusal);
                 }
@@ -626,6 +628,16 @@ fn refusal_probe(hop: &http_redirect::Hop, acct: &Account) -> Option<(BytesRespo
     let probe = http_redirect::Hop { method: "GET", body: "", upload: None, ..*hop };
     let answer = request_hop(&probe, &[], acct, 64 << 10).ok()?;
     matches!(answer.0.status, 401 | 403).then_some(answer)
+}
+
+/// The size of a request body from which a server can refuse before it has read it all, and an end of the connection without an
+/// answer (curl exit 52) is the refusal that its reset was before the connection broker (EXT-084).
+const RESET_BODY: usize = 16 << 10;
+
+/// The exit code of curl, as it would be without the connection broker: a connection the broker did not make is exit 97 with the broker's
+/// reply in the words of curl, read back to the code of a direct connection (SEC-071).
+fn exit_of(out: &std::process::Output) -> Option<i32> {
+    out.status.code().map(|c| crate::sandbox::curl::unbrokered_exit(c, &String::from_utf8_lossy(&out.stderr)))
 }
 
 /// The wait before a request is sent a second time after a lost connection (EXT-084).
@@ -739,20 +751,23 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         55 => LOST_55.into(),
         56 => LOST_56.into(),
         63 => too_big(max_bytes),
+        // through the connection broker (SEC-071) a refused or unreachable server is the proxy's answer, not a connect error of
+        // curl's own: the broker's line in the connection log names the reason
+        97 => "the connection was not let through or the server could not be reached — Settings → Data → Connections says why".into(),
         c => format!("the connection to the server failed (curl error {c})"),
     }
 }
 
 /// The words for a connection that failed on macOS to an address of the local network (SEC-068): macOS 15 and newer
 /// ask once before a program connects to the local network and give a program that was refused no error of its own, only a
-/// connection that does not come (curl exit 7, or 28 when nothing answered), so the message names both causes. `None`
+/// connection that does not come (curl exit 7, 97 through the connection broker, or 28 when nothing answered), so the message names both causes. `None`
 /// for every other code, for a public or loopback address and for every system but macOS (`macos`), where the message of
 /// [`curl_failure`] stays.
 fn local_network_hint(code: i32, target: crate::sandbox::Target, macos: bool) -> Option<String> {
-    if !macos || target != crate::sandbox::Target::Private || !matches!(code, 7 | 28) {
+    if !macos || target != crate::sandbox::Target::Private || !matches!(code, 7 | 28 | 97) {
         return None;
     }
-    let what = if code == 7 { "could not connect to the server" } else { "the server did not answer" };
+    let what = if code != 28 { "could not connect to the server" } else { "the server did not answer" };
     Some(format!("{what} — it may be switched off, or macOS has not allowed Shale to reach the local network (System Settings → Privacy & Security → Local Network, then turn Shale on)"))
 }
 
@@ -764,8 +779,8 @@ fn hint_target(origin: &Origin, known: crate::sandbox::Target, proxy: Option<(St
         return known;
     }
     let (host, port) = proxy.unwrap_or_else(|| (origin.host.clone(), origin.port));
-    let ips = crate::netguard::addresses(&host, port, &crate::netguard::system_resolve);
-    ips.first().map_or(known, |ip| crate::netguard::classify(*ip))
+    let ips = crate::netguard::own_addresses(&host, port, &crate::netguard::system_resolve).unwrap_or_default();
+    ips.first().map_or(known, |ip| crate::netguard::classify(*ip).unwrap_or(known))
 }
 
 /// The address without a `user:password@` part in its authority.
@@ -847,6 +862,7 @@ pub(crate) mod tests {
             (52, "closed the connection without an answer"),
             (56, "connection broke"),
             (63, "bigger than 1000 bytes"),
+            (97, "Settings → Data → Connections says why"),
             (99, "curl error 99"),
         ] {
             let text = curl_failure(code, 1000);
@@ -860,7 +876,7 @@ pub(crate) mod tests {
     #[test]
     fn sec_068_a_failed_connection_to_the_local_network_on_macos_names_both_causes() {
         use crate::sandbox::Target;
-        for code in [7, 28] {
+        for code in [7, 28, 97] {
             let text = local_network_hint(code, Target::Private, true).unwrap();
             assert!(text.contains("switched off") && text.contains("Privacy & Security → Local Network"), "{code}: {text}");
             // elsewhere, for a public or loopback address and for other codes the plain message stays
@@ -883,9 +899,14 @@ pub(crate) mod tests {
     fn sec_060_the_pin_and_the_kind_of_address_reach_the_curl_command() {
         use crate::sandbox::Target;
         let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://nas.lan:5232/", (Some("nas.lan:5232:192.168.1.20,[fd00::5]"), Target::Private), None);
-        assert!(args(&cmd).windows(2).any(|w| w == ["--resolve", "nas.lan:5232:192.168.1.20,[fd00::5]"]), "{:?}", args(&cmd));
-        let cmd = curl_command("=https", "30", 1000, "GET", "http://127.0.0.1:1/", (None, Target::Loopback), None);
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://nas.lan:5232/", (Some("nas.lan:5232:192.168.1.20,[fd00::5]"), Target::Private), None).unwrap();
+        if crate::sandbox::BROKERED {
+            // the broker pins now (SEC-071): curl is given its socket, never an address
+            assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
+        } else {
+            assert!(args(&cmd).windows(2).any(|w| w == ["--resolve", "nas.lan:5232:192.168.1.20,[fd00::5]"]), "{:?}", args(&cmd));
+        }
+        let cmd = curl_command("=https", "30", 1000, "GET", "http://127.0.0.1:1/", (None, Target::Loopback), None).unwrap();
         assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "an address in the URL is not pinned: {:?}", args(&cmd));
     }
 
@@ -940,7 +961,7 @@ pub(crate) mod tests {
     // spec: SEC-002, SEC-051, XWIKI-047
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", (None, crate::sandbox::Target::Public), None);
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", (None, crate::sandbox::Target::Public), None).unwrap();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         // (on macOS and Windows the sandbox's own arguments and the program, curl or curl.exe, come before)
         let q = args.iter().position(|a| a == "-q").expect("-q is there");
@@ -991,6 +1012,23 @@ pub(crate) mod tests {
 
     pub(crate) fn has_curl() -> bool {
         Command::new("curl").arg("--version").output().is_ok()
+    }
+
+    // spec: SEC-073
+    #[test]
+    fn sec_073_a_host_that_looks_like_a_number_or_has_a_zone_is_refused_and_a_literal_stays_a_literal() {
+        for bad in ["2130706433", "0x7f.1", "0X7F000001", "0177.0.0.1", "127.1", "1.2.3.04", "10.1", "1.2.3.4.5", "example.0x1f", "fe80::1%eth0", "[fe80::1%eth0]", "[fe80::1%25eth0]", "fe80::1%25eth0", "127.0.0.1%25lo"] {
+            assert!(normalize_host(bad).is_err(), "{bad:?}");
+        }
+        for url in ["http://2130706433/", "http://0x7f.1/", "http://0177.0.0.1:5232/", "http://127.1/", "https://1.2.3.04/", "http://[fe80::1%25eth0]/", "http://[fe80::1%eth0]/", "https://fe80::1%25eth0/", "https://0x7f000001:443/"] {
+            assert!(check_url(url).is_err(), "{url}");
+        }
+        for (typed, literal) in [("127.0.0.1", "127.0.0.1"), ("[::ffff:7f00:1]", "[::ffff:127.0.0.1]"), ("::FFFF:127.0.0.1", "[::ffff:127.0.0.1]"), ("8.8.8.8.", "8.8.8.8"), ("[2002:808:808::1]", "[2002:808:808::1]")] {
+            assert_eq!(normalize_host(typed).as_deref(), Ok(literal), "{typed}");
+        }
+        assert_eq!(check_url("http://127.0.0.1:5232/x").unwrap().host, "127.0.0.1");
+        assert_eq!(check_url("https://8.8.8.8/x").unwrap().host, "8.8.8.8");
+        assert!(normalize_host("1.example").is_ok() && normalize_host("a.b1").is_ok(), "a name with a number in it is a name");
     }
 
     // spec: SEC-001, SEC-004

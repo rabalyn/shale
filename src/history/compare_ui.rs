@@ -33,7 +33,7 @@ impl ShaleApp {
         ch.rects.clear();
         let now = crate::time::now();
         let this_device = crate::git::host_name();
-        let dark = self.cfg.dark_canvas;
+        let dark = self.cfg.interface.dark_canvas;
         let title = title_of(&ch, &versions, now);
         let mut asked: Vec<Do> = vec![];
         let resp = crate::dialog::Dialog::new("history-changes", title).width(980.0).show(ctx, |ui| {

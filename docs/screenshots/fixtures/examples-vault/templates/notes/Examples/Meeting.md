@@ -1,0 +1,31 @@
+---
+template:
+  folder: "Meetings"
+  filename: "{{event:date}} {{event:title}}"
+  kind: [new-note, capture]
+  key: m
+  capture:
+    target: new-note
+title: {{event:title}}
+location: {{event:location}}
+date: {{event:date}}
+tags: [meeting]
+---
+> [!info] {{event:title}}
+> {{event:start:HH:mm}} – {{event:end:HH:mm}} · {{event:location}}
+
+## Attendees
+
+- {{event:attendees}}
+
+## Agenda
+
+## Notes
+
+{{event:description}}
+
+## Decisions
+
+## Action items
+
+- [ ] {{cursor}}

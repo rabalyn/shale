@@ -215,3 +215,38 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
 - Whether a Windows AppContainer can connect to an AF_UNIX socket with the ACL, and whether `SIO_AF_UNIX_GETPEERPID` is there.
 - On Linux the endpoint could be bound inside a mount namespace that only the sandbox sees, which would make the peer
   check a second line of defence; macOS and Windows have no equal, so the model is kept the same.
+
+## Amendments
+
+- **2026-12-12, IMAP IDLE (owner decision N2, #1042).** An `imap` stream of an extension that is in `IDLE` is exempt from
+  the idle timeout of 5.5 until the extension sends `DONE`. A liveness check replaces it: such a stream is closed when
+  nothing has moved either way for 30 minutes, because RFC 2177 asks a client to re-issue `IDLE` at least every 29
+  minutes. The host sees the commands in plain text, since TLS ends in the host (section 3). SEC-078.
+- **2026-12-12, order of the work (decided by the orchestrator, owner to confirm).** #1042 is built in two batches. The
+  first, `dev/security-1042`, is the core both transports share and the extension side, which the add-on extraction
+  builds on: the address rules of section 4 (SEC-073), the connection log (5.12, SEC-077) and the limits of 5.5 with
+  the log line on the extension side (SEC-078). The second is the SOCKS endpoint for confined programs, `shale --broker`,
+  the sandbox policies without network and the SNI check (SEC-067, SEC-071, SEC-072, SEC-074 to SEC-076). It starts with
+  the open points below.
+- **2026-12-12, where the log is shown (decided by the orchestrator, owner to confirm).** Shale has no Privacy page in
+  its settings, so the connection log is a "Connections" section of Settings → Data, below the servers a connection may
+  be sent on to (SEC-065). SEC-077 says so.
+- **2026-12-12, spike for the second batch.**
+  - curl 8.24 and git 2.56 both carry the unresolved name to a SOCKS5 endpoint on a Unix socket: curl with
+    `--proxy socks5h://localhost/<path>` and git with `-c http.proxy=socks5h://localhost/<path>`. git keeps the path, so
+    the first open point is answered for git 2.56. Shale checks the git version and refuses the network (fail closed)
+    for a git that is older than the oldest version proven to keep the path. The guide names that version.
+  - The broker process `shale --broker` (section 5.4) is started per sandbox run. It reads one JSON line on standard
+    input: the endpoint folder, the grant, who asked, and the upstream proxy with its credentials if one is configured. It
+    binds the endpoint and answers `ready <path>` on standard output. The next line, `peer <pid>`, names the sandbox's
+    process, and only that process and its descendants are let in. The end of standard input ends the broker, its
+    endpoint and every connection.
+  - ssh's `ProxyCommand` is `shale --relay <path> %h %p`: a SOCKS5 client to the endpoint that then copies standard input
+    and output. No descriptor is passed, so the second open point does not arise.
+  - The broker lives in `src/broker/`, a base module next to `program` and `sandbox`. It splices the two sockets itself (two
+    threads; TLS stays in the program, so the stream can be split) and shares the limits of SEC-078 through one base
+    module of numbers, not through `connect`.
+- **2026-12-12, Windows in the second batch (decided by the orchestrator, owner to confirm).** Whether an AppContainer can
+  connect to an AF_UNIX socket with an ACL cannot be proven on this computer. Windows therefore keeps the fallback of
+  5.11 (today's network capability by `Target`, and the support line says the broker is missing) until it is proven on
+  a real Windows host. Linux and macOS use the broker.

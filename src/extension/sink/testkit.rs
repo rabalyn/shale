@@ -2,6 +2,7 @@
 //! [`Script`], which records what the host handed it in a [`Seen`]. It speaks the protocol as a real helper does: it reads the plan in
 //! pages, asks for the copies it wants, reports progress, stops on `tasks/cancel`, and leaves `state.json` and `status.json` in its
 //! output folder.
+#![cfg(test)]
 
 use crate::extension::launch::InProcessLauncher;
 use crate::sinks::plan::{Content, Plan, PlanEntry};

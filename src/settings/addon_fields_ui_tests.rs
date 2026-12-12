@@ -1,4 +1,4 @@
-//! The settings of an add-on on Settings → Add-ons (EXT-089, EXT-048), driven through the whole window: the fields drawn with
+//! The settings of an add-on on its own page below Settings → Add-ons (EXT-089, EXT-048, EXT-232), driven through the whole window: the fields drawn with
 //! their descriptions, a switch that is flipped and written to the settings file, a number that is moved into its range,
 //! the reason of a schema that is refused, and the search finding a field. The add-ons are the fixture of
 //! `extension::app::testkit`; `paper` has the manifest with the schema.
@@ -26,10 +26,12 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         let Fixture { app: addons, dir: fixture_dir, .. } = f;
         app.addons_app = addons;
+        // (the page of an add-on that is switched off is read-only, EXT-233: these tests change fields)
+        app.cfg.enabled_addons = vec!["paper".to_string()];
         let mut hl = Headless::new();
         hl.set_size(eframe::egui::Vec2::new(1500.0, 1600.0));
         hl.frames(&mut app, 4);
-        app.open_settings(SettingsTab::Addons);
+        app.open_settings(SettingsTab::addon("paper"));
         hl.frames(&mut app, 4);
         W { app, hl, _dir: dir, _fixture_dir: fixture_dir }
     }
@@ -51,18 +53,9 @@ impl W {
 #[test]
 fn ext_089_the_page_draws_the_fields_of_a_section_with_their_descriptions() {
     let mut w = W::new("draw", with_settings("fields-draw", PAPER_SETTINGS));
-    for text in [
-        "Settings of Paper",
-        "Settings of the paper add-on.",
-        "Fetch documents",
-        "Whether paper fetches documents.",
-        "Sync minutes",
-        "Minutes between two fetches.",
-        "Folder",
-        "The folder that paper reads.",
-        "Mode",
-        "How much paper fetches.",
-    ] {
+    for text in
+        ["Settings", "Settings of the paper add-on.", "Fetch documents", "Whether paper fetches documents.", "Sync minutes", "Minutes between two fetches.", "Folder", "The folder that paper reads.", "Mode", "How much paper fetches."]
+    {
         assert!(w.shows(text), "{text:?} is on the page: {:?}", w.hl.text);
     }
     assert!(!w.shows("Settings of Zammad"), "a shipped helper has no manifest, so no section");
@@ -132,11 +125,11 @@ fn ext_089_the_search_finds_a_field_by_its_label_and_its_description_and_jumps_t
     assert_eq!(ids("folder that paper reads"), ["addons.paper.folder"]);
     assert!(ids("zzzzz").is_empty());
     let hit = registry::search("how much paper", &keymap, &extras).into_iter().find(|h| h.id == "addons.paper.mode").expect("found by description");
-    assert_eq!((hit.tab, hit.label.as_str()), (SettingsTab::Addons, "Paper: Mode"));
+    assert_eq!((hit.tab, hit.label.as_str()), (SettingsTab::addon("paper"), "Paper: Mode"));
     // picking it shows the tab and pulses a box around the field
     w.app.open_settings(SettingsTab::Vault);
     w.hl.frames(&mut w.app, 3);
-    w.app.open_settings(SettingsTab::Addons);
+    w.app.open_settings(SettingsTab::addon("paper"));
     super::anchor::start(w.hl.ctx(), &hit.id);
     w.hl.frames(&mut w.app, 3);
     let (pulsing, _) = super::anchor::active(w.hl.ctx()).expect("a jump is on");

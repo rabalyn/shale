@@ -19,14 +19,14 @@
 # its gzip size against the goal of 100 MB. --dist-bin FILE hands in a dist binary that exists (no
 # second build; a folder is the target folder of the dist build with every program in it, a file is `shale`
 # alone and the helpers are not measured); --no-dist (or SHALE_SIZE_REPORT_DIST=skip) builds none, and the report says "not
-# measured". SHALE_SIZE_REPORT_DIST=FILE is --dist-bin FILE. Needs Linux (lld, the default linker of rustc 1.100) and, for the size of the
+# measured". SHALE_SIZE_REPORT_DIST=FILE is --dist-bin FILE. Needs Linux (lld, the default linker of rustc 1.100 on x86_64; on aarch64 an `ld.lld` on PATH; the maps are linked with lld whatever the cargo config of the caller says, #1235) and, for the size of the
 # stripped binary, `strip`. The report also lists the heavy dependencies (BUILD-068, #1118): the script
 # writes the dependency graph (`cargo metadata --format-version 1 --locked --filter-platform
 # x86_64-unknown-linux-gnu`, default features, like the build) to `<target>/size-report-files/deps.json`
 # and passes it as `--deps`. The report is about every program that is shipped (BUILD-069): `shale` and
 # each helper program of an add-on, a workspace member with a binary `shale-source-*` (EXT-106), which
 # the example reads from that graph (`--list-programs`), so a new add-on needs no change here. Each
-# program has a map of its own (`cargo rustc --profile size-report --locked -p <package> --bin <name>`,
+# program has a map of its own (`cargo_map rustc --profile size-report --locked -p <package> --bin <name>`,
 # `<target>/size-report-files/<name>.map`) and a shipped file in the dist build, whose bytes are in the report.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -63,19 +63,39 @@ DIR=$TARGET/size-report-files
 MAP=$DIR/shale.map
 BIN=$TARGET/size-report/shale
 mkdir -p "$DIR"
-# the report reads lld's map: linker flags of the caller (a build wrapper that sets mold) would end the
-# build with "the map has no sections", as at the release of 0.9.0, so the build has none of them
+# the report reads lld's map, so the map builds name their linker themselves (#1235): the caller's
+# RUSTFLAGS are dropped, and the flags of the target are set in the environment, which replaces the
+# `[target.*] rustflags` of any cargo config (a ~/.cargo/config.toml with `-fuse-ld=mold` is what ended
+# the build of 0.9.0 with "the map has no sections", and an empty variable does not hide it: cargo
+# then reads the config)
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
-export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=
+case $(uname -m) in
+  x86_64)
+    FLAGS_VAR=CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS
+    # rustc 1.100 links this target with rust-lld by itself (its gcc-ld folder), no ld.lld is needed
+    DIST_FLAGS="-C link-arg=-fuse-ld=lld" ;;
+  aarch64|arm64)
+    FLAGS_VAR=CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS
+    # rustc's default here is the system linker (bfd); the cc driver finds lld only as `ld.lld` on PATH
+    command -v ld.lld >/dev/null 2>&1 || { echo "size-report.sh needs lld (ld.lld) on $(uname -m): install lld" >&2; exit 1; }
+    DIST_FLAGS="-C link-arg=-fuse-ld=bfd" ;;
+  *) echo "size-report.sh: no linker setting for $(uname -m)" >&2; exit 1 ;;
+esac
+# the maps: lld
+MAP_FLAGS="-C link-arg=-fuse-ld=lld"
+# the shipped build gets the linker that build.yml's build gets (rustc's default: lld on x86_64, the
+# system linker on aarch64), never one the caller's cargo config names (mold)
+cargo_map() { env "$FLAGS_VAR=$MAP_FLAGS" cargo "$@"; }
+cargo_dist() { env "$FLAGS_VAR=$DIST_FLAGS" cargo "$@"; }
 # the dependency graph of the build (BUILD-068): what each dependency of shale pulls in, and which helper
 # programs the workspace has (BUILD-069)
 DEPS_FILE=$DIR/deps.json
 cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu > "$DEPS_FILE"
 [ -s "$DEPS_FILE" ] || { echo "size-report.sh: cargo metadata wrote no dependency graph $DEPS_FILE" >&2; exit 1; }
 # cargo does not link again when nothing changed, so a deleted map is not written again: make it
-[ -e "$MAP" ] || cargo clean -q -p shale --profile size-report
+[ -e "$MAP" ] || cargo_map clean -q -p shale --profile size-report
 echo "size report: building the profile size-report with a linker map ($MAP)"
-cargo rustc --profile size-report --locked --bin shale -- -C "link-arg=-Wl,-Map=$MAP"
+cargo_map rustc --profile size-report --locked --bin shale -- -C "link-arg=-Wl,-Map=$MAP"
 [ -s "$MAP" ] || { echo "size-report.sh: the linker made no map $MAP" >&2; exit 1; }
 STRIPPED=()
 if command -v strip >/dev/null 2>&1; then
@@ -89,9 +109,9 @@ HELPER_MAPS=()
 while IFS=$'\t' read -r PKG NAME; do
   [ -n "$NAME" ] || continue
   HMAP=$DIR/$NAME.map
-  [ -e "$HMAP" ] || cargo clean -q -p "$PKG" --profile size-report
+  [ -e "$HMAP" ] || cargo_map clean -q -p "$PKG" --profile size-report
   echo "size report: building the helper $NAME with a linker map ($HMAP)"
-  cargo rustc --profile size-report --locked -p "$PKG" --bin "$NAME" -- -C "link-arg=-Wl,-Map=$HMAP"
+  cargo_map rustc --profile size-report --locked -p "$PKG" --bin "$NAME" -- -C "link-arg=-Wl,-Map=$HMAP"
   [ -s "$HMAP" ] || { echo "size-report.sh: the linker made no map $HMAP" >&2; exit 1; }
   PROGRAMS+=("$NAME")
   HELPER_MAPS+=(--helper-map "$NAME=$HMAP")
@@ -113,9 +133,9 @@ case $DIST_MODE in
       DIST=(--dist "$DIST_BIN")
     fi ;;
   build)
-    # the shipped build, exactly as build.yml makes it (the default linker: the flags are unset above)
+    # the shipped build, exactly as build.yml makes it (the linker it gets: DIST_FLAGS above)
     echo "size report: building the profile dist (fat LTO, this takes long)"
-    cargo build --profile dist --locked
+    cargo_dist build --profile dist --locked
     DIST=(--dist "$TARGET/dist/shale")
     for NAME in ${PROGRAMS[@]+"${PROGRAMS[@]}"}; do
       DIST+=(--helper-dist "$NAME=$TARGET/dist/$NAME")

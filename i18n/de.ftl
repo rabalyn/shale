@@ -1,0 +1,440 @@
+# Shale-Oberflächentexte, Deutsch (LANG-001, ADR-0071).
+
+language-name = Deutsch
+
+# Zahlen: das Trennzeichen zwischen Dreiergruppen von Ziffern (LANG-011).
+number-group = .
+
+# Die Befehlspalette (LANG-014).
+palette-title = Befehlspalette
+palette-hint = Befehl eingeben…
+palette-no-match = Nichts passt
+palette-group-global = Allgemein
+palette-matches =
+    { $count ->
+        [one] { $shown } Treffer
+       *[other] { $shown } Treffer
+    }
+palette-hint-item = { $key } { $what }
+palette-key-next = weiter
+palette-key-previous = zurück
+palette-key-next-group = nächste Gruppe
+palette-key-previous-group = vorherige Gruppe
+palette-key-run = ausführen
+palette-key-close = schließen
+
+# Einstellungen → Erscheinungsbild → Sprache (LANG-009).
+settings-language = Sprache
+settings-language-system = System
+settings-language-not-found = { $tag } (nicht gefunden)
+settings-language-failed = { $file }: { $reason }
+
+# templates #1207
+tpl-ph-title = der Name der neuen Notiz
+tpl-ph-date = das heutige Datum, als 2026-12-03
+tpl-ph-time = die Uhrzeit jetzt, als 09:05
+tpl-ph-date-format = das heutige Datum in eigenem Format
+tpl-ph-cursor = wohin der Cursor kommt
+tpl-ph-selection = der markierte Text der geöffneten Notiz
+tpl-ph-clipboard = der Text der Zwischenablage
+tpl-ph-link = ein Link auf die zuvor geöffnete Notiz
+tpl-ph-prompt = eine Frage, die Antwort kommt hierher
+tpl-ph-prompt-choices = eine Frage mit Auswahl, die erste ist die Vorgabe
+tpl-ph-prompt-again = die Antwort auf eine frühere Frage, noch einmal
+tpl-ph-people = eine Frage nach Personen, eine Zeile je Person
+tpl-ph-people-again = die Personen einer früheren Frage, noch einmal
+tpl-letter-year4 = Jahr, vierstellig
+tpl-letter-year2 = Jahr, zweistellig
+tpl-letter-month = Monat
+tpl-letter-day = Tag
+tpl-letter-hour = Stunde, 00 bis 23
+tpl-letter-minute = Minute
+tpl-letter-second = Sekunde
+tpl-unknown-placeholder = kein Platzhalter: bleibt wie geschrieben
+
+# templates #1203
+palette-person-typed = „{ $name }“ so übernehmen
+palette-person-none = Noch niemand gewählt
+palette-person-picked = Gewählt: { $names }
+palette-person-end = Enter bei leerem Feld beendet die Liste
+
+# templates #1211
+tpl-merge-title = „{ $template }“ einfügen
+tpl-merge-header = { $title } · Schlüssel { $i } von { $n }, die sich unterscheiden
+tpl-merge-field = { $key }: { $old } behalten oder { $new } nehmen?
+tpl-merge-keep = { $old } behalten
+tpl-merge-overwrite = Mit { $new } überschreiben
+tpl-merge-add = Neue Einträge von { $new } hinzufügen
+tpl-merge-keep-rest = Alle übrigen behalten
+tpl-merge-overwrite-rest = Alle übrigen überschreiben
+tpl-merge-empty = (leer)
+tpl-merge-added = Hinzugefügt: { $keys }
+tpl-merge-same = Gleich: { $keys }
+tpl-merge-kept = Behalten: { $keys }
+tpl-merge-kept-created = created ({ $date })
+tpl-merge-kept-created-undated = created
+tpl-merge-kept-owned = { $key } (verwaltet von { $owner })
+tpl-merge-owner-shale = Shale
+tpl-merge-closed = Die Notiz ist nicht mehr zum Bearbeiten geöffnet, daher wurde nichts eingefügt
+
+# templates #1215
+palette-event-label = Termin
+palette-event-field = Termin: …
+palette-event-today = Heute
+palette-event-all-day = ganztägig
+palette-event-untitled = (ohne Titel)
+palette-event-planner = Planer…
+palette-event-planner-key = Tab
+palette-event-none = Kein Termin
+palette-event-refresh = Kalender aktualisieren
+palette-event-as-of = Kalenderdaten von { $time }
+palette-event-own = Deine Antworten: { $replies }
+palette-event-keys = Tab öffnet den Planer, Enter wählt, Esc bricht ab
+palette-planner-day = Tag
+palette-planner-week = Woche
+palette-planner-month = Monat
+palette-planner-search = Termine suchen (±1 Jahr)…
+palette-planner-no-match = Kein Termin passt
+palette-planner-more = + { $shown } weitere
+palette-planner-keys = Pfeile bewegen, Bild auf und Bild ab wechseln den Zeitraum, D W M wechseln die Ansicht, / sucht, Enter wählt, Esc geht zurück
+palette-weekday-0 = Mo
+palette-weekday-1 = Di
+palette-weekday-2 = Mi
+palette-weekday-3 = Do
+palette-weekday-4 = Fr
+palette-weekday-5 = Sa
+palette-weekday-6 = So
+palette-update-from-event = Notiz aus ihrem Kalendertermin aktualisieren
+tpl-ph-event-title = der Titel des gewählten Kalendertermins
+tpl-ph-event-start = wann der Termin beginnt, als Datum und Uhrzeit
+tpl-ph-event-start-format = wann der Termin beginnt, in deinem eigenen Format
+tpl-ph-event-end = wann der Termin endet, als Datum und Uhrzeit
+tpl-ph-event-end-format = wann der Termin endet, in deinem eigenen Format
+tpl-ph-event-date = der Tag, an dem der Termin beginnt
+tpl-ph-event-time = die Uhrzeit, zu der der Termin beginnt
+tpl-ph-event-location = der Ort des Termins
+tpl-ph-event-organizer = wer den Termin organisiert, als Link, wenn du die Person kennst
+tpl-ph-event-attendees = die Teilnehmenden, eine Zeile je Person, mit ihrer Antwort
+tpl-ph-event-description = die Beschreibung des Termins
+tpl-ph-event-url = der Link des Termins
+tpl-ph-event-calendar = der Name des Kalenders
+tpl-event-fallback-title = Besprechung
+tpl-event-reply-accepted = zugesagt
+tpl-event-reply-declined = abgesagt
+tpl-event-reply-tentative = vorläufig
+tpl-event-reply-none = keine Antwort
+tpl-event-update = Aus Termin aktualisieren
+tpl-event-update-title = Aktualisieren aus "{ $title }"
+tpl-event-update-no-key = Diese Notiz hat keinen Kalendertermin
+tpl-event-update-missing = Der Termin dieser Notiz wurde in den angezeigten Kalendern nicht gefunden
+tpl-event-update-same = Der Termin hat sich seit dem Anlegen dieser Notiz nicht geändert
+tpl-event-update-nothing = Der Termin hat sich geändert, aber an den Eigenschaften der Notiz muss nichts angepasst werden
+calendar-meeting-note = Besprechungsnotiz
+calendar-meeting-note-hover = Die Notiz öffnen, die aus diesem Termin angelegt wurde
+settings-own-addresses = Deine weiteren Adressen
+settings-own-addresses-hint = Gemeinsame oder Funktionsadressen, an die Einladungen gehen, je CalDAV-Konto, durch Kommas getrennt. Ein Termin gilt nur dann als abgesagt, wenn jede eingeladene Adresse von dir abgesagt hat.
+settings-own-addresses-example = gemeinsam@example.com, team@example.com
+
+# templates #1204
+link-make-title = „{ $name }“ anlegen
+link-make-use = { $name } verwenden ({ $why })
+link-make-same-email = gleiche E-Mail-Adresse
+link-make-same-name = gleicher Name
+link-make-person = Neue Person in { $book } (ohne Datumspräfix)
+link-make-note = Neue Notiz in { $folder }
+link-make-another = Neue Notiz in einem anderen Ordner…
+link-make-folder = „{ $name }“ anlegen in
+link-make-root = oberste Ebene des Vaults
+link-attendees-heading = Teilnehmer
+person-created-failed = Das Datum der Erstellung konnte nicht in „{ $name }“ geschrieben werden: { $why }
+person-move-taken = „{ $folder }“ enthält schon eine Datei „{ $name }“
+
+# templates #1206
+example-h-notes = Notizen
+example-h-attendees = Teilnehmer
+example-h-agenda = Tagesordnung
+example-h-decisions = Beschlüsse
+example-h-actions = Aufgaben
+example-h-plan = Plan
+example-h-log = Verlauf
+example-h-done = Erledigt
+example-h-goals = Ziele
+example-h-todos = To-dos
+example-h-review = Rückblick
+example-label-todo = Aufgabe
+templates-examples-title = Beispielvorlagen
+templates-examples-hint = Fügt der Gruppe Beispiele Vorlagen für Person, Besprechung, Tagesnotiz, Wochennotiz und Schnellnotiz hinzu, dazu die Schnellerfassung für einen Journal-Eintrag und eine Aufgabe der Woche. Vorhandene Dateien werden übersprungen; nichts wird überschrieben.
+templates-examples-rules = Auch die Ordnerregeln dafür hinzufügen (ein Ordner mit Regel behält sie)
+templates-examples-book = Auch das Adressbuch „Adressbuch“ hinzufügen
+templates-examples-button = Beispielvorlagen hinzufügen
+templates-examples-done = Beispielvorlagen: { $files } geschrieben, { $skipped } übersprungen (schon vorhanden), { $rules } Ordnerregeln und { $book } Adressbuch hinzugefügt
+templates-examples-failed = Die Beispielvorlagen konnten nicht hinzugefügt werden: { $reason }
+tpl-ph-week-start = der erste Tag dieser Woche, etwa 2026-12-07
+tpl-ph-week-end = der letzte Tag dieser Woche, etwa 2026-12-13
+tpl-ph-week-start-format = der erste Tag dieser Woche im eigenen Format
+tpl-ph-week-end-format = der letzte Tag dieser Woche im eigenen Format
+tpl-letter-iso-year = Jahr der ISO-Woche, vier Ziffern
+tpl-letter-iso-week = ISO-Woche, zwei Ziffern
+start-create-examples = Vault mit Beispielen anlegen
+start-create-examples-hover = Ein neuer Vault mit Beispielvorlagen für Personen, Besprechungen, ein Tages- und ein Wochenjournal und Schnellnotizen
+start-create-empty = Leeren Vault anlegen
+start-create-empty-hover = Ein neuer Vault ohne Inhalt
+
+# templates #1215 (people of Update from event)
+tpl-event-removed = aus dem Termin entfernt
+tpl-event-person-header = { $title } · Person { $i } von { $n }
+tpl-event-person-added = { $name } ist jetzt eingeladen: zu den Teilnehmenden hinzufügen?
+tpl-event-person-add = Zu den Teilnehmenden hinzufügen
+tpl-event-person-skip = Überspringen
+tpl-event-person-removed = { $name } ist nicht mehr eingeladen: was passiert mit der Zeile?
+tpl-event-person-strike = Zeile durchstreichen
+tpl-event-person-remove = Zeile entfernen
+tpl-event-person-keep = Zeile behalten
+tpl-event-person-missing = Nicht mehr in der Notiz: { $names }
+
+# add-on pages #1093 (Einstellungen → Add-ons und die Seite jedes Add-ons)
+addon-page-open-link = Seite von { $name } öffnen
+addon-page-add-ons-note = Die Einstellungen eines Add-ons stehen auf seiner eigenen Seite unterhalb von Add-ons.
+addon-page-not-installed-line = { $name } ist nicht installiert
+addon-page-switch-line = Schalter und Berechtigungen:
+addon-page-switch-link = Einstellungen → Add-ons
+addon-page-off-note = { $name } ist ausgeschaltet. Die Einstellungen werden so gezeigt, wie sie gespeichert sind, und lassen sich erst ändern, wenn es an ist.
+addon-page-off-button = Hier klicken, um { $name } einzuschalten
+addon-page-missing-note = { $name } ist nicht installiert.
+addon-page-missing-button = Hier klicken, um { $name } zu installieren
+addon-page-no-settings = { $name } hat keine Einstellungen.
+addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seite seines Add-ons.
+addon-page-links-refused = Nicht angezeigte Links:
+addon-page-link-refused = { $name }: { $reason }
+addon-page-links-refused-more = und { $count } weitere
+importer-page-read-from = Lesen aus
+importer-page-into-folder = In einen neuen Ordner
+importer-page-cancel = Abbrechen
+importer-page-another = Noch einen importieren
+importer-page-no-vault = Öffne zuerst einen Vault: Die Notizen kommen in einen neuen Ordner darin.
+
+# Links der Add-ons an den Stellen des Programms #1240 (Import-Dialog und -Seite, Menü Neue Notiz, Chat-Ansicht, Seite Add-ons)
+import-more-ways = Weitere Wege zum Import
+addon-link-tip = Add-on { $name }
+addon-links-more = und { $count } weitere…
+addon-links-more-tip = Es gibt mehr Links von Add-ons, als hier Platz haben: siehe Einstellungen → Add-ons
+
+# Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
+clipper-page-name = Web-Clipper
+clipper-page-extension-title = Browser-Erweiterung
+clipper-page-extension-get = Die Erweiterung wird im Browser installiert: über den Store-Eintrag des Browsers oder über das Paket der Erweiterung in jeder Shale-Version. Danach unten den Browser ankreuzen, damit er gespeicherte Seiten an Shale übergeben kann.
+clipper-page-extension-options = Was ein Speichern übernimmt (den Artikel oder die ganze Seite) und wie Bilder gespeichert werden, wird im Browser eingestellt, auf der Einstellungsseite der Erweiterung, nicht hier.
+
+# graph: tags (LINK-058 und folgende, #1135)
+graph-tag-forces = Schlagwort-Kräfte
+graph-tag-forces-n = Schlagwort-Kräfte ({ $n })
+graph-tag-forces-tip = Wähle Schlagwörter, deren Notizen sich zusammenziehen: Die Notizen mit einem gewählten Schlagwort wandern zur Mitte der Notizen dieses Schlagworts
+graph-tag-search = Schlagwort suchen
+graph-tag-clear = Leeren
+graph-tag-none = Noch keine #Schlagwörter in diesem Vault.
+graph-tag-strength-tip = Wie stark die Notizen dieses Schlagworts zusammengezogen werden (1 bis 10)
+graph-tags = Schlagwörter
+graph-tags-tip = Zeigt für jedes Schlagwort einen Knoten, verbunden mit seinen Notizen
+graph-tag-scope-all = Alle Schlagwörter
+graph-tag-scope-open = Schlagwörter der offenen Notiz
+graph-tag-scope-open-linked = Schlagwörter der offenen Notiz und der Notizen, auf die sie verweist
+
+# graph: Datum der Ringe (LINK-056) und die Pin-Taste (LINK-040)
+graph-date-created = Erstellt
+graph-date-modified = Geändert
+graph-rings-by = Ringe nach
+graph-rings-by-tip = Nach welchem Datum sich die Ringe richten: dem Tag, an dem eine Notiz erstellt wurde, oder dem Tag ihrer letzten Änderung. Die Jahre, die Monate und der Monat im Fokus folgen ihm.
+graph-follow = Der offenen Notiz folgen
+graph-follow-tip = Der offenen Notiz folgen: Der Graph wechselt zu der Notiz, die du öffnest (in jedem Bereich), und hebt sie hervor. Aus: Der Graph bleibt, wie er ist.
+
+# graph: die Menüs der Graph-Ansichten (LINK-070 bis LINK-045, #1131)
+graph-view-title = Ansicht: { $name }
+graph-view-name = Name dieser Graph-Ansicht
+graph-view-new = Neue Graph-Ansicht
+graph-view-save-now = Jetzt speichern (Strg+S)
+graph-view-sync = Abgleichen
+graph-view-pull = Holen
+graph-view-push = Senden
+graph-view-pull-tip = Übernimmt Anordnung und Filter dieser Graph-Ansicht in die, in der du bist
+graph-view-push-tip = Sendet Anordnung und Filter der Graph-Ansicht, in der du bist, an diese
+graph-view-no-other = Keine andere Graph-Ansicht ist geöffnet
+graph-view-open = Öffnen
+graph-view-no-saved = Noch keine gespeicherte Graph-Ansicht
+graph-view-forget = Vergessen
+graph-view-forget-tip = Löscht die gespeicherte Datei dieser Graph-Ansicht
+graph-view-history = Verlauf
+graph-view-no-history = Noch keine frühere Version
+graph-view-restore-tip = Übernimmt diese Version in die Graph-Ansicht
+
+# graph: die Zeile über dem Graphen, die Zählung und das kleine Zeichen (LINK-029, LINK-034, LINK-039, LINK-056, LINK-058)
+graph-month-only = Nur { $month } { $year } zeigen
+graph-month-all = Alle Monate zeigen
+graph-show-all = Alles zeigen
+graph-show-all-tip = Passt alles in die Ansicht ein und zeigt wieder jeden Monat
+graph-rings-by-now = Ringe nach: { $date }
+graph-limit-show-all = Alle { $total } zeigen
+graph-limit-only-newest = Nur die 500 neuesten zeigen
+graph-limit-only-linked = Nur die 500 am stärksten verlinkten zeigen
+graph-limit-why-newest = Der Graph zeichnet höchstens 500 Notizen: die neuesten
+graph-limit-why-linked = Der Graph zeichnet höchstens 500 Notizen: die mit den meisten Verweisen
+graph-left-out-n = { $shown } ausgelassen
+graph-count-notes =
+    { $count ->
+        [one] { $shown } Notiz
+       *[other] { $shown } Notizen
+    }
+graph-count-links =
+    { $count ->
+        [one] { $shown } Verweis
+       *[other] { $shown } Verweise
+    }
+graph-count-links-hidden = { $links } Verweise, { $hidden } ausgeblendet
+graph-count-tags =
+    { $count ->
+        [one] { $shown } Schlagwort
+       *[other] { $shown } Schlagwörter
+    }
+graph-count-limited-newest = { $shown } neueste von { $total } Notizen
+graph-count-limited-linked = { $shown } am stärksten verlinkte von { $total } Notizen
+graph-sign-filter-off = Filter: { $off } aus
+graph-sign-filter-focus = Filter: { $focus }
+graph-sign-filter-focus-off = Filter: { $focus }, { $off } aus
+graph-sign-older-hidden = +{ $hidden } ältere ausgeblendet
+graph-sign-hidden = +{ $hidden } ausgeblendet
+
+# graph: das Filter-Popup und sein Untermenü (LINK-034 bis LINK-036, LINK-048, LINK-049, LINK-053)
+graph-filter = Filter
+graph-filter-off = Filter ({ $off } aus)
+graph-filter-focus = Filter: { $focus }
+graph-filter-focus-off = Filter: { $focus } ({ $off } aus)
+graph-filter-more = Weitere Filter
+graph-filter-more-off = Weitere Filter ({ $off } aus)
+graph-filter-time = Zeit
+graph-filter-years = Jahre
+graph-filter-months = Monate
+graph-filter-type = Typ
+graph-filter-types = Typen
+graph-filter-none-yet = Noch keine Notizen
+graph-filter-only = Nur { $focus }
+graph-filter-months-all-tip = Zeigt die Notizen jedes Monats wieder (Esc im Graphen tut dasselbe)
+graph-filter-all = Alle
+graph-filter-none = Keine
+graph-filter-show-years = Jedes Jahr zeigen
+graph-filter-hide-years = Jedes Jahr ausblenden
+graph-filter-show-months = Jeden Monat zeigen
+graph-filter-hide-months = Jeden Monat ausblenden
+graph-filter-show-types = Jeden Typ zeigen
+graph-filter-hide-types = Jeden Typ ausblenden
+graph-numbers-link = Zahlen: Einstellungen → Graph
+graph-numbers-tip = Die Anzahl der Notizen in dieser Liste und die Grenze für die Verweise einer Notiz mit vielen Verweisen
+
+# graph: Farben und ihre Legende (LINK-051, LINK-052, LINK-053), die Wochen der Ringe (LINK-038)
+graph-colours = Farben
+graph-colours-now = Farben: { $mode }
+graph-colours-off = Aus
+graph-colours-type = Typ
+graph-colours-age = Alter
+graph-settings-item = Graph-Einstellungen…
+graph-more-tip = Weitere Graph-Optionen
+graph-age-no-date = Kein Datum
+graph-age-title = Alter, von
+graph-age-today = heute
+graph-legend-more = +{ $n } weitere
+graph-age-same = Am selben Tag
+graph-age-week-before = Bis zu einer Woche vorher
+graph-age-week-after = Bis zu einer Woche danach
+graph-age-month-before = Bis zu einem Monat vorher
+graph-age-month-after = Bis zu einem Monat danach
+graph-age-quarter-before = Bis zu 3 Monate vorher
+graph-age-quarter-after = Bis zu 3 Monate danach
+graph-age-year-before = Bis zu einem Jahr vorher
+graph-age-year-after = Bis zu einem Jahr danach
+graph-age-older-before = Mehr als ein Jahr vorher
+graph-age-older-after = Mehr als ein Jahr danach
+graph-age-same-as = am selben Tag wie
+graph-age-before = { $span } vor
+graph-age-after = { $span } nach
+graph-span-days =
+    { $count ->
+        [one] { $shown } Tag
+       *[other] { $shown } Tage
+    }
+graph-span-weeks =
+    { $count ->
+        [one] { $shown } Woche
+       *[other] { $shown } Wochen
+    }
+graph-span-months =
+    { $count ->
+        [one] { $shown } Monat
+       *[other] { $shown } Monate
+    }
+graph-span-years =
+    { $count ->
+        [one] { $shown } Jahr
+       *[other] { $shown } Jahre
+    }
+graph-week-short = KW{ $number }
+
+# graph: die Schritte von Zurück und Vor (LINK-054, LINK-055)
+graph-back = Zurück: { $what }
+graph-back-none = Zurück: nichts rückgängig zu machen
+graph-forward = Vor: { $what }
+graph-forward-none = Vor: nichts zu wiederholen
+graph-back-leave-out = „{ $name }“ auslassen
+graph-back-bring-back = „{ $name }“ zurückholen
+graph-back-leave-out-n =
+    { $count ->
+        [one] { $shown } Notiz auslassen
+       *[other] { $shown } Notizen auslassen
+    }
+graph-back-bring-back-n =
+    { $count ->
+        [one] { $shown } Notiz zurückholen
+       *[other] { $shown } Notizen zurückholen
+    }
+graph-back-year-off = Jahr { $year } aus
+graph-back-year-on = Jahr { $year } an
+graph-back-month-off = { $month } aus
+graph-back-month-on = { $month } an
+graph-back-type-off = Typ { $type } aus
+graph-back-type-on = Typ { $type } an
+graph-back-undated-off = Notizen ohne Datum aus
+graph-back-undated-on = Notizen ohne Datum an
+graph-back-tags-off = Schlagwörter aus
+graph-back-tags-on = Schlagwörter an
+graph-back-tag-scope = Auswahl der Schlagwörter
+graph-back-focus = Fokus auf { $month } { $year }
+graph-back-filter-change = Filteränderung
+graph-view-save-failed = Die Graph-Ansicht „{ $name }“ konnte nicht gespeichert werden: { $why }
+graph-view-forget-failed = Die gespeicherte Graph-Ansicht konnte nicht gelöscht werden: { $why }
+
+# Einstellungen: der Reiter Graph (LINK-065, LINK-066)
+settings-graph-colours = Farben der Notiztypen
+settings-graph-colours-hint = Der Graph färbt eine Notiz nach ihrem Typ. Bis du eine Farbe wählst, gilt die des Farbschemas; sie ist in einem dunklen und einem hellen Schema dieselbe, soweit sie dort lesbar ist. Erweiterungen können Typen hinzufügen; jeder `type:`-Wert deiner Notizen steht mit einer eigenen Farbe in der Liste (der Wert einer ausgeschalteten Erweiterung abgedunkelt), und was du für die Typen einer ausgeschalteten Erweiterung gewählt hast, kommt mit der Erweiterung zurück. Gespeichert in der Einstellungsdatei dieses Computers.
+settings-graph-colour-tip = Die Farbe dieses Typs wählen
+settings-graph-addon = ({ $addon })
+settings-graph-addon-off = ({ $addon }, aus)
+settings-graph-reset = Zurücksetzen
+settings-graph-reset-tip = Zurück zur Farbe des Farbschemas
+settings-graph-type-skipped = Ein Notiztyp wurde übersprungen: { $problem }
+settings-graph-links = Verweise einer Notiz mit vielen Verweisen
+settings-graph-limit = Verweise einer Notiz mit vielen Verweisen begrenzen
+settings-graph-limit-tip = In den Jahresringen: Eine Notiz mit vielen Verweisen zeichnet nur ihre neuesten; zeige darauf, um alle zu sehen
+settings-graph-limit-over = mehr als
+settings-graph-limit-keep = Verweise: nur die neuesten
+settings-graph-top = Am stärksten verlinkte Notizen
+settings-graph-top-count = Notizen in der Liste der am stärksten verlinkten
+settings-graph-numbers-hint = Diese Zahlen gelten für diesen Vault. Die Jahre, die Monate und die Notizen, die der Graph auslässt, stellst du im Graphen selbst ein, in seinem Filter.
+
+# Notiztypen: die Namen der Typen von Shale (LINK-064, LINK-067)
+note-type-notes = Notizen
+note-type-drawings = Zeichnungen
+note-type-boards = Boards
+note-type-persons = Personen
+note-type-mails = E-Mails
+note-type-events = Termine
+note-type-clippings = Ausschnitte und Beiträge
+note-type-chats = Chat-Archive
+note-type-missing = Fehlende Notizen
+note-type-other = Sonstige

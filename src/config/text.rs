@@ -40,6 +40,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("new_notes_next_to_current", "true: a note made from a red link goes next to the current note; false: into the vault's top folder."),
     ("update_links_on_rename", "true: renaming a note changes the links to it in other notes."),
     ("dark_canvas", "true: drawings are drawn on a dark canvas."),
+    ("language", "The language of the window: \"system\" (the language of the computer; English when Shale has none for it), \"en\", \"de\", or the name of a file in the i18n folder next to this file without .ftl (Settings > Appearance)."),
     ("theme", "The colours of the window. A theme is a built-in one or an Alacritty theme file in the themes folder next to this file (Settings > Appearance)."),
     ("theme.name", "The theme by name, such as \"Shale\", \"Dracula\" or the name of a file in the themes folder. An unknown name gives Shale."),
     ("theme.follow_system", "true: the theme follows the system's light or dark mode, using light and dark below instead of name."),
@@ -99,6 +100,9 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("addon_tree_width", "The width of the tree beside the reading pane in the view of an add-on (the Zammad tickets) in points; dragging the border between them changes it (at least 240, and the pane keeps at least 320). Left out: about a third of the view."),
     ("font_colours", "The font colours of the toolbar's palette, each as [red, green, blue] (0 to 255)."),
     ("highlight_colours", "The highlight colours of the toolbar's palette, each as [red, green, blue] (0 to 255)."),
+    ("note_type_colours", "The colours you chose for the note types of the graph (Settings, Graph), one table per type; a type without one has the colour of the colour scheme. A colour stays here while the add-on of its type is off or removed."),
+    ("note_type_colours.id", "The type: person, note, drawing, board, mail, event, clipping, chat, missing, other, or <add-on id>/<type id> for the type of an add-on."),
+    ("note_type_colours.colour", "The colour as [red, green, blue] (0 to 255)."),
     ("live_preview", "true: the editor draws every line but the cursor's rendered (Markdown preview)."),
     ("preview_raw_lines", "How many lines before and after the cursor line stay raw in the preview."),
     ("table_cell_edit", "true: a click on the grid of a table edits that cell in place."),
@@ -122,6 +126,8 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("calendars.username", "caldav: the user name."),
     ("calendars.password", "caldav: the password. It is kept in the system keyring when there is one and then not written here."),
     ("week_starts_monday", "true: calendar weeks start on Monday; false: on Sunday."),
+    ("calendar_own_addresses", "Extra addresses of yours for each CalDAV account, as \"user@host\" = [\"shared@example.com\"]. An event counts as declined only when every address of yours that is invited declined."),
+    ("calendar_own_addresses.*", "The other addresses of yours at this CalDAV account (\"user@host\"), such as [\"shared@example.com\"]."),
     ("input_log", "Troubleshooting: true records every key and typed text to a file. It is not recorded in password fields."),
     ("vim_mode", "true: notes are edited the way Vim does (normal, insert and visual mode)."),
     ("cursor_shape", "The text cursor while typing: bar (before the character), bar_after, block or underline."),
@@ -658,6 +664,7 @@ mod tests {
             social_last: Some(("a".into(), "home".into())),
             media_volume: 0.8,
             outside_files: crate::media::intake::OutsideFiles::Link,
+            note_type_colours: vec![crate::config::TypeColour { id: "person".into(), colour: [230, 159, 0] }],
             media_libraries: vec![Library { name: "Videos".into(), path: "/media/ada/Videos".into() }, Library { name: "Pictures".into(), path: "/home/ada/Pictures".into() }],
             focus_timer: crate::focus_timer::FocusTimerConfig {
                 presets: vec![crate::focus_timer::Preset {
@@ -679,6 +686,7 @@ mod tests {
         };
         c.keybindings.insert("some.action".into(), vec!["Ctrl+K".into()]);
         c.keybindings.insert("cleared".into(), vec![]);
+        c.calendar.calendar_own_addresses.insert("ada@example.com".into(), vec!["shared@example.com".into()]);
         c
     }
 

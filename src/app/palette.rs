@@ -50,7 +50,8 @@ impl ShaleApp {
         // the selected row of the file list: a folder, or the folder of a file; else the folder of the open note; else the root
         let selected = self.tree.sel.as_ref().map(|s| if vault.folders.contains(s) { s.clone() } else { s.parent().map(PathBuf::from).unwrap_or_default() });
         let folder = selected.or_else(|| self.current_path().map(|p| p.parent().map(PathBuf::from).unwrap_or_default())).unwrap_or_default();
-        Context { note_open, editor_focused, selection, folder: Some(folder) }
+        let event_note = note_open && self.current_path().is_some_and(|p| self.note_event_key(&p).is_some());
+        Context { note_open, editor_focused, selection, event_note, folder: Some(folder) }
     }
 
     /// The vault the folders of a step come from and the folders it leaves out: the add-ons folder (PAL-013).
@@ -98,12 +99,16 @@ impl ShaleApp {
             return;
         }
         let ctx = ui.ctx().clone();
+        self.refresh_event_step();
         if let Some(flow) = crate::palette::ui::show(&ctx, &mut self.palette, &self.keymap, crate::link_assist::Setup::of(self.vault.as_ref(), &self.cfg, &self.vdata.settings)) {
             self.run_palette_command(&ctx, flow);
         }
         if !self.palette.is_open() {
             // the flow is over, answered or cancelled: the template's questions go with it (TPL-004)
             self.palette_handlers.remove(super::templates::SOURCE);
+            self.palette_handlers.remove(super::person_link::SOURCE);
+            self.palette_handlers.remove(super::template_merge::SOURCE);
+            self.palette_handlers.remove(super::template_event_people::SOURCE);
         }
         if !self.palette.is_open() && matches!(self.modal, Some(Modal::Palette)) {
             self.modal = None;

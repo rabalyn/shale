@@ -41,6 +41,7 @@ base and shared, never another feature.
 - `tree_rows` the rows of the file list, made once per state of the vault, sort and open folders; use it to draw the file list, not to walk the vault per frame.
 - `note_create` the one function that makes a new note (`create(root, folder, name)`, `create_path`): VAULT-010 naming, the folder made, after-create hooks (`on_created`); use it for every note a person creates, never `new_note_path_in` and `create_file`.
 - `note_props` the `created:`, `modified:` and `priority:` properties in a note's front matter and how a save stamps them; use it to read or set those.
+- `note_types` the registry of what a note can be (Shale's types and those the add-ons declare, the `type:` values of the vault), for the colours and the filter of the graph; use it to ask the type of a note or the colour of a type, never to match `type:` text yourself.
 - `note_rules` the registry of text rules for notes that add-ons write (is it a note of its own, how an item is redacted); use it in history purge and holding window without naming an add-on.
 - `publish_rules` the vault's publishing rules (which notes are private or chosen, which files may leave); use it in every export and publisher, so none applies its own.
 - `name_match` the names a person types against (file names, paths, titles, aliases) normalised once and kept until the vault's names change, and the typed text normalised once (`Needle`); use it to score typed text against names in any list, never `fuzzy_score` per name per frame.
@@ -57,7 +58,7 @@ base and shared, never another feature.
 - `file_picker` one file and folder picker for the whole app (`ask` with a key, `take` the answer on a later frame); use it whenever you need a path from the person.
 - `picker` the picker window (text field, filtered hits, keyboard) over a `Source`; use it for a quick-open style list of choices.
 - `overlay` the one owner of Esc for the layers on top of the window; a layer calls `register` each frame it is open and `take_esc`, so one press closes one layer.
-- `palette` the command palette (Ctrl+Shift+P): a registry of commands (`set_source`, `Command`, `When`, `Run`) listed with fuzzy match and recent first, and `Palette::ask(Step::Text | Choice | Folder)` for a flow of questions in the same box; use it for a command that should be findable, or for a question that would otherwise be a dialog of its own.
+- `palette` the command palette (Ctrl+Shift+P): a registry of commands (`set_source`, `Command`, `When`, `Run`) listed with fuzzy match and recent first, and `Palette::ask(Step::Text | Choice | Folder | Person | Event)` for a flow of questions in the same box (`Event` takes its rows as data, `palette::EventRow`, so the palette imports no calendar); use it for a command that should be findable, or for a question that would otherwise be a dialog of its own.
 - `clickable` what a clickable label or row looks like and does (pointing hand, hover, focus, no selection); use `clickable` or `button_like` for anything that is a button but not a button widget.
 - `key_badges` the badges that show the Alt key of a button while Alt is held; use it for buttons that have a key.
 - `keys` the key registry: every definable action with id, label, scope and default bindings, and the `Keymap` that finds the action of a key press; use it to add a keyboard action (one line in `actions!`).
@@ -83,8 +84,11 @@ base and shared, never another feature.
 - `http_curl` the HTTP client for account-based features (CalDAV, forges, Zammad, social, OAuth2, link previews), on the system `curl`, with credentials on stdin; use it for every HTTP request.
 - `http_redirect` the one redirect core (hop limit, every hop checked and pinned); `http_curl` and the host connections go through it, so do not follow redirects yourself.
 - `connector_hosts` the hosts the person allowed redirects to for each connector (Settings, Data) and the question about a redirect to a host that is not on its list; use it to build the `Grant` of a connector's server (`http_curl::server_grant`), never to follow a redirect.
+- `connlog` the local connection log (`connections.log` in the data folder: time, who, host, port, verdict, bytes, duration; never a path, header or content; 30 days, 5 MiB): `record(&Line)` for every connection made or refused, `read()` newest first and `clear()` for Settings, Data, Connections; use it from every place that opens a connection, and never write a log of your own.
 - `grant` the hosts and ports a connection may reach (the account's own server and the hosts it names), pure data and matching; `connect::Grant` is the same type, re-exported; used by `http_redirect`, `http_curl` and `download`.
 - `netguard` classifies addresses only this computer or its network can reach and pins a request to the checked address; use it before a request to a server name a stranger supplied.
+- `netlimits` the numbers of one connection and one run (connect, idle and handshake timeouts, the 2 GiB byte budget, 8 connections at once) that the broker and the host-opened streams of extensions share; use them, never a number of your own.
+- `broker` the connection broker for confined programs (`shale --broker`, `shale --relay`): a SOCKS5 endpoint per sandbox run that checks the peer, the grant, the addresses and the first bytes (SNI or Host), splices the bytes and logs each connection; talk to it only through `BrokerSpec`, `write_spec`, `read_ready` and `write_peer`.
 - `oauth_loopback` the generic half of a browser sign-in: loopback listener, check of the answer and PKCE; use it for any OAuth2 sign-in.
 - `secret` `Secret`: a password or token wiped from memory when dropped and locked out of swap; use it for every secret in memory.
 - `secrets` account secrets in the system keyring instead of the settings file; use it to store or load a password or token.
@@ -112,6 +116,7 @@ base and shared, never another feature.
 
 ## Appearance: theme, fonts, colours
 
+- `i18n` the texts of the window as Fluent messages (`i18n/<tag>.ftl`, English the source, German first-class, drop-in files untrusted) with per-key fallback; use `tr("key")`, `tr_args` and `tr_count` for every text of a translated area, never a literal.
 - `theme` the palette and egui style of the theme, and the spacing raster; use it for every colour and spacing, never a literal.
 - `themes` the themes of the window (Shale's own, built-in, the user's folder) and which one is in use.
 - `fonts` fonts and text sizes per area of the window and the egui fonts that follow from the settings; use it to get the font of an area.
@@ -154,6 +159,7 @@ base and shared, never another feature.
 - `note_blocks` the block table of a note: its blocks (the cuts of `block_cuts`) with their bytes, chars, lines and heights, found by byte, char, line or height, followed by edits; the editor's window is made from it (#399); use it to find a place of the note or the height above it without reading the note.
 - `stitch` lays the note out block by block and stitches the galley, so a typed key lays out one block.
 - `text_buffer` the note's `String` as egui's text box edits it, with the byte of a char found by counting 64 bytes at a time instead of walking the chars; use it for the text box of a long text.
+- `text_menu` the right-click menu (Cut, Copy, Paste, Select all) of a one-line text box: `text_menu::edit` draws the box and adds it; use it for a field that a person pastes a path or a name into.
 - `galley_index` a lookup over a laid-out note (which char starts which line and row) so markers and badges are placed without asking egui for each position.
 - `fold` the blocks of a note that can be folded, the fold state and its commands; no UI.
 - `fold_ui` what the editor draws for folds (marker, badge, summaries).
@@ -168,6 +174,7 @@ base and shared, never another feature.
 - `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.
 - `link_list` what the `[[` and `![[` list shows besides the file name (kind, folder, written text, order).
 - `link_preview` the floating link preview of Vim-lite normal mode and the web page reader behind it.
+- `link_row` the links of add-ons (`[[links]]`) at the host's places: draws them dimmed or not with "and N more" and hands back the click; use it for any place of EXT-239, do not draw an add-on link yourself.
 - `tag_assist` tag completion while typing and the list assist it shares with link completion.
 - `cite_assist` completion of citation keys and labels while typing; the source of the list entries.
 - `insert_assist` the callout-type list after `[!` and the `!` menu of insert actions.

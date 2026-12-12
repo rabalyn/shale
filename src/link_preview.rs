@@ -106,7 +106,7 @@ impl Target {
     /// What following the link does, the same for a click, `gt` (EDIT-023) and Enter in the preview.
     pub fn follow(&self, new_tab: bool) -> EditorAction {
         match self {
-            Target::Link { target, heading, .. } => EditorAction::OpenLink { target: target.clone(), heading: heading.clone(), new_tab },
+            Target::Link { target, heading, .. } => EditorAction::OpenLink { target: target.clone(), heading: heading.clone(), new_tab, at: None },
             Target::Web { url } => EditorAction::OpenUrl(url.clone()),
         }
     }

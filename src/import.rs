@@ -1822,15 +1822,15 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         let read = |i: usize| std::fs::read_to_string(v.abs(&made[i])).unwrap();
         assert_eq!(made.iter().map(|m| rel_to_string(m)).collect::<Vec<_>>(), vec!["In/Deep.md", "In/Top notes.md", "In/Plain.md"], "named like the file, no date prefix");
-        assert_eq!(read(0), "---\ntitle: x\n---\n# Intro\ntext\n```\n### code\n```\n## Part\n", "ticked: lifted, code and front matter untouched");
-        assert_eq!((read(1).as_str(), read(2).as_str()), ("# Top\n## Sub\n", "no headings\n"), "the text as it is");
+        assert_eq!(crate::note_props::unstamped(&read(0)), "---\ntitle: x\n---\n# Intro\ntext\n```\n### code\n```\n## Part\n", "ticked: lifted, code and front matter untouched");
+        assert_eq!((crate::note_props::unstamped(&read(1)).as_str(), crate::note_props::unstamped(&read(2)).as_str()), ("# Top\n## Sub\n", "no headings\n"), "the text as it is");
         // unticked: the text unchanged
         if let Source::Markdown { lift, .. } = &mut items[0].source {
             *lift = false;
         }
         items[0].title = "Deep again".into();
         let Imported { notes: made, .. } = import(&mut v, &items[..1], &o);
-        assert_eq!(std::fs::read_to_string(v.abs(&made[0])).unwrap(), deep);
+        assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(v.abs(&made[0])).unwrap()), deep);
     }
 
     // spec: SYNC-099

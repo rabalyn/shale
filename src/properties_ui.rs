@@ -185,7 +185,7 @@ fn person(ui: &mut Ui, p: &Person, strong: bool, vault: &Vault, rel: &Path, out:
         r = r.on_hover_text(&p.email);
     }
     if known && (r.clicked() || r.middle_clicked()) {
-        *out = Some(ReaderAction::OpenLink { target: p.name.clone(), heading: None, new_tab: r.middle_clicked() || ui.input(|i| i.modifiers.command) });
+        *out = Some(ReaderAction::OpenLink { target: p.name.clone(), heading: None, new_tab: r.middle_clicked() || ui.input(|i| i.modifiers.command), at: None });
     }
 }
 

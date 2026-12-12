@@ -438,7 +438,7 @@ fn notif_008_the_task_list_shown_in_the_focused_window_gets_no_ping_for_tasks() 
     app.notify_post(bundle.clone());
     assert_eq!(app.notify.entries().count(), 0, "the Tasks view is the active tab and the window is focused");
     // another tab active: delivered
-    app.show_view(crate::app::View::Graph, true);
+    app.show_view(crate::app::View::graph(), true);
     hl.frames(&mut app, 2);
     app.notify_post(Incoming { keys: vec!["b2".into()], ..bundle.clone() });
     assert_eq!(app.notify.entries().count(), 1);

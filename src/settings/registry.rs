@@ -94,6 +94,7 @@ pub const ENTRIES: &[Entry] = &[
     e("appearance.theme_dark", Appearance, "Dark theme", &["theme.dark"], "colours colors scheme system").or("appearance.follow_system"),
     e("appearance.themes_folder", Appearance, "Themes folder", &[], "open reload own theme files toml"),
     e("appearance.readable_width", Appearance, "Readable line length", &["readable_width"], "column width text"),
+    e("appearance.language", Appearance, "Language", &["language"], "sprache deutsch english translation locale i18n"),
     e("appearance.dark_canvas", Appearance, "Dark drawing canvas", &["dark_canvas"], "drawings background"),
     e("appearance.properties_editor", Appearance, "Properties in the editor", &["properties_in_editor"], "front matter folded card raw"),
     e("appearance.properties_card_lines", Appearance, "Longest properties card", &["properties_card_lines"], "front matter card lines height scroll clip"),
@@ -138,6 +139,7 @@ pub const ENTRIES: &[Entry] = &[
     e("publishing.last", Publishing, "Who published last", &[], "device time target check remote lfs"),
     e("calendar.accounts", Calendar, "Calendars", &["calendars"], "caldav ics local accounts add"),
     e("calendar.week_start", Calendar, "Calendar weeks start on Monday", &["week_starts_monday"], "sunday first day"),
+    e("calendar.own_addresses", Calendar, "Your other addresses", &["calendar_own_addresses"], "shared functional address declined reply invitation"),
     e("mail.accounts", Mail, "Mail accounts", &["mail_accounts"], "imap smtp add sending encryption"),
     e("mail.sync_minutes", Mail, "Fetch new mail every (minutes)", &["mail_sync_minutes"], "interval"),
     e("mail.mark_read", Mail, "Opening a message marks it read on the server", &["mail_mark_read"], "seen"),
@@ -160,13 +162,6 @@ pub const ENTRIES: &[Entry] = &[
         &["chat_send_key", "chat_send_undo_seconds", "chat_read_receipts", "chat_typing_notices", "chat_exclude_insecure_devices", "chat_preview"],
         "chat matrix element send key enter ctrl cmd newline undo hold seconds read receipts typing notices insecure devices unsigned preview input box message markdown",
     ),
-    e(
-        "addons.accounts",
-        Addons,
-        "Accounts of add-ons",
-        &[],
-        "zammad tickets helpdesk support notes queries token sync computer device interval hours start attachments folder check preview example agent ticket.agent account add edit remove match matching own contacts address book user id attribute property employee",
-    ),
     e("paperless.server", Paperless, "Paperless-ngx server", &[], "documents dms address url aliases token keyring api scans archive vault"),
     e("paperless.completion", Paperless, "Paperless completion prefix", &[], "documents [[d prefix link completion type letters"),
     e("paperless.pick", Paperless, "What a picked Paperless document does", &[], "documents link download pdf front matter alt shift l default"),
@@ -175,6 +170,9 @@ pub const ENTRIES: &[Entry] = &[
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
     e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts", "search.prefix_chat"], "letters f: m: s: c: colon"),
+    e("graph.colours", Graph, "Colours of the note types", &["note_type_colours"], "graph colour color note types type person mail ticket event notes drawings boards missing other palette colour blind reset add-on scheme"),
+    e("graph.limit", Graph, "Limit the links of a busy note", &[], "graph year rings links busy note newest limit more than keep"),
+    e("graph.top", Graph, "Notes in the list of the most linked", &[], "graph filter most linked list number top"),
     e("import.outside_files", Import, "Files from outside the vault", &["outside_files"], "copy link ask picture pdf sound video paste pick"),
     e("import.libraries", Import, "Library folders", &["media_libraries"], "media videos @name folder computer"),
     e("import.header_list", Import, "Header list in the note body", &["import_header_list"], "e-mails events posts properties"),
@@ -183,17 +181,16 @@ pub const ENTRIES: &[Entry] = &[
     e("focus.presets", FocusTimer, "Focus timer presets", &["focus_timer.presets"], "pomodoro work break phases minutes seconds loop rounds overlay picture image audio file sound dim"),
     e("import.skip_signatures", Import, "Skip signatures", &["import_skip_signatures"], "e-mails signature smime pgp logo picture attachments"),
     e("import.leave_out_quoted", Import, "Leave out quoted mails", &["import_leave_out_quoted"], "e-mails thread reply quote history wrote original message"),
-    e("import.clip_target", Import, "Clip target of the web clipper", &["clipper.vault", "clipper.folder"], "web clipper browser extension saved pages clip vault folder"),
-    e("import.clip_dialog", Import, "Show the Import dialog for saved web pages", &[], "web clipper browser extension save to vault dialog folder tags file name"),
-    e("import.clip_browsers", Import, "Browsers for the web clipper", &[], "native messaging host manifest firefox chrome chromium brave edge vivaldi install remove flatpak snap extension"),
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
     e("import.pandoc", Import, "pandoc program", &["pandoc_path"], "docx word check again"),
     e("templates.folder_rules", Templates, "Folder rules for templates", &[], "template folder rule new note ctrl+n starts from default nearest deepest add change remove missing not found"),
+    e("templates.examples", Templates, "Add the example templates", &[], "example templates person meeting daily weekly quick note capture journal todo address book folder rules"),
     e("templates.problems", Templates, "Template problems", &[], "template files cannot be used too large utf-8 front matter unknown key ignored rule not found list"),
     e("templates.dismissed_hints", Templates, "Dismissed hints of the templates", &["dismissed_hints"], "template hint set up add-on do not show again show again dismissed").or("templates.folder_rules"),
     e("data.usage", Data, "Data usage", &[], "disk space caches what Shale keeps"),
     e("data.retention", Data, "How long caches are kept", &["caches"], "retention pictures posts index backups undo debug log days megabytes zammad tickets months anonymize delete fetch window horizon"),
     e("data.redirects", Data, "Servers a connection may be sent on to", &[], "redirect redirects allowed hosts servers connector calendar caldav feeds paperless git moved address forwarded remove"),
+    e("data.connections", Data, "Connections", &[], "connection log connections history who host port refused allowed closed bytes sent received duration privacy network clear delete"),
     e("tex.setup", Latex, "Set up LaTeX export", &[], "guided setup templates logo"),
     e("tex.engine", Latex, "TeX to use", &["tex.engine"], "lualatex biber auto system managed"),
     e("tex.test", Latex, "Test the TeX", &[], "compile check again"),
@@ -247,6 +244,11 @@ pub const ENTRIES: &[Entry] = &[
     e("help.input_log", Help, "Record keyboard input to a file", &["input_log"], "troubleshooting keyboard problems log"),
 ];
 
+/// The keys of the settings file that the web clipper's own page draws (EXT-237): its rows are made at run time (`clipper_page::extras`), as the page is below Add-ons,
+/// so the table of CFG-071 names the keys here.
+#[cfg(test)]
+const CLIPPER_PAGE_KEYS: &[&str] = &["clipper.vault", "clipper.folder"];
+
 /// Keys of the settings file that no row claims, with why. A key is also covered when a row or
 /// this list names a key it starts with (`sidebars` covers `sidebars.ribbon`).
 #[cfg(test)]
@@ -292,7 +294,7 @@ pub struct Hit {
 /// (EXT-089). It is searched like a row: by its label, its description (`help`) and the name of its tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extra {
-    /// The anchor, `addons.<add-on id>.<field>`, or `sinks.<add-on id>.<sink>[.<field>]` for the section of a sink on Settings → Publishing
+    /// The anchor, `addons.<add-on id>.<field>`, `sinks.<add-on id>.<sink>[.<field>]` for the section of a sink, or `addon-accounts.<add-on id>`; all on the page of the add-on (EXT-234)
     pub id: String,
     /// The tab the setting is drawn on.
     pub tab: SettingsTab,
@@ -488,7 +490,7 @@ mod tests {
         let under = |k: &str| key == k || key.starts_with(&format!("{k}."));
         // (the table that holds claimed keys is claimed by them)
         let parent = |k: &str| k.starts_with(&format!("{key}."));
-        let claimed = || ENTRIES.iter().flat_map(|e| e.keys).copied().chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| *k));
+        let claimed = || ENTRIES.iter().flat_map(|e| e.keys).copied().chain(CLIPPER_PAGE_KEYS.iter().copied()).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| *k));
         claimed().any(|k| under(k) || parent(k))
     }
 
@@ -501,7 +503,7 @@ mod tests {
         assert!(missing.is_empty(), "these settings of the file are neither a row of settings/registry.rs (ENTRIES, keys) nor in NOT_IN_THE_DIALOG: {missing:?}");
         // and nothing named there is gone from the file
         let known = |k: &str| keys.iter().any(|w| *w == k || w.starts_with(&format!("{k}.")));
-        for k in ENTRIES.iter().flat_map(|e| e.keys).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| k)) {
+        for k in ENTRIES.iter().flat_map(|e| e.keys).chain(CLIPPER_PAGE_KEYS).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| k)) {
             assert!(known(k), "{k} is named in settings/registry.rs but the settings file has no such key");
         }
         // the last two settings added by other changes are found

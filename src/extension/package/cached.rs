@@ -41,6 +41,14 @@ impl Cached {
     }
 }
 
+/// The links of a manifest that were refused are logged once, when the manifest is read (EXT-240); the add-on loads all the same.
+fn log_refused_links(id: &str, manifest: &Manifest) {
+    let links = manifest.read_links();
+    for refused in links.refused.iter().chain(&links.dropped_labels) {
+        tracing::warn!(extension = %id, "a link is not shown: {}: {}", refused.name, refused.reason);
+    }
+}
+
 impl Installer for Rc<Cached> {
     fn kind(&self) -> Kind {
         self.inner.kind()
@@ -78,6 +86,6 @@ impl Installer for Rc<Cached> {
     }
 
     fn manifest(&self, id: &str) -> Option<Manifest> {
-        self.manifests.borrow_mut().entry(id.to_string()).or_insert_with(|| self.inner.manifest(id)).clone()
+        self.manifests.borrow_mut().entry(id.to_string()).or_insert_with(|| self.inner.manifest(id).inspect(|m| log_refused_links(id, m))).clone()
     }
 }

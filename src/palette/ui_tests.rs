@@ -93,7 +93,7 @@ fn pal_001_no_other_shortcut_fires_while_the_palette_is_open() {
 fn pal_005_a_folder_command_gets_the_selected_folder_else_the_notes_folder_else_the_root() {
     let mut w = W::new("folder-context");
     let log = w.record("rec");
-    w.app.palette.set_source("rec", vec![Command::new("rec", "f", "Work on a folder", "Rec", When::FolderContext), Command::new("rec", "e", "Edit the selection", "Rec", When::SelectionInEditor)]);
+    w.app.palette.set_source("rec", vec![Command::of_source("rec", "f", "Work on a folder", "Rec", When::FolderContext), Command::of_source("rec", "e", "Edit the selection", "Rec", When::SelectionInEditor)]);
     let run = |w: &mut W| {
         w.open_palette();
         w.type_text("Work on a folder");
@@ -240,7 +240,7 @@ fn flow_of_two(w: &mut W) -> (Log, std::path::PathBuf) {
             l.lock().unwrap().push(flow.clone());
             match flow.answers.as_slice() {
                 [] => app.palette.ask(Step::Text { label: "Name".into(), default: String::new(), links: false }),
-                [Answer::Text(name)] => app.palette.ask(Step::Choice { label: "Kind".into(), options: vec![format!("{name}-a"), format!("{name}-b")] }),
+                [Answer::Text(name)] => app.palette.ask(Step::Choice { label: "Kind".into(), options: vec![format!("{name}-a"), format!("{name}-b")], header: String::new(), footer: String::new() }),
                 [Answer::Text(name), Answer::Choice(i)] => std::fs::write(&target, format!("{name}/{i}")).unwrap(),
                 _ => unreachable!(),
             }

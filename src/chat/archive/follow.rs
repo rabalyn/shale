@@ -632,7 +632,7 @@ mod tests {
         apply(&mut v, &entry, &[gone(&pic)]).unwrap();
         let t = text(&v, Path::new("Chat/Reply.md"));
         assert!(!t.contains("secret preview") && t.contains("|message]]") && t.contains("thanks"), "{t}");
-        assert_eq!(text(&v, Path::new("Mine.md")), "no chat here\n", "a note that does not hold the block id is not read as a chat");
+        assert_eq!(crate::note_props::unstamped(&text(&v, Path::new("Mine.md"))), "no chat here\n", "a note that does not hold the block id is not read as a chat");
         let q = crate::git::purge::pending(&NoteIo::purge_store(&v).unwrap());
         assert_eq!(q[0].also, vec!["Chat/Reply.md".to_string()], "the history is purged of its old versions too");
     }

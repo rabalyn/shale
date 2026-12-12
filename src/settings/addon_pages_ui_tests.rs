@@ -1,0 +1,332 @@
+//! The page of each add-on below Settings → Add-ons (EXT-230 to EXT-236, #1093), driven through the whole window: the tab list with a dimmed, indented page per
+//! add-on, the Add-ons page that only lists them, the sections of a page, the page of an add-on that is off or not installed, the search, the openers and the
+//! stored settings. The add-ons are the fixture of `extension::app::testkit`: `paper` is downloaded (its manifest has what a test adds), `zammad` ships.
+
+use super::addon_tabs::{self, ordered, PageEntry, PageState};
+use super::{addon_fields, addon_page, registry, SettingsTab};
+use crate::app::{Modal, Options, ShaleApp};
+use crate::config::text::to_toml_with;
+use crate::extension::accounts::{model, Account};
+use crate::extension::app::testkit::{paper_sink, with_manifest, with_settings, Fixture, PAPER_ACCOUNTS, PAPER_SETTINGS, PAPER_SETTINGS_REFUSED};
+use crate::ui_test_support::Headless;
+use eframe::egui::{self, Color32, PointerButton, Pos2};
+use serde_json::json;
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    _dir: test_dir::TestDir,
+    _fixture_dir: test_dir::TestDir,
+}
+
+impl W {
+    /// A window on a vault with the add-ons of `f`, `enabled` of them switched on, and Settings on `tab`.
+    fn new(tag: &str, f: Fixture, enabled: &[&str], tab: SettingsTab) -> W {
+        let dir = test_dir::TestDir::new(&format!("addon-pages-{tag}"));
+        std::fs::write(dir.join("A.md"), "# A\n").unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        let Fixture { app: addons, dir: fixture_dir, .. } = f;
+        app.addons_app = addons;
+        app.cfg.enabled_addons = enabled.iter().map(|s| s.to_string()).collect();
+        let mut hl = Headless::new();
+        hl.set_size(eframe::egui::Vec2::new(1500.0, 3000.0));
+        hl.frames(&mut app, 4);
+        app.open_settings(tab);
+        hl.frames(&mut app, 4);
+        W { app, hl, _dir: dir, _fixture_dir: fixture_dir }
+    }
+
+    fn shows(&mut self, text: &str) -> bool {
+        self.hl.frames(&mut self.app, 3);
+        self.hl.text.iter().any(|(t, _)| t.contains(text))
+    }
+
+    fn click(&mut self, label: &str) {
+        let r = self.hl.labels(&mut self.app, label).into_iter().next().unwrap_or_else(|| panic!("no {label:?} on screen"));
+        self.hl.click(&mut self.app, r.left_center() + egui::vec2(8.0, 0.0), PointerButton::Primary);
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    /// The place of the tab of the list that is called `label`: the leftmost thing with this label.
+    fn tab(&mut self, label: &str) -> egui::Rect {
+        self.hl.labels(&mut self.app, label).into_iter().min_by(|a, b| a.min.x.total_cmp(&b.min.x)).unwrap_or_else(|| panic!("no tab {label:?}: {:?}", self.hl.text))
+    }
+
+    /// The tab the dialog is on.
+    fn current(&self) -> Option<SettingsTab> {
+        match &self.app.modal {
+            Some(Modal::Settings { tab, .. }) => Some(*tab),
+            _ => None,
+        }
+    }
+
+    /// The colour the tab list paints `label` in (the leftmost text with it).
+    fn tab_color(&mut self, label: &str) -> Color32 {
+        fn walk(shape: &egui::Shape, label: &str, out: &mut Vec<(Pos2, Color32)>) {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == label => out.extend(t.galley.job.sections.first().map(|s| (t.pos, s.format.color))),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, label, out)),
+                _ => {}
+            }
+        }
+        let out = self.hl.frame(&mut self.app, vec![]);
+        let mut found = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, label, &mut found));
+        found.into_iter().min_by(|a, b| a.0.x.total_cmp(&b.0.x)).unwrap_or_else(|| panic!("no tab {label:?} painted")).1
+    }
+}
+
+fn entry(id: &str, name: &str) -> PageEntry {
+    PageEntry { id: id.to_string(), name: name.to_string(), state: PageState::On }
+}
+
+/// The tail of a manifest with settings, an account form and a sink, as the page of an add-on shows all of them.
+fn everything() -> String {
+    format!("{PAPER_SETTINGS}{PAPER_ACCOUNTS}{}", paper_sink())
+}
+
+// spec: EXT-230
+#[test]
+fn ext_230_the_pages_are_in_the_order_of_the_names_without_case_a_missing_name_is_the_id_and_equal_names_go_by_id() {
+    let listed = ordered(vec![entry("zeta", "zeta"), entry("b", "Beta"), entry("Alpha", "Alpha"), entry("a", "beta"), entry("mid", "Mid")]);
+    let ids: Vec<&str> = listed.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["Alpha", "a", "b", "mid", "zeta"], "case ignored, then the id: {listed:?}");
+    // the list of an installed set: a manifest without a name shows the id as written, with the state of the switch; the page of the web clipper is among them (EXT-237)
+    let f = with_manifest("pages-model", "paper", "name = \"Aardvark\"", "");
+    let enabled = vec!["paper".to_string()];
+    let pages = addon_tabs::list(&f.app, &enabled);
+    assert_eq!(pages.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.state)).collect::<Vec<_>>(), [("paper", "Aardvark", PageState::On), ("shale.web-clipper", "Web clipper", PageState::On), ("zammad", "zammad", PageState::Off)]);
+    // a page is one tab per id: two keys of one id are the same tab, whatever the name
+    assert_eq!(SettingsTab::Addon(addon_tabs::AddonKey::named("paper", "A")), SettingsTab::Addon(addon_tabs::AddonKey::named("paper", "B")));
+    assert_ne!(SettingsTab::addon("paper"), SettingsTab::addon("zammad"));
+}
+
+// spec: EXT-230
+#[test]
+fn ext_230_the_tab_list_has_an_indented_page_for_each_add_on_directly_below_add_ons_and_the_fixed_tabs_stay() {
+    let f = with_manifest("pages-list", "paper", "name = \"Aardvark\"", "");
+    let mut w = W::new("list", f, &["paper"], SettingsTab::Addons);
+    let (addons, aard, zam) = (w.tab("Add-ons"), w.tab("Aardvark"), w.tab("zammad"));
+    let (notifications, vim, editor) = (w.tab("Notifications"), w.tab("Vim"), w.tab("Editor"));
+    assert!(addons.min.y < aard.min.y && aard.min.y < zam.min.y && zam.min.y < notifications.min.y, "the pages stand between Add-ons and Notifications, by name: {addons:?} {aard:?} {zam:?} {notifications:?}");
+    assert!(aard.min.x > addons.min.x && zam.min.x > addons.min.x, "indented like Vim: {aard:?} {zam:?} {addons:?}");
+    assert!(vim.min.x > editor.min.x && (notifications.min.x - addons.min.x).abs() < 0.5, "the fixed tabs are where they were");
+    // clicking a page shows it
+    w.click("zammad");
+    assert!(matches!(w.current(), Some(SettingsTab::Addon(k)) if k.id() == "zammad"), "{:?}", w.current());
+}
+
+// spec: EXT-231
+#[test]
+fn ext_231_the_add_ons_page_lists_the_add_on_with_its_switch_and_a_link_and_none_of_its_fields_or_accounts() {
+    let mut w = W::new("add-ons", with_settings("pages-231", &everything()), &["paper"], SettingsTab::Addons);
+    for text in ["paper 1.2.0", "From: downloaded", "It may:", "In this vault:", "Open the page of paper", "on its own page below Add-ons"] {
+        assert!(w.shows(text), "{text:?} is on the Add-ons page: {:?}", w.hl.text);
+    }
+    for text in ["Fetch documents", "Sync minutes", "Accounts of Paper", "Add account", "Test sink", "Settings of the paper add-on."] {
+        assert!(!w.shows(text), "{text:?} is not on the Add-ons page any more: {:?}", w.hl.text);
+    }
+    // the link jumps to the page, which has them
+    w.click("Open the page of paper");
+    assert!(matches!(w.current(), Some(SettingsTab::Addon(k)) if k.id() == "paper"));
+    assert!(w.shows("Fetch documents") && w.shows("Accounts of Paper") && w.shows("Add account"), "{:?}", w.hl.text);
+}
+
+// spec: EXT-232
+#[test]
+fn ext_232_the_page_has_its_sections_in_order_from_the_manifest_and_a_changed_field_is_written_as_before() {
+    let mut w = W::new("sections", with_settings("pages-232", &everything()), &["paper"], SettingsTab::addon("paper"));
+    for text in ["Version 1.2.0", "Switch and permissions:", "Settings of the paper add-on.", "Fetch documents", "Accounts of Paper", "Test sink", "Push notes of this vault"] {
+        assert!(w.shows(text), "{text:?} is on the page: {:?}", w.hl.text);
+    }
+    let y = |w: &W, text: &str| w.hl.text.iter().find(|(t, _)| t.contains(text)).map(|(_, p)| p.y).unwrap_or_else(|| panic!("{text:?} is not painted"));
+    let (status, settings, accounts, sink) = (y(&w, "Version 1.2.0"), y(&w, "Fetch documents"), y(&w, "Accounts of Paper"), y(&w, "Test sink"));
+    assert!(status < settings && settings < accounts && accounts < sink, "status, settings, accounts, sink: {status} {settings} {accounts} {sink}");
+    // the way back to the switch
+    w.click("Settings → Add-ons");
+    assert_eq!(w.current(), Some(SettingsTab::Addons));
+    // a field changed on the page is written to [addons.<id>] as before (EXT-236)
+    w.app.open_settings(SettingsTab::addon("paper"));
+    w.click("Fetch documents");
+    assert_eq!(w.app.cfg.addons["paper"]["enabled"], json!(false));
+    // an add-on with nothing to configure still has its page, and says so
+    let mut w = W::new("nothing", with_settings("pages-232-none", ""), &["zammad"], SettingsTab::addon("zammad"));
+    assert!(w.shows("zammad has no settings.") && w.shows("Version "), "{:?}", w.hl.text);
+}
+
+// spec: EXT-232
+#[test]
+fn ext_232_a_refused_schema_shows_its_reason_on_the_page_and_not_on_the_add_ons_page() {
+    let mut w = W::new("refused", with_settings("pages-232-refused", PAPER_SETTINGS_REFUSED), &["paper"], SettingsTab::addon("paper"));
+    assert!(w.shows("The settings of Paper are not available:"), "{:?}", w.hl.text);
+    w.app.open_settings(SettingsTab::Addons);
+    assert!(!w.shows("are not available"), "{:?}", w.hl.text);
+}
+
+// spec: EXT-233
+#[test]
+fn ext_233_a_switched_off_add_on_is_dimmed_shows_the_enable_note_and_its_fields_read_only_and_switching_on_makes_them_editable() {
+    let mut w = W::new("off", with_settings("pages-233", PAPER_SETTINGS), &["zammad"], SettingsTab::addon("paper"));
+    assert_ne!(w.tab_color("paper"), w.tab_color("zammad"), "the tab of the add-on that is off is dimmed, the other is not");
+    for text in ["paper is switched off.", "Click here to enable paper", "Fetch documents", "Sync minutes"] {
+        assert!(w.shows(text), "{text:?}: {:?}", w.hl.text);
+    }
+    // read-only: a click on the switch of a field changes nothing
+    w.click("Fetch documents");
+    assert!(w.app.cfg.addons.is_empty(), "{:?}", w.app.cfg.addons);
+    // the button of the note switches it on: the tab is undimmed and the fields are editable
+    w.click("Click here to enable paper");
+    assert_eq!(w.app.cfg.enabled_addons, ["paper".to_string(), "zammad".to_string()]);
+    assert_eq!(w.tab_color("paper"), w.tab_color("Notifications"), "undimmed: the colour of an ordinary tab");
+    assert!(!w.shows("is switched off."), "{:?}", w.hl.text);
+    w.click("Fetch documents");
+    assert_eq!(w.app.cfg.addons["paper"]["enabled"], json!(false));
+}
+
+// spec: EXT-233
+#[test]
+fn ext_233_an_add_on_of_the_index_only_is_listed_dimmed_and_its_page_says_to_install_it_with_no_fields() {
+    let mut f = with_settings("pages-233-index", PAPER_SETTINGS);
+    f.app.offer("ghost", "Ghost");
+    let mut w = W::new("index", f, &["paper"], SettingsTab::addon("ghost"));
+    assert_ne!(w.tab_color("Ghost"), w.tab_color("Notifications"), "dimmed");
+    for text in ["Ghost is not installed.", "Click here to install Ghost"] {
+        assert!(w.shows(text), "{text:?}: {:?}", w.hl.text);
+    }
+    assert!(!w.shows("Fetch documents"), "no fields: the manifest is not known");
+    // the button is there and off: installing from the signed list is not built yet (EXT-027)
+    assert!(w.app.cfg.enabled_addons == ["paper".to_string()] && !w.app.addons_app.is_installed("ghost"));
+}
+
+// spec: EXT-234
+#[test]
+fn ext_234_the_search_finds_the_fields_of_a_page_by_label_and_description_names_the_page_also_when_the_add_on_is_off() {
+    let f = with_settings("pages-234", &everything());
+    let mut w = W::new("search", f, &[], SettingsTab::Vault);
+    let keymap = crate::keys::Keymap::from_overrides_for(&w.app.cfg.keybindings, false);
+    let mut extras = addon_fields::extras(&w.app.addons_app, &w.app.cfg.addons);
+    extras.extend(super::sink_fields::extras(&w.app.addons_app, &w.app.vdata.settings));
+    extras.extend(addon_page::extras(&w.app.addons_app, &w.app.cfg.enabled_addons));
+    let find = |q: &str| registry::search(q, &keymap, &extras);
+    // by label, in an add-on that is switched off, and the result names the add-on's page
+    let hit = find("fetch documents").into_iter().find(|h| h.id == "addons.paper.enabled").expect("found while the add-on is off");
+    assert_eq!(hit.tab, SettingsTab::addon("paper"));
+    // by description, by the name of the add-on, by a label of the account form and by the sink
+    assert!(find("minutes between").iter().any(|h| h.id == "addons.paper.sync_minutes"));
+    assert!(find("paper").iter().any(|h| h.id == "addon-page.paper.status" && h.tab == SettingsTab::addon("paper")), "the name finds the page");
+    assert!(find("queries").iter().any(|h| h.id == "addon-accounts.paper" && h.tab == SettingsTab::addon("paper")));
+    assert!(find("test sink").iter().any(|h| h.id == "sinks.paper.push" && h.tab == SettingsTab::addon("paper")));
+    // picking it shows the page and starts the pulse on the field
+    w.app.open_settings(hit.tab);
+    super::anchor::start(w.hl.ctx(), &hit.id);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("addons.paper.enabled"));
+    assert!(w.shows("Fetch documents"), "the dimmed page is shown");
+}
+
+// spec: EXT-234
+#[test]
+fn ext_234_a_name_of_the_index_finds_its_page_a_refused_schema_has_no_fields_to_find() {
+    let mut f = with_settings("pages-234-index", PAPER_SETTINGS_REFUSED);
+    f.app.offer("ghost", "Ghost");
+    let w = W::new("search-index", f, &["paper"], SettingsTab::Vault);
+    let keymap = crate::keys::Keymap::from_overrides_for(&w.app.cfg.keybindings, false);
+    let mut extras = addon_fields::extras(&w.app.addons_app, &w.app.cfg.addons);
+    extras.extend(addon_page::extras(&w.app.addons_app, &w.app.cfg.enabled_addons));
+    assert!(registry::search("ghost", &keymap, &extras).iter().any(|h| h.id == "addon-page.ghost.status" && h.tab == SettingsTab::addon("ghost")));
+    assert!(addon_fields::extras(&w.app.addons_app, &w.app.cfg.addons).is_empty(), "a field that is not drawn is never found");
+    assert!(registry::search("fraction", &keymap, &extras).is_empty());
+}
+
+// spec: EXT-235
+#[test]
+fn ext_235_open_addon_page_lands_on_the_page_and_on_the_section_and_an_id_that_is_not_installed_lands_on_the_add_ons_page_with_a_line() {
+    let mut w = W::new("open", with_settings("pages-235", &everything()), &["paper"], SettingsTab::Vault);
+    w.app.open_addon_page("paper", None);
+    w.hl.frames(&mut w.app, 3);
+    assert!(matches!(w.current(), Some(SettingsTab::Addon(k)) if k.id() == "paper"));
+    w.app.open_addon_page("paper", Some("accounts"));
+    w.hl.frames(&mut w.app, 3);
+    assert!(matches!(w.current(), Some(SettingsTab::Addon(k)) if k.id() == "paper"));
+    assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("addon-page.paper.accounts"), "the section pulses");
+    // the template hint of the menu is one of the openers: its action names the add-on
+    w.app.open_settings(SettingsTab::Vault);
+    w.app.actions.push(crate::app::Action::SetUpTemplateAddon("paper".to_string()));
+    w.hl.frames(&mut w.app, 3);
+    assert!(matches!(w.current(), Some(SettingsTab::Addon(k)) if k.id() == "paper"), "the hint lands on the page: {:?}", w.current());
+    // an id that is not installed: the Add-ons page and the plain line, no failure
+    w.app.open_addon_page("gone-away", None);
+    assert!(w.shows("Gone away is not installed"), "{:?}", w.hl.text);
+    assert_eq!(w.current(), Some(SettingsTab::Addons));
+    // moving off the Add-ons page takes the line with it
+    w.app.open_settings(SettingsTab::Editor);
+    w.hl.frames(&mut w.app, 3);
+    w.app.open_settings(SettingsTab::Addons);
+    assert!(!w.shows("Gone away is not installed"), "{:?}", w.hl.text);
+}
+
+// spec: EXT-235
+#[test]
+fn ext_235_the_page_settings_was_last_on_falls_back_to_the_add_ons_page_when_the_add_on_is_gone() {
+    let mut w = W::new("last", with_settings("pages-235-last", PAPER_SETTINGS), &["paper"], SettingsTab::addon("paper"));
+    w.hl.frames(&mut w.app, 3);
+    let last = super::last_tab(w.hl.ctx());
+    assert_eq!(last, SettingsTab::addon("paper"), "remembered by its id");
+    // the add-on is removed while Settings is closed
+    w.app.modal = None;
+    let other = with_manifest("pages-235-other", "other", "", "");
+    w.app.addons_app = other.app;
+    w.app.open_settings(last);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.current(), Some(SettingsTab::Addons), "quietly the Add-ons page");
+    // (the fixed tabs open as before)
+    w.app.open_settings(SettingsTab::Editor);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.current(), Some(SettingsTab::Editor));
+    drop(other.dir);
+}
+
+// spec: EXT-236
+#[test]
+fn ext_236_drawing_the_pages_changes_no_stored_setting_and_the_ids_of_the_settings_stay() {
+    let mut w = W::new("stored", with_settings("pages-236", &everything()), &["paper"], SettingsTab::Vault);
+    w.app.cfg.addons.insert("paper".into(), json!({ "sync_minutes": 30, "mode": "full" }));
+    let schema = w.app.addons_app.manifest("paper").and_then(|m| m.account_schema).expect("the manifest has an account form");
+    let mut account = Account::new(&schema);
+    account.id = "Docs".into();
+    account.name = "Docs".into();
+    account.url = "https://paper.example.com".into();
+    model::upsert(&mut w.app.cfg.addons, "paper", account);
+    let sections = w.app.addons_app.settings.registry();
+    let before = to_toml_with(&w.app.cfg, &sections);
+    assert!(before.contains("[addons.paper]") && before.contains("[[addons.paper.accounts]]"), "{before}");
+    // every page is drawn, nothing is edited, nothing is written
+    for tab in [SettingsTab::Addons, SettingsTab::addon("paper"), SettingsTab::addon("zammad"), SettingsTab::Publishing] {
+        w.app.open_settings(tab);
+        w.hl.frames(&mut w.app, 4);
+    }
+    assert_eq!(to_toml_with(&w.app.cfg, &sections), before, "no migration, no write");
+    // a file from before is read and written back unchanged
+    let (read, _) = crate::config::Config::parse_text(&before).expect("the file reads");
+    assert_eq!(to_toml_with(&read, &sections), before);
+    // the ids of the settings keep their `<group>.<name>`: the rows of the table, and the anchors of the fields
+    assert!(registry::entry("addons.list").is_some_and(|e| e.tab == SettingsTab::Addons) && registry::entry("addons.needs").is_some());
+    let extras = addon_fields::extras(&w.app.addons_app, &w.app.cfg.addons);
+    assert!(extras.iter().any(|e| e.id == "addons.paper.sync_minutes" && e.tab == SettingsTab::addon("paper")));
+    assert!(super::sink_fields::extras(&w.app.addons_app, &w.app.vdata.settings).iter().any(|e| e.id == "sinks.paper.push"));
+}
+
+// spec: EXT-240
+#[test]
+fn ext_240_the_status_lists_the_links_that_were_refused_with_their_reason_the_first_eight_and_a_count() {
+    let tail: String = (0..10).map(|n| format!("\n[[links]]\nplace = \"nowhere.{n}\"\nlabel = \"Bad{n}\"\n")).collect();
+    let mut w = W::new("p240", with_manifest("pages-240", "paper", "", &tail), &["paper"], SettingsTab::addon("paper"));
+    assert!(w.shows("Links not shown:"), "{:?}", w.hl.text);
+    assert!(w.shows("Bad0: the place \"nowhere.0\" is not one this Shale has"), "{:?}", w.hl.text);
+    assert!(w.shows("Bad7:") && !w.shows("Bad8:"), "the first eight: {:?}", w.hl.text);
+    assert!(w.shows("and 2 more"), "{:?}", w.hl.text);
+    assert!(w.shows("Switch and permissions:"), "the add-on's page is there all the same");
+    // an add-on whose links are all fine shows no such list
+    let mut ok = W::new("p240-ok", with_manifest("pages-240-ok", "paper", "", "\n[[links]]\nplace = \"view.chat\"\nlabel = \"Fine\"\n"), &["paper"], SettingsTab::addon("paper"));
+    assert!(ok.shows("Switch and permissions:") && !ok.shows("Links not shown"), "{:?}", ok.hl.text);
+}

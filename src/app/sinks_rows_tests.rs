@@ -1,4 +1,4 @@
-//! A list of rows in the settings of a sink (EXT-152), driven through the whole window on Settings → Publishing: the test sink is the `paper` add-on of
+//! A list of rows in the settings of a sink (EXT-152), driven through the whole window on the page of the add-on below Settings → Add-ons: the test sink is the `paper` add-on of
 //! the add-on fixtures with a sink whose settings are a list of home folders; no real add-on is involved.
 
 use crate::app::{Options, SettingsTab, ShaleApp};
@@ -25,7 +25,7 @@ impl W {
         app.addons_app = addons;
         app.cfg.enabled_addons.push("paper".to_string());
         settings::write(&mut app.vdata.settings, "paper", "push", &SinkSettings { enabled: true, ..SinkSettings::default() });
-        app.open_settings(SettingsTab::Publishing);
+        app.open_settings(SettingsTab::addon("paper"));
         let mut hl = Headless::new();
         hl.set_size(eframe::egui::Vec2::new(1500.0, 3000.0));
         hl.settle(&mut app);
@@ -65,9 +65,9 @@ fn ext_152_the_sink_section_adds_and_removes_rows_refuses_a_duplicate_home_and_t
     assert!(w.shows("Row 3 has the same home folder as row 2"), "{:?}", w.hl.text);
     assert_eq!(w.saved().as_array().map(Vec::len), Some(2));
     // the search finds the field of a row by its number
-    let extras = sink_fields::extras(&w.app.addons_app, &w.app.cfg.enabled_addons, &w.app.vdata.settings);
+    let extras = sink_fields::extras(&w.app.addons_app, &w.app.vdata.settings);
     let id = "sinks.paper.push.homes.1.home";
-    assert!(extras.iter().any(|e| e.id == id && e.label.contains("row 1") && e.tab == SettingsTab::Publishing), "{extras:?}");
+    assert!(extras.iter().any(|e| e.id == id && e.label.contains("row 1") && e.tab == SettingsTab::addon("paper")), "{extras:?}");
     let hits = registry::search("row 1 home folder", &w.app.keymap, &extras);
     assert!(hits.iter().any(|h| h.id == id), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
     // removing the duplicate row saves the accepted list

@@ -124,7 +124,7 @@ fn xwiki_071_a_mermaid_diagram_is_pushed_as_one_attachment_and_a_second_push_mak
     clean(&space, &notes);
 }
 
-// spec: XWIKI-053, XWIKI-054, XWIKI-058, XWIKI-059, XWIKI-061, EXT-142
+// spec: XWIKI-053, XWIKI-054, XWIKI-058, XWIKI-059, XWIKI-061, EXT-142, XWIKI-159
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_061_a_home_folder_is_pushed_into_a_nested_target_beside_existing_pages_which_stay_as_they_are() {

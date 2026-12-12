@@ -26,8 +26,10 @@ impl ShaleApp {
     pub(crate) fn vim_alternate_first(&mut self, ui: &Ui) {
         if self.vault.is_some() && self.normal_keys_active(ui.ctx()) {
             // vim's page keys (EDIT-294, KEY-081) shadow the sidebar and the find bar by default, so they are read before the Global keys too
+            // (a preview that has the keyboard pages by Ctrl+D and Ctrl+U itself, EDIT-035: the keys are its, not the editor's)
+            let preview_keys = self.link_preview.open.as_ref().is_some_and(|o| o.focused);
             for a in [KeyAction::NormalPageDown, KeyAction::NormalPageUp, KeyAction::NormalHalfPageDown, KeyAction::NormalHalfPageUp] {
-                if ui.input_mut(|i| self.keymap.take(i, a)) {
+                if !preview_keys && ui.input_mut(|i| self.keymap.take(i, a)) {
                     self.vim_page_key(a);
                 }
             }

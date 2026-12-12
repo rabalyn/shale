@@ -51,7 +51,7 @@ impl ShaleApp {
                     }
                     // a click on an event shows it in the Calendar tab (LAY-033)
                     Pane::Calendar => {
-                        let monday = self.cfg.week_starts_monday;
+                        let monday = self.cfg.calendar.week_starts_monday;
                         // a drop on the pane that is not on a day moves nothing and imports nothing: the pane is the calendar's (CAL-041)
                         self.drag.add_calendar_area(ui.available_rect_before_wrap());
                         let font = self.fonts.area(crate::fonts::Area::Calendar);
@@ -165,7 +165,7 @@ impl ShaleApp {
                 }
                 // the vault's templates, the LaTeX starters and the add-ons' (TPL-010, TPL-011)
                 let templates = self.template_list(ui.ctx());
-                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints)).inner.flatten() {
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints, &self.addon_links(shale_source_protocol::Place::DialogNewNote))).inner.flatten() {
                     self.actions.push(crate::app::templates::pick_action(pick, &PathBuf::new()));
                     ui.close();
                 }
@@ -355,7 +355,7 @@ impl ShaleApp {
                     ui.close();
                 }
                 let templates = self.template_list(ui.ctx());
-                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints)).inner.flatten() {
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints, &self.addon_links(shale_source_protocol::Place::DialogNewNote))).inner.flatten() {
                     self.actions.push(crate::app::templates::pick_action(pick, &f));
                     ui.close();
                 }
@@ -591,7 +591,7 @@ impl ShaleApp {
                 for (display, target) in &out.outside {
                     let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link))).on_hover_text("Click to open it with your system's program");
                     if resp.clicked() {
-                        self.actions.push(Action::OpenLink { target: target.clone(), heading: None, from: Some(rel.to_path_buf()), new_tab: false });
+                        self.actions.push(Action::OpenLink { target: target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
                 }
             }
@@ -602,7 +602,7 @@ impl ShaleApp {
                 ui.horizontal_wrapped(|ui| {
                     let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&m.display).color(theme::palette().link_missing))).on_hover_text("Click to create this note");
                     if resp.clicked() {
-                        self.actions.push(Action::OpenLink { target: m.target.clone(), heading: None, from: Some(rel.to_path_buf()), new_tab: false });
+                        self.actions.push(Action::OpenLink { target: m.target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
                     if writable && !m.candidates.is_empty() {
                         ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {
@@ -744,8 +744,12 @@ impl ShaleApp {
         if self.graphs.local.focus.as_deref() != Some(rel) {
             self.graphs.local.focus = Some(rel.to_path_buf());
         }
-        if let Some(c) = self.graphs.local.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings), self.side.settle.index_epoch()) {
-            graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
+        let (week_monday, epoch) = (self.cfg.calendar.week_starts_monday, self.side.settle.index_epoch());
+        let types = self.settings_note_types(ui.ctx());
+        let (view, roster) = self.graphs.split_local();
+        if let Some(c) = view.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours), epoch) {
+            let id = self.graphs.local.id.clone();
+            graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
         }
     }
 
@@ -1411,13 +1415,13 @@ impl ShaleApp {
             keep = k;
         }
         if let Modal::Import(d) = &mut modal {
-            let (folders, tags, importers) = (self.import_folders(), self.tag_choices(), self.importer_entries());
+            let (folders, tags, importers, links) = (self.import_folders(), self.tag_choices(), self.importer_entries(), self.addon_links(shale_source_protocol::Place::DialogImport));
             let mut st = (&mut **d, None);
             let resp = crate::dialog::Dialog::new("import", "Import into the vault").width(620.0).show_with_footer(
                 &ctx,
                 &mut st,
                 |ui, (d, out)| *out = crate::import::dialog::show(ui, d, &folders, &tags),
-                |ui, (d, out)| *out = crate::import::dialog::footer(ui, d, &importers).or(out.take()),
+                |ui, (d, out)| *out = crate::import::dialog::footer(ui, d, &importers, &links).or(out.take()),
             );
             let close_asked = resp.should_close();
             // the Word files are converted: go on with the import (IMP-035)

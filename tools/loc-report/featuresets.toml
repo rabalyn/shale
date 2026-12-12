@@ -33,7 +33,7 @@ features = ["git", "gitsync", "history", "conflict", "contacts", "dms"]
 
 [[set]]
 name = "Search & navigation"
-features = ["search_all", "source_folders", "search_panel", "search_render", "search_sources", "search_form", "query_block", "bases", "linkage", "picker", "quick_switch", "name_match", "graph", "palette", "graph_tree", "fts_query"]
+features = ["search_all", "source_folders", "search_panel", "search_render", "search_sources", "search_form", "query_block", "bases", "linkage", "picker", "quick_switch", "name_match", "graph", "palette", "graph_tree", "fts_query", "note_types"]
 
 [[set]]
 name = "Mail"
@@ -60,16 +60,16 @@ name = "Settings, themes & UI shell"
 features = [
     "app", "config", "settings", "settings_file", "theme", "themes", "fonts", "font_list", "dialog", "overlay",
     "panels", "outline_follow", "panel_settle", "clickable", "sidebar", "sidebar_sources", "modal_sources", "open_sources", "view_sources", "panel_sources", "sidebar_ui", "layout", "keys", "keys_ui", "keymap_view", "key_badges", "virtual_list", "unlinked", "focus_timer",
-    "userguide", "ui_text",
+    "userguide", "ui_text", "i18n", "field_select", "link_row", "text_menu",
 ]
 
 [[set]]
 name = "Background jobs & platform"
-features = ["main", "busy", "jobs", "scheduler", "program", "sandbox", "instance", "autostart", "update", "release_notes", "notify", "registry", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions", "digest", "encoding", "random", "today", "time", "oauth_loopback", "media_download", "image_cache", "html_markdown", "connect", "proc_run", "work_dir", "exe_paths"]
+features = ["main", "busy", "jobs", "scheduler", "program", "sandbox", "instance", "autostart", "update", "release_notes", "notify", "registry", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions", "digest", "encoding", "random", "today", "time", "oauth_loopback", "media_download", "image_cache", "html_markdown", "connect", "connlog", "broker", "netlimits", "proc_run", "work_dir", "exe_paths"]
 
 [[set]]
 name = "Add-on platform"
-features = ["extension", "addon_ui", "addon_settings", "note_rules", "connector_hosts", "grant"]
+features = ["extension", "addon_ui", "addon_settings", "addon_templates", "note_rules", "connector_hosts", "grant"]
 
 [[set]]
 name = "Developer tooling"

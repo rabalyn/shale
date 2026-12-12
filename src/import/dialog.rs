@@ -3,6 +3,7 @@
 
 use crate::busy::{self, Busy, Key};
 use crate::clickable::ComboBoxPointer;
+use crate::i18n::tr;
 use crate::import::{self, docx, Item, Source};
 use crate::media::intake::Choice;
 use crate::source_folders::Source as Addon;
@@ -74,6 +75,8 @@ pub enum ImportAction {
     Browse,
     /// add the file typed in `add_path`
     AddPath,
+    /// a link of an add-on in the row "More ways to import" (EXT-244): the window opens the add-on's page
+    AddonLink(crate::link_row::Click),
 }
 
 impl ImportDialog {
@@ -409,7 +412,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
         if rec("browse".into(), ui.button("Add files…")).on_hover_text("Choose one or more files: mails, events, notes, pictures, PDFs, sounds, videos, Word files or any other file").clicked() {
             action = Some(ImportAction::Browse);
         }
-        rec("add-path".into(), ui.add(egui::TextEdit::singleline(&mut d.add_path).hint_text("or type a path: ~/Downloads/message.eml").desired_width(320.0)));
+        rec("add-path".into(), crate::text_menu::edit(ui, &mut d.add_path, |t| t.hint_text("or type a path: ~/Downloads/message.eml").desired_width(320.0)));
         if rec("add".into(), ui.add_enabled(!d.add_path.trim().is_empty(), egui::Button::new("Add file"))).on_hover_text("Add an .eml, .ics or any other file").clicked() {
             action = Some(ImportAction::AddPath);
         }
@@ -445,7 +448,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             }
             let hint = if addon { "optional subfolder" } else { "Projects/New lecture hall" };
             let tip = if addon { "A subfolder of the source folder, made if needed; the folders of the year and the month always follow it" } else { "A new folder is made if needed" };
-            if rec("folder".into(), ui.add(egui::TextEdit::singleline(&mut d.folder).hint_text(hint).desired_width(if addon { 280.0 } else { 380.0 }))).on_hover_text(tip).changed() {
+            if rec("folder".into(), crate::text_menu::edit(ui, &mut d.folder, |t| t.hint_text(hint).desired_width(if addon { 280.0 } else { 380.0 }))).on_hover_text(tip).changed() {
                 d.folder_follows = false;
             }
             let choices: Vec<String> = if addon {
@@ -473,7 +476,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
         ui.end_row();
         ui.label(muted("Tags"));
         ui.vertical(|ui| {
-            rec("tags".into(), ui.add(egui::TextEdit::singleline(&mut d.tags).hint_text("e.g. lecture-hall-b, projector, status").desired_width(480.0)));
+            rec("tags".into(), crate::text_menu::edit(ui, &mut d.tags, |t| t.hint_text("e.g. lecture-hall-b, projector, status").desired_width(480.0)));
             if !tag_choices.is_empty() {
                 let current = import::parse_tags(&d.tags);
                 ui.horizontal_wrapped(|ui| {
@@ -571,7 +574,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
 
 /// The dialog's footer (NAV-028): the error of the last try and the buttons, below the
 /// scrolling content. Call it after [`show`] in the same frame.
-pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, Option<String>)]) -> Option<ImportAction> {
+pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, Option<String>)], links: &crate::link_row::Links) -> Option<ImportAction> {
     let mut action = None;
     if let Some(e) = &d.error {
         ui.add(egui::Label::new(egui::RichText::new(e).color(theme::palette().link_missing)).wrap());
@@ -590,22 +593,27 @@ pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, O
             action = Some(ImportAction::Cancel);
         }
     });
-    // the importers of the installed add-ons, by the text of their manifests (EXT-144): a folder or an archive from outside, once
-    if !importers.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Or from another program:").size(12.0).color(theme::palette().muted));
-            for (key, label, off) in importers {
-                // an importer of an add-on that is switched off says so plainly and does not open (EXT-144)
-                let button = ui.add_enabled(off.is_none(), egui::Button::new(label));
-                let button = match off {
-                    Some(why) => button.on_disabled_hover_text(why),
-                    None => button,
-                };
-                if rec(&format!("importer-{key}"), button).clicked() {
-                    d.importer = Some(key.clone());
+    // the row "More ways to import" (EXT-239, EXT-244): the links of the add-ons, then the importers whose add-on has no link here (EXT-144)
+    if !importers.is_empty() || !links.is_empty() {
+        ui.label(egui::RichText::new(tr("import-more-ways")).size(12.0).color(theme::palette().muted));
+        if let Some(click) = crate::link_row::show(ui, links) {
+            action = Some(ImportAction::AddonLink(click));
+        }
+        if !importers.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for (key, label, off) in importers {
+                    // an importer of an add-on that is switched off says so plainly and does not open (EXT-144)
+                    let button = ui.add_enabled(off.is_none(), egui::Button::new(label));
+                    let button = match off {
+                        Some(why) => button.on_disabled_hover_text(why),
+                        None => button,
+                    };
+                    if rec(&format!("importer-{key}"), button).clicked() {
+                        d.importer = Some(key.clone());
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     action
 }
@@ -627,7 +635,7 @@ mod tests {
             let mut out = self.ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let body = show(ui, d, folders, tags);
-                    res = footer(ui, d, &[]).or(body);
+                    res = footer(ui, d, &[], &Default::default()).or(body);
                 });
             });
             out.textures_delta.clear();

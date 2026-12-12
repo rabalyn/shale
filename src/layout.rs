@@ -430,7 +430,13 @@ impl ShaleApp {
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
                                 }
                             }
-                            if ui.button("Create empty vault").clicked() {
+                            if ui.button(crate::i18n::tr("start-create-examples")).on_hover_text(crate::i18n::tr("start-create-examples-hover")).clicked() {
+                                match crate::vault_menu::start_vault_with_examples(&path) {
+                                    Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
+                                    Err(e) => self.toast(format!("Could not create the vault: {e}")),
+                                }
+                            }
+                            if ui.button(crate::i18n::tr("start-create-empty")).on_hover_text(crate::i18n::tr("start-create-empty-hover")).clicked() {
                                 match std::fs::create_dir_all(&path) {
                                     Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
@@ -679,7 +685,7 @@ impl ShaleApp {
                 self.focus_editor_if_note();
             }
             Item::Switcher => self.modal = Some(Modal::QuickSwitch { query: String::new(), sel: 0 }),
-            Item::Graph => self.actions.push(Action::ShowView(View::Graph)),
+            Item::Graph => self.actions.push(Action::ShowView(View::graph())),
             Item::Tasks => self.actions.push(Action::ShowView(View::Tasks)),
             Item::Boards => self.actions.push(Action::ShowView(View::Boards)),
             Item::Keymap => self.actions.push(Action::ShowView(View::Keymap)),
@@ -715,7 +721,7 @@ impl ShaleApp {
         match view {
             View::Empty => "New tab".into(),
             View::Tasks => "Tasks".into(),
-            View::Graph => "Graph".into(),
+            View::Graph(id) => self.graphs.view(id).map_or_else(|| "Graph".into(), |v| v.title().to_string()),
             View::Boards => "Boards".into(),
             View::Keymap => "Keymap".into(),
             View::Unlinked => "Unlinked notes".into(),
@@ -1015,9 +1021,9 @@ impl ShaleApp {
                             self.actions.push(Action::Trash(p2.clone()));
                             ui.close();
                         }
-                        let mut dark = self.cfg.dark_canvas;
+                        let mut dark = self.cfg.interface.dark_canvas;
                         if crate::clickable::pointer(ui.checkbox(&mut dark, "Dark canvas")).changed() {
-                            self.cfg.dark_canvas = dark;
+                            self.cfg.interface.dark_canvas = dark;
                             self.save_config();
                         }
                     });
@@ -1042,7 +1048,7 @@ impl ShaleApp {
             View::Empty => self.empty_view(ui),
             View::Note(rel) => self.note_view(ui, rel),
             View::Drawing(rel) => {
-                let dark = self.cfg.dark_canvas;
+                let dark = self.cfg.interface.dark_canvas;
                 let outside = self.cfg.outside_files;
                 match (self.drawings.get_mut(&rel), &self.vault) {
                     (Some(d), Some(v)) => {
@@ -1066,15 +1072,24 @@ impl ShaleApp {
             View::SettingsFile => self.settings_file_view(ui),
             View::ReleaseNotes => self.release_notes_view(ui),
             View::Source(s) => self.source_view(ui, &s),
-            View::Graph => {
+            View::Graph(id) => {
                 let cur = self.tabbar.tabs.iter().rev().find_map(|t| match &t.view {
                     View::Note(p) => Some(p.clone()),
                     _ => None,
                 });
+                // a view that is not in memory yet (a restored tab, a tab that was reopened) is read from its file (LINK-070)
+                self.graphs.ensure(&id);
+                // following the open note, the note of any pane is the open one (LINK-040)
+                let follow = self.graphs.view(&id).is_some_and(|v| v.follows());
+                let open = if follow { self.graphs.open.clone().or(cur) } else { cur };
+                let week_monday = self.cfg.calendar.week_starts_monday;
+                let types = self.settings_note_types(ui.ctx());
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        if let Some(c) = self.graphs.global.ui(ui, v, cur.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings), v.index_epoch()) {
-                            graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
+                        let click =
+                            self.graphs.split(&id).and_then(|(g, roster)| g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours), v.index_epoch()));
+                        if let Some(c) = click {
+                            graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
                         }
                     });
                 }
@@ -1145,7 +1160,7 @@ impl ShaleApp {
         let base = fonts.rendered.size;
         let readable = self.cfg.readable_width;
         let ctrl = self.cfg.ctrl_to_follow;
-        let dark = self.cfg.dark_canvas;
+        let dark = self.cfg.interface.dark_canvas;
         let active = self.tabbar.active;
         // the document of the note: its labels, the bibliography in effect, and in the reading view the formatted citations (#646)
         let thesis = self.thesis_view(&rel, self.tabbar.tabs[active].reading);
@@ -1266,7 +1281,7 @@ impl ShaleApp {
                         }
                     } else {
                         tab.editor.apply_settings(&self.cfg, &self.vdata.settings, &self.media);
-                        tab.editor.thesis = thesis.clone();
+                        note_aids(&mut tab.editor, &thesis, &rel, &vault.root);
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
@@ -1446,6 +1461,13 @@ const RIGHT_RANGE: std::ops::RangeInclusive<f32> = 200.0..=560.0;
 /// The width a sidebar starts with: the stored one, within its limits, else the default (LAY-018).
 fn sidebar_width(stored: Option<u32>, default: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
     stored.map_or(default, |w| w as f32).clamp(*range.start(), *range.end())
+}
+
+/// The note's own aids of the editor, set each frame: the thesis view, and for a template note the `{{` list and the keys of its `template:`
+/// block, which also marks what is no placeholder (#1207).
+fn note_aids(editor: &mut crate::editor::NoteEditor, thesis: &std::sync::Arc<crate::thesis::View>, rel: &std::path::Path, root: &std::path::Path) {
+    editor.thesis = thesis.clone();
+    editor.assist.template.set(crate::templates::is_template_note(rel).then_some(root), crate::templates::aid);
 }
 
 #[cfg(test)]
