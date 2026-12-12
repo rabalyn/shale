@@ -71,8 +71,8 @@ fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Command {
 /// asset), public ones only, with no login (SEC-050, SEC-066).
 fn grant_for(url: &str) -> Grant {
     let Ok(origin) = http_curl::check_url(url) else { return Grant::any() };
-    let ips = netguard::addresses(&origin.host, origin.port, &netguard::system_resolve);
-    if !ips.is_empty() && netguard::most_internal(&ips) != Target::Public {
+    let ips = netguard::own_addresses(&origin.host, origin.port, &netguard::system_resolve).unwrap_or_default();
+    if !ips.is_empty() && netguard::most_internal(&ips).is_ok_and(|kind| kind != Target::Public) {
         if let Ok(own) = Grant::new().own_url(url) {
             return own;
         }
