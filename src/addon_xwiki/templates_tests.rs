@@ -190,8 +190,8 @@ fn tpl_054_the_hint_is_in_the_list_while_the_push_is_off_leads_to_publishing_and
     let list = tpl::List::build(root.path(), &tpl::shipped());
     assert_eq!(list.hints.len(), 1);
     assert_eq!(list.hints[0].text, "XWiki templates: set up XWiki…");
-    // a click on the line opens Settings → Publishing (SetUpTemplateAddon); the × stores its id
-    assert!(matches!(crate::app::templates::pick_action(tpl::Pick::SetUp, Path::new("")), crate::app::Action::SetUpTemplateAddon));
+    // a click on the line opens the page of the add-on (SetUpTemplateAddon, EXT-235); the × stores its id
+    assert!(matches!(crate::app::templates::pick_action(tpl::Pick::SetUp(list.hints[0].addon.clone()), Path::new("")), crate::app::Action::SetUpTemplateAddon(a) if a == "xwiki"));
     let id = list.hints[0].id.clone();
     match crate::app::templates::pick_action(tpl::Pick::Dismiss(id.clone()), Path::new("")) {
         crate::app::Action::DismissTemplateHint { id: got } => assert_eq!(got, id),
@@ -288,15 +288,15 @@ impl Win {
 
 // spec: TPL-054, TPL-065, TPL-026
 #[test]
-fn tpl_054_the_menu_shows_the_hint_while_the_push_is_off_a_click_opens_publishing_and_the_cross_dismisses_it_for_good() {
+fn tpl_054_the_menu_shows_the_hint_while_the_push_is_off_a_click_opens_the_page_of_the_add_on_and_the_cross_dismisses_it_for_good() {
     let mut w = Win::new("ui-hint", false);
     w.open_menu();
     assert!(w.painted("XWiki templates: set up XWiki…"), "{:?}", w.hl.text);
     assert!(!w.painted("Einfache Seite") && !w.painted("XWiki"), "no template of the add-on while its push is off: {:?}", w.hl.text);
-    // a click opens Settings → Publishing
+    // a click opens the page of the add-on
     w.click_text("XWiki templates: set up XWiki…");
     w.hl.frames(&mut w.app, 3);
-    assert!(matches!(&w.app.modal, Some(crate::app::Modal::Settings { tab: crate::app::SettingsTab::Publishing, .. })), "Settings → Publishing is open");
+    assert!(matches!(&w.app.modal, Some(crate::app::Modal::Settings { tab: crate::app::SettingsTab::Addon(k), .. }) if k.id() == "xwiki"), "the page of the XWiki add-on is open");
     w.app.modal = None;
     w.hl.frames(&mut w.app, 3);
     // the cross hides it on this computer, and it stays gone when the menu is opened again

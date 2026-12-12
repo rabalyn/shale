@@ -16,7 +16,7 @@ from Zammad; it never writes to it. Back to [[Start here]]; every setting is in 
 
 1. In Zammad, make a **personal access token** (your profile, *Token Access*) with the permission
    `ticket.agent`. A token without it is not refused by Zammad, but a search finds nothing.
-2. **Settings → Add-ons → Zammad → Add an account.** Give it a name, the address of your Zammad
+2. **Settings → Add-ons → Zammad** (its own page, below Add-ons) **→ Add an account.** Give it a name, the address of your Zammad
    (`https://…`), the token and, if you do not want `Zammad-Tickets`, a folder name below the addons folder of the vault (`addons/` unless you changed it in Settings → Vault). The token goes
    to the system
 keyring (never to a file: without a keyring Shale tells you so and does not save it). If your organisation has a user ID that both Zammad and your own contacts carry, name the two

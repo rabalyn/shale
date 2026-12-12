@@ -19,8 +19,8 @@ pub enum Pick {
     Restore(String),
     /// the LaTeX starters (TEX-071): the wizard of the kinds of the vault's sets
     Latex,
-    /// the hint of a group that is not offered yet: open the place where it is set up (TPL-065)
-    SetUp,
+    /// the hint of a group that is not offered yet: open the page of the add-on with this id, where it is set up (TPL-065, EXT-235)
+    SetUp(String),
     /// the × of a hint: hide the hint with this id on this computer (TPL-026)
     Dismiss(String),
 }
@@ -84,8 +84,8 @@ fn group_head(ui: &mut Ui, group: &str, first: &mut bool) {
 fn hint_row(ui: &mut Ui, hint: &super::source::Hint) -> Option<Pick> {
     let mut picked = None;
     ui.horizontal(|ui| {
-        if ui.button(hint.text.as_str()).on_hover_text("Open Settings → Publishing, where this is switched on").clicked() {
-            picked = Some(Pick::SetUp);
+        if ui.button(hint.text.as_str()).on_hover_text("Open the page of the add-on, where this is switched on").clicked() {
+            picked = Some(Pick::SetUp(hint.addon.clone()));
         }
         if ui.add(egui::Button::new("×").small()).on_hover_text("Do not show this again on this computer").clicked() {
             picked = Some(Pick::Dismiss(hint.id.clone()));

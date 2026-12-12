@@ -570,8 +570,8 @@ pub enum Action {
         rel: PathBuf,
         hash: String,
     },
-    /// the hint of the template menu: open Settings → Publishing, where the add-on's sink is switched on (TPL-065)
-    SetUpTemplateAddon,
+    /// the hint of the template menu: open the page of this add-on, where its sink is switched on (TPL-065, EXT-235)
+    SetUpTemplateAddon(String),
     /// the × of that hint: hide it on this computer (TPL-026)
     DismissTemplateHint {
         id: String,

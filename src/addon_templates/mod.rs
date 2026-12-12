@@ -263,7 +263,7 @@ impl Shipped for Addons {
             for e in g.state.entries.iter().filter(|e| !e.sink_on) {
                 let id = format!("templates.hint.{}.{}", e.addon, e.group);
                 if !out.iter().any(|h| h.id == id) {
-                    out.push(Hint { id, text: format!("{} templates: set up {}…", e.group, e.addon_name) });
+                    out.push(Hint { id, text: format!("{} templates: set up {}…", e.group, e.addon_name), addon: e.addon.clone() });
                 }
             }
         });

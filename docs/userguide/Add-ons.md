@@ -76,7 +76,7 @@ and the record of its caches are kept and are there again when you switch it bac
 # What Shale draws for an add-on
 
 An add-on never draws anything itself: it describes what it has, and Shale draws that with its own buttons, keys and colours. For an add-on that
-is on, its entry in Settings → Add-ons has:
+is on, its own page below Settings → Add-ons has:
 
 - **Open …** buttons, one for each kind of thing it has (*Open Zammad Tickets*, *Open Zammad Messages*, …): a list of those things next to the
   one you opened. Type in **Filter** to narrow the list. A click on a thing in the list shows it in the same tab (**Back** returns to the list). A
@@ -108,8 +108,8 @@ cannot show, the page says why and leaves what is written for it in the file as 
 
 # Accounts and syncing
 
-An add-on that works with a server (a helpdesk, for instance) has **accounts**. Below the settings, under **Accounts of** and its name,
-Settings → Add-ons lists them, and **Add account** opens the form. The form is the same for every add-on: **Name**, **Address** of
+An add-on that works with a server (a helpdesk, for instance) has **accounts**. On the add-on's own page, below its settings, under **Accounts of** and its name,
+Shale lists them, and **Add account** opens the form. The form is the same for every add-on: **Name**, **Address** of
 the server, **Folder** below the vault's addons folder (empty: the add-on's own folder), **Sync when Shale starts** and **Sync every**
 a number of hours (0: not regularly), then the fields the add-on asks for. A field may be a text, a number, a box, a **secret**, or a
 **list of entries** drawn as a small table with **Add entry** and **Remove entry** (the search queries of a helpdesk, for example).

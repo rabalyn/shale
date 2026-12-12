@@ -242,6 +242,15 @@ pub struct AddonsApp {
     cached: Rc<Cached>,
     /// Every sink of every installed add-on, with its add-on's name, built from `cached` when its generation changed (EXT-155).
     sink_cache: RefCell<Option<(u64, Rc<Vec<SinkEntry>>)>>,
+    /// The add-ons of the signed index that are not installed (EXT-027, EXT-230); empty until the index is downloaded (#1028).
+    offered: Vec<Offered>,
+}
+
+/// An add-on of the index that is not installed: its id and the name the index gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    pub id: String,
+    pub name: String,
 }
 
 /// One sink of an installed add-on: the id of the add-on, the name of the add-on as its manifest gives it, and the declaration.
@@ -273,7 +282,19 @@ impl AddonsApp {
             sinks: Default::default(),
             cached,
             sink_cache: RefCell::new(None),
+            offered: Vec::new(),
         }
+    }
+
+    /// The add-ons of the index that are not installed, for their pages in Settings (EXT-230).
+    pub fn offered(&self) -> Vec<Offered> {
+        self.offered.clone()
+    }
+
+    /// Lists an add-on of the index that is not installed. Built for tests only until the download of the index (#1028, EXT-027).
+    #[cfg(test)]
+    pub fn offer(&mut self, id: &str, name: &str) {
+        self.offered.push(Offered { id: id.to_string(), name: name.to_string() });
     }
 
     /// The window's busy list: the long tasks that add-ons report are listed in it. Set before the first [`AddonsApp::pump`].
@@ -320,6 +341,11 @@ impl AddonsApp {
     /// the palette and the menu list (EXT-133, EXT-140).
     pub fn sink_list(&self, enabled: &[String]) -> Vec<(String, SinkDecl)> {
         self.sink_entries().iter().filter(|(addon, _, _)| enabled.contains(addon)).map(|(addon, _, decl)| (addon.clone(), decl.clone())).collect()
+    }
+
+    /// The sinks of add-on `addon`, switched on or not, in the order of its manifest: what its page in Settings draws (EXT-232).
+    pub fn sink_decls(&self, addon: &str) -> Vec<SinkDecl> {
+        self.sink_entries().iter().filter(|(id, _, _)| id == addon).map(|(_, _, decl)| decl.clone()).collect()
     }
 
     /// What is installed changed (an install, a removal or an update went through the installer): what is kept is read again at the next ask (EXT-155).

@@ -7,6 +7,7 @@ use crate::chat::Waker;
 use crate::extension::app::page::Page;
 use crate::extension::app::scheduler::Outcome;
 use crate::extension::app::{grant, requires};
+use crate::i18n::tr_args;
 use crate::settings::addon_accounts::Action as AccountAction;
 use crate::settings::addons::Action;
 use eframe::egui::Context;
@@ -136,8 +137,8 @@ impl ShaleApp {
         }
     }
 
-    /// `--view zammad-settings` (a screenshot run only): Settings → Add-ons with the Zammad add-on switched on and a made-up account with two
-    /// queries, as the page lists the accounts of an add-on (EXT-104).
+    /// `--view zammad-settings` (a screenshot run only): the page of the Zammad add-on, switched on, with a made-up account with two
+    /// queries, as the page lists the accounts of an add-on (EXT-104, EXT-232).
     pub(crate) fn show_zammad_demo(&mut self) {
         use crate::extension::accounts::{model, Account};
         if !self.cfg.enabled_addons.iter().any(|e| e == "zammad") {
@@ -152,7 +153,7 @@ impl ShaleApp {
             account.values.insert("queries".into(), serde_json::json!([{"name": "VPN", "text": "tags:vpn", "paused": false}, {"name": "Open at 2nd level", "text": "group.name:\"2nd Level\" AND state.name:open", "paused": false}]));
             model::upsert(&mut self.cfg.addons, "zammad", account);
         }
-        self.open_settings(super::SettingsTab::Addons);
+        self.open_addon_page("zammad", None);
     }
 
     /// `--view data-usage` and `--view settings-data` (a screenshot run only): the cache row of the Zammad add-on as it is listed while the
@@ -160,6 +161,24 @@ impl ShaleApp {
     pub(crate) fn show_addon_cache_demo(&mut self) {
         if let Err(e) = crate::extension::app::demo::register("zammad", &crate::extension::app::demo::zammad_answer()) {
             eprintln!("could not make the demo cache row of the Zammad add-on: {e}");
+        }
+    }
+
+    /// Opens Settings at the page of add-on `id`, at one of its sections (`status`, `settings`, `accounts`, `sink.<id>`) when `section` names one (EXT-235). It is the one way
+    /// to open an add-on's page: the note of a missing add-on, the template hint and a notice that names an add-on use it. An id that is not installed opens
+    /// the Add-ons page with the line "X is not installed" and does not fail.
+    pub(crate) fn open_addon_page(&mut self, id: &str, section: Option<&str>) {
+        let page = crate::settings::addon_tabs::list(&self.addons_app, &self.cfg.enabled_addons).into_iter().find(|p| p.id == id);
+        let Some(page) = page else {
+            self.open_settings(super::SettingsTab::Addons);
+            if let Some(super::Modal::Settings { find, .. }) = &mut self.modal {
+                find.say(tr_args("addon-page-not-installed-line", &[("name", crate::extension::app::page::name_of(id).as_str())]));
+            }
+            return;
+        };
+        self.open_settings(super::SettingsTab::Addon(page.key()));
+        if let (Some(section), Some(super::Modal::Settings { find, .. })) = (section, &mut self.modal) {
+            find.go_to(crate::settings::addon_tabs::section_anchor(id, section));
         }
     }
 
@@ -239,6 +258,8 @@ impl ShaleApp {
                 }
                 false
             }
+            // (the link to an add-on's page is the Settings tab's: it chooses the page, `settings::addons::addons_tab`)
+            Action::OpenPage(_) => false,
             Action::ShowPanel(key) => {
                 let source = crate::registry::Key::parse(&key).ok().and_then(|k| crate::panel_sources::PanelSource::of_key(&k));
                 if source.is_some_and(|p| self.side.layout.show_panel(crate::app::RightPanel::Source(p))) {
