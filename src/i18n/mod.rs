@@ -1,8 +1,8 @@
-//! Interface languages (I18N-001 to I18N-016, ADR-0071, #1216): the texts of the window are Fluent messages, one `.ftl`
+//! Interface languages (LANG-001 to LANG-016, ADR-0071, #1216): the texts of the window are Fluent messages, one `.ftl`
 //! file per language. `i18n/en.ftl` is the source of truth and the default, `i18n/de.ftl` is first-class; both are
 //! embedded in the program ([`EMBEDDED`]), and the files of `<config>/shale/i18n/` are loaded at start as untrusted text
-//! ([`load`], I18N-004 to I18N-007). The code asks for a text by its key: [`tr`], [`tr_args`], [`tr_count`]. A key that
-//! the chosen language lacks falls back per key to its base language and then to English (I18N-008), so the person never
+//! ([`load`], LANG-004 to LANG-007). The code asks for a text by its key: [`tr`], [`tr_args`], [`tr_count`]. A key that
+//! the chosen language lacks falls back per key to its base language and then to English (LANG-008), so the person never
 //! sees an empty text.
 //!
 //! **Access: one language per thread, set at the start of every frame.** The texts are needed deep in the UI code (the
@@ -12,7 +12,7 @@
 //! thread of `cargo nextest` pick its own language without touching another test. A thread that never calls [`select`]
 //! speaks English, which is what the tests of the other areas rely on. The app calls [`select`] with the `language`
 //! setting at the start of each frame (it does nothing when the setting did not change), so a change applies at once
-//! (I18N-010). [`I18n`] itself holds no global state: the tests of the fallback build their own.
+//! (LANG-010). [`I18n`] itself holds no global state: the tests of the fallback build their own.
 //!
 //! Dates and numbers are not Fluent's job (ADR-0071 §5): [`format`] composes them from messages of the language file.
 
@@ -32,20 +32,20 @@ use std::rc::Rc;
 
 pub use load::Failed;
 
-/// The setting value that means "the language of the system" (I18N-009).
+/// The setting value that means "the language of the system" (LANG-009).
 pub const SYSTEM: &str = "system";
 /// The tag of the language everything falls back to.
 pub const ENGLISH: &str = "en";
-/// The message that names a language file by itself (I18N-003).
+/// The message that names a language file by itself (LANG-003).
 const NAME_KEY: &str = "language-name";
 /// A language is shown by at most this many characters of its `language-name`.
 const MAX_NAME_CHARS: usize = 48;
-/// A formatted text is cut at this many bytes: a hostile file cannot make a message of megabytes (I18N-006).
+/// A formatted text is cut at this many bytes: a hostile file cannot make a message of megabytes (LANG-006).
 pub const MAX_I18N_TEXT_BYTES: usize = 16 << 10;
 
 /// `i18n/en.ftl`, the source of truth. The path is relative to this file.
 const EN_FTL: &str = include_str!("../../i18n/en.ftl");
-/// The languages of the repository, embedded at build (I18N-003): the tag and the text of its file. A file added to
+/// The languages of the repository, embedded at build (LANG-003): the tag and the text of its file. A file added to
 /// `i18n/` is added here too (`tests/i18n_keys.rs` checks that none is left out).
 const EMBEDDED: &[(&str, &str)] = &[(ENGLISH, EN_FTL), ("de", include_str!("../../i18n/de.ftl"))];
 
@@ -58,7 +58,7 @@ struct Lang {
     res: Rc<FluentResource>,
 }
 
-/// The loaded languages and the chain of the chosen one: [chosen, its base language, English] (I18N-008).
+/// The loaded languages and the chain of the chosen one: [chosen, its base language, English] (LANG-008).
 pub struct I18n {
     langs: BTreeMap<String, Lang>,
     /// the embedded English: the last of every chain, whatever a drop-in file named `en` says
@@ -75,7 +75,7 @@ thread_local! {
 }
 
 /// A bundle of `res` for the language `tag`, none for a tag that is not a language tag. No function is registered (no
-/// `NUMBER`, no `DATETIME`, nothing of ours), and isolating marks are off: egui's fonts may lack U+2068 (I18N-006).
+/// `NUMBER`, no `DATETIME`, nothing of ours), and isolating marks are off: egui's fonts may lack U+2068 (LANG-006).
 fn bundle(tag: &str, res: &Rc<FluentResource>) -> Option<Bundle> {
     let mut b: Bundle = FluentBundle::new(vec![tag.parse().ok()?]);
     b.set_use_isolating(false);
@@ -144,8 +144,8 @@ impl I18n {
         chain
     }
 
-    /// The text of `key`: the first language of the chain that has it (I18N-008). A key no language has returns the key
-    /// itself; `tests/i18n_keys.rs` makes that a failing test instead of something a person sees (I18N-002).
+    /// The text of `key`: the first language of the chain that has it (LANG-008). A key no language has returns the key
+    /// itself; `tests/i18n_keys.rs` makes that a failing test instead of something a person sees (LANG-002).
     pub fn tr(&self, key: &str) -> String {
         self.text(key, None)
     }
@@ -159,7 +159,7 @@ impl I18n {
         self.text(key, Some(&list))
     }
 
-    /// A message that counts (I18N-012): `$count` is the number, so the message can choose by the plural categories of its
+    /// A message that counts (LANG-012): `$count` is the number, so the message can choose by the plural categories of its
     /// language, and `$shown` is the same number written with the language's separator for thousands.
     pub fn tr_count(&self, key: &str, count: usize) -> String {
         let mut list = FluentArgs::new();
@@ -172,14 +172,14 @@ impl I18n {
         self.chain.iter().find_map(|b| format_in(b, key, args)).unwrap_or_else(|| key.to_string())
     }
 
-    /// The languages to choose from, as (tag, name): English, Deutsch, then the others by tag (I18N-009).
+    /// The languages to choose from, as (tag, name): English, Deutsch, then the others by tag (LANG-009).
     pub fn languages(&self) -> Vec<(String, String)> {
         let first = [ENGLISH, "de"].into_iter().filter_map(|t| self.langs.get(t));
         let others = self.langs.iter().filter(|(t, _)| ![ENGLISH, "de"].contains(&t.as_str())).map(|(_, l)| l);
         first.chain(others).map(|l| (l.tag.clone(), l.name.clone())).collect()
     }
 
-    /// The drop-in files that failed, with the reason (I18N-007).
+    /// The drop-in files that failed, with the reason (LANG-007).
     pub fn failed(&self) -> &[Failed] {
         &self.failed
     }
@@ -200,7 +200,7 @@ pub fn tr_count(key: &str, count: usize) -> String {
     CURRENT.with_borrow(|i| i.tr_count(key, count))
 }
 
-/// Choose this thread's language by the setting (see [`I18n::select`]); the app calls it every frame (I18N-010).
+/// Choose this thread's language by the setting (see [`I18n::select`]); the app calls it every frame (LANG-010).
 pub fn select(setting: &str) -> bool {
     CURRENT.with_borrow_mut(|i| i.select(setting))
 }
@@ -215,7 +215,7 @@ pub fn failed() -> Vec<Failed> {
     CURRENT.with_borrow(|i| i.failed().to_vec())
 }
 
-/// Load the drop-in files of `dir` into this thread's languages, once at start (I18N-003). The language chosen before stays
+/// Load the drop-in files of `dir` into this thread's languages, once at start (LANG-003). The language chosen before stays
 /// chosen: the chain is built again.
 pub fn load_drop_ins(dir: &Path) {
     CURRENT.with_borrow_mut(|i| {

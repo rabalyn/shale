@@ -2151,9 +2151,9 @@ impl Drop for EnglishAgain {
     }
 }
 
-// spec: I18N-009, I18N-010
+// spec: LANG-009, LANG-010
 #[test]
-fn i18n_009_the_language_combo_lists_system_en_de_and_a_drop_in_and_picking_applies_at_once() {
+fn lang_009_the_language_combo_lists_system_en_de_and_a_drop_in_and_picking_applies_at_once() {
     let _back = EnglishAgain;
     let mut p = P::new("i18n-combo", &[]);
     let dir = p.dir.join("i18n-of-the-user");
@@ -2178,9 +2178,9 @@ fn i18n_009_the_language_combo_lists_system_en_de_and_a_drop_in_and_picking_appl
     assert!(p.shows(Show::Modals, "Language"), "a text the file lacks shows in English");
 }
 
-// spec: I18N-007
+// spec: LANG-007
 #[test]
-fn i18n_007_a_broken_drop_in_is_listed_with_its_reason_and_not_offered_in_the_combo() {
+fn lang_007_a_broken_drop_in_is_listed_with_its_reason_and_not_offered_in_the_combo() {
     let _back = EnglishAgain;
     let mut p = P::new("i18n-broken", &[]);
     let dir = p.dir.join("i18n-broken-files");

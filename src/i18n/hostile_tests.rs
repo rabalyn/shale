@@ -1,9 +1,9 @@
-//! Hostile language files (I18N-004, I18N-006): refused or partly loaded, no panic, bounded output.
+//! Hostile language files (LANG-004, LANG-006): refused or partly loaded, no panic, bounded output.
 
 use super::load::{parse, MAX_I18N_FILE_BYTES, MAX_I18N_MESSAGES, MAX_I18N_NESTING};
 use super::*;
 
-/// A language "xx" from `text`; a file must name itself (I18N-003), so a `language-name` message comes first, and a
+/// A language "xx" from `text`; a file must name itself (LANG-003), so a `language-name` message comes first, and a
 /// `language-name` of the text itself (the later one) replaces it.
 fn loaded(text: &str) -> I18n {
     let mut i18n = I18n::embedded();
@@ -12,9 +12,9 @@ fn loaded(text: &str) -> I18n {
     i18n
 }
 
-// spec: I18N-004
+// spec: LANG-004
 #[test]
-fn i18n_004_an_oversize_or_non_utf8_or_overfull_file_is_refused() {
+fn lang_004_an_oversize_or_non_utf8_or_overfull_file_is_refused() {
     let big = format!("language-name = X\n# {}\n", "a".repeat(MAX_I18N_FILE_BYTES as usize));
     assert!(parse(big.as_bytes()).unwrap_err().contains("larger"));
     assert!(parse(&[b'a', 0xc3, 0x28]).unwrap_err().contains("UTF-8"));
@@ -33,9 +33,9 @@ fn i18n_004_an_oversize_or_non_utf8_or_overfull_file_is_refused() {
     assert_eq!(i18n.languages().len(), 2);
 }
 
-// spec: I18N-006
+// spec: LANG-006
 #[test]
-fn i18n_006_hostile_files_never_panic_and_the_output_is_bounded() {
+fn lang_006_hostile_files_never_panic_and_the_output_is_bounded() {
     // a cycle, a message that refers to itself, and a missing term
     let i18n = loaded("language-name = X\na = { b }\nb = { a }\nself = { self }\nt = { -nope }\npalette-hint = ok\npalette-title = { a }");
     assert_eq!(i18n.tr("palette-hint"), "ok");

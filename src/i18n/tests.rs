@@ -1,4 +1,4 @@
-//! The language mechanism (I18N-001, I18N-003, I18N-005 and I18N-007 to I18N-012). The hostile files are in `hostile_tests`.
+//! The language mechanism (LANG-001, LANG-003, LANG-005 and LANG-007 to LANG-012). The hostile files are in `hostile_tests`.
 
 use super::*;
 
@@ -15,9 +15,9 @@ fn with_files(files: &[(&str, String)]) -> I18n {
     i18n
 }
 
-// spec: I18N-001
+// spec: LANG-001
 #[test]
-fn i18n_001_en_is_the_default_and_a_translated_area_has_no_literal_text() {
+fn lang_001_en_is_the_default_and_a_translated_area_has_no_literal_text() {
     // a thread that chose nothing speaks English
     assert_eq!(tr("palette-hint"), "Type a command…");
     assert_eq!(tr("palette-title"), "Command palette");
@@ -32,9 +32,9 @@ fn i18n_001_en_is_the_default_and_a_translated_area_has_no_literal_text() {
     }
 }
 
-// spec: I18N-003
+// spec: LANG-003
 #[test]
-fn i18n_003_embedded_files_and_the_drop_in_folder_are_loaded() {
+fn lang_003_embedded_files_and_the_drop_in_folder_are_loaded() {
     let embedded: Vec<_> = I18n::embedded().languages();
     assert_eq!(embedded, vec![("en".to_string(), "English".to_string()), ("de".to_string(), "Deutsch".to_string())]);
     let dir = test_dir::TestDir::new("i18n-drop-in");
@@ -54,9 +54,9 @@ fn i18n_003_embedded_files_and_the_drop_in_folder_are_loaded() {
     I18n::embedded().load_dir(&dir.path().join("none"));
 }
 
-// spec: I18N-005
+// spec: LANG-005
 #[test]
-fn i18n_005_a_bad_entry_is_skipped_and_the_rest_loads() {
+fn lang_005_a_bad_entry_is_skipped_and_the_rest_loads() {
     let text = file("Test", "= nothing before the equals sign\npalette-hint = Fine\nbroken entry without value\npalette-title = { $missing }\nunknown-key = ignored");
     let mut i18n = with_files(&[("xx", text)]);
     i18n.select("xx");
@@ -65,9 +65,9 @@ fn i18n_005_a_bad_entry_is_skipped_and_the_rest_loads() {
     assert_eq!(i18n.tr("palette-no-match"), "Nothing matches", "a key the file lacks too");
 }
 
-// spec: I18N-007
+// spec: LANG-007
 #[test]
-fn i18n_007_a_failed_file_is_reported_and_not_offered() {
+fn lang_007_a_failed_file_is_reported_and_not_offered() {
     let dir = test_dir::TestDir::new("i18n-failed");
     std::fs::write(dir.path().join("aa.ftl"), "palette-hint = no name").unwrap();
     std::fs::write(dir.path().join("bb.ftl"), [0xff, 0xfe, 0x00]).unwrap();
@@ -82,9 +82,9 @@ fn i18n_007_a_failed_file_is_reported_and_not_offered() {
     assert_eq!(tags, ["en", "de", "cc"], "a file that failed is not offered");
 }
 
-// spec: I18N-008
+// spec: LANG-008
 #[test]
-fn i18n_008_a_missing_key_falls_back_to_the_base_language_then_en() {
+fn lang_008_a_missing_key_falls_back_to_the_base_language_then_en() {
     let regional = file("Deutsch (Österreich)", "palette-hint = Servus");
     let mut i18n = with_files(&[("de-at", regional)]);
     i18n.select("de-AT");
@@ -107,9 +107,9 @@ fn i18n_008_a_missing_key_falls_back_to_the_base_language_then_en() {
     assert_eq!(en.tr("palette-hint"), "Befehl eingeben…", "the form of a system locale is understood");
 }
 
-// spec: I18N-009
+// spec: LANG-009
 #[test]
-fn i18n_009_the_language_setting_lists_system_en_de_and_loaded_files() {
+fn lang_009_the_language_setting_lists_system_en_de_and_loaded_files() {
     let i18n = with_files(&[("nl", file("Nederlands", "")), ("fr", file("Français", ""))]);
     let tags: Vec<_> = i18n.languages().into_iter().map(|(t, _)| t).collect();
     assert_eq!(tags, ["en", "de", "fr", "nl"], "English, Deutsch, then the extras by tag");
@@ -121,9 +121,9 @@ fn i18n_009_the_language_setting_lists_system_en_de_and_loaded_files() {
     assert_eq!(crate::config::Config::default().interface.language, SYSTEM, "the setting defaults to System and is stored in the config");
 }
 
-// spec: I18N-010
+// spec: LANG-010
 #[test]
-fn i18n_010_changing_the_language_changes_the_texts_at_once() {
+fn lang_010_changing_the_language_changes_the_texts_at_once() {
     assert!(!select("en"), "the same setting again changes nothing");
     assert_eq!(tr("palette-title"), "Command palette");
     assert!(select("de"));
@@ -134,9 +134,9 @@ fn i18n_010_changing_the_language_changes_the_texts_at_once() {
     assert_eq!(tr("palette-title"), "Command palette");
 }
 
-// spec: I18N-011
+// spec: LANG-011
 #[test]
-fn i18n_011_numbers_follow_the_language_file() {
+fn lang_011_numbers_follow_the_language_file() {
     let mut i18n = I18n::embedded();
     assert_eq!(i18n.int(1_234_567), "1,234,567");
     assert_eq!((i18n.int(0), i18n.int(999), i18n.int(1000)), ("0".into(), "999".into(), "1,000".into()));
@@ -144,9 +144,9 @@ fn i18n_011_numbers_follow_the_language_file() {
     assert_eq!(i18n.int(1_234_567), "1.234.567");
 }
 
-// spec: I18N-012
+// spec: LANG-012
 #[test]
-fn i18n_012_a_count_picks_the_plural_category_of_the_language() {
+fn lang_012_a_count_picks_the_plural_category_of_the_language() {
     let mut i18n = I18n::embedded();
     assert_eq!(i18n.tr_count("palette-matches", 1), "1 match");
     assert_eq!(i18n.tr_count("palette-matches", 2), "2 matches");
