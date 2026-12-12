@@ -2,7 +2,7 @@
 //! the server, and a `UnixStream` as the program. No test asserts on elapsed time: they wait for a condition with a long
 //! deadline, and the limits that end a connection are small numbers the test sets.
 
-use super::session::{Limits, Resolver, Settings};
+use super::session::{Emit, Limits, Resolver, Settings};
 use super::sni::tests::client_hello;
 use super::*;
 use crate::connlog::{self, Entry, Verdict};
@@ -19,17 +19,28 @@ fn loopback() -> Resolver {
     Arc::new(|_, _| vec![IpAddr::V4(Ipv4Addr::LOCALHOST)])
 }
 
+/// The lines go the way they do in the app: as a `log <json>` line through `forward_log`, into the place of the test (a
+/// session runs on another thread than the test, so it takes the place along).
+fn emit_to_test_log() -> Emit {
+    let place = connlog::testing::current();
+    Arc::new(move |line: &LogLine| {
+        let _place = place.as_deref().map(connlog::testing::scoped);
+        forward_log(&format!("log {}", serde_json::to_string(line).unwrap()));
+    })
+}
+
 fn settings(resolve: Resolver) -> Settings {
-    Settings { limits: Limits { connect: HANG, idle: netlimits::IDLE_TIMEOUT, handshake: HANG, max_connections: netlimits::MAX_CONNECTIONS }, resolve, enforce: false }
+    Settings { limits: Limits { connect: HANG, idle: netlimits::IDLE_TIMEOUT, handshake: HANG, max_connections: netlimits::MAX_CONNECTIONS }, resolve, enforce: false, emit: emit_to_test_log() }
 }
 
 fn spec(dir: &Path, grant: Grant) -> BrokerSpec {
-    BrokerSpec { dir: dir.to_path_buf(), who: "curl".into(), grant, proxy: None, budget: netlimits::RUN_BUDGET }
+    BrokerSpec { dir: dir.to_path_buf(), who: "curl".into(), grant: GrantSpec::from(&grant), proxy: None, budget: netlimits::RUN_BUDGET }
 }
 
 fn start(spec: &BrokerSpec, settings: Settings) -> Endpoint {
     let mut e = Endpoint::bind(spec, settings).expect("the endpoint is made");
-    e.start_accepting(std::process::id()).expect("the endpoint accepts");
+    e.start_accepting().expect("the endpoint accepts");
+    e.set_peer(std::process::id());
     e
 }
 
@@ -95,6 +106,21 @@ fn lines(n: usize) -> Vec<Entry> {
     }
     assert!(got.len() >= n, "the log has {} lines, wanted {n}: {got:?}", got.len());
     got
+}
+
+/// `open` for a peer line that the broker may not have read yet: tries again until the connection is let in.
+fn open_when_ready(path: &Path, host: &str, port: u16) -> (UnixStream, u8) {
+    for _ in 0..6000 {
+        let mut s = UnixStream::connect(path).unwrap();
+        s.set_read_timeout(Some(HANG)).unwrap();
+        let mut chosen = [0u8; 2];
+        if s.write_all(&[5, 1, 0]).is_ok() && s.read_exact(&mut chosen).is_ok() {
+            let code = ask(&mut s, 1, &domain(host), port);
+            return (s, code);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the endpoint never let the program in");
 }
 
 fn is_closed(s: &mut UnixStream) -> bool {
@@ -264,12 +290,15 @@ fn sec_072_a_peer_that_is_not_the_sandbox_is_closed_and_logged() {
     let f = fixture("broker-peer");
     let other = Sleeper(std::process::Command::new("sleep").arg("600").spawn().unwrap());
     let mut endpoint = Endpoint::bind(&spec(&f.dir, Grant::new().own("127.0.0.1", &[80])), settings(loopback())).unwrap();
-    endpoint.start_accepting(other.0.id()).unwrap();
-    let mut s = UnixStream::connect(endpoint.path()).unwrap();
-    s.set_read_timeout(Some(HANG)).unwrap();
-    assert!(is_closed(&mut s), "nothing is answered to a process that is not the sandbox's");
-    let log = lines(1);
-    assert_eq!(log[0].verdict, Verdict::Refused("not the sandbox's process".into()));
+    endpoint.start_accepting().unwrap();
+    for n in 1..=2 {
+        // no peer line yet, then one that names another process: both are refused
+        let mut s = UnixStream::connect(endpoint.path()).unwrap();
+        s.set_read_timeout(Some(HANG)).unwrap();
+        assert!(is_closed(&mut s), "nothing is answered to a process that is not the sandbox's");
+        assert_eq!(lines(n)[0].verdict, Verdict::Refused("not the sandbox's process".into()));
+        endpoint.set_peer(other.0.id());
+    }
 }
 
 // spec: SEC-074, SEC-077
@@ -395,16 +424,16 @@ fn sec_072_the_end_of_standard_input_ends_the_endpoint_and_its_connections() {
     let (mut parent_in, broker_in) = UnixStream::pair().unwrap();
     let (broker_out, parent_out) = UnixStream::pair().unwrap();
     let settings = settings(loopback());
-    let log_path = f.dir.join("connections.log");
+    let other_pid = 1;
     let broker = std::thread::spawn(move || {
-        let _place = connlog::testing::scoped(&log_path);
         let mut out = broker_out;
         serve(BufReader::new(broker_in), &mut out, settings)
     });
     write_spec(&mut parent_in, &spec(&f.dir, Grant::new().own("127.0.0.1", &[port]))).unwrap();
     let path = read_ready(parent_out, HANG).unwrap();
+    write_peer(&mut parent_in, other_pid).unwrap();
     write_peer(&mut parent_in, std::process::id()).unwrap();
-    let (mut s, code) = open(&path, "127.0.0.1", port);
+    let (mut s, code) = open_when_ready(&path, "127.0.0.1", port);
     assert_eq!(code, socks::SUCCEEDED);
     assert!(path.exists());
     parent_in.shutdown(std::net::Shutdown::Both).unwrap();
@@ -426,9 +455,7 @@ fn sec_072_a_broker_that_cannot_start_says_error_and_a_bad_peer_line_is_refused(
     assert_eq!(read_ready(parent_out, HANG), Err("the broker ended before it was ready".to_string()));
     assert_eq!(parse_ready("error the folder is gone"), Err("the broker could not start: the folder is gone".to_string()));
     assert_eq!(parse_ready("ready /a/b"), Ok(PathBuf::from("/a/b")));
-    assert!(read_peer(&mut io::Cursor::new(b"peer 0\n".to_vec())).is_err());
-    assert!(read_peer(&mut io::Cursor::new(b"peer x\n".to_vec())).is_err());
-    assert_eq!(read_peer(&mut io::Cursor::new(b"peer 41\n".to_vec())), Ok(41));
+    assert_eq!((parse_peer("peer 0"), parse_peer("peer x"), parse_peer("pear 4"), parse_peer("peer 41")), (None, None, None, Some(41)));
 }
 
 // spec: SEC-072
@@ -443,14 +470,15 @@ fn sec_072_the_spec_round_trips_exactly_and_never_shows_the_proxy_credentials() 
         .extra("git.example", &[22, 443])
         .approved(&["a.example:8443".to_string(), "*.b.example".to_string()]);
     for grant in [grant, Grant::any(), Grant::new()] {
-        let original = BrokerSpec { dir: PathBuf::from("/run/shale"), who: "git".into(), grant, proxy: Some(ProxySpec { host: "proxy.example".into(), port: 3128, authorization: Some("Basic c2VjcmV0".into()) }), budget: 7 };
+        let original =
+            BrokerSpec { dir: PathBuf::from("/run/shale"), who: "git".into(), grant: GrantSpec::from(&grant), proxy: Some(ProxySpec { host: "proxy.example".into(), port: 3128, authorization: Some("Basic c2VjcmV0".into()) }), budget: 7 };
         let mut wire = Vec::new();
         write_spec(&mut wire, &original).unwrap();
         assert_eq!(wire.iter().filter(|b| **b == b'\n').count(), 1, "one line");
         let back = read_spec(&mut BufReader::new(&wire[..])).unwrap();
         assert_eq!(back, original);
         for (host, port) in [("dav.example", 8443), ("x.cdn.example", 443), ("git.example", 22), ("a.example", 8443), ("a.example", 443), ("z.b.example", 443), ("evil.example", 443)] {
-            assert_eq!((back.grant.check(host, port), back.grant.is_own(host, port)), (original.grant.check(host, port), original.grant.is_own(host, port)), "{host}:{port}");
+            assert_eq!((back.grant.0.check(host, port), back.grant.0.is_own(host, port)), (grant.check(host, port), grant.is_own(host, port)), "{host}:{port}");
         }
         assert!(!format!("{back:?}").contains("c2VjcmV0"), "the credentials stay out of Debug");
     }
@@ -536,4 +564,20 @@ fn sec_071_with_an_upstream_proxy_the_broker_sends_the_connect_and_keeps_the_cre
     let endpoint = start(&refused, settings(Arc::new(|_, _| Vec::new())));
     assert_eq!(open(endpoint.path(), "dav.example", 8443).1, socks::HOST_UNREACHABLE);
     assert!(lines(2).iter().any(|l| matches!(&l.verdict, Verdict::Refused(w) if w.contains("407"))));
+}
+
+// spec: SEC-077
+#[test]
+fn sec_077_a_log_line_from_the_broker_is_written_by_the_app_and_other_lines_are_ignored() {
+    let f = fixture("broker-forward");
+    forward_log("ready /x/y");
+    forward_log("log {not json");
+    forward_log("log {\"who\":\"git\",\"host\":\"a.example\",\"port\":22,\"verdict\":\"sideways\",\"reason\":null,\"sent\":0,\"received\":0,\"ms\":0}");
+    assert!(connlog::read().is_empty());
+    forward_log("log {\"who\":\"git\",\"host\":\"a.example\",\"port\":22,\"verdict\":\"closed\",\"reason\":\"idle\",\"sent\":3,\"received\":4,\"ms\":5}\n");
+    let log = connlog::read();
+    assert_eq!(log.len(), 1);
+    assert_eq!((log[0].who.as_str(), log[0].port, log[0].sent, log[0].received, log[0].duration_ms), ("git", 22, 3, 4, 5));
+    assert_eq!(log[0].verdict, Verdict::Closed("idle".into()));
+    drop(f);
 }

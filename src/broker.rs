@@ -8,8 +8,11 @@
 //! **The protocol of the process** (ADR-0065, amendment of 2026-12-12), on its standard input and output, one line each:
 //! 1. the parent writes the [`BrokerSpec`] as one line of JSON ([`write_spec`]);
 //! 2. the broker makes the endpoint and answers `ready <path>` (or `error <reason>` and a failing exit);
-//! 3. the parent writes `peer <pid>`, the sandbox's process ([`write_peer`]); from then on only that process and the ones
+//! 3. the parent writes `peer <pid>`, the sandbox's process ([`write_peer`]), at any time after `ready`, again if the
+//!    process changes (the latest counts); until the first, every connection is refused; only that process and the ones
 //!    below it are let in;
+//!    every connection ends in a line `log <json>` ([`LogLine`]) on standard output, which the parent passes to
+//!    [`forward_log`], because the broker is confined and cannot write the log itself;
 //! 4. the end of standard input ends the broker, its endpoint and every connection.
 //!
 //! `shale --relay <path> %h %p` ([`relay_main`]) is ssh's `ProxyCommand`: a SOCKS5 client to the endpoint that then copies
@@ -25,6 +28,7 @@ mod splice;
 mod tests;
 mod wire;
 
+use crate::connlog::{self, Line, Verdict};
 use crate::grant::Grant;
 use endpoint::Endpoint;
 use serde::{Deserialize, Serialize};
@@ -34,8 +38,65 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// What a grant needs to be made again in the broker process: the grant itself, which is plain data.
-pub type GrantSpec = Grant;
+/// What a grant needs to be made again in the broker process: the grant itself, which is plain data, so the round trip is
+/// exact.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GrantSpec(pub Grant);
+
+impl From<&Grant> for GrantSpec {
+    fn from(grant: &Grant) -> GrantSpec {
+        GrantSpec(grant.clone())
+    }
+}
+
+impl From<Grant> for GrantSpec {
+    fn from(grant: Grant) -> GrantSpec {
+        GrantSpec(grant)
+    }
+}
+
+/// One line of the connection log as the broker process sends it (`log <json>` on its standard output): the broker is
+/// confined and has no data folder, so the app process writes the line (`forward_log`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogLine {
+    pub who: String,
+    pub host: String,
+    pub port: u16,
+    /// `allowed`, `refused` or `closed`
+    pub verdict: String,
+    /// why, for `refused` and `closed`
+    pub reason: Option<String>,
+    pub sent: u64,
+    pub received: u64,
+    pub ms: u64,
+}
+
+impl LogLine {
+    fn of(line: &Line<'_>) -> LogLine {
+        let (verdict, reason) = match &line.verdict {
+            Verdict::Allowed => ("allowed", None),
+            Verdict::Refused(why) => ("refused", Some(why.clone())),
+            Verdict::Closed(why) => ("closed", Some(why.clone())),
+        };
+        LogLine { who: line.who.into(), host: line.host.into(), port: line.port, verdict: verdict.into(), reason, sent: line.sent, received: line.received, ms: u64::try_from(line.duration.as_millis()).unwrap_or(u64::MAX) }
+    }
+}
+
+/// The app process's half: one line of the broker's standard output. A `log <json>` line is written to the connection log
+/// (SEC-077); any other line, or one that is not understood, is ignored.
+pub fn forward_log(line: &str) {
+    let Some(json) = line.trim_end().strip_prefix("log ") else { return };
+    let Ok(l) = serde_json::from_str::<LogLine>(json) else { return };
+    let why = l.reason.unwrap_or_default();
+    let verdict = match l.verdict.as_str() {
+        "allowed" => Verdict::Allowed,
+        "refused" => Verdict::Refused(why),
+        "closed" => Verdict::Closed(why),
+        _ => return,
+    };
+    connlog::record(&Line { who: &l.who, host: &l.host, port: l.port, verdict, sent: l.sent, received: l.received, duration: Duration::from_millis(l.ms) });
+}
 
 /// The upstream proxy of the person's system (ADR-0065 section 5.9). The broker connects to it and sends the `CONNECT`
 /// itself; its credentials stay in the broker.
@@ -137,9 +198,9 @@ fn read_spec<R: BufRead>(input: &mut R) -> Result<BrokerSpec, String> {
     serde_json::from_str(&line).map_err(|e| format!("the broker's instructions are not understood (line {} column {})", e.line(), e.column()))
 }
 
-fn read_peer<R: BufRead>(input: &mut R) -> Result<u32, String> {
-    let line = read_line_capped(input, "the sandbox's process")?;
-    line.strip_prefix("peer ").and_then(|n| n.trim().parse::<u32>().ok()).filter(|pid| *pid != 0).ok_or_else(|| "the second line is not `peer <pid>`".to_string())
+/// The process id of a `peer <pid>` line.
+fn parse_peer(line: &str) -> Option<u32> {
+    line.strip_prefix("peer ").and_then(|n| n.trim().parse::<u32>().ok()).filter(|pid| *pid != 0)
 }
 
 /// The broker over `input` and `out` (standard input and output in the process): bind, say `ready`, learn the sandbox's
@@ -149,16 +210,22 @@ pub(crate) fn serve<R: BufRead, W: Write>(mut input: R, out: &mut W, settings: S
     let mut endpoint = Endpoint::bind(&spec, settings)?;
     let path = endpoint.path().to_str().filter(|p| !p.contains(['\r', '\n'])).ok_or_else(|| "the endpoint's path is not text".to_string())?;
     writeln!(out, "ready {path}").and_then(|()| out.flush()).map_err(|e| format!("the answer could not be written: {e}"))?;
-    endpoint.start_accepting(read_peer(&mut input)?)?;
-    // the parent says nothing more; its end of the pipe closing is the end of the sandbox
-    let _ = io::copy(&mut input, &mut io::sink());
+    endpoint.start_accepting()?;
+    // `peer <pid>` lines come at any time (a spawn that is tried again writes another); the latest is the sandbox's process,
+    // and until the first every connection is refused. The end of the input is the end of the sandbox.
+    while let Ok(line) = read_line_capped(&mut input, "a line of the parent") {
+        if let Some(pid) = parse_peer(&line) {
+            endpoint.set_peer(pid);
+        }
+    }
     Ok(())
 }
 
 /// `shale --broker`: the exit code of the process.
 pub fn broker_main() -> i32 {
     let stdin = io::stdin();
-    let mut out = io::stdout().lock();
+    // not locked: the sessions print their log lines on the same output
+    let mut out = io::stdout();
     match serve(stdin.lock(), &mut out, Settings::system()) {
         Ok(()) => 0,
         Err(why) => {

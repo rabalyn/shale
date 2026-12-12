@@ -94,10 +94,15 @@ impl Endpoint {
         &self.path
     }
 
-    /// Begin to accept connections of process `sandbox` and the processes below it.
-    pub fn start_accepting(&mut self, sandbox: u32) -> Result<(), String> {
-        let listener = self.listener.take().ok_or_else(|| "the endpoint is already accepting".to_string())?;
+    /// The sandbox's process: only it and the processes below it are let in. The latest call counts; until the first, every
+    /// connection is refused.
+    pub fn set_peer(&self, sandbox: u32) {
         self.ctx.pid.store(sandbox, Ordering::Relaxed);
+    }
+
+    /// Begin to accept connections.
+    pub fn start_accepting(&mut self) -> Result<(), String> {
+        let listener = self.listener.take().ok_or_else(|| "the endpoint is already accepting".to_string())?;
         let (ctx, live) = (self.ctx.clone(), self.live.clone());
         let thread = std::thread::Builder::new().name("broker-accept".into()).spawn(move || accept_loop(&listener, &ctx, &live));
         self.accept = Some(thread.map_err(|e| format!("the broker could not start: {e}"))?);

@@ -14,8 +14,8 @@
 //! or closed by a limit. The line names the host and the port the program asked for, never a path.
 
 use super::socks::{self, Request};
-use super::{peer, sni, splice, ProxySpec};
-use crate::connlog::{self, Line, Verdict};
+use super::{peer, sni, splice, LogLine, ProxySpec};
+use crate::connlog::{Line, Verdict};
 use crate::grant::Grant;
 use crate::http_curl::normalize_host;
 use crate::netguard;
@@ -45,6 +45,10 @@ impl Default for Limits {
 /// How a name becomes addresses (`netguard::system_resolve` outside tests).
 pub type Resolver = Arc<dyn Fn(&str, u16) -> Vec<IpAddr> + Send + Sync>;
 
+/// Where the line of a connection goes: the broker process prints it on its standard output (`log <json>`), because it
+/// has no data folder; a test collects it.
+pub type Emit = Arc<dyn Fn(&LogLine) + Send + Sync>;
+
 /// What an endpoint needs besides its spec: the limits, the resolver and whether strangers are held to the public
 /// internet (`netguard::enforced()`, which a test turns off for its servers on this computer).
 #[derive(Clone)]
@@ -52,12 +56,21 @@ pub struct Settings {
     pub limits: Limits,
     pub resolve: Resolver,
     pub enforce: bool,
+    pub emit: Emit,
 }
 
 impl Settings {
     /// The real ones.
     pub fn system() -> Settings {
-        Settings { limits: Limits::default(), resolve: Arc::new(netguard::system_resolve), enforce: netguard::enforced() }
+        Settings { limits: Limits::default(), resolve: Arc::new(netguard::system_resolve), enforce: netguard::enforced(), emit: Arc::new(print_line) }
+    }
+}
+
+/// Print one line of the log for the app process, which writes it (`broker::forward_log`). A whole line goes out in one
+/// call, so lines of two connections do not mix.
+fn print_line(line: &LogLine) {
+    if let Ok(json) = serde_json::to_string(line) {
+        println!("log {json}");
     }
 }
 
@@ -76,9 +89,8 @@ pub struct Context {
     pub pid: AtomicU32,
     /// the endpoint ends: every connection ends with it
     pub stop: AtomicBool,
-    /// tests only: the connection log of the test that made the endpoint (its place is per thread, a session is another)
-    #[cfg(test)]
-    log_to: Option<std::path::PathBuf>,
+    /// where the line of each connection goes
+    emit: Emit,
 }
 
 impl Context {
@@ -94,8 +106,7 @@ impl Context {
             used: AtomicU64::new(0),
             pid: AtomicU32::new(0),
             stop: AtomicBool::new(false),
-            #[cfg(test)]
-            log_to: connlog::testing::current(),
+            emit: settings.emit,
         }
     }
 
@@ -121,11 +132,9 @@ impl Done {
     }
 }
 
-/// One line of the log (in a test, into the place of the test that made the endpoint).
+/// One line of the log, to where the endpoint sends them.
 fn record(ctx: &Context, line: &Line<'_>) {
-    #[cfg(test)]
-    let _place = ctx.log_to.as_deref().map(connlog::testing::scoped);
-    connlog::record(line);
+    (ctx.emit)(&LogLine::of(line));
 }
 
 /// Serve one accepted connection to its end and write its line of the log.
