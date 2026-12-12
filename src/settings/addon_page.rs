@@ -1,7 +1,6 @@
 //! The page of one add-on below Settings → Add-ons (EXT-232, EXT-233, EXT-234): built from the add-on's manifest, in this order and each section only when the add-on has
 //! it: `status` (name, version, state, the banner with Retry, what it may do, the way back to the switch), `settings` (the section of its `settings_schema` and the folders
-//! of its families), `accounts` (the accounts and their form) and `sink.<id>` for each sink (its fields, push and checks). The sections of the importers (`importer.<id>`,
-//! EXT-243) come with the row that moves them; the `status` also lists the links of the add-on that the host refused (EXT-240). An add-on that is switched off shows its fields as they are stored, read-only and dimmed, under the note
+//! of its families), `accounts` (the accounts and their form) and `sink.<id>` for each sink (its fields, push and checks). `importer.<id>` for each importer (its form, EXT-243). The `status` also lists the links of the add-on that the host refused (EXT-240). An add-on that is switched off shows its fields as they are stored, read-only and dimmed, under the note
 //! that offers to switch it on; one that is only in the index shows the note with the install button and no fields (EXT-187).
 
 use super::addon_tabs::{self, section_anchor, AddonKey, PageEntry, PageState};
@@ -13,6 +12,7 @@ use crate::app::ShaleApp;
 use crate::extension::app::page::{self, Page, Row};
 use crate::extension::app::AddonsApp;
 use crate::i18n::{tr, tr_args};
+use crate::importers::catalog::Importer;
 use crate::theme;
 use eframe::egui::{self, Context, Id, Ui};
 use shale_source_protocol::Manifest;
@@ -58,6 +58,8 @@ pub(super) fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
         out.push(Extra { id: section_anchor(&p.id, "status"), tab, label: p.name.clone(), help: "add-on page settings status".to_string() });
         if let Some(manifest) = app.manifest(&p.id).filter(|_| p.state != PageState::NotInstalled) {
             out.extend(accounts_extras(&manifest, &page::name_of(&p.id), tab, &p.id));
+            let importers = crate::importers::catalog::list(app.installer(), enabled).into_iter().filter(|i| i.addon == p.id);
+            out.extend(importers.flat_map(|i| importer_extras(&page::name_of(&p.id), tab, &p.id, &i)));
         }
     }
     out
@@ -81,6 +83,14 @@ fn refused_links_ui(ui: &mut Ui, app: &AddonsApp, id: &str) {
         let count = (refused.len() - MAX_REFUSED_SHOWN).to_string();
         theme::hint(ui, tr_args("addon-page-links-refused-more", &[("count", count.as_str())]));
     }
+}
+
+/// The words of an importer's form in the search (EXT-234, EXT-243): its heading and the labels of its fields, found as "<add-on>: <label>" and anchored on its section.
+fn importer_extras(name: &str, tab: SettingsTab, id: &str, importer: &Importer) -> Vec<Extra> {
+    let anchor = section_anchor(id, &importer.section());
+    let help = format!("import importer source folder archive {}", importer.decl.menu_label);
+    let labels = [importer.decl.name.clone(), tr("importer-page-read-from"), tr("importer-page-into-folder"), importer.decl.menu_label.clone()];
+    labels.into_iter().map(|label| Extra { id: anchor.clone(), tab, label: format!("{name}: {label}"), help: help.clone() }).collect()
 }
 
 /// A line of the status: the state and the version.
@@ -174,11 +184,16 @@ impl ShaleApp {
         let has_folders = manifest.as_ref().is_some_and(|m| !addons::renamable(m).is_empty());
         let (accounts, account_changed) = self.addon_accounts_ui(ui, id);
         changed |= account_changed;
+        let importers = self.importers_of(id);
+        for importer in &importers {
+            let anchor_id = section_anchor(id, &importer.section());
+            anchor(ui, &anchor_id, |ui| self.importer_form_ui(ui, importer.clone()));
+        }
         let sinks = self.addons_app.sink_decls(id);
         for decl in &sinks {
             changed |= anchor(ui, &section_anchor(id, &format!("sink.{}", decl.id)), |ui| self.sink_ui(ui, id, decl));
         }
-        if !(addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !sinks.is_empty()) {
+        if !(addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !importers.is_empty() || !sinks.is_empty()) {
             theme::hint(ui, tr_args("addon-page-no-settings", &[("name", entry.name.as_str())]));
         }
         changed

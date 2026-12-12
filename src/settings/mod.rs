@@ -35,6 +35,8 @@ mod font_picker;
 pub(crate) mod fonts;
 mod help;
 pub(crate) mod import;
+#[cfg(test)]
+mod importer_search_tests;
 mod latex;
 mod mail_social;
 #[cfg(test)]

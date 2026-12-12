@@ -427,7 +427,7 @@ The list of recent notifications is not a setting: it is `notifications.json` in
 Settings → Add-ons lists the add-ons that come with Shale and switches them on and off; the list of the ones that are on is a global setting, and what a
 vault uses and has allowed is kept in the vault's own file. **Each add-on has its own page** below Add-ons in the tab list, in the order of the names (the page of
 an add-on that is off or not installed is dimmed, and says how to turn it on): its settings, its accounts and the pushes of its sinks are on that page, and the
-Add-ons page has a link **Open the page of …** for each add-on. The search finds a setting on its page. Moving a setting to a page changed no key of the settings file.
+Add-ons page has a link **Open the page of …** for each add-on. The search finds a setting on its page. An add-on that brings an importer (the DokuWiki add-on) has its import form on its page too: **Read from**, **Into a new folder**, the import button and **Cancel**, as the Import dialog's button opens them (nothing of it is stored: naming the new folder is the permission for that one import). Moving a setting to a page changed no key of the settings file.
 
 | Key | Default | Where |
 |---|---|---|

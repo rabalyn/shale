@@ -208,6 +208,11 @@ addon-page-publishing-line = The settings of { $sink } are on the page of its ad
 addon-page-links-refused = Links not shown:
 addon-page-link-refused = { $name }: { $reason }
 addon-page-links-refused-more = and { $count } more
+importer-page-read-from = Read from
+importer-page-into-folder = Into a new folder
+importer-page-cancel = Cancel
+importer-page-another = Import another
+importer-page-no-vault = Open a vault first: the notes go into a new folder of it.
 
 # web clipper page #1093 (Settings → Web clipper, below Add-ons)
 clipper-page-name = Web clipper

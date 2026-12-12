@@ -207,6 +207,11 @@ addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seit
 addon-page-links-refused = Nicht angezeigte Links:
 addon-page-link-refused = { $name }: { $reason }
 addon-page-links-refused-more = und { $count } weitere
+importer-page-read-from = Lesen aus
+importer-page-into-folder = In einen neuen Ordner
+importer-page-cancel = Abbrechen
+importer-page-another = Noch einen importieren
+importer-page-no-vault = Öffne zuerst einen Vault: Die Notizen kommen in einen neuen Ordner darin.
 
 # Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
 clipper-page-name = Web-Clipper

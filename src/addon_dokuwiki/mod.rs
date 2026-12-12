@@ -7,9 +7,11 @@
 //! * [`kit`]: the rig: the add-on installed (shipped), the in-process launchers, a vault, the made-up wiki.
 //! * [`import_tests`]: the cases of IMP-088 to IMP-098 through the host: a tarball and a folder, the hostile input, the media, the rollback.
 //! * [`cli_tests`]: `import dokuwiki <source> --folder <folder>` (CLI-039).
+//! * [`page_tests`]: the form of the add-on page runs the import (EXT-243).
 //! * [`move_tests`]: the core keeps no DokuWiki name (EXT-143).
 
 mod cli_tests;
 mod import_tests;
 mod kit;
 mod move_tests;
+mod page_tests;

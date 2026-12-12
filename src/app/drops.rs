@@ -285,10 +285,10 @@ impl ShaleApp {
 
     /// The files the person chose with "Add files…" are added to the Import dialog (IMP-075).
     pub(crate) fn take_import_picks(&mut self, d: &mut ImportDialog) {
-        // the button of an importer: its dialog takes the place of this one (EXT-144)
+        // the button of an importer: its add-on's page takes the place of this dialog (EXT-244)
         if let Some(key) = d.importer.take() {
             if !self.open_importer(&key) {
-                d.error = Some("Open a vault first: an import writes a new folder of it.".into());
+                d.error = Some("That importer is not installed.".into());
             }
         }
         if let Some(picked) = self.pick.take(IMPORT_PICK) {
