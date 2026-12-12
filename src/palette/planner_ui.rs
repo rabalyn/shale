@@ -158,7 +158,7 @@ fn day_head(ui: &mut Ui, plan: &Planner, list: &EventList, day: i64, dim: bool) 
     if day == plan.cursor {
         rich = rich.strong().underline();
     }
-    ui.add(egui::Label::new(rich).sense(Sense::click())).clicked().then_some(Click::Day(day))
+    crate::clickable::clickable(ui, egui::Label::new(rich)).clicked().then_some(Click::Day(day))
 }
 
 /// One day as a column of blocks (Day and Week).

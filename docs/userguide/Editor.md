@@ -653,7 +653,7 @@ session), so the window never waits: it says "Loading …" first, and says why w
 read. The editor keeps the keyboard: moving the cursor, typing or **Esc** closes the preview. Press
 **Shift+K** again and the keyboard moves into the preview: **j / k** or **↓ / ↑** scroll,
 **Ctrl+D / Ctrl+U** or **PageDown / PageUp** scroll a page, **Enter** opens the link exactly as `gt`
-does (a missing note is created), **Ctrl+Enter** opens it in a new pane to the right of this
+does (for a missing note Shale asks where to make it), **Ctrl+Enter** opens it in a new pane to the right of this
 one (see [[Tabs]]; a web link opens in the browser as with Enter), and **Esc** closes the preview and gives the keyboard back to the
 editor, with the cursor where it was and the text unchanged. **Esc** always closes one layer, the
 innermost: a picture shown fullscreen in front of a preview or a peek closes first, the next Esc closes

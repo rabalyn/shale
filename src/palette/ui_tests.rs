@@ -93,7 +93,7 @@ fn pal_001_no_other_shortcut_fires_while_the_palette_is_open() {
 fn pal_005_a_folder_command_gets_the_selected_folder_else_the_notes_folder_else_the_root() {
     let mut w = W::new("folder-context");
     let log = w.record("rec");
-    w.app.palette.set_source("rec", vec![Command::new("rec", "f", "Work on a folder", "Rec", When::FolderContext), Command::new("rec", "e", "Edit the selection", "Rec", When::SelectionInEditor)]);
+    w.app.palette.set_source("rec", vec![Command::of_source("rec", "f", "Work on a folder", "Rec", When::FolderContext), Command::of_source("rec", "e", "Edit the selection", "Rec", When::SelectionInEditor)]);
     let run = |w: &mut W| {
         w.open_palette();
         w.type_text("Work on a folder");
