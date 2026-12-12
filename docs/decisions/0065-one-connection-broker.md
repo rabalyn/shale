@@ -263,3 +263,7 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
      process, its descendants by the parent chain, and any process of that group. The confined broker cannot read `/proc`,
      so git's helper processes are found by their group. Only a process of Shale's own session can join the group, and
      Landlock lets the other sandboxes connect to their own endpoint only.
+  4. **IMAP IDLE: "Tighten it".** An add-on must not hold a connection open for 30 minutes by writing `IDLE` alone. The
+     exemption from the idle timeout starts only when the server answers the add-on's `IDLE` with its continuation
+     (`+ …`). It ends with `DONE`, with the server's tagged reply, or with any other byte from the add-on. One IDLE lasts
+     at most 30 minutes from the continuation. Every other time, the 120 s idle timeout counts. SEC-078 has the details.
