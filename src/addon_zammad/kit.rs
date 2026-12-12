@@ -402,7 +402,21 @@ pub(crate) fn touch(s: &mut dyn Seed, id: u64, tick: u32, state: &str) {
 /// address is written to, but `zammad-hash` is the fingerprint of the owned text that holds it and the headings, so the fingerprint is
 /// made again from the text with the common address: it is still the fingerprint of the owned text, and a different one for a text that differs).
 pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeMap<String, String> {
-    notes.into_iter().map(|(path, text)| (path, rehash(&without_clock(&text.replace(base, "http://zammad.test"))))).collect()
+    notes.into_iter().map(|(path, text)| (path, rehash(&without_host_dates(&without_clock(&text.replace(base, "http://zammad.test")))))).collect()
+}
+
+/// The text without the dates the host stamps on a note an add-on makes (VAULT-069, VAULT-070): the `modified:` line of the front matter, and the
+/// `created:` of a person, which the host takes from the month folder. The built-in Zammad, whose notes the golden files hold, wrote neither. A
+/// ticket's own `created:` and `updated:` stay in the comparison.
+fn without_host_dates(text: &str) -> String {
+    let front = crate::markdown::front_matter_lines(text);
+    let person = text.starts_with("---\ntype: person\n");
+    text.split_inclusive('\n').enumerate().filter(|(i, line)| !(*i < front && (line.starts_with("modified:") || (person && line.starts_with("created:"))))).map(|(_, l)| l).collect()
+}
+
+/// `notes` as [`same_server`] compares them but for the address: without the dates the host stamps (see [`without_host_dates`]).
+pub(crate) fn without_dates(notes: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    notes.into_iter().map(|(path, text)| (path, without_host_dates(&text))).collect()
 }
 
 /// The text with the date and time of each article heading (`## 1. Max, 2026-11-01 10:00, mail`) replaced by `<time>`.

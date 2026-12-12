@@ -238,3 +238,13 @@ fn zam_067_the_crate_names_no_key_of_the_matching_and_no_family_but_its_own() {
         assert!(!text.contains("vault/read") && !text.contains("VAULT_READ"), "{name}");
     }
 }
+
+// spec: EXT-157
+#[test]
+fn ext_157_the_manifest_declares_the_note_types_of_the_notes_it_writes_and_every_one_is_usable() {
+    let m = manifest();
+    let (good, problems) = shale_source_protocol::usable_note_types("zammad", &m.note_types, &["email", "person"]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let values: Vec<&str> = good.iter().map(|t| t.value.as_str()).collect();
+    assert_eq!(values, ["zammad-ticket", "zammad-contact"], "the `type:` of a ticket note and of a contact note");
+}

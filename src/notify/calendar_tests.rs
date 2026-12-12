@@ -226,7 +226,7 @@ fn notif_086_the_calendar_view_active_in_the_focused_window_shows_the_reminder_s
     hl.frames(&mut app, 2);
     assert_eq!(app.notify.entries().count(), 0, "the view is showing it");
     // another tab active: the next one is delivered
-    app.show_view(crate::app::View::Graph, true);
+    app.show_view(crate::app::View::graph(), true);
     hl.frames(&mut app, 2);
     clock.store(START + 3600 - 900, Ordering::SeqCst);
     hl.frames(&mut app, 2);

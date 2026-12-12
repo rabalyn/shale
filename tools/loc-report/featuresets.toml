@@ -33,7 +33,7 @@ features = ["git", "gitsync", "history", "conflict", "contacts", "dms"]
 
 [[set]]
 name = "Search & navigation"
-features = ["search_all", "source_folders", "search_panel", "search_render", "search_sources", "search_form", "query_block", "bases", "linkage", "picker", "quick_switch", "name_match", "graph", "palette", "graph_tree", "fts_query"]
+features = ["search_all", "source_folders", "search_panel", "search_render", "search_sources", "search_form", "query_block", "bases", "linkage", "picker", "quick_switch", "name_match", "graph", "palette", "graph_tree", "fts_query", "note_types"]
 
 [[set]]
 name = "Mail"
@@ -65,7 +65,7 @@ features = [
 
 [[set]]
 name = "Background jobs & platform"
-features = ["main", "busy", "jobs", "scheduler", "program", "sandbox", "instance", "autostart", "update", "release_notes", "notify", "registry", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions", "digest", "encoding", "random", "today", "time", "oauth_loopback", "media_download", "image_cache", "html_markdown", "connect", "proc_run", "work_dir", "exe_paths", "connlog"]
+features = ["main", "busy", "jobs", "scheduler", "program", "sandbox", "instance", "autostart", "update", "release_notes", "notify", "registry", "opener", "remote_text", "limits", "finder_path", "console", "cli", "actions", "digest", "encoding", "random", "today", "time", "oauth_loopback", "media_download", "image_cache", "html_markdown", "connect", "connlog", "broker", "netlimits", "proc_run", "work_dir", "exe_paths"]
 
 [[set]]
 name = "Add-on platform"

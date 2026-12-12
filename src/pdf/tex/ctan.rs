@@ -17,14 +17,16 @@ use std::time::Duration;
 fn redirect_target(handle: &Handle, url: &str) -> Result<Option<String>, String> {
     let protos = if url.starts_with("http://") { "=http,https" } else { "=https" };
     // no redirect is followed (the address it leads to is only printed) and nothing is written but `/dev/null` (SEC-060)
-    // curl is pinned to a public address that the core checked, as for every hop of a download (SEC-066)
+    // curl is pinned to a public address that the core checked, as for every hop of a download (SEC-066); where there is a connection
+    // broker it has no network and the broker resolves and checks the host itself (SEC-071)
     let origin = crate::http_curl::check_url(url)?;
     let pin = crate::http_redirect::hop_pin(&origin, true, &crate::http_redirect::SYSTEM)?;
-    let mut policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url, output_dir: None, timeout: Duration::from_secs(60), max_bytes: None, read_also: &[] });
-    policy.target = pin.target;
-    let mut c = crate::program::confined("curl", &policy);
+    let fetch = crate::sandbox::curl::Fetch { url, output_dir: None, timeout: Duration::from_secs(60), max_bytes: None, read_also: &[] };
+    let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, pin.target, "ctan")?;
     c.args(["-q", "-sS", "--max-redirs", "0"]);
-    if let Some(arg) = &pin.resolve_arg {
+    if let Some(socket) = &endpoint {
+        c.args(crate::sandbox::curl::proxy_args(socket));
+    } else if let Some(arg) = &pin.resolve_arg {
         c.arg("--resolve").arg(arg);
     }
     c.args(["--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-time", "60", "-o"]).arg(null_device()).args(["-w", "%{http_code} %{redirect_url}\n"]).arg(url);
@@ -63,7 +65,9 @@ fn null_device() -> &'static str {
 /// The curl exit code and the HTTP status in a download error, if it has them.
 fn curl_code(err: &str) -> Option<u32> {
     let rest = &err[err.find("curl: (")? + "curl: (".len()..];
-    rest[..rest.find(')')?].parse().ok()
+    let code: i32 = rest[..rest.find(')')?].parse().ok()?;
+    // through the connection broker a dead mirror is exit 97 and the broker's reply (SEC-071): the exit code of a direct connection
+    u32::try_from(crate::sandbox::curl::unbrokered_exit(code, rest)).ok()
 }
 
 fn http_status(err: &str) -> Option<u32> {

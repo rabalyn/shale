@@ -189,7 +189,7 @@ fn lay_038_the_panels_of_a_note_have_button_cursors_and_hover_looks() {
 
 #[test]
 fn lay_038_the_main_views_have_button_cursors_and_hover_looks() {
-    for (name, view) in [("graph", View::Graph), ("boards", View::Boards), ("mail", View::mail()), ("feeds", View::social(None))] {
+    for (name, view) in [("graph", View::graph()), ("boards", View::Boards), ("mail", View::mail()), ("feeds", View::social(None))] {
         check(name, |w| {
             if name == "boards" {
                 // the cards of a board have no hover look yet; the scene is the view with no board, as it was before the guide was the demo vault
