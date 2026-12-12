@@ -40,7 +40,7 @@ fn pal_042_the_event_step_lists_todays_events_now_and_next_first_and_filters() {
     assert_eq!(lines.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["2", "1", "0", "planner", "none"], "the rows, then Planner and No event; no Refresh while the data is fresh");
     assert_eq!(lines[0].2, "Work", "the calendar is the tag");
     assert_eq!(titles(&l, &l.typed("morrow")), ["Tomorrow"], "typing filters over the next year, not only today");
-    let stale = EventList { as_of: Some("10:00".into()), ..l.clone() };
+    let stale = EventList { as_of: Some(1_000), ..l.clone() };
     assert_eq!(stale.lines("").last().unwrap().0, "refresh");
 }
 
@@ -171,12 +171,12 @@ fn pal_042_the_step_in_the_box_lists_the_same_lines_as_the_list() {
 #[test]
 fn tpl_084_new_rows_keep_the_selection_on_the_same_event_and_else_take_the_first_line() {
     let old = list(vec![row("Alpha", TODAY, 9, 1), row("Bravo", TODAY, 10, 1)]);
-    let stale = EventList { as_of: Some("08:00".into()), ..old.clone() };
+    let stale = EventList { as_of: Some(1_000), ..old.clone() };
     let mut p = super::Palette::default();
     let ctx = eframe::egui::Context::default();
     p.ask(super::Step::Event { label: "Event".into(), list: stale.clone() });
     p.finish_call(&ctx);
-    assert_eq!(p.event_state(), Some((1, Some("08:00".to_string()))));
+    assert_eq!(p.event_state(), Some((1, Some(1_000))));
     // the second line (Bravo) is selected; a new event comes in before it and the "as of" line goes
     p.open.as_mut().unwrap().sel = 1;
     let new = EventList { rows: vec![row("Alpha", TODAY, 9, 1), row("Aaa", TODAY, 8, 1), row("Bravo", TODAY, 10, 1)], as_of: None, generation: 2, ..old };

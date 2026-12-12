@@ -121,20 +121,12 @@ impl ShaleApp {
         }
     }
 
-    /// The "as of" text of the step: the time of the oldest load when a calendar is older than it should be (TPL-084).
-    fn event_as_of(&self) -> Option<String> {
-        self.calendar.stale_as_of().map(|at| {
-            let (_, secs) = t::utc_to_local(at);
-            format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60)
-        })
-    }
-
     /// The rows of the event step from the calendars as Shale has them; no request is made (TPL-084).
     fn event_list(&mut self) -> EventList {
         self.sync_own_addresses();
         let today = t::today();
         let events = self.calendar.meeting_events(today - SEARCH_DAYS, today + SEARCH_DAYS);
-        EventList { rows: events.iter().map(Self::event_row).collect(), today, now: t::now(), week_monday: self.cfg.week_starts_monday, as_of: self.event_as_of(), generation: self.calendar.generation }
+        EventList { rows: events.iter().map(Self::event_row).collect(), today, now: t::now(), week_monday: self.cfg.week_starts_monday, as_of: self.calendar.stale_as_of(), generation: self.calendar.generation }
     }
 
     /// The step that asks for the event (TPL-081).
@@ -149,7 +141,7 @@ impl ShaleApp {
             self.calendar.refresh_remote();
         }
         let Some((generation, as_of)) = self.palette.event_state() else { return };
-        if generation != self.calendar.generation || as_of != self.event_as_of() {
+        if generation != self.calendar.generation || as_of != self.calendar.stale_as_of() {
             let list = self.event_list();
             self.palette.replace_event_list(list);
         }

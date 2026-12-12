@@ -288,8 +288,13 @@ pub struct CalendarStore {
     again: HashSet<String>,
     /// when each CalDAV calendar was last loaded (its own sync timer)
     last_sync: HashMap<String, Instant>,
-    /// when each calendar was last loaded successfully (TPL-084)
-    pub(crate) loaded: HashMap<String, Instant>,
+    /// when each calendar was last loaded successfully, UTC seconds of `time::now` (TPL-084); a test sets it to any time it likes
+    pub(crate) loaded: HashMap<String, i64>,
+    /// tests: a load of a CalDAV calendar is only counted, no job starts (DEV-130)
+    #[cfg(test)]
+    pub(crate) fake_sync: bool,
+    #[cfg(test)]
+    pub(crate) sync_calls: usize,
     /// version tag of each CalDAV calendar at its last load, and the day the loaded range starts
     known: HashMap<String, (String, i64)>,
     /// CalDAV calendars the server says this account can't change
@@ -382,6 +387,10 @@ impl CalendarStore {
             again: HashSet::new(),
             last_sync: HashMap::new(),
             loaded: HashMap::new(),
+            #[cfg(test)]
+            fake_sync: false,
+            #[cfg(test)]
+            sync_calls: 0,
             known: HashMap::new(),
             read_only: HashSet::new(),
             fixes: Default::default(),
@@ -461,6 +470,13 @@ impl CalendarStore {
             self.reload_local();
             return;
         };
+        #[cfg(test)]
+        {
+            if self.fake_sync {
+                self.sync_calls += 1;
+                return;
+            }
+        }
         self.last_sync.insert(s.id.clone(), Instant::now());
         let wait = if quiet { LISTED_AFTER } else { Duration::ZERO };
         let task = if self.running.contains_key(&s.id) { None } else { self.busy.begin_listed_after(CAL_SYNC.with(&s.id), format!("Syncing the calendar “{}”…", s.name), wait) };
@@ -536,7 +552,7 @@ impl CalendarStore {
             match r {
                 Ok(sync) => {
                     let (_, secs) = t::utc_to_local(t::now());
-                    self.loaded.insert(id.clone(), Instant::now());
+                    self.loaded.insert(id.clone(), t::now());
                     match sync.read_only {
                         Some(true) => {
                             self.read_only.insert(id.clone());
@@ -580,11 +596,6 @@ impl CalendarStore {
             self.generation += 1;
         }
         changed
-    }
-
-    /// How long ago the calendar `id` was loaded, none when it was not since Shale started (TPL-084).
-    pub fn synced_ago(&self, id: &str) -> Option<Duration> {
-        self.loaded.get(id).map(Instant::elapsed)
     }
 
     pub fn is_loading(&self) -> bool {

@@ -304,8 +304,10 @@ fn step_header(ui: &mut Ui, open: &Open) {
     match &a.step {
         Step::Person { picked, .. } => theme::hint(ui, if picked.is_empty() { crate::i18n::tr("palette-person-none") } else { crate::i18n::tr_args("palette-person-picked", &[("names", picked.join(", ").as_str())]) }),
         Step::Event { list, .. } => {
-            if let Some(at) = &list.as_of {
-                theme::hint(ui, crate::i18n::tr_args("palette-event-as-of", &[("time", at.as_str())]));
+            if let Some(at) = list.as_of {
+                let (_, secs) = crate::time::utc_to_local(at);
+                let time = format!("{:02}:{:02}", secs / 3600, secs % 3600 / 60);
+                theme::hint(ui, crate::i18n::tr_args("palette-event-as-of", &[("time", time.as_str())]));
             }
             if open.text.trim().is_empty() {
                 theme::hint(ui, crate::i18n::tr("palette-event-today"));

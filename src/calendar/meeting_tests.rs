@@ -146,3 +146,15 @@ fn cal_047_when_all_invited_own_addresses_declined_the_event_is_declined() {
     let anon = store_with(&dir.to_path_buf(), "b", "ada", &vevent("who", today, 9, &attendee("ada@example.com", "DECLINED")));
     assert!(!anon.meeting_events(today, today)[0].declined);
 }
+
+// spec: TPL-084
+#[test]
+fn tpl_084_a_calendar_loaded_longer_ago_than_its_interval_gives_the_stamp_of_that_load() {
+    let dir = test_dir::TestDir::new("tpl-084-stale");
+    let mut store = store_with(&dir.to_path_buf(), "a", "ada", "");
+    let old = t::now() - 7200;
+    store.loaded.insert("a".into(), old);
+    assert_eq!(store.stale_as_of(), Some(old), "the same value on every call, whatever the time is");
+    store.loaded.insert("a".into(), t::now());
+    assert_eq!(store.stale_as_of(), None, "a load that is done makes it fresh");
+}

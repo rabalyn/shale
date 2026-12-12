@@ -41,8 +41,8 @@ pub struct EventList {
     pub now: i64,
     /// the setting `week_starts_monday` (CAL-046)
     pub week_monday: bool,
-    /// "as of <time>" when the data is older than it should be (TPL-084)
-    pub as_of: Option<String>,
+    /// the time (UTC seconds) the data is from when it is older than it should be: the step says "as of" it (TPL-084)
+    pub as_of: Option<i64>,
     /// the generation of the calendar store the rows were made from: the box makes them again when it moves (TPL-084)
     pub generation: u64,
 }

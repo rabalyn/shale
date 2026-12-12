@@ -244,7 +244,7 @@ impl CalendarStore {
         }
     }
 
-    /// The time the shown data is from when it is older than it should be, UTC seconds (TPL-084): a CalDAV calendar whose last load is more
+    /// The time the shown data is from when it is older than it should be, UTC seconds (TPL-084): the stamp of the oldest load, which is the same until a load is done: a CalDAV calendar whose last load is more
     /// than its sync interval ago (an hour when it only loads by hand). The oldest such load.
     pub fn stale_as_of(&self) -> Option<i64> {
         let now = t::now();
@@ -252,9 +252,9 @@ impl CalendarStore {
             .iter()
             .filter(|s| s.enabled && !s.is_local())
             .filter_map(|s| {
-                let ago = self.synced_ago(&s.id)?.as_secs() as i64;
+                let loaded = *self.loaded.get(&s.id)?;
                 let limit = (if s.sync_minutes == 0 { 60 } else { i64::from(s.sync_minutes) }) * 60;
-                (ago > limit).then_some(now - ago)
+                (now - loaded > limit).then_some(loaded)
             })
             .min()
     }

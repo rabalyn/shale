@@ -96,10 +96,10 @@ impl Palette {
         self.asked = Some(step);
     }
 
-    /// The generation and the "as of" text of the list of the event step that is open (TPL-084), none when no event step is.
-    pub fn event_state(&self) -> Option<(u64, Option<String>)> {
+    /// The generation and the "as of" time of the list of the event step that is open (TPL-084), none when no event step is.
+    pub fn event_state(&self) -> Option<(u64, Option<i64>)> {
         match &self.open.as_ref()?.step.as_ref()?.step {
-            Step::Event { list, .. } => Some((list.generation, list.as_of.clone())),
+            Step::Event { list, .. } => Some((list.generation, list.as_of)),
             _ => None,
         }
     }
