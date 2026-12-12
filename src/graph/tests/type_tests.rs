@@ -99,7 +99,7 @@ fn alternating(count: usize) -> Vec<GraphNode> {
         .map(|i| {
             let ticket = i % 2 == 1;
             let key = format!("{}{i:04}.md", if ticket { "T" } else { "N" });
-            GraphNode { label: key.clone(), rel: Some(PathBuf::from(&key)), key, kind: FileKind::Note, day: Some(20_000 - i as i64), ty: if ticket { "zammad/ticket" } else { "note" }.to_string() }
+            GraphNode { label: key.clone(), rel: Some(PathBuf::from(&key)), key, kind: FileKind::Note, day: Some(20_000 - i as i64), modified_day: None, ty: if ticket { "zammad/ticket" } else { "note" }.to_string() }
         })
         .collect()
 }
@@ -110,7 +110,7 @@ fn with_tickets() -> Registry {
 }
 
 fn want<'a>(registry: &'a Registry, filter: &'a GraphFilter, newest: bool) -> build::Wanted<'a> {
-    build::Wanted { show_missing: true, show_orphans: true, focus: None, limit: Some(500), left_out: &[], filter, newest, registry }
+    build::Wanted { show_missing: true, show_orphans: true, focus: None, limit: Some(500), left_out: &[], filter, newest, registry, by: DateBy::Created }
 }
 
 fn counts(nodes: &[GraphNode]) -> (usize, usize) {

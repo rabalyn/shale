@@ -1,6 +1,7 @@
 //! What the graph shows: the notes and links of the vault, cut down to the local graph, without the
 //! unlinked notes if asked, and limited to the most linked notes (LINK-029).
 
+use super::dates::DateBy;
 use crate::note_types::Registry;
 use crate::vault::{GraphNode, Vault};
 use crate::vault_state::GraphFilter;
@@ -74,6 +75,8 @@ pub(super) struct Wanted<'a> {
     pub newest: bool,
     /// the note types there are (LINK-049)
     pub registry: &'a Registry,
+    /// the date the notes' day is: the day they were created or last changed (LINK-056)
+    pub by: DateBy,
 }
 
 /// The graph as it is built: the notes of the years and months that are on (LINK-034) without the ones left out (LINK-030), before
@@ -83,6 +86,11 @@ pub(super) fn build(vault: &Vault, want: &Wanted) -> Built {
     let (mut nodes, edges) = vault.graph(want.show_missing);
     // the type of each note is worked out here, when the graph is built, never when it is drawn (LINK-049)
     for n in &mut nodes {
+        // the rings go by one date: the day of a node is that one, and the other is dropped, so two builds of one graph are the same graph (LINK-056)
+        let modified = n.modified_day.take();
+        if want.by == DateBy::Modified {
+            n.day = modified;
+        }
         n.ty = match &n.rel {
             Some(rel) => want.registry.classify(n.kind, false, vault.type_value_of(rel).as_deref()).to_string(),
             None => crate::note_types::MISSING.to_string(),

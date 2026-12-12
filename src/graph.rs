@@ -3,16 +3,19 @@
 mod back;
 mod build;
 pub(crate) mod colours;
+mod dates;
 mod filter_ui;
 mod follow;
 pub(crate) mod left_out;
 mod menu;
 pub(crate) mod rings;
 mod rings_draw;
+mod rings_spread;
 mod rings_weeks;
 mod sync_ui;
 pub(crate) mod views;
 
+pub(crate) use crate::graph::dates::DateBy;
 pub(crate) use crate::graph::rings::Layout;
 use crate::note_types::colours::TypeColour;
 use crate::note_types::Registry;
@@ -113,6 +116,14 @@ pub struct GraphView {
     menu_target: Option<String>,
     /// how the notes are laid out: the view's own (LINK-031, LINK-042); changed by `set_layout`
     layout: Layout,
+    /// the date the year rings go by: the view's own, part of its look (LINK-056); changed by `set_rings_by`
+    dates: DateBy,
+    /// when saves that only gave `modified:` another value make the graph again, while the rings go by that date (LINK-056)
+    watch: dates::Watch,
+    /// when `watch` wants to look again: the frame asks to be drawn then
+    wake: Option<Instant>,
+    /// the notes in the slices of the weeks and days the rings show: the places for the zoom and the move to them (LINK-056)
+    spread: rings_spread::Spread,
     /// the years and months that are off, the number of the most linked and the limit on the links: the view's own (LINK-034 to LINK-036, LINK-042); changed by `set_filter`
     filter: GraphFilter,
     /// whether the weeks of the rings start on Monday, as the calendar setting has it (LINK-038)
@@ -218,6 +229,10 @@ impl GraphView {
             left_out: vec![],
             menu_target: None,
             layout: Layout::Force,
+            dates: DateBy::Created,
+            watch: Default::default(),
+            wake: None,
+            spread: Default::default(),
             filter: GraphFilter::default(),
             week_monday: true,
             follow: false,
@@ -245,7 +260,7 @@ impl GraphView {
 
     /// What a pull and a push copy and a file keeps of the view (LINK-043, LINK-044).
     pub(crate) fn look(&self) -> views::Look {
-        views::Look::new(self.layout, views::own_part(&self.filter), self.follow).with_colours(self.colouring.mode)
+        views::Look::new(self.layout, views::own_part(&self.filter), self.follow).with_colours(self.colouring.mode).by(self.dates)
     }
 
     /// The title of the view: its name (LINK-042).
@@ -266,6 +281,18 @@ impl GraphView {
         self.pos.clear();
         self.run = Run::default();
         self.auto_fit = true;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// Let the year rings go by this date (LINK-056): the notes' days, the years and months of the filter and the month focus all follow it, so
+    /// the graph is made again. A change is saved later (LINK-044). Whether it changed.
+    pub(crate) fn set_rings_by(&mut self, dates: DateBy) -> bool {
+        if self.dates == dates {
+            return false;
+        }
+        self.dates = dates;
+        self.built = None;
         self.save.changed(crate::scheduler::now());
         true
     }
@@ -299,10 +326,11 @@ impl GraphView {
     /// only, LINK-043.)
     pub(crate) fn set_look(&mut self, look: &views::Look) -> bool {
         let layout = self.set_layout(look.layout());
+        let dates = self.set_rings_by(look.dates());
         let filter = self.set_filter(look.filter.clone());
         let follow = self.set_follow(look.follow);
         let colours = self.set_colours(look.colours());
-        layout | filter | follow | colours
+        layout | dates | filter | follow | colours
     }
 
     /// Take an earlier version of this view (LINK-045): its name too, when it had one.
@@ -333,6 +361,7 @@ impl GraphView {
     pub(crate) fn apply(&mut self, click: &GraphClick) -> bool {
         match click {
             GraphClick::Layout(layout) => self.set_layout(*layout),
+            GraphClick::RingsBy(dates) => self.set_rings_by(*dates),
             GraphClick::Filter(filter) => {
                 // a change the person made is a step of the history (LINK-054)
                 let before = views::own_part(&self.filter);
@@ -437,9 +466,20 @@ impl GraphView {
             self.depth_key = self.depth;
             self.built = None;
         }
+        // a save that only gave `modified:` another value moves no epoch: with the rings going by that date it makes the graph again, once the
+        // typing has settled (LINK-056)
+        let now = crate::scheduler::now();
+        if self.layout == Layout::Rings && self.dates == DateBy::Modified {
+            match self.watch.poll(vault.modified_edits(), now) {
+                dates::Poll::Rebuild => self.built = None,
+                dates::Poll::Wait(at) => self.wake = Some(at),
+                dates::Poll::Idle => {}
+            }
+        }
         let state = (vault.uid, epoch);
         if self.built != Some(state) {
             self.built = Some(state);
+            self.watch.built(vault.modified_edits(), now);
             self.rebuild(vault);
         } else if recolour {
             self.recolour();
@@ -458,6 +498,7 @@ impl GraphView {
             filter: &self.filter,
             newest: self.layout == Layout::Rings,
             registry: &self.types,
+            by: self.dates,
         };
         #[cfg(test)]
         {
@@ -491,6 +532,8 @@ impl GraphView {
         self.dragging = None;
         self.run = Run::default();
         self.rings = Some(arranged);
+        // the notes of the weeks and days the rings show lie in their slices (LINK-056)
+        self.respread();
     }
 
     /// The links a busy note leaves out in the year rings (LINK-036), worked out with the places.
@@ -622,8 +665,12 @@ impl GraphView {
         self.relax(STEP_BUDGET);
         let fitting = self.fit(rect, compact);
         let gliding = self.glide_step();
-        if self.moving() || fitting || gliding {
+        let spreading = self.spread_step();
+        if self.moving() || fitting || gliding || spreading {
             ui.ctx().request_repaint();
+        }
+        if let Some(at) = self.wake.take() {
+            ui.ctx().request_repaint_after(at.saturating_duration_since(crate::scheduler::now()));
         }
         self.wheel(ui, &resp, rect);
         let cam = Cam { center: rect.center() + self.offset, zoom: self.zoom };
@@ -727,7 +774,7 @@ impl GraphView {
         let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
         let mut out = None;
         // the compact graph has no line above it: its menu is where the layout is switched (LINK-031); every menu has the Filter submenu (LINK-048)
-        let shown = compact.then_some(menu::Compact { layout: self.layout, colours: self.colouring.mode, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
+        let shown = compact.then_some(menu::Compact { layout: self.layout, colours: self.colouring.mode, dates: self.dates, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
         let filtering = menu::Filtering { filter: &self.filter, facts: &self.facts, history: &self.history, swatches: self.type_swatches() };
         resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, &filtering, shown.as_ref()));
         out
@@ -758,6 +805,13 @@ impl GraphView {
             ui.menu_button(format!("Layout: {}", self.layout.label()), |ui| click = menu::layouts(ui, self.layout));
             let mode = self.colouring.mode;
             ui.menu_button(colours::button_text(mode), |ui| click = colours::choices(ui, mode));
+            if self.layout == Layout::Rings {
+                let by = ui.menu_button(format!("{}: {}", dates::RINGS_BY, self.dates.label()), |ui| menu::dates(ui, self.dates));
+                by.response.on_hover_text(dates::RINGS_BY_TIP);
+                if let Some(c) = by.inner.flatten() {
+                    click = Some(c);
+                }
+            }
             if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.type_swatches()) {
                 click = Some(c);
             }
@@ -1059,6 +1113,8 @@ pub enum GraphClick {
     BringAllBack,
     /// lay the graphs out like this (LINK-031)
     Layout(Layout),
+    /// the year rings of the view go by this date (LINK-056)
+    RingsBy(DateBy),
     /// the filter of the graphs is now this (LINK-034 to LINK-036)
     Filter(GraphFilter),
     /// follow the open note, or not: a switch of the view (LINK-040)
@@ -1934,10 +1990,12 @@ mod tests {
     mod back_tests;
     mod calendar_tests;
     mod colour_tests;
+    mod dates_tests;
     mod filter_tests;
     mod follow_tests;
     mod left_out_tests;
     mod rings_tests;
+    mod spread_tests;
     mod type_tests;
     mod views_tests;
 

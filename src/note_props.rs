@@ -139,6 +139,17 @@ fn prefix_day(rel: &Path) -> Option<i64> {
 /// The years a `created:` day may lie in to count as a date: a placeholder such as `0001-01-01` is none.
 const DAY_YEARS: std::ops::RangeInclusive<i32> = 1900..=2999;
 
+/// The calendar day a note's body was last changed, for the year rings that go by the modified date (LINK-056): the date part of `modified:`
+/// as written (no time zone is applied), for an import (a note with a `type:`) else its `updated:` ([`known_modified`] has the same order),
+/// else the local day of the file time (`file_time`, UTC seconds): unlike a creation day, a file time is a fair answer to when a note last
+/// changed. A value that cannot be read falls to the next; a year before 1900 or after 2999 is none.
+pub fn modified_day(text: &str, file_time: Option<i64>) -> Option<i64> {
+    let ok = |d: &i64| DAY_YEARS.contains(&civil_from_days(*d).0);
+    let day_of = |key: &str| value(text, key).and_then(|v| crate::time::parse_ymd(v.split(['T', ' ']).next().unwrap_or(""))).filter(ok);
+    let updated = value(text, "type").is_some().then(|| day_of("updated")).flatten();
+    day_of("modified").or(updated).or_else(|| file_time.map(|t| crate::time::utc_to_local(t).0).filter(ok))
+}
+
 /// The calendar day a note was created, as the person wrote it (the day number of its date, no time zone is applied): the date
 /// part of `created:` (`2026-11-23` of `2026-11-23T23:50:00-08:00`), for an import (a note with a `type:`) first its `date:`, else its `start:`
 /// (an event), then `created:` (the keys of [`created_keys`]), else the `YYMMDD_` prefix of the name, else the month folder of an add-on
@@ -405,6 +416,26 @@ mod tests {
         assert_eq!(created_day(Path::new("261117_Plan.md"), "body"), day(2026, 11, 17), "the name prefix");
         assert_eq!(created_day(Path::new("261117_Plan.md"), "---\ncreated: 2025-01-02\n---\n"), day(2025, 1, 2), "created: first");
         assert_eq!(created_day(Path::new("261117_Plan.md"), "---\ncreated: soon\n---\n"), day(2026, 11, 17), "an unreadable value falls back");
+    }
+
+    // spec: LINK-056
+    #[test]
+    fn link_056_the_day_of_the_last_change_is_modified_as_written_then_updated_of_an_import_then_the_file_time() {
+        let day = |y, m, d| Some(days_from_civil(y, m, d));
+        let m = |v: &str| modified_day(&format!("---\nmodified: {v}\n---\nbody\n"), None);
+        assert_eq!(m("2026-11-23T23:50:00-08:00"), day(2026, 11, 23), "the day as written");
+        assert_eq!(m("2024-02-29"), day(2024, 2, 29));
+        assert_eq!(m("2023-02-29"), None, "no such day");
+        assert_eq!(m("0001-01-01"), None, "a placeholder is no date");
+        let ticket = "---\ntype: zammad-ticket\nupdated: 2025-02-03T11:00:00Z\n---\n";
+        assert_eq!(modified_day(ticket, None), day(2025, 2, 3), "an import: updated:");
+        assert_eq!(modified_day("---\nupdated: 2025-02-03T11:00:00Z\n---\n", None), None, "a note without a type has no older key");
+        let both = "---\ntype: zammad-ticket\nupdated: 2025-02-03\nmodified: 2025-03-04\n---\n";
+        assert_eq!(modified_day(both, None), day(2025, 3, 4), "modified: first");
+        let noon = local_to_utc(days_from_civil(2024, 6, 15), 12 * 3600);
+        assert_eq!(modified_day("body", Some(noon)), day(2024, 6, 15), "the file time is the last resort");
+        assert_eq!(modified_day("---\nmodified: soon\n---\n", Some(noon)), day(2024, 6, 15), "an unreadable value falls to the file time");
+        assert_eq!(modified_day("body", None), None);
     }
 
     // spec: VAULT-045, VAULT-046

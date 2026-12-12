@@ -6,7 +6,7 @@
 //! side panel `side`, and every other view that is open.
 
 use super::colours::Mode;
-use super::{GraphView, Layout};
+use super::{DateBy, GraphView, Layout};
 use crate::vault_state::{GraphFilter, VaultSettings};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -101,7 +101,7 @@ pub fn shown(name: &str) -> &str {
 }
 
 /// What a view looks like and what a pull or a push copies besides it (LINK-043): the layout by the name the settings use for it, the
-/// filter and the follow switch, and the colour mode, which a pull and a push do not copy. Not the zoom, the position or the switches of the tab.
+/// filter, the follow switch and the date the year rings go by (LINK-056), and the colour mode, which a pull and a push do not copy. Not the zoom, the position or the switches of the tab.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(default)]
 pub struct Look {
@@ -110,11 +110,14 @@ pub struct Look {
     pub follow: bool,
     /// how the notes are filled (LINK-051): the view's own look, saved in its file, but not copied by Pull and Push
     pub colours: String,
+    /// the date the year rings go by, by its name (none in the file: created, LINK-056)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub rings_by: String,
 }
 
 impl Look {
     pub fn new(layout: Layout, filter: GraphFilter, follow: bool) -> Look {
-        Look { layout: layout.name().to_string(), filter, follow, colours: Mode::Off.name().to_string() }
+        Look { layout: layout.name().to_string(), filter, follow, colours: Mode::Off.name().to_string(), rings_by: String::new() }
     }
 
     /// The look with this colour mode.
@@ -127,13 +130,22 @@ impl Look {
         Mode::from_name(&self.colours)
     }
 
+    /// The look with the year rings going by `by` (LINK-056).
+    pub fn by(self, by: DateBy) -> Look {
+        Look { rings_by: by.name().to_string(), ..self }
+    }
+
+    pub fn dates(&self) -> DateBy {
+        DateBy::from_name(&self.rings_by)
+    }
+
     pub fn layout(&self) -> Layout {
         Layout::from_name(&self.layout)
     }
 
     /// The look of a file that is read: a layout this version knows, a filter inside its ranges (LINK-046).
     fn checked(self) -> Look {
-        Look { layout: self.layout().name().to_string(), filter: own_part(&self.filter.clamped()), follow: self.follow, colours: self.colours().name().to_string() }
+        Look { layout: self.layout().name().to_string(), filter: own_part(&self.filter.clamped()), follow: self.follow, colours: self.colours().name().to_string(), rings_by: self.dates().name().to_string() }
     }
 }
 
@@ -538,7 +550,7 @@ impl Graphs {
         problems
     }
 
-    /// Pull: `into` takes the layout and the filter of `from` (LINK-043); whether it changed.
+    /// Pull: `into` takes the layout, the date of the rings and the filter of `from` (LINK-043, LINK-056); whether it changed.
     pub fn pull(&mut self, into: &GraphId, from: &GraphId) -> bool {
         if into == from {
             return false;
@@ -546,12 +558,13 @@ impl Graphs {
         let Some(look) = self.view(from).map(GraphView::look) else { return false };
         let Some(view) = self.view_mut(into) else { return false };
         let layout = view.set_layout(look.layout());
+        let dates = view.set_rings_by(look.dates());
         let filter = view.set_filter(look.filter);
         if filter {
             // the whole filter was replaced: the steps no longer lead anywhere (LINK-054)
             view.history.clear();
         }
-        layout | filter
+        layout | dates | filter
     }
 
     /// Push: `to` takes the layout and the filter of `from` (LINK-043); whether it changed.
