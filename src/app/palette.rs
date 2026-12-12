@@ -104,6 +104,7 @@ impl ShaleApp {
         if !self.palette.is_open() {
             // the flow is over, answered or cancelled: the template's questions go with it (TPL-004)
             self.palette_handlers.remove(super::templates::SOURCE);
+            self.palette_handlers.remove(super::person_link::SOURCE);
         }
         if !self.palette.is_open() && matches!(self.modal, Some(Modal::Palette)) {
             self.modal = None;

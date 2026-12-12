@@ -300,6 +300,10 @@ mod outside_open;
 pub(crate) mod palette;
 mod palette_commands;
 pub mod panes;
+mod person_link;
+#[cfg(test)]
+mod person_link_tests;
+mod person_note;
 mod pick;
 mod rescan;
 mod rescan_watch;
@@ -2161,7 +2165,7 @@ impl ShaleApp {
     /// Make the note (or drawing) `typed` in `folder` as [`ShaleApp::create_note_with`] does, and
     /// say so, without opening it. `typed` may have folders (a red link, VAULT-018).
     fn make_note(&mut self, folder: &Path, typed: &str, text: Option<&str>) -> Option<PathBuf> {
-        let name = self.with_date_prefix(typed);
+        let name = self.with_date_prefix_in(folder, typed);
         self.vault.as_ref()?;
         let content = if let Some(text) = text {
             Some(text.to_string())
@@ -2173,6 +2177,10 @@ impl ShaleApp {
             None
         };
         let made = self.write_note(|root| note_create::create_path(root, folder, &name, content.as_deref()));
+        if let Ok(rel) = &made {
+            // a note in an own address book has no date prefix and has `created:` (PPL-023)
+            self.stamp_book_note(rel);
+        }
         self.say_made(made, typed)
     }
 
@@ -2180,8 +2188,11 @@ impl ShaleApp {
     /// [`note_create::create`] (PAL-024), with the date prefix of CFG-043, and say so, without opening it.
     pub(crate) fn make_single_note(&mut self, folder: &Path, name: &str) -> Option<PathBuf> {
         let typed = name.trim().replace('/', "-");
-        let named = if typed.is_empty() && !self.cfg.date_prefix_new_notes { None } else { Some(self.with_date_prefix(if typed.is_empty() { "Untitled" } else { &typed })) };
+        let named = if typed.is_empty() && !self.cfg.date_prefix_new_notes { None } else { Some(self.with_date_prefix_in(folder, if typed.is_empty() { "Untitled" } else { &typed })) };
         let made = self.write_note(|root| note_create::create(root, folder, named.as_deref()));
+        if let Ok(rel) = &made {
+            self.stamp_book_note(rel);
+        }
         self.say_made(made, if typed.is_empty() { "Untitled" } else { &typed })
     }
 
@@ -2787,9 +2798,17 @@ impl ShaleApp {
         }
         let _tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty();
+        // a note moved into an own address book becomes a person note without its date prefix (PPL-024)
+        let person = self.person_move(rel, into)?;
+        let plain = into.join(rel.file_name().unwrap_or_default());
+        let renamed = person.as_ref().map(|p| p.to.clone()).filter(|to| *to != plain);
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
-        let (to, changed) = v.move_into(rel, into).map_err(|e| e.to_string())?;
+        let (to, changed) = match renamed {
+            Some(to) => v.rename(rel, &to, true).map(|changed| (to, changed)),
+            None => v.move_into(rel, into),
+        }
+        .map_err(|e| e.to_string())?;
         let failed = v.failed_rewrites.clone();
         self.after_move(rel, &to, is_dir, &changed.changed);
         let failed = self.rewrite_reasons(failed);
@@ -2803,6 +2822,11 @@ impl ShaleApp {
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
         self.toast(format!("Moved “{name}” to {place}{}{}{}", links_message(&changed), formula_problems(&changed), self.left_addons_notice(rel, &to)));
         self.remember_open_files();
+        // the note edit takes the lock on the vault's files itself, so it is let go first
+        drop(_tree);
+        if let Some(p) = &person {
+            self.make_person_note(&to, p.created.as_deref());
+        }
         Ok(to)
     }
 
@@ -3690,7 +3714,7 @@ impl ShaleApp {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),
                 Action::OpenFormula { rel } => self.open_formula_on_svg(&rel),
-                Action::OpenLink { target, heading, from, new_tab } => self.open_link(&target, heading, from, new_tab),
+                Action::OpenLink { target, heading, from, new_tab } => self.open_link_asking(&target, heading, from, new_tab),
                 Action::PaperlessPick { id, title, note, flip } => {
                     if let Some(ctx) = self.ctx.clone() {
                         self.dms_pick(id, &title, &note, flip, &ctx);

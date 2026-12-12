@@ -29,3 +29,17 @@ settings-language = Language
 settings-language-system = System
 settings-language-not-found = { $tag } (not found)
 settings-language-failed = { $file }: { $reason }
+
+# templates #1204
+link-make-title = Make “{ $name }”
+link-make-use = Use { $name } ({ $why })
+link-make-same-email = same e-mail
+link-make-same-name = same name
+link-make-person = New person in { $book } (no date prefix)
+link-make-note = New note in { $folder }
+link-make-another = New note in another folder…
+link-make-folder = Make “{ $name }” in
+link-make-root = the top of the vault
+link-attendees-heading = Attendees
+person-created-failed = Could not write the date it was made into “{ $name }”: { $why }
+person-move-taken = “{ $folder }” already has a “{ $name }”
