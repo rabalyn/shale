@@ -1111,8 +1111,6 @@ mod tests {
     #[test]
     fn edit_016_hidden_markup_takes_no_width_so_the_text_after_it_sits_where_it_does_without_the_markup() {
         // (marked line, the same line without the markup, where to look, whether the text after the markup is looked at too)
-        // (the long markup of a link is folded up: forty hidden characters take about two pixels, no gap one sees; a short marker
-        // of up to four characters stays at a point, up to about two pixels, as before #1210)
         let cases: [(&str, &str, &str, bool); 9] = [
             ("- [[261212_Sebastian Reisinger and more|Sebastian]] x", "- Sebastian x", "Sebastian", true),
             ("- [[a long target name of thirty chars]] x", "- a long target name of thirty chars x", "target", true),
@@ -1125,7 +1123,7 @@ mod tests {
             ("## H x", "H x", "H", false),
         ];
         for (marked, plain, probe, tail) in cases {
-            let room = 3.0;
+            let room = 1.0;
             let (a, b) = (x_of(marked, probe), x_of(plain, probe));
             assert!((a - b).abs() <= room, "{marked:?}: the text is at x {a}, without the markup at {b}");
             if tail {
