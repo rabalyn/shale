@@ -242,20 +242,6 @@ impl Store {
         e.packages().all(|p| self.dir(p).join("typst.toml").is_file())
     }
 
-    /// The bytes of a file of an installed package (`@preview/name:version`, the path inside it), none for anything else: a
-    /// package of another namespace, one that is not installed, a path that leaves the package.
-    pub fn read(&self, namespace: &str, name: &str, version: &str, path: &str) -> Option<Vec<u8>> {
-        let safe = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && s != "." && s != "..";
-        if namespace != "preview" || !safe(name) || !safe(version) {
-            return None;
-        }
-        let rel = Path::new(path);
-        if !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
-            return None;
-        }
-        crate::fsutil::read(self.root.join("preview").join(name).join(version).join(rel)).ok()
-    }
-
     /// Fetch, check and unpack what an entry pins that is not installed yet. Each archive must have the pinned SHA-256 (a mismatch is an
     /// error and nothing is unpacked), must unpack with the checks of [`crate::unpack`] (no path out of the folder, no link, sizes
     /// limited), must hold no WebAssembly plugin and must be the package it is said to be (its `typst.toml`). The folder appears at its

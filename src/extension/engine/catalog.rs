@@ -20,7 +20,7 @@ pub struct Engine {
     pub decl: EngineDecl,
     /// The helper program of the add-on.
     pub helper: PathBuf,
-    /// What the manifest allows the helper (EXT-009): the sandbox of a run is made from it.
+    /// What the manifest asks for (EXT-009): an engine gets none of the network and the programs whatever it asks (EXT-224), and the host logs that it asked.
     pub capabilities: Capabilities,
     /// The add-on is switched on (Settings → Add-ons); an engine of one that is off is listed but does not run.
     pub on: bool,
@@ -30,11 +30,6 @@ impl Engine {
     /// `<addon-id>/<id>`: the key everywhere (EXT-043).
     pub fn key(&self) -> String {
         format!("{}/{}", self.addon, self.decl.id)
-    }
-
-    /// Why this engine does not run, plainly, when its add-on is switched off: none while it is on.
-    pub fn off_reason(&self) -> Option<String> {
-        (!self.on).then(|| format!("{} is switched off: turn it on in Settings → Add-ons.", self.addon_name))
     }
 }
 

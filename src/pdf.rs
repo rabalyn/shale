@@ -9,8 +9,7 @@ pub(crate) mod export_dialog;
 pub(crate) mod export_fonts;
 pub(crate) mod note_export;
 pub(crate) mod tex;
-// the Typst prototype (ADR-0053): its writer is tested in every build, its compiler only exists with `--features typst`
-#[cfg(any(test, feature = "typst"))]
+// the Typst engine (ADR-0053, ADR-0073): the writer and the export are Shale's, the compiler is the Typst add-on
 pub(crate) mod typst;
 pub(crate) mod view;
 pub(crate) mod write;

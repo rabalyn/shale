@@ -240,6 +240,8 @@ pub struct AddonsApp {
     pending: bool,
     /// The pushes and checks of the sinks and what the page of Settings → Publishing keeps of them (EXT-133, EXT-140).
     pub sinks: super::sink::state::SinksState,
+    /// The checks of the engines of the installed add-ons, which their pages draw (EXT-221).
+    pub engine_checks: super::engine::state::Checks,
     /// The installer's list and manifests, kept (EXT-155): the installer in `env` is this one.
     cached: Rc<Cached>,
     /// Every sink of every installed add-on, with its add-on's name, built from `cached` when its generation changed (EXT-155).
@@ -283,6 +285,7 @@ impl AddonsApp {
             batch_done: false,
             pending: false,
             sinks: Default::default(),
+            engine_checks: Default::default(),
             cached,
             sink_cache: RefCell::new(None),
             offered: Vec::new(),
@@ -317,6 +320,11 @@ impl AddonsApp {
         let installer = system_installer(&data_root);
         // pattern-ok: experimental add-ons are offered by a development build only (EXT-086)
         AddonsApp::new(Env { installer, launchers: launchers::system(data_root.clone()), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
+    }
+
+    /// The data folder (`userdirs::data_dir()`) the add-ons' folders are below; the input folder of an engine's compile is made in it (EXT-223).
+    pub fn data_root(&self) -> &Path {
+        &self.env.data_root
     }
 
     /// How add-ons come to this system (EXT-036, EXT-037).

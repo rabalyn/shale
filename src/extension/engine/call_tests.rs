@@ -1,45 +1,45 @@
 //! The one call of the compile service against the add-ons the host knows (EXT-221, EXT-227): with no engine to use nothing is started and nothing is left behind.
 
-use super::call::{check_engine, compile, today_option, Run};
-use super::folder::InputFolder;
+use super::call::{check_job, ticket, today_option};
 use super::run::EngineError;
-use crate::busy::Cancel;
 use crate::extension::app::testkit::{strings, with_manifest, with_settings};
 use crate::extension::engine::catalog::Missing;
 use shale_source_protocol::EngineAccepts;
-use test_dir::TestDir;
 
 const ENGINE: &str = "\n[[engines]]\nid = \"typst\"\nname = \"Typst\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = { wall_seconds = 60, max_pages = 2000, max_bytes = 536870912 }\n";
 
-fn run(cancel: &Cancel) -> Run<'_> {
-    Run { cancel, progress: &|_| {}, options: Default::default() }
-}
-
 // spec: EXT-227
 #[test]
-fn ext_227_a_compile_with_no_engine_to_use_says_why_starts_nothing_and_removes_the_folder() {
-    let cancel = Cancel::default();
-    let dir = TestDir::new("engine-call-missing");
+fn ext_227_a_ticket_with_no_engine_to_use_says_why_and_makes_no_folder() {
     let none = with_settings("engine-call-none", "");
-    let input = InputFolder::create(&dir.join("data")).unwrap();
-    let base = input.dirs().base.clone();
-    let got = compile(&none.app, &strings(&["paper"]), &EngineAccepts::Typst, input, run(&cancel));
-    assert_eq!(got, Err(EngineError::Missing(Missing::NotInstalled)));
-    assert!(!base.exists());
+    let made = ticket(&none.app, &strings(&["paper"]), &EngineAccepts::Typst);
+    assert!(matches!(made, Err(EngineError::Missing(Missing::NotInstalled))));
     // an engine of an add-on that is switched off
     let off = with_manifest("engine-call-off", "paper", "name = \"Paper\"", ENGINE);
-    let input = InputFolder::create(&dir.join("data")).unwrap();
-    let got = compile(&off.app, &[], &EngineAccepts::Typst, input, run(&cancel));
-    assert_eq!(got, Err(EngineError::Missing(Missing::Off { addon: "paper".into(), addon_name: "Paper".into() })));
+    let made = ticket(&off.app, &[], &EngineAccepts::Typst);
+    assert!(matches!(made, Err(EngineError::Missing(Missing::Off { ref addon, ref addon_name })) if addon == "paper" && addon_name == "Paper"));
+    // (nothing was made below the data folder of either)
+    assert!(!none.data.join("shale").join("engines").exists() && !off.data.join("shale").join("engines").exists());
+}
+
+// spec: EXT-223
+#[test]
+fn ext_223_a_ticket_makes_the_folder_below_the_data_folder_and_removes_it_when_it_is_dropped() {
+    let f = with_manifest("engine-call-ticket", "paper", "name = \"Paper\"", ENGINE);
+    let mut made = ticket(&f.app, &strings(&["paper"]), &EngineAccepts::Typst).unwrap_or_else(|e| panic!("{e}"));
+    let base = made.folder().dirs().base.clone();
+    assert!(base.starts_with(&f.data) && base.join("in").is_dir() && base.join("out").is_dir(), "{}", base.display());
+    drop(made);
+    assert!(!base.exists(), "the folders of a ticket that was not used are gone");
 }
 
 // spec: EXT-221
 #[test]
 fn ext_221_an_engine_that_is_not_there_or_is_off_is_not_asked_for_its_version() {
-    let cancel = Cancel::default();
     let f = with_manifest("engine-call-check", "paper", "name = \"Paper\"", ENGINE);
-    assert_eq!(check_engine(&f.app, &strings(&["paper"]), "paper/other", &cancel), Err(EngineError::Missing(Missing::NotInstalled)));
-    assert!(matches!(check_engine(&f.app, &[], "paper/typst", &cancel), Err(EngineError::Missing(Missing::Off { .. }))));
+    assert!(matches!(check_job(&f.app, &strings(&["paper"]), "paper/other"), Err(EngineError::Missing(Missing::NotInstalled))));
+    assert!(matches!(check_job(&f.app, &[], "paper/typst"), Err(EngineError::Missing(Missing::Off { .. }))));
+    assert!(check_job(&f.app, &strings(&["paper"]), "paper/typst").is_ok());
 }
 
 // spec: EXT-222

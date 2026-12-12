@@ -17,9 +17,8 @@ fn ext_220_the_engines_of_an_installed_add_on_are_kept_with_their_key_helper_and
     assert_eq!((e.key().as_str(), e.addon_name.as_str(), e.decl.output.clone(), e.decl.limits.wall_seconds, e.on), ("paper/typst", "Paper", EngineOutput::Pdf, 60, true));
     assert_eq!(Some(&e.helper), f.app.installer().helper("paper").as_ref());
     assert!(e.capabilities.network, "the fixture's manifest says what the helper may do, and the sandbox is made from it");
-    assert_eq!(e.off_reason(), None);
     let off = f.app.engines(&[]);
-    assert!(!off[0].on && off[0].off_reason().unwrap().contains("Paper is switched off"), "{:?}", off[0].off_reason());
+    assert!(!off[0].on, "the engine of an add-on that is off is listed, marked off");
     assert_eq!(find(&on, "paper/typst"), Some(e));
     assert_eq!(find(&on, "paper/other"), None);
     assert_eq!(find(&on, "typst"), None, "the key has the add-on's id");

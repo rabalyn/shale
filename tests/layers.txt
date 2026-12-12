@@ -208,6 +208,7 @@ time base
 today base
 trash shared
 tree_rows shared
+typst_engine shell
 ui_text shared
 undo shared
 unlinked feature

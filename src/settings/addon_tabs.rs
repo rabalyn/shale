@@ -113,7 +113,7 @@ pub fn list(app: &AddonsApp, enabled: &[String]) -> Vec<PageEntry> {
     ordered(pages)
 }
 
-/// The anchor of a section of an add-on's page (EXT-232, EXT-235): `status`, `settings`, `accounts`, `importer.<id>`, `sink.<id>`.
+/// The anchor of a section of an add-on's page (EXT-232, EXT-235): `status`, `settings`, `accounts`, `importer.<id>`, `sink.<id>`, `engine.<id>`.
 pub fn section_anchor(addon: &str, section: &str) -> String {
     format!("addon-page.{addon}.{section}")
 }

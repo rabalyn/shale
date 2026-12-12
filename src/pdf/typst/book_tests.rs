@@ -43,7 +43,7 @@ fn vault(tag: &str, own_bib: &str) -> (Vault, TestDir) {
 }
 
 fn opts(include_books: bool) -> ExportOptions {
-    ExportOptions { typst: Some("thesis"), include_books, ..ExportOptions::for_note() }
+    ExportOptions { typst: Some("thesis"), include_books, engine: Some(super::test_engine::fresh()), ..ExportOptions::for_note() }
 }
 
 /// The position of `needle` in `source`, which must be there.
@@ -89,7 +89,7 @@ fn typ_005_labels_embeds_pictures_and_citations_work_over_the_whole_book_with_on
     assert_eq!(s.matches("#bibliography(").count(), 1, "{s}");
     assert!(at(s, "#bibliography(") > at(s, "== Inner"));
     assert!(s.contains("#cite(<knuth84>, supplement: [p. 12])"), "{s}");
-    assert_eq!(w.files.get("refs.bib").map(|b| String::from_utf8_lossy(b).contains("knuth84")), Some(true));
+    assert_eq!(w.files.get("refs.bib").map(|b| String::from_utf8_lossy(b.text()).contains("knuth84")), Some(true));
     assert!(w.warnings.is_empty(), "{:?}", w.warnings);
 }
 
@@ -105,7 +105,7 @@ fn typ_005_a_book_of_its_own_is_a_part_with_labels_of_its_own_and_shares_the_one
     assert!(s.contains("Chapter <sec:b1-intro>") && s.contains("#ref(<sec:b1-intro>)"), "{s}");
     // its citation is in the one bibliography, whose file holds the keys of both books
     assert!(s.contains("#cite(<own>)"), "{s}");
-    let bib = String::from_utf8_lossy(w.files.get("refs.bib").unwrap()).into_owned();
+    let bib = String::from_utf8_lossy(w.files.get("refs.bib").unwrap().text()).into_owned();
     assert!(bib.contains("knuth84") && bib.contains("@book{own"), "{bib}");
     assert_eq!(s.matches("#bibliography(").count(), 1);
 }

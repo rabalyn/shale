@@ -7,7 +7,7 @@ use std::path::Path;
 use test_dir::TestDir;
 
 fn opts() -> ExportOptions {
-    ExportOptions { typst: Some("thesis"), ..ExportOptions::for_note() }
+    ExportOptions { typst: Some("thesis"), engine: Some(super::test_engine::fresh()), ..ExportOptions::for_note() }
 }
 
 // spec: TYP-007
@@ -59,7 +59,7 @@ fn typ_008_a_book_has_the_fonts_of_its_top_note_and_a_chapters_own_font_is_a_war
     std::fs::write(book.join("One.md"), "# One\n\nZplain **Zbold**.\n").unwrap();
     std::fs::write(book.join("Two.md"), "---\nprint-font: Test Sans\n---\n# Two\n\ntext\n").unwrap();
     let v = Vault::open(&e.root).unwrap();
-    let options = ExportOptions { typst: Some("thesis"), ..e.opts(Values::default()) };
+    let options = ExportOptions { typst: Some("thesis"), engine: Some(super::test_engine::fresh()), ..e.opts(Values::default()) };
     let w = write_book(&v, Path::new("Book"), &options, None).unwrap();
     assert!(w.source.contains("#set text(font: (\"Test Serif\", \"Libertinus Serif\"))"), "{}", w.source);
     assert!(w.warnings.iter().any(|m| m.contains("Two") || m.contains("print-font")), "a chapter's own font is said: {:?}", w.warnings);

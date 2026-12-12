@@ -98,6 +98,83 @@ fn pdf_export_book_docx(fx: &mut Fixtures) -> Prep {
     }))
 }
 
+// ---- the Typst engine (EXT-228, ADR-0073) -------------------------------------------------------
+// The export through Typst is Shale's writer and the folder it prepares, and the compile in the Typst add-on. The scenarios take the three parts apart: the writer and the
+// folder preparation alone (always), the start of the add-on's helper with its `engine/check` (the process start), and the whole export through the add-on (the numbers to
+// compare with the in-process compile of the releases before the move). The last two need the add-on installed and are skipped with the reason without it.
+
+/// The engine that only fills its folder: what the export does besides the compile, with the counts of the folder asserted.
+struct FillOnly(crate::extension::engine::folder::InputFolder);
+
+impl crate::pdf::typst::compile::Engine for FillOnly {
+    fn compile(mut self: Box<Self>, input: &crate::pdf::typst::compile::Input<'_>, _: &crate::busy::Cancel) -> Result<crate::pdf::typst::compile::Compiled, Vec<String>> {
+        crate::typst_engine::fill(&mut self.0, input).map_err(|e| vec![e])?;
+        let prepared = self.0.prepared();
+        // a file that the host has already is linked, never copied (EXT-223): the benchmark folders are on one volume
+        assert!(prepared.written > 0 && prepared.copied == 0, "{prepared:?}");
+        black_box(prepared);
+        Ok(crate::pdf::typst::compile::Compiled { pdf: Vec::new(), pages: 0, warnings: Vec::new() })
+    }
+}
+
+fn typst_options(engine: crate::pdf::typst::compile::Slot) -> crate::pdf::export::ExportOptions {
+    crate::pdf::export::ExportOptions { typst: Some("thesis"), engine: Some(engine), ..crate::pdf::export::ExportOptions::for_note() }
+}
+
+/// The writer and the preparation of the folder for the long note, without the compile.
+fn typst_folder_note(fx: &mut Fixtures) -> Body {
+    let g = fx.vault(Size::Large);
+    let vault = super::scenarios::open(&g);
+    let text = fx.long_text(Size::Large);
+    let data = fx.scratch("typst-folder");
+    Box::new(move || {
+        let folder = crate::extension::engine::folder::InputFolder::create(&data).expect("the folder of the compile");
+        let opts = typst_options(crate::pdf::typst::compile::Slot::new(FillOnly(folder)));
+        black_box(crate::pdf::export::export_note_until(&vault, &g.long_note, &text, &opts, None).expect("the note is written and its folder prepared"));
+    })
+}
+
+/// The Typst add-on as the window would find it, switched on: its engine's ticket, or why there is none here.
+fn typst_addons() -> Result<crate::extension::app::AddonsApp, String> {
+    let data = crate::userdirs::data_dir().ok_or("this computer has no data folder")?;
+    let addons = crate::extension::app::AddonsApp::real(data);
+    crate::typst_engine::slot(&addons, &enabled_typst()).map(drop).map_err(|e| format!("{e} (the Typst add-on has to be installed next to the program or in Settings → Add-ons)"))?;
+    Ok(addons)
+}
+
+fn enabled_typst() -> Vec<String> {
+    vec![crate::pdf::typst::ADDON_ID.to_string()]
+}
+
+/// The start of the add-on's helper and its `engine/check`: the process start of a compile, on its own.
+fn typst_engine_check(_: &mut Fixtures) -> Prep {
+    let addons = typst_addons()?;
+    Ok(Box::new(move || {
+        let job = crate::extension::engine::call::check_job(&addons, &enabled_typst(), "typst/typst").expect("the engine of the Typst add-on");
+        black_box(job.run(&crate::busy::Cancel::default()).expect("the engine answers"));
+    }))
+}
+
+fn pdf_export_note_typst(fx: &mut Fixtures) -> Prep {
+    let addons = typst_addons()?;
+    let g = fx.vault(Size::Large);
+    let vault = super::scenarios::open(&g);
+    let text = fx.long_text(Size::Large);
+    Ok(Box::new(move || {
+        let engine = crate::typst_engine::slot(&addons, &enabled_typst()).expect("the engine of the Typst add-on");
+        black_box(crate::pdf::export::export_note_until(&vault, &g.long_note, &text, &typst_options(engine), None).expect("the note exports through Typst"));
+    }))
+}
+
+fn pdf_export_book_typst(fx: &mut Fixtures) -> Prep {
+    let addons = typst_addons()?;
+    let vault = super::scenarios::open(&fx.vault(Size::Large));
+    Ok(Box::new(move || {
+        let engine = crate::typst_engine::slot(&addons, &enabled_typst()).expect("the engine of the Typst add-on");
+        black_box(crate::pdf::book_export::export_book_made(&vault, Path::new("Area 00"), &typst_options(engine), None).expect("the book exports through Typst").bytes);
+    }))
+}
+
 fn pdf_render(fx: &mut Fixtures) -> Body {
     let vault = super::scenarios::open(&fx.vault(Size::Large));
     let pdf = book_of(&vault, "Area 01");
@@ -257,6 +334,10 @@ pub fn list() -> Vec<Scenario> {
         m("import.docx.big", 2, false, import_docx_big),
         p("pdf.export.note.long", 5, true, pdf_export_note),
         p("pdf.export.book.large", 3, true, pdf_export_book),
+        p("pdf.typst.folder.note", 5, false, typst_folder_note),
+        m("pdf.typst.engine.check", 5, false, typst_engine_check),
+        m("pdf.export.note.typst", 3, false, pdf_export_note_typst),
+        m("pdf.export.book.typst", 2, false, pdf_export_book_typst),
         m("pdf.export.book.docx", 3, false, pdf_export_book_docx),
         p("pdf.render.book", 3, false, pdf_render),
         p("pdf.tex.blocks.long", 20, false, tex_blocks),

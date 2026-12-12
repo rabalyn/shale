@@ -41,7 +41,7 @@ fn chat_001_the_matrix_client_is_a_default_cargo_feature_that_a_build_can_leave_
     let cargo = read("Cargo.toml");
     let features = table(&cargo, "features");
     assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:matrix-sdk-base\", \"dep:matrix-sdk-ui\", \"dep:futures-util\", \"dep:tokio\", \"dep:mime\"]"), "{features}");
-    assert!(features.contains("default = [\"typst\", \"matrix\"]"), "the Matrix client is on by default, with `typst` (#843, ADR-0053)");
+    assert!(features.contains("default = [\"matrix\"]"), "the Matrix client is on by default (#843); the Typst feature is gone, the compiler is the Typst add-on (ADR-0073)");
     let deps = table(&cargo, "dependencies");
     for krate in ["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui", "futures-util", "tokio"] {
         let line = declaration(&deps, krate);
@@ -92,12 +92,12 @@ fn chat_002_aws_lc_rs_is_the_one_crypto_implementation_and_ring_is_gone() {
 #[test]
 fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check_the_build_without_it() {
     let land = read("scripts/land.sh");
-    assert!(land.contains("cargo clippy -q --all-targets --locked --no-default-features --features typst -- -D warnings"), "the build without the feature is checked");
+    assert!(land.contains("cargo clippy -q --all-targets --locked --no-default-features -- -D warnings"), "the build without the feature is checked");
     assert!(land.contains("cargo_test_locked --release --locked ||"), "a release landing tests the release build, which has the feature");
     assert!(!land.contains("--features matrix"), "the feature is on by default, so no step asks for it");
     let cross = read("scripts/cross-check.sh");
     for target in ["x86_64-pc-windows-gnu", "aarch64-apple-darwin"] {
-        for features in ["", "--no-default-features --features typst "] {
+        for features in ["", "--no-default-features "] {
             assert!(cross.contains(&format!("cargo clippy --all-targets --locked {features}--target {target} -- -D warnings")), "{target} {features}");
         }
     }
@@ -110,13 +110,9 @@ fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check
     assert!(check.contains("run: cargo test --release --locked --no-run\n"));
     assert_eq!(check.matches("run: cargo test --release --locked\n").count(), 2);
     let ci = read(".forgejo/workflows/ci.yml");
-    for step in [
-        "cargo clippy --all-targets --locked -- -D warnings",
-        "cargo clippy --all-targets --locked --no-default-features --features typst -- -D warnings",
-        "cargo build --release --locked",
-        "cargo test --release --locked",
-        "bash scripts/coverage-check.sh",
-    ] {
+    for step in
+        ["cargo clippy --all-targets --locked -- -D warnings", "cargo clippy --all-targets --locked --no-default-features -- -D warnings", "cargo build --release --locked", "cargo test --release --locked", "bash scripts/coverage-check.sh"]
+    {
         assert!(ci.contains(step), "{step}");
     }
     assert!(read("scripts/coverage-check.sh").contains("cargo llvm-cov --locked --lcov"), "the coverage job measures through the script");

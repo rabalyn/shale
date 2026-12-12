@@ -330,3 +330,17 @@ fn ext_240_the_status_lists_the_links_that_were_refused_with_their_reason_the_fi
     let mut ok = W::new("p240-ok", with_manifest("pages-240-ok", "paper", "", "\n[[links]]\nplace = \"view.chat\"\nlabel = \"Fine\"\n"), &["paper"], SettingsTab::addon("paper"));
     assert!(ok.shows("Switch and permissions:") && !ok.shows("Links not shown"), "{:?}", ok.hl.text);
 }
+
+const ENGINE: &str = "\n[[engines]]\nid = \"typst\"\nname = \"Typst\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = { wall_seconds = 60, max_pages = 2000, max_bytes = 536870912 }\n";
+
+// spec: EXT-221
+#[test]
+fn ext_221_the_page_of_an_add_on_with_an_engine_shows_the_engine_disabled_with_the_reason_when_its_helper_does_not_speak_engines() {
+    // (the helper of the fixture says hello without the protocol feature `engines`)
+    let mut w = W::new("engine", with_manifest("pages-engine", "paper", "name = \"Paper\"", ENGINE), &["paper"], SettingsTab::addon("paper"));
+    crate::ui_test_support::poll_until("the check of the engine has ended", || w.shows("Typst is disabled"));
+    assert!(w.shows("do not fit") && w.shows("Check Typst"), "the reason of EXT-030 and the button to ask again: {:?}", w.hl.text);
+    // an add-on that is switched off is not asked: its page says it is off, the engine has no line
+    let mut off = W::new("engine-off", with_manifest("pages-engine-off", "paper", "name = \"Paper\"", ENGINE), &[], SettingsTab::addon("paper"));
+    assert!(off.shows("Paper is switched off") && !off.shows("Typst is disabled") && !off.shows("Check Typst"), "{:?}", off.hl.text);
+}

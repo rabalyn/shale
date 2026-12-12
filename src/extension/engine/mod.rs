@@ -7,7 +7,9 @@
 //!   (EXT-223, EXT-224);
 //! * [`run`]: the run of one `engine/check` or `engine/compile`: the helper started, waited for with a clock a test controls, ended at its wall limit, and its result checked
 //!   before it is taken (EXT-221, EXT-225, EXT-226);
-//! * [`call`]: the one call the rest of Shale makes, [`call::compile`], from an installed add-on's engine to a checked PDF.
+//! * [`call`]: the calls the rest of Shale makes: [`call::ticket`] picks an installed add-on's engine and makes the folder and the launcher, [`call::Ticket::compile`] turns the filled
+//!   folder into a checked PDF, [`call::check_job`] asks the engine for its version and fonts.
+//! * [`state`]: what the page of an add-on keeps of the check of its engine (EXT-221).
 //!
 //! The messages (the manifest table, `engine/check`, `engine/compile` and `engine/result`) are the protocol crate's, in `shale_source_protocol` (`v1/engine.rs`).
 
@@ -15,6 +17,7 @@ pub mod call;
 pub mod catalog;
 pub mod folder;
 pub mod run;
+pub mod state;
 
 #[cfg(test)]
 mod call_tests;

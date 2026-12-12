@@ -10,7 +10,7 @@
 //!   the caller, and it calls a waker when there is something to read.
 //! * [`net`]: the host's answer to `net/connect` and `http/request` (EXT-062), for the accounts of [`accounts`].
 //! * [`accounts`]: the accounts an add-on has (EXT-104), their credentials kept by the host (EXT-094) and their form.
-//! * `engine` (tests only for now): the engines of the installed add-ons, a compile service (EXT-220 to EXT-229, #1026).
+//! * [`engine`]: the engines of the installed add-ons, a compile service (EXT-220 to EXT-229, #1026).
 //! * [`package`]: packages and installing: the signed package and index, the program folders, the installer (EXT-026 to EXT-030, EXT-036, EXT-037, EXT-081 to EXT-083).
 //! * [`sandbox`]: the helper runs confined (EXT-031) or not at all.
 //! * [`services`]: what the host does for an extension beyond running it (ADR-0056 step 3b, #1027): the index, the
@@ -25,8 +25,6 @@
 pub mod accounts;
 pub mod app;
 pub mod check;
-// built for tests only until the Typst export calls `engine::call::compile` (EXT-221, #1026): the lane that wires it drops this attribute
-#[cfg(test)]
 pub mod engine;
 pub mod host;
 pub mod jar;

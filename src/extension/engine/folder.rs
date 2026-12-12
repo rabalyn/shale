@@ -183,17 +183,6 @@ impl InputFolder {
         Ok(())
     }
 
-    /// Every file of the folder `source` as `fonts/…` (Liberation Serif, when chosen, goes here: the helper does not bring it).
-    pub fn put_fonts(&mut self, source: &Path) -> Result<(), String> {
-        let before = self.prepared.files();
-        self.put_tree("fonts", source)?;
-        self.fonts += self.prepared.files() - before;
-        if self.fonts > MAX_FONT_FILES {
-            return Err(format!("more than {MAX_FONT_FILES} font files"));
-        }
-        Ok(())
-    }
-
     fn walk(&mut self, rel: &str, dir: &Path, depth: usize) -> Result<(), String> {
         if depth > MAX_DEPTH {
             return Err(format!("{} is nested deeper than {MAX_DEPTH} folders", dir.display()));
