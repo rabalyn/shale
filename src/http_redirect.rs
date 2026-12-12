@@ -11,6 +11,7 @@
 //! * every hop is pinned: the name is resolved here, curl gets `--resolve host:port:addr1,addr2,…`, and a later hop is not
 //!   more internal than the first (public, local network, this computer).
 
+use crate::connlog::{self, Line, Verdict};
 use crate::grant::Grant;
 use crate::http_curl::{self, BytesResponse, Origin, Upload};
 use crate::netguard;
@@ -171,25 +172,47 @@ pub struct Hop<'a> {
 /// An answer and the address of its `Location` header.
 pub type Sent = (BytesResponse, Option<String>);
 
+/// Log a refusal of a connection to `at` (SEC-077) and give the error back, for `map_err`.
+fn refuse<E: ToString>(who: &str, at: &Origin, why: E) -> E {
+    connlog::record(&Line { who, host: &at.host, port: at.port, verdict: Verdict::Refused(why.to_string()), sent: 0, received: 0, duration: std::time::Duration::ZERO });
+    why
+}
+
+/// Log a hop that was sent (SEC-077). The bytes are approximate: `sent` is the length of the request's body (the size of an
+/// uploaded file is not counted), `received` the length of the answer's body; headers are not counted. A failed request
+/// is logged as closed with a fixed reason, never the error's own words, which may name an address.
+fn log_hop(who: &str, at: &Origin, sent: usize, started: std::time::Instant, outcome: &Result<Sent, HttpError>) {
+    let (verdict, received) = match outcome {
+        Ok((r, _)) => (Verdict::Allowed, r.body.len()),
+        Err(_) => (Verdict::Closed("the request failed".to_string()), 0),
+    };
+    connlog::record(&Line { who, host: &at.host, port: at.port, verdict, sent: sent as u64, received: received as u64, duration: started.elapsed() });
+}
+
 /// Send `plan` through `send`, one hop at a time, with the rules of this file. The answer is the last one, with its `Location`
 /// header (a redirect that was not followed: `follow` false, or any answer that carries one).
 pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent, HttpError>) -> Result<Sent, HttpError> {
     let grant = plan.grant;
     let mut url = plan.url.to_string();
     let mut origin = http_curl::check_url(&url)?;
-    grant.check(&origin.host, origin.port)?;
+    // every hop that is a connection, and every refusal, is one line of the local log (SEC-077)
+    let who = grant.key().map_or_else(|| grant.connector(), str::to_string);
+    grant.check(&origin.host, origin.port).map_err(|e| refuse(&who, &origin, e))?;
     let (mut method, mut body, mut upload) = (plan.method, plan.body, plan.upload);
     let mut own = grant.is_own(&origin.host, origin.port);
     let mut credentials = own;
     if !own && (!body.is_empty() || upload.is_some()) {
-        return Err(HttpError::Plain(format!("a request with a body goes only to the account's own server, not to {}", origin.host)));
+        return Err(refuse(&who, &origin, HttpError::Plain(format!("a request with a body goes only to the account's own server, not to {}", origin.host))));
     }
     let mut first: Option<Target> = None;
     let mut hops = 0;
     loop {
-        let pin = hop_pin(&origin, !own, env)?;
-        check_class(&mut first, pin.target, &origin)?;
-        let (mut r, location) = send(&Hop { method, url: &url, body, upload, credentials, pin: &pin })?;
+        let pin = hop_pin(&origin, !own, env).map_err(|e| refuse(&who, &origin, e))?;
+        check_class(&mut first, pin.target, &origin).map_err(|e| refuse(&who, &origin, e))?;
+        let started = std::time::Instant::now();
+        let outcome = send(&Hop { method, url: &url, body, upload, credentials, pin: &pin });
+        log_hop(&who, &origin, body.len(), started, &outcome);
+        let (mut r, location) = outcome?;
         let Some(next) = location.clone().filter(|_| plan.follow && matches!(r.status, 301 | 302 | 303 | 307 | 308)) else {
             r.url = url;
             return Ok((r, location));
@@ -201,7 +224,7 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
         let next = http_curl::without_user_info(&http_curl::resolve(&url, &next));
         let to = http_curl::check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {e}"))?;
         if origin.scheme == "https" && to.scheme == "http" {
-            return Err(HttpError::Plain("the server sent the request on from https to plain http; Shale does not follow that".into()));
+            return Err(refuse(&who, &to, HttpError::Plain("the server sent the request on from https to plain http; Shale does not follow that".into())));
         }
         let to_get = r.status == 303 || (matches!(r.status, 301 | 302) && method == "POST");
         let resends = !to_get && (!body.is_empty() || upload.is_some());
@@ -210,6 +233,9 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
             let ask = HttpError::NeedsApproval { connector: grant.connector(), from: Box::new(origin), to: Box::new(to), with_body: resends };
             // the window asks the person (SEC-066); a request with no window (a background sync) just fails with the words
             crate::connector_hosts::post(grant.key(), &ask);
+            if let HttpError::NeedsApproval { to, .. } = &ask {
+                refuse(&who, to, &ask);
+            }
             return Err(ask);
         }
         if to_get {
@@ -497,6 +523,65 @@ mod tests {
         };
         follow(&plan, &env, &mut send).unwrap();
         assert_eq!(seen, [("https://alias.example/".to_string(), true)]);
+    }
+
+    // spec: SEC-077
+    #[test]
+    fn sec_077_a_hop_and_a_refusal_are_one_line_each_and_never_hold_the_address() {
+        use crate::connlog::{self, Verdict};
+        let dir = test_dir::TestDir::new("redirect-connlog");
+        let path = dir.join("connections.log");
+        let _place = connlog::testing::scoped(&path);
+        // a hop that is made, then a redirect to a host that is not on the list
+        let (r, _) = run(&two(), "GET", "https://a.example/secret/path?token=SECRET", "", &[(302, "https://c.example/z/deep?x=SECRET2")], true);
+        assert!(matches!(r, Err(HttpError::NeedsApproval { .. })));
+        let lines = connlog::read();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!((lines[1].who.as_str(), lines[1].host.as_str(), lines[1].port, &lines[1].verdict), ("Office calendar", "a.example", 443, &Verdict::Allowed));
+        assert_eq!((lines[0].who.as_str(), lines[0].host.as_str(), lines[0].port), ("Office calendar", "c.example", 443));
+        let Verdict::Refused(why) = &lines[0].verdict else { panic!("{:?}", lines[0]) };
+        assert!(why.contains("not on its list"), "{why}");
+        // a host that is not granted at all, with the connector's key as the name
+        let keyed = Grant::new().keyed("caldav/localhost").own("localhost", &[80, 443]);
+        let (r, _) = run(&keyed, "GET", "https://localhost/x", "", &[(302, "http://localhost/y")], true);
+        assert!(r.is_err());
+        let (r, _) = run(&keyed, "GET", "https://other.example/x", "", &[], true);
+        assert!(r.is_err());
+        let lines = connlog::read();
+        assert_eq!(lines.len(), 5, "{lines:?}");
+        assert_eq!((lines[0].who.as_str(), lines[0].host.as_str()), ("caldav/localhost", "other.example"));
+        assert!(matches!(&lines[0].verdict, Verdict::Refused(w) if w.contains("may not connect to other.example")), "{:?}", lines[0]);
+        assert_eq!((lines[1].who.as_str(), lines[1].host.as_str(), lines[1].port), ("caldav/localhost", "localhost", 80));
+        assert!(matches!(&lines[1].verdict, Verdict::Refused(w) if w.contains("plain http")), "{:?}", lines[1]);
+        assert_eq!((lines[2].host.as_str(), lines[2].port, &lines[2].verdict), ("localhost", 443, &Verdict::Allowed));
+        // no path, query or credential reached the file
+        let text = std::fs::read_to_string(&path).unwrap();
+        for never in ["secret", "SECRET", "token", "/z", "/deep", "/y"] {
+            assert!(!text.contains(never), "{never:?} in {text}");
+        }
+    }
+
+    // spec: SEC-077
+    #[test]
+    fn sec_077_a_request_that_fails_is_logged_as_closed_with_words_of_our_own() {
+        use crate::connlog::{self, Verdict};
+        let dir = test_dir::TestDir::new("redirect-connlog-failed");
+        let _place = connlog::testing::scoped(&dir.join("connections.log"));
+        let grant = two();
+        let plan = Plan { method: "POST", url: "https://a.example/secret", body: "12345", upload: None, grant: &grant, follow: true };
+        let mut send = |_: &Hop| -> Result<Sent, HttpError> { Err(HttpError::Plain("could not reach https://a.example/secret".into())) };
+        assert!(follow(&plan, &ENV, &mut send).is_err());
+        let lines = connlog::read();
+        assert_eq!(lines.len(), 1);
+        assert_eq!((lines[0].host.as_str(), lines[0].sent, lines[0].received, &lines[0].verdict), ("a.example", 5, 0, &Verdict::Closed("the request failed".into())));
+        // the answer's size is what was received
+        let mut send = |_: &Hop| -> Result<Sent, HttpError> {
+            let mut a = answer(200);
+            a.body = vec![0; 777];
+            Ok((a, None))
+        };
+        follow(&plan, &ENV, &mut send).unwrap();
+        assert_eq!((connlog::read()[0].sent, connlog::read()[0].received), (5, 777));
     }
 
     // spec: SEC-050, SEC-066

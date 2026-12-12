@@ -74,6 +74,7 @@ mod config;
 mod conflict;
 mod connect;
 mod connector_hosts;
+mod connlog;
 #[cfg(windows)]
 mod console;
 mod contacts;
