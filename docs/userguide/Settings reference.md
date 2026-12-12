@@ -5,7 +5,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons with a page for each add-on below it, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Sync, Publishing, Calendar, Mail, Feeds, Notifications, Search, Focus timer, Matrix, Zammad, Paperless, Add-ons with a page for each add-on below it, and the page Web clipper among them, Import, Templates, Data, LaTeX, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -326,18 +326,18 @@ Windows `winget install JohnMacFarlane.Pandoc`), tick the box and press Check ag
 
 ## Web clipper ([[Web clipper]])
 
-Settings → Import → "Browsers for the web clipper" is not a setting of the file: it writes (or removes) one small manifest per browser, `app.shale.clipper.json`, in the folder
+Settings → Web clipper → "Browsers for the web clipper" is not a setting of the file: it writes (or removes) one small manifest per browser, `app.shale.clipper.json`, in the folder
 that browser reads native-messaging hosts from, and on Windows a registry value that names it. See the limits for Flatpak and Snap browsers in the settings window.
 
 The clip target: where web pages saved with the browser extension become notes. One table, `clipper` (`[clipper]` in the settings file); global,
-never written into a vault. Settings → Import → Web clipper changes it, and so does the browser extension (it only asks, and Shale applies the request). The settings that exist only in the browser, the image mode and its permission for all websites, stay in the extension and are never sent to Shale (see [[Web clipper]]).
+never written into a vault. Settings → Web clipper (its own page below Add-ons; it was in Settings → Import) changes it, and so does the browser extension (it only asks, and Shale applies the request). The settings that exist only in the browser, the image mode and its permission for all websites, stay in the extension and are never sent to Shale (see [[Web clipper]]).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `clipper.vault` | left out (the vault opened last) | the folder of the clip vault, one of the known vaults, picked in the Settings window by the vault's name; a vault that Shale forgot (Close) stays set and is shown as "missing", and clips wait until another is picked or the vault is known again |
 | `clipper.folder` | `Clips` | the folder in the clip vault, **relative to its addons folder** (so `addons/Clips`; an older nested value was turned once into its last name when this Shale first started); no `..`, no drive; an empty field (or `/`) is the default folder, never the top of the addons folder; changed when the field is left |
 | `clipper.rev` | 0 | counts every change of the clip target; the browser extension asks for a change with the number it last saw, and a request on an old number is dropped |
-| `clipper.show_import_dialog` | on (until the first clip of the vault asks) | in the clip vault's own settings file, not in `config.toml`; Settings → Import, "Show the Import dialog" (changeable while the clip vault is the open vault): on, a page saved with Save to vault opens the Import dialog, where the folder, the tags and the file name can be changed; off, it is written at once. Save to Shale with Import dialog always opens it. The first clip for a vault that has no answer yet asks the question once |
+| `clipper.show_import_dialog` | on (until the first clip of the vault asks) | in the clip vault's own settings file, not in `config.toml`; Settings → Web clipper, "Show the Import dialog" (changeable while the clip vault is the open vault): on, a page saved with Save to vault opens the Import dialog, where the folder, the tags and the file name can be changed; off, it is written at once. Save to Shale with Import dialog always opens it. The first clip for a vault that has no answer yet asks the question once |
 
 ## LaTeX ([[PDF]])
 

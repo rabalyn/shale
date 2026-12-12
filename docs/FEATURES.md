@@ -1498,20 +1498,21 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   without pandoc, a `.docx` is an attachment as before; the dialog says when pandoc is missing.
 
   ![The Import tab of Settings](userguide/z_media/screenshots/settings-import.webp)
-- **Clip target of the web clipper** (CLIP-057, CLIP-058, CLIP-062, CLIP-063, rabalyn/shale#614): **Settings → Import → Web clipper**
+- **Clip target of the web clipper** (CLIP-057, CLIP-058, CLIP-062, CLIP-063, rabalyn/shale#614): **Settings → Web clipper** (a page of its own below Add-ons, EXT-237, rabalyn/shale#1093; it was in Settings → Import)
   picks the vault (from the known vaults; one that was forgotten stays chosen and is shown as "missing" until another is picked) and the folder in it
   (relative to the addons folder of that vault, default `Clips`, checked by the addons path rules; empty means the default, never the top of the addons folder) where web pages saved with the browser extension become notes: `<addons>/<clip folder>/<year>/<month>/` for the note and `<clip folder>/data/<year>/<month>/<note name> files/` for its pictures (ADDON-017, ADDON-018). The choice is global and
   device-local (`[clipper]` in `config.toml`), never written into a vault, and counted by `clipper.rev`, which every change raises by one. The browser
   extension can ask for a change through the native host (`set_target`); Shale is the only writer of the settings, so it applies the request when it
   sees the file, only when the extension saw the current revision and named a known vault and a good folder, and otherwise drops it with a message.
-- **Browsers for the web clipper** (CLIP-013 to CLIP-015, rabalyn/shale#617): **Settings → Import → Browsers for the web clipper** lists Firefox, Chrome,
+- **The web clipper's page** (EXT-237, rabalyn/shale#1093): Settings → Web clipper is made by Shale, not by an add-on (the Add-ons page does not list it); it says how to get the browser extension and that the extension's own options (article or whole page, pictures) are in the browser, and holds the clip target and the browsers below. The settings search finds them there; the settings file did not change.
+- **Browsers for the web clipper** (CLIP-013 to CLIP-015, rabalyn/shale#617): **Settings → Web clipper → Browsers for the web clipper** lists Firefox, Chrome,
   Chromium, Brave, Edge and Vivaldi with a box each. Ticking one writes the native-messaging manifest `app.shale.clipper.json` where that browser reads it (on
   Windows in Shale's data folder and named by a registry value below `HKEY_CURRENT_USER`), naming this program by absolute path and the extension by its fixed ID;
   unticking removes only what Shale wrote. A manifest left by a moved or updated Shale shows "installed, but out of date" with an **Update** button, and a file of another program in the
   place is left alone. Next to a Flatpak browser the setting says it cannot work (its sandbox); Firefox as a Snap needs
   `widget.use-xdg-desktop-portal.native-messaging` turned on, and other Snap browsers are not promised.
 - **Saved web pages and the Import dialog** (CLIP-009, CLIP-071, CLIP-073, rabalyn/shale#792): a page saved with **Save to Shale with Import dialog**, or with
-  **Save to vault** while the vault's setting **Show the Import dialog** is on (Settings → Import, on until answered), opens the Import dialog with the
+  **Save to vault** while the vault's setting **Show the Import dialog** is on (Settings → Web clipper, on until answered), opens the Import dialog with the
   note, its proposed folder (the clip target), tags and file name, all editable; the page stays in the spool until Import is pressed, and
   Cancel (or Esc) discards it with the notice "Clip discarded – clip it again in the browser to bring it back". Several pages are asked one after the other. The first
   page for a vault that has no answer yet asks once whether to show the dialog or save without it, and the answer is kept in that vault's own settings. The dialog

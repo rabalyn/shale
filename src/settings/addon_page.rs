@@ -72,6 +72,9 @@ impl ShaleApp {
     /// The page of the add-on `key` (EXT-232); whether a setting changed. `tab` is the dialog's tab, which the way back to Add-ons sets.
     pub(super) fn addon_page_tab(&mut self, ui: &mut Ui, key: AddonKey, tab: &mut SettingsTab) -> bool {
         let id = key.id();
+        if id == super::clipper_page::ID {
+            return self.clipper_page_ui(ui);
+        }
         let Some(entry) = addon_tabs::list(&self.addons_app, &self.cfg.enabled_addons).into_iter().find(|p| p.id == id) else { return false };
         let mut changed = anchor(ui, &section_anchor(id, "status"), |ui| self.addon_status_ui(ui, &entry, tab));
         if entry.state == PageState::NotInstalled {

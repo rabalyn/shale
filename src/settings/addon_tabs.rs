@@ -4,6 +4,7 @@
 
 use crate::addon_settings::{addon_name, name_of};
 use crate::extension::app::AddonsApp;
+use crate::i18n::tr;
 use std::sync::Mutex;
 
 /// The key of the page of one add-on: its id and the name the tab shows. `SettingsTab` is `Copy`, so the key holds `'static` text: each pair of id and name is
@@ -87,7 +88,7 @@ pub fn key_of(app: &AddonsApp, id: &str) -> AddonKey {
 
 /// The pages the host makes itself, as entries of the list under their own names (EXT-230). The web clipper's page is added here (EXT-237).
 fn host_pages() -> Vec<PageEntry> {
-    Vec::new()
+    vec![PageEntry { id: super::clipper_page::ID.to_string(), name: tr("clipper-page-name"), state: PageState::On }]
 }
 
 /// The add-ons of the index that are not installed (EXT-027, EXT-130): none until the index is downloaded (#1028).

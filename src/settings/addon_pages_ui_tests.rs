@@ -91,11 +91,11 @@ fn ext_230_the_pages_are_in_the_order_of_the_names_without_case_a_missing_name_i
     let listed = ordered(vec![entry("zeta", "zeta"), entry("b", "Beta"), entry("Alpha", "Alpha"), entry("a", "beta"), entry("mid", "Mid")]);
     let ids: Vec<&str> = listed.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["Alpha", "a", "b", "mid", "zeta"], "case ignored, then the id: {listed:?}");
-    // the list of an installed set: a manifest without a name shows the id as written, with the state of the switch
+    // the list of an installed set: a manifest without a name shows the id as written, with the state of the switch; the page of the web clipper is among them (EXT-237)
     let f = with_manifest("pages-model", "paper", "name = \"Aardvark\"", "");
     let enabled = vec!["paper".to_string()];
     let pages = addon_tabs::list(&f.app, &enabled);
-    assert_eq!(pages.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.state)).collect::<Vec<_>>(), [("paper", "Aardvark", PageState::On), ("zammad", "zammad", PageState::Off)]);
+    assert_eq!(pages.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.state)).collect::<Vec<_>>(), [("paper", "Aardvark", PageState::On), ("shale.web-clipper", "Web clipper", PageState::On), ("zammad", "zammad", PageState::Off)]);
     // a page is one tab per id: two keys of one id are the same tab, whatever the name
     assert_eq!(SettingsTab::Addon(addon_tabs::AddonKey::named("paper", "A")), SettingsTab::Addon(addon_tabs::AddonKey::named("paper", "B")));
     assert_ne!(SettingsTab::addon("paper"), SettingsTab::addon("zammad"));

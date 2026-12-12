@@ -23,6 +23,9 @@ mod callouts;
 mod callouts_ui_tests;
 #[cfg(test)]
 mod clip_browsers_ui_tests;
+mod clipper_page;
+#[cfg(test)]
+mod clipper_page_ui_tests;
 mod data;
 #[cfg(test)]
 mod data_ui_tests;
@@ -388,6 +391,7 @@ impl ShaleApp {
         let mut extras = addon_fields::extras(&self.addons_app, &self.cfg.addons);
         extras.extend(sink_fields::extras(&self.addons_app, &self.vdata.settings));
         extras.extend(addon_page::extras(&self.addons_app, &self.cfg.enabled_addons));
+        extras.extend(clipper_page::extras());
         find.show(ui, &self.keymap, tab, keys, locked, &extras);
         find.start_pending(ui.ctx());
         let tab = *tab;

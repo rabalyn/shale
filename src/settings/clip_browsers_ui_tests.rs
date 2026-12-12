@@ -1,4 +1,4 @@
-//! Settings → Import → Browsers for the web clipper (CLIP-013, CLIP-014), driven through the whole window: a tick
+//! Settings → Web clipper → Browsers for the web clipper (CLIP-013, CLIP-014, EXT-237), driven through the whole window: a tick
 //! installs the manifest of that browser in the home folder of the test, an untick removes it, and the status says
 //! what is there.
 
@@ -22,7 +22,7 @@ fn clip_014_ticking_a_browser_installs_its_manifest_and_unticking_removes_it() {
     let mut hl = Headless::new();
     hl.set_size(eframe::egui::Vec2::new(1500.0, 1800.0));
     hl.frames(&mut app, 4);
-    app.open_settings(SettingsTab::Import);
+    app.open_settings(SettingsTab::Addon(super::clipper_page::key()));
     hl.frames(&mut app, 4);
     assert!(hl.text.iter().any(|(t, _)| t == "Firefox"), "{:?}", hl.text);
     assert_eq!(status(&env, &*system_registry(), firefox()), Status::NotInstalled);
