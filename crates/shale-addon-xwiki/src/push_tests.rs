@@ -51,6 +51,8 @@ impl World {
             output: self.output.to_string_lossy().into_owned(),
             total: self.host.entries.len() as u64,
             only: None,
+            outside: Vec::new(),
+            outside_truncated: false,
         }
     }
 

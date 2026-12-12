@@ -3,7 +3,7 @@
 //! `sink/entries` in pages of 500 and finds an entry for `sink/open`. The helper gets no path of the vault, only keys.
 
 use crate::digest::sha256_hex;
-use shale_source_protocol::{check_only, EntryKind, SinkEntriesPage, SinkEntry, SinkLimits, MAX_PLAN, PLAN_PAGE};
+use shale_source_protocol::{check_only, EntryKind, SinkEntriesPage, SinkEntry, SinkLimits, SinkOutside, MAX_PLAN, PLAN_PAGE};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -40,6 +40,10 @@ pub struct Plan {
     /// The files of the plan that each note shows (EXT-151): the note's key and the keys of the file entries it embeds or links, so a push of only
     /// some notes can serve the files those notes show and no other.
     shown: HashMap<String, HashSet<String>>,
+    /// The notes with the sink's note property outside every home (EXT-156): not entries, so `sink/open` never serves them.
+    pub outside: Vec<SinkOutside>,
+    /// More notes were outside than `outside` holds.
+    pub outside_truncated: bool,
 }
 
 impl Plan {

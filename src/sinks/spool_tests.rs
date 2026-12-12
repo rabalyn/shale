@@ -146,3 +146,21 @@ fn ext_151_a_push_of_only_some_notes_opens_those_notes_their_renders_and_the_fil
     // the plan is still whole for `sink/entries`
     assert_eq!(spool.plan().len(), 5);
 }
+
+// spec: EXT-156
+#[test]
+fn ext_156_a_note_outside_the_homes_cannot_be_opened_also_in_a_push_of_only() {
+    let dir = test_dir::TestDir::new("sinks-spool-outside");
+    let mut plan = Plan::build(vec![file_entry(&dir, "Home/a.md", EntryKind::Note, b"# A")], &SinkLimits::default()).unwrap();
+    // the plan names a note that left the homes: it is no entry, so it is not served
+    std::fs::write(dir.join("Left.md"), "---\nxwiki: true\n---\nleft\n").unwrap();
+    plan.outside = vec![shale_source_protocol::SinkOutside { key: "Left.md".into(), sha256: "x".into() }];
+    let mut spool = Spool::new(dir.join("in"), plan, 1 << 20);
+    let why = spool.open(&open("Left.md")).unwrap_err();
+    assert!(why.contains("Left.md is not in the plan"), "{why}");
+    spool.restrict(&["Home/a.md".to_string()]);
+    let why = spool.open(&open("Left.md")).unwrap_err();
+    assert!(why.contains("Left.md"), "{why}");
+    assert!(!dir.join("in").exists() && spool.copies == 0, "nothing was copied");
+    spool.open(&open("Home/a.md")).unwrap();
+}

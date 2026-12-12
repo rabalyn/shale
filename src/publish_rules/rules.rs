@@ -111,7 +111,7 @@ pub fn private_linked_files(vault: &Vault, settings: &VaultSettings, published: 
 }
 
 /// Whether a note is of a private kind that is not ticked in the settings (SITE-056).
-fn private_and_not_ticked(s: &PublishSettings, vault: &VaultSettings, c: &Candidate) -> bool {
+pub fn private_and_not_ticked(s: &PublishSettings, vault: &VaultSettings, c: &Candidate) -> bool {
     private_kind(vault, c).is_some_and(|t| !s.private_types.iter().any(|x| kind_of(&x.trim().to_lowercase()) == kind_of(&t)))
 }
 
