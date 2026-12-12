@@ -154,6 +154,7 @@ base and shared, never another feature.
 - `note_blocks` the block table of a note: its blocks (the cuts of `block_cuts`) with their bytes, chars, lines and heights, found by byte, char, line or height, followed by edits; the editor's window is made from it (#399); use it to find a place of the note or the height above it without reading the note.
 - `stitch` lays the note out block by block and stitches the galley, so a typed key lays out one block.
 - `text_buffer` the note's `String` as egui's text box edits it, with the byte of a char found by counting 64 bytes at a time instead of walking the chars; use it for the text box of a long text.
+- `text_menu` the right-click menu (Cut, Copy, Paste, Select all) of a one-line text box: `text_menu::edit` draws the box and adds it; use it for a field that a person pastes a path or a name into.
 - `galley_index` a lookup over a laid-out note (which char starts which line and row) so markers and badges are placed without asking egui for each position.
 - `fold` the blocks of a note that can be folded, the fold state and its commands; no UI.
 - `fold_ui` what the editor draws for folds (marker, badge, summaries).

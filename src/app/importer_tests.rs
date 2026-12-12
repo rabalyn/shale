@@ -9,6 +9,7 @@ use crate::extension::app::{AddonsApp, Env};
 use crate::extension::package::installer::{installer, Kind};
 use crate::extension::package::store::Store;
 use crate::importers::testkit::{FakeLaunchers, MANIFEST};
+use crate::ui_test_support::Headless;
 use eframe::egui::{PointerButton, Pos2};
 use std::sync::Arc;
 use test_dir::TestDir;
@@ -101,9 +102,9 @@ fn importer_over_the_search(tag: &str, dir: &TestDir) -> (W, eframe::egui::Rect)
     (w, field)
 }
 
-// spec: NAV-083
+// spec: NAV-080
 #[test]
-fn nav_083_a_click_into_a_field_of_a_dialog_keeps_the_keyboard_there_with_the_search_open() {
+fn nav_080_a_click_into_a_field_of_a_dialog_keeps_the_keyboard_there_with_the_search_open() {
     let dir = TestDir::new("importer-focus-type");
     let (mut w, field) = importer_over_the_search("importer-focus-type", &dir);
     let search = eframe::egui::Id::unique("search-input");
@@ -122,20 +123,65 @@ fn nav_083_a_click_into_a_field_of_a_dialog_keeps_the_keyboard_there_with_the_se
     assert_eq!(w.app.search.query, "");
 }
 
-// spec: NAV-083
+/// Click at `p` with `b`, frame by frame, and collect the viewport commands that the frames asked the window system for.
+fn click_commands(w: &mut W, p: Pos2, b: PointerButton) -> Vec<eframe::egui::ViewportCommand> {
+    let mut commands = vec![];
+    for events in [vec![eframe::egui::Event::PointerMoved(p)], vec![Headless::button(p, b, true)], vec![Headless::button(p, b, false)], vec![], vec![], vec![]] {
+        let out = w.hl.frame(&mut w.app, events);
+        commands.extend(out.viewport_output.values().flat_map(|v| v.commands.iter().cloned()));
+    }
+    commands
+}
+
+/// Right-click the field and click the entry of its menu; the viewport commands of that click.
+fn menu_entry(w: &mut W, field: eframe::egui::Rect, entry: &str) -> Vec<eframe::egui::ViewportCommand> {
+    click_commands(w, field.center(), PointerButton::Secondary);
+    let at = w.hl.find_label(&mut w.app, entry).center();
+    click_commands(w, at, PointerButton::Primary)
+}
+
+fn dialog_field(w: &W) -> String {
+    w.app.modal.as_ref().and_then(open_dialog_of).expect("the importer's dialog is open").folder.clone()
+}
+
+// spec: NAV-080
 #[test]
-fn nav_083_a_right_click_on_a_field_of_a_dialog_does_not_send_the_keyboard_to_the_search_box() {
+fn nav_080_a_right_click_on_a_field_of_a_dialog_opens_the_menu_and_paste_goes_into_the_field() {
+    use eframe::egui::ViewportCommand;
     let dir = TestDir::new("importer-focus-right");
     let (mut w, field) = importer_over_the_search("importer-focus-right", &dir);
     let search = eframe::egui::Id::unique("search-input");
-    w.hl.click(&mut w.app, field.center(), PointerButton::Secondary);
-    w.frames(5);
-    assert!(!w.hl.ctx().memory(|m| m.has_focus(search)), "the right click leaves the search box alone");
-    // the field takes a click after it and the paste
-    w.hl.click(&mut w.app, field.center(), PointerButton::Primary);
+    // the entry asks the window system to paste and gives the field the keyboard (the window system answers with an
+    // `Event::Paste` for the focused field; the headless window has none, so the event is fed here as the backend would)
+    let commands = menu_entry(&mut w, field, "Paste");
+    assert!(commands.iter().any(|c| matches!(c, ViewportCommand::RequestPaste)), "Paste asks for the clipboard: {commands:?}");
+    let focused = w.hl.ctx().memory(|m| m.focused());
+    assert!(focused.is_some() && focused != Some(search), "the field has the keyboard, not the search box");
     w.hl.frame(&mut w.app, vec![eframe::egui::Event::Paste("Pasted".into())]);
     w.frames(5);
-    let open = w.app.modal.as_ref().and_then(open_dialog_of).expect("the importer's dialog is open");
-    assert_eq!(open.folder, "Pasted");
+    assert_eq!(dialog_field(&w), "Pasted", "the pasted text landed in the field of the dialog");
+    assert_eq!(w.app.search.query, "", "…and not in the search box");
+    // Select all, then Copy and Cut work on the selection
+    let commands = menu_entry(&mut w, field, "Select all");
+    assert!(commands.is_empty(), "Select all needs no clipboard: {commands:?}");
+    let id = w.hl.ctx().memory(|m| m.focused()).expect("the field keeps the keyboard");
+    let range = eframe::egui::text_edit::TextEditState::load(w.hl.ctx(), id).and_then(|s| s.cursor.char_range()).expect("a selection");
+    assert_eq!((range.secondary.index.0.min(range.primary.index.0), range.secondary.index.0.max(range.primary.index.0)), (0, 6), "all of the text is selected");
+    let commands = menu_entry(&mut w, field, "Copy");
+    assert!(commands.iter().any(|c| matches!(c, ViewportCommand::RequestCopy)), "{commands:?}");
+    let commands = menu_entry(&mut w, field, "Cut");
+    assert!(commands.iter().any(|c| matches!(c, ViewportCommand::RequestCut)), "{commands:?}");
+    assert_eq!(w.app.search.query, "");
+}
+
+// spec: NAV-080
+#[test]
+fn nav_080_a_right_click_without_a_selection_leaves_cut_and_copy_off() {
+    let dir = TestDir::new("importer-menu-off");
+    let (mut w, field) = importer_over_the_search("importer-menu-off", &dir);
+    click_commands(&mut w, field.center(), PointerButton::Secondary);
+    let cut = w.hl.find_label(&mut w.app, "Cut").center();
+    let commands = click_commands(&mut w, cut, PointerButton::Primary);
+    assert!(commands.is_empty(), "an empty field has nothing to cut: {commands:?}");
     assert_eq!(w.app.search.query, "");
 }
