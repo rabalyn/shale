@@ -436,13 +436,13 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     // pane 1: Tasks, Graph (open), Settings file
     w.split("Tasks.md");
     w.app.show_view(View::SettingsFile, true);
-    w.app.show_view(View::Graph, true);
+    w.app.show_view(View::graph(), true);
     w.app.graphs.global.show_orphans = false;
     w.app.graphs.global.show_all = true;
     w.app.show_view(View::Unlinked, true);
     w.app.unlinked.mode = crate::unlinked::Mode::NoBacklinks;
     w.app.unlinked.sort = crate::unlinked::Sort::NameDesc;
-    w.app.show_view(View::Graph, true);
+    w.app.show_view(View::graph(), true);
     w.frames(3);
     w.app.save_config();
     w.app.vdata.save().unwrap();
@@ -462,7 +462,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     assert_eq!(kinds(&again, 0)[0], View::mail());
     assert!(again.pane_bar(0).tabs[0].pinned && !again.pane_bar(0).tabs[1].pinned);
     assert_eq!(again.pane_bar(0).tabs[again.pane_bar(0).active].view, View::Tasks);
-    assert_eq!(again.pane_bar(1).tabs[again.pane_bar(1).active].view, View::Graph);
+    assert_eq!(again.pane_bar(1).tabs[again.pane_bar(1).active].view, View::graph());
     assert_eq!((again.cal.main.mode, again.cal.main.anchor), (Mode::Day, 20_500));
     assert_eq!((again.tasks.query.as_str(), again.tasks.only_due, again.tasks.show_done), ("#home", true, false));
     assert!(!again.graphs.global.show_orphans && again.graphs.global.show_missing && again.graphs.global.show_all);
@@ -503,7 +503,7 @@ fn ext_046_a_tab_of_a_view_that_is_not_registered_is_saved_again_where_it_was() 
     hl.frames(&mut again, 4);
     let kinds = |a: &ShaleApp, p: usize| a.pane_bar(p).tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();
     assert_eq!(kinds(&again, 0), vec![View::calendar(), View::Tasks], "nothing is shown for them");
-    assert_eq!(kinds(&again, 1), vec![View::Graph]);
+    assert_eq!(kinds(&again, 1), vec![View::graph()]);
     let saved = again.saved_panes();
     // (a tab that is shown saves the place of its view; the tabs that were not restored come back as they were)
     let views = |p: &crate::vault_state::SavedPane| p.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();

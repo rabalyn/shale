@@ -378,6 +378,7 @@ mod tests {
             templates: vec![],
             default_enabled: false,
             name: None,
+            note_types: vec![],
         };
         assert!(m.validate().is_ok());
         m.id = "Mail/../".into();

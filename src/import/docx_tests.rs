@@ -460,7 +460,9 @@ fn without_pictures_and_without_the_original_there_is_no_folder() {
     let mut it = docx::docx_item(docx.clone(), Some(pandoc.clone()));
     let done = import(&mut v, std::slice::from_ref(&it), &options(false));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
-    assert_eq!(std::fs::read_to_string(v.abs(&done.notes[0])).unwrap(), "# Only text\n", "the lift box is ticked: ### becomes #");
+    let note = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
+    assert!(note.starts_with("---\ncreated: ") && note.contains("\nmodified: "), "the note is new, so it has both dates (VAULT-070): {note}");
+    assert_eq!(crate::note_props::unstamped(&note), "# Only text\n", "the lift box is ticked: ### becomes #");
     assert!(!v.root.join("z_media").exists(), "no import folder and no empty folders of the media tree: {:?}", walk_names(&v.root));
     // with the original kept there is a folder, and the note names the original and the tags
     let mut o = options(true);
@@ -472,7 +474,8 @@ fn without_pictures_and_without_the_original_there_is_no_folder() {
     let done = import(&mut v, &[it], &o);
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     let folder = format!("{}/import_docx_plain", month_dir());
-    assert_eq!(text, format!("---\nsource: \"[[{folder}/plain.docx]]\"\ntags: [work]\n---\n\n### Only text\n"));
+    assert!(text.contains("\ncreated: ") && text.contains("\nmodified: "), "a new note has both dates (VAULT-070): {text}");
+    assert_eq!(crate::note_props::unstamped(&text), format!("---\nsource: \"[[{folder}/plain.docx]]\"\ntags: [work]\n---\n\n### Only text\n"));
     assert!(v.root.join(&folder).join("plain.docx").is_file());
 }
 
@@ -596,8 +599,14 @@ fn a_styled_word_file_keeps_its_page_its_body_its_colours_and_its_title() {
         "---\nsource: \"[[{folder}/styled.docx]]\"\nprint-paper: Letter\nprint-margins: 20 25 20 30\nprint-font: serif\nprint-font-size: 12\nprint-line-spacing: 1.15\n\
 print-paragraph-spacing: 8\nprint-align: justify\nprint-heading-color: \"#2F5496\"\nprint-heading-weight: bold\nprint-heading-sizes: \"20 16 14 12 12 12\"\nprint-break-before: 1\nprint-title: false\nprint-toc: false\nnumbered-headings: false\n---\n\n"
     );
-    assert!(text.starts_with(&expected_props), "{text}");
-    let body = &text[expected_props.len()..];
+    // the note is new, so it has both dates when it is made (VAULT-070): `created:` and `modified:` close the properties, the body follows them
+    let head = expected_props.strip_suffix("---\n\n").unwrap();
+    assert!(text.starts_with(head), "{text}");
+    let after = &text[head.len()..];
+    let end = after.find("---\n\n").unwrap_or_else(|| panic!("{text}"));
+    let lines: Vec<&str> = after[..end].lines().collect();
+    assert!(matches!(&lines[..], [c, m] if c.starts_with("created: ") && m.starts_with("modified: ")), "the two dates, and nothing else, after the print properties: {lines:?}");
+    let body = &after[end + "---\n\n".len()..];
     // IMP-042: the title and the subtitle of Word's styles
     assert!(body.starts_with("<div align=\"center\">\n\n# Styled report\n\n*A look to keep*\n\n</div>\n\n# Heading one\n"), "Word centres Title and Subtitle (IMP-046): {body}");
     // IMP-041
@@ -678,7 +687,9 @@ fn a_file_made_by_pandoc_alone_has_its_properties_and_a_heading_for_its_title() 
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     let (props, body) = split_props(&text);
     assert!(!props.iter().any(|p| p.starts_with("source")), "the block is there although the original is not kept: {props:?}");
-    assert_eq!(props[props.len() - 3..], ["print-title: false", "print-toc: false", "numbered-headings: false"], "{props:?}");
+    let n = props.len();
+    assert_eq!(props[n - 5..n - 2], ["print-title: false", "print-toc: false", "numbered-headings: false"], "{props:?}");
+    assert!(props[n - 2].starts_with("created: ") && props[n - 1].starts_with("modified: "), "the note is new, so it has both dates after the properties (VAULT-070): {props:?}");
     // the body font is the theme font Aptos (minorHAnsi in the theme of the file), which is sans (#366)
     assert!(props.contains(&"print-font: sans"), "{props:?}");
     assert!(body.starts_with("<div align=\"center\">\n\n# Sample\n\n</div>\n\n# Heading one\n"), "the title of the file is a heading, centred as Word has it (IMP-046): {body}");

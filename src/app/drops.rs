@@ -67,6 +67,13 @@ pub(crate) struct DragState {
 }
 
 impl DragState {
+    /// The start of a frame: nothing is a place to drop yet, the widgets say where they are while they are drawn.
+    pub(crate) fn begin_frame(&mut self) {
+        self.drop_zones.clear();
+        self.calendar_areas.clear();
+        self.tree_targets.clear();
+    }
+
     /// Remember where things can be dropped this frame (the smallest zone under the pointer wins).
     pub fn add_drop_zone(&mut self, rect: Rect, folder: PathBuf, note: Option<PathBuf>) {
         if rect.is_positive() {

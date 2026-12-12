@@ -206,7 +206,7 @@ fn tpl_042_a_note_from_a_chosen_template_keeps_its_own_and_a_note_made_by_a_link
     w.settle();
     assert!(!w.asking());
     assert_eq!(w.read("Work/Linked.md"), "");
-    assert_eq!(w.read("Work/Imported.md"), "imported\n");
+    assert_eq!(crate::note_props::unstamped(&w.read("Work/Imported.md")), "imported\n", "no template text; the dates are the host's (VAULT-070)");
 }
 
 // spec: TPL-044

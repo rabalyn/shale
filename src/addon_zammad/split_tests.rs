@@ -48,9 +48,15 @@ fn ext_096_the_parts_of_a_big_note_written_one_after_the_other_are_the_note_writ
     let ctx = Ctx { layout: &layout, account: Path::new("addons/Zammad"), fetch: None, max_file_bytes: 1000, item: None, rescan: None };
     let written = layout_write::write(&vb.root, &ctx, &mut Index::default(), &whole).unwrap();
     assert_eq!(&written.path, path, "the same name and place");
+    // without `created:` and `modified:`, which the host stamps (VAULT-069): they are taken from the clock when a note is made, so two notes made apart are
+    // not the same by them
     let (text_a, text_b) = (std::fs::read_to_string(a.join(path)).unwrap(), std::fs::read_to_string(b.join(&written.path)).unwrap());
-    assert!(text_a.contains("articles: 5\nzammad-queries: [a, b]\nzammad-updated-at: 2026-10-20T09:30:00.000Z\n"), "the front matter is in the order of the whole note");
-    assert!(text_a == text_b, "the note of the parts is not the note of the whole ({} and {} bytes)", text_a.len(), text_b.len());
+    // and without the fingerprint, which is made over the owned keys, `created:` among them
+    let plain = |t: &str| crate::note_props::unstamped(t).split_inclusive('\n').filter(|l| !l.starts_with("zammad-hash:")).collect::<String>();
+    let (text_a, text_b) = (plain(&text_a), plain(&text_b));
+    assert!(text_a.contains("articles: 5\nzammad-queries: [a, b]\nzammad-updated-at: 2026-10-20T09:30:00.000Z\n"), "the front matter is in the order of the whole note: {text_a}");
+    let first_difference = text_a.lines().zip(text_b.lines()).enumerate().find(|(_, (x, y))| x != y).map(|(n, (x, y))| format!("line {n}: {} and {}", &x[..x.len().min(80)], &y[..y.len().min(80)]));
+    assert!(text_a == text_b, "the note of the parts is not the note of the whole ({} and {} bytes): {first_difference:?}", text_a.len(), text_b.len());
 }
 
 // spec: EXT-096

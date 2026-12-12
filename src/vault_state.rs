@@ -418,14 +418,17 @@ pub struct VaultSettings {
     /// empty. It travels with the vault: it says what the vault's graph is about, so a second device draws the same graph.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub graph_left_out: Vec<String>,
-    /// How the graphs lay their notes out (LINK-031): `rings` for the year rings, none (left out of the file) for the notes that push
-    /// each other apart. It is the vault's: it says how its graph is read, so a second device draws the same one.
+    /// Old key, only read (LINK-047): how the graphs laid their notes out (LINK-031). Each graph view has its own layout now
+    /// (`.shale/graphs/<id>.json`, LINK-070); a value found here moves into the first view when the vault opens and the key is not
+    /// written again.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub graph_layout: String,
-    /// What the graphs show: which years and months, the notes with the most links, how many links a busy note draws (LINK-034 to
-    /// LINK-036). Left out of the file while it is the default.
+    /// Old key, only read (LINK-047): what the graphs showed (LINK-034 to LINK-036); moves into the first graph view like `graph_layout`.
     #[serde(skip_serializing_if = "GraphFilter::is_default")]
     pub graph_filter: GraphFilter,
+    /// Old key, only read (LINK-047): the graph tab followed the note open in any pane (LINK-040); moves into the first graph view.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub graph_follow: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -554,6 +557,7 @@ impl Default for VaultSettings {
             graph_left_out: Vec::new(),
             graph_layout: String::new(),
             graph_filter: GraphFilter::default(),
+            graph_follow: false,
             other: Map::new(),
         }
     }
@@ -889,23 +893,61 @@ pub struct SavedUnlinked {
     pub other: Map<String, Value>,
 }
 
-/// What the graphs of a vault show (LINK-034 to LINK-036), the vault's choice: the years and months that are switched off (so a year
-/// that appears later is on), whether the notes without a date show, how many of the most linked notes the filter lists, and the limit
-/// on the links of a busy note in the year rings.
+/// What the graphs of a vault show (LINK-034 to LINK-036), the vault's choice: the years, months and note types that are switched off (so a year
+/// or type that appears later is on), whether the notes without a date show, how many of the most linked notes the filter lists, and the limit
+/// on the links of a busy note in the year rings, and the one month of one year the graph is focused on (LINK-039).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct GraphFilter {
     /// the years that are off, sorted
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub years_off: Vec<i32>,
     /// the months that are off, 1 to 12, sorted
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub months_off: Vec<u32>,
+    #[serde(skip_serializing_if = "is_off")]
     pub undated_off: bool,
+    /// the note types that are off, by id (LINK-049); a type that appears later is on; sorted
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub types_off: Vec<String>,
     /// how many of the most linked notes the filter lists
     pub top: usize,
     /// in the year rings a note with more than `limit_over` links draws only its `limit_keep` newest
     pub limit_links: bool,
     pub limit_over: usize,
     pub limit_keep: usize,
+    /// only the notes of this month of this year (year, month 1 to 12): a click on a month part of a ring (LINK-039)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<(i32, u32)>,
+    /// whether the graph shows a node for each tag, linked to its notes (LINK-058); off by default
+    #[serde(skip_serializing_if = "is_off")]
+    pub tags: bool,
+    /// which tags show while `tags` is on (LINK-058)
+    #[serde(skip_serializing_if = "TagScope::is_all")]
+    pub tag_scope: TagScope,
+}
+
+fn is_off(on: &bool) -> bool {
+    !*on
+}
+
+/// Which tag nodes a graph shows (LINK-058): all those of the notes in it, or only those near the open note (the open note of a local graph or of
+/// a graph with a focus; a graph without one shows all of them).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TagScope {
+    #[default]
+    All,
+    /// only the tags of the open note
+    Open,
+    /// only the tags of the open note and of the notes it links to
+    OpenLinked,
+}
+
+impl TagScope {
+    fn is_all(&self) -> bool {
+        *self == TagScope::All
+    }
 }
 
 impl GraphFilter {
@@ -923,6 +965,11 @@ impl GraphFilter {
         self.months_off.retain(|m| (1..=12).contains(m));
         self.months_off.sort_unstable();
         self.months_off.dedup();
+        self.types_off.retain(|t| !t.is_empty() && t.len() <= 200 && t != crate::note_types::MISSING);
+        self.types_off.sort_unstable();
+        self.types_off.dedup();
+        self.types_off.truncate(200);
+        self.focus = self.focus.filter(|(_, m)| (1..=12).contains(m));
         self
     }
 
@@ -933,23 +980,28 @@ impl GraphFilter {
     /// Whether a note made on the day number `day` (none: without a date) is shown.
     pub fn shows(&self, day: Option<i64>) -> bool {
         match day {
-            None => !self.undated_off,
+            None => !self.undated_off && self.focus.is_none(),
             Some(d) => {
                 let (y, m, _) = crate::time::civil_from_days(d);
-                !self.years_off.contains(&y) && !self.months_off.contains(&m)
+                self.focus.is_none_or(|f| f == (y, m)) && !self.years_off.contains(&y) && !self.months_off.contains(&m)
             }
         }
     }
 
-    /// Whether no year, month or kind of note is switched off.
+    /// Whether a note of the type `id` is shown (LINK-049). A missing note has its own switch, **Show missing notes**, so it is never hidden here.
+    pub fn shows_type(&self, id: &str) -> bool {
+        id == crate::note_types::MISSING || !self.types_off.iter().any(|t| t == id)
+    }
+
+    /// Whether no year, month or kind of note is switched off and no month is focused on.
     pub fn shows_all(&self) -> bool {
-        self.years_off.is_empty() && self.months_off.is_empty() && !self.undated_off
+        self.years_off.is_empty() && self.months_off.is_empty() && !self.undated_off && self.types_off.is_empty() && self.focus.is_none()
     }
 }
 
 impl Default for GraphFilter {
     fn default() -> Self {
-        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, top: 10, limit_links: true, limit_over: 20, limit_keep: 10 }
+        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, types_off: vec![], top: 10, limit_links: true, limit_over: 20, limit_keep: 10, focus: None, tags: false, tag_scope: TagScope::All }
     }
 }
 
@@ -961,6 +1013,9 @@ pub struct SavedGraph {
     pub hide_orphans: bool,
     /// every note instead of the 500 most linked (LINK-029)
     pub show_all: bool,
+    /// the graph view the tab shows (LINK-070): left out for `main`, the graph tab of the ribbon
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
