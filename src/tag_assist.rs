@@ -235,7 +235,8 @@ impl ListAssist {
     /// True when the text changed.
     pub(crate) fn after(&mut self, ui: &mut Ui, id: egui::Id, text: &mut String, source: &dyn Source, output: &egui::text_edit::TextEditOutput, typing: bool) -> bool {
         let sel = crate::editor::Sel { id, base: crate::editor::Base::WHOLE };
-        self.after_in(ui, id, text, source, &crate::editor::BoxOut::of(output, sel), typing)
+        let clip = ui.clip_rect();
+        self.after_in(ui, id, text, source, &crate::editor::BoxOut::of(output, sel, clip), typing)
     }
 
     /// As [`Self::after`] for the text box of the note editor, which may show a part of its text (EDIT-240).
@@ -249,7 +250,7 @@ impl ListAssist {
             ui.ctx().request_repaint();
         }
         let stored = || output.sel.get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0);
-        let cursor = output.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| if on_list { stored() } else { None });
+        let cursor = output.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| if on_list { stored().filter(|c| output.on_screen(*c)) } else { None });
         let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| source.query(text, output.byte_of(text, c))) } else { None };
         // a dismissed name stays closed until the cursor leaves it
         if query.is_none() {
