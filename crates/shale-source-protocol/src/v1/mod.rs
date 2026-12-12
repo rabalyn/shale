@@ -41,6 +41,7 @@ macro_rules! open_enum {
 }
 
 pub mod doc;
+mod engine;
 mod flow;
 mod hello;
 mod importers;
@@ -58,6 +59,7 @@ mod sync;
 mod templates;
 mod vault;
 
+pub use engine::*;
 pub use flow::*;
 pub use hello::*;
 pub use importers::*;

@@ -41,7 +41,8 @@ fn merm_012_a_diagram_is_in_the_pdf_that_typst_compiles() {
     let _in_process = InProcess::on();
     let dir = TestDir::new("typst-diagram-pdf");
     let note = format!("---\nauthor: Ada\n---\n# T\n\n```mermaid\n{FLOW}```\n");
-    let done = super::export::export(&note, &template::THESIS, None, &dir, &super::reads::Reads { root: &dir, web: &[], cancel: None }, &Default::default(), None).unwrap_or_else(|e| panic!("{e:?}"));
+    let engine = super::test_engine::fresh();
+    let done = super::export::export(&note, &template::THESIS, None, &dir, &super::reads::Reads { root: &dir, web: &[], cancel: None, engine: Some(&engine) }, &Default::default(), None).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(done.pdf.starts_with(b"%PDF") && done.pages >= 1);
     assert!(done.warnings.is_empty(), "{:?}", done.warnings);
 }
@@ -89,7 +90,7 @@ fn merm_015_a_book_has_the_diagram_of_a_chapter_as_a_file_and_names_the_note_of_
     };
     let name = file_name(FLOW.trim_end());
     assert!(w.source.contains(&format!("image(\"{name}\"")), "{}", w.source);
-    assert!(w.files.get(&name).is_some_and(|b| b.starts_with(b"<svg ")), "{:?}", w.files.keys().collect::<Vec<_>>());
+    assert!(w.files.get(&name).is_some_and(|b| b.text().starts_with(b"<svg ")), "{:?}", w.files.keys().collect::<Vec<_>>());
     assert!(w.warnings.is_empty(), "{:?}", w.warnings);
     // outside the guard the layout fails: the code stays and the warning names the note
     let w = write_book(&v, Path::new("Book"), &opts, None).unwrap();

@@ -4,7 +4,7 @@
 use super::writer::{escape, math_of};
 use crate::property_test_support::config;
 use proptest::prelude::*;
-use typst::syntax::{parse, parse_math, SyntaxKind, SyntaxNode};
+use typst_syntax::{parse, parse_math, SyntaxKind, SyntaxNode};
 
 /// Every kind in the tree.
 fn kinds(node: &SyntaxNode, out: &mut Vec<SyntaxKind>) {

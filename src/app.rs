@@ -233,6 +233,7 @@ mod docx_export;
 mod drops;
 #[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
+pub(crate) mod engine_check;
 pub(crate) mod export_fonts;
 mod formula_pick;
 mod git_ask;
@@ -291,6 +292,7 @@ mod shared_edit;
 #[cfg(test)]
 mod shared_edit_tests;
 mod trash_ui;
+mod typst_engine;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod capture;
 mod chat;
@@ -3360,9 +3362,11 @@ impl ShaleApp {
         let Some(fonts) = self.export_fonts_ask(d, top) else { return Ok(()) };
         let font_note = d.font_values();
         let (typst, opts) = (d.typst(), d.opts.clone());
+        // the Typst add-on compiles it: without it the dialog says so and nothing is lost (EXT-227)
+        let engine = if typst.is_some() { Some(self.typst_ticket(d)?) } else { None };
         let book = d.book.as_mut().ok_or("This is not the export of a folder")?;
         let ctx = ctx.clone();
-        if !book.start(root, crate::pdf::export::ExportOptions { fonts: Some(fonts), font_note, typst, ..opts }, move || ctx.request_repaint()) {
+        if !book.start(root, crate::pdf::export::ExportOptions { fonts: Some(fonts), font_note, typst, engine, ..opts }, move || ctx.request_repaint()) {
             return Err("Another PDF export is still running".into());
         }
         self.remember_export_engine(false, d);
@@ -3396,6 +3400,7 @@ impl ShaleApp {
                 None => return Ok(()),
             }
         };
+        let engine = if d.typst().is_some() { Some(self.typst_ticket(d)?) } else { None };
         let v = self.vault.as_ref().ok_or("No vault is open")?;
         let (what, opts) = if d.drawing {
             let scene = match self.drawings.get(&d.rel) {
@@ -3404,7 +3409,7 @@ impl ShaleApp {
             };
             (What::Drawing(Box::new(scene)), d.opts.clone())
         } else {
-            (What::Note(self.note_text(&d.rel)), crate::pdf::export::ExportOptions { column: self.editor_column(&d.rel), fonts, font_note: d.font_values(), typst: d.typst(), ..d.opts.clone() })
+            (What::Note(self.note_text(&d.rel)), crate::pdf::export::ExportOptions { column: self.editor_column(&d.rel), fonts, font_note: d.font_values(), typst: d.typst(), engine, ..d.opts.clone() })
         };
         let work = Work { root: v.root.clone(), rel: d.rel.clone(), name: d.name.clone(), opts, what };
         let ctx = ctx.clone();

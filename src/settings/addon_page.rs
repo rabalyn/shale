@@ -195,7 +195,12 @@ impl ShaleApp {
         for decl in &sinks {
             changed |= anchor(ui, &section_anchor(id, &format!("sink.{}", decl.id)), |ui| self.sink_ui(ui, id, decl));
         }
-        if !(addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !importers.is_empty() || !sinks.is_empty()) {
+        // the engines of the add-on, with what `engine/check` says of each (EXT-221)
+        let engines: Vec<_> = self.addons_app.engines(&self.cfg.enabled_addons).into_iter().filter(|e| e.addon == id).collect();
+        for engine in &engines {
+            anchor(ui, &section_anchor(id, &format!("engine.{}", engine.decl.id)), |ui| self.engine_ui(ui, engine));
+        }
+        if !(addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !importers.is_empty() || !sinks.is_empty() || !engines.is_empty()) {
             theme::hint(ui, tr_args("addon-page-no-settings", &[("name", entry.name.as_str())]));
         }
         changed

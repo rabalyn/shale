@@ -1,27 +1,16 @@
-//! Compile Typst source to a PDF inside the process (TYP-003, ADR-0053, #705): the `typst` library
-//! with a [`World`] that holds its files in memory (the document, the template, the `.bib`, the
-//! pictures) and the fonts of `fonts` (those the export chose and the few Shale bundles). No file of the machine is read and no process is started. Packages of Typst Universe are not fetched: a
-//! file in a `@preview/…` package is "not found" (the report says how a real engine would get them).
+//! Compile Typst source to a PDF by an engine add-on (TYP-003, ADR-0053, ADR-0073, #1026): the export makes `main.typ` and what it reads, and hands them to the engine of its
+//! options, which puts them into the read-only input folder of one compile (EXT-223) and has the Typst add-on turn them into one PDF in a sandbox, with a time limit it is ended at
+//! (EXT-224, EXT-225). The writer, the pictures, the packages and the fonts are the export's (it chooses them, checks them and says what could not be read); the engine gets exactly
+//! these and nothing else. A package of Typst Universe is never fetched by the add-on: the packages a template of the catalogue imports are given by the host (TYP-010).
+//!
+//! The engine is a trait of this module and its implementation is the shell's (`typst_engine`, which knows the add-ons): the export does not use another feature.
 
-use super::packages::Store;
+use super::fonts::FontFile;
+use super::packages::{Entry, Store};
 use crate::busy::Cancel;
-use std::collections::HashMap;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::{Duration as Wall, Instant};
-use typst::diag::{FileError, FileResult, Severity};
-use typst::foundations::{Bytes, Datetime, Duration};
-use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
-use typst::text::{Font, FontBook};
-use typst::utils::LazyHash;
-use typst::{Library, LibraryExt, World};
-use typst_layout::PagedDocument;
-use typst_pdf::PdfOptions;
-
-/// The longest a compile may take before the export stops waiting for it and fails (SEC-089).
-pub const COMPILE_LIMIT: Wall = Wall::from_secs(60);
-
-/// How often the wait looks at the cancel flag.
-const POLL: Wall = Wall::from_millis(100);
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 /// What a compile gives back.
 pub struct Compiled {
@@ -30,128 +19,94 @@ pub struct Compiled {
     pub warnings: Vec<String>,
 }
 
-/// The files of one compile and the fonts, as the compiler asks for them.
-struct Shale {
-    library: LazyHash<Library>,
-    book: LazyHash<FontBook>,
-    fonts: Vec<Font>,
-    main: FileId,
-    files: HashMap<String, Vec<u8>>,
-    today: (i32, u8, u8),
-    /// the packages of Typst Universe that are installed (TYP-010): the only ones a document may import
-    store: Option<Store>,
-    /// when the compile has to be over: after it, every file and font the compiler asks for is refused, so that a document that keeps
-    /// loading things stops by itself (SEC-089)
-    deadline: Instant,
+/// Where the bytes of a file of the compile come from: the host writes them (`main.typ`, the bibliography, a diagram, a font Shale brings), or it is a file of the host that is
+/// linked into the folder and not copied (a picture, a font of the person's, EXT-223).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Item {
+    Text(Vec<u8>),
+    Host(PathBuf),
 }
 
-fn project(path: &str) -> Option<FileId> {
-    Some(RootedPath::new(VirtualRoot::Project, VirtualPath::new(path).ok()?).intern())
-}
-
-impl Shale {
-    fn new(main: &str, source: String, mut files: HashMap<String, Vec<u8>>, chosen: &[Vec<u8>], store: Option<&Store>, deadline: Instant) -> Option<Shale> {
-        // the fonts the export chose first (TYP-008), then the few Shale bundles
-        let fonts: Vec<Font> = chosen.iter().flat_map(|data| Font::iter(Bytes::new(data.clone()))).chain(super::fonts::bundled().into_iter().flat_map(|data| Font::iter(Bytes::new(data)))).collect();
-        files.insert(main.to_string(), source.into_bytes());
-        let (y, m, d) = crate::time::civil_from_days(crate::time::today());
-        Some(Shale { library: LazyHash::new(Library::default()), book: LazyHash::new(FontBook::from_fonts(&fonts)), fonts, main: project(main)?, files, today: (y, m as u8, d as u8), store: store.cloned(), deadline })
-    }
-
-    fn name(id: FileId) -> Option<String> {
-        let path = id.get();
-        matches!(path.root(), VirtualRoot::Project).then(|| path.vpath().get_without_slash().to_string())
-    }
-}
-
-impl World for Shale {
-    fn library(&self) -> &LazyHash<Library> {
-        &self.library
-    }
-
-    fn book(&self) -> &LazyHash<FontBook> {
-        &self.book
-    }
-
-    fn main(&self) -> FileId {
-        self.main
-    }
-
-    fn source(&self, id: FileId) -> FileResult<Source> {
-        let bytes = self.file(id)?;
-        let text = String::from_utf8(bytes.to_vec()).map_err(|_| FileError::InvalidUtf8)?;
-        Ok(Source::new(id, text))
-    }
-
-    fn file(&self, id: FileId) -> FileResult<Bytes> {
-        if Instant::now() >= self.deadline {
-            return Err(FileError::Other(Some("the export took too long and was stopped".into())));
-        }
-        let path = id.get();
-        if let VirtualRoot::Package(spec) = path.root() {
-            // a file of an installed package of the preview namespace, nothing else (TYP-010)
-            let name = format!("{spec:?}");
-            return self.store.as_ref().and_then(|s| s.read(spec.namespace.as_str(), spec.name.as_str(), &spec.version.to_string(), path.vpath().get_without_slash())).map(Bytes::new).ok_or_else(|| FileError::NotFound(name.into()));
-        }
-        let name = Shale::name(id).ok_or_else(|| FileError::NotFound(format!("{id:?}").into()))?;
-        self.files.get(&name).map(|b| Bytes::new(b.clone())).ok_or_else(|| FileError::NotFound(name.into()))
-    }
-
-    fn font(&self, index: usize) -> Option<Font> {
-        if Instant::now() >= self.deadline {
-            return None;
-        }
-        self.fonts.get(index).cloned()
-    }
-
-    fn today(&self, _offset: Option<Duration>) -> Option<Datetime> {
-        Datetime::from_ymd(self.today.0, self.today.1, self.today.2)
-    }
-}
-
-/// Compile `source` (the file `main.typ`) with `files` next to it to a PDF. The errors are the messages of the compiler. `fonts` are the
-/// font files an export chose (`fonts::choose`), which come before the bundled ones; `store` holds the packages of Typst Universe
-/// that a template of the catalogue imports (none: a package is a file that is not found). The compile stops being waited for after
-/// [`COMPILE_LIMIT`] or when `cancel` is set (SEC-089).
-pub fn pdf(source: String, files: HashMap<String, Vec<u8>>, fonts: &[Vec<u8>], store: Option<&Store>, cancel: Option<&Cancel>) -> Result<Compiled, Vec<String>> {
-    pdf_within(source, files, fonts, store, cancel, COMPILE_LIMIT)
-}
-
-/// [`pdf`] with the time `limit` it may take. Typst cannot be interrupted, so the compile runs on a thread of its own and the caller waits
-/// for it with a deadline: past it, or on a cancel, the export fails and the thread is left to end by itself (the world refuses it every
-/// file and font after the deadline, which ends a document that keeps loading; one that only computes runs on until it is done).
-pub(super) fn pdf_within(source: String, files: HashMap<String, Vec<u8>>, fonts: &[Vec<u8>], store: Option<&Store>, cancel: Option<&Cancel>, limit: Wall) -> Result<Compiled, Vec<String>> {
-    let deadline = Instant::now() + limit;
-    let (fonts, store) = (fonts.to_vec(), store.cloned());
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("typst-compile".into())
-        .spawn(move || {
-            let _ = tx.send(compile(source, files, &fonts, store.as_ref(), deadline));
-        })
-        .map_err(|e| vec![format!("The compile could not be started ({e})")])?;
-    loop {
-        if cancel.is_some_and(Cancel::is_cancelled) {
-            return Err(vec![crate::pdf::export::CANCELLED.to_string()]);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(vec![format!("The compile took longer than {} seconds and was stopped", limit.as_secs().max(1))]);
-        }
-        match rx.recv_timeout(left.min(POLL)) {
-            Ok(done) => return done,
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Err(vec!["The compile ended without a result".to_string()]),
+#[cfg(test)]
+impl Item {
+    /// The bytes of a file the host wrote (a test looks at what the writer made).
+    pub(crate) fn text(&self) -> &[u8] {
+        match self {
+            Item::Text(bytes) => bytes,
+            Item::Host(path) => panic!("{} is a file of the host", path.display()),
         }
     }
 }
 
-/// The compile itself, on the thread of [`pdf_within`].
-fn compile(source: String, files: HashMap<String, Vec<u8>>, fonts: &[Vec<u8>], store: Option<&Store>, deadline: Instant) -> Result<Compiled, Vec<String>> {
-    let world = Shale::new("main.typ", source, files, fonts, store, deadline).ok_or_else(|| vec!["no main file".to_string()])?;
-    let done = typst::compile::<PagedDocument>(&world);
-    let warnings: Vec<String> = done.warnings.iter().filter(|w| w.severity == Severity::Warning).map(|w| w.message.to_string()).collect();
-    let doc = done.output.map_err(|errs| errs.iter().map(|e| e.message.to_string()).collect::<Vec<_>>())?;
-    let bytes = typst_pdf::pdf(&doc, &PdfOptions::default()).map_err(|errs| errs.iter().map(|e| e.message.to_string()).collect::<Vec<_>>())?;
-    Ok(Compiled { pdf: bytes, pages: doc.pages().len(), warnings })
+/// The files of one compile by their names in the folder (`/` between the parts), in the order of the names.
+pub type Files = BTreeMap<String, Item>;
+
+/// A package of Typst Universe that the document imports, installed in the host's folder of packages (TYP-010).
+pub struct Package {
+    pub name: String,
+    pub version: String,
+    pub dir: PathBuf,
+}
+
+/// What the engine compiles: `main.typ`, the files next to it, the fonts below `fonts/`, the packages, and the day `datetime.today()` is.
+pub struct Input<'a> {
+    pub source: &'a str,
+    pub files: &'a Files,
+    pub fonts: &'a [FontFile],
+    pub packages: Vec<Package>,
+    /// the local date, `YYYY-MM-DD`: the other exports use the local day too
+    pub today: String,
+}
+
+/// An engine that compiles one input to a PDF (EXT-221). It is used once: it owns what the compile needs and removes it when it is done. Its errors are the messages of the
+/// compiler, or why the add-on could not do it; a cancel is the message of the export that was stopped (SEC-089).
+pub trait Engine: Send {
+    fn compile(self: Box<Self>, input: &Input<'_>, cancel: &Cancel) -> Result<Compiled, Vec<String>>;
+}
+
+/// An engine on its way to the worker that compiles: the options of an export are cloned and the compile is made once, so the first to [`Slot::take`] it gets it.
+#[derive(Clone)]
+pub struct Slot(Arc<Mutex<Option<Box<dyn Engine>>>>);
+
+impl Slot {
+    pub fn new(engine: impl Engine + 'static) -> Slot {
+        Slot(Arc::new(Mutex::new(Some(Box::new(engine)))))
+    }
+
+    /// The engine, once; none when it was taken.
+    pub fn take(&self) -> Option<Box<dyn Engine>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    }
+}
+
+impl std::fmt::Debug for Slot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Slot")
+    }
+}
+
+/// Everything one compile is made of.
+pub struct Job<'a> {
+    /// the file `main.typ`
+    pub source: String,
+    pub files: Files,
+    /// the fonts the export chose (TYP-008), below `fonts/`
+    pub fonts: &'a [FontFile],
+    /// the template of the catalogue the document imports, with the folder its packages are installed in (TYP-010, TYP-011)
+    pub packages: Option<(&'a Store, &'a Entry)>,
+    pub cancel: Option<&'a Cancel>,
+    /// the engine that compiles it (EXT-221)
+    pub engine: Option<&'a Slot>,
+}
+
+/// What the export says when it has no engine to compile with (a window or a command that made none).
+const NO_ENGINE: &str = "The Typst add-on is not ready: close this dialog and try again";
+
+/// Compile the job to a PDF. The errors are the messages of the compiler, or why the add-on could not do it.
+pub fn pdf(job: Job<'_>) -> Result<Compiled, Vec<String>> {
+    let engine = job.engine.and_then(Slot::take).ok_or_else(|| vec![NO_ENGINE.to_string()])?;
+    let packages = job.packages.map(|(store, entry)| entry.packages().map(|p| Package { name: p.name.clone(), version: p.version.clone(), dir: store.dir(p) }).collect()).unwrap_or_default();
+    let (y, m, d) = crate::time::civil_from_days(crate::time::today());
+    let input = Input { source: &job.source, files: &job.files, fonts: job.fonts, packages, today: format!("{y:04}-{m:02}-{d:02}") };
+    engine.compile(&input, &job.cancel.cloned().unwrap_or_default())
 }

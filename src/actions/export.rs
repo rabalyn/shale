@@ -5,6 +5,8 @@ use super::export_tex;
 use super::{Ctx, Failure, LineSink, Outcome};
 use crate::cli::exit::Exit;
 use crate::cli::parse::Invocation;
+use crate::extension::engine::catalog::Missing;
+use crate::extension::engine::run::EngineError;
 use crate::pdf::export::ExportOptions;
 use crate::pdf::export_dialog::TYPST_TEMPLATES;
 use crate::pdf::note_export::{self, What, Work};
@@ -66,6 +68,22 @@ fn typst_template(name: Option<&str>) -> Result<&'static str, Failure> {
         .ok_or_else(|| Failure::usage(format!("There is no Typst template {name}: {}", TYPST_TEMPLATES.iter().map(|(id, label)| format!("{id} ({label})")).collect::<Vec<_>>().join(", "))))
 }
 
+/// The engine that compiles a Typst export: the add-on of the installed ones that is switched on. Without it the command ends with exit 1 and a hint on stderr that says what is
+/// missing and where to get it (EXT-227, EXT-187); no command installs an add-on yet, so the hint names Settings.
+fn typst_engine(ctx: &Ctx) -> Result<crate::pdf::typst::compile::Slot, Failure> {
+    let made = match &ctx.env.typst_engine {
+        Some(make) => make(),
+        None => crate::typst_engine::slot(&crate::extension::app::AddonsApp::real(ctx.env.data_dir.clone()), &ctx.env.config.enabled_addons),
+    };
+    made.map_err(|e| match e {
+        EngineError::Missing(Missing::NotInstalled) => Failure::failed("--engine typst needs the Typst add-on, which is not installed: install it in Shale (Settings → Add-ons → Typst), or use --engine builtin or latex"),
+        EngineError::Missing(Missing::Off { addon_name, .. }) => {
+            Failure::failed(format!("--engine typst needs the {addon_name} add-on, which is switched off: turn it on in Shale (Settings → Add-ons → {addon_name}), or use --engine builtin or latex"))
+        }
+        other => Failure::failed(format!("the Typst add-on could not be started: {other}")),
+    })
+}
+
 /// `export pdf <note|folder> -o <file> [--engine builtin|latex|typst] [--template <name>]` (BOOK-011, PDF-001, CLI-037): a note, or a
 /// folder as one book.
 pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
@@ -88,9 +106,8 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if typst == Some("beamer") && from.is_dir() {
         return Err(Failure::usage(format!("--template beamer (Slides) takes a note, not a folder: {}", crate::pdf::export_dialog::TYPST_SLIDES_ONE_NOTE)));
     }
-    if typst.is_some() && !cfg!(feature = "typst") {
-        return Err(Failure::failed("This build of Shale has no Typst engine: use --engine builtin or latex"));
-    }
+    // the Typst add-on compiles it; without it there is a hint and exit 1, and nothing is written (EXT-227)
+    let slot = if typst.is_some() { Some(typst_engine(ctx)?) } else { None };
     let root = ctx.vault(Some(source))?;
     let rel = from.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
     let web_images = inv.flag("web-images");
@@ -100,7 +117,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
             crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
             ("folder", made.warnings)
         } else {
-            ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images, typst)?)
+            ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images, typst, slot)?)
         }
     } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
         let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
@@ -110,7 +127,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
             ("note", made.warnings)
         } else {
             let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let work = Work { root, rel, name, opts: ExportOptions { web_images, typst, ..ExportOptions::for_note() }, what: What::Note(text) };
+            let work = Work { root, rel, name, opts: ExportOptions { web_images, typst, engine: slot, ..ExportOptions::for_note() }, what: What::Note(text) };
             let made = note_export::make(&work, &ctx.cancel)?;
             crate::pdf::book_export::write_file(&work.root, &file, &made.bytes)?;
             ("note", made.warnings)
@@ -377,8 +394,15 @@ mod tests {
         assert!(!d.join("book.pdf").exists());
     }
 
+    /// The environment of the vault `d` with the real Typst add-on served in process as its engine (the helper is a dev-dependency).
+    fn with_engine(d: &test_dir::TestDir) -> crate::actions::Env {
+        let mut e = at(d);
+        let data = d.join("engine-data");
+        e.typst_engine = Some(std::sync::Arc::new(move || Ok(crate::pdf::typst::test_engine::slot(&data))));
+        e
+    }
+
     // spec: CLI-037, TYP-005, BOOK-028
-    #[cfg(feature = "typst")]
     #[test]
     fn cli_037_the_engine_typst_makes_the_book_of_a_folder_with_its_chapters_in_order() {
         let d = vault("cli-engine-typst-book");
@@ -390,7 +414,7 @@ mod tests {
             if let Some(t) = template {
                 args.extend(["--template", t]);
             }
-            let (code, out, err) = cli(&args, at(&d));
+            let (code, out, err) = cli(&args, with_engine(&d));
             assert_eq!(code, 0, "{name}: {err}");
             let outcome = &json(&out)["result"]["outcome"];
             assert_eq!((outcome["engine"].as_str(), outcome["source"].as_str()), (Some("typst"), Some("folder")));
@@ -400,7 +424,6 @@ mod tests {
     }
 
     // spec: CLI-037, TYP-004
-    #[cfg(feature = "typst")]
     #[test]
     fn cli_037_the_engine_typst_makes_the_pdf_of_a_note_with_the_template_of_the_dialog() {
         let d = vault("cli-engine-typst");
@@ -412,7 +435,7 @@ mod tests {
             if let Some(t) = template {
                 args.extend(["--template", t]);
             }
-            let (code, out, err) = cli(&args, at(&d));
+            let (code, out, err) = cli(&args, with_engine(&d));
             assert_eq!(code, 0, "{name}: {err}");
             assert_eq!(json(&out)["result"]["outcome"]["engine"], "typst");
             let pdf = std::fs::read(d.join(format!("{name}.pdf"))).unwrap();
@@ -422,21 +445,35 @@ mod tests {
         assert_eq!(sizes[0], sizes[1], "the dialog's first template is the default");
         assert!(sizes[1] != sizes[3], "the template is the one that was named: {sizes:?}");
         // a template that does not exist is a usage error that lists the ones there are
-        let (code, _, err) = cli(&["export", "pdf", "T.md", "-o", "../no.pdf", "--engine", "typst", "--template", "fancy"], at(&d));
+        let (code, _, err) = cli(&["export", "pdf", "T.md", "-o", "../no.pdf", "--engine", "typst", "--template", "fancy"], with_engine(&d));
         assert_eq!(code, 2);
         assert!(err.contains("There is no Typst template fancy: thesis (Thesis), pub (Article), beamer (Slides)"), "{err}");
         assert!(!d.join("no.pdf").exists());
     }
 
-    // spec: CLI-037, TYP-004
-    #[cfg(not(feature = "typst"))]
+    // spec: EXT-227, CLI-037
     #[test]
-    fn cli_037_a_build_without_the_feature_typst_says_so_and_ends_with_exit_1() {
+    fn ext_227_export_pdf_engine_typst_without_the_add_on_prints_the_hint_exits_1_and_writes_nothing() {
         let d = vault("cli-engine-typst-off");
-        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "typst"], at(&d));
+        use crate::extension::engine::{catalog::Missing, run::EngineError};
+        let missing = |m: Missing| {
+            let mut e = at(&d);
+            e.typst_engine = Some(std::sync::Arc::new(move || Err(EngineError::Missing(m.clone()))));
+            e
+        };
+        for (what, args) in [("a note", ["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "typst"]), ("a folder", ["export", "pdf", "Sub", "-o", "../c.pdf", "--engine", "typst"])] {
+            let (code, out, err) = cli(&args, missing(Missing::NotInstalled));
+            assert_eq!((code, out.as_str()), (1, ""), "{what}: {err}");
+            assert!(err.contains("--engine typst needs the Typst add-on, which is not installed") && err.contains("Settings → Add-ons") && err.contains("--engine builtin or latex"), "{what}: {err}");
+            assert!(!d.join("c.pdf").exists(), "{what}: no file is left");
+        }
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "typst"], missing(Missing::Off { addon: "typst".into(), addon_name: "Typst".into() }));
         assert_eq!(code, 1);
-        assert!(err.contains("This build of Shale has no Typst engine"), "{err}");
+        assert!(err.contains("needs the Typst add-on, which is switched off") && err.contains("turn it on"), "{err}");
         assert!(!d.join("c.pdf").exists());
+        // the built-in engine does not look for the add-on
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../b.pdf"], at(&d));
+        assert_eq!(code, 0, "{err}");
     }
 
     /// A TeX that is a folder of fake programs (`lualatex` answers the probe and makes a PDF of the document it was given, which

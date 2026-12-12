@@ -1,6 +1,7 @@
 //! The data model (EXT-009 to EXT-011, EXT-025). All ids are opaque strings owned by the extension. Unknown fields
 //! are ignored (no `deny_unknown_fields`), every optional field has a default, and every enum has an `Other` arm.
 
+use super::engine::EngineDecl;
 use super::flow::FlowStep;
 use super::hello::ProtocolRange;
 use super::importers::ImporterDecl;
@@ -131,6 +132,9 @@ pub struct Manifest {
     /// The importers of the add-on (feature `importers`, EXT-144, TOML `[[importers]]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub importers: Vec<ImporterDecl>,
+    /// The engines of the add-on (feature `engines`, EXT-220, TOML `[[engines]]`); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub engines: Vec<EngineDecl>,
     /// The note templates of the add-on (EXT-127, TOML `[[templates]]`); an older host ignores the table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<TemplateDecl>,
@@ -414,6 +418,7 @@ pub(crate) mod fixtures {
             account_schema: None,
             sinks: vec![],
             importers: vec![],
+            engines: vec![],
             templates: vec![],
             links: vec![],
             default_enabled: false,
