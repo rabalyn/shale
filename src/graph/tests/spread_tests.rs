@@ -2,7 +2,7 @@
 //! the crossing of a level and when the graph changes, never in a frame inside a level; the move to them is one smooth move, then rest.
 
 use super::*;
-use rings::SECTOR;
+use crate::graph::rings::SECTOR;
 use std::f32::consts::TAU;
 
 /// A note made on `day` (`2024-03-14`), linking `links`.

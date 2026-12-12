@@ -120,7 +120,11 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
         crate::fsutil::write_atomic_in(root, &abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         Change::Changed
     } else {
-        text = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()).unwrap_or(text);
+        if let Some(stamped) = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()) {
+            // the same proposal over the stamped note: its keys in the order of the layout and the fingerprint of what it owns now (`created:` may be
+            // an owned key), so a later proposal that changes nothing makes the same text and writes nothing
+            text = Existing::parse(layout, &stamped).map_or(stamped.clone(), |e| merge(layout, proposal, Some(&e), &resolved, &opts).text);
+        }
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
         }

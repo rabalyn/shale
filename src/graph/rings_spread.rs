@@ -39,8 +39,9 @@ pub fn grid(n: usize, cols_fit: usize, rows_fit: usize) -> (usize, usize) {
     let cols = n.min(cols_fit.max(1)).max(1);
     let rows = n.div_ceil(cols);
     if rows > rows_fit.max(1) {
-        let rows = rows_fit.max(1);
-        (n.div_ceil(rows), rows)
+        let cols = n.div_ceil(rows_fit.max(1));
+        // no row stays empty: the columns the rows need may need fewer rows than fit
+        (cols, n.div_ceil(cols))
     } else {
         (cols, rows)
     }

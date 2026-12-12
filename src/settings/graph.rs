@@ -73,7 +73,7 @@ impl ShaleApp {
         );
         let registry = self.settings_note_types(ui.ctx());
         let palette = crate::theme::palette();
-        anchor(ui, COLOURS, |ui| {
+        anchor(ui, "graph.colours", |ui| {
             for t in registry.list() {
                 ui.horizontal(|ui| {
                     let now = registry.colour(&t.id, &self.cfg.note_type_colours, &palette);

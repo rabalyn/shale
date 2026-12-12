@@ -389,6 +389,15 @@ impl Default for CacheRetention {
 /// The font colour presets of the formatting toolbar: red, orange, blue, green, purple (EDIT-028).
 pub const DEFAULT_FONT_COLOURS: [[u8; 3]; 5] = [[0xE5, 0x3E, 0x3E], [0xF0, 0x8A, 0x1C], [0x2F, 0x80, 0xED], [0x2E, 0xA0, 0x4F], [0x8E, 0x4B, 0xD6]];
 
+/// A colour the person chose for a type of the registry of the note types, as `[red, green, blue]`: one row of the `note_type_colours` of the
+/// settings file (LINK-064). It lives here, with the file; `note_types::colours` works with it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct TypeColour {
+    /// The id of the type (`person`, `zammad/ticket`).
+    pub id: String,
+    pub colour: [u8; 3],
+}
+
 /// The highlight presets of the formatting toolbar: neon yellow, green, cyan and magenta (EDIT-028).
 pub const DEFAULT_HIGHLIGHT_COLOURS: [[u8; 3]; 4] = [[0xFF, 0xFF, 0x00], [0x39, 0xFF, 0x14], [0x00, 0xFF, 0xFF], [0xFF, 0x00, 0xFF]];
 
@@ -517,7 +526,7 @@ pub struct Config {
     /// The colours the person chose for the note types of the graph (LINK-064, #1132), one row per type; a type that has no row has the colour of
     /// the colour scheme. A row stays while the add-on of its type is off or removed. Left out of the file while empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub note_type_colours: Vec<crate::note_types::colours::TypeColour>,
+    pub note_type_colours: Vec<TypeColour>,
     /// Markdown preview in the editor: every line but the cursor's is drawn rendered (EDIT-016).
     pub live_preview: bool,
     /// Lines before and after the cursor line that stay raw in the preview (EDIT-017).

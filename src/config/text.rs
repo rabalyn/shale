@@ -664,7 +664,7 @@ mod tests {
             social_last: Some(("a".into(), "home".into())),
             media_volume: 0.8,
             outside_files: crate::media::intake::OutsideFiles::Link,
-            note_type_colours: vec![crate::note_types::colours::TypeColour { id: "person".into(), colour: [230, 159, 0] }],
+            note_type_colours: vec![crate::config::TypeColour { id: "person".into(), colour: [230, 159, 0] }],
             media_libraries: vec![Library { name: "Videos".into(), path: "/media/ada/Videos".into() }, Library { name: "Pictures".into(), path: "/home/ada/Pictures".into() }],
             focus_timer: crate::focus_timer::FocusTimerConfig {
                 presets: vec![crate::focus_timer::Preset {

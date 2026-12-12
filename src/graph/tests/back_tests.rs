@@ -151,6 +151,8 @@ fn link_054_the_buttons_of_the_graph_tab_are_grey_without_a_step_and_ask_for_bac
     f.frame(vec![]);
     let back = f.at("←");
     assert!(matches!(f.click_at(back), Some(GraphClick::Back)));
+    // the window does what the click asks: the step was made on a view whose filter is the one after it
+    assert!(f.g.set_filter(years(&[2023])));
     let mut list = vec![];
     assert!(f.g.walk(true, &mut list));
     f.frame(vec![]);

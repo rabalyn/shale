@@ -6,6 +6,7 @@
 use super::{graph_click, Action, View};
 use crate::graph::{left_out, GraphClick, GraphId, Graphs};
 use crate::vault_state::VaultData;
+use eframe::egui;
 
 /// What the graph `id` asked for: a note to open or create becomes an action, a change of the list of the notes left out is made in the
 /// vault's settings, which are saved when `persist` is on, and a change of the view itself (layout, filter, follow, name, pull, push, a
@@ -126,6 +127,40 @@ fn record_left_out(graphs: &mut Graphs, id: &GraphId, keys: Vec<String>, out: bo
 }
 
 impl super::ShaleApp {
+    /// The save key (Ctrl+S): every unsaved note, the settings file and the graph view of the open tab with its history (LINK-072), at once.
+    pub(crate) fn save_everything(&mut self) {
+        self.flush_all();
+        self.settings_file_flush(true);
+        self.save_graph_view();
+    }
+
+    /// What the graphs do once a frame: the graph that follows the open note moves to it, and the views written when they are due (LINK-040, LINK-072).
+    pub(crate) fn graph_frame(&mut self) {
+        self.see_open_note();
+        self.graphs_tick();
+    }
+
+    /// The keys of Back and Forward and the side buttons of the mouse (back / forward through the notes opened in this tab) over a graph walk its
+    /// filter, not the notes (LINK-055): the four flags that are left for the notes (key back, key forward, mouse back, mouse forward; all off
+    /// when a graph took them).
+    pub(crate) fn graph_takes_history_keys(&mut self, ui: &egui::Ui, back: bool, fwd: bool) -> (bool, bool, bool, bool) {
+        let (mouse_back, mouse_fwd) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
+        match self.graphs.take_hot(back || fwd || mouse_back || mouse_fwd) {
+            Some(id) => {
+                self.graph_history_keys(&id, back || mouse_back, fwd || mouse_fwd);
+                (false, false, false, false)
+            }
+            None => (back, fwd, mouse_back, mouse_fwd),
+        }
+    }
+
+    /// Settings on the Graph tab, from the three dots of a graph (LINK-053).
+    pub(crate) fn open_graph_settings_here(&mut self) {
+        if let Some(ctx) = self.ctx.clone() {
+            self.open_graph_settings(&ctx);
+        }
+    }
+
     /// Back and/or Forward of the graph `id`, which the pointer is over: the keys and the mouse's side buttons (LINK-055).
     pub(crate) fn graph_history_keys(&mut self, id: &GraphId, back: bool, forward: bool) {
         for (on, click) in [(back, GraphClick::Back), (forward, GraphClick::Forward)] {

@@ -991,8 +991,7 @@ impl Vault {
         self.prop_types = std::mem::take(&mut scan.prop_types);
         let mut changed = Vec::new();
         let mut seen = HashSet::new();
-        let mut drawings_changed = Vec::new();
-        let mut seen_drawings = HashSet::new();
+        let (mut drawings_changed, mut seen_drawings) = (Vec::new(), HashSet::new());
         // the same paths in the same places: the position index of `file` stays right
         let mut structure_changed = files.len() != self.files.len() || folders != self.folders || files.iter().zip(&self.files).any(|(a, b)| a.rel != b.rel);
         for f in &files {
@@ -1078,17 +1077,7 @@ impl Vault {
         self.bases.retain(|k, _| seen_bases.contains(k));
         bases_changed |= bases_before != self.bases.len();
         let before = self.notes.len() + self.drawings.len();
-        let mut gone = Vec::new();
-        self.notes.retain(|k, _| {
-            let keep = seen.contains(k);
-            if !keep {
-                gone.push(k.clone());
-            }
-            keep
-        });
-        for rel in gone {
-            self.set_type(&rel, None);
-        }
+        self.retain_notes(&seen);
         self.drawings.retain(|k, _| seen_drawings.contains(k));
         if before != self.notes.len() + self.drawings.len() {
             structure_changed = true;
@@ -1113,6 +1102,21 @@ impl Vault {
             self.generation += 1;
         }
         changed
+    }
+
+    /// Forget the notes the scan did not see, and their `type:` (LINK-067).
+    fn retain_notes(&mut self, seen: &HashSet<PathBuf>) {
+        let mut gone = Vec::new();
+        self.notes.retain(|k, _| {
+            let keep = seen.contains(k);
+            if !keep {
+                gone.push(k.clone());
+            }
+            keep
+        });
+        for rel in gone {
+            self.set_type(&rel, None);
+        }
     }
 
     fn current_drawing_stamp(&self, rel: &Path) -> Option<FileStamp> {
@@ -3120,7 +3124,7 @@ mod tests {
         // a file is never overwritten, not even when a path is asked for directly
         assert!(v.create_file(Path::new("Name.md"), "other").is_err());
         assert_eq!(fs::read_to_string(d.join("Name.md")).unwrap(), "note");
-        assert_eq!(fs::read_to_string(d.join("Name 1.md")).unwrap(), "made");
+        assert_eq!(crate::note_props::unstamped(&fs::read_to_string(d.join("Name 1.md")).unwrap()), "made", "a new note has the dates of VAULT-070 besides its text");
     }
 
     // spec: LINK-011

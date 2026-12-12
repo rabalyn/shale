@@ -900,9 +900,12 @@ pub struct SavedUnlinked {
 #[serde(default)]
 pub struct GraphFilter {
     /// the years that are off, sorted
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub years_off: Vec<i32>,
     /// the months that are off, 1 to 12, sorted
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub months_off: Vec<u32>,
+    #[serde(skip_serializing_if = "is_off")]
     pub undated_off: bool,
     /// the note types that are off, by id (LINK-049); a type that appears later is on; sorted
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -8,7 +8,6 @@ use super::{Registry, OTHER};
 use crate::theme::Palette;
 use crate::themes::lift_all;
 use eframe::egui::Color32;
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// The lowest contrast of a type colour against the background of the window and of the side panels: a part of the interface (WCAG 2, 1.4.11).
@@ -34,13 +33,7 @@ pub fn scheme_colours(p: &Palette) -> [Color32; 10] {
     base.map(|colour| lift_all(colour, &grounds, extreme, MIN_CONTRAST))
 }
 
-/// A colour the person chose for a type of the registry, as `[red, green, blue]`: one row of the `note_type_colours` of the settings file.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct TypeColour {
-    /// The id of the type (`person`, `zammad/ticket`).
-    pub id: String,
-    pub colour: [u8; 3],
-}
+pub use crate::config::TypeColour;
 
 /// The colour the person chose for the type `id`, if any.
 pub fn chosen(list: &[TypeColour], id: &str) -> Option<[u8; 3]> {

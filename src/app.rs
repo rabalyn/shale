@@ -3799,11 +3799,7 @@ impl ShaleApp {
                 Action::ShowView(v) => self.show_view(v, false),
                 Action::ShowViewInNewTab(v) => self.show_view(v, true),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
-                Action::OpenGraphSettings => {
-                    if let Some(ctx) = self.ctx.clone() {
-                        self.open_graph_settings(&ctx);
-                    }
-                }
+                Action::OpenGraphSettings => self.open_graph_settings_here(),
                 Action::OpenSource(req) => self.run_open_source(req),
                 Action::CloseTab(i) => self.close_tab(i),
                 Action::SplitTabRight { pane, tab } => {
@@ -3845,9 +3841,7 @@ impl ShaleApp {
                 }
                 Action::CreatePerson(name) => self.create_person(&name),
                 Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),
-                Action::ConvertCanvas { rel, new_tab } => {
-                    self.convert_canvas(&rel, new_tab);
-                }
+                Action::ConvertCanvas { rel, new_tab } => drop(self.convert_canvas(&rel, new_tab)),
                 Action::AskLiftHeadings(text) => self.modal = Some(Modal::LiftPaste { text }),
                 Action::ShiftHeadings(rel) => self.shift_headings(&rel),
                 Action::AskOutsideFiles(text) => self.modal = Some(Modal::OutsideFiles { text }),
@@ -3917,7 +3911,6 @@ impl ShaleApp {
             self.open_user_guide();
         }
         // mouse side buttons: back / forward through the notes opened in this tab
-        let (mouse_back, mouse_fwd) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2)));
         // Ctrl+0 to Ctrl+9 and Space w h / l (like vim's window moves): keyboard into the sidebar / the panes;
         // Ctrl+Shift+E: the file list; all of them are in the key registry (KEY-001)
         // the keys of the scope Editor come first: one of them that is also a Global key (Ctrl+H, KEY-051) is its own and never the Global action's
@@ -3941,14 +3934,7 @@ impl ShaleApp {
         let is = |k: KeyAction| action == Some(k);
         let (mail_view, quick, new_note, toggle, back, fwd) = (is(KeyAction::MailView), is(KeyAction::QuickSwitcher), is(KeyAction::NewNote), is(KeyAction::ToggleReading), is(KeyAction::Back), is(KeyAction::Forward));
         // over a graph, the keys of Back and Forward and the side buttons of the mouse walk its filter, not the notes (LINK-055)
-        let over_graph = self.graphs.take_hot(back || fwd || mouse_back || mouse_fwd);
-        let (back, fwd, mouse_back, mouse_fwd) = match over_graph {
-            Some(id) => {
-                self.graph_history_keys(&id, back || mouse_back, fwd || mouse_fwd);
-                (false, false, false, false)
-            }
-            None => (back, fwd, mouse_back, mouse_fwd),
-        };
+        let (back, fwd, mouse_back, mouse_fwd) = self.graph_takes_history_keys(ui, back, fwd);
         let (close, search, save, settings, files, to_sidebar, to_editor) =
             (is(KeyAction::CloseTab), is(KeyAction::Search), is(KeyAction::Save), is(KeyAction::Settings), is(KeyAction::ShowFiles), is(KeyAction::FocusSidebar), is(KeyAction::FocusEditor));
         if self.vault.is_none() {
@@ -4057,10 +4043,7 @@ impl ShaleApp {
             self.search.focus = true;
         }
         if save {
-            self.flush_all();
-            self.settings_file_flush(true);
-            // the graph view of the open tab, with its history (LINK-072)
-            self.save_graph_view();
+            self.save_everything();
             self.toast("Saved");
         }
         if settings {
@@ -4419,9 +4402,7 @@ impl ShaleApp {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
         crate::overlay::begin_frame(ui.ctx());
-        self.drag.drop_zones.clear();
-        self.drag.calendar_areas.clear();
-        self.drag.tree_targets.clear();
+        self.drag.begin_frame();
         self.screenshot_tick(ui);
         self.cursor_blink_tick(ui.ctx());
         let title = self.window_title();
@@ -4439,9 +4420,8 @@ impl ShaleApp {
         self.focus_overlay_keys(ui.ctx());
         self.shortcuts(ui);
         self.autosave();
-        self.see_open_note();
+        self.graph_frame();
         self.state_tick(ui.ctx());
-        self.graphs_tick();
         self.settings_file_tick(ui.ctx());
         self.sync_look(ui.ctx());
         if let Some(m) = self.fonts.sync(ui.ctx(), &self.cfg.fonts) {

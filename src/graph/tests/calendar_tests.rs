@@ -84,14 +84,17 @@ fn link_038_zoomed_in_a_ring_writes_its_weeks_then_its_days_and_a_cut_week_too_n
     for week in ["W10", "W11", "W12", "W13"] {
         assert!(has(&f, week), "{week}: {:?}", f.text);
     }
-    assert!(!has(&f, "W9") && !has(&f, "W14"), "a week cut at the month border is too narrow for its number: {:?}", f.text);
+    // February's week 9 and April's week 14 are wide in their own month and named; the pieces in March (two days, one day) are not: one label each
+    let count = |f: &Frames, text: &str| f.text.iter().filter(|t| *t == text).count();
+    assert!(count(&f, "W9") == 1 && count(&f, "W14") == 1, "a week cut at the month border is too narrow for its number: {:?}", f.text);
     assert!(!has(&f, "15") && !has(&f, "17"), "no day yet");
-    // wide enough for its days: the numbers of the days, and the weeks with them, also the cut ones
+    // wide enough for its days: the numbers of the days, and the weeks with them, also a cut one that is wide enough
     still_px(&mut f, DAYS_FROM * (1.0 + FADE) * 31.0 * 1.05, march);
     for day in ["1", "15", "28", "31"] {
         assert!(has(&f, day), "day {day}: {:?}", f.text);
     }
-    assert!(has(&f, "W10") && has(&f, "W9") && has(&f, "W14"), "{:?}", f.text);
+    // a day is 16 points wide at the inner edge, a little more at this zoom: the two days of week 9 reach the 24 points of a name, the one day of week 14 does not
+    assert!(has(&f, "W10") && has(&f, "W9") && !has(&f, "W14"), "{:?}", f.text);
     // what is out of the view is not drawn: July is on the other side of the circle
     assert_eq!(f.text.iter().filter(|t| *t == "31").count(), 1, "the other months with a 31st are out of view and not drawn: only March has one");
 }
@@ -121,6 +124,13 @@ fn link_038_an_idle_frame_with_weeks_shown_works_out_nothing_new_and_asks_for_no
     let (_, march) = ring_month(&f, 2);
     still_px(&mut f, DAYS_FROM * (1.0 + FADE) * 31.0 * 1.05, march);
     assert!(has(&f, "W10") && has(&f, "15"), "weeks and days are shown");
+    // the zoom made the notes move to their cells (LINK-056): the frame is idle once that move is over
+    let mut frames = 0;
+    while f.repaint {
+        f.frame(vec![]);
+        frames += 1;
+        assert!(frames < 200, "the picture does not come to rest");
+    }
     let (rebuilds, made, pos, rings) = (f.g.rebuilds, rings_weeks::made(), f.g.pos.clone(), f.g.rings.as_ref().unwrap().weeks.clone());
     for _ in 0..5 {
         f.frame(vec![]);

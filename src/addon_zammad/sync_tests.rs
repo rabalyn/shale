@@ -1,7 +1,7 @@
 //! The sync of the Zammad add-on end to end (ZAM-013 to ZAM-053, EXT-094 to EXT-105): the add-on runs in process behind the real host,
 //! and its notes are compared with the golden files of the notes that the built-in Zammad wrote for the same server data (`reference.rs`).
 
-use super::kit::{note_of, same_server, seed, touch, Rig, Seed, ACCOUNT, CONTACTS};
+use super::kit::{note_of, same_server, seed, touch, without_dates, Rig, Seed, ACCOUNT, CONTACTS};
 use super::reference::Reference;
 use crate::addons::layout_note::write::Change;
 use crate::extension::app::scheduler::Outcome as Ran;
@@ -68,6 +68,23 @@ fn zam_031_a_big_first_sync_asks_then_the_seed_writes_the_notes_of_today_byte_fo
     assert!(ours.keys().next().unwrap().ends_with("addons/Zammad-Tickets/2026/11/10001 Ticket 1 about printers.md"), "the creation month of the ticket, below the account's folder: {:?}", ours.keys().next());
     assert_eq!(ours, theirs, "the same names and the same bytes as the notes of today");
     assert!(rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::New, .. })) && rig.written.len() == 7 + 2, "the seven tickets and the two people they name");
+}
+
+// spec: VAULT-070, VAULT-069, ZAM-037
+#[test]
+fn vault_070_a_second_sync_of_an_unchanged_ticket_writes_nothing_and_keeps_the_dates_the_note_was_made_with() {
+    let Some(mut rig) = Rig::new("no-restamp") else { return };
+    rig.server(|z| seed(z, 3));
+    assert_eq!(rig.sync().outcome, Ran::Done);
+    let stamped = rig.all_notes();
+    assert!(stamped.values().all(|t| t.contains("\ncreated: ") && t.contains("\nmodified: ")), "a new note has both dates: {stamped:?}");
+    let times = |rig: &Rig| rig.files().iter().map(|f| std::fs::metadata(rig.root.join(f)).and_then(|m| m.modified()).unwrap()).collect::<Vec<_>>();
+    let before = times(&rig);
+    let again = rig.sync().counts.unwrap();
+    assert_eq!((again.new, again.changed, again.failed), (0, 0, 0), "{again:?}");
+    assert!(rig.written.is_empty(), "nothing is proposed again: {:?}", rig.written);
+    assert_eq!(rig.all_notes(), stamped, "the notes are the bytes they were");
+    assert_eq!(times(&rig), before, "and no file was written");
 }
 
 // spec: ZAM-034, ZAM-037, ZAM-038, ZAM-039, EXT-097, EXT-098
@@ -278,7 +295,7 @@ fn zam_061_the_people_of_the_tickets_get_one_note_each_in_the_book_folder() {
     });
     assert_eq!(rig.sync().outcome, Ran::Done);
     golden.run();
-    let (ours, theirs) = (rig.contacts(), golden.contacts());
+    let (ours, theirs) = (without_dates(rig.contacts()), golden.contacts());
     assert_eq!(
         ours.keys().map(String::as_str).collect::<Vec<_>>(),
         ["addons/Zammad-Kontakte/2026/09/Julia Agent.md", "addons/Zammad-Kontakte/2026/10/Max Mustermann.md"],
@@ -385,7 +402,7 @@ fn zam_062_a_change_in_zammad_reaches_the_contact_note_and_the_matching_keys_sta
     // host's service now, EXT-115, and its keys are the matching's)
     let without_matching =
         |notes: &BTreeMap<String, String>| -> BTreeMap<String, String> { notes.iter().map(|(p, t)| (p.clone(), t.lines().filter(|l| !l.starts_with("own-contact")).map(|l| format!("{l}\n")).collect::<String>())).collect() };
-    assert_eq!(without_matching(&now), without_matching(&golden.contacts()), "the same bytes as the update of today");
+    assert_eq!(without_matching(&without_dates(now.clone())), without_matching(&golden.contacts()), "the same bytes as the update of today");
     assert!(contact_of(&now, "Julia Agent").1.contains("zammad-active: true\n"), "a user that did not change is left alone");
 }
 

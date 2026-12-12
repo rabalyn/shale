@@ -843,7 +843,11 @@ mod tests {
         let f = s.load(&id).unwrap();
         assert_eq!(f.name.chars().count(), NAME_MAX);
         assert_eq!(f.look.layout(), Layout::Force, "a layout this version does not know is the default");
-        assert_eq!((f.look.filter.limit_over, f.look.filter.years_off.clone(), f.look.filter.months_off.clone()), (1000, vec![2021, 2023], vec![]));
+        assert_eq!(
+            (f.look.filter.limit_over, f.look.filter.years_off.clone(), f.look.filter.months_off.clone()),
+            (GraphFilter::default().limit_over, vec![2021, 2023], vec![]),
+            "the four numbers are the vault's, so a file's are the defaults (LINK-070)"
+        );
         assert_eq!(f.history.len(), HISTORY_MAX);
     }
 
@@ -891,13 +895,13 @@ mod tests {
     #[test]
     fn link_047_an_existing_main_view_wins_over_the_old_settings() {
         let (s, dir) = store("migrate-wins");
-        s.write(&GraphId::main(), &SavedView { name: "Mine".into(), look: Look::new(Layout::Force, GraphFilter { top: 5, ..Default::default() }, false), at: 3, ..Default::default() }).unwrap();
+        s.write(&GraphId::main(), &SavedView { name: "Mine".into(), look: Look::new(Layout::Force, GraphFilter { years_off: vec![2020], ..Default::default() }, false), at: 3, ..Default::default() }).unwrap();
         let mut settings = VaultSettings { graph_layout: "rings".into(), ..Default::default() };
         let mut g = Graphs::new();
         let (migrated, _) = g.open_vault(&dir, true, &mut settings);
         assert!(migrated, "the keys are dropped, so the settings are saved again");
         assert!(settings.graph_layout.is_empty());
-        assert_eq!((g.global.layout, g.global.filter.top, g.global.name.as_str()), (Layout::Force, 5, "Mine"), "the file wins");
+        assert_eq!((g.global.layout, g.global.filter.years_off.clone(), g.global.name.as_str()), (Layout::Force, vec![2020], "Mine"), "the file wins");
         let mut none = VaultSettings::default();
         assert!(!Graphs::new().open_vault(&dir, true, &mut none).0, "nothing in the settings: nothing to save");
     }

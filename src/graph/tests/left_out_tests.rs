@@ -182,8 +182,13 @@ fn link_030_the_open_note_of_the_local_graph_has_no_leave_out_item_and_empty_spa
     assert!(f.text.iter().any(|t| t == "Open") && !f.text.iter().any(|t| t == "Leave out of the graph"), "{:?}", f.text);
     let mut f = Frames::new("lo-menu-empty", LINKED);
     f.compact = false;
+    f.frame(vec![]);
+    // the line above the graph of the graph tab has its own button called Open (the pin of LINK-040): the menu adds none
+    let opens = |f: &Frames| f.text.iter().filter(|t| *t == "Open").count();
+    let before = opens(&f);
     f.right_click_at(Pos2::new(30.0, 360.0));
-    assert!(!f.text.iter().any(|t| t == "Open" || t.contains("Leave out") || t.contains("Bring back")), "{:?}", f.text);
+    assert!(f.text.iter().any(|t| t == "Filter") && f.text.iter().any(|t| t.starts_with("Back: ")), "the menu is open: {:?}", f.text);
+    assert!(opens(&f) == before && !f.text.iter().any(|t| t.contains("Leave out") || t.contains("Bring back")), "{:?}", f.text);
 }
 
 // spec: LINK-030

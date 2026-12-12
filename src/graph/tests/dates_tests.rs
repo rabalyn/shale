@@ -133,12 +133,14 @@ fn link_056_the_toolbar_and_the_menu_of_the_compact_graph_have_the_switch_in_the
     assert_eq!(f.click_at(modified).map(|c| matches!(c, GraphClick::RingsBy(DateBy::Modified))), Some(true));
     // the compact graph has no line above it: the same rows are in its right-click menu, and only in the year rings
     let mut side = Frames::new("dates-compact", LINKED);
-    side.right_click_at(Pos2::new(30.0, 30.0));
+    side.right_click_at(Pos2::new(30.0, 360.0));
     assert!(!side.text.iter().any(|t| t == "Rings by"), "not in the force-directed layout: {:?}", side.text);
+    // a right click while a menu is open only closes that menu: the year rings are another graph with a menu of its own
+    let mut side = Frames::new("dates-compact-rings", LINKED);
     side.layout = Layout::Rings;
     side.frame(vec![]);
     side.frame(vec![]);
-    side.right_click_at(Pos2::new(30.0, 30.0));
+    side.right_click_at(Pos2::new(30.0, 360.0));
     assert!(side.text.contains(&"Rings by".to_string()) && side.text.contains(&"Modified".to_string()), "{:?}", side.text);
 }
 
