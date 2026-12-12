@@ -329,6 +329,7 @@ mod test_links;
 mod test_net;
 mod text_buffer;
 mod text_memo;
+mod text_menu;
 mod text_view;
 mod theme;
 #[cfg(test)]

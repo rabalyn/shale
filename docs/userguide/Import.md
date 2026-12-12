@@ -17,6 +17,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
   type or paste a path in the field next to it.
+  A right-click on a field of the Import dialog, or of an importer's dialog, opens a small menu with Cut, Copy, Paste and Select all.
 - A `.md` or `.markdown` file becomes a note with its text unchanged ("Markdown note"). When it has headings
   but no `#`, a ticked box "Lift headings (## → #, ### → ##, …)" moves them all up so that the highest
   becomes `#` (code and front matter stay as they are).
