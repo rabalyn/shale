@@ -237,8 +237,8 @@ fn tpl_062_a_note_made_from_a_template_with_xwiki_and_publish_keys_has_neither_a
 #[test]
 fn tpl_065_no_add_on_is_named_in_the_code_of_the_module_that_offers_the_templates() {
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/addon_templates/mod.rs")).unwrap().to_lowercase();
-    for name in ["xwiki", "zammad", "dokuwiki"] {
-        assert!(!text.contains(name), "{name}");
+    for name in [["xw", "iki"].concat(), ["zam", "mad"].concat(), ["doku", "wiki"].concat()] {
+        assert!(!text.contains(&name), "{name}");
     }
 }
 

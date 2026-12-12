@@ -40,14 +40,16 @@ mod ui_tests;
 
 pub use ask::{Asker, Flow, Target};
 pub use ask_modal::{AskModal, Step};
-pub use expand::{reads, Context, Expanded, Mode, Stamp};
 #[cfg(test)]
 pub(crate) use expand::{expand as expand_for_test, prompts};
+pub use expand::{reads, Context, Expanded, Mode, Stamp};
 pub use menu::{insert as insert_menu, new_note as new_note_menu, Pick};
-pub use model::{Problem, Template};
-pub use source::{copy_of, copy_rel, edit_path, id_of, newer_original, resolve, shipped, Hint, List, Newer, Offered, Shipped, State};
 #[cfg(test)]
 pub(crate) use model::Kind;
+pub use model::{Problem, Template};
+#[cfg(test)]
+pub(crate) use source::State;
+pub use source::{copy_of, copy_rel, edit_path, id_of, newer_original, resolve, shipped, Hint, List, Newer, Offered, Shipped};
 
 use std::sync::Arc;
 

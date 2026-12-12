@@ -7,7 +7,15 @@ use super::model::Template;
 use std::path::PathBuf;
 
 fn ctx() -> Context {
-    Context { title: "Plan".into(), now: Stamp { year: 2026, month: 12, day: 3, hour: 9, minute: 5, second: 7 }, selection: "sel".into(), clipboard: "clip".into(), link: "[[Source]]".into(), sink_keys: vec!["xwiki".into()], off_keys: vec![] }
+    Context {
+        title: "Plan".into(),
+        now: Stamp { year: 2026, month: 12, day: 3, hour: 9, minute: 5, second: 7 },
+        selection: "sel".into(),
+        clipboard: "clip".into(),
+        link: "[[Source]]".into(),
+        sink_keys: vec!["xwiki".into()],
+        off_keys: vec![],
+    }
 }
 
 fn template(text: &str) -> Template {
