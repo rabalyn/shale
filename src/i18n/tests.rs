@@ -1,4 +1,5 @@
 //! The language mechanism (LANG-001, LANG-003, LANG-005 and LANG-007 to LANG-012). The hostile files are in `hostile_tests`.
+#![cfg(test)]
 
 use super::*;
 
