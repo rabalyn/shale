@@ -87,7 +87,7 @@ fn edit_294_page_down_twice_and_page_up_once_land_on_the_expected_lines() {
     for whole in [true, false] {
         let mut s = solo(&format!("edit294-lines-{whole}"), lines(300), whole);
         let k = one_page(&mut s);
-        assert!(k >= 3 && k < 40, "a page is some lines of a screen of 300 points, not {k} (whole: {whole})");
+        assert!((3..40).contains(&k), "a page is some lines of a screen of 300 points, not {k} (whole: {whole})");
         assert_eq!(at(&s), (k, 5), "the column is the one it was (whole: {whole})");
         press(&mut s, Key::PageDown, Modifiers::NONE);
         assert_eq!(at(&s), (2 * k, 5), "Page Down twice (whole: {whole})");

@@ -19,7 +19,7 @@ mod tests {
     #[test]
     fn edit_242_select_all_stores_the_range_of_the_whole_text() {
         let ctx = egui::Context::default();
-        let id = egui::Id::new("field-select-test");
+        let id = egui::Id::unique("field-select-test");
         select_all(&ctx, id, 7);
         let range = egui::text_edit::TextEditState::load(&ctx, id).and_then(|s| s.cursor.char_range()).expect("a range is stored");
         assert_eq!((range.secondary.index.0, range.primary.index.0), (0, 7));
