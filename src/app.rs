@@ -1012,6 +1012,24 @@ impl ShaleApp {
         self.shot.result = path;
     }
 
+    /// What only a real start (`persist`) does: the git state of the vault, and the language files a person dropped into the
+    /// config folder (I18N-003); a test or a screenshot run has none.
+    fn start_persistent(&mut self, persist: bool) {
+        if !persist {
+            return;
+        }
+        self.refresh_git();
+        if let Some(dir) = crate::userdirs::config_dir() {
+            crate::i18n::load_drop_ins(&dir.join("shale").join("i18n"));
+        }
+    }
+
+    /// The language and the theme of the window follow the settings, also ones changed in the settings file (I18N-010).
+    fn sync_look(&mut self, ctx: &egui::Context) {
+        crate::i18n::select(&self.cfg.interface.language);
+        self.themes.sync(ctx, &self.cfg.theme);
+    }
+
     /// Set up the app without a window. `persist` = read/write the user's config file.
     #[cfg(any(test, feature = "bench"))]
     pub fn build(opts: Options, persist: bool) -> Self {
@@ -1300,9 +1318,7 @@ impl ShaleApp {
         app.word.busy = app.busy.clone();
         // the audio attachments play in the app's one player (MAIL-240, MEDIA-007)
         app.mail.media = app.media.clone();
-        if persist {
-            app.refresh_git();
-        }
+        app.start_persistent(persist);
         app.recovery.notice = crate::recovery::unseen(&app.recovery.root);
         if let Some(p) = cfg_problem {
             app.toast(p);
@@ -4349,7 +4365,7 @@ impl ShaleApp {
         self.autosave();
         self.state_tick(ui.ctx());
         self.settings_file_tick(ui.ctx());
-        self.themes.sync(ui.ctx(), &self.cfg.theme);
+        self.sync_look(ui.ctx());
         if let Some(m) = self.fonts.sync(ui.ctx(), &self.cfg.fonts) {
             self.toast(m);
         }
