@@ -3,6 +3,7 @@
 
 use crate::busy::{self, Busy, Key};
 use crate::clickable::ComboBoxPointer;
+use crate::i18n::tr;
 use crate::import::{self, docx, Item, Source};
 use crate::media::intake::Choice;
 use crate::source_folders::Source as Addon;
@@ -74,6 +75,8 @@ pub enum ImportAction {
     Browse,
     /// add the file typed in `add_path`
     AddPath,
+    /// a link of an add-on in the row "More ways to import" (EXT-244): the window opens the add-on's page
+    AddonLink(crate::link_row::Click),
 }
 
 impl ImportDialog {
@@ -571,7 +574,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
 
 /// The dialog's footer (NAV-028): the error of the last try and the buttons, below the
 /// scrolling content. Call it after [`show`] in the same frame.
-pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, Option<String>)]) -> Option<ImportAction> {
+pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, Option<String>)], links: &crate::link_row::Links) -> Option<ImportAction> {
     let mut action = None;
     if let Some(e) = &d.error {
         ui.add(egui::Label::new(egui::RichText::new(e).color(theme::palette().link_missing)).wrap());
@@ -590,22 +593,27 @@ pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, O
             action = Some(ImportAction::Cancel);
         }
     });
-    // the importers of the installed add-ons, by the text of their manifests (EXT-144): a folder or an archive from outside, once
-    if !importers.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Or from another program:").size(12.0).color(theme::palette().muted));
-            for (key, label, off) in importers {
-                // an importer of an add-on that is switched off says so plainly and does not open (EXT-144)
-                let button = ui.add_enabled(off.is_none(), egui::Button::new(label));
-                let button = match off {
-                    Some(why) => button.on_disabled_hover_text(why),
-                    None => button,
-                };
-                if rec(&format!("importer-{key}"), button).clicked() {
-                    d.importer = Some(key.clone());
+    // the row "More ways to import" (EXT-239, EXT-244): the links of the add-ons, then the importers whose add-on has no link here (EXT-144)
+    if !importers.is_empty() || !links.is_empty() {
+        ui.label(egui::RichText::new(tr("import-more-ways")).size(12.0).color(theme::palette().muted));
+        if let Some(click) = crate::link_row::show(ui, links) {
+            action = Some(ImportAction::AddonLink(click));
+        }
+        if !importers.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for (key, label, off) in importers {
+                    // an importer of an add-on that is switched off says so plainly and does not open (EXT-144)
+                    let button = ui.add_enabled(off.is_none(), egui::Button::new(label));
+                    let button = match off {
+                        Some(why) => button.on_disabled_hover_text(why),
+                        None => button,
+                    };
+                    if rec(&format!("importer-{key}"), button).clicked() {
+                        d.importer = Some(key.clone());
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     action
 }
@@ -627,7 +635,7 @@ mod tests {
             let mut out = self.ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let body = show(ui, d, folders, tags);
-                    res = footer(ui, d, &[]).or(body);
+                    res = footer(ui, d, &[], &Default::default()).or(body);
                 });
             });
             out.textures_delta.clear();

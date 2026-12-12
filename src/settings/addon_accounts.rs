@@ -286,14 +286,19 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
     });
 }
 
+/// The anchor of the accounts of add-on `id` on its page.
+pub fn anchor_of(id: &str) -> String {
+    format!("addon-accounts.{id}")
+}
+
 /// Draws the accounts of every add-on in `views`, and the form when there is one; what the person did.
 pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>) -> Vec<Action> {
     let mut actions = Vec::new();
     for v in views {
         let name = name_of(&v.id);
         theme::section(ui, format!("Accounts of {name}"));
-        // (one row of the registry, `addons.accounts`, for the accounts of every add-on: a search jumps to the first)
-        anchor(ui, "addons.accounts", |ui| {
+        // (the search finds the accounts of each add-on by a row of its own, `addon_page::extras`, which names this anchor)
+        anchor(ui, &anchor_of(&v.id), |ui| {
             if v.rows.is_empty() {
                 theme::hint(ui, format!("No {name} account yet."));
             }

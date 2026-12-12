@@ -193,6 +193,39 @@ tpl-event-person-remove = Remove the line
 tpl-event-person-keep = Keep the line
 tpl-event-person-missing = Not in the note any more: { $names }
 
+# add-on pages #1093 (Settings → Add-ons and the page of each add-on)
+addon-page-open-link = Open the page of { $name }
+addon-page-add-ons-note = An add-on's settings are on its own page below Add-ons.
+addon-page-not-installed-line = { $name } is not installed
+addon-page-switch-line = Switch and permissions:
+addon-page-switch-link = Settings → Add-ons
+addon-page-off-note = { $name } is switched off. Its settings are shown as they are stored and cannot be changed until it is on.
+addon-page-off-button = Click here to enable { $name }
+addon-page-missing-note = { $name } is not installed.
+addon-page-missing-button = Click here to install { $name }
+addon-page-no-settings = { $name } has no settings.
+addon-page-publishing-line = The settings of { $sink } are on the page of its add-on.
+addon-page-links-refused = Links not shown:
+addon-page-link-refused = { $name }: { $reason }
+addon-page-links-refused-more = and { $count } more
+importer-page-read-from = Read from
+importer-page-into-folder = Into a new folder
+importer-page-cancel = Cancel
+importer-page-another = Import another
+importer-page-no-vault = Open a vault first: the notes go into a new folder of it.
+
+# links of the add-ons at the places of the host #1240 (the Import dialog and page, the new-note menu, the chat view, the Add-ons page)
+import-more-ways = More ways to import
+addon-link-tip = { $name } add-on
+addon-links-more = and { $count } more…
+addon-links-more-tip = There are more links of add-ons than fit here: see Settings → Add-ons
+
+# web clipper page #1093 (Settings → Web clipper, below Add-ons)
+clipper-page-name = Web clipper
+clipper-page-extension-title = Browser extension
+clipper-page-extension-get = The extension is installed in the browser: from the store listing of the browser, or from the package of the extension in each Shale release. Then tick the browser below, so that it can hand saved pages to Shale.
+clipper-page-extension-options = What a save takes (the article or the whole page) and how pictures are saved are set in the browser, on the settings page of the extension, not here.
+
 # graph: tags (LINK-058 and following, #1135)
 graph-tag-forces = Tag forces
 graph-tag-forces-n = Tag forces ({ $n })

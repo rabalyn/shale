@@ -26,6 +26,11 @@ impl Importer {
         format!("{}/{}", self.addon, self.decl.id)
     }
 
+    /// The section of this importer on its add-on's page (EXT-232, EXT-243): `importer.<id>`.
+    pub fn section(&self) -> String {
+        format!("importer.{}", self.decl.id)
+    }
+
     /// Whether `word` names this importer: its key, or its `cli_alias`.
     pub fn is_named(&self, word: &str) -> bool {
         self.key() == word || self.decl.cli_alias.as_deref() == Some(word)

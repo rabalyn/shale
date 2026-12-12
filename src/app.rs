@@ -198,6 +198,7 @@ pub enum RightPanel {
     FocusTimer,
 }
 
+mod addon_links;
 mod addons;
 mod addons_move;
 #[cfg(test)]
@@ -576,8 +577,10 @@ pub enum Action {
         rel: PathBuf,
         hash: String,
     },
-    /// the hint of the template menu: open Settings → Publishing, where the add-on's sink is switched on (TPL-065)
-    SetUpTemplateAddon,
+    /// the hint of the template menu: open the page of this add-on, where its sink is switched on (TPL-065, EXT-235)
+    SetUpTemplateAddon(String),
+    /// a click on a link of an add-on at one of the host's places (EXT-241): opens the add-on's page, or Settings → Add-ons for "and N more"
+    AddonLink(crate::link_row::Click),
     /// the × of that hint: hide it on this computer (TPL-026)
     DismissTemplateHint {
         id: String,
@@ -751,6 +754,8 @@ pub struct ShaleApp {
     pub presence: crate::vault_menu::Presence,
     /// answers the asks for a path (PICK-001): the system's dialog first, Shale's own picker as the fallback
     pub pick: crate::file_picker::Host,
+    /// the forms of the importers on their add-ons' pages (EXT-243)
+    pub importers: importer::Forms,
     /// what the folder that Open…, Create… or Locate… chooses is for, while its picker is open (VAULT-033)
     pub vault_pick: Option<crate::vault_menu::Purpose>,
     /// the open tabs, the active one and what the tab bar drew last frame
@@ -1118,9 +1123,7 @@ impl ShaleApp {
         }
         crate::data_usage::dialog::sanitize(&mut cfg.caches);
         // screenshots and scripted checks of vim-lite: SHALE_VIM=1 turns it on
-        if opts.screenshot.is_some() && std::env::var("SHALE_VIM").as_deref() == Ok("1") {
-            cfg.vim_mode = true;
-        }
+        cfg.vim_mode |= opts.screenshot.is_some() && std::env::var("SHALE_VIM").as_deref() == Ok("1");
         // screenshots only: SHALE_THEME=Catppuccin_Latte picks a theme (a `_` stands for a space)
         if let (Some(_), Ok(name)) = (&opts.screenshot, std::env::var("SHALE_THEME")) {
             cfg.theme.name = name.replace('_', " ");
@@ -1219,6 +1222,7 @@ impl ShaleApp {
             autostart: None,
             presence: Default::default(),
             pick: Default::default(),
+            importers: Default::default(),
             vault_pick: None,
             tabbar: tabs::TabBar::new(),
             panes: panes::Panes::new(),
@@ -3758,7 +3762,7 @@ impl ShaleApp {
     pub(crate) fn process_actions(&mut self) {
         let actions = std::mem::take(&mut self.actions);
         for a in actions {
-            let Some(a) = self.template_action(a) else { continue };
+            let Some(a) = self.template_action(a).and_then(|a| self.addon_link_action(a)) else { continue };
             match a {
                 Action::FocusEditor => self.focus_editor(),
                 Action::Open { rel, new_tab } => self.open(&rel, new_tab),

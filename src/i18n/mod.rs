@@ -194,6 +194,15 @@ impl I18n {
         first.chain(others).map(|l| (l.tag.clone(), l.name.clone())).collect()
     }
 
+    /// The tag of the language chosen (`de`, `pt-BR`): the tag itself, or for [`SYSTEM`] the language of the system, `en` when it is not known.
+    pub fn tag(&self) -> String {
+        if self.setting == SYSTEM || self.setting.is_empty() {
+            system_locale()
+        } else {
+            self.setting.clone()
+        }
+    }
+
     /// The drop-in files that failed, with the reason (LANG-007).
     pub fn failed(&self) -> &[Failed] {
         &self.failed
@@ -223,6 +232,11 @@ pub fn tr_count(key: &str, count: usize) -> String {
 /// Choose this thread's language by the setting (see [`I18n::select`]); the app calls it every frame (LANG-010).
 pub fn select(setting: &str) -> bool {
     CURRENT.with_borrow_mut(|i| i.select(setting))
+}
+
+/// [`I18n::tag`] of this thread: the language that the labels an add-on gives per language are picked for (EXT-238).
+pub fn language_tag() -> String {
+    CURRENT.with_borrow(I18n::tag)
 }
 
 /// [`I18n::languages`] of this thread.

@@ -162,13 +162,6 @@ pub const ENTRIES: &[Entry] = &[
         &["chat_send_key", "chat_send_undo_seconds", "chat_read_receipts", "chat_typing_notices", "chat_exclude_insecure_devices", "chat_preview"],
         "chat matrix element send key enter ctrl cmd newline undo hold seconds read receipts typing notices insecure devices unsigned preview input box message markdown",
     ),
-    e(
-        "addons.accounts",
-        Addons,
-        "Accounts of add-ons",
-        &[],
-        "zammad tickets helpdesk support notes queries token sync computer device interval hours start attachments folder check preview example agent ticket.agent account add edit remove match matching own contacts address book user id attribute property employee",
-    ),
     e("paperless.server", Paperless, "Paperless-ngx server", &[], "documents dms address url aliases token keyring api scans archive vault"),
     e("paperless.completion", Paperless, "Paperless completion prefix", &[], "documents [[d prefix link completion type letters"),
     e("paperless.pick", Paperless, "What a picked Paperless document does", &[], "documents link download pdf front matter alt shift l default"),
@@ -188,9 +181,6 @@ pub const ENTRIES: &[Entry] = &[
     e("focus.presets", FocusTimer, "Focus timer presets", &["focus_timer.presets"], "pomodoro work break phases minutes seconds loop rounds overlay picture image audio file sound dim"),
     e("import.skip_signatures", Import, "Skip signatures", &["import_skip_signatures"], "e-mails signature smime pgp logo picture attachments"),
     e("import.leave_out_quoted", Import, "Leave out quoted mails", &["import_leave_out_quoted"], "e-mails thread reply quote history wrote original message"),
-    e("import.clip_target", Import, "Clip target of the web clipper", &["clipper.vault", "clipper.folder"], "web clipper browser extension saved pages clip vault folder"),
-    e("import.clip_dialog", Import, "Show the Import dialog for saved web pages", &[], "web clipper browser extension save to vault dialog folder tags file name"),
-    e("import.clip_browsers", Import, "Browsers for the web clipper", &[], "native messaging host manifest firefox chrome chromium brave edge vivaldi install remove flatpak snap extension"),
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
     e("import.pandoc", Import, "pandoc program", &["pandoc_path"], "docx word check again"),
     e("templates.folder_rules", Templates, "Folder rules for templates", &[], "template folder rule new note ctrl+n starts from default nearest deepest add change remove missing not found"),
@@ -254,6 +244,11 @@ pub const ENTRIES: &[Entry] = &[
     e("help.input_log", Help, "Record keyboard input to a file", &["input_log"], "troubleshooting keyboard problems log"),
 ];
 
+/// The keys of the settings file that the web clipper's own page draws (EXT-237): its rows are made at run time (`clipper_page::extras`), as the page is below Add-ons,
+/// so the table of CFG-071 names the keys here.
+#[cfg(test)]
+const CLIPPER_PAGE_KEYS: &[&str] = &["clipper.vault", "clipper.folder"];
+
 /// Keys of the settings file that no row claims, with why. A key is also covered when a row or
 /// this list names a key it starts with (`sidebars` covers `sidebars.ribbon`).
 #[cfg(test)]
@@ -299,7 +294,7 @@ pub struct Hit {
 /// (EXT-089). It is searched like a row: by its label, its description (`help`) and the name of its tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extra {
-    /// The anchor, `addons.<add-on id>.<field>`, or `sinks.<add-on id>.<sink>[.<field>]` for the section of a sink on Settings → Publishing
+    /// The anchor, `addons.<add-on id>.<field>`, `sinks.<add-on id>.<sink>[.<field>]` for the section of a sink, or `addon-accounts.<add-on id>`; all on the page of the add-on (EXT-234)
     pub id: String,
     /// The tab the setting is drawn on.
     pub tab: SettingsTab,
@@ -495,7 +490,7 @@ mod tests {
         let under = |k: &str| key == k || key.starts_with(&format!("{k}."));
         // (the table that holds claimed keys is claimed by them)
         let parent = |k: &str| k.starts_with(&format!("{key}."));
-        let claimed = || ENTRIES.iter().flat_map(|e| e.keys).copied().chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| *k));
+        let claimed = || ENTRIES.iter().flat_map(|e| e.keys).copied().chain(CLIPPER_PAGE_KEYS.iter().copied()).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| *k));
         claimed().any(|k| under(k) || parent(k))
     }
 
@@ -508,7 +503,7 @@ mod tests {
         assert!(missing.is_empty(), "these settings of the file are neither a row of settings/registry.rs (ENTRIES, keys) nor in NOT_IN_THE_DIALOG: {missing:?}");
         // and nothing named there is gone from the file
         let known = |k: &str| keys.iter().any(|w| *w == k || w.starts_with(&format!("{k}.")));
-        for k in ENTRIES.iter().flat_map(|e| e.keys).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| k)) {
+        for k in ENTRIES.iter().flat_map(|e| e.keys).chain(CLIPPER_PAGE_KEYS).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| k)) {
             assert!(known(k), "{k} is named in settings/registry.rs but the settings file has no such key");
         }
         // the last two settings added by other changes are found

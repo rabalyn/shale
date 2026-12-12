@@ -174,6 +174,7 @@ base and shared, never another feature.
 - `link_assist` link helpers for any text box: `[[` suggests notes and drawings, `[[p ` people, `[!` the file picker.
 - `link_list` what the `[[` and `![[` list shows besides the file name (kind, folder, written text, order).
 - `link_preview` the floating link preview of Vim-lite normal mode and the web page reader behind it.
+- `link_row` the links of add-ons (`[[links]]`) at the host's places: draws them dimmed or not with "and N more" and hands back the click; use it for any place of EXT-239, do not draw an add-on link yourself.
 - `tag_assist` tag completion while typing and the list assist it shares with link completion.
 - `cite_assist` completion of citation keys and labels while typing; the source of the list entries.
 - `insert_assist` the callout-type list after `[!` and the `!` menu of insert actions.

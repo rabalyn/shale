@@ -1,4 +1,4 @@
-//! Settings → Publishing for the XWiki add-on (EXT-133, EXT-140, EXT-141), driven through the whole window, headless: the section the host draws from the
+//! The page of the XWiki add-on below Settings → Add-ons (EXT-133, EXT-140, EXT-141, EXT-232), driven through the whole window, headless: the section the host draws from the
 //! manifest, the button that starts the push, the dry run and "Check the connection" as tasks of the busy registry, and their results. The add-on is the real helper
 //! in process, the server a pretend XWiki on this computer, the jobs the real ones. These are the start-path tests of the built-in page (`xwiki_export/ui_tests.rs`).
 
@@ -28,7 +28,7 @@ struct T {
 }
 
 impl T {
-    /// The window on Settings → Publishing of the kit's vault with the XWiki add-on switched on and its password stored.
+    /// The window on the page of the XWiki add-on, of the kit's vault, with the XWiki add-on switched on and its password stored.
     fn new(kit: Kit) -> T {
         kit.store_password();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(kit.vault.clone()), view: None, keys: None }, false);
@@ -36,7 +36,7 @@ impl T {
         if !app.cfg.enabled_addons.iter().any(|a| a == ADDON) {
             app.cfg.enabled_addons.push(ADDON.to_string());
         }
-        app.open_settings(SettingsTab::Publishing);
+        app.open_settings(SettingsTab::addon(ADDON));
         let mut t = T { app, hl: Headless::new(), kit_dir: kit.dir };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 3000.0));
         t.hl.settle(&mut t.app);
@@ -146,9 +146,9 @@ fn ext_140_a_sink_that_is_off_for_the_vault_shows_no_buttons_and_the_search_find
     assert!(t.shows("Push to an XWiki") && t.shows("Push notes of this vault"), "{:?}", t.hl.text);
     assert!(!t.shows("Dry run"), "a sink that is off has no run buttons: {:?}", t.hl.text);
     // the settings search finds the section by its name and a field by its title (CFG-072)
-    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.cfg.enabled_addons, &t.app.vdata.settings);
+    let extras = crate::settings::sink_fields::extras(&t.app.addons_app, &t.app.vdata.settings);
     let hits = crate::settings::registry::search("address xwiki", &t.app.keymap, &extras);
-    assert!(hits.iter().any(|h| h.id == "sinks.xwiki.push.url" && h.tab == SettingsTab::Publishing), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
+    assert!(hits.iter().any(|h| h.id == "sinks.xwiki.push.url" && h.tab == SettingsTab::addon(ADDON)), "{:?}", hits.iter().map(|h| &h.id).collect::<Vec<_>>());
     let section = crate::settings::registry::search("push to an xwiki", &t.app.keymap, &extras);
     assert!(section.iter().any(|h| h.id == "sinks.xwiki.push"), "{:?}", section.iter().map(|h| &h.id).collect::<Vec<_>>());
 }

@@ -16,9 +16,9 @@ Save the web page you are reading, or just your selection, as a note in your vau
 Two parts, both needed:
 
 1. **The extension.** Each release has two packages, `shale-web-clipper-<version>-chromium.zip` (Chrome, Chromium, Brave, Edge, Vivaldi) and `shale-web-clipper-<version>-firefox.zip`; the store listings are the way to install it when they exist. Without a listing: in a Chromium browser unzip the package, open the extensions page, turn on developer mode and choose **Load unpacked**; in Firefox open `about:debugging`, **This Firefox**, **Load Temporary Add-on** (Firefox forgets it when it quits). When it is installed, the extension opens its own settings page.
-2. **The integration in Shale.** In **Settings → Import**, under **Browsers for the web clipper**, tick the browser. Shale writes one small file that lets that browser start Shale for the extension; nothing else changes, and unticking removes it. After moving or updating Shale, press **Update** next to the browser. On Windows Shale also writes a registry entry; Vivaldi reads the one of Chrome, so tick Chrome there.
+2. **The integration in Shale.** In **Settings → Web clipper** (a page of its own below **Add-ons**; the Web clipper is part of your browser and Shale, not an add-on), under **Browsers for the web clipper**, tick the browser. Shale writes one small file that lets that browser start Shale for the extension; nothing else changes, and unticking removes it. After moving or updating Shale, press **Update** next to the browser. On Windows Shale also writes a registry entry; Vivaldi reads the one of Chrome, so tick Chrome there.
 
-The extension's settings page says **Shale connected** when it can reach Shale, and otherwise says what to do (usually: tick the browser in Settings → Import).
+The page also says how to get the extension. What the extension takes (the article or the whole page) and how it saves pictures are set in the browser, on the extension's own settings page, not in Shale. That page says **Shale connected** when it can reach Shale, and otherwise says what to do (usually: tick the browser in Settings → Web clipper).
 
 # The four entries
 
@@ -27,7 +27,7 @@ The toolbar popup and the context menu have the same four entries:
 - **Save page to vault** and **Save selection to vault**: the note is written at once, or shows the Import dialog, as you chose for the vault (see below).
 - **Save page to Shale with Import dialog** and **Save selection to Shale with Import dialog**: always opens the Import dialog (see [[Import]]), where you change the folder, the tags and the file name by hand. Cancelling it discards that clip.
 
-The popup shows where a save goes ("Saves to Notes, folder Clips") and what **Save to vault** will do. The first clip that arrives for a vault asks once whether to show the Import dialog for it; each vault keeps its own answer (**Settings → Import → Web clipper → Show the Import dialog**).
+The popup shows where a save goes ("Saves to Notes, folder Clips") and what **Save to vault** will do. The first clip that arrives for a vault asks once whether to show the Import dialog for it; each vault keeps its own answer (**Settings → Web clipper → Show the Import dialog**).
 
 **Firefox and Chrome differ in the context menu.** The two selection entries are greyed out in Firefox while nothing is selected, and hidden in Chromium-based browsers, which cannot grey an entry.
 
@@ -54,7 +54,7 @@ The same page saved in both ways, side by side (left the Article, right the Whol
 
 # Where clips go
 
-**Settings → Import → Web clipper** has the **clip vault** (one of the vaults Shale knows) and the **clip folder** in it. The clip folder is **relative to the vault's addons folder** (**Settings → Vault → Addons folder**, `addons` unless you changed it), so the default `Clips` is the folder `addons/Clips`; it is never the top of the addons folder. A clip's note goes to `<clip folder>/<year>/<month>/` of the day you clipped it (the name stays `YYYY-MM-DD <page title>`), and its pictures to `<clip folder>/data/<year>/<month>/<note name> files/`. It is a setting of this computer and is never written into a vault. The extension only shows what Shale says and can ask for a change on its settings page ("requested, Shale applies it when it runs"). A vault that Shale forgot stays the target and is shown as **missing**; clips wait until you pick another vault or open it again.
+**Settings → Web clipper** has the **clip vault** (one of the vaults Shale knows) and the **clip folder** in it. The clip folder is **relative to the vault's addons folder** (**Settings → Vault → Addons folder**, `addons` unless you changed it), so the default `Clips` is the folder `addons/Clips`; it is never the top of the addons folder. A clip's note goes to `<clip folder>/<year>/<month>/` of the day you clipped it (the name stays `YYYY-MM-DD <page title>`), and its pictures to `<clip folder>/data/<year>/<month>/<note name> files/`. It is a setting of this computer and is never written into a vault. The extension only shows what Shale says and can ask for a change on its settings page ("requested, Shale applies it when it runs"). A vault that Shale forgot stays the target and is shown as **missing**; clips wait until you pick another vault or open it again.
 
 # What a clip contains
 
@@ -83,7 +83,7 @@ Chosen on the extension's settings page, kept in the browser, never sent to Shal
 
 - Frames from another site (iframes), `canvas` drawings and closed shadow roots are not saved.
 - A part of a page that the browser does not let the extension read is left out like these, and the note says that content was left out. When the whole page cannot be read, the extension says so ("The page could not be read: …") and saves nothing; it no longer says "The page gave nothing to save." for that.
-- Browsers installed as **Flatpak** cannot reach Shale (a limit of the browser's sandbox), so the clipper does not work with them; Settings → Import says so next to such a browser. **Firefox as a Snap** works through the desktop portal after you turn on `widget.use-xdg-desktop-portal.native-messaging` in `about:config` and restart Firefox; other Snap browsers are not tested.
+- Browsers installed as **Flatpak** cannot reach Shale (a limit of the browser's sandbox), so the clipper does not work with them; Settings → Web clipper says so next to such a browser. **Firefox as a Snap** works through the desktop portal after you turn on `widget.use-xdg-desktop-portal.native-messaging` in `about:config` and restart Firefox; other Snap browsers are not tested.
 - Form fields are never saved, but a keypad that shows its digits as ordinary text in a `<span>` is saved like any other visible text: do not clip a page that shows a code you must keep private.
 - A clip that is too large for the browser's way of talking to Shale (64 MB) is sent without its pictures; a page that is larger still is refused.
 - The spool folder holds at most 100 waiting clips; a clip over that limit is refused and the extension says so.
@@ -94,4 +94,4 @@ Without the extension: copy a selection in a browser, then use the action **Past
 
 # Settings and keys
 
-The keys `clipper.vault`, `clipper.folder`, `clipper.rev` and the vault key `clipper.show_import_dialog` are in the [[Settings reference]]. The tick boxes are in **Settings → Import**.
+The keys `clipper.vault`, `clipper.folder`, `clipper.rev` and the vault key `clipper.show_import_dialog` are in the [[Settings reference]]. The tick boxes are in **Settings → Web clipper**.

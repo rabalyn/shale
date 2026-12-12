@@ -1,9 +1,11 @@
-//! The Add-ons tab (EXT-087, EXT-088, EXT-039): the add-ons that are installed or ship with Shale, each with where it comes
+//! The Add-ons tab (EXT-087, EXT-088, EXT-039, EXT-231): the add-ons that are installed or ship with Shale, each with where it comes
 //! from, what it may do, what it may write into this vault, a switch, its state and Start and Stop; the banner of one that
-//! keeps crashing, with Retry (EXT-002); and the note of an add-on this vault needs (EXT-029). What it says is the model
-//! of `extension::app::page`; this file only lays it out and hands back what the person did, and the window does it. It also holds the
-//! folder of each family of notes of an add-on that the person may rename (EXT-111, `addons.<id>.folders.<family>`).
+//! keeps crashing, with Retry (EXT-002); the note of an add-on this vault needs (EXT-029); and a link to the add-on's own page. What it says is the model
+//! of `extension::app::page`; this file only lays it out and hands back what the person did, and the window does it. The settings and the accounts of an
+//! add-on are on its page (`addon_page.rs`, EXT-232). This file also holds the
+//! folder of each family of notes of an add-on that the person may rename (EXT-111, `addons.<id>.folders.<family>`), drawn on that page.
 
+use super::addon_page;
 use super::anchor::anchor;
 use crate::addons::path::check_relative;
 use crate::app::ShaleApp;
@@ -11,6 +13,8 @@ use crate::extension::app::page::{self, name_of, Page, Row};
 use crate::extension::app::requires::{Fix, Needs};
 use crate::extension::app::AddonsApp;
 use crate::extension::services::folders::chosen;
+use crate::i18n::{tr, tr_args};
+use crate::link_row::{self, Links};
 use crate::theme;
 use eframe::egui::{self, Ui};
 use serde_json::{Map, Value};
@@ -30,6 +34,10 @@ pub enum Action {
     OpenView(String),
     /// Show the panel of the add-on with this registry key in the right sidebar (EXT-090).
     ShowPanel(String),
+    /// Go to the page of the add-on with this id (EXT-231): the tab list is the dialog's, so the tab takes this and the window never sees it.
+    OpenPage(String),
+    /// A link of an add-on in its row (EXT-239, `settings.addons`): the window opens the page the link names.
+    OpenLink(crate::link_row::Click),
 }
 
 /// The note of an add-on this vault needs, with its button when there is one (EXT-029); the add-on to switch on.
@@ -44,7 +52,7 @@ pub fn needs_note(ui: &mut Ui, needs: &Needs) -> Option<String> {
     enable
 }
 
-fn row(ui: &mut Ui, r: &Row, actions: &mut Vec<Action>) {
+fn row(ui: &mut Ui, r: &Row, links: &Links, actions: &mut Vec<Action>) {
     if let Some(b) = &r.banner {
         ui.horizontal_wrapped(|ui| {
             theme::problem(ui, &b.text);
@@ -92,13 +100,20 @@ fn row(ui: &mut Ui, r: &Row, actions: &mut Vec<Action>) {
                 actions.push(Action::Revoke(r.id.clone()));
             }
         });
+        if crate::clickable::pointer(ui.link(tr_args("addon-page-open-link", &[("name", r.name.as_str())]))).clicked() {
+            actions.push(Action::OpenPage(r.id.clone()));
+        }
+        // the links the add-on asks for in its row (EXT-239), after the link to its page
+        actions.extend(link_row::show(ui, &links.of(&r.id)).map(Action::OpenLink));
     });
 }
 
-/// Draws the page for `page`; what the person did.
-pub fn show(ui: &mut Ui, page: &Page) -> Vec<Action> {
+/// Draws the page for `page`, with the links of the add-ons at `settings.addons` in their rows and the line "and N more" after the list; what the person did.
+pub fn show(ui: &mut Ui, page: &Page, links: &Links) -> Vec<Action> {
     let mut actions = Vec::new();
     theme::hint(ui, &page.intro);
+    theme::hint(ui, tr("addon-page-add-ons-note"));
+    addon_page::show_note(ui);
     if !page.needs.is_empty() {
         theme::section(ui, "Needed by this vault");
         let enable = anchor(ui, "addons.needs", |ui| page.needs.iter().filter_map(|n| needs_note(ui, n)).collect::<Vec<_>>());
@@ -110,8 +125,11 @@ pub fn show(ui: &mut Ui, page: &Page) -> Vec<Action> {
             theme::hint(ui, page::NONE_LISTED);
         }
         for r in &page.rows {
-            row(ui, r, &mut actions);
+            row(ui, r, links, &mut actions);
             ui.add_space(theme::ITEM_GAP);
+        }
+        if links.more > 0 {
+            actions.extend(link_row::show(ui, &Links { items: vec![], more: links.more }).map(Action::OpenLink));
         }
     });
     actions
@@ -160,11 +178,11 @@ pub fn rename_family_folder(addons: &mut Map<String, Value>, addon: &str, manife
     Ok(true)
 }
 
-/// The part of the page for the folders of the families of every installed add-on that has one to rename: a text for each, taken over when
+/// The part of the page of add-on `id` for the folders of its families that the person may rename: a text for each, taken over when
 /// the person leaves it with Enter or by clicking elsewhere, and the reason under it when the name is refused. Whether a setting changed.
-fn family_folders(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>) -> bool {
+pub(super) fn family_folders(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>, id: &str) -> bool {
     let mut changed = false;
-    for shipped in app.installed() {
+    for shipped in app.installed().into_iter().filter(|s| s.id == id) {
         let Some(manifest) = app.manifest(&shipped.id) else { continue };
         let families = renamable(&manifest);
         if families.is_empty() {
@@ -210,21 +228,22 @@ fn family_folders(ui: &mut Ui, app: &AddonsApp, addons: &mut Map<String, Value>)
 }
 
 impl ShaleApp {
-    pub(super) fn addons_tab(&mut self, ui: &mut Ui) -> bool {
+    pub(super) fn addons_tab(&mut self, ui: &mut Ui, tab: &mut super::SettingsTab) -> bool {
         let page = Page::build(&self.addons_app, &self.cfg.enabled_addons, self.vault.is_some().then_some(&self.vdata.settings));
-        let actions = show(ui, &page);
+        let links = self.addons_app.links_for(shale_source_protocol::Place::SettingsAddons, &self.cfg.enabled_addons);
+        let actions = show(ui, &page, &links);
         let ctx = ui.ctx().clone();
         let mut changed = false;
         for a in actions {
+            // (the page of an add-on is the tab's to choose, the window does not know the tab list)
+            if let Action::OpenPage(id) = &a {
+                if let Some(p) = super::addon_tabs::list(&self.addons_app, &self.cfg.enabled_addons).into_iter().find(|p| p.id == *id) {
+                    *tab = super::SettingsTab::Addon(p.key());
+                }
+                continue;
+            }
             changed |= self.addons_apply(&ctx, a);
         }
-        let (root, me) = (self.vault.as_ref().map(|v| v.root.clone()), crate::git::host_name());
-        let views = self.addons_app.accounts_view(&self.cfg.addons, root.as_deref(), &me);
-        for a in super::addon_accounts::show(ui, &views, self.addons_app.form_mut()) {
-            changed |= self.addon_accounts_apply(&ctx, a);
-        }
-        changed |= super::addon_fields::page(ui, &self.addons_app, &mut self.cfg.addons);
-        changed |= family_folders(ui, &self.addons_app, &mut self.cfg.addons);
         changed
     }
 }

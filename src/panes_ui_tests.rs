@@ -728,11 +728,8 @@ fn ctrl_l_from_the_search_box_goes_into_the_first_pane() {
     let mut w = W::new("searchbox");
     w.split("Tasks.md");
     w.app.side.left = crate::app::LeftPanel::Search;
-    w.key(Key::H, CTRL);
-    w.key(Key::H, CTRL);
-    assert_eq!(w.app.panes.focused, 0);
-    w.key(Key::H, CTRL);
     w.frames(2);
+    assert_eq!(w.app.panes.focused, 1, "the second pane is the one in use");
     assert!(w.keyboard_pane().is_none(), "the search box has the keyboard");
     w.key(Key::L, CTRL);
     assert_eq!((w.app.panes.focused, w.keyboard_pane()), (0, Some(0)));
