@@ -1,7 +1,8 @@
 //! How the year rings are drawn (LINK-031): the bands of the years, the lines between the months, the years and the months written
 //! on them (the years on plates over the notes). Only what a few dozen shapes make, whatever the number of notes, and only when the graph is drawn at all.
 
-use super::rings::{Arranged, Ring, EMPTY_MAX, SECTOR};
+use super::rings::{polar, Arranged, Ring, EMPTY_MAX, SECTOR};
+use super::rings_weeks::{detail, Detail, Week, WEEKS_FROM};
 use super::Cam;
 use crate::theme;
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Stroke, Vec2};
@@ -36,7 +37,87 @@ pub(super) fn draw(painter: &Painter, cam: Cam, a: &Arranged, lit: Option<(i32, 
         let stroke = if m == 0 { Stroke::new(1.4, p.muted.gamma_multiply(0.9)) } else { line };
         painter.line_segment([middle + dir * at(first.inner), middle + dir * at(last.outer)], stroke);
     }
+    calendar(painter, cam, a);
     months(painter, middle, at(last.outer) + 11.0);
+}
+
+/// The weeks and the days of the months that are wide enough on the screen (LINK-038), from the weeks the layout worked out: for every
+/// ring whose months are too narrow nothing but one comparison, so a picture of many years costs nothing more.
+fn calendar(painter: &Painter, cam: Cam, a: &Arranged) {
+    let middle = cam.to_screen(Vec2::ZERO);
+    let clip = painter.clip_rect().expand(60.0);
+    for (i, (ring, weeks)) in a.rings.iter().zip(a.weeks.iter()).enumerate() {
+        // how wide a month is at the inside of the ring, the same for each of its months, and the room inside the ring for numbers
+        let month_px = ring.inner * cam.zoom * SECTOR;
+        if month_px < WEEKS_FROM {
+            continue;
+        }
+        let room = (ring.inner - if i == 0 { 0.0 } else { a.rings[i - 1].outer }) * cam.zoom;
+        for (m, month) in weeks.iter().enumerate() {
+            let (lo, hi) = super::rings::month_box(ring, m as u32);
+            if !clip.intersects(Rect::from_two_pos(middle + lo * cam.zoom, middle + hi * cam.zoom)) {
+                continue;
+            }
+            let days = month.last().map_or(28, |w| w.last);
+            let ctx = MonthCal { middle, zoom: cam.zoom, ring, first: m as f32 * SECTOR, days, room, detail: detail(month_px, days) };
+            month_calendar(painter, &ctx, month);
+        }
+    }
+}
+
+/// One month of a ring that shows its weeks: where it is on the screen, and how much of it shows.
+struct MonthCal<'a> {
+    middle: Pos2,
+    zoom: f32,
+    ring: &'a Ring,
+    /// the angle where the month starts
+    first: f32,
+    days: u32,
+    /// the space inside the ring, in points, which the numbers are written in
+    room: f32,
+    detail: Detail,
+}
+
+/// How far inside the ring a number is written, in points: the days next to it, the weeks beyond them when the days show.
+const TRACK: f32 = 7.0;
+const TRACK_NEXT: f32 = 19.0;
+/// The days of a month are written in this size, a little smaller than the weeks.
+const DAY_TEXT: f32 = 9.0;
+/// A week is named when its share of the track is this wide, in points.
+const WEEK_NAME: f32 = 24.0;
+
+/// The lines between the weeks and the days, and the numbers of the weeks and the days.
+fn month_calendar(painter: &Painter, m: &MonthCal, weeks: &[Week]) {
+    let p = theme::palette();
+    let (inner, outer) = (m.ring.inner * m.zoom, m.ring.outer * m.zoom);
+    let angle = |day_start: u32| m.first + (day_start - 1) as f32 / m.days as f32 * SECTOR;
+    let line = |at: f32, stroke: Stroke| painter.line_segment([m.middle + polar(at, inner), m.middle + polar(at, outer)], stroke);
+    let is_week_start = |d: u32| weeks.iter().any(|w| w.first == d);
+    if m.detail.days > 0.0 {
+        let stroke = Stroke::new(0.5, p.muted.gamma_multiply(0.28 * m.detail.days));
+        (2..=m.days).filter(|d| !is_week_start(*d)).for_each(|d| {
+            line(angle(d), stroke);
+        });
+    }
+    for w in weeks.iter().skip(1) {
+        line(angle(w.first), Stroke::new(0.9, p.muted.gamma_multiply(0.5 * m.detail.weeks)));
+    }
+    if m.detail.days > 0.0 && m.room >= TRACK + 9.0 {
+        for d in 1..=m.days {
+            let at = m.middle + polar(m.first + (d as f32 - 0.5) / m.days as f32 * SECTOR, inner - TRACK);
+            painter.text(at, Align2::CENTER_CENTER, d.to_string(), FontId::proportional(DAY_TEXT), p.muted.gamma_multiply(m.detail.days));
+        }
+    }
+    let track = if m.detail.days > 0.0 { TRACK_NEXT } else { TRACK };
+    if m.room >= track + 9.0 {
+        for w in weeks {
+            let share = (w.last - w.first + 1) as f32 / m.days as f32 * SECTOR * (inner - track);
+            let at = m.middle + polar(m.first + (w.first + w.last - 1) as f32 / 2.0 / m.days as f32 * SECTOR, inner - track);
+            if share >= WEEK_NAME {
+                painter.text(at, Align2::CENTER_CENTER, format!("W{}", w.number), FontId::proportional(TEXT), p.muted.gamma_multiply(m.detail.weeks));
+            }
+        }
+    }
 }
 
 /// The part of a ring that is one month, a little stronger than the tint of the ring.

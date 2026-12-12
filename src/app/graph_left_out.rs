@@ -15,6 +15,8 @@ pub(crate) fn graph_event(vdata: &mut VaultData, persist: bool, actions: &mut Ve
         GraphClick::BringAllBack => !std::mem::take(list).is_empty(),
         // the layout of the graphs is the vault's too (LINK-031)
         GraphClick::Layout(layout) => std::mem::replace(&mut vdata.settings.graph_layout, layout.name().to_string()) != layout.name(),
+        // the graph tab follows the open note, or stays where it is (LINK-040)
+        GraphClick::Follow(on) => std::mem::replace(&mut vdata.settings.graph_follow, *on) != *on,
         GraphClick::Filter(filter) => std::mem::replace(&mut vdata.settings.graph_filter, filter.clone().clamped()) != filter.clone().clamped(),
         GraphClick::Open(_) | GraphClick::Create(_) => {
             graph_click(actions, click);
@@ -27,4 +29,16 @@ pub(crate) fn graph_event(vdata: &mut VaultData, persist: bool, actions: &mut Ve
         }
     }
     changed
+}
+
+impl super::ShaleApp {
+    /// Remember the note that is open in the focused pane, whichever pane that is, for the graph tab that follows it (LINK-040): a pane
+    /// that shows something else (the graph itself) leaves the last note as it was. One comparison a frame, no allocation unless it changed.
+    pub(crate) fn see_open_note(&mut self) {
+        let Some(path) = self.current_tab().and_then(|t| t.view.path()) else { return };
+        if self.graphs.open.as_deref() != Some(path) {
+            let path = path.to_path_buf();
+            self.graphs.open = Some(path);
+        }
+    }
 }

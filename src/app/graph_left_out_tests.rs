@@ -97,3 +97,61 @@ fn link_034_the_filter_is_the_vaults_choice_clamped_kept_in_its_settings_and_the
     let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
     assert!(!text.contains("graph_filter"), "the default is left out of the file: {text}");
 }
+
+// spec: LINK-039
+#[test]
+fn link_039_the_month_the_graph_is_focused_on_is_the_vaults_choice_kept_in_its_settings_and_left_out_when_none() {
+    use crate::vault_state::GraphFilter;
+    let (mut app, d) = test_app("filter-focus");
+    let event = |app: &mut crate::app::ShaleApp, c| graph_event(&mut app.vdata, false, &mut vec![], c);
+    assert_eq!(app.vdata.settings.graph_filter.focus, None);
+    let focused = GraphFilter { focus: Some((2025, 3)), ..Default::default() };
+    assert!(event(&mut app, GraphClick::Filter(focused.clone())));
+    assert!(!event(&mut app, GraphClick::Filter(focused)), "no change, nothing to save");
+    assert!(!event(&mut app, GraphClick::Filter(GraphFilter { focus: Some((2025, 3)), months_off: vec![13], ..Default::default() })), "a month that does not exist is dropped: still the same filter");
+    assert!(event(&mut app, GraphClick::Filter(GraphFilter { focus: Some((2025, 14)), ..Default::default() })), "a month that does not exist is no month: the filter is the default again");
+    assert!(app.vdata.settings.graph_filter.is_default());
+    assert!(event(&mut app, GraphClick::Filter(GraphFilter { focus: Some((2025, 3)), ..Default::default() })));
+    app.vdata.save().unwrap();
+    let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
+    assert!(text.contains("\"focus\""), "{text}");
+    let (back, _) = crate::vault_state::parse::<VaultSettings>(text.as_bytes()).unwrap();
+    assert_eq!(back.graph_filter.focus, Some((2025, 3)), "it comes back with the vault");
+    assert!(event(&mut app, GraphClick::Filter(GraphFilter::default())));
+    app.vdata.save().unwrap();
+    let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
+    assert!(!text.contains("graph_filter") && !text.contains("focus"), "the default is left out of the file: {text}");
+}
+
+// spec: LINK-040
+#[test]
+fn link_040_follow_the_open_note_is_the_vaults_choice_kept_in_its_settings_and_left_out_while_off() {
+    let (mut app, d) = test_app("follow-settings");
+    let event = |app: &mut crate::app::ShaleApp, c| graph_event(&mut app.vdata, false, &mut vec![], c);
+    assert!(!app.vdata.settings.graph_follow, "off by default");
+    assert!(event(&mut app, GraphClick::Follow(true)));
+    assert!(!event(&mut app, GraphClick::Follow(true)), "no change, nothing to save");
+    app.vdata.save().unwrap();
+    let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
+    assert!(text.contains("\"graph_follow\": true"), "{text}");
+    let (back, _) = crate::vault_state::parse::<VaultSettings>(text.as_bytes()).unwrap();
+    assert!(back.graph_follow, "it comes back with the vault");
+    assert!(crate::graph::Prefs::of(&back, true).follow);
+    assert!(event(&mut app, GraphClick::Follow(false)));
+    app.vdata.save().unwrap();
+    let text = std::fs::read_to_string(crate::vault_state::VaultData::settings_path(&d)).unwrap();
+    assert!(!text.contains("graph_follow"), "the default is left out of the file: {text}");
+}
+
+// spec: LINK-040
+#[test]
+fn link_040_the_note_open_in_the_focused_pane_is_remembered_for_the_graph_tab() {
+    let (mut app, _d) = test_app("follow-open");
+    assert_eq!(app.graphs.open, None);
+    app.open(Path::new("Notes and links.md"), false);
+    app.see_open_note();
+    assert_eq!(app.graphs.open.as_deref(), Some(Path::new("Notes and links.md")));
+    app.open(Path::new("Graph and backlinks.md"), true);
+    app.see_open_note();
+    assert_eq!(app.graphs.open.as_deref(), Some(Path::new("Graph and backlinks.md")), "another note, another tab: the graph follows the new one");
+}

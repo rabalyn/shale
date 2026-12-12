@@ -426,6 +426,9 @@ pub struct VaultSettings {
     /// LINK-036). Left out of the file while it is the default.
     #[serde(skip_serializing_if = "GraphFilter::is_default")]
     pub graph_filter: GraphFilter,
+    /// The graph tab follows the note that is open in any pane: it centres on it (LINK-040). Left out of the file while off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub graph_follow: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -554,6 +557,7 @@ impl Default for VaultSettings {
             graph_left_out: Vec::new(),
             graph_layout: String::new(),
             graph_filter: GraphFilter::default(),
+            graph_follow: false,
             other: Map::new(),
         }
     }
@@ -891,7 +895,7 @@ pub struct SavedUnlinked {
 
 /// What the graphs of a vault show (LINK-034 to LINK-036), the vault's choice: the years and months that are switched off (so a year
 /// that appears later is on), whether the notes without a date show, how many of the most linked notes the filter lists, and the limit
-/// on the links of a busy note in the year rings.
+/// on the links of a busy note in the year rings, and the one month of one year the graph is focused on (LINK-039).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct GraphFilter {
@@ -906,6 +910,9 @@ pub struct GraphFilter {
     pub limit_links: bool,
     pub limit_over: usize,
     pub limit_keep: usize,
+    /// only the notes of this month of this year (year, month 1 to 12): a click on a month part of a ring (LINK-039)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<(i32, u32)>,
 }
 
 impl GraphFilter {
@@ -923,6 +930,7 @@ impl GraphFilter {
         self.months_off.retain(|m| (1..=12).contains(m));
         self.months_off.sort_unstable();
         self.months_off.dedup();
+        self.focus = self.focus.filter(|(_, m)| (1..=12).contains(m));
         self
     }
 
@@ -933,23 +941,23 @@ impl GraphFilter {
     /// Whether a note made on the day number `day` (none: without a date) is shown.
     pub fn shows(&self, day: Option<i64>) -> bool {
         match day {
-            None => !self.undated_off,
+            None => !self.undated_off && self.focus.is_none(),
             Some(d) => {
                 let (y, m, _) = crate::time::civil_from_days(d);
-                !self.years_off.contains(&y) && !self.months_off.contains(&m)
+                self.focus.is_none_or(|f| f == (y, m)) && !self.years_off.contains(&y) && !self.months_off.contains(&m)
             }
         }
     }
 
-    /// Whether no year, month or kind of note is switched off.
+    /// Whether no year, month or kind of note is switched off and no month is focused on.
     pub fn shows_all(&self) -> bool {
-        self.years_off.is_empty() && self.months_off.is_empty() && !self.undated_off
+        self.years_off.is_empty() && self.months_off.is_empty() && !self.undated_off && self.focus.is_none()
     }
 }
 
 impl Default for GraphFilter {
     fn default() -> Self {
-        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, top: 10, limit_links: true, limit_over: 20, limit_keep: 10 }
+        GraphFilter { years_off: vec![], months_off: vec![], undated_off: false, top: 10, limit_links: true, limit_over: 20, limit_keep: 10, focus: None }
     }
 }
 

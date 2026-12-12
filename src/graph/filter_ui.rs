@@ -26,11 +26,19 @@ pub(super) fn off_count(filter: &GraphFilter, facts: &Facts) -> usize {
     filter.years_off.iter().filter(|y| facts.years.iter().any(|(f, _)| f == *y)).count() + filter.months_off.len() + usize::from(filter.undated_off)
 }
 
-/// The words of the button: “Filter”, or “Filter (3 off)” while something is off, so a forgotten filter is not taken for missing notes.
-fn button_text(filter: &GraphFilter, facts: &Facts) -> String {
+/// “March 2025”: the month the filter is focused on, when it is (LINK-039).
+pub(super) fn focus_text(filter: &GraphFilter) -> Option<String> {
+    let (year, month) = filter.focus?;
+    Some(format!("{} {year}", crate::time::MONTHS.get(month.checked_sub(1)? as usize)?))
+}
+
+/// The words of the button: “Filter”, or “Filter (3 off)” while something is off, so a forgotten filter is not taken for missing
+/// notes; “Filter: March 2025” while the graph is focused on a month, with “(3 off)” after it when something else is off too.
+pub(super) fn button_text(filter: &GraphFilter, facts: &Facts) -> String {
+    let focus = focus_text(filter).map(|f| format!(": {f}")).unwrap_or_default();
     match off_count(filter, facts) {
-        0 => "Filter".to_string(),
-        n => format!("Filter ({n} off)"),
+        0 => format!("Filter{focus}"),
+        n => format!("Filter{focus} ({n} off)"),
     }
 }
 
@@ -38,6 +46,7 @@ fn button_text(filter: &GraphFilter, facts: &Facts) -> String {
 pub(super) fn popup(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: &[String], layout: Layout) -> Option<GraphClick> {
     ui.set_width(WIDTH);
     let mut f = filter.clone();
+    focus(ui, &mut f);
     years(ui, &mut f, facts);
     ui.separator();
     months(ui, &mut f);
@@ -48,6 +57,18 @@ pub(super) fn popup(ui: &mut Ui, filter: &GraphFilter, facts: &Facts, left_out: 
     limit(ui, &mut f, layout);
     let changed = f.clone().clamped();
     tick.or_else(|| (changed != *filter).then_some(GraphClick::Filter(changed)))
+}
+
+/// While the graph is focused on one month (LINK-039): which, and the way back to every month.
+fn focus(ui: &mut Ui, f: &mut GraphFilter) {
+    let Some(text) = focus_text(f) else { return };
+    ui.horizontal(|ui| {
+        ui.label(format!("Only {text}"));
+        if ui.small_button("Show all months").on_hover_text("Show the notes of every month again (Esc in the graph does the same)").clicked() {
+            f.focus = None;
+        }
+    });
+    ui.separator();
 }
 
 /// The notes without a date have a switch of their own.

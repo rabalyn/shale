@@ -744,7 +744,7 @@ impl ShaleApp {
         if self.graphs.local.focus.as_deref() != Some(rel) {
             self.graphs.local.focus = Some(rel.to_path_buf());
         }
-        if let Some(c) = self.graphs.local.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings), self.side.settle.index_epoch()) {
+        if let Some(c) = self.graphs.local.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, self.cfg.week_starts_monday), self.side.settle.index_epoch()) {
             graph_event(&mut self.vdata, self.persist_config, &mut self.actions, c);
         }
     }

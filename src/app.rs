@@ -4344,6 +4344,7 @@ impl ShaleApp {
         self.focus_overlay_keys(ui.ctx());
         self.shortcuts(ui);
         self.autosave();
+        self.see_open_note();
         self.state_tick(ui.ctx());
         self.settings_file_tick(ui.ctx());
         self.themes.sync(ui.ctx(), &self.cfg.theme);
@@ -4559,7 +4560,7 @@ pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
         GraphClick::Open(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         GraphClick::Create(name) => app_actions.push(Action::OpenLink { target: name, heading: None, from: None, new_tab: false }),
         // the list of the notes left out and the layout are the window's own: `graph_event`
-        GraphClick::LeaveOut(_) | GraphClick::BringBack(_) | GraphClick::BringAllBack | GraphClick::Layout(_) | GraphClick::Filter(_) => {}
+        GraphClick::LeaveOut(_) | GraphClick::BringBack(_) | GraphClick::BringAllBack | GraphClick::Layout(_) | GraphClick::Filter(_) | GraphClick::Follow(_) => {}
     }
 }
 
