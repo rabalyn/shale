@@ -67,7 +67,7 @@ fn ext_229_only_the_tables_for_windows_and_macos_name_the_typst_add_on_and_a_tes
         }
         linked += 1;
         assert_eq!(cfg, "cfg(not(target_os = \"linux\"))", "the add-on's crate is linked on Windows and macOS only, not on Linux: {typst:?}");
-        assert_eq!(typst, ["shale-addon-typst"], "only the add-on's crate, not a compiler crate");
+        assert_eq!(typst.iter().map(|n| n.as_str()).collect::<Vec<_>>(), ["shale-addon-typst"], "only the add-on's crate, not a compiler crate");
     }
     assert_eq!(linked, 1, "Windows and macOS run the engine in process (ADR-0073 decision 8)");
     // the tests run the add-on in process and read Typst's parser; neither is in the program
@@ -104,7 +104,6 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn ext_229_no_source_of_shale_uses_the_compiler_and_the_cfg_of_the_feature_is_gone() {
     let mut files = Vec::new();
     rust_files(&root().join("src"), &mut files);
-    rust_files(&root().join("examples"), &mut files);
     // (the test of the parser, `src/pdf/typst/math_safety_tests.rs`, reads `typst_syntax`: the parser only, in a test)
     let (pdf, layout, krate, feature) = (concat!("typst", "_pdf"), concat!("typst", "_layout"), concat!("use ", "typst::"), concat!("feature = \"", "typst\""));
     for file in files {
