@@ -7,6 +7,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
+#[cfg(unix)]
+mod brokered;
+
 /// Why a program is started without a [`Policy`] (SEC-060): the start names its reason, and a test keeps a
 /// program from being started without one (no file may say `NotYetConfined`: every start has a policy or a reason).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +56,74 @@ pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
         sandbox::notice::session().sockets_reachable_start(program.as_ref(), sandbox::HIDING_MISSING);
     }
     cmd
+}
+
+/// What a confined program that needs the network may reach (SEC-067, SEC-071, ADR-0065): the connection broker of its run is
+/// given this and nothing else.
+#[derive(Clone, Debug)]
+pub struct Link {
+    /// who asks, for the connection log (the connector or the program)
+    pub who: String,
+    /// the hosts and ports the run may connect to, with the rules of the grant (own server, public only)
+    pub grant: crate::grant::Grant,
+    /// the system's proxy for the run, which the broker alone talks to and keeps the credentials of (ADR-0065 5.9)
+    pub proxy: Option<ProxyLink>,
+    /// the most bytes the run may move, both ways
+    pub budget: u64,
+}
+
+/// The upstream proxy of a [`Link`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProxyLink {
+    pub host: String,
+    pub port: u16,
+    /// the value of a `Proxy-Authorization` header (`Basic …`), when the proxy's address carries a login
+    pub authorization: Option<String>,
+}
+
+impl Link {
+    /// A link for `who` with the default byte budget (2 GiB) and no proxy.
+    pub fn new(who: impl Into<String>, grant: crate::grant::Grant) -> Link {
+        #[cfg(unix)]
+        let budget = brokered::DEFAULT_BUDGET;
+        #[cfg(not(unix))]
+        let budget = 2 << 30;
+        Link { who: who.into(), grant, proxy: None, budget }
+    }
+}
+
+/// [`confined`] for a program that needs the network (SEC-067, SEC-071): the program gets **no network and no resolver**; Shale
+/// starts the connection broker of this run (confined itself, `shale --broker`), which resolves, checks every connection against
+/// `link` and splices the bytes. The command is given back with the endpoint of the broker (a socket path) for the caller to put
+/// into the program's proxy setting (`socks5h://localhost/<path>`). Keep the command until the program has ended: the broker ends
+/// with it. If the broker cannot start the error says why and the program does not run: there is no fallback to the network
+/// (ADR-0065 5.6). Where there is no broker (Windows, ADR-0065 5.11) the program is confined by `policy` as it is and the endpoint
+/// is `None`: the caller keeps the pinning it had.
+pub fn confined_net(program: impl AsRef<OsStr>, policy: &Policy, link: &Link) -> Result<(Command, Option<PathBuf>), String> {
+    #[cfg(unix)]
+    {
+        let exe = std::env::current_exe().map_err(|e| format!("the connection broker cannot be started: Shale's own program is not found ({e})"))?;
+        confined_net_with(&exe, program, policy, link)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = link;
+        Ok((confined(program, policy), None))
+    }
+}
+
+/// [`confined_net`] with the program of the broker given (a test points it at a file that is not there).
+#[cfg(unix)]
+pub fn confined_net_with(broker_exe: &Path, program: impl AsRef<OsStr>, policy: &Policy, link: &Link) -> Result<(Command, Option<PathBuf>), String> {
+    let run = brokered::start_with(broker_exe, link)?;
+    let mut cmd = confined(program, &sandbox::policies::broker::through(policy, &run.endpoint));
+    // the sandbox sees no proxy variable: the system's proxy is the broker's business
+    for name in sandbox::curl::PROXY_VARS.iter().chain(&["HTTP_PROXY", "GIT_PROXY_COMMAND"]) {
+        cmd.env_remove(name);
+    }
+    brokered::attach(&mut cmd, &run);
+    let endpoint = run.endpoint.clone();
+    Ok((cmd, Some(endpoint)))
 }
 
 /// A command for `program` that runs with all the rights of the person, for the reason `why` (SEC-060). Like
