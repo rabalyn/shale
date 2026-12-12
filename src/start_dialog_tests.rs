@@ -245,7 +245,7 @@ fn tpl_071_create_vault_with_examples_makes_the_english_folders_and_empty_makes_
     assert!(!empty.join("templates").exists() && !empty.join("Addressbook").exists(), "empty is empty");
     // the language of the window is German: the folders and the file names stay English, the texts inside are German
     let vault = w.dir.join("with examples");
-    w.app.cfg.language = "de".to_string();
+    w.app.cfg.interface.language = "de".to_string();
     w.hl.frames(&mut w.app, 3);
     assert!(w.painted("Create vault with examples").is_none() && w.painted("Vault mit Beispielen anlegen").is_some(), "the labels are i18n messages");
     w.type_path(&vault.to_string_lossy());

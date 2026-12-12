@@ -39,6 +39,7 @@ mod source;
 mod assist_tests;
 #[cfg(test)]
 mod event_tests;
+#[cfg(test)]
 mod examples_tests;
 #[cfg(test)]
 mod expand_tests;

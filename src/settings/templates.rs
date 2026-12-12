@@ -103,7 +103,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return false };
         theme::section(ui, tr("templates-examples-title"));
         theme::hint(ui, tr("templates-examples-hint"));
-        let ids = [egui::Id::new("templates-examples-rules"), egui::Id::new("templates-examples-book")];
+        let ids = [egui::Id::unique("templates-examples-rules"), egui::Id::unique("templates-examples-book")];
         let mut ticks = ids.map(|id| ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false));
         let writable = self.vdata.settings_writable();
         let mut clicked = false;
@@ -114,7 +114,11 @@ impl ShaleApp {
             });
             clicked = pointer(ui.button(tr("templates-examples-button"))).clicked();
         });
-        ui.data_mut(|d| ids.iter().zip(ticks).for_each(|(id, on)| d.insert_temp(*id, on)));
+        ui.data_mut(|d| {
+            ids.iter().zip(ticks).for_each(|(id, on)| {
+                d.insert_temp(*id, on);
+            })
+        });
         if !clicked {
             return false;
         }

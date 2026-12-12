@@ -6,7 +6,6 @@
 //! decisions. "Update from event" (TPL-086, #1215) asks its keys through it.
 
 use super::{ShaleApp, View};
-use crate::extension::package::installer::Installer;
 use crate::i18n::{tr, tr_args};
 use crate::palette::{self, Answer, Step};
 use crate::templates::merge::{self, Choice, Decision, Owned, Plan, Question};

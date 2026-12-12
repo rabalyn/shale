@@ -39,7 +39,7 @@ impl ShaleApp {
         ui.label(tr("settings-own-addresses"));
         crate::theme::hint(ui, tr("settings-own-addresses-hint"));
         for key in accounts {
-            let id = egui::Id::new(("own-addresses", key.as_str()));
+            let id = egui::Id::unique(("own-addresses", key.as_str()));
             let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| self.cfg.calendar_own_addresses.get(&key).map(|v| v.join(", ")).unwrap_or_default());
             ui.horizontal(|ui| {
                 ui.label(key.as_str());

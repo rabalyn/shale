@@ -301,7 +301,9 @@ fn step_header(ui: &mut Ui, open: &Open) {
     }
     ui.label(egui::RichText::new(a.step.label()).strong());
     match &a.step {
-        Step::Person { picked, .. } => theme::hint(ui, if picked.is_empty() { crate::i18n::tr("palette-person-none") } else { crate::i18n::tr_args("palette-person-picked", &[("names", picked.join(", ").as_str())]) }),
+        Step::Person { picked, .. } => {
+            theme::hint(ui, if picked.is_empty() { crate::i18n::tr("palette-person-none") } else { crate::i18n::tr_args("palette-person-picked", &[("names", picked.join(", ").as_str())]) });
+        }
         Step::Event { list, .. } => {
             if let Some(at) = list.as_of {
                 let (_, secs) = crate::time::utc_to_local(at);
@@ -332,7 +334,9 @@ fn list_hints(ui: &mut Ui, open: &Open, lines: &[Item], keymap: &Keymap) {
         theme::hint(ui, if n == 0 { crate::i18n::tr("palette-no-match") } else { crate::i18n::tr_count("palette-matches", n) });
     }
     match open.step.as_ref().map(|a| &a.step) {
-        Some(Step::Choice { footer, .. }) if !footer.is_empty() => theme::hint(ui, footer.clone()),
+        Some(Step::Choice { footer, .. }) if !footer.is_empty() => {
+            theme::hint(ui, footer.clone());
+        }
         Some(Step::Event { list, .. }) => {
             let own = lines.get(open.sel).and_then(|l| list.row_of(&l.id)).map(|r| r.own.clone()).unwrap_or_default();
             if !own.is_empty() {
