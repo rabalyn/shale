@@ -251,9 +251,9 @@ fn ext_152_the_homes_are_read_from_a_plain_key_or_the_rows_of_a_list_and_the_mar
     assert!(holds(&one, &b) && !holds(&one, &a));
 }
 
-// spec: XWIKI-160
+// spec: EXT-152, XWIKI-160
 #[test]
-fn xwiki_160_a_list_with_no_rows_falls_back_to_the_plain_key_of_the_field_and_the_rows_win_when_there_are_some() {
+fn ext_152_an_empty_list_reads_the_plain_key_named_like_the_field_and_one_row_wins() {
     use super::homes::homes_of;
     use std::path::PathBuf;
     let values = |v: serde_json::Value| v.as_object().unwrap().clone();
