@@ -15,7 +15,10 @@
         },
         "url": "https://wiki.example.org",
         "wiki": "xwiki",
-        "space": "Handbook",
+        "homes": [
+          { "home": "Handbook", "space": "Main / Handbook" },
+          { "home": "Facilities", "space": "Main / Facilities" }
+        ],
         "login": "cookie"
       }
     }

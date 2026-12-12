@@ -276,7 +276,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
 - **Where the notes land**: a folder of your vault, a **home folder**, is the target in the wiki. A note at
   `<home folder>/Infra/Note.md` becomes the page `<target>/Infra/Note`; its folders become nested pages, a note named like its
   folder (or `index`) is the page of the folder. **Only the notes in a home folder are pushed**; a note outside every one is not,
-  and the dry run lists it as outside. An empty home folder is the whole vault (then it is the only row). The **target** is a path of names from the top of
+  and the file list marks it with a **-** when it has the push's property (see below). An empty home folder is the whole vault (then it is the only row). The **target** is a path of names from the top of
   the wiki: the first is a space, every other a page below it. **Shale writes nowhere else**, and never changes a page it did not make.
 - **Several home folders**: each row has its own target, so you can take care of different trees of your vault, each in its place in the
   wiki. The address, the wiki and the login are the same for every row. One push, dry run or check goes over all rows, and a link from a
