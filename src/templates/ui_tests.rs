@@ -345,3 +345,95 @@ fn tpl_004_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels_th
     w.key(Key::Escape, Modifiers::NONE);
     assert!(w.app.modal.is_none() && !w.dir.join("Linked").exists(), "the next Esc cancels and makes nothing");
 }
+
+const FRONT_HOST: &str = "---\nstatus: open\ntags: [a]\ncreated: 2026-01-01\n---\nFirst line\nSecond line\n";
+const MERGE: &str = "---\ntemplate:\n  kind: insert\nstatus: done\ntags: [b]\nowner: Ada\ncreated: 2026-12-12\n---\n[[{{title}}]] done\n";
+
+impl W {
+    /// Open `Host.md` with `FRONT_HOST` and start the insert of the template `Merge` into it.
+    fn merge_started(tag: &str) -> W {
+        let mut w = W::new(tag, &[("templates/notes/Merge.md", MERGE), ("Host.md", FRONT_HOST)]);
+        w.app.open(Path::new("Host.md"), false);
+        w.settle();
+        w.app.insert_template(Path::new("Host.md"), "Merge");
+        w.hl.frames(&mut w.app, 3);
+        w
+    }
+
+    fn merging(&self) -> bool {
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "template-merge")
+    }
+
+    /// Is `part` in a text on the screen?
+    fn painted_part(&self, part: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.contains(part))
+    }
+}
+
+// spec: TPL-078
+#[test]
+fn tpl_078_each_differing_key_is_one_step_with_the_choices_in_order_and_keep_as_the_default() {
+    let mut w = W::merge_started("merge-steps");
+    assert!(w.merging(), "{:?}", w.hl.text);
+    assert!(w.painted("status: keep open or use done?"), "{:?}", w.hl.text);
+    assert!(w.painted_part("Insert \"Merge\" · key 1 of 2 that differ"), "{:?}", w.hl.text);
+    assert!(w.painted_part("Added: owner · Kept: created (2026-01-01)"), "{:?}", w.hl.text);
+    let ys: Vec<f32> = ["Keep open", "Overwrite with done", "Keep all the rest", "Overwrite all the rest"].iter().map(|t| w.hl.text.iter().find(|(x, _)| x == t).unwrap_or_else(|| panic!("{t}: {:?}", w.hl.text)).1.y).collect();
+    assert!(ys.windows(2).all(|p| p[0] < p[1]), "the choices are listed in this order: {ys:?}");
+    assert!(!w.painted("Add the new entries of done"), "Add is for a list");
+    // Enter is the first choice, Keep; then the list key, which has Add
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.merging() && w.painted("tags: keep [a] or use [b]?") && w.painted_part("key 2 of 2 that differ"), "{:?}", w.hl.text);
+    assert!(w.painted("Add the new entries of [b]"), "{:?}", w.hl.text);
+    assert_eq!(w.host(), FRONT_HOST, "nothing is written before the last answer");
+    w.click_text("Add the new entries of [b]");
+    w.settle();
+    assert!(!w.merging());
+    let want = "---\nstatus: open\ntags: [a, b]\ncreated: 2026-01-01\nowner: Ada\n---\n";
+    assert!(w.host().starts_with(want) && w.host().contains("[[Host]] done"), "{:?}", w.host());
+}
+
+// spec: TPL-078
+#[test]
+fn tpl_078_keep_all_the_rest_and_overwrite_all_the_rest_finish_at_once() {
+    let mut w = W::merge_started("merge-rest-overwrite");
+    w.click_text("Overwrite all the rest");
+    w.settle();
+    assert!(!w.merging() && w.app.modal.is_none());
+    assert!(w.host().starts_with("---\nstatus: done\ntags: [b]\ncreated: 2026-01-01\nowner: Ada\n---\n"), "the list is overwritten as a whole, created stays: {:?}", w.host());
+    let mut w = W::merge_started("merge-rest-keep");
+    w.click_text("Keep all the rest");
+    w.settle();
+    assert!(!w.merging());
+    assert!(w.host().starts_with("---\nstatus: open\ntags: [a]\ncreated: 2026-01-01\nowner: Ada\n---\n"), "only the missing key is added: {:?}", w.host());
+    assert!(w.host().contains("[[Host]] done"), "the body is inserted too");
+}
+
+// spec: TPL-080
+#[test]
+fn tpl_080_esc_writes_nothing() {
+    let mut w = W::merge_started("merge-esc");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.merging() && w.app.modal.is_none());
+    assert_eq!(w.host(), FRONT_HOST, "no front matter and no body");
+    // Esc in the second question drops the first answer too
+    let mut w = W::merge_started("merge-esc-second");
+    w.click_text("Overwrite with done");
+    assert!(w.merging() && w.painted("tags: keep [a] or use [b]?"), "{:?}", w.hl.text);
+    w.key(Key::Escape, Modifiers::NONE);
+    w.settle();
+    assert!(!w.merging());
+    assert_eq!(w.host(), FRONT_HOST);
+}
+
+// spec: TPL-080
+#[test]
+fn tpl_080_one_undo_step_undoes_the_body_and_the_front_matter() {
+    let mut w = W::merge_started("merge-undo");
+    w.click_text("Overwrite all the rest");
+    w.settle();
+    assert_ne!(w.host(), FRONT_HOST);
+    assert!(w.host().contains("status: done") && w.host().contains("owner: Ada") && w.host().contains("[[Host]] done"), "{:?}", w.host());
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.host(), FRONT_HOST, "one Ctrl+Z takes the front matter and the body out");
+}

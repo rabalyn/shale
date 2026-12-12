@@ -443,7 +443,7 @@ fn pal_040_a_text_step_with_links_completes_double_brackets_and_esc_closes_only_
 #[test]
 fn pal_012_a_choice_step_filters_the_options_and_answers_with_the_selected_one() {
     let options = ["Alpha", "Beta", "Gamma"].map(String::from).to_vec();
-    let step = Step::Choice { label: "Which".into(), options };
+    let step = Step::Choice { label: "Which".into(), options, header: String::new(), footer: String::new() };
     let (mut w, log) = asking("choice", step.clone());
     assert!(w.shows("Alpha") && w.shows("Beta") && w.shows("Gamma"), "every option is listed");
     w.type_text("ga");

@@ -131,7 +131,7 @@ impl ShaleApp {
     /// Open Settings on a tab chosen from a list.
     fn palette_settings_tab(&mut self, flow: &Flow) {
         match flow.choice(0) {
-            None => self.palette.ask(Step::Choice { label: "Open a tab of the settings".into(), options: SettingsTab::ALL.iter().map(|t| t.label().to_string()).collect() }),
+            None => self.palette.ask(Step::Choice { label: "Open a tab of the settings".into(), options: SettingsTab::ALL.iter().map(|t| t.label().to_string()).collect(), header: String::new(), footer: String::new() }),
             Some(i) => {
                 if let Some(tab) = SettingsTab::ALL.get(i).copied() {
                     self.open_settings(tab);

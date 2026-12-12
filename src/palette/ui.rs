@@ -174,6 +174,11 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
         return (Outcome::Close, vec![]);
     }
     if let Some(a) = &open.step {
+        if let Step::Choice { header, .. } = &a.step {
+            if !header.is_empty() {
+                theme::hint(ui, header.clone());
+            }
+        }
         ui.label(egui::RichText::new(a.step.label()).strong());
     }
     let id = field_id();
@@ -233,6 +238,11 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
     }
     if n > 0 && open.step.is_none() && !open.text.is_empty() {
         theme::hint(ui, crate::i18n::tr_count("palette-matches", n));
+    }
+    if let Some(Step::Choice { footer, .. }) = open.step.as_ref().map(|a| &a.step) {
+        if !footer.is_empty() {
+            theme::hint(ui, footer.clone());
+        }
     }
     theme::hint(ui, Keys::hint(keymap));
     if keys.enter {

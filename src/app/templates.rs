@@ -10,7 +10,6 @@ use crate::palette::{self, Answer, Step};
 use crate::templates::{self as tpl, Context, Flow, Mode, Newer, Pick, Stamp, Target, Template};
 use crate::theme;
 use eframe::egui::{self, Ui};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -248,7 +247,8 @@ impl ShaleApp {
             flow.answer(text);
         }
         let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
-        let step = if prompt.is_choice() { Step::Choice { label: prompt.label, options: prompt.choices } } else { Step::Text { label: prompt.label, default: String::new(), links: !flow.asks_name() } };
+        let step =
+            if prompt.is_choice() { Step::Choice { label: prompt.label, options: prompt.choices, header: String::new(), footer: String::new() } } else { Step::Text { label: prompt.label, default: String::new(), links: !flow.asks_name() } };
         self.palette.ask(step);
         if let Ok(mut f) = slot.lock() {
             *f = Some(flow);
@@ -263,7 +263,7 @@ impl ShaleApp {
         let made = flow.expand();
         match flow.target {
             Target::NewNote { folder } => self.make_template_note(&flow.template, &folder, &made),
-            Target::Insert { note, replace } => self.insert_expanded(&note, replace, made),
+            Target::Insert { note, replace } => self.insert_expanded(&flow.template.name, &note, replace, made),
             Target::Capture { .. } => {}
         }
     }
@@ -278,17 +278,6 @@ impl ShaleApp {
         let after = made.text[made.cursor..].chars().count();
         if let (Some(doc), Some(tab)) = (self.notes.get(&rel), self.tabbar.tabs.get_mut(self.tabbar.active)) {
             tab.editor.pending_cursor = Some(doc.text.chars().count().saturating_sub(after));
-        }
-    }
-
-    fn insert_expanded(&mut self, note: &Path, replace: Range<usize>, made: tpl::Expanded) {
-        let Some(tab) = self.tabbar.tabs.iter_mut().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading) else {
-            self.toast("The note is not open for editing any more, so nothing was inserted");
-            return;
-        };
-        tab.editor.insert_template(replace, made.text, made.cursor);
-        if let Some(c) = &self.ctx {
-            c.request_repaint();
         }
     }
 
