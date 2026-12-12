@@ -5,26 +5,46 @@
 //!
 //! - `model`: reading the file, the limits, the problem list;
 //! - `expand`, `escape`: the engine, a pure function (template, answers, context) → (text, cursor, file name);
+//! - `placeholders`: the one table of the placeholders and of the date letters (TPL-003) that the guide and the editor's `{{` list read;
+//! - `assist`, `assist_front`: the editor's help in a template note, the lists after `{{` and in the `template:` block and the
+//!   mark of an unknown placeholder (EDIT-295 to EDIT-298);
+//! - `event`: the calendar event `{{event:…}}` is filled from, the keys a note keeps of it and what "Update from event" works out (TPL-081 to TPL-086);
 //! - `ask`: the prompts as a flow that the palette's steps ask (`app/templates.rs`, TPL-004);
 //! - `source`: the vault's own templates and the shipped ones ([`Shipped`]: the program's [`Builtin`] set and the add-ons',
 //!   registered sources, TPL-066), the person's copies, "Restore original", "a newer original exists";
 //! - `capture`: the one-key menu, the capture window and where the text goes (TPL-030 to TPL-038);
+//! - `merge`: the template's front matter merged into a note it is inserted into, a pure function (TPL-076 to TPL-080);
 //! - `menu`: the entries of the file list's and the note's menus;
+//! - `examples`: the example templates of a new vault and "Add the example templates" (TPL-071 to TPL-074);
 //! - `rules`: the folder rules, which template a note made in a folder starts from (TPL-040 to TPL-044).
 //!
 //! What a click does in the window is `app/templates.rs`.
 
 mod ask;
+mod assist;
+mod assist_front;
 pub mod capture;
 mod escape;
+pub mod event;
+pub mod examples;
 mod expand;
 mod menu;
+pub mod merge;
 mod model;
+pub mod placeholders;
 pub mod rules;
 mod source;
 
 #[cfg(test)]
+mod assist_tests;
+#[cfg(test)]
+mod event_tests;
+#[cfg(test)]
+mod examples_tests;
+#[cfg(test)]
 mod expand_tests;
+#[cfg(test)]
+mod merge_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
@@ -37,6 +57,9 @@ mod source_tests;
 mod ui_tests;
 
 pub use ask::{Flow, Target};
+pub(crate) use assist::aid;
+pub use assist::is_template_note;
+pub use escape::plain_name;
 #[cfg(test)]
 pub(crate) use expand::{expand as expand_for_test, prompts};
 pub use expand::{reads, Context, Expanded, Mode, Stamp};

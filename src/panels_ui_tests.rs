@@ -938,9 +938,9 @@ fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     p.click(Show::Modals, "Mail accounts…");
     assert!(p.app.modal.as_ref().is_some_and(Modal::is_mail_accounts));
     p.app.open_settings(SettingsTab::Calendar);
-    assert!(p.app.cfg.week_starts_monday);
+    assert!(p.app.cfg.calendar.week_starts_monday);
     p.click(Show::Modals, "Calendar weeks start on Monday (otherwise Sunday)");
-    assert!(!p.app.cfg.week_starts_monday);
+    assert!(!p.app.cfg.calendar.week_starts_monday);
     p.app.open_settings(SettingsTab::Social);
     p.click(Show::Modals, "Feed accounts…");
     assert!(p.app.modal.as_ref().is_some_and(Modal::is_social));

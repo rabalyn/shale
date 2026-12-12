@@ -430,7 +430,13 @@ impl ShaleApp {
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
                                 }
                             }
-                            if ui.button("Create empty vault").clicked() {
+                            if ui.button(crate::i18n::tr("start-create-examples")).on_hover_text(crate::i18n::tr("start-create-examples-hover")).clicked() {
+                                match crate::vault_menu::start_vault_with_examples(&path) {
+                                    Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
+                                    Err(e) => self.toast(format!("Could not create the vault: {e}")),
+                                }
+                            }
+                            if ui.button(crate::i18n::tr("start-create-empty")).on_hover_text(crate::i18n::tr("start-create-empty-hover")).clicked() {
                                 match std::fs::create_dir_all(&path) {
                                     Ok(()) => self.actions.push(Action::OpenVault(path.clone())),
                                     Err(e) => self.toast(format!("Could not create the vault: {e}")),
@@ -1266,7 +1272,7 @@ impl ShaleApp {
                         }
                     } else {
                         tab.editor.apply_settings(&self.cfg, &self.vdata.settings, &self.media);
-                        tab.editor.thesis = thesis.clone();
+                        note_aids(&mut tab.editor, &thesis, &rel, &vault.root);
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
@@ -1446,6 +1452,13 @@ const RIGHT_RANGE: std::ops::RangeInclusive<f32> = 200.0..=560.0;
 /// The width a sidebar starts with: the stored one, within its limits, else the default (LAY-018).
 fn sidebar_width(stored: Option<u32>, default: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
     stored.map_or(default, |w| w as f32).clamp(*range.start(), *range.end())
+}
+
+/// The note's own aids of the editor, set each frame: the thesis view, and for a template note the `{{` list and the keys of its `template:`
+/// block, which also marks what is no placeholder (#1207).
+fn note_aids(editor: &mut crate::editor::NoteEditor, thesis: &std::sync::Arc<crate::thesis::View>, rel: &std::path::Path, root: &std::path::Path) {
+    editor.thesis = thesis.clone();
+    editor.assist.template.set(crate::templates::is_template_note(rel).then_some(root), crate::templates::aid);
 }
 
 #[cfg(test)]

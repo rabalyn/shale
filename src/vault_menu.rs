@@ -71,6 +71,18 @@ pub fn is_empty_folder(dir: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// "Create vault with examples" of the start dialog (VAULT-021, TPL-071): the folder `path` is made, and when it is new or holds
+/// nothing but hidden files it gets the example templates; a folder with content is opened as it is and never changed. "Create empty
+/// vault" makes nothing of this: it only makes the folder.
+pub fn start_vault_with_examples(path: &Path) -> std::io::Result<()> {
+    let fresh = !path.exists() || is_empty_folder(path)?;
+    std::fs::create_dir_all(path)?;
+    if fresh {
+        crate::templates::examples::create(path)?;
+    }
+    Ok(())
+}
+
 /// A running look-up: the folders asked about and the answers to come.
 type Lookup = (Vec<PathBuf>, Receiver<Result<Vec<bool>, String>>);
 

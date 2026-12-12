@@ -63,6 +63,6 @@ fn muted(ui: &mut Ui, text: &str) {
 fn link(ui: &mut Ui, label: &str, target: &str, out: &mut Option<ReaderAction>) {
     let r = crate::clickable::clickable(ui, egui::Label::new(RichText::new(label).color(theme::palette().link)));
     if r.clicked() || r.middle_clicked() {
-        *out = Some(ReaderAction::OpenLink { target: target.to_string(), heading: None, new_tab: r.middle_clicked() || ui.input(|i| i.modifiers.command) });
+        *out = Some(ReaderAction::OpenLink { target: target.to_string(), heading: None, new_tab: r.middle_clicked() || ui.input(|i| i.modifiers.command), at: None });
     }
 }
