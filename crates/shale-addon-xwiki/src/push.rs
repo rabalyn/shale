@@ -13,7 +13,7 @@ use crate::plan::{build_page, Entries, Layout, Page};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shale_source_protocol::doc::Doc;
-use shale_source_protocol::{methods, SinkOpen, SinkOpened, TaskProgress, SINK_OPEN};
+use shale_source_protocol::{methods, SinkOpen, SinkOpened, SinkOutside, TaskProgress, SINK_OPEN};
 use std::collections::{BTreeMap, HashSet};
 
 /// What the add-on knows of the last push, per page by its reference.
@@ -73,8 +73,8 @@ pub struct Outcome {
     pub not_deleted: Vec<(String, String, String)>,
     /// pages whose note is gone or no longer chosen: they stay in the XWiki (XWIKI-004): page reference and the note's former key
     pub orphans: Vec<(String, String)>,
-    /// the references among the orphans whose note still exists, but outside every home folder now (XWIKI-159): chosen by the rules, so it is in the plan
-    /// as a note that is not pushed; the page is not deleted (XWIKI-067)
+    /// the references among the orphans whose note still exists, but outside every home folder now (XWIKI-159): it is in the plan as a note that is
+    /// not pushed, or the host lists it as outside (by key, or by the hash that was sent); the page is not deleted (XWIKI-067)
     pub moved_out: Vec<String>,
     /// what was written plainly or left out, with the note it is in
     pub warnings: Vec<String>,
@@ -143,6 +143,8 @@ pub struct Run<'a> {
     pub now: i64,
     /// a push of only these notes (EXT-151): the other notes of the plan are read for links and never written or reported
     pub only: Option<&'a HashSet<String>>,
+    /// the notes the host says lie outside every home folder (XWIKI-159, EXT-156): key and hash, never in the plan
+    pub outside: &'a [SinkOutside],
 }
 
 impl Run<'_> {
@@ -210,11 +212,13 @@ pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -
     let planned: HashSet<String> = r.layout.inside.iter().filter_map(|k| r.layout.refs.get(k)).map(|p| p.reference()).collect();
     // (a push of only some notes reports none: they are not among the chosen, EXT-151)
     // XWIKI-159: a page whose note is in the plan but outside every home folder was not deleted: the note moved out of the home
-    let outside: HashSet<&str> = r.layout.outside.iter().map(String::as_str).collect();
+    // (a note outside the homes is told by the plan, or by the host's list of keys and hashes: the same key, or the hash of what was sent, since a moved note has a new key)
+    let outside: HashSet<&str> = r.layout.outside.iter().map(String::as_str).chain(r.outside.iter().map(|o| o.key.as_str())).collect();
+    let outside_hashes: HashSet<&str> = r.outside.iter().map(|o| o.sha256.as_str()).filter(|h| !h.is_empty()).collect();
     for (reference, s) in state.pages.iter().filter(|_| r.only.is_none()) {
         if !planned.contains(reference) {
             out.orphans.push((reference.clone(), s.note.clone()));
-            if outside.contains(s.note.as_str()) {
+            if outside.contains(s.note.as_str()) || (!s.sent.is_empty() && outside_hashes.contains(s.sent.as_str())) {
                 out.moved_out.push(reference.clone());
             }
         }

@@ -262,7 +262,7 @@ With the switch off the page shows only the switch. With it on:
 - **Dry run** asks the server and lists what a push would create, change, leave alone and refuse, and which chosen notes are
   outside the home folder. It sends nothing and keeps nothing.
 - **Push to the XWiki** pushes in the background with **Cancel**; the page then lists what was made, changed and left alone,
-  every page that was refused and why, and the pages that stay because their note is gone.
+  every page that was refused and why, and the pages that stay because their note is gone or moved out of the home folder.
 
 The same settings can be written in `<vault>/.shale/settings.json`:
 
