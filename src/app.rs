@@ -1045,6 +1045,8 @@ impl ShaleApp {
     /// (NET-019) instead of here, so a slow share does not freeze the start.
     fn build_with(opts: Options, persist: bool, window: Option<&egui::Context>) -> Self {
         let screenshot = opts.screenshot.clone();
+        // the template engine names no add-on: the window gives it the add-ons' templates as a source (TPL-066)
+        crate::addon_templates::register();
         // screenshots only: SHALE_FAKE_NOW=2026-11-15T10:00:00 freezes the clock and the build stamp
         if screenshot.is_some() {
             if let Ok(v) = std::env::var("SHALE_FAKE_NOW") {

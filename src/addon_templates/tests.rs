@@ -153,12 +153,12 @@ fn ext_128_a_template_is_offered_while_its_add_on_is_on_and_gone_when_it_is_off(
     on(&mut vault, true);
     refresh(&rig.installer, &enabled(), &vault);
     assert_eq!(keys().len(), 2);
-    let before = generation();
+    let before = tpl::shipped_generation();
     refresh(&rig.installer, &enabled(), &vault);
-    assert_eq!(generation(), before, "nothing changed: the menus' cache stays");
+    assert_eq!(tpl::shipped_generation(), before, "nothing changed: the menus' cache stays");
     refresh(&rig.installer, &[], &vault);
     assert!(keys().is_empty() && entries().is_empty() && Addons.hints().is_empty());
-    assert_ne!(generation(), before);
+    assert_ne!(tpl::shipped_generation(), before);
 }
 
 // spec: EXT-153, TPL-065
