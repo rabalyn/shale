@@ -2,7 +2,6 @@
 # One entry per line: path | text of the line (a part of it) | reason.
 # A test folder is made with `test_dir::TestDir::new(tag)`, never listed here. What is listed is
 # production code that makes a unique name at run time and test data that is not a path.
-src/broker/endpoint.rs | format!("b{}-{}{nanos:x}", std::process::id() | production: the private folder of one broker endpoint (the socket path must stay short)
 src/broker/peer.rs | assert_eq!(peer_pid(&ours).unwrap(), std::process::id() | test data: a process ID compared with the kernel's answer, not a path
 src/broker/peer.rs | assert_eq!(check(&ours, std::process::id()) | test data: a process ID given to the peer check, not a path
 src/broker/peer.rs | Some(std::process::id()), "the child's parent | test data: a process ID compared with the parent, not a path
