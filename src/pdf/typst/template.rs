@@ -28,7 +28,6 @@ pub enum Arg {
     /// `("a", "b")`: the values of a list property, or a comma separated one
     List,
     /// a bare number (`1234567`); text that is no whole number stays `"text"` (the templates of the catalogue use it)
-    #[cfg(feature = "typst")]
     Number,
     /// `datetime(year: 2026, month: 11, day: 27)` from `2026-11-27`; any other text stays `"text"`
     Date,
@@ -104,7 +103,6 @@ pub const BEAMER: Template = Template {
 pub fn named(id: &str) -> Option<&'static Template> {
     let own = [&THESIS, &PUB, &BEAMER].into_iter().find(|t| t.id == id || t.id.split('-').next() == Some(id));
     // a template of the catalogue (Typst Universe, TYP-009) by its id
-    #[cfg(feature = "typst")]
     let own = own.or_else(|| super::packages::find(id).map(super::packages::Entry::template));
     own
 }
@@ -136,9 +134,7 @@ impl Template {
                     format!("({},)", items.iter().map(|i| q(i)).collect::<Vec<_>>().join(", "))
                 }
                 Arg::Date => date(first.trim()),
-                #[cfg(feature = "typst")]
                 Arg::Number if first.trim().parse::<i64>().is_ok() => first.trim().to_string(),
-                #[cfg(feature = "typst")]
                 Arg::Number => q(first.trim()),
             };
             args.push(format!("  {}: {text}", f.arg));

@@ -126,7 +126,9 @@ fn ext_223_packages_and_fonts_go_where_the_typst_helper_reads_them_and_fonts_are
     let mut folder = InputFolder::create(&dir.join("data")).unwrap();
     folder.put_text("main.typ", b"x").unwrap();
     folder.put_package("cetz", "0.3.0", &pkg).unwrap();
-    folder.put_fonts(&fonts).unwrap();
+    for name in &names {
+        folder.put_font(name, &fonts.join(name)).unwrap();
+    }
     assert_eq!(listing(&folder.dirs().input()), ["fonts/f0.ttf", "fonts/f1.ttf", "fonts/f2.ttf", "main.typ", "packages/preview/cetz/0.3.0/lib.typ", "packages/preview/cetz/0.3.0/src/more.typ", "packages/preview/cetz/0.3.0/typst.toml"]);
     // a package without its manifest, or with a name that is a path, is not placed
     assert!(folder.put_package("cetz", "0.3.1", &fonts).unwrap_err().contains("typst.toml"));

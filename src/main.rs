@@ -355,6 +355,7 @@ mod trash;
 mod tree_rows;
 #[cfg(test)]
 mod typing_cost_ui_tests;
+mod typst_engine;
 #[cfg(test)]
 mod ui_test_support;
 mod ui_text;

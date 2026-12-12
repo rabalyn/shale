@@ -118,12 +118,11 @@ fn typ_010_a_package_is_fetched_once_checked_and_unpacked_where_the_compile_read
     // installed: nothing is fetched again
     store.install(&e, &fake, &AtomicBool::new(false)).unwrap();
     assert_eq!(fake.asked.lock().unwrap().len(), 1);
-    // what the compile may read: files of an installed package of @preview, nothing that climbs out of it
-    assert_eq!(store.read("preview", "fixture-thesis", "0.1.0", "lib.typ").map(|b| b.len()), Some(LIB.len()));
-    assert!(store.read("local", "fixture-thesis", "0.1.0", "lib.typ").is_none());
-    assert!(store.read("preview", "fixture-thesis", "0.1.0", "../0.1.0/lib.typ").is_none());
-    assert!(store.read("preview", "..", "0.1.0", "lib.typ").is_none());
-    assert!(store.read("preview", "other", "0.1.0", "lib.typ").is_none());
+    // what the compile gets: the files of an installed package, laid out as the add-on reads them (EXT-223), and no name that climbs out of the folder
+    let mut folder = crate::extension::engine::folder::InputFolder::create(&_dir.join("run")).unwrap();
+    folder.put_package("fixture-thesis", "0.1.0", &store.dir(&e.package)).unwrap();
+    assert!(folder.dirs().input().join("packages").join("preview").join("fixture-thesis").join("0.1.0").join("lib.typ").is_file());
+    assert!(folder.put_package("..", "0.1.0", &store.dir(&e.package)).is_err());
     // the Data usage numbers: the files of every depth
     let held = crate::data_usage::files::tree_stats(&store.root);
     assert_eq!((held.bytes, held.entries), ((MANIFEST.len() + LIB.len()) as u64, 2));
@@ -226,6 +225,8 @@ fn typ_010_real_the_hsh_thesis_installs_with_its_pinned_sums_and_a_note_compiles
     store.install(e, &super::packages::Http, &AtomicBool::new(false)).unwrap_or_else(|why| panic!("{why}"));
     assert!(store.installed(e));
     let note = "---\ntitle: Eine Arbeit\nauthor: Ada Lovelace\nmatriculation: 1234567\nsupervisor: Prof. Dr. A\ndate: 01. August 2026\n---\n# Eine Arbeit\n\n## Einleitung\n\nText mit `Code` und $x^2$.\n";
-    let done = super::export::export(note, e.template(), None, dir.path(), &super::reads::Reads { root: dir.path(), web: &[], cancel: None }, &super::fonts::Selection::default(), Some(&store)).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let engine = super::test_engine::fresh();
+    let done = super::export::export(note, e.template(), None, dir.path(), &super::reads::Reads { root: dir.path(), web: &[], cancel: None, engine: Some(&engine) }, &super::fonts::Selection::default(), Some(&store))
+        .unwrap_or_else(|errors| panic!("{errors:?}"));
     assert!(done.pdf.starts_with(b"%PDF-") && done.pages >= 2, "{} pages", done.pages);
 }

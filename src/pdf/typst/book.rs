@@ -3,8 +3,8 @@
 //! as a single note (`writer.rs`). What the LaTeX book (`pdf/tex/book.rs`) does with `\part`, `\chapter`, `\frontmatter`, `\appendix`
 //! and a `refsection` is here a heading level, a numbering and a page numbering set for the part of the document that has it.
 
-use super::compile::Compiled;
-use super::fonts;
+use super::compile::{self, Compiled, Files, Item, Job};
+use super::fonts::{self, FontFile};
 use super::packages;
 use super::template::{self, Kind};
 use super::writer::{self, BookLinks, Options, Writer};
@@ -186,10 +186,10 @@ fn bibliography(vault: &Vault, plan: &Plan, secs: &[Section], tops: &[Option<Pat
 #[derive(Debug)]
 pub(super) struct Written {
     pub source: String,
-    pub files: HashMap<String, Vec<u8>>,
+    pub files: Files,
     pub warnings: Vec<String>,
     /// the files of the fonts the book chose (TYP-008)
-    pub font_files: Vec<Vec<u8>>,
+    pub font_files: Vec<FontFile>,
 }
 
 /// The folder `dir` of the vault as a PDF made by Typst with the template `opts.typst` names (`thesis` or `pub`): the same book as
@@ -198,10 +198,12 @@ pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Op
     let Written { source, files, mut warnings, font_files } = write_book(vault, dir, opts, progress)?;
     // a template of the catalogue needs its packages installed (TYP-011)
     let store = packages::default_store();
-    if let Some(entry) = template::named(opts.typst.unwrap_or("thesis")).and_then(|t| packages::find(t.id)).filter(|e| !store.installed(e)) {
+    let entry = template::named(opts.typst.unwrap_or("thesis")).and_then(|t| packages::find(t.id));
+    if let Some(entry) = entry.filter(|e| !store.installed(e)) {
         return Err(packages::not_installed(entry));
     }
-    let Compiled { pdf, pages, warnings: compiled } = super::compile::pdf(source, files, &font_files, Some(&store), progress.map(|p| &p.cancel)).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
+    let job = Job { source, files, fonts: &font_files, packages: entry.map(|e| (&store, e)), cancel: progress.map(|p| &p.cancel), engine: opts.engine.as_ref() };
+    let Compiled { pdf, pages, warnings: compiled } = compile::pdf(job).map_err(|errors| format!("Typst could not make the PDF: {}", errors.join("; ")))?;
     tracing::info!(pages, "typst book export");
     warnings.extend(compiled);
     Ok(Made { bytes: pdf, warnings })
@@ -268,7 +270,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     // the headings by their rank in the plan: the smallest rank is level 1, a heading of the template that starts a chapter
     let min = secs.iter().filter(|s| s.role != Role::Intro).map(|s| s.rank).min().unwrap_or(0);
     let level_of = |rank: usize| rank.saturating_sub(min) + 1;
-    let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+    let mut files = Files::new();
     let mut body = String::new();
     let (mut main_started, mut appendix): (bool, Option<usize>) = (!has_front, None);
     let mut appendix_used = false;
@@ -340,22 +342,22 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
             if let Some(words) = crate::git::lfs::not_downloaded_words(&path) {
                 return Err(words);
             }
-            match super::reads::read(&path) {
-                Ok(bytes) => {
-                    files.insert(name, bytes);
+            match super::reads::picture(&path) {
+                Ok(()) => {
+                    files.insert(name, Item::Host(path));
                 }
                 Err(e) => w.warn(format!("The picture {target} could not be read ({e})")),
             }
         }
         // the SVG files of the diagrams (MERM-012, MERM-015)
         for (name, svg) in std::mem::take(&mut w.out.diagrams) {
-            files.insert(name, svg.into_bytes());
+            files.insert(name, Item::Text(svg.into_bytes()));
         }
         // the pictures from the web that were fetched into the cache (EDIT-186)
         for (name, uri) in std::mem::take(&mut w.out.web) {
             match super::reads::web_picture(&uri, &web_files) {
-                Ok(bytes) => {
-                    files.insert(name, bytes);
+                Ok(path) => {
+                    files.insert(name, Item::Host(path));
                 }
                 Err(e) => w.warn(format!("The picture {uri} could not be read ({e})")),
             }
@@ -389,9 +391,9 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     warnings.extend(chosen.warnings.iter().cloned());
     let source = fonts::insert_rules(&format!("{head}\n{body}"), &chosen.rules(!template.source.is_empty()));
     if !template.source.is_empty() {
-        files.insert(template.file.to_string(), template.source.as_bytes().to_vec());
+        files.insert(template.file.to_string(), Item::Text(template.source.as_bytes().to_vec()));
     }
-    files.insert("refs.bib".to_string(), bib.map(|(text, _)| text).unwrap_or_default().into_bytes());
+    files.insert("refs.bib".to_string(), Item::Text(bib.map(|(text, _)| text).unwrap_or_default().into_bytes()));
     stop()?;
     Ok(Written { source, files, warnings, font_files: chosen.files })
 }
