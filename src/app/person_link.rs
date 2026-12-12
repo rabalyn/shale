@@ -54,7 +54,9 @@ pub(super) fn use_option(who: &str, why: Match) -> String {
     tr_args("link-make-use", &[("name", who), ("why", tag.as_str())])
 }
 
-/// Is the link that holds byte `at` of `text` on an attendee line (LINK-043)? That is a line under a heading whose text is one
+/// Is the link that holds byte `at` of `text` on an attendee line (LINK-043, LINK-044)? In the body of a callout the same holds
+/// inside the callout: a line under such a heading of its body, or a list line of a callout whose own title is such a word
+/// (`> [!info] Attendees`); the headings outside it do not count. Otherwise that is a line under a heading whose text is one
 /// of `headings` (compared without case and markup; the nearest heading above the line counts, whatever its level), or a list line
 /// of the front matter property `attendees`. Nothing else counts. The position is the clicked link's own, so the same name in the
 /// list and in the body is answered for each place; no position, or none inside a link, is not an attendee line.
@@ -66,8 +68,31 @@ pub(super) fn on_attendee_line(text: &str, at: Option<usize>, headings: &[String
         return attendee_list_line(text, line);
     }
     let names: Vec<String> = headings.iter().map(|h| h.trim().to_lowercase()).collect();
+    callout_attendee_line(text, line, &names).unwrap_or_else(|| under_attendee_heading(text, line, &names))
+}
+
+/// Is line `line` of `text` below the nearest heading above it, when that is one of `names` (lower case)?
+fn under_attendee_heading(text: &str, line: usize, names: &[String]) -> bool {
     let above = markdown::find_headings(text).into_iter().rev().find(|(at, _, _)| *at < line);
     above.is_some_and(|(_, _, title)| names.contains(&markdown::heading_plain(&title).to_lowercase()))
+}
+
+/// The answer for line `line` of `text` when it is in the body of a callout (the innermost one): a list line of a callout titled
+/// with one of `names`, or a line under such a heading of the body of the callout (LINK-044). None when no callout holds the line.
+fn callout_attendee_line(text: &str, line: usize, names: &[String]) -> Option<bool> {
+    let callout = crate::callout::model::find(text).into_iter().filter(|c| c.body.contains(&line)).max_by_key(|c| c.depth)?;
+    let body = crate::callout::model::body(text, &callout);
+    let own = line - callout.body.start;
+    let titled = callout.title.as_deref().is_some_and(|t| names.contains(&markdown::heading_plain(t).to_lowercase()));
+    Some((titled && is_list_line(body.text.lines().nth(own).unwrap_or_default())) || under_attendee_heading(&body.text, own, names))
+}
+
+/// Is `line` an item of a list: a bullet or a number, then a blank?
+fn is_list_line(line: &str) -> bool {
+    let t = line.trim_start();
+    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+    let rest = &t[digits..];
+    ["- ", "* ", "+ "].iter().any(|m| t.starts_with(m)) || (digits > 0 && (rest.starts_with(". ") || rest.starts_with(") ")))
 }
 
 /// Is line `n` of the front matter a list line of the property `attendees`?

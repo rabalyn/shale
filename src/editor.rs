@@ -4852,6 +4852,25 @@ mod tests {
         }
     }
 
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_on_a_link_in_a_callout_carries_its_place_in_the_note() {
+        let (v, _d) = vault_for_tests("callout-link-place");
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("See [[Zed Missing|Body]] today.\n\n> [!info] Attendees\n> - [[Zed Missing|Listed]]\n> > - [[Zed Missing|Deep]]\n");
+        let mut ed = NoteEditor::new(egui::Id::unique("callout-link-place"));
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        for word in ["Body", "Listed", "Deep"] {
+            let link = text.find(&format!("[[Zed Missing|{word}]]")).unwrap();
+            match click_word(&mut h, &mut ed, &mut text, &v, rel, word) {
+                Some(EditorAction::OpenLink { at: Some(at), .. }) => assert!((link..link + "[[Zed Missing|]]".len() + word.len()).contains(&at), "{word}: {at} is inside the link at {link}"),
+                _ => panic!("a click on {word} should open its link with its place"),
+            }
+        }
+    }
+
     // spec: EDIT-001
     #[test]
     fn typing_double_brackets_suggests_and_completes() {

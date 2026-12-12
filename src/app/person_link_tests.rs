@@ -213,6 +213,62 @@ fn link_043_a_link_on_an_attendee_line_offers_the_address_book_first() {
     assert!(!on_attendee_line("---\nattendees: x\n---\n[[A]]\n", at("---\nattendees: x\n---\n[[A]]\n"), &names), "a link in the body outside a heading");
 }
 
+// spec: LINK-044
+#[test]
+fn link_044_a_list_line_under_a_heading_inside_a_callout_is_an_attendee_line() {
+    // the same name in the body and in the list of a callout: each click has its own answer
+    let text = "## Notes\n\nSee [[Jane Roe]] today.\n\n> [!info] Meeting\n> ## Attendees\n> - [[Jane Roe]]\n> \n> Later [[Bob Roe]].\n";
+    let w = W::new("callout-heading", &[("Meeting.md", text)]);
+    let (body, listed) = (text.find("[[Jane Roe]]").unwrap(), text.rfind("[[Jane Roe]]").unwrap());
+    assert_eq!(w.ask_at("Jane Roe", Some(body)).entries, [note_here(), person(), Entry::Another], "the body");
+    assert_eq!(w.ask_at("Jane Roe", Some(listed)).entries, [person(), note_here(), Entry::Another], "the list of the callout");
+    assert_eq!(w.ask_at("Jane Roe", Some(listed + 2)).entries, [person(), note_here(), Entry::Another], "any byte of the link");
+    let names = vec!["Attendees".to_string(), "Teilnehmer".to_string()];
+    // a heading outside the callout does not make its lines attendee lines, and the heading of a callout ends with it
+    let outside = "## Attendees\n\n> [!info] Meeting\n> - [[A]]\n\n- [[B]]\n";
+    assert!(!on_attendee_line(outside, at(outside), &names), "a callout under a heading of the note is no list of attendees by that");
+    assert!(on_attendee_line(outside, outside.find("[[B]]"), &names), "outside a callout the rule is the same as before");
+    let inside = "> [!info] Meeting\n> ## Teilnehmer\n> - [[A]]\n\n[[B]]\n";
+    assert!(on_attendee_line(inside, at(inside), &names));
+    assert!(!on_attendee_line(inside, inside.find("[[B]]"), &names), "after the callout the heading of its body does not count");
+}
+
+// spec: LINK-044
+#[test]
+fn link_044_a_list_line_of_a_callout_titled_attendees_is_an_attendee_line() {
+    let names = vec!["Attendees".to_string(), "Teilnehmer".to_string()];
+    let titled = "> [!info] Attendees\n> - [[A]]\n> text [[B]]\n> 1. [[C]]\n";
+    assert!(on_attendee_line(titled, at(titled), &names), "a bullet");
+    assert!(!on_attendee_line(titled, titled.find("[[B]]"), &names), "a line of text of the callout is not a list line");
+    assert!(on_attendee_line(titled, titled.find("[[C]]"), &names), "a numbered item");
+    let german = "> [!note]- Teilnehmer\n> * [[A]]\n";
+    assert!(on_attendee_line(german, at(german), &names), "the German word and a folded callout");
+    let other = "> [!info] Agenda\n> - [[A]]\n";
+    assert!(!on_attendee_line(other, at(other), &names), "another title");
+    // a link in the title line itself is not a list line
+    let head = "> [!info] Attendees [[A]]\n> - x\n";
+    assert!(!on_attendee_line(head, at(head), &names));
+    // the same name outside and inside, as the flow sees it
+    let text = "- [[Jane Roe]]\n\n> [!info] Attendees\n> - [[Jane Roe]]\n";
+    let w = W::new("callout-title", &[("Meeting.md", text)]);
+    assert_eq!(w.ask_at("Jane Roe", Some(text.find("[[Jane Roe]]").unwrap())).entries, [note_here(), person(), Entry::Another], "a list line of the body");
+    assert_eq!(w.ask_at("Jane Roe", Some(text.rfind("[[Jane Roe]]").unwrap())).entries, [person(), note_here(), Entry::Another], "the callout titled Attendees");
+}
+
+// spec: LINK-044
+#[test]
+fn link_044_a_nested_callout_decides_by_its_own_body_and_title() {
+    let names = vec!["Attendees".to_string(), "Teilnehmer".to_string()];
+    let text = "> [!info] Outer\n> - [[A]]\n>\n> > [!tip] Attendees\n> > - [[B]]\n> > - [[C]]\n>\n> - [[D]]\n";
+    let pos = |w: &str| text.find(w);
+    assert!(!on_attendee_line(text, pos("[[A]]"), &names), "the outer callout has no such title");
+    assert!(on_attendee_line(text, pos("[[B]]"), &names), "the inner callout is titled with the word");
+    assert!(on_attendee_line(text, pos("[[C]]"), &names));
+    assert!(!on_attendee_line(text, pos("[[D]]"), &names), "back in the outer body");
+    let under = "> [!info] Outer\n> > [!tip] Plan\n> > ## Attendees\n> > - [[A]]\n";
+    assert!(on_attendee_line(under, at(under), &names), "a heading inside the inner callout");
+}
+
 // spec: LINK-043
 #[test]
 fn link_043_a_link_in_an_ordinary_line_offers_the_usual_place_first() {
