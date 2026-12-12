@@ -5,7 +5,7 @@
 
 mod rs_scan;
 
-use rs_scan::production_sources;
+use rs_scan::{functions, production_sources, top_level_modules};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
@@ -149,4 +149,37 @@ fn i18n_016_the_guide_note_and_the_contributing_line_exist() {
     }
     let contributing = fs::read_to_string(root().join("CONTRIBUTING.md")).unwrap();
     assert!(contributing.contains("Translating Shale"), "CONTRIBUTING.md points to the note");
+}
+
+/// How often `call` (a name and its parenthesis, `tr(`) is called in cleaned code, and how often with a string first.
+fn calls_of(code: &str, call: &str) -> (usize, usize) {
+    let all: Vec<usize> = code.match_indices(call).map(|(at, _)| at).filter(|&at| !code[..at].ends_with("fn ") && !code[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == ':')).collect();
+    let literal = all.iter().filter(|&&at| code[at + call.len()..].starts_with('"')).count();
+    (all.len(), literal)
+}
+
+// spec: I18N-002
+#[test]
+fn i18n_002_every_call_names_its_key_with_a_literal_and_the_calls_are_those_of_the_module() {
+    // the key lint reads literals: a key made at run time would be a key it never sees
+    let mut computed = vec![];
+    // (the language module itself hands a key on as a variable)
+    for source in production_sources(&root(), "src").into_iter().filter(|s| !s.rel.starts_with("src/i18n/")) {
+        for call in CALLS {
+            let name = call.trim_end_matches('"');
+            let (all, literal) = calls_of(&source.code, name);
+            if all != literal {
+                computed.push(format!("{}: {} of {} calls of `{name}` name no literal key", source.rel, all - literal, all));
+            }
+        }
+    }
+    assert!(computed.is_empty(), "a key that is not a string literal is not checked by the lint: {computed:?}");
+    // the calls the lint knows are the functions the language module has, and the module is where the scan expects it
+    assert!(top_level_modules(&root()).iter().any(|m| m == "i18n"), "the module i18n is found");
+    let module = production_sources(&root(), "src").into_iter().find(|s| s.rel == "src/i18n/mod.rs").expect("src/i18n/mod.rs");
+    let names: BTreeSet<String> = functions(&module.code).into_iter().map(|f| f.name).collect();
+    for call in CALLS {
+        let name = call.trim_end_matches("(\"");
+        assert!(names.contains(name), "the lint looks for `{name}`, which src/i18n/mod.rs no longer has: {names:?}");
+    }
 }
