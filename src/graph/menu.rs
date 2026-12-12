@@ -1,7 +1,7 @@
 //! The menus of the graph: the right-click menu of a node and the list of the notes left out (LINK-030).
 
 use super::build::Facts;
-use super::{filter_ui, left_out, GraphClick, Layout};
+use super::{filter_ui, left_out, sync_ui, GraphClick, Layout};
 use crate::vault::GraphNode;
 use crate::vault_state::GraphFilter;
 use eframe::egui::{self, Ui};
@@ -36,6 +36,10 @@ pub(super) fn items(ui: &mut Ui, node: Option<&GraphNode>, focus_key: Option<&st
         out = layouts(ui, c.layout).or(out);
         ui.separator();
         out = filter_ui::button(ui, c.filter, c.facts, c.left_out, c.layout).or(out);
+        // the other graph views and the saved ones (LINK-043, LINK-045)
+        ui.separator();
+        let (synced, opened) = (sync_ui::sync_menu(ui, &c.own), sync_ui::open_menu(ui, &c.own));
+        out = synced.or(opened).or(out);
     }
     out
 }
@@ -46,6 +50,7 @@ pub(super) struct Compact<'a> {
     pub filter: &'a GraphFilter,
     pub facts: &'a Facts,
     pub left_out: &'a [String],
+    pub own: sync_ui::Own<'a>,
 }
 
 /// One row for each layout, the one in use marked (LINK-031).

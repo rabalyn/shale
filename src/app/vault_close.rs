@@ -88,6 +88,10 @@ impl ShaleApp {
         self.tree = Default::default();
         self.search = Default::default();
         self.tasks = TasksFilter::default();
+        // the views that changed are written before they go (LINK-044)
+        for problem in self.graphs.flush_all() {
+            self.toast(problem);
+        }
         self.graphs = crate::graph::Graphs::new();
         self.thread = Default::default();
         self.tag_learner = crate::import::tagwords::TagLearner::new();

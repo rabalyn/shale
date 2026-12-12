@@ -8,6 +8,8 @@ mod menu;
 pub(crate) mod rings;
 mod rings_draw;
 mod rings_weeks;
+mod sync_ui;
+pub(crate) mod views;
 
 pub(crate) use crate::graph::rings::Layout;
 use crate::theme;
@@ -18,6 +20,7 @@ use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Response, Sense, S
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+pub use views::{GraphId, Graphs, Roster};
 
 /// How long the physics may take in one frame.
 /// The accessible name of the drawing area of the graph: pan, zoom and click on a node are its own handling.
@@ -62,6 +65,11 @@ impl Run {
 }
 
 pub struct GraphView {
+    /// the id of the view and its name, which is the title of its tab (LINK-042)
+    pub(crate) id: GraphId,
+    pub(crate) name: String,
+    /// when the view is written to its file in the vault (LINK-044)
+    save: views::Autosave,
     /// the vault (`uid`) and the state of its names and links (`index_epoch`) the graph was built from; none: build again
     built: Option<(u64, u64)>,
     nodes: Vec<GraphNode>,
@@ -95,13 +103,13 @@ pub struct GraphView {
     left_out: Vec<String>,
     /// the node a right-click was on, by its key: the menu is about it
     menu_target: Option<String>,
-    /// how the notes are laid out, as the vault's settings have it (LINK-031)
+    /// how the notes are laid out: the view's own (LINK-031, LINK-042); changed by `set_layout`
     layout: Layout,
-    /// the years and months that are off, the number of the most linked and the limit on the links, as the vault's settings have them (LINK-034 to LINK-036)
+    /// the years and months that are off, the number of the most linked and the limit on the links: the view's own (LINK-034 to LINK-036, LINK-042); changed by `set_filter`
     filter: GraphFilter,
     /// whether the weeks of the rings start on Monday, as the calendar setting has it (LINK-038)
     week_monday: bool,
-    /// the graph tab follows the open note, as the vault's settings have it (LINK-040)
+    /// the graph tab follows the open note: the view's own (LINK-040, LINK-042); changed by `set_follow`
     follow: bool,
     /// the note the view went to last, by its key: one change of the open note is one move (LINK-040)
     followed: Option<String>,
@@ -126,36 +134,22 @@ pub struct GraphView {
     pin_rect: Rect,
 }
 
-/// What the vault's settings say of how the graphs look (LINK-030, LINK-031, LINK-034).
+/// What the window says of how the graphs look and what the menus list (LINK-030, LINK-038, LINK-043, LINK-045). The layout, the follow
+/// switch and the years, months and focus of the filter are not here: every view has its own (LINK-042).
 #[derive(Clone, Copy)]
 pub struct Prefs<'a> {
     pub left_out: &'a [String],
-    pub layout: Layout,
-    pub filter: &'a GraphFilter,
     /// the weeks of the year rings start on Monday: the app's calendar setting `week_starts_monday` (LINK-038)
     pub week_monday: bool,
-    /// the graph tab follows the open note: the vault's setting `graph_follow` (LINK-040)
-    pub follow: bool,
+    /// the vault-wide numbers of the filter (`top`, `limit_links`, `limit_over`, `limit_keep`, Settings → Graph): only these four are read
+    pub numbers: &'a GraphFilter,
+    /// the views in memory and the saved ones, for the Sync and Open menus
+    pub roster: Roster<'a>,
 }
 
 impl<'a> Prefs<'a> {
-    pub fn of(settings: &'a VaultSettings, week_monday: bool) -> Prefs<'a> {
-        Prefs { left_out: &settings.graph_left_out, layout: Layout::from_name(&settings.graph_layout), filter: &settings.graph_filter, week_monday, follow: settings.graph_follow }
-    }
-}
-
-/// The two graphs of the window: the one of the whole vault and the local one in the side panel.
-pub struct Graphs {
-    pub global: GraphView,
-    pub local: GraphView,
-    /// the note that is open in the focused pane, whichever pane it is, the last one while a pane shows something else: what the
-    /// graph tab follows (LINK-040)
-    pub open: Option<PathBuf>,
-}
-
-impl Graphs {
-    pub fn new() -> Self {
-        Self { global: GraphView::new(false), local: GraphView::new(true), open: None }
+    pub fn of(settings: &'a VaultSettings, week_monday: bool, roster: Roster<'a>) -> Prefs<'a> {
+        Prefs { left_out: &settings.graph_left_out, week_monday, numbers: &settings.graph_filter, roster }
     }
 }
 
@@ -179,6 +173,9 @@ fn radius(degree: usize) -> f32 {
 impl GraphView {
     pub fn new(local: bool) -> Self {
         GraphView {
+            id: if local { GraphId::side() } else { GraphId::main() },
+            name: if local { "Side panel" } else { "Graph" }.to_string(),
+            save: Default::default(),
             built: None,
             nodes: vec![],
             edges: vec![],
@@ -221,6 +218,119 @@ impl GraphView {
         }
     }
 
+    /// The view with the id `id`, for a view that is not one of the two the window always has (LINK-042).
+    pub(crate) fn with_id(id: GraphId, local: bool) -> Self {
+        GraphView { id, ..GraphView::new(local) }
+    }
+
+    /// What a pull and a push copy and a file keeps of the view (LINK-043, LINK-044).
+    pub(crate) fn look(&self) -> views::Look {
+        views::Look::new(self.layout, views::own_part(&self.filter), self.follow)
+    }
+
+    /// The title of the view: its name (LINK-042).
+    pub(crate) fn title(&self) -> &str {
+        views::shown(&self.name)
+    }
+
+    /// Lay the notes out like this. The other layout starts from nothing: the places of one are no start for the other (LINK-031). A change
+    /// is saved later (LINK-044). Whether it changed.
+    pub(crate) fn set_layout(&mut self, layout: Layout) -> bool {
+        if self.layout == layout {
+            return false;
+        }
+        self.layout = layout;
+        self.rings = None;
+        self.built = None;
+        self.nodes.clear();
+        self.pos.clear();
+        self.run = Run::default();
+        self.auto_fit = true;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// Show what this filter lets through (clamped, LINK-034). A month to focus on, or all months again, goes there (LINK-039). A change
+    /// is saved later (LINK-044). Whether it changed.
+    pub(crate) fn set_filter(&mut self, filter: GraphFilter) -> bool {
+        // the numbers stay what the vault's settings say
+        let filter = views::with_numbers(filter, &self.filter).clamped();
+        if self.filter == filter {
+            return false;
+        }
+        self.auto_fit |= self.filter.focus != filter.focus;
+        self.filter = filter;
+        self.built = None;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// Follow the open note, or not (LINK-040). A change is saved later (LINK-044). Whether it changed.
+    pub(crate) fn set_follow(&mut self, on: bool) -> bool {
+        if self.follow == on {
+            return false;
+        }
+        self.follow = on;
+        self.save.changed(crate::scheduler::now());
+        true
+    }
+
+    /// The layout, the filter and the follow switch of `look`; whether any changed.
+    pub(crate) fn set_look(&mut self, look: &views::Look) -> bool {
+        let layout = self.set_layout(look.layout());
+        let filter = self.set_filter(look.filter.clone());
+        let follow = self.set_follow(look.follow);
+        layout | filter | follow
+    }
+
+    /// Take an earlier version of this view (LINK-045): its name too, when it had one.
+    pub(crate) fn restore(&mut self, version: &views::Version) -> bool {
+        let changed = self.set_look(&version.look);
+        let name = views::clean_name(&version.name);
+        let renamed = !name.is_empty() && name != self.name;
+        if renamed {
+            self.name = name;
+            self.save.changed(crate::scheduler::now());
+        }
+        changed | renamed
+    }
+
+    /// Take what a file says, which is no change: nothing is written for it (LINK-044).
+    pub(crate) fn apply_file(&mut self, file: views::SavedView) {
+        if !file.name.is_empty() {
+            self.name = file.name.clone();
+        }
+        self.set_look(&file.look);
+        self.save = views::Autosave::loaded(file);
+    }
+
+    /// Apply a click that changes the view itself: the layout, the filter, the follow switch. Whether it changed.
+    pub(crate) fn apply(&mut self, click: &GraphClick) -> bool {
+        match click {
+            GraphClick::Layout(layout) => self.set_layout(*layout),
+            GraphClick::Filter(filter) => self.set_filter(filter.clone()),
+            GraphClick::Follow(on) => self.set_follow(*on),
+            _ => false,
+        }
+    }
+
+    /// Write the view to its file when its time has come, or when `force` says so (LINK-044). Whether a file was written; a problem as text.
+    pub(crate) fn write(&mut self, store: &views::Store, now: Instant, unix: u64, force: bool) -> Result<bool, String> {
+        if !(force || self.save.is_due(now)) {
+            return Ok(false);
+        }
+        let look = self.look();
+        self.save.save(store, &self.id, &self.name, &look, unix).map_err(|e| format!("Could not save the graph view “{}”: {e}", self.title()))
+    }
+
+    /// Write a change that waits, now (a tab or the vault closes). A problem as text.
+    pub(crate) fn flush(&mut self, store: &views::Store) -> Option<String> {
+        if !self.save.pending() {
+            return None;
+        }
+        self.write(store, Instant::now(), crate::scheduler::unix_now(), true).err()
+    }
+
     /// How many notes the limit leaves out (LINK-029).
     pub(crate) fn hidden(&self) -> usize {
         self.total.saturating_sub(self.nodes.len())
@@ -241,29 +351,17 @@ impl GraphView {
 
     /// Build the graph again if the vault, its names and links, or what the view shows changed (PERF-014).
     fn sync(&mut self, vault: &Vault, prefs: Prefs, epoch: u64) {
-        let (left_out, layout) = (prefs.left_out, prefs.layout);
-        let filter = prefs.filter.clone().clamped();
-        if self.filter != filter {
-            // a month to focus on, or all months again: the view goes there (LINK-039)
-            self.auto_fit |= self.filter.focus != filter.focus;
-            self.filter = filter;
+        let left_out = prefs.left_out;
+        // the four numbers of the filter are the vault's (Settings → Graph): no change of the view, so nothing is saved
+        let numbers = views::with_numbers(self.filter.clone(), prefs.numbers).clamped();
+        if self.filter != numbers {
+            self.filter = numbers;
             self.built = None;
         }
         if self.week_monday != prefs.week_monday {
             // the weeks are worked out with the places (LINK-038)
             self.week_monday = prefs.week_monday;
             self.built = None;
-        }
-        self.follow = prefs.follow;
-        if self.layout != layout {
-            // the other layout starts from nothing: the places of one are no start for the other
-            self.layout = layout;
-            self.rings = None;
-            self.built = None;
-            self.nodes.clear();
-            self.pos.clear();
-            self.run = Run::default();
-            self.auto_fit = true;
         }
         if self.left_out != left_out {
             self.left_out = left_out.to_vec();
@@ -444,7 +542,7 @@ impl GraphView {
         }
         let mut tool = None;
         if !compact {
-            let (changed, click) = self.toolbar(ui);
+            let (changed, click) = self.toolbar(ui, prefs.roster);
             tool = click;
             if changed {
                 self.built = None;
@@ -491,7 +589,7 @@ impl GraphView {
             let galley = painter.layout(NO_DATES.to_string(), FontId::proportional(if compact { 10.5 } else { 12.0 }), theme::palette().muted, (rect.width() - 16.0).max(40.0));
             painter.galley(rect.left_top() + Vec2::new(8.0, 6.0), galley, theme::palette().muted);
         }
-        let menu = self.context_menu(&resp, hovered, compact);
+        let menu = self.context_menu(&resp, hovered, compact, prefs.roster);
         let click = self.interact(ui, &resp, hovered, cam);
         tool.or(menu).or(click).or_else(|| self.escape(ui, &resp))
     }
@@ -544,7 +642,7 @@ impl GraphView {
     }
 
     /// The right-click menu of a node, and in the compact graph, which has no line above it, of the empty area (LINK-030).
-    fn context_menu(&mut self, resp: &Response, hovered: Option<usize>, compact: bool) -> Option<GraphClick> {
+    fn context_menu(&mut self, resp: &Response, hovered: Option<usize>, compact: bool, roster: Roster) -> Option<GraphClick> {
         if resp.secondary_clicked() {
             self.menu_target = hovered.map(|i| self.nodes[i].key.clone());
         }
@@ -556,13 +654,13 @@ impl GraphView {
         }
         let focus_key = self.focus.as_deref().map(crate::vault::rel_to_string);
         let mut out = None;
-        let shown = compact.then_some(menu::Compact { layout: self.layout, filter: &self.filter, facts: &self.facts, left_out: &self.left_out });
+        let shown = compact.then_some(menu::Compact { layout: self.layout, filter: &self.filter, facts: &self.facts, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
         resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, shown.as_ref()));
         out
     }
 
     /// The line above the graph; whether a choice changed that needs the graph made again, and what a click in it asks for.
-    fn toolbar(&mut self, ui: &mut Ui) -> (bool, Option<GraphClick>) {
+    fn toolbar(&mut self, ui: &mut Ui, roster: Roster) -> (bool, Option<GraphClick>) {
         ui.horizontal_wrapped(|ui| {
             let mut changed = false;
             let mut click = None;
@@ -585,6 +683,15 @@ impl GraphView {
             }
             ui.menu_button(format!("Layout: {}", self.layout.label()), |ui| click = menu::layouts(ui, self.layout));
             if let Some(c) = filter_ui::button(ui, &self.filter, &self.facts, &self.left_out, self.layout) {
+                click = Some(c);
+            }
+            // the name of the view, Sync and Open (LINK-042 to LINK-045)
+            if let Some(c) = sync_ui::name_menu(ui, &mut self.name) {
+                click = Some(c);
+            }
+            let own = sync_ui::Own { id: &self.id, history: self.save.history(), roster };
+            let (synced, opened) = (sync_ui::sync_menu(ui, &own), sync_ui::open_menu(ui, &own));
+            if let Some(c) = synced.or(opened) {
                 click = Some(c);
             }
             ui.label(egui::RichText::new(self.count_text()).color(theme::palette().muted));
@@ -873,8 +980,26 @@ pub enum GraphClick {
     Layout(Layout),
     /// the filter of the graphs is now this (LINK-034 to LINK-036)
     Filter(GraphFilter),
-    /// follow the open note, or not: the vault's setting (LINK-040)
+    /// follow the open note, or not: a switch of the view (LINK-040)
     Follow(bool),
+    /// the name of the view was edited (LINK-042)
+    Renamed,
+    /// take the layout and the filter of this other view into the view the click came from (LINK-043)
+    Pull(GraphId),
+    /// send the layout and the filter of the view the click came from to this other view (LINK-043)
+    Push(GraphId),
+    /// open the saved view with this id in its tab (LINK-045)
+    OpenSaved(GraphId),
+    /// delete the saved file of the view with this id (LINK-045)
+    Forget(GraphId),
+    /// put the version of the history with this index into the view (LINK-045)
+    Restore(usize),
+    /// the Open menu was opened: read the saved views again (LINK-045)
+    RefreshSaved,
+    /// make a new graph view in a new tab (LINK-042)
+    NewView,
+    /// save the view now (LINK-044)
+    SaveNow,
 }
 
 /// What the year rings say when no note shown has a date (LINK-037), in the picture of both graphs.
@@ -1011,14 +1136,17 @@ mod tests {
         screen: Vec2,
         /// the notes the vault's settings leave out of the graph (LINK-030)
         left_out: Vec<String>,
-        /// the layout the vault's settings ask for (LINK-031)
+        /// the layout the view is given (LINK-031)
         layout: Layout,
-        /// the filter of the vault's settings (LINK-034)
+        /// the filter the view is given (LINK-034)
         filter: GraphFilter,
         /// whether the weeks of the rings start on Monday (the calendar's setting, LINK-038)
         week_monday: bool,
-        /// whether the graph tab follows the open note (the vault's setting, LINK-040)
+        /// whether the graph tab follows the open note (the view's switch, LINK-040)
         follow: bool,
+        /// the views in memory and the saved ones the menus list (LINK-043, LINK-045)
+        live: Vec<views::Entry>,
+        saved: Vec<views::Entry>,
         /// the note that is open in the window, by its path (the vault graph marks it, LINK-033)
         current: Option<PathBuf>,
         /// the colour the last frame painted each text with, when it was not its own (the year of a ring in the accent)
@@ -1078,6 +1206,8 @@ mod tests {
                 filter: GraphFilter::default(),
                 week_monday: true,
                 follow: false,
+                live: vec![],
+                saved: vec![],
                 a11y: HashMap::new(),
                 focused: None,
                 current: None,
@@ -1098,8 +1228,14 @@ mod tests {
             let mut click = None;
             let compact = self.compact;
             let left_out = self.left_out.clone();
-            let (layout, filter, current) = (self.layout, self.filter.clone(), self.current.clone());
-            let mut out = self.ctx.run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, layout, filter: &filter, week_monday: self.week_monday, follow: self.follow }, vault.index_epoch()));
+            let (current, filter, live, saved) = (self.current.clone(), self.filter.clone(), self.live.clone(), self.saved.clone());
+            // the view owns its layout, filter and follow switch (LINK-042): the test sets them as the window would by a click
+            g.set_layout(self.layout);
+            g.set_filter(filter.clone());
+            g.set_follow(self.follow);
+            let mut out = self
+                .ctx
+                .run_ui(raw, |ui| click = g.ui(ui, vault, current.as_deref(), compact, Prefs { left_out: &left_out, week_monday: self.week_monday, numbers: &filter, roster: Roster { live: &live, saved: &saved } }, vault.index_epoch()));
             out.textures_delta.clear();
             if click.is_some() {
                 self.click = click;
@@ -1692,10 +1828,11 @@ mod tests {
     }
 
     mod calendar_tests;
-    mod follow_tests;
     mod filter_tests;
+    mod follow_tests;
     mod left_out_tests;
     mod rings_tests;
+    mod views_tests;
 
     // spec: NAV-047
     #[test]

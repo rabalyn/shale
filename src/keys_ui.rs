@@ -1053,7 +1053,7 @@ mod tests {
         // a note in the reading view, then the other views
         w.app.toggle_reading_view();
         settle(&mut w);
-        let views = [None, Some(View::calendar()), Some(View::mail()), Some(View::social(None)), Some(View::Graph), Some(View::Tasks), Some(View::Empty)];
+        let views = [None, Some(View::calendar()), Some(View::mail()), Some(View::social(None)), Some(View::graph()), Some(View::Tasks), Some(View::Empty)];
         for view in views {
             if let Some(v) = view.clone() {
                 w.app.show_view(v, false);
