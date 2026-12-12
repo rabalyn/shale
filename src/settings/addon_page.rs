@@ -1,7 +1,7 @@
 //! The page of one add-on below Settings → Add-ons (EXT-232, EXT-233, EXT-234): built from the add-on's manifest, in this order and each section only when the add-on has
 //! it: `status` (name, version, state, the banner with Retry, what it may do, the way back to the switch), `settings` (the section of its `settings_schema` and the folders
 //! of its families), `accounts` (the accounts and their form) and `sink.<id>` for each sink (its fields, push and checks). The sections of the importers (`importer.<id>`,
-//! EXT-243) and of the links come with the rows that move them. An add-on that is switched off shows its fields as they are stored, read-only and dimmed, under the note
+//! EXT-243) come with the row that moves them; the `status` also lists the links of the add-on that the host refused (EXT-240). An add-on that is switched off shows its fields as they are stored, read-only and dimmed, under the note
 //! that offers to switch it on; one that is only in the index shows the note with the install button and no fields (EXT-187).
 
 use super::addon_tabs::{self, section_anchor, AddonKey, PageEntry, PageState};
@@ -63,6 +63,26 @@ pub(super) fn extras(app: &AddonsApp, enabled: &[String]) -> Vec<Extra> {
     out
 }
 
+/// The most refused links the status names; a count says how many more there are (EXT-240).
+const MAX_REFUSED_SHOWN: usize = 8;
+
+/// The list "Links not shown" of the status (EXT-240): the entries of the add-on's `[[links]]` that the host refused, each with its reason, the first eight and a
+/// count. The add-on itself loads and runs all the same.
+fn refused_links_ui(ui: &mut Ui, app: &AddonsApp, id: &str) {
+    let refused = app.links_of(id).refused;
+    if refused.is_empty() {
+        return;
+    }
+    theme::hint(ui, tr("addon-page-links-refused"));
+    for r in refused.iter().take(MAX_REFUSED_SHOWN) {
+        theme::hint(ui, tr_args("addon-page-link-refused", &[("name", r.name.as_str()), ("reason", r.reason.as_str())]));
+    }
+    if refused.len() > MAX_REFUSED_SHOWN {
+        let count = (refused.len() - MAX_REFUSED_SHOWN).to_string();
+        theme::hint(ui, tr_args("addon-page-links-refused-more", &[("count", count.as_str())]));
+    }
+}
+
 /// A line of the status: the state and the version.
 fn state_line(r: &Row) -> String {
     format!("Version {}, {}", r.version, r.state.text())
@@ -93,6 +113,7 @@ impl ShaleApp {
                 theme::hint(ui, state_line(row));
                 theme::hint(ui, format!("It may: {}", row.capabilities));
                 self.addon_banner_ui(ui, row);
+                refused_links_ui(ui, &self.addons_app, &entry.id);
                 if entry.state == PageState::Off {
                     changed |= self.addon_off_note(ui, entry, &name);
                 }

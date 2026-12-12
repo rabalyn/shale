@@ -156,3 +156,13 @@ fn lang_012_a_count_picks_the_plural_category_of_the_language() {
     assert_eq!(i18n.tr_count("palette-matches", 1), "1 Treffer");
     assert_eq!(i18n.tr_count("palette-matches", 12_345), "12.345 Treffer");
 }
+
+// spec: EXT-238
+#[test]
+fn ext_238_the_language_tag_is_the_one_chosen_and_english_for_the_system_in_a_test() {
+    let mut i18n = I18n::embedded();
+    i18n.select("de");
+    assert_eq!(i18n.tag(), "de");
+    i18n.select(SYSTEM);
+    assert_eq!(i18n.tag(), "en", "a test build never asks the system");
+}

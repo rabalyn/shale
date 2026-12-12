@@ -205,3 +205,6 @@ addon-page-missing-note = { $name } is not installed.
 addon-page-missing-button = Click here to install { $name }
 addon-page-no-settings = { $name } has no settings.
 addon-page-publishing-line = The settings of { $sink } are on the page of its add-on.
+addon-page-links-refused = Links not shown:
+addon-page-link-refused = { $name }: { $reason }
+addon-page-links-refused-more = and { $count } more
