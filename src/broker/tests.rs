@@ -1,6 +1,7 @@
 //! The broker end to end (SEC-071 to SEC-077): a real endpoint in a folder of the test, a `TcpListener` on this computer as
 //! the server, and a `UnixStream` as the program. No test asserts on elapsed time: they wait for a condition with a long
 //! deadline, and the limits that end a connection are small numbers the test sets.
+#![cfg(test)]
 
 use super::session::{Emit, Limits, Resolver, Settings};
 use super::sni::tests::client_hello;

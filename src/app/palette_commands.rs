@@ -18,7 +18,7 @@ const NEW_NOTE: &str = "note.new";
 /// The commands of the source: the key of each is what its handler dispatches on. A key that is the id of an action of
 /// the note view (`note.bold`) does what that action's button does.
 fn commands() -> Vec<Command> {
-    let command = |key: &str, label: &str, group: &str, when| Command::new(SOURCE, key, label, group, when);
+    let command = |key: &str, label: &str, group: &str, when| Command::of_source(SOURCE, key, label, group, when);
     vec![
         command("note.rename", "Rename the open note", "Note", When::NoteOpen),
         command("note.update_from_event", &crate::i18n::tr("palette-update-from-event"), "Note", When::EventNote),
