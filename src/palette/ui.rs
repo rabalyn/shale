@@ -4,6 +4,7 @@
 use super::{fuzzy, steps, Answer, Flow, Item, Open, Palette, Run, Step};
 use crate::dialog::Dialog;
 use crate::keys::{Action, Keymap};
+use crate::link_assist::{LinkAssist, Setup};
 use crate::theme;
 use eframe::egui::{self, Align2, Context, FontId, Id, Response, Sense, Ui, Vec2, WidgetInfo};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,8 @@ pub struct Active {
     folders: Vec<String>,
     /// the default of a `Step::Text` is selected in the first frame (PAL-011)
     select_all: bool,
+    /// the completion of a `Step::Text` that asks for it (PAL-040)
+    assist: Option<LinkAssist>,
 }
 
 impl Active {
@@ -31,7 +34,8 @@ impl Active {
             _ => vec![],
         };
         let select_all = matches!(&step, Step::Text { default, .. } if !default.is_empty());
-        Active { step, folders, select_all }
+        let assist = matches!(&step, Step::Text { links: true, .. }).then(|| LinkAssist::for_text(field_id()));
+        Active { step, folders, select_all, assist }
     }
 
     /// The text of the field and the selected line when the step opens.
@@ -62,6 +66,11 @@ impl Active {
         };
         fuzzy::filter(text, names).into_iter().map(|i| Item { id: i.to_string(), label: names[i].clone(), group: String::new(), key: None, run: Run::Source { source: String::new(), key: String::new() }, recent: None }).collect()
     }
+}
+
+/// The id of the text field, which the completion works on.
+pub(super) fn field_id() -> Id {
+    Id::unique("palette-field")
 }
 
 /// The keys of the list (PAL-009): the list-window actions of the keymap.
@@ -112,12 +121,12 @@ enum Outcome {
 /// Draw the box and act on what the person did. Returns the flow to hand to its handler: a command of a source was run
 /// (its answers are empty) or a step was answered (PAL-014). A Global action chosen is queued for the shortcut path of
 /// the app ([`Palette::take_action`]).
-pub fn show(ctx: &Context, p: &mut Palette, keymap: &Keymap) -> Option<Flow> {
+pub fn show(ctx: &Context, p: &mut Palette, keymap: &Keymap, setup: Option<Setup>) -> Option<Flow> {
     let mut open = p.open.take()?;
     let mut outcome = Outcome::Stay;
     let mut lines = vec![];
     let resp = Dialog::new("command-palette", "Command palette").width(560.0).show(ctx, |ui| {
-        let (o, l) = body(ui, p, &mut open, keymap);
+        let (o, l) = body(ui, p, &mut open, keymap, setup);
         (outcome, lines) = (o, l);
     });
     if resp.should_close() {
@@ -145,7 +154,13 @@ pub fn show(ctx: &Context, p: &mut Palette, keymap: &Keymap) -> Option<Flow> {
 }
 
 /// The text field and the lines; the lines are returned for what `show` does with a pick.
-fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap) -> (Outcome, Vec<Item>) {
+fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Option<Setup>) -> (Outcome, Vec<Item>) {
+    // the completion of a text step that asks for it has its keys first: Down, Up, Enter, Tab and Esc are the list's while one is open (PAL-040)
+    let mut handled = false;
+    if let (Some(s), Some(a)) = (&setup, open.step.as_mut().and_then(|a| a.assist.as_mut())) {
+        a.set_up(s);
+        handled = a.take_keys(ui, &mut open.text, s.vault).handled;
+    }
     let keys = Keys::take(ui, keymap);
     if keys.esc || keys.toggle {
         return (Outcome::Close, vec![]);
@@ -153,13 +168,20 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap) -> (Outcome,
     if let Some(a) = &open.step {
         ui.label(egui::RichText::new(a.step.label()).strong());
     }
-    let id = Id::unique("palette-field");
+    let id = field_id();
     if open.step.as_mut().is_some_and(|a| std::mem::take(&mut a.select_all)) {
         crate::field_select::select_all(ui.ctx(), id, open.text.chars().count());
     }
     let hint = if open.step.is_some() { "" } else { "Type a command…" };
-    let field = ui.add(egui::TextEdit::singleline(&mut open.text).id(id).hint_text(hint).desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
-    field.request_focus();
+    if let Some(a) = open.step.as_mut().and_then(|a| a.assist.as_mut()) {
+        a.arm(&open.text, handled);
+    }
+    let field = egui::TextEdit::singleline(&mut open.text).id(id).hint_text(hint).desired_width(f32::INFINITY).font(FontId::proportional(16.0)).show(ui);
+    field.response.request_focus();
+    if let (Some(s), Some(a)) = (&setup, open.step.as_mut().and_then(|a| a.assist.as_mut())) {
+        // (the helpers only take text here, so no pick has an action to do)
+        a.after(ui, &mut open.text, s.vault, &field, true, handled);
+    }
     let typed = open.text != open.last_text;
     if typed {
         open.sel = 0;

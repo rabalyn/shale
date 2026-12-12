@@ -1,6 +1,5 @@
 //! Asking the prompts of a template (TPL-004) before anything is made. The asking itself is the UI's:
-//! it implements [`Asker`] (today a small dialog of its own, `ask_modal.rs`; the palette's steps
-//! replace it, PAL-010 to PAL-015); this is what it asks and what it hands back.
+//! it asks them as the palette's steps (PAL-010 to PAL-015, `app/templates.rs`); this is what it asks and what it hands back.
 
 use super::expand::{self, Context, Expanded, Mode, Prompt};
 use super::model::Template;
@@ -66,6 +65,11 @@ impl Flow {
         self
     }
 
+    /// Is the question to ask now the name of a new note (not one of the template's prompts)?
+    pub fn asks_name(&self) -> bool {
+        self.name.is_some()
+    }
+
     pub fn done(&self) -> bool {
         self.current().is_none()
     }
@@ -88,10 +92,4 @@ impl Flow {
     pub fn expand(&self) -> Expanded {
         expand::expand(&self.template, self.target.mode(), &self.answers, &self.ctx)
     }
-}
-
-/// Whoever asks: it takes the flow, asks `flow.current()` and `flow.answer(…)` until `flow.done()`, and then hands it to
-/// `ShaleApp::template_done`; a cancel (Esc) drops the flow and nothing is made (TPL-004).
-pub trait Asker {
-    fn ask(&mut self, flow: Flow);
 }
