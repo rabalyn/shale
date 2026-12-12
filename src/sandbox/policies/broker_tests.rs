@@ -34,10 +34,7 @@ fn sec_072_the_broker_has_the_network_and_the_resolver_and_no_file_but_its_endpo
 fn sec_075_a_program_through_the_broker_has_no_network_no_port_and_no_resolver_path() {
     let socket = Path::new("/run/shale-broker/1-0/s.sock");
     let resolver = resolver_sockets_where(&|_| true);
-    let mut direct = crate::sandbox::curl::curl_with(
-        &crate::sandbox::curl::Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(30), max_bytes: None, read_also: &[] },
-        &|_| None,
-    );
+    let mut direct = crate::sandbox::curl::curl_with(&crate::sandbox::curl::Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(30), max_bytes: None, read_also: &[] }, &|_| None);
     direct.unix_sockets.extend(resolver.iter().cloned());
     direct.unix_sockets.push(PathBuf::from("/run/user/1000/askpass"));
     let p = through(&direct, socket);
