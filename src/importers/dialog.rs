@@ -185,7 +185,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog) -> Option<Act> {
     ui.add_enabled_ui(idle, |ui| {
         ui.label("Read from");
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut d.source).hint_text("a folder or file, or choose one").desired_width(360.0));
+            crate::text_menu::edit(ui, &mut d.source, |t| t.hint_text("a folder or file, or choose one").desired_width(360.0));
             if d.importer.decl.input.takes_folder() && ui.button("Choose folder…").clicked() {
                 act = Some(Act::ChooseFolder);
             }
@@ -195,7 +195,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog) -> Option<Act> {
         });
         ui.add_space(4.0);
         ui.label("Into a new folder of the vault");
-        ui.add(egui::TextEdit::singleline(&mut d.folder).hint_text("a folder that does not exist yet").desired_width(360.0));
+        crate::text_menu::edit(ui, &mut d.folder, |t| t.hint_text("a folder that does not exist yet").desired_width(360.0));
     });
     ui.add_space(4.0);
     ui.add(egui::Label::new(crate::app::muted(format!("The notes go into this new folder, and pictures and files into {}. Naming the folder is your permission for this one import: nothing is stored for the next one. What is already in the vault is never replaced, and nothing is written if anything fails.", if d.media.is_empty() { "the media folder" } else { &d.media }))).wrap());
