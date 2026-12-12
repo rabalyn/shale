@@ -5,7 +5,7 @@
 - **Specs**: EXT-220 to EXT-229 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE); amends the pointer of EXT-034
 - **Issues**: #1026 (engines and sinks as extensions; this record is the engine half), #1118 (size goal), #1046 (the sandbox on Windows and macOS), #1130 (smaller add-on programs, later)
 - **Builds on**: [ADR-0053](0053-typst-engine.md) (Typst built in behind the feature `typst`; "#810 may move the engine out"), [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (confinement at the program chokepoint), [ADR-0056](0056-addon-api-source-protocol.md) (the protocol; decision 6 names engines and defines nothing), [ADR-0064](0064-network-allowlist-and-socket-relay.md) and [ADR-0065](0065-one-connection-broker.md) (the host alone opens connections)
-- **Related**: [ADR-0019](0019-latex-export-managed-texlive.md) (LaTeX stays in core for now), ADR-0074 (reserved: git sync and site publish, a later batch)
+- **Related**: [ADR-0019](0019-latex-export-managed-texlive.md) (LaTeX stays in core for now), ADR-0075 (reserved: git sync and site publish, a later batch)
 
 ## Context
 
@@ -84,7 +84,7 @@ or the full writer in the add-on"). The decision has these parts.
    Live outside the binary, no crate), about 24k lines tangled with the Word export, the updater and
    the settings, and the host already confines LuaLaTeX per ADR-0055. If it moves later, it is a copy
    of this pattern with the program `lualatex` as a `programs` capability.
-10. **Git sync and the site publish** are handled in a later batch (ADR-0074, reserved). They buy no
+10. **Git sync and the site publish** are handled in a later batch (ADR-0075, reserved). They buy no
     megabytes and need a typed host git service.
 
 ## Consequences
