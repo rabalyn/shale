@@ -218,7 +218,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
         let Some(vault) = app.vault.as_ref() else { return };
         let layout = app.addons_app.note_families(key.addon()).and_then(|(families, items)| family_notes::family_of(families, items, key.name()));
         let fonts = app.fonts.editor();
-        let mut env = PaneEnv { vault, scenes: &mut app.scenes, media: &app.media, fonts: &fonts, dark: app.cfg.dark_canvas };
+        let mut env = PaneEnv { vault, scenes: &mut app.scenes, media: &app.media, fonts: &fonts, dark: app.cfg.interface.dark_canvas };
         let (source, trees, folds) = (pane::Source { vault, layout }, &mut app.addon_ui.trees, &mut app.vdata.state.tree_folds);
         let mut asked = Vec::new();
         let shown = pane::Shown { source: &source, key, open: shown_note.as_deref() };

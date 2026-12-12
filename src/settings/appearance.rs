@@ -8,10 +8,12 @@ use eframe::egui::{self, Ui};
 
 impl ShaleApp {
     pub(super) fn appearance_tab(&mut self, ui: &mut Ui) -> bool {
-        let mut changed = self.theme_section(ui);
+        let mut changed = self.language_section(ui);
+        theme::section_break(ui);
+        changed |= self.theme_section(ui);
         theme::section_break(ui);
         changed |= anchor(ui, "appearance.readable_width", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.readable_width, "Readable line length")).changed());
-        changed |= anchor(ui, "appearance.dark_canvas", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.dark_canvas, "Dark drawing canvas")).changed());
+        changed |= anchor(ui, "appearance.dark_canvas", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.interface.dark_canvas, "Dark drawing canvas")).changed());
         changed |= anchor(ui, "appearance.properties_editor", |ui| properties_combo(ui, "Properties in the editor", "properties-editor", &mut self.cfg.properties_in_editor));
         changed |= anchor(ui, "appearance.properties_reader", |ui| properties_combo(ui, "Properties in the reading view", "properties-reader", &mut self.cfg.properties_in_reader));
         changed |= anchor(ui, "appearance.properties_card_lines", |ui| {
@@ -142,6 +144,48 @@ impl ShaleApp {
         });
         for e in &themes.errors {
             theme::problem(ui, format!("Theme file skipped: {e}"));
+        }
+        changed
+    }
+}
+
+/// The language to choose from: System, then the loaded languages by their own names (I18N-009).
+fn language_combo(ui: &mut Ui, languages: &[(String, String)], setting: &mut String) -> bool {
+    let shown = if setting.as_str() == crate::i18n::SYSTEM {
+        crate::i18n::tr("settings-language-system")
+    } else {
+        match languages.iter().find(|(tag, _)| tag == &*setting) {
+            Some((_, name)) => name.clone(),
+            None => crate::i18n::tr_args("settings-language-not-found", &[("tag", setting.as_str())]),
+        }
+    };
+    let mut changed = false;
+    egui::ComboBox::from_id_salt("language").selected_text(shown).show_pointer(ui, |ui| {
+        changed |= crate::clickable::pointer(ui.selectable_value(setting, crate::i18n::SYSTEM.to_string(), crate::i18n::tr("settings-language-system"))).changed();
+        for (tag, name) in languages {
+            changed |= crate::clickable::pointer(ui.selectable_value(setting, tag.clone(), name)).changed();
+        }
+    });
+    changed
+}
+
+impl ShaleApp {
+    /// The language picker (I18N-009) and the drop-in files that failed (I18N-007). A change applies at once (I18N-010).
+    fn language_section(&mut self, ui: &mut Ui) -> bool {
+        let languages = crate::i18n::languages();
+        let changed = anchor(ui, "appearance.language", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::tr("settings-language"));
+                language_combo(ui, &languages, &mut self.cfg.interface.language)
+            })
+            .inner
+        });
+        if changed {
+            crate::i18n::select(&self.cfg.interface.language);
+            ui.ctx().request_repaint();
+        }
+        for f in crate::i18n::failed() {
+            theme::problem(ui, crate::i18n::tr_args("settings-language-failed", &[("file", f.file.as_str()), ("reason", f.reason.as_str())]));
         }
         changed
     }

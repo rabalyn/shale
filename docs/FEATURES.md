@@ -647,6 +647,18 @@ section of Settings → Keybindings that holds them.
 
 ![The Fonts tab of Settings, one row per area](userguide/z_media/screenshots/settings-fonts.webp)
 
+## Interface languages
+
+- Settings → Appearance → Language sets the language of the window: **System** (the language of the computer; English
+  when Shale has none for it), **English**, **Deutsch**, and every extra language file you added. A change shows at once.
+  The setting is `language` in the settings file.
+- English is the source of truth and German is first-class. Both are part of the program; the command palette is the
+  first area that is translated, and the other areas follow one by one. A text that a language lacks shows in English.
+- A language is one file, `i18n/<tag>.ftl` in the Fluent format. To add one, copy `i18n/en.ftl`, translate it, give it a
+  `language-name` and put it into the `i18n` folder next to the settings file; it is a plain text file that Shale reads
+  with limits (at most 256 KiB, 5000 messages), so a broken or hostile file cannot do harm and is listed in Settings
+  with the reason. Texts with counts use the plural rules of the language (1 match, 2 matches).
+
 ## Themes
 
 - Settings → Appearance → Theme sets the colours of the whole window. Nine themes come with Shale: the dark

@@ -94,6 +94,7 @@ pub const ENTRIES: &[Entry] = &[
     e("appearance.theme_dark", Appearance, "Dark theme", &["theme.dark"], "colours colors scheme system").or("appearance.follow_system"),
     e("appearance.themes_folder", Appearance, "Themes folder", &[], "open reload own theme files toml"),
     e("appearance.readable_width", Appearance, "Readable line length", &["readable_width"], "column width text"),
+    e("appearance.language", Appearance, "Language", &["language"], "sprache deutsch english translation locale i18n"),
     e("appearance.dark_canvas", Appearance, "Dark drawing canvas", &["dark_canvas"], "drawings background"),
     e("appearance.properties_editor", Appearance, "Properties in the editor", &["properties_in_editor"], "front matter folded card raw"),
     e("appearance.properties_card_lines", Appearance, "Longest properties card", &["properties_card_lines"], "front matter card lines height scroll clip"),
