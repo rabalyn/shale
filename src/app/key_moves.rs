@@ -24,6 +24,12 @@ impl ShaleApp {
     /// Vim's Ctrl+^ (Ctrl+6) in normal mode swaps the view. It shadows the key of pane 6 there (KEY-076), so it is read
     /// before the Global keys.
     pub(crate) fn vim_alternate_first(&mut self, ui: &Ui) {
+        // Ctrl+F, Ctrl+B, Ctrl+D and Ctrl+U are vim's page keys in normal mode: they shadow the sidebar and the find bar there (KEY-081)
+        if self.vault.is_some() && self.normal_keys_active(ui.ctx()) {
+            if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+                tab.editor.take_page_keys(ui);
+            }
+        }
         if self.vault.is_some() && self.normal_keys_active(ui.ctx()) && ui.input_mut(|i| self.keymap.take(i, KeyAction::NormalAlternate)) {
             self.swap_alternate();
         }
