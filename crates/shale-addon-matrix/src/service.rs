@@ -120,19 +120,39 @@ struct HostGrants {
     ids: Arc<Mutex<Ids>>,
 }
 
+impl HostGrants {
+    fn ask(&self, account: &str, host: &str, port: u16) -> NetAllow {
+        let account = lock(&self.ids).host(account);
+        NetAllow { account: if account.is_empty() { "none".to_string() } else { account }, host: host.to_string(), port }
+    }
+}
+
+/// How long the host has to answer the question about a redirect (the window asks the person).
+const REDIRECT_WAIT: Duration = Duration::from_secs(300);
+
+fn refusal(host: &str, e: RpcError) -> String {
+    if e.code == NET_ALLOW_REFUSED {
+        e.message
+    } else {
+        format!("the host could not check {host}: {}", e.message)
+    }
+}
+
 impl Grants for HostGrants {
     fn allow<'a>(&'a self, account: &'a str, host: &'a str, port: u16) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
-            let account = lock(&self.ids).host(account);
-            let account = if account.is_empty() { "none".to_string() } else { account };
-            let ask = NetAllow { account, host: host.to_string(), port };
+            let ask = self.ask(account, host, port);
             ask.validate().map_err(|e| e.to_string())?;
-            match self.out.request(NET_ALLOW, &ask).await {
-                Ok(_) => Ok(()),
-                Err(e) if e.code == NET_ALLOW_REFUSED => Err(e.message),
-                Err(e) => Err(format!("the host could not check {host}: {}", e.message)),
-            }
+            self.out.request(NET_ALLOW, &ask).await.map(|_| ()).map_err(|e| refusal(host, e))
         })
+    }
+
+    /// A redirect to a host that is not on the list is the same `net/allow` (EXT-172): the host turns it into the question "Allow redirects to …" and answers
+    /// when the person has; this thread waits for the answer.
+    fn allow_redirect(&self, account: &str, _from: (&str, u16), host: &str, port: u16) -> Result<(), String> {
+        let ask = self.ask(account, host, port);
+        ask.validate().map_err(|e| e.to_string())?;
+        self.out.request_blocking(NET_ALLOW, &ask, REDIRECT_WAIT).map(|_| ()).map_err(|e| refusal(host, e))
     }
 }
 

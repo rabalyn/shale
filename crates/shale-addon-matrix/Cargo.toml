@@ -16,6 +16,10 @@ path = "src/lib.rs"
 name = "shale-source-matrix"
 path = "src/main.rs"
 
+[features]
+# the pretend homeserver, the pretend browser and `Config::for_test`, for the host-side suite (the shape of caldav's and Zammad's `fake`); the crate's own tests use them too
+fake = []
+
 # Only `shale-source-protocol` and external crates (BUILD-056, EXT-179), every version already in Cargo.lock; the Matrix crates are the same versions
 # and features as `shale` had them (ADR-0045), and the vendored `ruma-*` pin of the workspace's `[patch.crates-io]` applies to them here (#840).
 #  - matrix-sdk, matrix-sdk-ui, matrix-sdk-base: the client, the room list and timelines, the reason a message cannot be decrypted

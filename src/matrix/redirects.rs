@@ -12,6 +12,11 @@ use shale_addon_matrix::accounts::{Layout, Record};
 const ACCOUNT: &str = "matrix/";
 const LOGIN: &str = "matrix-login/";
 
+/// The key of a signed-in account: the question about a redirect of its client is posted under it.
+pub(super) fn account_key(id: &str) -> String {
+    format!("{ACCOUNT}{id}")
+}
+
 /// Whether the key is that of a sign-in (its question reads differently and cannot move a server).
 pub(crate) fn is_login_key(key: &str) -> bool {
     key.starts_with(LOGIN)

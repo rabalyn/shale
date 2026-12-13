@@ -80,7 +80,7 @@ impl Hub {
 
     async fn sign_in_account(&self, id: &str, key: &str, target: &Target, legacy: bool, cancel: Arc<AtomicBool>) -> Result<Record, String> {
         self.out.send(Event::SignInProgress { step: SignInStep::Discovering });
-        let (client, hosts) = build_client_with(&self.services.net.with_account(id), Source::Discover(&target.server), &[], &self.layout.store_dir(id), key, self.send_policy().exclude_insecure, self.allow_local_http).await?;
+        let (client, hosts) = build_client_with(&self.services.net.with_account(id), Source::Discover(&target.server), &[], &self.layout.store_dir(id), key, self.send_policy().exclude_insecure, true).await?;
         let oauth_server = if legacy {
             None
         } else {

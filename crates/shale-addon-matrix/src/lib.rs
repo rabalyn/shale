@@ -39,6 +39,8 @@ mod chat_rt;
 mod chat_sdk;
 mod chat_send;
 mod chat_trust;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 pub mod files;
 #[cfg(unix)]
 pub mod forward;
@@ -261,9 +263,9 @@ impl Config {
         self.allow_local_http
     }
 
-    /// Tests: a short patience and pretend servers that speak `http` on this computer.
-    #[cfg(test)]
-    pub(crate) fn for_test(root: std::path::PathBuf, signin_timeout: Duration, services: Services) -> Config {
+    /// Tests (and the host's tests, feature `fake`): a short patience and pretend servers that speak `http` on this computer.
+    #[cfg(any(test, feature = "fake"))]
+    pub fn for_test(root: std::path::PathBuf, signin_timeout: Duration, services: Services) -> Config {
         Config { root, signin_timeout, services, allow_local_http: true }
     }
 }
@@ -350,7 +352,7 @@ async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
 async fn run(hub: &Hub, command: Command) {
     let name = command.name();
     match command {
-        Command::ServerVersions { server } => match server_versions(&hub.services.net, &server, hub.allow_local_http).await {
+        Command::ServerVersions { server } => match server_versions(&hub.services.net, &server, true).await {
             Ok(versions) => hub.out.send(Event::ServerVersions { server, versions }),
             Err(message) => hub.out.failed(name, message),
         },

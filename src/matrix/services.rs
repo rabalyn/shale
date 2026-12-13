@@ -1,11 +1,12 @@
 //! What the program gives the Matrix crate when it runs it in process (EXT-178, EXT-179): the session in the system keyring (EXT-171), the browser and
 //! the loopback listener of a sign-in (EXT-168), and the checked resolver of the in-process route (SEC-065, SEC-066, EXT-173).
 
+use crate::connector_hosts;
 use crate::oauth_loopback::{self, Callback, Loopback};
 use crate::sandbox::Target;
 use crate::secret::Secret;
 use crate::secrets::{self, MatrixSecret};
-use shale_addon_matrix::net::{BoxFuture, GrantAll, Network, Resolver, Route};
+use shale_addon_matrix::net::{BoxFuture, Grants, Network, Resolver, Route};
 use shale_addon_matrix::{Browser, Config, Services, Session, Sessions};
 use shale_source_protocol::{ChatSecret, RedirectAnswer, RedirectGive};
 use std::collections::HashMap;
@@ -109,6 +110,48 @@ pub fn judge(head: &str, port: u16, state: &str, wanted: &str) -> Callback {
     }
 }
 
+/// `net/allow` in process (EXT-172): the helper's transport is a pipe to the host's connection broker; in process there is none, so the program answers the
+/// crate's [`Grants`] itself. A host that gets on a list is vetted by the resolver (the address kind, SEC-066); a redirect to a host that is not on the list is
+/// the window's question "Allow redirects to …" (`connector_hosts`), which this waits for, as the helper's `net/allow` waits for the host's answer.
+pub struct HostGrants;
+
+/// How long the person has to answer the question about a redirect.
+const QUESTION_WAIT: Duration = Duration::from_secs(300);
+
+impl Grants for HostGrants {
+    fn allow<'a>(&'a self, _account: &'a str, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn allow_redirect(&self, account: &str, from: (&str, u16), host: &str, port: u16) -> Result<(), String> {
+        let key = super::redirects::account_key(account);
+        let origin = |host: &str, port: u16| crate::http_curl::Origin { scheme: "https".into(), host: host.to_string(), port };
+        let listed = || connector_hosts::approved(&key).iter().filter_map(|e| crate::grant::Grant::entry(e).ok()).any(|(h, p)| h == host && p == port);
+        if listed() {
+            return Ok(());
+        }
+        let error = crate::http_redirect::HttpError::NeedsApproval { connector: "Matrix".to_string(), from: Box::new(origin(from.0, from.1)), to: Box::new(origin(host, port)), with_body: false };
+        connector_hosts::post(Some(&key), &error);
+        let started = std::time::Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            if listed() {
+                return Ok(());
+            }
+            // the question is gone and nothing was allowed: the person said no
+            let asked = connector_hosts::pending().is_some_and(|q| q.key == key);
+            if !asked {
+                // the window resolves the question and then keeps the answer: give the second step a moment before it is read as a no
+                std::thread::sleep(Duration::from_millis(250));
+                return if listed() { Ok(()) } else { Err(error.to_string()) };
+            }
+            if started.elapsed() > QUESTION_WAIT {
+                return Err(error.to_string());
+            }
+        }
+    }
+}
+
 /// The resolver of the in-process route (SEC-065, SEC-066): every name is resolved here and checked: the first address of the typed server sets how
 /// internal the account may reach (the person's own server may be on this computer or in the local network); a later answer, and any other server, is
 /// never more internal than that.
@@ -145,10 +188,9 @@ impl Resolver for CheckedResolver {
     }
 }
 
-/// The services of the program: the keyring, the loopback browser and the checked resolver; the account's list of servers is the limit (every grant is given,
-/// the connection broker is not in the way of an in-process client).
+/// The services of the program: the keyring, the loopback browser, the question about a redirect and the checked resolver.
 pub fn host_services(folder: std::path::PathBuf) -> Services {
-    Services { sessions: Arc::new(KeyringSessions), browser: Arc::new(LoopbackBrowser::default()), net: Network::new(Route::Direct, Arc::new(GrantAll), Arc::new(CheckedResolver::default()), folder) }
+    Services { sessions: Arc::new(KeyringSessions), browser: Arc::new(LoopbackBrowser::default()), net: Network::new(Route::Direct, Arc::new(HostGrants), Arc::new(CheckedResolver::default()), folder) }
 }
 
 /// The configuration of the window and the command line: the accounts' folder of the person and the host's services.

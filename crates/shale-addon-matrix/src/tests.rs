@@ -1,87 +1,13 @@
 //! Tests of the Matrix thread (CHAT-003, CHAT-004, CHAT-007) against pretend servers on the local machine.
 
 use super::*;
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
 const WAIT: Duration = Duration::from_secs(20);
 
-/// A homeserver on 127.0.0.1 that answers every request with one JSON text (`versions`), or none at all
-/// (`silent`: it takes the connection and never answers). It stops when dropped.
-pub(super) struct PretendServer {
-    port: u16,
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl PretendServer {
-    pub(super) fn start(body: &'static str) -> PretendServer {
-        Self::serve(Some(body))
-    }
-
-    pub(super) fn silent() -> PretendServer {
-        Self::serve(None)
-    }
-
-    fn serve(body: Option<&'static str>) -> PretendServer {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
-        let thread = std::thread::spawn(move || {
-            let mut held = Vec::new();
-            while !stopped.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((mut stream, _)) => {
-                        stream.set_nonblocking(false).unwrap();
-                        let Some(body) = body else {
-                            held.push(stream);
-                            continue;
-                        };
-                        std::thread::spawn(move || {
-                            // the request, up to its blank line
-                            let (mut seen, mut buf) = (Vec::new(), [0u8; 1024]);
-                            while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
-                                match stream.read(&mut buf) {
-                                    Ok(0) | Err(_) => return,
-                                    Ok(n) => seen.extend_from_slice(&buf[..n]),
-                                }
-                            }
-                            let answer = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-                            let _ = stream.write_all(answer.as_bytes());
-                        });
-                    }
-                    Err(_) => std::thread::sleep(Duration::from_millis(5)),
-                }
-            }
-        });
-        PretendServer { port, stop, thread: Some(thread) }
-    }
-
-    /// The address of the homeserver, as a person would type it.
-    pub(super) fn address(&self) -> String {
-        format!("http://127.0.0.1:{}", self.port)
-    }
-
-    /// An address where nothing listens.
-    pub(super) fn closed_address() -> String {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        format!("http://127.0.0.1:{port}")
-    }
-}
-
-impl Drop for PretendServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
+pub(super) use crate::fake::PretendServer;
 
 /// What a test of the thread gives it: a folder that is never written to, pretend servers on this computer, no browser and no keyring.
 pub(super) fn config() -> Config {

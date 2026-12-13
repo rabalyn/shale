@@ -134,6 +134,8 @@ test-dir = { path = "crates/test-dir" }
 # the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this
 # direction only: the add-on never depends on `shale`)
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
+# the Matrix add-on's pretend homeserver and browser, for the tests of the `matrix-*` commands (`src/matrix/cli.rs`); the add-on never depends on `shale`
+shale-addon-matrix = { path = "crates/shale-addon-matrix", features = ["fake"] }
 # the CalDAV add-on, run in process with its pretend server by the host-side suite `addon_caldav` (EXT-198; the add-on never depends on `shale`)
 shale-addon-caldav = { path = "crates/shale-addon-caldav", features = ["fake"] }
 # the DokuWiki add-on, run in process by the host-side suites of the importer point (EXT-143, EXT-148); the add-on never depends on `shale`

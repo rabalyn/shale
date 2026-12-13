@@ -353,7 +353,7 @@ fn sec_059_a_redirect_to_another_host_drops_the_token_and_the_cap_still_holds() 
 async fn guarded_in(server: &Server) -> Client {
     use matrix_sdk::authentication::matrix::MatrixSession;
     use matrix_sdk::{AuthSession, SessionMeta, SessionTokens};
-    let (builder, _) = crate::net::guarded(&crate::net::Network::open(std::env::temp_dir()), &server.url, false, &[], true).await.expect("a list");
+    let (builder, _) = crate::net::guarded(&crate::testkit::refusing_network(&std::env::temp_dir()), &server.url, false, &[], true).await.expect("a list");
     let client = builder.homeserver_url(&server.url).build().await.expect("a client");
     let meta = SessionMeta { user_id: matrix_sdk::ruma::UserId::parse("@a:x.org").expect("a user"), device_id: "DEVICE".into() };
     client.restore_session(AuthSession::Matrix(MatrixSession { meta, tokens: SessionTokens { access_token: "OLD-TOKEN".into(), refresh_token: None } })).await.expect("a session");
@@ -363,7 +363,7 @@ async fn guarded_in(server: &Server) -> Client {
 
 // spec: EXT-172, SEC-066
 #[test]
-fn ext_172_a_media_download_redirected_to_a_host_that_is_not_on_the_list_is_not_followed_and_nothing_is_sent_there() {
+fn ext_172_a_media_download_redirected_to_a_host_that_is_not_on_the_list_is_asked_and_after_a_no_nothing_is_sent_there() {
     let cdn = stand_in(vec![("small", vec![5u8; 50])]);
     let cdn_url = cdn.url.replace("127.0.0.1", "localhost");
     let home = stand_in_redirecting(vec![], Some(cdn_url));
@@ -372,7 +372,7 @@ fn ext_172_a_media_download_redirected_to_a_host_that_is_not_on_the_list_is_not_
     rt.block_on(async {
         let client = guarded_in(&home).await;
         let words = get(&client, &file("redir-small"), CAP, false).await.unwrap_err();
-        assert!(words.contains("Matrix") && words.contains("localhost") && words.contains("not one of this account's servers"), "the failure says which host: {words}");
+        assert!(words.contains("Matrix") && words.contains("localhost") && words.contains("the person said no"), "the failure says which host and why: {words}");
         assert!(cdn.heads.lock().expect("heads").is_empty(), "nothing was sent to the other host, and the token least of all");
     });
 }

@@ -11,8 +11,9 @@ fn url(text: &str) -> Url {
     Url::parse(text).unwrap()
 }
 
+/// A network whose program answers every question about a redirect with no.
 fn net() -> Network {
-    Network::open(std::env::temp_dir())
+    Network::new(Route::Direct, Arc::new(crate::testkit::Refusing), Arc::new(SystemResolver { local: true }), std::env::temp_dir())
 }
 
 fn hosts(typed: &str) -> Hosts {
@@ -35,17 +36,27 @@ fn runtime() -> tokio::runtime::Runtime {
 /// A program that records what it was asked and refuses the hosts named in `refuse`.
 struct Recording {
     asked: Mutex<Vec<(String, u16)>>,
+    redirects: Mutex<Vec<(String, u16, String)>>,
     refuse: Vec<&'static str>,
     calls: AtomicUsize,
 }
 
 impl Recording {
     fn new(refuse: Vec<&'static str>) -> Arc<Recording> {
-        Arc::new(Recording { asked: Mutex::new(Vec::new()), refuse, calls: AtomicUsize::new(0) })
+        Arc::new(Recording { asked: Mutex::new(Vec::new()), redirects: Mutex::new(Vec::new()), refuse, calls: AtomicUsize::new(0) })
     }
 }
 
 impl Grants for Recording {
+    fn allow_redirect(&self, _account: &str, from: (&str, u16), host: &str, port: u16) -> Result<(), String> {
+        self.redirects.lock().unwrap().push((host.to_string(), port, from.0.to_string()));
+        if self.refuse.contains(&host) {
+            Err(format!("the person said no to {host}"))
+        } else {
+            Ok(())
+        }
+    }
+
     fn allow<'a>(&'a self, _account: &'a str, host: &'a str, port: u16) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -68,8 +79,8 @@ fn network_with(grants: Arc<dyn Grants>) -> Network {
 fn sec_066_at_most_ten_hops_are_followed() {
     let h = hosts("matrix.example.org");
     let next = url("https://matrix.example.org/next");
-    assert_eq!(h.judge_redirect(&previous(10), &next), Ok(()), "the tenth redirect is followed");
-    let why = h.judge_redirect(&previous(11), &next).unwrap_err();
+    assert_eq!(h.judge_redirect(302, &previous(10), &next), Ok(()), "the tenth redirect is followed");
+    let why = h.judge_redirect(302, &previous(11), &next).unwrap_err();
     assert!(why.contains("Matrix") && why.contains("too many"), "{why}");
 }
 
@@ -78,34 +89,60 @@ fn sec_066_at_most_ten_hops_are_followed() {
 fn sec_066_a_hop_from_https_to_plain_http_is_refused_even_on_this_computer() {
     let h = hosts("matrix.example.org");
     runtime().block_on(h.add_url("http://127.0.0.1:8008")).unwrap();
-    let why = h.judge_redirect(&previous(1), &url("http://127.0.0.1:8008/")).unwrap_err();
+    let why = h.judge_redirect(302, &previous(1), &url("http://127.0.0.1:8008/")).unwrap_err();
     assert!(why.contains("Matrix") && why.contains("plain http"), "{why}");
-    let why = h.judge_redirect(&previous(1), &url("http://other.example.org/")).unwrap_err();
+    let why = h.judge_redirect(302, &previous(1), &url("http://other.example.org/")).unwrap_err();
     assert!(why.contains("not allowed"), "plain http to another computer never passes: {why}");
 }
 
 // spec: EXT-172, SEC-065
 #[test]
-fn ext_172_a_redirect_to_a_server_that_is_not_listed_is_not_followed_naming_the_host() {
+fn ext_172_a_redirect_to_a_server_that_is_not_listed_is_asked_and_a_no_fails_it_with_the_reason_and_adds_nothing() {
     let h = hosts("matrix.example.org");
-    let why = h.judge_redirect(&previous(1), &url("https://evil.example.net/x")).unwrap_err();
-    assert!(why.contains("Matrix") && why.contains("evil.example.net") && why.contains("not one of this account's servers"), "{why}");
+    let why = h.judge_redirect(302, &previous(1), &url("https://evil.example.net/x")).unwrap_err();
+    assert!(why.contains("Matrix") && why.contains("evil.example.net") && why.contains("the connection was not allowed to reach"), "{why}");
     // the same name at another port is another server
     runtime().block_on(h.add_url("https://auth.example.org")).unwrap();
-    assert!(h.judge_redirect(&previous(1), &url("https://auth.example.org:8443/")).is_err());
+    assert!(h.judge_redirect(302, &previous(1), &url("https://auth.example.org:8443/")).is_err());
     // a subdomain is never implied
-    assert!(h.judge_redirect(&previous(1), &url("https://x.matrix.example.org/")).is_err());
+    assert!(h.judge_redirect(302, &previous(1), &url("https://x.matrix.example.org/")).is_err());
     // and a refused redirect adds nothing to the list
     assert!(!h.permits(&origin("https://evil.example.net")));
 }
 
 // spec: EXT-172, SEC-065
 #[test]
-fn ext_172_a_redirect_to_a_listed_server_is_followed_whatever_the_status() {
-    let h = hosts("matrix.example.org");
-    runtime().block_on(h.add_url("https://auth.example.org")).unwrap();
-    assert_eq!(h.judge_redirect(&previous(1), &url("https://auth.example.org/login")), Ok(()));
-    assert_eq!(h.judge_redirect(&previous(1), &url("https://matrix.example.org/other")), Ok(()));
+fn ext_172_a_yes_to_the_question_follows_the_redirect_and_puts_the_host_on_the_list_and_the_program_is_asked_once() {
+    let grants = Recording::new(vec!["no.example.net"]);
+    let h = Hosts::new("matrix.example.org", &network_with(grants.clone()), true).unwrap();
+    assert_eq!(h.judge_redirect(302, &previous(1), &url("https://cdn.example.net/file")), Ok(()), "a yes");
+    assert!(h.permits(&origin("https://cdn.example.net")), "the host is on the list from now on");
+    assert_eq!(h.judge_redirect(302, &previous(1), &url("https://cdn.example.net/other")), Ok(()), "and is not asked again");
+    assert_eq!(*grants.redirects.lock().unwrap(), vec![("cdn.example.net".to_string(), 443, "matrix.example.org".to_string())]);
+    let why = h.judge_redirect(302, &previous(1), &url("https://no.example.net/x")).unwrap_err();
+    assert!(why.contains("no.example.net") && why.contains("the person said no to no.example.net"), "a no says why: {why}");
+    assert!(!h.permits(&origin("https://no.example.net")));
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_a_307_or_308_of_a_request_with_a_body_is_never_sent_to_another_host_a_download_may_be() {
+    let grants = Recording::new(vec![]);
+    let h = Hosts::new("matrix.example.org", &network_with(grants.clone()), true).unwrap();
+    let rt = runtime();
+    rt.block_on(h.add_url("https://auth.example.org")).unwrap();
+    for status in [307, 308] {
+        let why = h.judge_redirect(status, &previous(1), &url("https://auth.example.org/login")).unwrap_err();
+        assert!(why.contains("Matrix") && why.contains("carries data") && why.contains("auth.example.org"), "a request that may carry data goes to no other server: {why}");
+        assert!(h.judge_redirect(status, &previous(1), &url("https://cdn.example.net/x")).is_err(), "not even after a yes: the program is not asked");
+    }
+    assert!(grants.redirects.lock().unwrap().is_empty());
+    // on the same server a 307 is fine; the other statuses go on to a listed server
+    assert_eq!(h.judge_redirect(307, &previous(1), &url("https://matrix.example.org/other")), Ok(()));
+    assert_eq!(h.judge_redirect(302, &previous(1), &url("https://auth.example.org/login")), Ok(()));
+    // a download has no body: its 307 may go to a host the person allows
+    assert_eq!(rt.block_on(bodyless(async { h.judge_redirect(307, &previous(1), &url("https://cdn.example.net/x")) })), Ok(()));
+    assert!(h.permits(&origin("https://cdn.example.net")));
 }
 
 // spec: EXT-172, SEC-065
@@ -139,7 +176,7 @@ fn ext_172_a_host_that_the_program_refuses_stays_off_the_list_and_the_reason_is_
     let why = rt.block_on(h.add_url("https://nas.home.example")).unwrap_err();
     assert!(why.contains("nas.home.example") && why.contains("on the local network"), "{why}");
     assert!(!h.permits(&origin("https://nas.home.example")));
-    let redirect = h.judge_redirect(&previous(1), &url("https://nas.home.example/x")).unwrap_err();
+    let redirect = h.judge_redirect(302, &previous(1), &url("https://nas.home.example/x")).unwrap_err();
     assert!(redirect.contains("on the local network"), "a redirect there says why: {redirect}");
     // the account service list keeps the hosts that were allowed and leaves the refused one out
     rt.block_on(h.set_service(["https://auth.example.org", "https://nas.home.example"]));
@@ -280,7 +317,7 @@ fn sec_065_the_servers_kept_from_an_earlier_start_are_allowed_with_no_lookup_and
     let h = &guarded.hosts;
     assert!(h.permits(&origin("https://auth.example.org")) && h.permits(&origin("https://revoke.example.org:8443")), "the issuer is allowed on a start without the network");
     assert!(!h.permits(&origin("http://insecure.example.org")), "a kept address that is not allowed stays off");
-    assert!(h.judge_redirect(&previous(1), &url("https://auth.example.org/x")).is_ok());
+    assert!(h.judge_redirect(302, &previous(1), &url("https://auth.example.org/x")).is_ok());
     // an answer with nothing usable drops nothing
     rt.block_on(h.set_service(["not an address", "http://insecure.example.org"]));
     assert!(h.permits(&origin("https://auth.example.org")));

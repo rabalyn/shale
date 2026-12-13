@@ -36,11 +36,17 @@ pub fn hello() -> Hello {
 
 type Answer = Result<Value, RpcError>;
 
+/// Who waits for the host's answer to a request of ours: an async task, or a thread that blocks (the redirect policy of the HTTP client is not async).
+enum Waiting {
+    Task(tokio::sync::oneshot::Sender<Answer>),
+    Thread(std::sync::mpsc::Sender<Answer>),
+}
+
 /// What the helper writes to the host: notifications, answers and requests of its own.
 pub struct Outbox {
     out: Mutex<Endpoint<std::io::Empty, Box<dyn Write + Send>>>,
     next_id: AtomicI64,
-    pending: Mutex<HashMap<i64, tokio::sync::oneshot::Sender<Answer>>>,
+    pending: Mutex<HashMap<i64, Waiting>>,
 }
 
 impl Outbox {
@@ -62,16 +68,31 @@ impl Outbox {
     pub async fn request(&self, method: &str, params: impl serde::Serialize) -> Answer {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = tokio::sync::oneshot::channel();
-        lock(&self.pending).insert(id, tx);
+        lock(&self.pending).insert(id, Waiting::Task(tx));
         self.send(&Message::request(id, method, params));
         rx.await.unwrap_or_else(|_| Err(RpcError::new(INTERNAL_ERROR, "the host closed the connection")))
+    }
+
+    /// A request to the host whose answer a **thread** waits for (at most `wait`): for the redirect policy of the HTTP client, which cannot await. The
+    /// answer is routed back by the reader thread, so blocking the Matrix thread here does not hold it up.
+    pub fn request_blocking(&self, method: &str, params: impl serde::Serialize, wait: std::time::Duration) -> Answer {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = std::sync::mpsc::channel();
+        lock(&self.pending).insert(id, Waiting::Thread(tx));
+        self.send(&Message::request(id, method, params));
+        let answer = rx.recv_timeout(wait).unwrap_or_else(|_| Err(RpcError::new(INTERNAL_ERROR, "the host did not answer in time")));
+        lock(&self.pending).remove(&id);
+        answer
     }
 
     /// The answer of the host to one of our requests: whoever waits for it is told. An id that is not waiting is ignored.
     pub(crate) fn answered(&self, id: &Id, outcome: Answer) {
         if let Id::Number(n) = id {
             if let Some(waiting) = lock(&self.pending).remove(n) {
-                let _ = waiting.send(outcome);
+                match waiting {
+                    Waiting::Task(tx) => drop(tx.send(outcome)),
+                    Waiting::Thread(tx) => drop(tx.send(outcome)),
+                }
             }
         }
     }

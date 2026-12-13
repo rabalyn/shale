@@ -231,3 +231,29 @@ fn ext_171_a_session_that_is_made_or_renewed_goes_back_to_the_host_as_account_se
     assert!(!format!("{given:?}").contains("ACCESS-1"));
     service.shutdown();
 }
+
+// spec: EXT-172, SEC-066
+#[test]
+fn ext_172_a_redirect_to_an_unlisted_host_is_a_net_allow_and_a_yes_follows_it_and_a_no_fails_it_with_the_reason() {
+    let (_dir, out, service, mut host) = started();
+    let grants = HostGrants { out: out.clone(), ids: service.ids.clone() };
+    for yes in [true, false] {
+        let answering = out.clone();
+        let outcome = std::thread::scope(|scope| {
+            // the redirect policy blocks a thread of the Matrix thread's runtime: here a plain thread stands in for it
+            let policy = scope.spawn(|| grants.allow_redirect("acct1", ("hs.example", 443), "cdn.example.net", 443));
+            let Some(Message::Request(r)) = host.recv().unwrap() else { panic!("a request") };
+            assert_eq!(r.method, NET_ALLOW);
+            let ask: NetAllow = serde_json::from_value(r.params).unwrap();
+            assert_eq!((ask.account.as_str(), ask.host.as_str(), ask.port), ("acct1", "cdn.example.net", 443));
+            answering.answered(&r.id, if yes { Ok(json!({})) } else { Err(RpcError::new(NET_ALLOW_REFUSED, "the person said no to cdn.example.net")) });
+            policy.join().unwrap()
+        });
+        match (yes, outcome) {
+            (true, Ok(())) => {}
+            (false, Err(why)) => assert_eq!(why, "the person said no to cdn.example.net"),
+            other => panic!("{other:?}"),
+        }
+    }
+    service.shutdown();
+}

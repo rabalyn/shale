@@ -3,11 +3,12 @@
 //!
 //! * a **list of servers**: the one the person typed, the delegation its `.well-known` names, and the account service (issuer, token,
 //!   registration and revocation hosts) the homeserver announces for the sign-in; the account-management address is not on it (only the
-//!   browser opens it). A host gets on the list only that way, never from a redirect alone. Each host that gets on the list is first
-//!   asked of the host program (`net/allow`, [`Grants`], EXT-172): it checks the address and extends the grant, or refuses, and a refused host stays off;
-//! * a **redirect policy**: at most ten hops, a hop from https to plain http is refused, and a redirect to a host that is not on the list is
-//!   **not followed** and adds nothing (EXT-172); the failed request says which host it was. The question "Allow redirects?" is the
-//!   window's, not asked here. `reqwest` itself takes the `Authorization` and cookie headers off a request that goes to another host, port or
+//!   browser opens it). Each host that gets on the list is first asked of the host program (`net/allow`, [`Grants`], EXT-172): it checks the
+//!   address and extends the grant, or refuses, and a refused host stays off;
+//! * a **redirect policy**: at most ten hops, a hop from https to plain http is refused, a 307 or 308 of a request that has a body is never sent
+//!   on to another host (a download, [`bodyless`], has none), and a redirect to a host that is not on the list is **asked of the host program** with the same
+//!   `net/allow` ([`Grants::allow_redirect`], EXT-172): the host turns it into the question "Allow redirects to …?", on a yes the redirect is followed (and
+//!   the host is on the list), on a no the request fails with the reason. `reqwest` itself takes the `Authorization` and cookie headers off a request that goes to another host, port or
 //!   scheme, so a followed redirect never carries the access token;
 //! * a **route** (EXT-173): in the Linux sandbox the helper has no network and no resolver, only a unix socket of the host's connection broker
 //!   ([`Route::Broker`]); the client sends every connection to the [`forward`](crate::forward)er of the helper, which reads the server name of the TLS
@@ -43,8 +44,27 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// A boxed future that is not tied to a runtime flavour.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
+tokio::task_local! {
+    /// Set around a request that has no body (a download): a 307 or 308 on it may go to another host the person allowed.
+    static BODYLESS: ();
+}
+
+/// Run `request`, a request without a body (a download), so that its redirect policy knows a 307 or 308 carries no data.
+pub(crate) async fn bodyless<F: Future>(request: F) -> F::Output {
+    BODYLESS.scope((), request).await
+}
+
+fn is_bodyless() -> bool {
+    BODYLESS.try_with(|()| ()).is_ok()
+}
+
 /// What the program that runs this crate does for its network (EXT-172): asked before a host goes on the list of an account.
 pub trait Grants: Send + Sync {
+    /// A request of an account was sent on from `from` (host and port) to `host`, which is not on its list: the program asks the person (the window's question
+    /// "Allow redirects to …") and answers `Ok` for a yes, or the reason in words. It **blocks** until the answer is there (the redirect policy of the HTTP
+    /// client is not async). In the helper it is the same `net/allow` request as [`Grants::allow`].
+    fn allow_redirect(&self, account: &str, from: (&str, u16), host: &str, port: u16) -> Result<(), String>;
+
     /// Let the account reach `host` at `port`: the answer is `Ok` when the grant was extended, or the reason in words.
     fn allow<'a>(&'a self, account: &'a str, host: &'a str, port: u16) -> BoxFuture<'a, Result<(), String>>;
 }
@@ -53,6 +73,10 @@ pub trait Grants: Send + Sync {
 pub struct GrantAll;
 
 impl Grants for GrantAll {
+    fn allow_redirect(&self, _account: &str, _from: (&str, u16), _host: &str, _port: u16) -> Result<(), String> {
+        Ok(())
+    }
+
     fn allow<'a>(&'a self, _account: &'a str, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
@@ -322,6 +346,24 @@ impl Hosts {
         self.state().service.iter().map(|o| format!("{}://{}", o.scheme, o.label())).collect()
     }
 
+    /// A redirect to a host that is not on the list: the program is asked (EXT-172); on a yes the host is on the list from now on.
+    fn ask_redirect(&self, from: &Origin, to: &Origin) -> Result<(), String> {
+        match self.net.grants.allow_redirect(&self.net.account, (&from.host, from.port), &to.host, to.port) {
+            Ok(()) => {
+                self.net.ports().insert(to.host.clone(), to.port);
+                let mut state = self.state();
+                if !state.servers.iter().any(|(h, p)| *h == to.host && *p == to.port) {
+                    state.servers.push((to.host.clone(), to.port));
+                }
+                Ok(())
+            }
+            Err(why) => {
+                self.state().refused.push((to.label(), why.clone()));
+                Err(self.not_listed(to))
+            }
+        }
+    }
+
     /// Why a host is not on the list, in words: the host program's reason when it refused it.
     fn not_listed(&self, to: &Origin) -> String {
         let state = self.state();
@@ -331,8 +373,9 @@ impl Hosts {
         }
     }
 
-    /// Whether a redirect (`status`, from the last of `previous`, to `next`) may be followed; the reason in words if not.
-    pub fn judge_redirect(&self, previous: &[Url], next: &Url) -> Result<(), String> {
+    /// Whether a redirect (`status`, from the last of `previous`, to `next`) may be followed; the reason in words if not. A host that is not on the list
+    /// is asked of the program, which may block until the person answers.
+    pub fn judge_redirect(&self, status: u16, previous: &[Url], next: &Url) -> Result<(), String> {
         let Some(last) = previous.last() else { return Ok(()) };
         if previous.len() > MAX_REDIRECTS {
             return Err("Matrix: the server sent the request on too many times (a redirect loop) — check the address".to_string());
@@ -344,8 +387,12 @@ impl Hosts {
             return Err(format!("Matrix was sent on from {} to {} over plain http; Shale does not follow that", from.label(), to.label()));
         }
         if from.host != to.host || from.port != to.port {
+            // a 307 or 308 sends the request again as it is, body included: that never goes to another host
+            if matches!(status, 307 | 308) && !is_bodyless() {
+                return Err(format!("Matrix was sent on to {} by a redirect that carries data; Shale does not send data to another server that way", to.label()));
+            }
             if !self.permits(&to) {
-                return Err(self.not_listed(&to));
+                self.ask_redirect(&from, &to)?;
             }
         }
         Ok(())
@@ -354,7 +401,7 @@ impl Hosts {
     /// The redirect policy of the client: [`Hosts::judge_redirect`] decides each hop.
     pub fn policy(&self) -> redirect::Policy {
         let hosts = self.clone();
-        redirect::Policy::custom(move |attempt| match hosts.judge_redirect(attempt.previous(), attempt.url()) {
+        redirect::Policy::custom(move |attempt| match hosts.judge_redirect(attempt.status().as_u16(), attempt.previous(), attempt.url()) {
             Ok(()) => attempt.follow(),
             Err(why) => attempt.error(why),
         })
