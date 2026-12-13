@@ -482,3 +482,27 @@ fn ext_268_main_log_runs_and_missing_from_a_typst_engine_are_refused() {
     assert!(with_missing.validate().is_err());
     assert!(EngineResult { files: vec![OUT_FILE.into(), LOG_FILE.into()], ..plain }.validate().is_err());
 }
+
+// spec: EXT-269
+#[test]
+fn ext_269_the_scratch_folder_is_optional_for_a_latex_compile_and_refused_for_any_other() {
+    let latex = EngineAccepts::Latex;
+    let typst = EngineAccepts::Typst;
+    // none is the default and is not written
+    let bare = latex_compile();
+    assert!(bare.scratch_dir.is_none() && !serde_json::to_string(&bare).unwrap().contains("scratch_dir"));
+    bare.validate_for(&latex).unwrap();
+    // one is written, read back and checked like the other folders
+    let with = EngineCompile { scratch_dir: Some(abs("scratch")), ..latex_compile() };
+    with.validate_for(&latex).unwrap();
+    let back: EngineCompile = serde_json::from_str(&serde_json::to_string(&with).unwrap()).unwrap();
+    assert_eq!(back, with);
+    for bad in ["", "a\nb"] {
+        let c = EngineCompile { scratch_dir: Some(bad.into()), ..latex_compile() };
+        assert_eq!(c.validate_for(&latex).unwrap_err().field, "compile.scratch_dir", "{bad:?}");
+    }
+    // a Typst compile has none
+    let typst_with = EngineCompile { scratch_dir: Some(abs("scratch")), ..compile() };
+    assert_eq!(typst_with.validate_for(&typst).unwrap_err().field, "compile.scratch_dir");
+    compile().validate_for(&typst).unwrap();
+}

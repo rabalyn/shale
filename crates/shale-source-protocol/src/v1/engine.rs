@@ -264,6 +264,10 @@ pub struct EngineCompile {
     /// The options of a `latex` compile (EXT-268); a compile for another engine has none ([`EngineCompile::validate_for`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latex: Option<LatexOptions>,
+    /// The writable scratch folder of a `latex` compile (EXT-269): next to the output folder, the host's own and removed by it with the run. The helper writes the aux files, the log
+    /// and the reruns there and copies its font cache there, because the input folder stays read-only. A compile for another engine has none ([`EngineCompile::validate_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_dir: Option<String>,
 }
 
 impl EngineCompile {
@@ -280,12 +284,16 @@ impl EngineCompile {
             max_bytes: limits.max_bytes,
             options: Map::new(),
             latex: None,
+            scratch_dir: None,
         }
     }
 
     /// The checks of [`Validate`] and that the options fit the engine's input: a `typst` compile has no `latex` options, a `latex` compile has them (EXT-268).
     pub fn validate_for(&self, accepts: &EngineAccepts) -> Result<(), ValidationError> {
         self.validate()?;
+        if self.scratch_dir.is_some() && *accepts != EngineAccepts::Latex {
+            return Err(fail("compile.scratch_dir", "is only for an engine that accepts \"latex\""));
+        }
         match (accepts, &self.latex) {
             (EngineAccepts::Latex, None) => Err(fail("compile.latex", "is missing for an engine that accepts \"latex\"")),
             (EngineAccepts::Latex, Some(_)) => Ok(()),
@@ -309,7 +317,8 @@ impl Validate for EngineCompile {
         check_id("compile.run", &self.run)?;
         plain_part("compile.engine", &self.engine)?;
         check_entry("compile.entry", &self.entry)?;
-        for (field, dir) in [("compile.in_dir", &self.in_dir), ("compile.out_dir", &self.out_dir)] {
+        let scratch = self.scratch_dir.as_ref().map(|d| ("compile.scratch_dir", d));
+        for (field, dir) in [("compile.in_dir", &self.in_dir), ("compile.out_dir", &self.out_dir)].into_iter().chain(scratch) {
             if dir.is_empty() || dir.chars().any(char::is_control) {
                 return Err(fail(field, "is empty or has a control character"));
             }
