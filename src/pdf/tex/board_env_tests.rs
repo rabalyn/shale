@@ -6,7 +6,7 @@
 
 use super::board::*;
 use super::board_tests::vault;
-use super::compile::{compile, Options, WorkDir};
+use super::compile::{compile, Options};
 use super::compile_tests::container_engine;
 use super::pdf_text::{outline_entries, page_layouts, page_texts};
 use super::sets::*;
@@ -14,6 +14,7 @@ use super::sets_env_tests::{mounted_root, patient, the_set};
 use super::writer_tests::fields;
 use crate::board::resolve::resolve;
 use crate::pdf::export::ExportOptions;
+use crate::work_dir::WorkDir;
 use std::path::Path;
 
 /// The pages of `pdf` that are landscape must be exactly `board_pages`, none of them rotated by the file, and

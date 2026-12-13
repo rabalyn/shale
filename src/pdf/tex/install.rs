@@ -6,10 +6,11 @@
 //! complete, so a half-finished install is never used. Everything here runs in a job and
 //! reports progress through a [`Handle`].
 
-use super::compile::{compile_test_document, WorkDir};
+use super::compile::compile_test_document;
 use super::engine::{self, bin_dir_with, exe_name, managed_bin_dir, managed_root, partial_root, Engine, Kind};
-use super::proc::{self, Ending};
 use super::tool_policy::{self, Tool};
+use crate::proc_run::{self as proc, Ending};
+use crate::work_dir::WorkDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;

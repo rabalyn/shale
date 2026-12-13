@@ -6,7 +6,7 @@
 
 use super::check::Staged;
 use super::kind::InstallKind;
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self, Ending};
 use crate::unpack::{self as archive, Limits};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

@@ -10,15 +10,15 @@
 //! import leaves the vault as it was.
 
 use super::catalogue::{self, Entry};
-use super::compile::WorkDir;
 use super::ctan;
 use super::engine::Engine;
 use super::install::{download, Handle, Stage};
-use super::proc::{self, Ending};
 use super::sets::{self, SetMeta, SetSettings, Source};
 use super::tool_policy::Tool;
 use crate::git::TreeLock;
+use crate::proc_run::{self as proc, Ending};
 use crate::unpack as archive;
+use crate::work_dir::WorkDir;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

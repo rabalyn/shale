@@ -253,7 +253,7 @@ fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
 #[cfg(target_os = "linux")]
 mod real {
     use super::*;
-    use crate::pdf::tex::proc::{self, Run};
+    use crate::proc_run::{self, Run};
 
     fn landlock() -> bool {
         if !crate::sandbox::available() {

@@ -2,11 +2,11 @@
 //! Shale installs itself (`install.rs`, TEX-002). Detection runs programs (a probe document, `biber`,
 //! `kpsewhich`), so it belongs in a background job and never in a frame.
 
-use super::compile::WorkDir;
-use super::proc;
 use super::tool_policy::{self, Tool};
 pub use crate::exe_paths::{exe_name, find_in_path, folder_bytes, path_with};
+use crate::proc_run as proc;
 use crate::sandbox::Policy;
+use crate::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

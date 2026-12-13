@@ -8,8 +8,8 @@
 
 use super::compile::SEARCH_PATH_SEP;
 use super::engine::Engine;
-use super::proc;
 use super::tool_policy::Tool;
+use crate::proc_run as proc;
 use crate::sandbox::{Env, Policy};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

@@ -6,6 +6,7 @@
 use super::compile::*;
 use super::engine::{Engine, Kind};
 use super::fonts::{missing_fonts, without_missing, FontOverride, LOG_LINE};
+use crate::work_dir::WorkDir;
 use std::path::{Path, PathBuf};
 
 const MISSING_PACKAGE: &str = include_str!("../../testdata/tex/missing-package.log");

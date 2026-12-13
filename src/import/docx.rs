@@ -6,7 +6,7 @@
 //! into place; a run that fails or is cancelled leaves nothing behind.
 
 use super::{docx_look, front, yaml, Item, Options, Source};
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self, Ending};
 use crate::vault::{rel_to_string, Vault};
 use std::collections::HashSet;
 use std::ffi::OsString;

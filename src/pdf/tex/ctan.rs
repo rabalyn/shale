@@ -7,7 +7,7 @@
 //! redirect is its own mirror and is tried once.
 
 use super::install::{download, Handle, Stage, MIRROR_TRIES};
-use super::proc::{self, Ending};
+use crate::proc_run::{self as proc, Ending};
 use crate::unpack as archive;
 use std::path::Path;
 use std::time::Duration;

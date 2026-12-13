@@ -10,7 +10,7 @@ use crate::grant::Grant;
 use crate::http_curl::{self, BytesResponse};
 use crate::http_redirect::{self, Hop, HttpError, Plan, Sent};
 use crate::netguard;
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self, Ending};
 use crate::sandbox::Target;
 use std::path::Path;
 use std::process::Command;
