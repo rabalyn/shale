@@ -596,7 +596,18 @@ mod tests {
         assert!(Usage { id: "u".into(), label: "l".repeat(MAX_TEXT + 1), bytes: 1, retention: false }.validate().is_err());
         assert!(Usage { id: "u".into(), label: "l".into(), bytes: 1, retention: false }.validate().is_ok());
         assert!(Account { id: String::new(), display: "x".into(), status: crate::v1::AccountStatus::Ok, login: None }.validate().is_err());
-        let col = Collection { id: "c".into(), account: "a".into(), kind: crate::v1::CollectionKind::Feed, name: "n".into(), parent: Some(String::new()), counts: Default::default(), caps: Default::default(), sync_token: None, color: None, url: None };
+        let col = Collection {
+            id: "c".into(),
+            account: "a".into(),
+            kind: crate::v1::CollectionKind::Feed,
+            name: "n".into(),
+            parent: Some(String::new()),
+            counts: Default::default(),
+            caps: Default::default(),
+            sync_token: None,
+            color: None,
+            url: None,
+        };
         assert_eq!(col.validate().unwrap_err().field, "collection.parent");
         // spec: EXT-192: the colour is #RRGGBB, the address has no control character, a version is an id
         let ok = Collection { parent: None, ..col };

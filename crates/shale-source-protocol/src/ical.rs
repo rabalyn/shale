@@ -836,7 +836,7 @@ fn rule_occurrences(e: &Event, from: i64, to: i64) -> Vec<Occurrence> {
 }
 
 /// `20261112T130000Z`
-fn utc_stamp(v: i64) -> String {
+pub(crate) fn utc_stamp(v: i64) -> String {
     let (y, m, d) = civil_from_days(v.div_euclid(86_400));
     let s = v.rem_euclid(86_400);
     format!("{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z", s / 3600, s % 3600 / 60, s % 60)
