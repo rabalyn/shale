@@ -251,3 +251,49 @@ fn ask(host: &mut Endpoint<PipeReader, PipeWriter>, id: i64, method: &str, param
         }
     }
 }
+
+/// A service that records the order of `accept` and `cancel`.
+#[derive(Default)]
+struct Ordered(std::sync::Mutex<Vec<String>>);
+
+impl Service for Ordered {
+    fn hello(&self) -> Hello {
+        hello(ID, VERSION, "", &V1_1, &[])
+    }
+
+    fn accept(&self, call: &Call) {
+        self.0.lock().expect("lock").push(format!("accept {}", call.method));
+    }
+
+    fn handle(&self, _call: Call) -> Handled {
+        Handled::Answer(Ok(json!({})))
+    }
+
+    fn cancel(&self, key: &str) {
+        self.0.lock().expect("lock").push(format!("cancel {key}"));
+    }
+}
+
+// spec: EXT-251
+#[test]
+fn ext_251_a_request_is_accepted_before_a_cancel_that_follows_it_on_the_wire() {
+    let (to_service, service_reads) = pipe();
+    let (service_writes, from_service) = pipe();
+    let out = Arc::new(Outbox::new(Box::new(service_writes)));
+    let service = Arc::new(Ordered::default());
+    let (loop_out, loop_service) = (out.clone(), service.clone());
+    let thread = std::thread::spawn(move || threaded::serve(service_reads, &loop_out, &loop_service, &Options::default()));
+    let mut host = Endpoint::new(from_service, to_service);
+    // the request and the cancel are sent back to back; both answers are read afterwards
+    host.send(&Message::request(1, "work", json!({}))).expect("send");
+    host.send(&Message::request(2, methods::TASKS_CANCEL, json!({"key": "k"}))).expect("send");
+    let mut answered = 0;
+    while answered < 2 {
+        if let Message::Response(_) = host.recv().expect("recv").expect("the service is there") {
+            answered += 1;
+        }
+    }
+    assert_eq!(*service.0.lock().expect("lock"), ["accept work", "cancel k"]);
+    drop(host);
+    thread.join().expect("the loop ends");
+}

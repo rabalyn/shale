@@ -135,6 +135,9 @@ pub trait Service: Send + Sync + 'static {
     /// Handles a request other than `ssp/hello`, `ssp/ping` and `tasks/cancel`, on a thread of its own.
     fn handle(&self, call: Call) -> Handled;
 
+    /// Called on the reader thread for every request handed to a handler thread, before that thread is spawned: so a `tasks/cancel` that follows the request on the wire is always processed after it.
+    fn accept(&self, _call: &Call) {}
+
     /// A `tasks/cancel` arrived for `key` (also recorded in the [`Outbox`]); an add-on that can stop a task sets its flag here.
     fn cancel(&self, _key: &str) {}
 }
@@ -179,6 +182,7 @@ fn dispatch<S: Service>(service: &Arc<S>, out: &Arc<Outbox>, options: &Options, 
             let (service, out) = (service.clone(), out.clone());
             let (failed_out, failed_id, answer_id) = (out.clone(), id.clone(), id.clone());
             let call = Call { id, method: method.clone(), params, out: out.clone() };
+            service.accept(&call);
             let mut builder = std::thread::Builder::new().name(options.thread_name.clone());
             if let Some(size) = options.stack_size {
                 builder = builder.stack_size(size);
