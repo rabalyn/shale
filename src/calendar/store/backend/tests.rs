@@ -3,7 +3,7 @@
 //! nothing (EXT-187). The pretend add-on is `fake.rs`; the real one is the crate of lane C2 (EXT-197), which the host tests through the extension host (`app/calendar_addon_tests.rs`).
 
 use super::fake::{self, version_of, FakeLink, COLLECTION};
-use super::{events_of, merged, words, Synced, Unavailable, CHANGED_MEANWHILE, ID_TAKEN, MAY_BE_SAVED, NOT_THERE};
+use super::{events_of, merged, same_calendar, words, Synced, Unavailable, CHANGED_MEANWHILE, ID_TAKEN, MAY_BE_SAVED, NOT_THERE};
 use crate::calendar::ics::{self, Event};
 use crate::calendar::store::tests::wait;
 use crate::calendar::store::{file_of, CalendarSource, CalendarStore, SourceKind, DEFAULT_SYNC_MINUTES};
@@ -248,4 +248,12 @@ fn ext_195_a_calendar_the_account_cannot_change_is_read_only_and_a_partial_batch
     // an item with no iCalendar payload has no events
     let bare = Item { payload: None, ..item("x.ics", "x", "X", 1) };
     assert!(events_of(&bare).is_empty());
+}
+
+// spec: EXT-195, EXT-196, EXT-197
+#[test]
+fn ext_195_a_calendar_address_matches_the_add_ons_id_with_or_without_the_closing_slash() {
+    assert!(same_calendar("https://dav.example/cal/work/", "https://dav.example/cal/work"));
+    assert!(same_calendar(" https://dav.example/cal/work ", "https://dav.example/cal/work/"));
+    assert!(!same_calendar("https://dav.example/cal/work/", "https://dav.example/cal/home/"));
 }

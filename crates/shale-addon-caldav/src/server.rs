@@ -11,7 +11,7 @@ use crate::account::Settings;
 use crate::discover::{discover, Found};
 use crate::host::Host;
 use crate::http::{same_server, Dav};
-use crate::sync::{sync_calendar, Done, Run};
+use crate::sync::{sync_calendar, Run};
 use crate::write;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
@@ -23,6 +23,9 @@ use shale_source_protocol::{
 };
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
+
+/// The collection name of a run of an account's schedule, which names no calendar (EXT-105).
+const ALL_COLLECTIONS: &str = "*";
 
 /// The features the add-on needs of the host (EXT-192): the versions of items, the writes, the discovery of collections.
 const NEEDED: [&str; 3] = [feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY];
@@ -179,27 +182,19 @@ impl Server {
         self.check_features()?;
         let req: SyncParams = serde_json::from_value(params).map_err(invalid)?;
         req.validate().map_err(invalid)?;
+        // the calendars are loaded one by one by the calendar store (its own timer and its reload), each with its token: a run of the
+        // account's schedule, which names no calendar, has nothing to do and answers at once, asking nothing of the server (EXT-197)
+        if req.collection == ALL_COLLECTIONS {
+            return serde_json::to_value(SyncResult { more: false, needs_confirm: None, counts: Some(SyncCounts::default()) }).map_err(io_error);
+        }
         let settings = Settings::of(req.record.as_ref()).map_err(invalid)?;
+        if !same_server(&req.collection, &settings.entered) {
+            return Err(invalid(crate::http::OTHER_SERVER));
+        }
         let dav = Dav::new(&req.account);
         let mut host = self.session(endpoint, Some(shale_source_protocol::sync_task_key(&req.account)));
-        let calendars: Vec<(String, bool)> = if req.collection == "*" {
-            // every calendar of the account, each loaded whole: the host keeps one token for this name, and a token is a calendar's
-            discover(&dav, &mut host, &settings.entered).map_err(io_error)?.into_iter().map(|f| (f.url, true)).collect()
-        } else if same_server(&req.collection, &settings.entered) {
-            vec![(req.collection.clone(), false)]
-        } else {
-            return Err(invalid(crate::http::OTHER_SERVER));
-        };
-        let mut total = Done::default();
-        for (calendar, tokenless) in &calendars {
-            let run = Run { account: &req.account, calendar, token: req.token.as_deref(), manual: req.manual, tokenless: *tokenless, now: now() };
-            let done = sync_calendar(&dav, &mut host, &run).map_err(io_error)?;
-            total.unchanged |= done.unchanged;
-            total.upserts += done.upserts;
-            total.deletes += done.deletes;
-            total.failed += done.failed;
-            total.too_big += done.too_big;
-        }
+        let run = Run { account: &req.account, calendar: &req.collection, token: req.token.as_deref(), manual: req.manual, now: now() };
+        let total = sync_calendar(&dav, &mut host, &run).map_err(io_error)?;
         let counts = SyncCounts { new: total.upserts, unchanged: u32::from(total.unchanged), gone: total.deletes, failed: total.failed, too_big: total.too_big, ..SyncCounts::default() };
         serde_json::to_value(SyncResult { more: false, needs_confirm: None, counts: Some(counts) }).map_err(io_error)
     }

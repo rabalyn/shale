@@ -25,7 +25,7 @@ fn url(name: &str) -> String {
 
 fn run(host: &mut FakeHost, token: Option<&str>, manual: bool) -> Result<Done, String> {
     let cal = calendar();
-    sync_calendar(&dav(), host, &Run { account: "acct", calendar: &cal, token, manual, tokenless: false, now: NOW })
+    sync_calendar(&dav(), host, &Run { account: "acct", calendar: &cal, token, manual, now: NOW })
 }
 
 fn holding(events: &[(&str, &str)]) -> FakeHost {

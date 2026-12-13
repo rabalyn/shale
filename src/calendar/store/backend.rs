@@ -197,8 +197,14 @@ impl Addon {
     fn read_only(&self, call: &mut dyn AddonCall) -> Option<bool> {
         let answer = call.invoke(ACTION_COLLECTIONS, json!({})).ok()?;
         let listed: shale_source_protocol::CollectionsResult = serde_json::from_value(answer).ok()?;
-        listed.collections.iter().find(|c| c.id == self.collection).map(|c| !c.caps.write)
+        listed.collections.iter().find(|c| same_calendar(&c.id, &self.collection)).map(|c| !c.caps.write)
     }
+}
+
+/// Whether two addresses name one calendar: the add-on's id of a calendar is its address as the server wrote it (EXT-197), and the address a person or the
+/// move of an old install (EXT-196) entered may lack the closing slash.
+fn same_calendar(a: &str, b: &str) -> bool {
+    a.trim().trim_end_matches('/') == b.trim().trim_end_matches('/')
 }
 
 /// The events of an item: one resource may hold a series with its changed dates. The item's id is the events' address, its version their tag (EXT-192).
