@@ -114,7 +114,8 @@ pub(super) struct Plan {
     /// the server of a remote operation over the network: the grant of its connection broker; `None` for a local operation and for
     /// a remote whose address is not understood (a policy with a network and no server is not started where there is a broker)
     pub server: Option<rules::Server>,
-    /// the call moves LFS objects, which git-lfs fetches itself over a connection that a proxy setting of git does not reach
+    /// the call moves LFS objects, which git-lfs fetches itself over a connection that a proxy setting of git does not reach: the named
+    /// exception of SEC-071, which runs with `policy` as it is (the network by kind of address and port, no broker) on Linux and macOS
     pub lfs_transfer: bool,
 }
 

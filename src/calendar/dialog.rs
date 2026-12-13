@@ -1552,7 +1552,7 @@ mod tests {
     // spec: CAL-010
     #[test]
     fn find_calendars_button_uses_the_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, _h) = crate::calendar::dav::tests::mock_server(String::new());
@@ -1660,7 +1660,7 @@ mod tests {
     // spec: CAL-004
     #[test]
     fn event_dialog_shows_write_errors_and_saves_elsewhere() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         // "Shared" refuses writes, "Work" accepts them
@@ -1978,7 +1978,7 @@ mod tests {
     // spec: CAL-010
     #[test]
     fn a_server_that_cannot_be_reached_is_an_error_in_the_dialog_and_adds_nothing() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let dir = test_dir::TestDir::new("caldlg-unreachable");
@@ -1995,7 +1995,7 @@ mod tests {
     // spec: JOB-034
     #[test]
     fn job_034_finding_calendars_is_a_task_that_cancel_stops_between_requests_and_the_next_one_completes() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let dir = test_dir::TestDir::new("job034");
@@ -2028,7 +2028,7 @@ mod tests {
     // spec: JOB-034, JOB-010
     #[test]
     fn job_034_closing_the_dialog_stops_the_look_for_calendars() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let dir = test_dir::TestDir::new("job034-close");

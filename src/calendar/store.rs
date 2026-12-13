@@ -1032,7 +1032,7 @@ pub(crate) mod tests {
     // spec: CAL-002
     #[test]
     fn a_calendar_is_loaded_from_4_months_back_to_13_months_ahead() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let today = days_from_civil(2026, 11, 24);
@@ -1081,7 +1081,7 @@ pub(crate) mod tests {
     // spec: CAL-003
     #[test]
     fn moving_an_event_writes_first_and_removes_after() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         // calendar "rw" accepts writes and removals; "ro" refuses writes
@@ -1127,7 +1127,7 @@ pub(crate) mod tests {
     // spec: CAL-002
     #[test]
     fn a_change_during_a_sync_loads_again() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let count = Arc::new(Mutex::new(0usize));
@@ -1162,7 +1162,7 @@ pub(crate) mod tests {
     // spec: JOB-001, CAL-002
     #[test]
     fn caldav_source_loads_in_the_background() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let today = t::today();
@@ -1194,7 +1194,7 @@ pub(crate) mod tests {
     // spec: CAL-002
     #[test]
     fn unchanged_calendars_are_not_downloaded_again_and_read_only_ones_refuse_writes() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let reports = Arc::new(Mutex::new(0usize));
@@ -1238,7 +1238,7 @@ pub(crate) mod tests {
     // spec: CAL-032
     #[test]
     fn a_calendar_with_changed_credentials_is_downloaded_again_although_its_version_tag_is_the_same() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let reports = Arc::new(Mutex::new(0usize));
@@ -1283,7 +1283,7 @@ pub(crate) mod tests {
     // spec: CAL-004
     #[test]
     fn a_write_keeps_the_new_version_tag() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, _h) = crate::http_curl::tests::mock_http_with(3, |m, _, _, _| match m {
@@ -1371,7 +1371,7 @@ pub(crate) mod tests {
     // spec: CAL-012, CAL-007, CAL-004
     #[test]
     fn a_caldav_save_sends_back_everything_that_was_read() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() || !t::zone_known("Europe/Berlin") {
+        if !crate::test_net::curl_usable() || !t::zone_known("Europe/Berlin") {
             return;
         }
         let bodies = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
@@ -1543,7 +1543,7 @@ pub(crate) mod tests {
     // spec: JOB-033
     #[test]
     fn job_033_each_calendar_syncs_as_its_own_task_that_cancel_stops_before_the_events_are_taken_in_and_the_next_run_completes() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         // whichever calendar asks first is held, and the one-at-a-time server answers the other
@@ -1580,7 +1580,7 @@ pub(crate) mod tests {
     // spec: JOB-033
     #[test]
     fn job_033_the_timer_starts_a_quiet_sync_that_the_indicator_lists_only_after_two_seconds() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, entered, release) = held_server(Some("/a/"));

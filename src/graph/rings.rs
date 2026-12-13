@@ -118,6 +118,22 @@ pub fn month_box(ring: &Ring, month: u32) -> (Vec2, Vec2) {
     (lo, hi)
 }
 
+/// The corners of the box around the slice of a ring that holds the days `first` to `last` (1-based) of a month of `days` days
+/// (`month` 0 to 11), from the inner to the outer edge: what the view zooms to for a week or a day (LINK-075).
+pub fn span_box(ring: &Ring, month: u32, days: u32, first: u32, last: u32) -> (Vec2, Vec2) {
+    let from = month as f32 * SECTOR + (first.saturating_sub(1)) as f32 / days.max(1) as f32 * SECTOR;
+    let to = month as f32 * SECTOR + last as f32 / days.max(1) as f32 * SECTOR;
+    let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
+    for k in 0..=8 {
+        let angle = from + (to - from) * k as f32 / 8.0;
+        for radius in [ring.inner, ring.outer] {
+            let p = polar(angle, radius);
+            (lo, hi) = (lo.min(p), hi.max(p));
+        }
+    }
+    (lo, hi)
+}
+
 /// Which links the year rings leave out (LINK-036): a note with more than `over` links draws only its `keep` newest, by the day of the
 /// note at the other end (the newest first, a note without a date last, notes of one day by key, so the choice is the same every
 /// time). A link is left out when either of its ends leaves it out. One flag for each link.
@@ -238,6 +254,26 @@ mod tests {
         let ring = a.rings.iter().find(|ring| r > ring.inner && r < ring.outer).unwrap_or_else(|| panic!("no ring at {r}: {:?}", a.rings));
         let angle = p.x.atan2(-p.y).rem_euclid(TAU);
         (ring.year, (angle / SECTOR) as u32)
+    }
+
+    // spec: LINK-075
+    #[test]
+    fn link_075_the_box_of_a_slice_holds_its_days_and_nothing_of_the_others() {
+        let ring = Ring { year: 2025, inner: 100.0, outer: 114.0, empty_before: 0 };
+        // the whole month as one slice is the box of the month
+        assert_eq!(span_box(&ring, 2, 31, 1, 31).0.x.round(), month_box(&ring, 2).0.x.round());
+        // a day lies inside the box of its month, and the boxes of two days of one month are two different boxes
+        let (lo, hi) = month_box(&ring, 2);
+        let (d1, d2) = (span_box(&ring, 2, 31, 3, 3), span_box(&ring, 2, 31, 20, 20));
+        assert!(d1.0.x >= lo.x - 0.01 && d1.0.y >= lo.y - 0.01 && d1.1.x <= hi.x + 0.01 && d1.1.y <= hi.y + 0.01, "{d1:?} in {:?}", (lo, hi));
+        assert_ne!(d1, d2);
+        // a week is wider than a day of it, and it reaches from the inner to the outer edge of the ring
+        let week = span_box(&ring, 2, 31, 3, 9);
+        assert!((week.1 - week.0).length() > (d1.1 - d1.0).length());
+        let middle = (week.0 + week.1) / 2.0;
+        assert!(middle.length() > ring.inner * 0.9 && middle.length() < ring.outer * 1.1, "the slice is on the ring");
+        // a day that is not there (a month of 0 days) does not divide by zero
+        let _ = span_box(&ring, 0, 0, 1, 1);
     }
 
     // spec: LINK-031

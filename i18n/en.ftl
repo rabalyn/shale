@@ -386,6 +386,39 @@ graph-span-years =
     }
 graph-week-short = W{ $number }
 
+# graph: the labels of the year rings (LINK-073 to LINK-076)
+graph-week-dated = W{ $number } · { $day } { $month }
+graph-sticky = { $year } · { $month }
+graph-sticky-week = { $year } · { $month } · { $week }
+graph-label-out = − { $label }
+graph-label-zoom = Zoom to { $what }
+graph-label-zoom-out = Zoom out to { $what }
+graph-label-day = { $day } { $month } { $year }
+graph-month-short-1 = Jan
+graph-month-short-2 = Feb
+graph-month-short-3 = Mar
+graph-month-short-4 = Apr
+graph-month-short-5 = May
+graph-month-short-6 = Jun
+graph-month-short-7 = Jul
+graph-month-short-8 = Aug
+graph-month-short-9 = Sep
+graph-month-short-10 = Oct
+graph-month-short-11 = Nov
+graph-month-short-12 = Dec
+graph-month-long-1 = January
+graph-month-long-2 = February
+graph-month-long-3 = March
+graph-month-long-4 = April
+graph-month-long-5 = May
+graph-month-long-6 = June
+graph-month-long-7 = July
+graph-month-long-8 = August
+graph-month-long-9 = September
+graph-month-long-10 = October
+graph-month-long-11 = November
+graph-month-long-12 = December
+
 # graph: the steps of Back and Forward (LINK-054, LINK-055)
 graph-back = Back: { $what }
 graph-back-none = Back: nothing to undo
