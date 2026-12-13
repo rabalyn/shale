@@ -11,7 +11,7 @@ use std::path::PathBuf;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use super::client::Hit;
 
 /// A fetched document: a private file the host copies from, and the name Shale built for it (DMS-018).

@@ -566,8 +566,11 @@ mod tests {
         (port, say, h)
     }
 
+    /// The test clock, the relay, its events, the lines the scripted server says, and the server's thread.
+    type Session = (Arc<TestClock>, Relay, Receiver<Event>, Sender<Vec<u8>>, JoinHandle<()>);
+
     /// An `imap` relay to a scripted server, started.
-    fn imap_session() -> (Arc<TestClock>, Relay, Receiver<Event>, Sender<Vec<u8>>, JoinHandle<()>) {
+    fn imap_session() -> Session {
         let (port, say, server) = scripted();
         let (clock, limits) = timed(true);
         let (relay, rx) = relay_with(port, limits);
