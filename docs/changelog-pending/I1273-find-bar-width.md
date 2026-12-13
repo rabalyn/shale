@@ -1,3 +1,3 @@
 ### Fixed
 
-- **The find and replace fields keep their full width when they are empty** (#1273): an empty field was drawn as narrow as its hint, so the buttons `Aa`, `ab` and `.*` next to it covered the word "Find". Both fields are 220 px wide with and without text, in the editor and in the reading view.
+- **The buttons of the find bar no longer draw over its empty find field** (#1273): while the field was empty, the buttons `Aa`, `ab` and `.*` were drawn over its left end and covered the word "Find" (typing anything moved them away). The field keeps its full width of 220 px, and so does the replace field, with and without text, in the editor and in the reading view.
