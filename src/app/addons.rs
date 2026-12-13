@@ -59,6 +59,10 @@ impl ShaleApp {
             self.toast(tr("settings-logins-saved"));
         }
         self.addons_app.sync_accounts(&self.cfg.addons, &self.cfg.logins, &self.vdata.settings);
+        // the helpers of the chat add-ons: what the chat's source and sign-in asked of them, after the accounts were told (EXT-170, EXT-180)
+        for link in crate::extension::chat::link::links() {
+            self.addons_app.serve_chat(&link, &self.cfg.enabled_addons, &waker);
+        }
         self.calendar_logins_tick();
         self.addons_serve(ctx, root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());

@@ -192,10 +192,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
-      - name: Clippy without the Matrix client
-        run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
-
       # the seeding tool of the Matrix test stack is a crate of its own, checked by nothing else (CHAT-240)
       - name: Clippy of the Matrix seeding tool
         run: cargo clippy --all-targets --locked --manifest-path tools/matrix-seed/Cargo.toml -- -D warnings

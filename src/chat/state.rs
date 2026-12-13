@@ -15,7 +15,19 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// What a window that may not start the Matrix client (a test, a screenshot) says about a real account (CHAT-157).
+const NOT_STARTED: &str = "The Matrix client is not started in this window";
+
 pub mod files;
+
+/// The note under the accounts of Settings when the Matrix add-on cannot be used, with the button that opens the add-on's page (EXT-186, EXT-187).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddonNote {
+    pub note: String,
+    pub button: String,
+    /// The id of the add-on whose page the button opens.
+    pub addon: String,
+}
 
 /// A new message that should notify: what the notification center posts (CHAT-176). No text of the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +77,16 @@ pub struct AccountRt {
     /// the account's client is being built again because `chat_exclude_insecure_devices` changed (CHAT-516), since this time of
     /// the window's clock: a task of the busy registry until the client says it is done (CHAT-529)
     pub rebuilding: Option<f64>,
+}
+
+impl AccountRt {
+    /// The account's new state: a client that syncs again ends the window's "Applying the setting…".
+    fn take_info(&mut self, info: AccountInfo) {
+        if info.sync == SyncState::Syncing {
+            self.rebuilding = None;
+        }
+        self.info = info;
+    }
 }
 
 impl AccountRt {
@@ -148,6 +170,8 @@ pub struct ChatState {
     /// the Matrix client (CHAT-150), started on first use when `real` allows it
     backend: Option<Arc<dyn RealBackend>>,
     backend_problem: Option<String>,
+    /// The note and the button for the Matrix add-on that is not installed or is switched off (EXT-186): set every frame by the window, shown in the settings of the accounts.
+    pub addon_note: Option<AddonNote>,
     /// this window may start the client: false in tests and screenshots, whose accounts are made up
     real: bool,
     /// `Restore` was sent: the accounts of earlier runs are on their way
@@ -205,6 +229,7 @@ impl ChatState {
             wake,
             backend: None,
             backend_problem: None,
+            addon_note: None,
             real: false,
             restored: false,
             demo_unverified: false,
@@ -237,13 +262,7 @@ impl ChatState {
         if let Some(p) = &self.backend_problem {
             return Err(p.clone());
         }
-        let started = if self.real {
-            super::backend::start_real(self.wake.clone())
-        } else if cfg!(feature = "matrix") {
-            Err("The Matrix client is not started in this window".into())
-        } else {
-            Err(super::backend::NO_SUPPORT.into())
-        };
+        let started = if self.real { crate::extension::chat::start(self.wake.clone()) } else { Err(NOT_STARTED.to_string()) };
         match started {
             Ok(b) => {
                 self.backend = Some(b.clone());
@@ -521,7 +540,7 @@ impl ChatState {
 
     /// The client was given these sending settings (CHAT-516, CHAT-529). When `chat_exclude_insecure_devices` changed after
     /// the first time, every account's client is built again; that is a task of the busy registry (`chat-send-rebuild`)
-    /// until the client says it is done (`Restarted`).
+    /// until the client syncs again (EXT-180) or two minutes have passed.
     pub fn policy_applied(&mut self, policy: SendPolicy) {
         let now = self.clock;
         if self.policy_told && policy.exclude_insecure != self.policy_sent.exclude_insecure {
@@ -648,7 +667,9 @@ impl ChatState {
             for u in src.poll() {
                 any = true;
                 match u {
-                    ChatUpdate::Account(i) => a.info = i,
+                    // the account's client that is built again (the key recipient strategy changed, CHAT-516) syncs again: the add-on opens the open timelines again
+                    // itself, and its next state of the account that syncs ends the window's "Applying the setting…" (EXT-180)
+                    ChatUpdate::Account(i) => a.take_info(i),
                     ChatUpdate::Trust(t) => a.trust.apply(t),
                     ChatUpdate::Rooms(d) => {
                         a.rooms.apply(d);
@@ -699,18 +720,6 @@ impl ChatState {
                     ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
                     ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
-                    // the client was built again (CHAT-516): its timelines are asked for again, they come as a `Reset`
-                    #[cfg(feature = "matrix")]
-                    ChatUpdate::Restarted => {
-                        a.rebuilding = None;
-                        let ids: Vec<TimelineId> = a.timelines.keys().cloned().collect();
-                        for id in ids {
-                            a.send(match id.thread {
-                                Some(root) => ChatCommand::OpenThread { room: id.room, root },
-                                None => ChatCommand::OpenRoom { room: id.room },
-                            });
-                        }
-                    }
                     // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
                     ChatUpdate::Queued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
                     // a file the source was given: in its stored send queue, or why not (CHAT-528, CHAT-529)
@@ -1014,11 +1023,7 @@ pub(crate) mod testing {
 
     /// What a window without a running client says about a real account (CHAT-157).
     pub fn no_client() -> &'static str {
-        if cfg!(feature = "matrix") {
-            "The Matrix client is not started in this window"
-        } else {
-            crate::chat::backend::NO_SUPPORT
-        }
+        super::NOT_STARTED
     }
 
     pub fn entry(n: &str) -> ChatAccountEntry {
