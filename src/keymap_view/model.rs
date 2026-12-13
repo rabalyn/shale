@@ -254,6 +254,7 @@ impl Category {
             || id == "normal.alternate_view"
             || id.starts_with("normal.page_")
             || id.starts_with("normal.half_page_")
+            || id.starts_with("normal.jump_")
             || id.starts_with("normal.pane_")
             || is_moving_global(id)
         {

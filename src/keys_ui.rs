@@ -865,6 +865,26 @@ mod tests {
         assert_ne!(w.app.cfg.show_left, left, "Ctrl+B in insert mode keeps its Global meaning");
     }
 
+    // spec: EDIT-303, KEY-081
+    #[test]
+    fn edit_303_ctrl_o_and_ctrl_i_walk_the_jump_list_in_vim_normal_mode_only() {
+        let mut w = vim_note("jumps");
+        let cursor = |w: &W| w.app.tabbar.tabs[0].editor.vim.cursor;
+        typed(&mut w, Key::G, "G");
+        let last = cursor(&w);
+        assert!(last > 0, "G went to the last line");
+        w.press(Key::O, CTRL);
+        assert_eq!(cursor(&w), 0, "Ctrl+O goes back to where G left");
+        assert!(w.app.modal.is_none(), "in vim normal mode Ctrl+O is vim's, not the quick switcher's");
+        w.press(Key::I, CTRL);
+        assert_eq!(cursor(&w), last, "Ctrl+I goes forward again");
+        assert_eq!(w.app.tabbar.tabs[0].editor.vim.last_command(), Some("<C-i>"));
+        // insert mode: Ctrl+O keeps its Global meaning
+        typed(&mut w, Key::I, "i");
+        w.press(Key::O, CTRL);
+        assert!(w.app.modal.is_some(), "in insert mode Ctrl+O opens the quick switcher");
+    }
+
     // spec: NAV-019
     #[test]
     fn space_tab_toggles_between_the_note_and_the_view_before_it() {

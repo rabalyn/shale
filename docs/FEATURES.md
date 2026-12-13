@@ -816,7 +816,14 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **Vim-style editing** (Settings → Vim, off by default): notes open in normal mode. h j k l, w b,
   W B, 0 $, gg G move; `:12` jumps to line 12; `/text` searches and n / N go on; i a I A o O
   start typing, Esc stops; x deletes a character; `dd` deletes the line (onto the clipboard,
-  `p` puts it back below); v and V select with the same motions, d cuts and y copies to the
+  `p` puts it back below); a number before a motion or command repeats it (`3j`, `5w`, `2dd`,
+  `3x`, `2p`, `d2w`, `2d3w`), and the status bar shows the keys typed so far; `d`, `c` and `y`
+  take any motion (`dw`, `c$`, `y2j`, `dG`; `cw` changes the word only, `cc` the line, `D` and
+  `C` to the line end, `Y` the line) or a text object (`ciw`, `daw`, `ci"`, `di(`, `da[`, `ci{`;
+  also quotes `'` and backtick, `<>`, and in visual mode `viw`); one operator is one undo step;
+  **Ctrl+O** and **Ctrl+I** go back and forward in the jump list that `gg`, `G`, `:12`, `/`, `n`
+  and `N` fill (100 places per editor; Ctrl+O is the quick switcher again outside normal mode);
+  v and V select with the same motions, d cuts, c cuts and types, and y copies to the
   clipboard, p pastes; `gt` follows the link under the cursor like a click (a note link or a web
   address); **Shift+K** (definable, for example as Space P) previews the link under the cursor in a floating frame like neovim's hover: a note as the reading view draws it (from the heading of the link), "Note does not exist yet" for a missing one, a picture, or for a web link the page's title, description and the start of its text, loaded in the background (https only, 30 s, 1.5 MB, kept per address while Shale runs). Moving the cursor, typing or Esc close it; Shift+K again moves the keyboard into it (j / k, ↓ / ↑, Ctrl+D / Ctrl+U, PageDown / PageUp scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc gives the keyboard back to the editor with the cursor where it was). The frame is 640 x 480 points at first; its four edges and corners are dragged to resize it, and the size is a setting (`link_preview_width`, `link_preview_height`, Settings → Editor, with Reset size) that every preview uses (EDIT-037). `u` undoes and Ctrl+R redoes, up to 200 steps per note (an insert session
   from i to Esc is one step; the history is shared by all tabs of the note and kept in the vault

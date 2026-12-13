@@ -94,8 +94,18 @@ impl Scope {
                 Key::D,
                 Key::Y,
                 Key::U,
+                Key::C,
+                Key::E,
                 Key::Num0,
+                Key::Num1,
+                Key::Num2,
+                Key::Num3,
                 Key::Num4,
+                Key::Num5,
+                Key::Num6,
+                Key::Num7,
+                Key::Num8,
+                Key::Num9,
                 Key::Colon,
                 Key::Slash,
                 Key::Escape,
@@ -258,6 +268,8 @@ fn is_shadow_pair(a: Action, b: Action) -> bool {
             | (Action::NoteFind, Action::NormalPageDown)
             | (Action::NormalPageUp, Action::SidebarLeft)
             | (Action::SidebarLeft, Action::NormalPageUp)
+            | (Action::NormalJumpBack, Action::QuickSwitcher)
+            | (Action::QuickSwitcher, Action::NormalJumpBack)
     )
 }
 
@@ -408,6 +420,9 @@ actions! {
     NormalPageUp => "normal.page_up", "Move a page up (vim: Ctrl+B)", EditorNormal, ["Ctrl+B"];
     NormalHalfPageDown => "normal.half_page_down", "Move half a page down (vim: Ctrl+D)", EditorNormal, ["Ctrl+D"];
     NormalHalfPageUp => "normal.half_page_up", "Move half a page up (vim: Ctrl+U)", EditorNormal, ["Ctrl+U"];
+    // vim's jump list (EDIT-303): Ctrl+O shadows the second key of the quick switcher in normal mode only
+    NormalJumpBack => "normal.jump_back", "Jump back to where the last jump left (vim: Ctrl+O)", EditorNormal, ["Ctrl+O"];
+    NormalJumpForward => "normal.jump_forward", "Jump forward again after going back (vim: Ctrl+I)", EditorNormal, ["Ctrl+I"];
     // fold with z, as vim does (KEY-077)
     NormalFold => "normal.fold", "Fold the block at the cursor", EditorNormal, ["Z C"];
     NormalUnfold => "normal.unfold", "Unfold the block at the cursor", EditorNormal, ["Z O"];
@@ -820,7 +835,7 @@ impl Keymap {
 
     /// The deliberate shadowings (KEY-051, KEY-052, KEY-076): taking `b`, `note.replace` shadows `global.focus_sidebar` while that is on
     /// the same key (equal or the start of one another), and the other way round; `normal.alternate_view` shadows `global.focus_pane_6`
-    /// the same way, and `normal.page_down` / `normal.page_up` (Ctrl+F, Ctrl+B) shadow `note.find` / `global.sidebar_left`. No other pair is ever a shadowing.
+    /// the same way, and `normal.page_down` / `normal.page_up` (Ctrl+F, Ctrl+B) shadow `note.find` / `global.sidebar_left`, and `normal.jump_back` (Ctrl+O) shadows `global.quick_switcher`'s second key. No other pair is ever a shadowing.
     pub fn shadows_of(&self, a: Action, b: &Binding) -> Vec<Action> {
         let other = match a {
             Action::NoteReplace => Action::FocusSidebar,
@@ -831,6 +846,8 @@ impl Keymap {
             Action::NoteFind => Action::NormalPageDown,
             Action::NormalPageUp => Action::SidebarLeft,
             Action::SidebarLeft => Action::NormalPageUp,
+            Action::NormalJumpBack => Action::QuickSwitcher,
+            Action::QuickSwitcher => Action::NormalJumpBack,
             _ => return vec![],
         };
         if self.bindings(other).iter().any(|o| o.clashes(b)) {
@@ -847,8 +864,8 @@ impl Keymap {
             .flat_map(|b| {
                 self.shadows_of(a, b).into_iter().map(|other| match a {
                     Action::NoteReplace => format!("{} in the editor; elsewhere “{}” keeps it", b.display(), other.def().label),
-                    Action::NormalPageDown | Action::NormalPageUp => format!("{} in vim normal mode; elsewhere “{}” keeps it", b.display(), other.def().label),
-                    Action::NoteFind | Action::SidebarLeft => format!("In vim normal mode, {} does “{}” instead", b.display(), other.def().label),
+                    Action::NormalPageDown | Action::NormalPageUp | Action::NormalJumpBack => format!("{} in vim normal mode; elsewhere “{}” keeps it", b.display(), other.def().label),
+                    Action::NoteFind | Action::SidebarLeft | Action::QuickSwitcher => format!("In vim normal mode, {} does “{}” instead", b.display(), other.def().label),
                     Action::NormalAlternate => format!("{} in vim normal mode; elsewhere “{}” keeps it", b.display(), other.def().label),
                     Action::FocusPane6 => format!("In vim normal mode, {} does “{}” instead", b.display(), other.def().label),
                     _ => format!("In the editor, {} does “{}” instead", b.display(), other.def().label),
@@ -2172,6 +2189,16 @@ mod tests {
         for a in [Action::NormalPageDown, Action::NormalPageUp, Action::NormalHalfPageDown, Action::NormalHalfPageUp] {
             assert_eq!(a.def().scope, Scope::EditorNormal);
         }
+        // vim's jump list (EDIT-303): Ctrl+O shadows the quick switcher's second key in normal mode, Ctrl+I shadows nothing
+        assert_eq!(texts(&k, Action::NormalJumpBack), v!["Ctrl+O"]);
+        assert_eq!(texts(&k, Action::NormalJumpForward), v!["Ctrl+I"]);
+        assert_eq!(k.shadows_of(Action::NormalJumpBack, &b("Ctrl+O")), vec![Action::QuickSwitcher]);
+        assert_eq!(k.shadows_of(Action::QuickSwitcher, &b("Ctrl+O")), vec![Action::NormalJumpBack]);
+        assert!(k.shadows_of(Action::NormalJumpForward, &b("Ctrl+I")).is_empty());
+        assert_eq!(k.check(Action::NormalJumpBack, &b("Ctrl+O")), Ok(()), "a shadowing is no clash");
+        assert_eq!(k.check(Action::NormalJumpForward, &b("Ctrl+I")), Ok(()));
+        assert_eq!(k.shadow_notes(Action::NormalJumpBack), vec!["Ctrl+O in vim normal mode; elsewhere “Quick switcher” keeps it".to_string()]);
+        assert_eq!(k.shadow_notes(Action::QuickSwitcher), vec!["In vim normal mode, Ctrl+O does “Jump back to where the last jump left (vim: Ctrl+O)” instead".to_string()]);
     }
 
     // spec: KEY-052
