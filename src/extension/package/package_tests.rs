@@ -174,7 +174,7 @@ fn ext_026_a_good_package_is_unpacked_and_its_helper_is_a_program() {
 fn ext_143_the_manifest_of_the_dokuwiki_add_on_declares_one_importer_and_is_accepted() {
     let env = Env::new("143");
     let e = exp("dokuwiki", SHALE);
-    let text = shale_addon_dokuwiki::MANIFEST.replace("version = \"0.1.0\"", &format!("version = \"{SHALE}\"\ntargets = [\"{}\"]", linux().triples()[0]));
+    let text = shale_addon_dokuwiki::MANIFEST.replace(&format!("version = \"{}\"", env!("CARGO_PKG_VERSION")), &format!("version = \"{SHALE}\"\ntargets = [\"{}\"]", linux().triples()[0]));
     let files = write_files(&env.dir, "dl", &e, &archive(&text, &linux().helper_name("dokuwiki"), &[]), SEED, &e.namespace());
     let got = verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dest()).unwrap();
     assert_eq!(got.manifest.importers.len(), 1);

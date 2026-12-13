@@ -306,5 +306,5 @@ pub fn run(subject: &Subject) -> Vec<String> {
 /// [`run`], and a panic that lists every failure: the one call of an add-on's conformance test.
 pub fn assert_conforms(subject: &Subject) {
     let failures = run(subject);
-    assert!(failures.is_empty(), "the add-on {:?} does not conform to the protocol (EXT-252):\n{}", subject.id, failures.join("\n"));
+    assert!(failures.is_empty(), "the add-on {:?} does not conform to the protocol:\n{}", subject.id, failures.join("\n"));
 }

@@ -206,7 +206,7 @@ fn sdk(deps: &str) -> (String, Manifest) {
     (SDK.to_string(), parse(&format!("[package]\nname = \"{SDK}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}")))
 }
 
-// spec: EXT-250
+// spec: EXT-250, BUILD-056
 #[test]
 fn ext_250_an_addon_may_use_the_sdk_and_the_sdk_follows_the_boundary() {
     let m = members(&["a"]).into_iter().chain([format!("crates/{SDK}")]).collect::<Vec<_>>();
