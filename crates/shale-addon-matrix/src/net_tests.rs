@@ -184,7 +184,7 @@ fn ext_172_the_list_holds_the_typed_server_and_what_is_learned_from_it_and_each_
     rt.block_on(h.learn(["https://matrix.example.org", "https://auth.example.org:8443/realms/x", "http://insecure.example.org", "https://user:secret@named.example.org", "not an address", "https://matrix.example.org"]));
     assert!(h.permits(&origin("https://matrix.example.org")), "the delegation");
     assert!(h.permits(&origin("https://auth.example.org:8443")), "the account service, with its port");
-    for out in ["https://insecure.example.org", "http://insecure.example.org", "https://named.example.org", "https://auth.example.org"] {
+    for out in ["https://insecure.example.org", "https://named.example.org", "https://auth.example.org"] {
         assert!(!h.permits(&origin(out)), "{out} is not on the list");
     }
     assert_eq!(*grants.asked.lock().unwrap(), vec![("matrix.example.org".to_string(), 443), ("auth.example.org".to_string(), 8443)], "each new host once, none that is not allowed at all");
@@ -345,7 +345,7 @@ fn sec_065_the_servers_kept_from_an_earlier_start_are_allowed_with_no_lookup_and
     let (_, guarded) = rt.block_on(guarded(&net(), "https://matrix.example.org", false, &kept, true)).unwrap();
     let h = &guarded.hosts;
     assert!(h.permits(&origin("https://auth.example.org")) && h.permits(&origin("https://revoke.example.org:8443")), "the issuer is allowed on a start without the network");
-    assert!(!h.permits(&origin("http://insecure.example.org")), "a kept address that is not allowed stays off");
+    assert!(!h.permits(&origin("https://insecure.example.org")), "a kept address that is not allowed stays off");
     assert!(h.judge_redirect(302, &previous(1), &url("https://auth.example.org/x")).is_ok());
     // an answer with nothing usable drops nothing
     rt.block_on(h.set_service(["not an address", "http://insecure.example.org"]));

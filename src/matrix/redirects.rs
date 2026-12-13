@@ -18,6 +18,11 @@ pub(super) fn account_key(id: &str) -> String {
     format!("{ACCOUNT}{id}")
 }
 
+/// Whether the key is that of a signed-in account of the Matrix add-on (its question can move the account's homeserver, though it is an add-on's key).
+pub(crate) fn is_account_key(key: &str) -> bool {
+    key.starts_with(ACCOUNT)
+}
+
 /// Whether the key is that of a sign-in (its question reads differently and cannot move a server).
 pub(crate) fn is_login_key(key: &str) -> bool {
     key.starts_with(LOGIN)

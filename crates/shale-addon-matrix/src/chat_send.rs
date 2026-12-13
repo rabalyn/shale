@@ -358,10 +358,9 @@ mod tests {
     fn chat_501_only_chat_send_calls_the_sdk_that_writes_and_the_other_files_call_none() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![];
-        sources(&src.join("chat"), &mut files);
-        sources(&src.join("matrix"), &mut files);
-        assert!(files.len() > 30, "the chat's sources are read ({})", files.len());
-        let this = src.join("matrix").join("chat_send.rs");
+        sources(&src, &mut files);
+        assert!(files.len() > 20, "the helper's sources are read ({})", files.len());
+        let this = src.join("chat_send.rs");
         let mut seen_this = false;
         for path in files {
             let name = path.strip_prefix(&src).unwrap().display().to_string();
@@ -376,13 +375,12 @@ mod tests {
                 continue;
             }
             for w in WRITES {
-                assert!(!code.contains(w), "{name} uses {w}: only matrix/chat_send.rs writes to a room (CHAT-501)");
+                assert!(!code.contains(w), "{name} uses {w}: only chat_send.rs writes to a room (CHAT-501)");
             }
-            // the command that sends is made by the window, and is matched by the real source's runtime: not issued by
-            // the sources of the chat's reading, the archive or the notification center
-            let reads = ["matrix/chat_sdk.rs", "matrix/chat_map.rs", "matrix/chat_follow.rs", "matrix/backend.rs", "chat/backend.rs", "chat/notify.rs", "chat/rooms.rs", "chat/timeline.rs"];
+            // the command that sends is made by the window: the files of the chat's reading do not issue it
+            let reads = ["chat_sdk.rs", "chat_map.rs", "chat_follow.rs"];
             let norm = name.replace('\\', "/");
-            if reads.contains(&norm.as_str()) || norm.starts_with("chat/archive/") {
+            if reads.contains(&norm.as_str()) {
                 assert!(!code.contains("ChatCommand::Send"), "{name} names ChatCommand::Send: the window issues it (CHAT-501, CHAT-513)");
             }
         }

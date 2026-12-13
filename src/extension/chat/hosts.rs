@@ -93,6 +93,8 @@ impl RunHosts {
     }
 
     fn insert(&self, account: &str, name: String, port: u16) -> Result<(), String> {
+        // a host that the broker has in its grant already (of another account, or an own host of this one) is no new grant
+        let known = self.union().contains(&(name.clone(), port));
         let mut all = lock(&self.by_account);
         let list = all.entry(account.to_string()).or_default();
         if list.iter().any(|(h, p)| *h == name && *p == port) {
@@ -102,7 +104,9 @@ impl RunHosts {
             return Err(refusal(&name, &format!("the account has {MAX_RUN_HOSTS} hosts on its list already")));
         }
         list.push((name, port));
-        self.changed.store(true, Ordering::SeqCst);
+        if !known {
+            self.changed.store(true, Ordering::SeqCst);
+        }
         Ok(())
     }
 

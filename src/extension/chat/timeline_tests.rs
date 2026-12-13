@@ -129,7 +129,7 @@ fn ext_164_a_page_of_the_history_is_a_prepend_so_the_view_keeps_its_scroll() {
     assert_eq!(rig.window.prepends, 1);
     // older events of the same day as the first one: the old divider goes, the page brings its own
     let diffs = rig.prepend(&[ev("$1", 1, -100), ev("$2", 1, -50)]);
-    assert!(matches!(&diffs[..], [TimelineDiff::Prepend(items)] if ids_of(items) == ["|", "$1", "$2"]), "{diffs:?}");
+    assert!(matches!(&diffs[..], [TimelineDiff::Remove { index: 0 }, TimelineDiff::Prepend(items)] if ids_of(items) == ["|", "$1", "$2"]), "{diffs:?}");
     assert_eq!(ids_of(&rig.window.items), ["|", "$1", "$2", "$3", "$4", "|", "$5", "$6"]);
     // a page that ends in the day the list starts with takes that day's divider off first
     let mut rig = Rig::new();

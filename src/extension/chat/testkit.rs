@@ -1,6 +1,7 @@
 //! Fixtures of the tests of the host side of a chat add-on (EXT-184): the events of the window's model, a **fake chat add-on** (a small, test-only add-on that
 //! answers the chat methods over the in-process transport and keeps a log of what the host asked of it), and the rig that puts a real [`Host`] between it and
 //! a [`ProtocolChatSource`](super::source::ProtocolChatSource). No test here asserts a time: they wait for what must happen with a long deadline, and count.
+#![cfg(test)]
 
 use super::inbox::{ChatInbox, Inbound};
 use super::map::wire_event;
@@ -107,6 +108,8 @@ pub struct FakeChat {
     pub codes: Arc<Mutex<Vec<RedirectCode>>>,
     /// The redirect addresses the host told it in the first request of a sign-in.
     pub redirects: Arc<Mutex<Vec<String>>>,
+    /// The id the add-on says in its hello.
+    id: String,
     spool_dir: PathBuf,
     versions: Vec<ProtocolVersion>,
     features: Vec<String>,
@@ -124,11 +127,18 @@ impl FakeChat {
             uploads: Arc::default(),
             codes: Arc::default(),
             redirects: Arc::default(),
+            id: "chatfake".into(),
             spool_dir,
             versions: vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2],
             features: feature::V1_2.iter().map(|f| (*f).to_string()).collect(),
             blobs: Arc::default(),
         }
+    }
+
+    /// The same add-on under another id: a test that shares a global of the process (the list of hosts of an add-on) gives its own.
+    pub fn named(mut self, id: &str) -> FakeChat {
+        self.id = id.to_string();
+        self
     }
 
     /// An add-on that speaks protocol 1.1 only but lists the names of the chat features by mistake.
@@ -161,7 +171,7 @@ impl FakeChat {
     fn hello(&self) -> Hello {
         let mut h = Hello::new(self.versions.clone(), &[]);
         h.features = self.features.clone();
-        h.extension = Some(ExtensionInfo { id: "chatfake".into(), version: "1".into(), manifest_hash: String::new() });
+        h.extension = Some(ExtensionInfo { id: self.id.clone(), version: "1".into(), manifest_hash: String::new() });
         h
     }
 
@@ -384,6 +394,8 @@ pub struct HostLink {
     pub host: Arc<Host>,
     /// How many times a restart for a new grant was asked for.
     pub restarts: Arc<AtomicUsize>,
+    /// The add-on of the link: the key of its list of hosts.
+    pub addon: String,
 }
 
 impl ChatLink for HostLink {
@@ -394,7 +406,7 @@ impl ChatLink for HostLink {
     fn restart(&self) {
         // (the launcher takes the grant when it starts the helper: the test has none, so it says so)
         self.restarts.fetch_add(1, Ordering::SeqCst);
-        super::hosts::hosts_for("chatfake").mark_started();
+        super::hosts::hosts_for(&self.addon).mark_started();
     }
 
     fn start(&self) {
@@ -420,6 +432,8 @@ impl ChatLink for HostLink {
 
 /// A host over a fake chat add-on, its spool and its inbox: what the window has for an add-on.
 pub struct Rig {
+    /// The id of the rig's add-on: one per rig, so that tests running as threads of one process share no list of hosts (DEV-052).
+    pub addon: String,
     pub host: Arc<Host>,
     pub fake: FakeChat,
     pub inbox: Arc<ChatInbox>,
@@ -440,18 +454,19 @@ impl Rig {
         let dir = TestDir::new(&format!("chat-rig-{tag}"));
         let spool_dir = dir.join("spool");
         let spool = Arc::new(Spool::new(&spool_dir).expect("a spool"));
-        let fake = change(FakeChat::new(spool_dir));
-        let mut config = Config::new("chatfake", Arc::new(|| {}));
+        let addon = format!("chatfake-{tag}");
+        let fake = change(FakeChat::new(spool_dir)).named(&addon);
+        let mut config = Config::new(&addon, Arc::new(|| {}));
         config.timing = quick();
         config.features = feature::V1_2.iter().map(|f| (*f).to_string()).collect();
-        config.services = Some(super::services::ChatServices::new("chatfake") as Arc<dyn crate::extension::services::ServiceHandler>);
+        config.services = Some(super::services::ChatServices::new(&addon) as Arc<dyn crate::extension::services::ServiceHandler>);
         let host = Arc::new(Host::new(config, fake.launcher()).expect("a host"));
-        Rig { host, fake, inbox: Arc::default(), spool, restarts: Arc::default(), _dir: dir }
+        Rig { addon, host, fake, inbox: Arc::default(), spool, restarts: Arc::default(), _dir: dir }
     }
 
     /// What every source of the rig's add-on shares.
     pub fn env(&self) -> SourceEnv {
-        SourceEnv { addon: "chatfake".into(), link: self.link(), inbox: Arc::clone(&self.inbox), spool: Arc::clone(&self.spool), policy: Arc::default(), wake: Arc::new(|| {}), ended: Arc::new(|_, _| {}) }
+        SourceEnv { addon: self.addon.clone(), link: self.link(), inbox: Arc::clone(&self.inbox), spool: Arc::clone(&self.spool), policy: Arc::default(), wake: Arc::new(|| {}), ended: Arc::new(|_, _| {}) }
     }
 
     /// The account `account` as the settings hold it.
@@ -466,7 +481,7 @@ impl Rig {
     }
 
     pub fn link(&self) -> Arc<dyn ChatLink> {
-        Arc::new(HostLink { host: Arc::clone(&self.host), restarts: Arc::clone(&self.restarts) })
+        Arc::new(HostLink { host: Arc::clone(&self.host), restarts: Arc::clone(&self.restarts), addon: self.addon.clone() })
     }
 
     /// What `app::wired` does every frame: what the host drained that is for the chat goes to the inbox.

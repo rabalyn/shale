@@ -34,7 +34,7 @@ src/chat/composer/confirm_ui.rs | dialog | 111
 src/chat/composer/ui.rs | field | 147
 src/chat/fake.rs | demo | 119
 src/chat/fake.rs | new | 406
-src/chat/state.rs | poll | 112
+src/chat/state.rs | poll | 101
 src/chat/state/files.rs | tick_files | 107
 src/chat/view.rs | room_view | 192
 src/cli/parse.rs | parse | 119

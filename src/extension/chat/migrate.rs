@@ -137,7 +137,7 @@ pub fn run(data: &Path, is_open: &dyn Fn(&str) -> bool, approvals: &dyn Approval
         // the OAuth client ids are public and belong to no account: they follow when the add-on has none
         let (from, to) = (old.join("clients.json"), new.join("clients.json"));
         if from.is_file() && !to.exists() {
-            std::fs::rename(&from, &to).map_err(|e| format!("clients.json cannot be moved: {e}"))?;
+            crate::fsutil::rename_noreplace(&from, &to).map_err(|e| format!("clients.json cannot be moved: {e}"))?;
         }
     }
     Ok(report)
@@ -164,7 +164,7 @@ fn move_account(old: &Path, new: &Path, id: &str, is_open: &dyn Fn(&str) -> bool
         if to.exists() {
             return Err("the add-on has a folder for this account already".to_string());
         }
-        std::fs::rename(&from, &to).map_err(|e| format!("the store cannot be renamed: {e}"))?;
+        crate::fsutil::rename_noreplace(&from, &to).map_err(|e| format!("the store cannot be renamed: {e}"))?;
     }
     // (when the keyring refuses, the store is where the add-on looks for it already and the secrets move at the next run)
     move_secrets(id)

@@ -17,6 +17,19 @@ pub(super) fn is_login(key: &str) -> bool {
     }
 }
 
+/// The key is that of a signed-in account of the Matrix client: it is an add-on's key, and its server can still be moved.
+pub(super) fn is_account(key: &str) -> bool {
+    #[cfg(feature = "matrix")]
+    {
+        crate::matrix::redirects::is_account_key(key)
+    }
+    #[cfg(not(feature = "matrix"))]
+    {
+        let _ = key;
+        false
+    }
+}
+
 /// An account of the Matrix client has its homeserver on `from`.
 pub(super) fn holds_server(key: &str, from: &Origin) -> bool {
     #[cfg(feature = "matrix")]

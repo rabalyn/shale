@@ -17,9 +17,6 @@ use std::time::{Duration, Instant};
 const CAP: u64 = MAX_CHAT_MEDIA_BYTES as u64;
 /// What the stand-in server is ready to send when nobody stops it: far more than the cap.
 const ENDLESS: u64 = CAP * 4;
-/// How many times the stand-in server was asked to refresh the token (only one test asks).
-static REFRESHES: AtomicU64 = AtomicU64::new(0);
-
 /// A stand-in homeserver of the media endpoints (it says Matrix 1.1, so a client without a session may ask):
 /// `/download/x.org/<name>` answers by the name, and counts the body bytes it managed to write.
 struct Server {
@@ -30,6 +27,8 @@ struct Server {
     ended: Arc<AtomicBool>,
     /// the head of every request that came (lower-cased)
     heads: Arc<Mutex<Vec<String>>>,
+    /// how many times the server was asked to refresh the token (a count of its own, since tests may run as threads of one process)
+    refreshes: Arc<AtomicU64>,
 }
 
 /// What a stand-in server shares over its connections.
@@ -38,6 +37,7 @@ struct Shared {
     /// where `redir-<name>` sends the client: `<this>/_matrix/media/v3/download/x.org/<name>`
     redirect_to: Option<String>,
     heads: Arc<Mutex<Vec<String>>>,
+    refreshes: Arc<AtomicU64>,
 }
 
 fn respond(mut stream: TcpStream, shared: &Shared, written: &AtomicU64, ended: &AtomicBool) {
@@ -79,7 +79,7 @@ fn respond(mut stream: TcpStream, shared: &Shared, written: &AtomicU64, ended: &
         if asked.contains("DROPPED") {
             return;
         }
-        REFRESHES.fetch_add(1, Ordering::SeqCst);
+        shared.refreshes.fetch_add(1, Ordering::SeqCst);
         let body = r#"{"access_token":"NEW-TOKEN","refresh_token":"REFRESH-2"}"#;
         let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         return;
@@ -164,7 +164,8 @@ fn stand_in_redirecting(files: Vec<(&'static str, Vec<u8>)>, redirect_to: Option
     let url = format!("http://{}", listener.local_addr().expect("an address"));
     let (written, ended) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
     let heads = Arc::new(Mutex::new(Vec::new()));
-    let shared = Arc::new(Shared { files: files.into_iter().collect(), redirect_to, heads: heads.clone() });
+    let refreshes = Arc::new(AtomicU64::new(0));
+    let shared = Arc::new(Shared { files: files.into_iter().collect(), redirect_to, heads: heads.clone(), refreshes: refreshes.clone() });
     let (w, e) = (written.clone(), ended.clone());
     // the thread ends with the test process
     std::thread::spawn(move || {
@@ -174,7 +175,7 @@ fn stand_in_redirecting(files: Vec<(&'static str, Vec<u8>)>, redirect_to: Option
             std::thread::spawn(move || respond(stream, &shared, &w, &e));
         }
     });
-    Server { url, written, ended, heads }
+    Server { url, written, ended, heads, refreshes }
 }
 
 impl Server {
@@ -418,14 +419,14 @@ fn sec_059_a_fetch_after_the_token_expired_refreshes_it_once_and_asks_again_once
         client.restore_session(AuthSession::Matrix(MatrixSession { meta, tokens })).await.expect("a session");
         install(&client).await;
         assert_eq!(get(&client, &file("fresh-only"), CAP, false).await, Ok(b"fresh".to_vec()));
-        assert_eq!(REFRESHES.load(Ordering::SeqCst), 1, "one refresh");
+        assert_eq!(server.refreshes.load(Ordering::SeqCst), 1, "one refresh");
         // a second ask uses the new token and needs none
         assert_eq!(get(&client, &file("fresh-only"), CAP, false).await, Ok(b"fresh".to_vec()));
-        assert_eq!(REFRESHES.load(Ordering::SeqCst), 1, "still one refresh");
+        assert_eq!(server.refreshes.load(Ordering::SeqCst), 1, "still one refresh");
         // a 401 that stays after the refresh is an error, with one more refresh at most (no loop)
         let err = get(&client, &file("always-401"), CAP, false).await.unwrap_err();
         assert!(err.contains("401"), "{err}");
-        assert_eq!(REFRESHES.load(Ordering::SeqCst), 2, "one refresh for that fetch, and no more");
+        assert_eq!(server.refreshes.load(Ordering::SeqCst), 2, "one refresh for that fetch, and no more");
     });
 }
 

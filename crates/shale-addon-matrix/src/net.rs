@@ -449,7 +449,7 @@ impl Hosts {
             #[cfg(unix)]
             Route::Broker(broker) => builder.unix_socket(self.net.forwarder_socket(broker)?),
             #[cfg(not(unix))]
-            Route::Broker(_) => return Err("Windows runs Matrix in process (ADR-0072 decision 3): there is no broker for the helper".to_string()),
+            Route::Broker(_) => return Err("Windows runs Matrix in process: there is no broker for the helper".to_string()),
             Route::Direct => builder.dns_resolver(Guard(self.clone())),
         };
         builder.build().map_err(|e| format!("Matrix: the connection could not be set up: {e}"))

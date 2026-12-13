@@ -107,7 +107,7 @@ fn kept_session(addon: &str, account: &str) {
 #[test]
 fn ext_171_the_account_is_opened_with_its_session_when_the_add_on_agreed_on_session_secret() {
     let rig = Rig::new("open");
-    kept_session("chatfake", "m1-open");
+    kept_session(&rig.addon, "m1-open");
     let mut source = rig.source("m1-open");
     wait_for("the account to be open", || {
         rig.pump();
@@ -120,7 +120,7 @@ fn ext_171_the_account_is_opened_with_its_session_when_the_add_on_agreed_on_sess
     assert_eq!((open.account.as_str(), open.user_id.as_str(), open.homeserver.as_str()), ("m1-open", "@ada:example.org", "https://example.org"));
     let session = open.session.expect("the session of the account");
     assert_eq!((session.access_token.expose(), session.store_key.expose()), ("ACCESS-1", "STORE-1"));
-    session::clear("chatfake", "m1-open");
+    session::clear(&rig.addon, "m1-open");
 }
 
 // spec: EXT-171
@@ -129,7 +129,7 @@ fn ext_171_an_add_on_that_did_not_agree_on_session_secret_is_handed_no_session()
     for (tag, change) in [("nosess", FakeChat::without_session as fn(FakeChat) -> FakeChat), ("oldsess", FakeChat::old_and_confused)] {
         let rig = Rig::with(tag, change);
         let account = format!("m1-{tag}");
-        kept_session("chatfake", &account);
+        kept_session(&rig.addon, &account);
         let mut source = rig.source(&account);
         wait_for("the account to be open", || {
             rig.pump();
@@ -138,7 +138,7 @@ fn ext_171_an_add_on_that_did_not_agree_on_session_secret_is_handed_no_session()
         });
         let open: AccountOpen = serde_json::from_value(rig.fake.requests(ACCOUNT_OPEN)[0].clone()).unwrap();
         assert!(open.session.is_none(), "{tag}: the session stays in the keyring");
-        session::clear("chatfake", &account);
+        session::clear(&rig.addon, &account);
     }
 }
 
@@ -542,12 +542,12 @@ fn ext_172_the_session_and_net_allow_are_answered_with_no_vault_open_and_only_fo
     use crate::extension::services::ServiceHandler;
     use shale_source_protocol::framing::{Id, Request, METHOD_NOT_FOUND};
     let dir = test_dir::TestDir::new("chat-services");
-    let services = Services::new("chatfake", None, Arc::new(NetService::new()), Arc::new(Spool::new(&dir.join("spool")).unwrap()));
+    let services = Services::new("chatfake-services", None, Arc::new(NetService::new()), Arc::new(Spool::new(&dir.join("spool")).unwrap()));
     let accounts: HashSet<String> = HashSet::from(["m1".to_string()]);
     let features = vec![feature::NET_ALLOW.to_string()];
     let ask = Request { id: Id::Number(1), method: shale_source_protocol::NET_ALLOW.into(), params: json!({"account": "m1", "host": "auth.example.org", "port": 443}) };
     assert_eq!(services.handle(&ask, &accounts, &features).unwrap_err().code, METHOD_NOT_FOUND, "an add-on that is no chat add-on gets neither");
-    services.set_chat(super::services::ChatServices::new("chatfake"));
+    services.set_chat(super::services::ChatServices::new("chatfake-services"));
     assert_eq!(services.handle(&ask, &accounts, &features).unwrap(), json!({}), "and a chat add-on gets it, with no vault bound");
 }
 
@@ -582,7 +582,7 @@ fn browser_that_answers(code: &'static str) -> super::backend::OpenUrl {
         let state = url.split("state=").nth(1).map(|s| s.split('&').next().unwrap_or(s).to_string()).ok_or("no state in the sign-in address")?;
         std::thread::spawn(move || {
             if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
-                let _ = s.write_all(format!("GET /?code={code}&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes());
+                let _ = s.write_all(format!("GET /?code={code}&state={state} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes());
                 let mut sink = String::new();
                 let _ = s.read_to_string(&mut sink);
             }
@@ -594,7 +594,7 @@ fn browser_that_answers(code: &'static str) -> super::backend::OpenUrl {
 fn backend(rig: &Rig, rows: Vec<AccountRow>, open_url: super::backend::OpenUrl) -> (ProtocolChatBackend, Arc<Book>) {
     let book = Arc::new(Book(Mutex::new(rows)));
     let env = BackendEnv {
-        addon: "chatfake".into(),
+        addon: rig.addon.clone(),
         link: rig.link(),
         inbox: Arc::clone(&rig.inbox),
         spool: Arc::clone(&rig.spool),
@@ -641,9 +641,9 @@ fn ext_176_the_sign_in_is_the_flow_of_the_add_on_with_the_redirect_handed_over_o
     assert!(told[0].starts_with("http://127.0.0.1:") && told[0].ends_with('/'), "{told:?}");
     assert!(events.iter().any(|e| matches!(e, AccountEvent::Progress(SignInStep::WaitingForBrowser { url }) if url.contains(&told[0].replace(':', "%3A").replace('/', "%2F")))));
     // the session the add-on reported is in the keyring of the host
-    let kept = session::read("chatfake", &account.id).unwrap().expect("the session was kept");
+    let kept = session::read(&rig.addon, &account.id).unwrap().expect("the session was kept");
     assert_eq!((kept.access_token.expose(), kept.refresh_token.as_ref().map(Secret::expose), kept.store_key.expose()), ("ACCESS-1", Some("REFRESH-1"), "STORE-1"));
-    session::clear("chatfake", &account.id);
+    session::clear(&rig.addon, &account.id);
 }
 
 // spec: EXT-176
@@ -670,22 +670,22 @@ fn ext_176_a_sign_in_the_add_on_refuses_or_the_person_cancels_is_a_failure_in_wo
 #[test]
 fn ext_176_restore_brings_the_accounts_back_from_the_list_and_the_keyring_and_says_which_lost_their_session() {
     let rig = Rig::new("restore");
-    kept_session("chatfake", "r1");
+    kept_session(&rig.addon, "r1");
     let (b, _book) = backend(&rig, vec![row("r1"), row("r2")], Arc::new(|_| Ok(())));
     b.account(AccountCmd::Restore);
     let events = events_until(&b, "the accounts", |e| e.iter().any(|e| matches!(e, AccountEvent::Accounts(_))));
     assert!(matches!(&events[0], AccountEvent::SignedIn { account, restored: true } if account.id == "r1"));
     assert!(matches!(&events[1], AccountEvent::RestoreFailed { account, message } if account.id == "r2" && message.contains("keyring")));
     assert!(matches!(&events[2], AccountEvent::Accounts(rows) if rows.len() == 2));
-    session::clear("chatfake", "r1");
+    session::clear(&rig.addon, "r1");
 }
 
 // spec: EXT-176, EXT-104, EXT-171
 #[test]
 fn ext_176_signing_out_ends_the_device_and_removes_the_account_and_forgetting_only_removes_it_here() {
     let rig = Rig::new("signout");
-    kept_session("chatfake", "o1");
-    kept_session("chatfake", "o2");
+    kept_session(&rig.addon, "o1");
+    kept_session(&rig.addon, "o2");
     let (b, book) = backend(&rig, vec![row("o1"), row("o2")], Arc::new(|_| Ok(())));
     rig.host.allow_account("o1");
     rig.host.allow_account("o2");
@@ -694,13 +694,13 @@ fn ext_176_signing_out_ends_the_device_and_removes_the_account_and_forgetting_on
     assert_eq!(events, [AccountEvent::SignedOut(row("o1"))]);
     let actions: Vec<String> = rig.fake.requests(methods::INVOKE).iter().map(|p| p["action"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(actions, [ACTION_SIGN_OUT], "the device is ended on the server");
-    assert!(session::read("chatfake", "o1").unwrap().is_none() && book.rows().len() == 1);
+    assert!(session::read(&rig.addon, "o1").unwrap().is_none() && book.rows().len() == 1);
     b.account(AccountCmd::ForgetLocally { account: "o2".into() });
     let events = events_until(&b, "the forgetting", |e| !e.is_empty());
     assert_eq!(events, [AccountEvent::Forgotten(row("o2"))]);
     let actions: Vec<String> = rig.fake.requests(methods::INVOKE).iter().map(|p| p["action"].as_str().unwrap_or_default().to_string()).collect();
     assert_eq!(actions, [ACTION_SIGN_OUT, ACTION_FORGET], "forgetting leaves the server alone");
-    assert!(session::read("chatfake", "o2").unwrap().is_none() && book.rows().is_empty());
+    assert!(session::read(&rig.addon, "o2").unwrap().is_none() && book.rows().is_empty());
     b.account(AccountCmd::SignOut { account: "nobody".into() });
     let events = events_until(&b, "the failure", |e| !e.is_empty());
     assert!(matches!(&events[..], [AccountEvent::Failed { command, .. }] if command == "sign out"));
@@ -779,14 +779,15 @@ fn ext_170_the_end_of_the_session_that_the_add_on_tells_as_an_account_state_is_t
 #[test]
 fn ext_172_a_sign_in_is_never_cut_off_by_a_new_grant_and_one_that_needs_a_new_server_restarts_the_helper_before_its_flow() {
     let rig = Rig::new("flows");
-    let hosts = super::hosts::hosts_for("chatfake");
+    let hosts = super::hosts::hosts_for(&rig.addon);
+    let addon = rig.addon.clone();
     rig.host.request(methods::PING, Value::Null).wait(std::time::Duration::from_secs(60)).expect("an answer").expect("no error");
     hosts.mark_started();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (noted, answer) = (Arc::clone(&seen), browser_that_answers("CODE-2"));
     let during: super::backend::OpenUrl = Arc::new(move |url: &str| {
         // while the browser step waits a host appears at run time: that is a new grant, and the flow is open
-        let h = super::hosts::hosts_for("chatfake");
+        let h = super::hosts::hosts_for(&addon);
         h.allow("flow-late", "late.example.org", 443).unwrap();
         noted.lock().unwrap().push((h.grant_changed(), h.restart_due()));
         answer(url)
