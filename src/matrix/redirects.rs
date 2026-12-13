@@ -2,7 +2,7 @@
 //! the add-on crate now and does not follow a redirect to a host that is not on its account's list (EXT-172), so it posts no question itself; the keys
 //! of the questions that were posted earlier are still answered here:
 //!
-//! * `matrix/<account id>`: a signed-in account. "This is the new address of my server" moves the account's homeserver ([`move_homeserver`]);
+//! * `addon/matrix/<account id>` (the key of an add-on's account, the same one the host uses for the helper; the migration of EXT-174 moves the old `matrix/<account id>` approvals across): a signed-in account. "This is the new address of my server" moves the account's homeserver ([`move_homeserver`]);
 //! * `matrix-login/<server as typed>`: a sign-in that has no account yet (its question reads differently and cannot move a server).
 
 use crate::connector_hosts;
@@ -10,7 +10,7 @@ use crate::http_curl::Origin;
 use shale_addon_matrix::accounts::{Layout, Record};
 use std::sync::Mutex;
 
-const ACCOUNT: &str = "matrix/";
+const ACCOUNT: &str = "addon/matrix/";
 const LOGIN: &str = "matrix-login/";
 
 /// The key of a signed-in account: the question about a redirect of its client is posted under it.
