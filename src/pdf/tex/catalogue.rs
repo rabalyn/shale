@@ -501,6 +501,8 @@ impl State {
         let mut raws: Vec<Raw> = Vec::new();
         for l in loaded {
             for (i, e) in l.entries.iter().enumerate() {
+                #[cfg(not(test))]
+                let _ = i;
                 if !entries.iter().any(|o| o.id == e.id) {
                     entries.push(e.clone());
                     #[cfg(test)]

@@ -81,7 +81,7 @@ fn fetch_hop(cancel: &AtomicBool, r: &Request, hop: &Hop, to: &Path, started: In
     let left = r.timeout.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or("the download took too long and was stopped")?;
     let mut c = command(r, hop, to, left)?;
     c.arg("-o").arg(to).arg(hop.url);
-    let run = proc::run(c, left, Some(cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+    let run = proc_run::run(c, left, Some(cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     match run.ending {
         Ending::Cancelled => Err("cancelled".into()),
         Ending::TimedOut => Err("the download took too long and was stopped".into()),

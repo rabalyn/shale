@@ -17,7 +17,7 @@
 pub mod call;
 pub mod catalog;
 pub mod folder;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub mod programs;
 pub mod run;
 pub mod state;
@@ -28,7 +28,7 @@ mod call_tests;
 mod catalog_tests;
 #[cfg(test)]
 mod folder_tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod programs_tests;
 #[cfg(test)]
 mod run_tests;

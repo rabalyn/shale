@@ -288,11 +288,11 @@ fn ext_268_a_failed_latex_compile_brings_its_log_and_a_log_over_the_limit_is_not
         other => panic!("{other:?}"),
     }
     // a log over the limit is not read: the failure has none, and a finished compile still gives its PDF
-    let (_, job, _) = latex_rig("engine-run-latex-big", Some(LatexOptions::new(&bin())));
+    let (_big_dir, job, _) = latex_rig("engine-run-latex-big", Some(LatexOptions::new(&bin())));
     let big = vec![b'x'; usize::try_from(MAX_LOG_BYTES).unwrap() + 1];
     let (launcher, _) = fake(answering(value, Out::LogOnly(big.clone())));
     assert!(matches!(compile(launcher, job, &Cancel::default(), &no_progress), Err(EngineError::Failed { log: None, .. })));
-    let (_, job, _) = latex_rig("engine-run-latex-big-done", Some(LatexOptions::new(&bin())));
+    let (_done_dir, job, _) = latex_rig("engine-run-latex-big-done", Some(LatexOptions::new(&bin())));
     let (launcher, _) = fake(answering(latex_done(), Out::PdfAndLog(PDF.to_vec(), big)));
     let got = compile(launcher, job, &Cancel::default(), &no_progress).unwrap();
     assert_eq!((got.pdf.as_slice(), got.log), (PDF, None));

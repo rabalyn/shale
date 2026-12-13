@@ -23,6 +23,9 @@ path = "src/main.rs"
 shale-source-protocol = { path = "../shale-source-protocol" }
 shale-addon-sdk = { path = "../shale-addon-sdk" }
 serde_json = "1"
+
+# (no process group to end on Windows, where `taskkill /T` does it)
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

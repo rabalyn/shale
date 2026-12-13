@@ -288,7 +288,7 @@ mod real {
         let mut cmd = crate::program::confined(program, policy);
         cmd.args(args).current_dir(cwd);
         private_home(&mut cmd, cwd);
-        proc::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap()
+        proc_run::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap()
     }
 
     /// A picture, as the PNG bytes.
@@ -423,7 +423,7 @@ mod real {
             cmd.args([work.join("note.md").as_os_str(), "-s".as_ref(), "-t".as_ref(), "plain".as_ref(), "-o".as_ref(), out.as_os_str()]).current_dir(&work);
             private_home(&mut cmd, &own);
             cmd.env("XDG_DATA_HOME", data_home);
-            let run = proc::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap();
+            let run = proc_run::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap();
             (run, std::fs::read_to_string(&out).unwrap_or_default())
         };
         // control: with the person's folder readable and named, pandoc uses the template there
@@ -442,7 +442,7 @@ mod real {
         let out = work.join("ref.docx");
         let mut cmd = crate::program::confined(&pandoc, &pandoc_query(&pandoc));
         cmd.args(["--print-default-data-file", "reference.docx"]).env("XDG_DATA_HOME", &xdg).current_dir(&work);
-        let printed = proc::run_to_file(cmd, std::fs::File::create(&out).unwrap(), Duration::from_secs(60), None).unwrap();
+        let printed = proc_run::run_to_file(cmd, std::fs::File::create(&out).unwrap(), Duration::from_secs(60), None).unwrap();
         assert!(printed.success() && std::fs::read(&out).unwrap().starts_with(b"PK"), "{printed:?}");
     }
 

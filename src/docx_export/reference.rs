@@ -26,7 +26,7 @@ pub fn default_reference(pandoc: &Path, dir: &Path, cancel: Option<&AtomicBool>)
     };
     let go = |cmd| {
         let out = crate::fsutil::open_private_log(&path, false)?;
-        proc::run_to_file(cmd, out, Duration::from_secs(20), cancel)
+        proc_run::run_to_file(cmd, out, Duration::from_secs(20), cancel)
     };
     let run = crate::pandoc_limit::run(pandoc, &crate::sandbox::policies::pandoc_query(pandoc), setup, go).map_err(|e| format!("pandoc could not be started: {e}"))?;
     match run.ending {

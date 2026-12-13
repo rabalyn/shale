@@ -222,11 +222,11 @@ fn docx_016_the_warnings_of_the_note_are_in_the_job_and_the_toast_names_them() {
 // spec: DOCX-017
 #[test]
 fn docx_017_a_pandoc_without_citeproc_says_so_and_a_missing_pandoc_is_an_error_that_names_it() {
-    let old = proc::Run { ending: Ending::Exited(Some(2)), tail: vec!["pandoc: unrecognized option `--citeproc'".to_string(), "Try pandoc --help".to_string()] };
+    let old = proc_run::Run { ending: Ending::Exited(Some(2)), tail: vec!["pandoc: unrecognized option `--citeproc'".to_string(), "Try pandoc --help".to_string()] };
     let said = ended(&old, Duration::from_secs(1)).unwrap_err();
     assert_eq!(said, thesis::OLD_PANDOC);
     assert!(said.contains("--citeproc") && said.contains("pandoc 2.11") && said.contains("Settings → Import"), "{said}");
-    let other = proc::Run { ending: Ending::Exited(Some(1)), tail: vec!["Error running filter".to_string()] };
+    let other = proc_run::Run { ending: Ending::Exited(Some(1)), tail: vec!["Error running filter".to_string()] };
     assert_eq!(ended(&other, Duration::from_secs(1)).unwrap_err(), "pandoc could not make the Word file: Error running filter");
     let dir = temp_dir("gone");
     let text = note("", "Siehe [@meier2020].\n");

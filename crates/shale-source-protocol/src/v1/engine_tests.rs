@@ -272,7 +272,7 @@ fn latex_manifest(f: impl Fn(&mut toml::Table)) -> Manifest {
 
 /// An absolute path of this system, built the way the code builds it.
 fn abs(name: &str) -> String {
-    std::env::temp_dir().join(name).display().to_string()
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name).display().to_string()
 }
 
 fn latex_options() -> LatexOptions {

@@ -4,6 +4,7 @@
 use crate::compile::{compile, compile_until};
 use crate::fake_tests::{biber, exited, good, lua, Fake, Step, GOOD_LOG};
 use shale_source_protocol::{EngineAccepts, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, Ran, RanEnding, LOG_FILE, MAX_LOG_BYTES, OUT_FILE};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -42,6 +43,16 @@ fn go(s: &Setup, fake: &Fake) -> EngineResult {
 
 fn texts(r: &EngineResult) -> Vec<String> {
     r.diagnostics.iter().map(|d| d.text.clone()).collect()
+}
+
+// spec: EXT-277
+#[test]
+fn ext_277_an_error_in_a_file_that_tex_names_with_its_whole_path_has_the_path_below_the_input_folder() {
+    let s = setup("whole-path", "x\n");
+    let whole = Path::new(&s.req.in_dir).join("main.tex");
+    let r = go(&s, &Fake::scripted(vec![lua(Box::leak(format!("{}:4: Undefined control sequence.\n", whole.display()).into_boxed_str()), &[], 1)]));
+    let d = r.diagnostics.iter().find(|d| d.line.is_some()).expect("an error with a line");
+    assert_eq!((d.file.as_deref(), d.line), (Some("main.tex"), Some(4)));
 }
 
 // spec: EXT-277

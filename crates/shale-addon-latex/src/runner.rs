@@ -96,12 +96,11 @@ impl StdPrograms {
 }
 
 /// Start the command; a script that was written a moment ago may still be open for writing in another thread of a test (ETXTBSY), so it is tried again.
+#[cfg(unix)]
 fn spawn(cmd: &mut Command) -> io::Result<std::process::Child> {
-    #[cfg(unix)]
     let mut tries = 0;
     loop {
         match cmd.spawn() {
-            #[cfg(unix)]
             Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 20 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(50));
@@ -109,6 +108,12 @@ fn spawn(cmd: &mut Command) -> io::Result<std::process::Child> {
             other => return other,
         }
     }
+}
+
+/// Start the command (Windows has no ETXTBSY to wait out).
+#[cfg(not(unix))]
+fn spawn(cmd: &mut Command) -> io::Result<std::process::Child> {
+    cmd.spawn()
 }
 
 impl Programs for StdPrograms {

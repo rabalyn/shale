@@ -32,7 +32,14 @@ fn ext_277_the_crate_depends_on_the_protocol_crate_the_sdk_and_external_crates_o
             }
         }
     }
-    assert!(doc.get("target").is_none(), "no target-specific dependency has been looked at: add the check when there is one");
+    // the dependencies of a target (`[target.'cfg(unix)'.dependencies]`) are looked at the same way
+    for target in doc.get("target").and_then(|t| t.as_table()).into_iter().flat_map(|t| t.values()) {
+        for kind in ["dependencies", "dev-dependencies", "build-dependencies"] {
+            for (name, value) in target.get(kind).and_then(|t| t.as_table()).into_iter().flatten() {
+                deps.push(value.get("package").and_then(|p| p.as_str()).unwrap_or(name).to_string());
+            }
+        }
+    }
     let mut shale: Vec<&String> = deps.iter().filter(|d| d.as_str() == "shale" || d.starts_with("shale-")).collect();
     shale.sort();
     shale.dedup();

@@ -150,6 +150,53 @@ fn drop_missing_fonts(ctx: &Context, lines: &mut Vec<String>, log_text: &str) ->
     Some(warnings)
 }
 
+/// What the biber step of [`run_loop`] came to.
+enum BiberStep {
+    /// biber ran and ended well: the document is run again
+    Ran,
+    /// biber is not there: no bibliography, but the document is still made
+    Missing,
+    /// the compile ends here
+    Stop(Ending, String, Vec<Problem>),
+}
+
+/// Run biber on the control file `bcf` of the last run (the step of the loop that follows a changed control file).
+fn biber_step(ctx: &Context, ran: &mut Ran, bcf: &[u8]) -> BiberStep {
+    // biber reads the files of the control file only from the folders it is given, and fetches none from the web (SEC-037)
+    if let Some(name) = unsafe_datasource(bcf) {
+        return BiberStep::Stop(Ending::Failed, format!("the bibliography {name:?} cannot be used: only files of the template and bibliography folders are read"), vec![]);
+    }
+    let Some(limit) = ctx.limit() else {
+        return BiberStep::Stop(Ending::Limit, "the compile reached its time limit".into(), vec![]);
+    };
+    let b = match ctx.run("biber", &[ctx.stem().to_string()], limit) {
+        Ok(b) => b,
+        Err(e) => {
+            ran.warnings.push(format!("biber could not be started ({e}): the PDF has no bibliography. Install biber next to LuaLaTeX, or use the TeX Live that Shale installs."));
+            return BiberStep::Missing;
+        }
+    };
+    if ctx.cancelled() {
+        return BiberStep::Stop(Ending::Cancelled, "the compile was cancelled".into(), vec![]);
+    }
+    if b.ending == RanEnding::TimedOut {
+        return BiberStep::Stop(Ending::Limit, format!("biber ran for more than {} seconds and was stopped", limit.as_secs()), vec![]);
+    }
+    if !b.success() {
+        let mut problems = log::biber_problems(&b.tail);
+        if problems.is_empty() {
+            problems.push(Problem::plain("biber stopped without saying why"));
+        }
+        return BiberStep::Stop(Ending::Failed, format!("biber stopped with an error (its log is {}.blg)", ctx.stem()), problems);
+    }
+    for w in log::biber_warnings(&b.tail) {
+        if !ran.warnings.contains(&w) {
+            ran.warnings.push(w);
+        }
+    }
+    BiberStep::Ran
+}
+
 /// LuaLaTeX and biber until the log is content (the loop of `latexmk`): see the module comment.
 pub fn run_loop(ctx: &Context) -> Ran {
     let mut ran = Ran::new();
@@ -220,40 +267,10 @@ pub fn run_loop(ctx: &Context) -> Ran {
             let h = hash_of(&bcf);
             if bcf_seen != Some(h) {
                 bcf_seen = Some(h);
-                // biber reads the files of the control file only from the folders it is given, and fetches none from the web (SEC-037)
-                if let Some(name) = unsafe_datasource(&bcf) {
-                    return ran.end(Ending::Failed, format!("the bibliography {name:?} cannot be used: only files of the template and bibliography folders are read"), vec![]);
-                }
-                let Some(limit) = ctx.limit() else {
-                    return ran.end(Ending::Limit, "the compile reached its time limit", vec![]);
-                };
-                match ctx.run("biber", &[ctx.stem().to_string()], limit) {
-                    // biber is not there: no bibliography, but the document is still made
-                    Err(e) => {
-                        biber_usable = false;
-                        ran.warnings.push(format!("biber could not be started ({e}): the PDF has no bibliography. Install biber next to LuaLaTeX, or use the TeX Live that Shale installs."));
-                    }
-                    Ok(b) => {
-                        if ctx.cancelled() {
-                            return ran.end(Ending::Cancelled, "the compile was cancelled", vec![]);
-                        }
-                        if b.ending == RanEnding::TimedOut {
-                            return ran.end(Ending::Limit, format!("biber ran for more than {} seconds and was stopped", limit.as_secs()), vec![]);
-                        }
-                        if !b.success() {
-                            let mut problems = log::biber_problems(&b.tail);
-                            if problems.is_empty() {
-                                problems.push(Problem::plain("biber stopped without saying why"));
-                            }
-                            return ran.end(Ending::Failed, format!("biber stopped with an error (its log is {}.blg)", ctx.stem()), problems);
-                        }
-                        for w in log::biber_warnings(&b.tail) {
-                            if !ran.warnings.contains(&w) {
-                                ran.warnings.push(w);
-                            }
-                        }
-                        again = true;
-                    }
+                match biber_step(ctx, &mut ran, &bcf) {
+                    BiberStep::Ran => again = true,
+                    BiberStep::Missing => biber_usable = false,
+                    BiberStep::Stop(ending, headline, problems) => return ran.end(ending, headline, problems),
                 }
             }
         }
@@ -341,9 +358,11 @@ fn plain_missing(name: &str) -> bool {
     !name.is_empty() && name.chars().count() <= 128 && name != "." && name != ".." && !name.contains(['/', '\\', ':']) && !name.chars().any(char::is_control)
 }
 
-/// The diagnostic of a problem: the file (a file of the project) and the line of the log, and the file TeX could not find.
-fn diagnostic(level: DiagnosticLevel, p: &Problem) -> Diagnostic {
-    let file = p.file.as_deref().map(|f| f.trim_start_matches("./")).filter(|f| plain_file(f)).map(String::from);
+/// The diagnostic of a problem: the file (a file of the project) and the line of the log, and the file TeX could not find. TeX names a file
+/// it found along the search path with its whole path: what lies below one of the `bases` (the work and the input folder) is made relative.
+fn diagnostic(level: DiagnosticLevel, p: &Problem, bases: &[&Path]) -> Diagnostic {
+    let relative = |f: &str| bases.iter().find_map(|b| Path::new(f).strip_prefix(b).ok()).and_then(Path::to_str).map_or_else(|| f.to_string(), String::from);
+    let file = p.file.as_deref().map(relative).map(|f| f.trim_start_matches("./").to_string()).filter(|f| plain_file(f));
     let line = if file.is_some() { p.line.filter(|l| *l > 0) } else { None };
     Diagnostic { level, file, line, text: clean(&p.what(), MAX_DIAGNOSTIC_TEXT), missing: p.missing.clone().filter(|m| plain_missing(m)) }
 }
@@ -364,9 +383,10 @@ fn answer(outcome: EngineOutcome, pages: Option<u32>, ran: &Ran, mut diagnostics
 fn finish(ctx: &Context, ran: &Ran, req: &EngineCompile, out_dir: &Path) -> EngineResult {
     let has_log = copy_log(ctx, out_dir);
     let log_files = if has_log { vec![LOG_FILE.to_string()] } else { vec![] };
+    let bases = [ctx.work, Path::new(&req.in_dir)];
     let errors = || -> Vec<Diagnostic> {
         let mut all = vec![text_diagnostic(DiagnosticLevel::Error, &ran.headline)];
-        all.extend(ran.problems.iter().map(|p| diagnostic(DiagnosticLevel::Error, p)));
+        all.extend(ran.problems.iter().map(|p| diagnostic(DiagnosticLevel::Error, p, &bases)));
         all
     };
     match ran.ending {
@@ -380,7 +400,7 @@ fn finish(ctx: &Context, ran: &Ran, req: &EngineCompile, out_dir: &Path) -> Engi
     let Some(size) = size else {
         let log_text = ctx.read_log();
         let mut all = vec![text_diagnostic(DiagnosticLevel::Error, "LuaLaTeX made no PDF")];
-        all.extend(log::problems(&log_text).iter().map(|p| diagnostic(DiagnosticLevel::Error, p)));
+        all.extend(log::problems(&log_text).iter().map(|p| diagnostic(DiagnosticLevel::Error, p, &bases)));
         return answer(EngineOutcome::Failed, None, ran, all, log_files);
     };
     let pages = log::pages_of(&ctx.read_log());

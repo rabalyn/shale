@@ -1,8 +1,7 @@
 //! Tests of the memory limit of pandoc (IMP-062, DOCX-012).
 
 use crate::pandoc_limit::{overflow_message, overflowed, run_with, MAX_HEAP};
-use crate::proc_run;
-use crate::proc_run::{Ending, Run};
+use crate::proc_run::{self, Ending, Run};
 use std::io;
 use std::process::Command;
 use std::time::Duration;
@@ -21,7 +20,7 @@ fn policy(pandoc: &std::path::Path, dir: &std::path::Path) -> crate::sandbox::Po
 }
 
 fn go(cmd: Command) -> io::Result<Run> {
-    proc::run(cmd, Duration::from_secs(20), None, |_| {})
+    proc_run::run(cmd, Duration::from_secs(20), None, |_| {})
 }
 
 // spec: IMP-062

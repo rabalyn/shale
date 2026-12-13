@@ -60,7 +60,7 @@ pub fn version(pandoc: &Path) -> Result<String, String> {
             cmd.arg("--version");
             crate::pandoc_limit::in_readable_folder(cmd);
         },
-        |cmd| proc::run(cmd, Duration::from_secs(20), None, |_| {}),
+        |cmd| proc_run::run(cmd, Duration::from_secs(20), None, |_| {}),
     )
     .map_err(|e| format!("could not start {}: {e}", pandoc.display()))?;
     match run.tail.iter().find(|l| !l.trim().is_empty()) {
@@ -256,7 +256,7 @@ pub fn prepare(c: &Convert, reserved: &mut HashSet<String>) -> Result<Prepared, 
             cmd.args(args(input, &filter, &rel_to_string(&folder), analysis.look.text_width_in(), &out)).current_dir(&files);
             crate::sandbox::policies::private_home(cmd, &home);
         };
-        let go = |cmd| proc::run(cmd, c.timeout, Some(c.cancel), |_| {});
+        let go = |cmd| proc_run::run(cmd, c.timeout, Some(c.cancel), |_| {});
         let run = tracing::info_span!("flow.import_docx.pandoc", peer = "pandoc").in_scope(|| crate::pandoc_limit::run(c.pandoc, &policy, setup, go)).map_err(|e| format!("pandoc could not be started: {e}"))?;
         // the memory limit (IMP-062): the same answer for the tagged copy and the original, which would only fill the memory again
         if crate::pandoc_limit::overflowed(&run) {

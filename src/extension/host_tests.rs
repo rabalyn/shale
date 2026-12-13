@@ -540,7 +540,10 @@ fn ext_001_child_source_of_the_host_tests() {
                 let sleep = crate::program::find_in("sleep", &crate::program::search_dirs(&[])).expect("sleep is installed");
                 let mut cmd = crate::program::unconfined(sleep, crate::program::Why::TestOnly);
                 let child = crate::program::spawn(cmd.arg("300")).expect("sleep starts");
-                Message::ok(r.id, json!({ "child": child.id() }))
+                let id = child.id();
+                // the host kills it with the helper's process group: this process never waits for it
+                std::mem::forget(child);
+                Message::ok(r.id, json!({ "child": id }))
             }
             methods::INVOKE => {
                 if mode == "garbage" {
