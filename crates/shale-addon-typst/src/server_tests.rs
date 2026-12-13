@@ -1,14 +1,17 @@
 //! The helper over the in-process pipe (EXT-008, EXT-221, EXT-222): the handshake, `engine/check`, a compile and what a request that makes
 //! no sense gets. The compile itself is `compile_tests.rs`.
 
-use super::server::{hello, serve};
+use super::server::{hello, serve, Compiler};
 use serde_json::{json, Value};
 use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
 use shale_addon_sdk::retry::RetryPolicy;
-use shale_source_protocol::framing::{Id, Message, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
+use shale_addon_sdk::threaded::{Call, Handled, Outbox, Service};
+use shale_source_protocol::framing::{read_message, Id, Message, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{compile_task_key, feature, methods, EngineChecked, EngineOutcome, EngineResult, Hello, Manifest, ProtocolVersion, ENGINE_CHECK, ENGINE_COMPILE, OUT_FILE};
+use std::io::BufReader;
+use std::sync::Arc;
 use test_dir::TestDir;
 
 /// A helper on a thread, and the host's end of its pipes.
@@ -154,4 +157,36 @@ fn ext_254_typst_conforms() {
         retry: RetryPolicy::DEFAULT,
     };
     assert_conforms(&subject);
+}
+
+// spec: EXT-225
+#[test]
+fn ext_225_a_cancel_read_before_the_compile_registers_answers_it_cancelled_once_and_is_then_forgotten() {
+    let d = TestDir::new("typst-server-early-cancel");
+    let (writes, reads) = pipe();
+    let out = Arc::new(Outbox::new(Box::new(writes)));
+    let compiler = Compiler::new(Arc::clone(&out));
+    let call = |id: i64, params: Value| Call { id: Id::Number(id), method: ENGINE_COMPILE.into(), params, out: Arc::clone(&out) };
+    // the cancel is read first, the compile registers after it (the order of two threads, made certain)
+    compiler.cancel("somebody/else");
+    compiler.cancel(&compile_task_key("typst", "typst"));
+    let early = compiler.handle(call(7, compile_params(&d, "out1", "= One\n")));
+    assert!(matches!(early, Handled::Replied), "the compile does not answer, the cancel did");
+    assert!(!d.join("out1").join(OUT_FILE).exists(), "the compile did not run");
+    // the record is gone: the next compile runs
+    let Handled::Answer(Ok(next)) = compiler.handle(call(8, compile_params(&d, "out2", "= Two\n"))) else { panic!("the next compile answers") };
+    assert_eq!(serde_json::from_value::<EngineResult>(next).unwrap().outcome, EngineOutcome::Done);
+    drop(compiler);
+    drop(call);
+    drop(out);
+    let mut reader = BufReader::new(reads);
+    let mut sent = Vec::new();
+    while let Some(m) = read_message(&mut reader).unwrap() {
+        sent.push(m);
+    }
+    assert_eq!(sent.len(), 1, "exactly one message: {sent:?}");
+    let Message::Response(r) = &sent[0] else { panic!("an answer") };
+    assert_eq!(r.id, Id::Number(7));
+    let cancelled: EngineResult = serde_json::from_value(r.outcome.clone().unwrap()).unwrap();
+    assert_eq!(cancelled.outcome, EngineOutcome::Cancelled);
 }

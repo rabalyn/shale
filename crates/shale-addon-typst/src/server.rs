@@ -36,23 +36,78 @@ struct Active {
     cancel: Arc<AtomicBool>,
 }
 
-/// The engine: the compiles that are going on, and the outbox a cancel answers through.
-struct Compiler {
+/// What the engine knows between two requests.
+#[derive(Default)]
+struct State {
+    active: Option<Active>,
+    /// a `tasks/cancel` for the compile task came while none was registered: the compile that registers next is answered `cancelled` at once
+    cancelled_early: bool,
+}
+
+/// What registering a compile came to.
+enum Begun {
+    /// another compile is going on
+    Busy,
+    /// a cancel came first: the compile was answered `cancelled` and does not run
+    Cancelled,
+    Run(u64, Arc<AtomicBool>),
+}
+
+/// The engine: the compile that is going on, and the outbox a cancel answers through.
+pub(crate) struct Compiler {
     out: Arc<Outbox>,
-    active: Mutex<Vec<Active>>,
+    state: Mutex<State>,
     /// how many compiles were started: the number of the next one
     started: AtomicU64,
 }
 
+fn cancelled_result() -> EngineResult {
+    let mut cancelled = EngineResult::failed("the compile was cancelled");
+    cancelled.outcome = EngineOutcome::Cancelled;
+    cancelled
+}
+
 impl Compiler {
-    fn active(&self) -> MutexGuard<'_, Vec<Active>> {
-        self.active.lock().unwrap_or_else(|e| e.into_inner())
+    pub(crate) fn new(out: Arc<Outbox>) -> Compiler {
+        Compiler { out, state: Mutex::new(State::default()), started: AtomicU64::new(0) }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// `engine/check` (EXT-221): the compiler's version and the families of the fonts the add-on brings.
     fn check(&self) -> Handled {
         let checked = EngineChecked { version: COMPILER_VERSION.to_string(), fonts: bundled_families() };
         Handled::Answer(checked.validate().map_err(internal).and_then(|()| result(&checked)))
+    }
+
+    /// Registers the compile of request `id`: a cancel that came before is not lost (EXT-225), a second compile while one runs is refused.
+    fn begin(&self, id: &Id) -> Begun {
+        let mut state = self.state();
+        if std::mem::take(&mut state.cancelled_early) {
+            drop(state);
+            self.out.reply(id.clone(), result(&cancelled_result()));
+            return Begun::Cancelled;
+        }
+        if state.active.is_some() {
+            return Begun::Busy;
+        }
+        let seq = self.started.fetch_add(1, Ordering::Relaxed) + 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        state.active = Some(Active { id: id.clone(), seq, cancel: Arc::clone(&cancel) });
+        Begun::Run(seq, cancel)
+    }
+
+    /// The compile `seq` ended: whether it is still unanswered (a cancel answered it otherwise). A cancel recorded for it is forgotten.
+    fn finish(&self, seq: u64) -> bool {
+        let mut state = self.state();
+        state.cancelled_early = false;
+        if matches!(&state.active, Some(a) if a.seq == seq) {
+            state.active = None;
+            return true;
+        }
+        false
     }
 
     /// `engine/compile` (EXT-222): the request is checked, the compile runs on this thread; its answer is sent when it is done, unless a cancel
@@ -68,17 +123,13 @@ impl Compiler {
         if req.engine != ENGINE {
             return Handled::Answer(Err(invalid(format!("this add-on has no engine {:?}", req.engine))));
         }
-        let seq = self.started.fetch_add(1, Ordering::Relaxed) + 1;
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.active().push(Active { id: call.id.clone(), seq, cancel: Arc::clone(&cancel) });
-        let mut done = catch_unwind(AssertUnwindSafe(|| compile(&req, cancel))).unwrap_or_else(|_| EngineResult::failed("the compiler stopped unexpectedly"));
-        let unanswered = {
-            let mut active = self.active();
-            let before = active.len();
-            active.retain(|a| a.seq != seq);
-            active.len() != before
+        let (seq, cancel) = match self.begin(&call.id) {
+            Begun::Busy => return Handled::Answer(Err(internal("busy: a compile is going on"))),
+            Begun::Cancelled => return Handled::Replied,
+            Begun::Run(seq, cancel) => (seq, cancel),
         };
-        if !unanswered {
+        let mut done = catch_unwind(AssertUnwindSafe(|| compile(&req, cancel))).unwrap_or_else(|_| EngineResult::failed("the compiler stopped unexpectedly"));
+        if !self.finish(seq) {
             return Handled::Replied;
         }
         if let Err(e) = done.validate() {
@@ -89,7 +140,7 @@ impl Compiler {
 
     /// The host ended the connection: what still compiles is told to stop.
     fn stop_all(&self) {
-        for a in self.active().iter() {
+        if let Some(a) = &self.state().active {
             a.cancel.store(true, Ordering::Relaxed);
         }
     }
@@ -108,17 +159,20 @@ impl Service for Compiler {
         }
     }
 
-    /// `tasks/cancel`: the key of the compile task ends the compile with the outcome `cancelled`, answered at once; any other key is not ours.
+    /// `tasks/cancel`: the key of the compile task ends the compile with the outcome `cancelled`, answered at once; with no compile registered
+    /// yet it is kept for the one that registers next; any other key is not ours.
     fn cancel(&self, key: &str) {
         if key != compile_task_key(ID, ENGINE) {
             return;
         }
-        let ended = std::mem::take(&mut *self.active());
-        for active in ended {
-            active.cancel.store(true, Ordering::Relaxed);
-            let mut cancelled = EngineResult::failed("the compile was cancelled");
-            cancelled.outcome = EngineOutcome::Cancelled;
-            self.out.reply(active.id, result(&cancelled));
+        let mut state = self.state();
+        match state.active.take() {
+            Some(active) => {
+                drop(state);
+                active.cancel.store(true, Ordering::Relaxed);
+                self.out.reply(active.id, result(&cancelled_result()));
+            }
+            None => state.cancelled_early = true,
         }
     }
 }
@@ -127,7 +181,7 @@ impl Service for Compiler {
 /// pipe. The helper's working directory is its own data folder (EXT-022); it keeps nothing there.
 pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(reader: R, writer: W) -> Result<(), String> {
     let out = Arc::new(Outbox::new(Box::new(writer)));
-    let service = Arc::new(Compiler { out: Arc::clone(&out), active: Mutex::new(Vec::new()), started: AtomicU64::new(0) });
+    let service = Arc::new(Compiler::new(Arc::clone(&out)));
     let options = Options { thread_name: "typst-compile".into(), stack_size: Some(COMPILE_STACK) };
     threaded::serve(reader, &out, &service, &options);
     service.stop_all();
