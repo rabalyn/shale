@@ -94,3 +94,49 @@ fn chat_547_the_box_stops_growing_at_six_rows_and_scrolls() {
     h.settle_box();
     assert_eq!(box_height(&h), full, "30 lines are as high as wrapped ones");
 }
+
+/// A frame of the view as the window draws it with a pane at its right edge and a tab bar or header that is wider than the
+/// pane (it makes egui widen the Ui of the tab): the view gets what `layout::body_rect` and `in_rect` give it. The left edge
+/// of the pane.
+fn frame_beside_a_pane(h: &mut H, events: Vec<Event>) -> f32 {
+    h.t += 0.05;
+    h.st.clock = h.t;
+    h.st.poll();
+    h.st.tick_hold();
+    h.st.tick_files();
+    let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(h.width, 4000.0))), time: Some(h.t), events, ..Default::default() };
+    let tab = TabCtx { chat: h.chat.clone(), vault: h.vault.as_ref(), account_attachments: h.account_attachments, links: Default::default() };
+    let mut pane_left = 0.0;
+    let _ = h.ctx.run_ui(raw, |ui| {
+        let pane = egui::Panel::right("test-pane").exact_size(515.0).resizable(false).show(ui, |_| {});
+        pane_left = pane.response.rect.min.x;
+        egui::CentralPanel::default().show(ui, |ui| {
+            let full = ui.max_rect();
+            ui.expand_to_include_x(full.max.x + 600.0);
+            let body = crate::layout::body_rect(ui, full);
+            crate::layout::in_rect(ui, body, |ui| drop(view::show(ui, &mut h.st, &h.entries, &tab)));
+        });
+    });
+    pane_left
+}
+
+// spec: CHAT-547
+#[test]
+fn chat_547_the_view_wraps_at_the_visible_width_when_a_pane_is_beside_it_and_the_tab_is_widened() {
+    let mut h = H::demo("chat-547-pane", Some(DEV));
+    let chat = h.chat.clone().unwrap();
+    let mut pane_left = 0.0;
+    for i in 0..60 {
+        if i == 30 {
+            h.st.composer.draft(&chat).text = "word ".repeat(300);
+        }
+        pane_left = frame_beside_a_pane(&mut h, vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let items: Vec<Rect> = h.st.rects.iter().filter(|r| r.0.starts_with("item:")).map(|r| r.1).collect();
+    assert!(!items.is_empty() && h.rect("composer").is_some(), "{:?}", h.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+    for r in items.iter().chain(h.rect("composer").iter()).chain(h.rect("composer-box").iter()).chain(h.rect("composer-send").iter()) {
+        assert!(r.max.x <= pane_left + 0.5, "{r:?} reaches under the pane at {pane_left}");
+    }
+    assert!(h.rect("composer").unwrap().height() > 40.0, "the long draft is wrapped into rows: {:?}", h.rect("composer"));
+}
