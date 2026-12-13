@@ -964,7 +964,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **New note from template ▸** in the file list's menus (below the list: the top of the vault or the template's own folder; on a
   folder: that folder), grouped as **Vault** (with its folders as sub-menus), **LaTeX** (the starters of TEX-071) and one group for each
   source of shipped templates; the questions are asked one after the other (the name of the note first, when the template uses
-  `{{title}}`; Esc makes nothing), the note is named by the file name pattern (a number on a clash, never replaced) and opens with the
+  `{{title}}`; Esc makes nothing), the note is named by the file name pattern (a number on a clash, never replaced; a template's own `filename` is the whole name, without the date prefix of new notes, TPL-090, so the weekly note and its capture meet in one note) and opens with the
   cursor at `{{cursor}}`. **Insert template ▸** in a note's ⋯ menu puts a template at the cursor in place of the selection, as one undo step.
 - **Shipped templates** (TPL-020 to TPL-025): ✎ makes **your copy** in `templates/notes/<group>/` (with `template-origin` and
   `template-base`) and opens it; the copy replaces the original in the menu; ↺ and **Restore original template** put it in the trash;

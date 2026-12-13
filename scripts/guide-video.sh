@@ -12,7 +12,7 @@
 #   events.jsonl    the event log of the run, with content (DEV-132, DEV-137)
 #   result.json     the report of the script (DEV-083)
 #   run.log         what the program said
-#   manifest.json   {"version":1,"name","title","feature","spec":[...],"commit","build","size":"WxH","frames":n,"video_sha256"}
+#   manifest.json   {"version":1,"name","title","feature","spec":[...],"commit","build","size":"WxH","frames":n,["overlay":"keys",]"video_sha256"}
 #                   commit: the git commit of HEAD, with "-dirty" added when the working tree has changes; build: the first 12
 #                   hex digits of the SHA-256 of the program that recorded
 # A take that fails keeps `result.json`, `run.log` and `video-failed.png` (the window as it was when a check failed), but no video
@@ -33,12 +33,12 @@ root=$(cd "$here/.." && pwd -P)
 shots="$root/docs/screenshots"
 recipes="$shots/videos.conf"
 
-# prints one recipe per line as: name^Asize^Aview^Asteps^Avault^Aenv^Atitle^Afeature^Aspec^Alimit
+# prints one recipe per line as: name^Asize^Aview^Asteps^Avault^Aenv^Atitle^Afeature^Aspec^Alimit^Aoverlay
 read_recipes() {
     awk '
-        function flush() { if (name != "") print name "\001" size "\001" view "\001" steps "\001" vault "\001" env "\001" title "\001" feature "\001" spec "\001" limit }
+        function flush() { if (name != "") print name "\001" size "\001" view "\001" steps "\001" vault "\001" env "\001" title "\001" feature "\001" spec "\001" limit "\001" overlay }
         /^[ \t]*(#|$)/ { next }
-        /^\[.*\]$/ { flush(); name = substr($0, 2, length($0) - 2); size = "1920x1080"; view = ""; steps = ""; vault = ""; env = ""; title = ""; feature = ""; spec = ""; limit = ""; next }
+        /^\[.*\]$/ { flush(); name = substr($0, 2, length($0) - 2); size = "1920x1080"; view = ""; steps = ""; vault = ""; env = ""; title = ""; feature = ""; spec = ""; limit = ""; overlay = ""; next }
         {
             i = index($0, "=")
             k = substr($0, 1, i - 1); v = substr($0, i + 1)
@@ -52,6 +52,7 @@ read_recipes() {
             else if (k == "feature") feature = v
             else if (k == "spec") spec = v
             else if (k == "limit") limit = v
+            else if (k == "overlay") overlay = v
         }
         END { flush() }
     ' "$recipes"
@@ -108,6 +109,14 @@ for w in "${wanted[@]}"; do
     grep -qx -- "$w" <<< "$names" || { echo "guide-video: no recipe named $w (see --list)" >&2; exit 1; }
 done
 
+# `overlay` is `keys` (the pressed keys drawn at the bottom right, KEY-082) or absent; any other value is an error, before any take
+while IFS=$'\001' read -r name _ _ _ _ _ _ _ _ _ overlay; do
+    case $overlay in
+        "" | keys) ;;
+        *) echo "guide-video: [$name]: overlay = $overlay is not known (the only overlay is keys); no take is made" >&2; exit 1 ;;
+    esac
+done < <(read_recipes)
+
 review=${SHALE_REVIEW_DIR:-$(videos_dir)/shale-review}
 case $review in /*) ;; *) review=$PWD/$review ;; esac
 # nothing is made inside the repository: the name is checked before the folder is made, and its real path after
@@ -133,7 +142,7 @@ cp -R "$shots/fixtures" "$fixtures"
 failed=()
 made=0
 stamp=$(date -u +%Y%m%d-%H%M%S)
-while IFS=$'\001' read -r name size view steps vault env title feature spec limit; do
+while IFS=$'\001' read -r name size view steps vault env title feature spec limit overlay; do
     if [ ${#wanted[@]} -gt 0 ] && [[ ! " ${wanted[*]} " == *" $name "* ]]; then
         continue
     fi
@@ -148,6 +157,7 @@ while IFS=$'\001' read -r name size view steps vault env title feature spec limi
     [ -n "$view" ] && args+=(--view "$view")
     [ -n "$steps" ] && args+=(--keys "$steps")
     [ -n "$limit" ] && args+=(--record-limit "$limit")
+    [ -n "$overlay" ] && args+=(--overlay "$overlay")
     if [ -n "$vault" ]; then
         rm -rf "$tmp/vault-$name"
         mkdir -p "$tmp/vault-$name"
@@ -189,7 +199,7 @@ while IFS=$'\001' read -r name size view steps vault env title feature spec limi
         done
         {
             printf '{"version":1,"name":%s,"title":%s,"feature":%s,"spec":[%s],' "$(json_string "$name")" "$(json_string "$title")" "$(json_string "$feature")" "$specs"
-            printf '"commit":%s,"build":%s,"size":%s,"frames":%s,"video_sha256":"%s"}\n' "$(json_string "$commit")" "$(json_string "$build")" "$(json_string "$size")" "${frames:-0}" "$(sha256_of "$take/video.webm")"
+            printf '"commit":%s,"build":%s,"size":%s,"frames":%s,%s"video_sha256":"%s"}\n' "$(json_string "$commit")" "$(json_string "$build")" "$(json_string "$size")" "${frames:-0}" "${overlay:+\"overlay\":$(json_string "$overlay"),}" "$(sha256_of "$take/video.webm")"
         } > "$take/manifest.json"
         made=$((made + 1))
         echo "$take"
