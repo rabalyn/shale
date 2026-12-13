@@ -11,9 +11,6 @@ use super::{fake, ChatAccountEntry};
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, TextEdit, Ui};
 
-/// What the settings say where a sign-in would be, when the window has no client (it was not started here, or the add-on cannot be reached).
-const NO_CLIENT: &str = "There is no Matrix client in this window, so only the demo account can be added. It shows the chat view with made-up rooms and talks to no server.";
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     AddDemo,
@@ -74,7 +71,10 @@ pub fn show(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archi
         });
     } else {
         demo_button(ui, entries, rects, &mut actions);
-        theme::hint(ui, st.backend_problem().unwrap_or(NO_CLIENT).to_string());
+        // (the problem is always known here: asking for the client set it when there was none)
+        if let Some(problem) = st.backend_problem() {
+            theme::hint(ui, problem.to_string());
+        }
     }
     if !entries.is_empty() {
         theme::section_break(ui);

@@ -148,7 +148,7 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "addon_caldav::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs
 suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
 suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
 suites_case "the Zammad helper crate" "zammad::env_tests" crates/shale-addon-zammad/src/sync.rs
@@ -163,7 +163,7 @@ suites_case "the XWiki env suite" "xwiki_env" src/xwiki_env_tests/export.rs
 suites_case "the XWiki env recorder" "xwiki_env" src/xwiki_env_tests/recorder.rs
 suites_case "the XWiki environment" "xwiki_env" tests/xwiki-env/xwiki-env.sh
 suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/addon_zammad/a.rs
-suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs src/matrix/b.rs src/mail/c.rs
+suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs crates/shale-addon-matrix/src/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
@@ -178,11 +178,12 @@ suites_case "the extension's test environment" "extension_env" tests/ext-env/lib
 suites_case "the script that makes the signed CRX" "extension_env" scripts/extension-crx.mjs
 suites_case "the pack script needs no suite (its Rust test runs anyway)" "" scripts/extension-pack.sh
 suites_case "the NFS environment needs none (kernel mount, by hand)" "" tests/nfs-env/nfs-env.sh
-suites_case "the Matrix client code" "matrix_env" src/matrix/hub.rs
-suites_case "the Matrix env suite" "matrix_env" src/matrix/env_tests.rs
+suites_case "the Matrix client code" "matrix_env" crates/shale-addon-matrix/src/hub.rs
+suites_case "the host side of the chat add-on"  "matrix_env" src/extension/chat/source.rs
+suites_case "the Matrix env suite" "matrix_env" crates/shale-addon-matrix/src/env_tests.rs
 suites_case "the Matrix seeding tool" "matrix_env" tools/matrix-seed/src/main.rs
 suites_case "the lock file (the SDK is in it)" "matrix_env" Cargo.lock
-suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" src/matrix/a.rs src/mail/b.rs
+suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" crates/shale-addon-matrix/src/a.rs src/mail/b.rs
 suites_case "the CI workflow runs all of them" "$ALL" .forgejo/workflows/ci.yml
 suites_case "env-tests.sh itself runs all of them" "$ALL" .forgejo/scripts/env-tests.sh
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
