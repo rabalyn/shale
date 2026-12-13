@@ -201,7 +201,7 @@ impl Rig {
         };
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start("zammad", &rig.enabled, &waker()).unwrap();
-        rig.app.sync_accounts(&rig.addons, &rig.settings);
+        rig.app.sync_accounts(&rig.addons, &[], &rig.settings);
         Some(rig)
     }
 
@@ -210,14 +210,14 @@ impl Rig {
         let mut account = model::read(&self.addons, "zammad").remove(0);
         f(&mut account);
         model::upsert(&mut self.addons, "zammad", account);
-        self.app.sync_accounts(&self.addons, &self.settings);
+        self.app.sync_accounts(&self.addons, &[], &self.settings);
     }
 
     /// The address books of the vault (the person's own and the contacts' book) and tells the add-on, which writes its contacts in the
     /// folder of the book of its kind (EXT-114).
     pub(crate) fn set_books(&mut self, books: Vec<crate::vault_state::AddressBook>) {
         self.settings.address_books = books;
-        self.app.sync_accounts(&self.addons, &self.settings);
+        self.app.sync_accounts(&self.addons, &[], &self.settings);
     }
 
     /// Runs `f` on the pretend server.

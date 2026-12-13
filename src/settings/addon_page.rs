@@ -210,7 +210,7 @@ impl ShaleApp {
     fn addon_accounts_ui(&mut self, ui: &mut Ui, id: &str) -> (bool, bool) {
         let (root, me) = (self.vault.as_ref().map(|v| v.root.clone()), crate::git::host_name());
         let views: Vec<_> = self.addons_app.accounts_view(&self.cfg.addons, root.as_deref(), &me).into_iter().filter(|v| v.id == id).collect();
-        let actions = anchor(ui, &section_anchor(id, "accounts"), |ui| addon_accounts::show(ui, &views, self.addons_app.form_mut()));
+        let actions = anchor(ui, &section_anchor(id, "accounts"), |ui| addon_accounts::show(ui, &views, self.addons_app.form_mut(), &self.cfg.logins));
         let ctx = ui.ctx().clone();
         let mut changed = false;
         for a in actions {

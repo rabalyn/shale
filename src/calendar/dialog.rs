@@ -61,6 +61,8 @@ pub enum CalDialogAction {
     FillSample(String),
     /// load this calendar again now
     SyncNow(String),
+    /// open the install and setup of this add-on in Settings → Add-ons (EXT-187)
+    OpenAddon(String),
 }
 
 impl CalendarDialog {
@@ -116,7 +118,7 @@ impl CalendarDialog {
         }
         let Some((old_url, old_user)) = self.sources.iter().find(|s| s.id == f.id).and_then(|s| match &s.kind {
             SourceKind::Caldav { url, username, .. } => Some((url.clone(), username.clone())),
-            SourceKind::Local { .. } => None,
+            SourceKind::Local { .. } | SourceKind::Addon { .. } => None,
         }) else {
             self.edit = None;
             return;
@@ -180,6 +182,7 @@ pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Optio
     let mut sample = None;
     let mut sync_now = None;
     let mut edit = None;
+    let mut open_addon = None;
     egui::Grid::new("cal-sources").num_columns(5).spacing([8.0, 6.0]).show(ui, |ui| {
         for (i, s) in d.sources.iter_mut().enumerate() {
             let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
@@ -194,10 +197,19 @@ pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Optio
             let (kind, detail) = match &s.kind {
                 SourceKind::Local { .. } => ("Local file".to_string(), String::new()),
                 SourceKind::Caldav { url, .. } => ("CalDAV".to_string(), url.clone()),
+                SourceKind::Addon { addon, collection, .. } => (format!("Add-on {addon}"), collection.clone()),
             };
             let status = store.status.get(&s.id).cloned().unwrap_or_default();
+            let down = store.unavailable(&s.id);
             ui.vertical(|ui| {
                 ui.label(muted(&format!("{kind}{}", if status.is_empty() { String::new() } else { format!(" · {status}") }))).on_hover_text(detail);
+                // a calendar of an add-on that is off or not installed stays in the list with the note and the button (EXT-187)
+                if let Some(d) = &down {
+                    theme::hint(ui, &d.note);
+                    if !d.button.is_empty() && crate::clickable::pointer(ui.small_button(&d.button)).clicked() {
+                        open_addon = Some(d.addon.clone());
+                    }
+                }
                 // a load of this calendar runs: its text and Cancel (JOB-033)
                 crate::busy::ui::status(ui, &store.busy, &CAL_SYNC.with(&s.id));
             });
@@ -266,6 +278,9 @@ pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Optio
     }
     if let Some(id) = sync_now {
         action = Some(CalDialogAction::SyncNow(id));
+    }
+    if let Some(id) = open_addon {
+        action = Some(CalDialogAction::OpenAddon(id));
     }
     // ---- local
     theme::section(ui, "Add a local calendar");
@@ -667,6 +682,22 @@ impl EventDialog {
         d
     }
 
+    /// A new event of calendar `calendar` that starts out as `prefill` (EXT-195, #1214: a note shared as a calendar event): its title, place, text, times, kind of
+    /// time, categories and reminders are in the fields, and the person completes and saves it like any new event. It is a new event: it gets a new ID, and the
+    /// address and version of the event it was made from are not kept. A prefill with no end is 30 minutes long.
+    pub fn new_from(calendar: String, prefill: &Event) -> Self {
+        let mut d = Self::blank(calendar);
+        d.title = prefill.summary.clone();
+        d.location = prefill.location.clone();
+        d.description = prefill.description.clone();
+        let end = if prefill.end > prefill.start { prefill.end } else { prefill.start + DEFAULT_EVENT_SECS };
+        d.set_times(prefill.start, end, prefill.all_day);
+        d.reminders = prefill.alarms.iter().enumerate().map(|(i, a)| ReminderRow::of(i, a)).collect();
+        d.categories = prefill.categories.join(", ");
+        d.zone = prefill.tzid.clone().unwrap_or_default();
+        d
+    }
+
     /// Change an existing event of calendar `source_id`.
     pub fn edit(source_id: String, e: Event) -> Self {
         let mut d = Self::blank(source_id.clone());
@@ -1025,6 +1056,12 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
                     let read_only = store.read_only.contains(&s.id);
                     let kind = if s.is_local() {
                         "local"
+                    } else if matches!(s.kind, SourceKind::Addon { .. }) {
+                        if read_only {
+                            "add-on, read-only"
+                        } else {
+                            "add-on"
+                        }
                     } else if read_only {
                         "CalDAV, read-only"
                     } else {

@@ -244,6 +244,8 @@ impl ShaleApp {
             }
             changed |= self.addons_apply(&ctx, a);
         }
+        // the logins that more than one add-on may use (EXT-194)
+        changed |= self.logins_ui(ui);
         changed
     }
 }

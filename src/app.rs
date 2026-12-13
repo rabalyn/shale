@@ -211,6 +211,12 @@ mod boards;
 mod busy_jobs;
 #[cfg(test)]
 mod calendar_action_tests;
+mod calendar_addon;
+#[cfg(test)]
+mod calendar_addon_tests;
+mod calendar_link;
+#[cfg(test)]
+mod calendar_link_tests;
 pub(crate) mod callout_fold;
 #[cfg(test)]
 mod callout_ui_tests;
@@ -274,6 +280,9 @@ mod lfs_convert;
 mod link_preview;
 mod mail;
 mod media_index;
+mod migrate_caldav;
+#[cfg(test)]
+mod migrate_caldav_tests;
 mod outside_copy;
 mod property_edit;
 #[cfg(test)]
@@ -980,9 +989,15 @@ impl ShaleApp {
         // (a screenshot run has no one to wait for the load: it reads the vault here)
         crate::sinks::new_note::register();
         crate::addon_templates::register();
+        // the zones and the clock of this computer for the iCalendar module, before any event is read or made (EXT-190)
+        crate::calendar::ics::register_zones();
         let mut app = Self::build_with(opts, persist, persist.then_some(&cc.egui_ctx));
         // the one place the machine is read for the keyboard layout (KEY-066): `build`, which the tests use, has US
         app.default_layout = crate::keymap_view::default_layout();
+        // the calendars of an add-on are loaded and written through the extension host (EXT-195)
+        app.install_calendar_link();
+        // the CalDAV calendars of an older Shale move to the add-on, once (EXT-196)
+        app.migrate_caldav();
         // a screenshot run keeps the layout it starts with, so the pictures do not depend on what the keyboard is set to
         app.layout_follow = persist.then(|| crate::keymap_view::Follower::new(app.default_layout));
         if scripted {
@@ -1066,6 +1081,8 @@ impl ShaleApp {
     pub fn build(opts: Options, persist: bool) -> Self {
         crate::sinks::new_note::register();
         crate::addon_templates::register();
+        // the zones and the clock of this computer for the iCalendar module, before any event is read or made (EXT-190)
+        crate::calendar::ics::register_zones();
         let app = Self::build_with(opts, persist, None);
         #[cfg(test)]
         let app = app.with_silent_machine();
@@ -1078,6 +1095,8 @@ impl ShaleApp {
     pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
         crate::sinks::new_note::register();
         crate::addon_templates::register();
+        // the zones and the clock of this computer for the iCalendar module, before any event is read or made (EXT-190)
+        crate::calendar::ics::register_zones();
         Self::build_with(opts, persist, Some(window)).with_silent_machine()
     }
 
@@ -3174,18 +3193,14 @@ impl ShaleApp {
                 Err(e) => self.toast(e),
             },
             CalAction::Notice(m) => self.toast(m),
-            CalAction::NewEventAt(start) => {
-                let srcs = &self.calendar.sources;
-                let target = self.cal.last_event_calendar.as_ref().and_then(|id| srcs.iter().find(|s| s.id == *id)).or_else(|| srcs.iter().find(|s| s.enabled)).or_else(|| srcs.first()).map(|s| s.id.clone());
-                match target {
-                    Some(id) => {
-                        let mut d = crate::calendar::dialog::EventDialog::new_at(id, start);
-                        d.week_monday = self.cfg.calendar.week_starts_monday;
-                        self.modal = Some(Modal::event(d));
-                    }
-                    None => self.open_calendar_settings(),
+            CalAction::NewEventAt(start) => match self.event_calendar(None) {
+                Some(id) => {
+                    let mut d = crate::calendar::dialog::EventDialog::new_at(id, start);
+                    d.week_monday = self.cfg.calendar.week_starts_monday;
+                    self.modal = Some(Modal::event(d));
                 }
-            }
+                None => self.open_calendar_settings(),
+            },
             CalAction::Edit(occ) => {
                 let found = self.calendar.sources.get(occ.source).map(|s| s.id.clone()).zip(self.calendar.event(&occ).cloned());
                 if let Some((sid, ev)) = found {
@@ -3244,6 +3259,10 @@ impl ShaleApp {
                 true
             }
             CalDialogAction::Cancel => true,
+            CalDialogAction::OpenAddon(id) => {
+                self.open_addon_page(&id, None);
+                true
+            }
             CalDialogAction::Refresh => {
                 self.calendar.set_sources(d.sources.clone());
                 self.calendar.reload_local();

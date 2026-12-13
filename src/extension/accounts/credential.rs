@@ -7,12 +7,16 @@
 use super::model::Account;
 use crate::connect::{ConnectAccount, Credentials, Grant};
 use crate::extension::net::{Builder, NetAccount};
+use crate::logins::Login;
 use shale_source_protocol::{CredentialDecl, CredentialScheme};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
 /// What a request says when the keyring has no secret for the account.
 const NOT_STORED: &str = "no credential is stored for this account: type it again in Settings → Add-ons";
+
+/// What a request says when the keyring has no password for the login the account names (EXT-194).
+const LOGIN_NOT_STORED: &str = "no password is stored for the login of this account: type it again in Settings → Add-ons → Logins";
 
 /// Keeps `value` as the secret `field` of account `account` of add-on `addon`, or says why not: a keyring that is not there or
 /// refuses it is told, and the value is then kept nowhere (never in a file, EXT-104). Blocking: a keyring may ask for a
@@ -60,26 +64,35 @@ pub fn grant(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<Gr
     Ok(grant.approved(&crate::connector_hosts::approved(&key)))
 }
 
-/// What the connection service needs for `account` of add-on `addon` (EXT-062): the grant and the credentials the manifest
-/// declares. `Basic` reads its password from the keyring now, so this runs on the thread that answers a request, not the UI's.
-pub fn net_account(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<NetAccount, String> {
+/// What the connection service needs for `account` of add-on `addon` (EXT-062): the grant and the credentials the manifest declares.
+/// `login` is the login of the registry that the account names (EXT-194, `logins::login_of`): the account's server is then the login's (its `url`
+/// is already, `logins::resolve`) and a `Basic` credential is the login's user name and the password of the keyring entry `shale/login/<id>`,
+/// exactly as for the account's own secret; a login with no user name is a server that needs none. `Basic` reads its password from the keyring
+/// now, so this runs on the thread that answers a request, not the UI's.
+pub fn net_account(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<&Login>) -> Result<NetAccount, String> {
     let grant = grant(addon, decl, account)?;
-    let credentials = match &decl.scheme {
-        CredentialScheme::Token => Credentials::Token(token_source(addon, &account.id, &decl.field)),
-        CredentialScheme::Bearer => Credentials::Bearer(token_source(addon, &account.id, &decl.field)),
-        CredentialScheme::Basic => {
+    let credentials = match (&decl.scheme, login) {
+        (CredentialScheme::Basic, Some(login)) if login.user.trim().is_empty() => Credentials::None,
+        (CredentialScheme::Basic, Some(login)) => {
+            let password = crate::logins::secret(&login.id).ok_or(LOGIN_NOT_STORED)?;
+            Credentials::Basic { user: login.user.trim().to_string(), password }
+        }
+        (CredentialScheme::Token, _) => Credentials::Token(token_source(addon, &account.id, &decl.field)),
+        (CredentialScheme::Bearer, _) => Credentials::Bearer(token_source(addon, &account.id, &decl.field)),
+        (CredentialScheme::Basic, None) => {
             let user_field = decl.user_field.as_deref().ok_or("the manifest's basic credential names no user field")?;
             let user = account.values.get(user_field).and_then(|v| v.as_str()).map(str::trim).filter(|u| !u.is_empty()).ok_or_else(|| format!("the account has no {user_field}"))?;
             let password = crate::secrets::addon_secret(addon, &account.id, &decl.field).ok_or(NOT_STORED)?;
             Credentials::Basic { user: user.to_string(), password }
         }
-        CredentialScheme::Other(s) => return Err(format!("the credential scheme {s:?} is not one this Shale knows")),
+        (CredentialScheme::Other(s), _) => return Err(format!("the credential scheme {s:?} is not one this Shale knows")),
     };
     Ok(NetAccount { connect: ConnectAccount { grant, credentials }, streams: None })
 }
 
-/// The service's maker of the account's connection: `net_account` when a request names it.
-pub fn builder(addon: &str, decl: &CredentialDecl, account: &Account) -> Builder {
+/// The service's maker of the account's connection: `net_account` when a request names it. `login` is the registry's login the account names, as it is
+/// now; a login that was edited reaches the add-on's next requests through a new registration (`accounts::registration`).
+pub fn builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<Login>) -> Builder {
     let (addon, decl, account) = (addon.to_string(), decl.clone(), account.clone());
-    Arc::new(move || net_account(&addon, &decl, &account))
+    Arc::new(move || net_account(&addon, &decl, &account, login.as_ref()))
 }

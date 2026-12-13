@@ -21,6 +21,10 @@ pub enum SourceKind {
     /// a calendar on a CalDAV server
     /// (the password is kept in the system keyring when there is one; see `secrets`)
     Caldav { url: String, username: String, password: crate::secret::Secret },
+    /// a calendar that an add-on offers (EXT-195): `addon` is its id, `account` the id of the add-on's account (its server and login are the
+    /// account's, EXT-194) and `collection` the add-on's own id for the calendar. Which events it has is the add-on's; the store loads it by a
+    /// `sync` of the collection and writes it by `put` and `delete`.
+    Addon { addon: String, account: String, collection: String },
 }
 
 impl std::fmt::Debug for SourceKind {
@@ -28,6 +32,7 @@ impl std::fmt::Debug for SourceKind {
         match self {
             SourceKind::Local { file } => f.debug_struct("Local").field("file", file).finish(),
             SourceKind::Caldav { url, username, password } => f.debug_struct("Caldav").field("url", url).field("username", username).field("password", &http_curl::redacted(password.expose())).finish(),
+            SourceKind::Addon { addon, account, collection } => f.debug_struct("Addon").field("addon", addon).field("account", account).field("collection", collection).finish(),
         }
     }
 }
@@ -78,9 +83,11 @@ fn run_job(f: impl FnOnce() -> Result<String, String> + Send + 'static, ctx: Opt
     job
 }
 
+mod backend;
 mod reschedule;
 #[cfg(test)]
 mod reschedule_tests;
+pub use backend::{AddonCall, AddonLink, Synced, Unavailable};
 pub use reschedule::{Scope, UndoStep};
 
 /// What a started job stands for until it has ended (CAL-040).
@@ -103,20 +110,8 @@ pub(crate) struct Loaded {
     read_only: Option<bool>,
 }
 
-/// Where a calendar's events are written.
-#[derive(Clone)]
-enum Target {
-    /// `vault`: the root of the open vault, the base of the link check for a file inside it (SEC-056)
-    Local {
-        file: PathBuf,
-        name: String,
-        vault: Option<PathBuf>,
-    },
-    Dav {
-        url: String,
-        acct: Account,
-    },
-}
+/// Where a calendar's events are loaded from and written to (EXT-195): one backend for each kind of source.
+type Target = Arc<dyn backend::CalendarBackend>;
 
 fn local_read(file: &std::path::Path) -> Result<Vec<Event>, String> {
     match ics::read_file(file) {
@@ -156,26 +151,10 @@ fn local_write(file: &std::path::Path, vault: Option<&std::path::Path>, name: &s
 /// Write an event into a calendar. `parts`: the event first, then the other parts of the same
 /// series (changed single dates), which are always kept together. `in_place`: the event is
 /// already in this calendar and is replaced; otherwise it is created.
-/// For CalDAV: returns the event's address and new version tag.
+/// For a server: returns the event's address and new version tag.
 /// `before`: the event's parts as they were loaded (for the check against the server).
 fn write_to(target: &Target, parts: &[Event], in_place: bool, before: &[Event]) -> Result<Option<(String, Option<String>)>, String> {
-    let Some(e) = parts.first() else { return Ok(None) };
-    match target {
-        Target::Local { file, name, vault } => {
-            let mut evs = local_read(file)?;
-            evs.retain(|x| x.uid != e.uid);
-            evs.extend(parts.iter().map(|p| Event { href: None, etag: None, ..p.clone() }));
-            local_write(file, vault.as_deref(), name, &evs).map(|_| None)
-        }
-        Target::Dav { url, acct } => {
-            let existing = match (in_place, e.href.as_deref()) {
-                (true, Some(h)) => Some((h, e.etag.as_deref())),
-                (true, None) => return Err("the event's address on the server is unknown; refresh the calendar and try again".into()),
-                (false, _) => None,
-            };
-            dav::put_event(url, acct, parts, existing, before).map(Some)
-        }
-    }
+    target.write(parts, in_place, before)
 }
 
 /// Where the copy of a deleted event goes by default (`~/.local/share/shale/calendar-trash`).
@@ -209,10 +188,7 @@ fn keep_copy(trash: &std::path::Path, parts: &[Event]) -> Result<PathBuf, String
 /// A delete must not bring back a local calendar file that vanished after loading (CAL-021):
 /// nothing is kept and nothing is written. A save does create the file again.
 fn ensure_not_gone(target: &Target) -> Result<(), String> {
-    match target {
-        Target::Local { file, .. } if !file.exists() => Err("the calendar file is gone".into()),
-        _ => Ok(()),
-    }
+    target.check_present()
 }
 
 /// Remove an event from a calendar after a copy of `series` was kept. Returns where the copy is.
@@ -222,18 +198,7 @@ fn remove_from(target: &Target, e: &Event, trash: &std::path::Path, series: &[Ev
     let series: Vec<Event> = if series.is_empty() { vec![e.clone()] } else { series.to_vec() };
     ensure_not_gone(target)?;
     let copy = keep_copy(trash, &series)?;
-    match target {
-        Target::Local { file, name, vault } => {
-            let mut evs = local_read(file)?;
-            evs.retain(|x| x.uid != e.uid);
-            local_write(file, vault.as_deref(), name, &evs)
-        }
-        Target::Dav { acct, .. } => match &e.href {
-            Some(h) => dav::delete_event(h, acct, e.etag.as_deref(), &series),
-            None => Err("the event's address on the server is unknown; refresh the calendar and try again".into()),
-        },
-    }
-    .map(|_| copy)
+    target.remove(e, &series).map(|()| copy)
 }
 
 impl CalendarSource {
@@ -278,6 +243,11 @@ pub struct CalendarStore {
     /// what runs in the background, shared with the window: each load of a calendar is a task (JOB-033)
     pub busy: Busy,
     pub sources: Vec<CalendarSource>,
+    /// the way to the add-ons whose calendars are in `sources` (EXT-195); none: a calendar of an add-on says that it cannot be reached
+    link: Option<Arc<dyn AddonLink>>,
+    /// the server address and the user name of the login of each calendar of an add-on, by source id (EXT-194), which the shell keeps up to date: the
+    /// own addresses of the person (CAL-047) are those of an account, whoever's calendar it is
+    addon_logins: HashMap<String, (String, String)>,
     /// events per source id
     pub events: HashMap<String, Vec<Event>>,
     /// last error / info per source id
@@ -380,6 +350,8 @@ impl CalendarStore {
     pub fn new(sources: Vec<CalendarSource>, local_dir: PathBuf) -> Self {
         let mut s = CalendarStore {
             sources,
+            link: None,
+            addon_logins: HashMap::new(),
             events: HashMap::new(),
             status: HashMap::new(),
             busy: Busy::default(),
@@ -466,10 +438,10 @@ impl CalendarStore {
     /// only when it runs longer than [`LISTED_AFTER`] (JOB-022, JOB-033).
     fn start_sync(&mut self, id: &str, quiet: bool) {
         let Some(s) = self.sources.iter().find(|s| s.id == id && s.enabled).cloned() else { return };
-        let SourceKind::Caldav { url, username, password } = &s.kind else {
+        if s.is_local() {
             self.reload_local();
             return;
-        };
+        }
         self.last_sync.insert(s.id.clone(), Instant::now());
         #[cfg(test)]
         {
@@ -478,6 +450,14 @@ impl CalendarStore {
                 return;
             }
         }
+        // (the way to the add-on is made here, on the window's thread; a calendar whose add-on is off or not installed says so and keeps its events, EXT-187)
+        let backend = match self.backend_of(&s) {
+            Ok(b) => b,
+            Err(why) => {
+                self.status.insert(s.id.clone(), why);
+                return;
+            }
+        };
         let wait = if quiet { LISTED_AFTER } else { Duration::ZERO };
         let task = if self.running.contains_key(&s.id) { None } else { self.busy.begin_listed_after(CAL_SYNC.with(&s.id), format!("Syncing the calendar “{}”…", s.name), wait) };
         let Some(mut task) = task else {
@@ -487,13 +467,14 @@ impl CalendarStore {
         };
         let cancel = task.cancellable();
         let today = t::today();
-        let (from, to) = sync_window(today);
+        let window = sync_window(today);
         // the loaded range moves with the days: a calendar loaded on another day is loaded fully
         let known = self.known.get(&s.id).filter(|(_, day)| *day == today).map(|(tag, _)| tag.clone());
-        let (url, acct) = (url.clone(), Account { url: url.clone(), username: username.clone(), password: password.clone() });
+        // (a backend that sends only what changed is given what there is; the others read the whole window)
+        let current = if matches!(s.kind, SourceKind::Addon { .. }) { self.events.get(&s.id).cloned().unwrap_or_default() } else { Vec::new() };
         // the job records in the dispatcher of whoever started it (DEV-026, DEV-028)
         let dispatch = tracing::dispatcher::get_default(|d| d.clone());
-        let job = task.run(move || tracing::dispatcher::with_default(&dispatch, || load_calendar(&url, &acct, known.as_deref(), (from, to), &cancel)), || {});
+        let job = task.run(move || tracing::dispatcher::with_default(&dispatch, || backend.load(known.as_deref(), &current, window, &cancel)), || {});
         self.running.insert(s.id.clone(), job);
     }
 
@@ -668,13 +649,50 @@ impl CalendarStore {
         self.events.get(source_id).into_iter().flatten().filter(|x| x.uid == uid).cloned().collect()
     }
 
+    /// The backend of a calendar (EXT-195): made on the window's thread, used on a job's. An error says in words why the calendar cannot be reached now.
+    fn backend_of(&self, s: &CalendarSource) -> Result<Target, String> {
+        Ok(match &s.kind {
+            SourceKind::Local { file } => Arc::new(backend::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone() }),
+            SourceKind::Caldav { url, username, password } => Arc::new(backend::Dav { url: url.clone(), acct: Account { url: url.clone(), username: username.clone(), password: password.clone() } }),
+            SourceKind::Addon { addon, account, collection } => backend::of_addon(self.link.as_ref(), addon, account, collection)?,
+        })
+    }
+
     fn target(&self, id: &str) -> Result<(Target, String), String> {
         let s = self.sources.iter().find(|s| s.id == id).ok_or("that calendar is no longer configured")?;
-        let t = match &s.kind {
-            SourceKind::Local { file } => Target::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone() },
-            SourceKind::Caldav { url, username, password } => Target::Dav { url: url.clone(), acct: Account { url: url.clone(), username: username.clone(), password: password.clone() } },
-        };
-        Ok((t, s.name.clone()))
+        Ok((self.backend_of(s)?, s.name.clone()))
+    }
+
+    /// The way to the add-ons whose calendars the store holds (EXT-195); the shell sets it once, and a calendar of an add-on loads when the
+    /// next timer or `Sync now` asks.
+    pub fn set_link(&mut self, link: Arc<dyn AddonLink>) {
+        self.link = Some(link);
+    }
+
+    /// Tells the store the server and the user name of the login of each calendar of an add-on (EXT-194, CAL-047), by source id.
+    pub fn set_addon_logins(&mut self, logins: HashMap<String, (String, String)>) {
+        if self.addon_logins != logins {
+            self.addon_logins = logins;
+        }
+    }
+
+    /// The server address and the user name that a calendar is reached with: those of a CalDAV calendar, and the login's for a calendar of an add-on.
+    pub fn server_login(&self, s: &CalendarSource) -> Option<(String, String)> {
+        match &s.kind {
+            SourceKind::Caldav { url, username, .. } => Some((url.clone(), username.clone())),
+            SourceKind::Addon { .. } => self.addon_logins.get(&s.id).cloned(),
+            SourceKind::Local { .. } => None,
+        }
+    }
+
+    /// Why the calendar `id` cannot be used now, for the note under it: its add-on is not installed or is switched off (EXT-187); none for a calendar
+    /// of a file or a server, and for one whose add-on is there.
+    pub fn unavailable(&self, id: &str) -> Option<Unavailable> {
+        let SourceKind::Addon { addon, .. } = &self.sources.iter().find(|s| s.id == id)?.kind else { return None };
+        match &self.link {
+            Some(link) => link.unavailable(addon),
+            None => Some(Unavailable { note: format!("The add-on {addon} is not available."), addon: addon.clone(), button: String::new() }),
+        }
     }
 
     /// Save an event in the background.
@@ -725,20 +743,14 @@ impl CalendarStore {
             move || {
                 // only a move is a flow of its own here; saving in place is `caldav_put` (DEV-028)
                 let _flow = moved_from.is_some().then(|| tracing::info_span!("flow.caldav_move", peer = "calendar").entered());
-                let write = match &target {
-                    Target::Local { .. } => tracing::info_span!("flow.caldav_move.write_new", peer = "disk"),
-                    Target::Dav { .. } => tracing::info_span!("flow.caldav_move.write_new", peer = "caldav"),
-                };
+                let write = tracing::info_span!("flow.caldav_move.write_new", peer = target.peer());
                 let written = write.in_scope(|| write_to(&target, &parts, in_place, &before)).map_err(|e| format!("Could not save to “{target_name}”: {e}"))?;
                 if let Some((href, etag)) = written {
                     fixes.lock().unwrap().push((fix_source, uid, href, etag));
                 }
                 if let Some(((old_target, old_name), old)) = moved_from {
                     // the event is safe in the new calendar either way
-                    let remove = match &old_target {
-                        Target::Local { .. } => tracing::info_span!("flow.caldav_move.remove_old", peer = "disk"),
-                        Target::Dav { .. } => tracing::info_span!("flow.caldav_move.remove_old", peer = "caldav"),
-                    };
+                    let remove = tracing::info_span!("flow.caldav_move.remove_old", peer = old_target.peer());
                     return Ok(match remove.in_scope(|| remove_from(&old_target, &old, &trash, &old_series)) {
                         Ok(_) => format!("Moved to “{target_name}”"),
                         Err(e) => format!("⚠ Saved to “{target_name}”, but could not remove it from “{old_name}”: {e}. The event is now in both calendars."),
