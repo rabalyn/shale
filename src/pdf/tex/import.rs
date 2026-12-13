@@ -277,10 +277,23 @@ fn valid_ins_name(name: &str) -> bool {
     name.ends_with(".ins") && !name.starts_with(['-', '.']) && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
 }
 
+/// The folders docstrip writes in (SEC-060): its own folder and `scratch`, which holds the font cache (`TEXMFVAR` and
+/// `TEXMFCACHE`) and the temporary folder (`TMPDIR`) that are returned too.
+pub(super) fn docstrip_folders(dir: &Path, scratch: &Path) -> (Vec<PathBuf>, PathBuf, PathBuf) {
+    (vec![dir.to_path_buf(), scratch.to_path_buf()], scratch.join("var"), scratch.join("tmp"))
+}
+
 /// Run docstrip (`program` on an `.ins` file: LuaLaTeX for what is found in an archive, plain
 /// `pdftex` for a catalogue entry's `ins` list, as the test ground does) in the folder of the file.
-fn docstrip(engine: &Engine, program: &str, handle: &Handle, dir: &Path, ins: &str) -> Result<(), String> {
-    let mut cmd = engine.tool(program, &Tool { write: &[dir.to_path_buf()], timeout: Some(DOCSTRIP_TIMEOUT), ..Tool::default() });
+/// LuaLaTeX needs a font cache it can write in, so the run gets a private one (and a temporary folder) in `scratch`,
+/// a folder of its own beside the files of the set: whatever it keeps there is never copied into the vault (TEX-112).
+pub(super) fn docstrip(engine: &Engine, program: &str, handle: &Handle, dir: &Path, scratch: &Path, ins: &str) -> Result<(), String> {
+    let (write, var, tmp) = docstrip_folders(dir, scratch);
+    for d in [&var, &tmp] {
+        std::fs::create_dir_all(d).map_err(|e| format!("docstrip could not start ({} could not be made: {e})", d.display()))?;
+    }
+    let mut cmd = engine.tool(program, &Tool { write: &write, tmp: Some(&tmp), timeout: Some(DOCSTRIP_TIMEOUT), ..Tool::default() });
+    super::engine::private_font_cache(&mut cmd, &var);
     cmd.current_dir(dir).env("openout_any", "p").args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", ins]);
     let run = proc::run(cmd, DOCSTRIP_TIMEOUT, Some(&handle.cancel), |_| {}).map_err(|e| format!("docstrip could not be started ({e}); check Settings → LaTeX"))?;
     match run.ending {
@@ -338,9 +351,11 @@ fn build(src: &Path, out: &Path, source: Source, derived_name: Option<String>, r
         What::Catalogue(entry) => Some(*entry),
         _ => None,
     };
+    // docstrip's private cache and temporary folder: beside `out`, so that nothing of them is a file of the set
+    let scratch = out.with_file_name("docstrip");
     match asked.filter(|e| e.is_adapter()) {
-        Some(entry) => lay_out(entry, src, out, req, handle, notify)?,
-        None => discover(src, &tex, req, handle, notify)?,
+        Some(entry) => lay_out(entry, src, out, &scratch, req, handle, notify)?,
+        None => discover(src, &tex, &scratch, req, handle, notify)?,
     }
     // the entry that was asked for, or the one these files are (a tuda-ci from CTAN, from a folder)
     let known = asked.or_else(|| catalogue::recognise(&tex));
@@ -401,7 +416,7 @@ fn check_cancelled(handle: &Handle) -> Result<(), String> {
 /// A set from an archive Shale knows nothing about, or the whole of tuda-ci: docstrip makes the
 /// class files when there are only `.dtx` and `.ins`, and the shallowest folder with class or
 /// package files is copied into `tex/`.
-fn discover(src: &Path, tex: &Path, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<(), String> {
+fn discover(src: &Path, tex: &Path, scratch: &Path, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<(), String> {
     // no class files, only .ins and .dtx: make them with docstrip
     let mut all = vec![];
     files_below(src, src, &mut all);
@@ -417,7 +432,7 @@ fn discover(src: &Path, tex: &Path, req: &Request, handle: &Handle, notify: &dyn
                 if !valid_ins_name(&name) {
                     return Err(format!("{} cannot be run through docstrip (an odd file name)", ins.display()));
                 }
-                docstrip(engine, "lualatex", handle, &src.join(ins).parent().map(Path::to_path_buf).unwrap_or_else(|| src.to_path_buf()), &name)?;
+                docstrip(engine, "lualatex", handle, &src.join(ins).parent().map(Path::to_path_buf).unwrap_or_else(|| src.to_path_buf()), scratch, &name)?;
             }
         }
     }
@@ -547,7 +562,7 @@ fn graphics_names(text: &str) -> (Vec<String>, Vec<String>) {
 /// A set of a catalogue entry that names what to copy (TEX-081): the pairs of `copy` from the
 /// fetched files into the set (files and folders of any type, logos included), Shale's wrapper
 /// files in `tex/`, and the entry's `.ins` files run with plain `pdftex` in their folders.
-fn lay_out(entry: &Entry, src: &Path, out: &Path, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<(), String> {
+fn lay_out(entry: &Entry, src: &Path, out: &Path, scratch: &Path, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<(), String> {
     for [from, to] in &entry.upstream.copy {
         check_cancelled(handle)?;
         let (from_path, to_path) = (src.join(from), out.join(to));
@@ -578,7 +593,7 @@ fn lay_out(entry: &Entry, src: &Path, out: &Path, req: &Request, handle: &Handle
             if !valid_ins_name(&name) || !path.is_file() {
                 return Err(format!("{ins} cannot be run through docstrip (it is not there, or an odd file name)"));
             }
-            docstrip(engine, "pdftex", handle, path.parent().unwrap_or(out), &name)?;
+            docstrip(engine, "pdftex", handle, path.parent().unwrap_or(out), scratch, &name)?;
         }
     }
     Ok(())

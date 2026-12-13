@@ -305,6 +305,12 @@ pub fn missing_packages(kpsewhich_output: &str) -> Vec<String> {
     CHECKED.iter().filter(|(_, file)| !found.contains(file)).map(|(pkg, _)| pkg.to_string()).collect()
 }
 
+/// Point the font cache of a LuaTeX run (luaotfload stops with "no writeable cache path" without one it can write in)
+/// at `var`, a folder the run's sandbox may write in (SEC-060): a private cache, the TeX as it is is left alone.
+pub fn private_font_cache(cmd: &mut Command, var: &Path) {
+    cmd.env("TEXMFVAR", var).env("TEXMFCACHE", var);
+}
+
 /// Look at a TeX: its kernel date (a probe document), `biber`, and the packages the templates
 /// need. `Err` says in words why it cannot be used; missing packages are not an error here.
 pub fn probe(mut engine: Engine) -> Result<Engine, String> {
@@ -316,7 +322,8 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     std::fs::create_dir_all(&tmp).map_err(|e| format!("no temporary folder ({e})"))?;
     let here = [work.path().to_path_buf()];
     let mut cmd = engine.tool("lualatex", &Tool { write: &here, tmp: Some(&tmp), ..Tool::default() });
-    cmd.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", r"\typeout{SHALE-KERNEL \fmtversion}\stop"]).current_dir(work.path()).env("TEXMFVAR", work.path().join("var")).env("TEXMFCACHE", work.path().join("var"));
+    cmd.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", r"\typeout{SHALE-KERNEL \fmtversion}\stop"]).current_dir(work.path());
+    private_font_cache(&mut cmd, &work.path().join("var"));
     let run = proc::run(cmd, PROBE_TIMEOUT, None, |_| {}).map_err(|e| format!("lualatex could not be started ({e})"))?;
     let kernel = parse_kernel(&run.tail_text()).ok_or_else(|| format!("lualatex did not tell its LaTeX kernel ({})", run.tail.last().map_or("no output", String::as_str)))?;
     if kernel.as_str() < MIN_KERNEL {

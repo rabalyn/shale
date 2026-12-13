@@ -4,7 +4,7 @@
 //! cached pinned archive in the container tests (`env_tests`) and against GitHub in `tex_import_*`.
 
 use super::import::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
 mod fake {
@@ -87,6 +87,44 @@ mod fake {
 
     fn unchanged(before: &[String], v: &Path) {
         assert_eq!(listing(v), before, "the vault is as it was");
+    }
+
+    /// The value of one variable in the environment a fake program wrote down (`env`), as a path.
+    fn env_path(f: &Fake, name: &str) -> PathBuf {
+        let prefix = format!("{name}=");
+        PathBuf::from(f.get("env").lines().find_map(|l| l.strip_prefix(prefix.as_str())).unwrap_or_else(|| panic!("{name} is set: {}", f.get("env"))))
+    }
+
+    // spec: TEX-112, SEC-060
+    #[test]
+    fn tex_112_docstrip_gets_a_private_font_cache_in_a_writable_folder_beside_the_set() {
+        use crate::pdf::tex::engine::private_font_cache;
+        use crate::pdf::tex::tool_policy::{engine_tool, Tool};
+        let f = Fake::new("imp-cache");
+        let src = tuda_folder("imp-cache-src");
+        let v = vault("imp-cache");
+        run(&request(&v, What::Local(src.to_path_buf()), Some(docstrip_engine(&f)))).unwrap();
+        // the cache and the temporary folder are in one scratch folder, the same for the three variables
+        let (var, cache, tmp) = (env_path(&f, "TEXMFVAR"), env_path(&f, "TEXMFCACHE"), env_path(&f, "TMPDIR"));
+        assert_eq!(var, cache);
+        let scratch = var.parent().unwrap();
+        assert!(var.ends_with(Path::new("docstrip").join("var")) && tmp == scratch.join("tmp"), "{} {}", var.display(), tmp.display());
+        // the scratch folder is a writable folder of the sandbox policy of that run
+        let (write, v_dir, t_dir) = docstrip_folders(Path::new("work/src/tex"), scratch);
+        assert_eq!((v_dir.as_path(), t_dir.as_path()), (var.as_path(), tmp.as_path()));
+        let engine = f.engine();
+        let policy = engine_tool(&engine, &Tool { write: &write, tmp: Some(&t_dir), ..Tool::default() }, None);
+        for folder in [&v_dir, &t_dir] {
+            assert!(policy.write.iter().any(|w| folder.starts_with(w)), "{} is written in: {:?}", folder.display(), policy.write);
+        }
+        let mut probe = std::process::Command::new("true");
+        private_font_cache(&mut probe, &v_dir);
+        let set: Vec<_> = probe.get_envs().filter_map(|(k, v)| v.map(|v| (k.to_string_lossy().into_owned(), PathBuf::from(v)))).collect();
+        assert_eq!(set, [("TEXMFVAR".to_string(), v_dir.clone()), ("TEXMFCACHE".to_string(), v_dir)]);
+        // nothing of it is in the set that was copied into the vault, nor in the source folder
+        for l in listing(&v).into_iter().chain(listing(&src)) {
+            assert!(!l.split('/').any(|part| matches!(part, "var" | "tmp" | "docstrip" | "luatex-cache")), "{l} is a cache or temporary file");
+        }
     }
 
     // spec: TEX-006
@@ -436,6 +474,7 @@ mod fake {
         assert_eq!(f.get("args").trim(), "-interaction=nonstopmode -halt-on-error -no-shell-escape uni.ins");
         assert!(f.get("pwd").trim().ends_with("/out/tex/gen"), "docstrip ran in the folder of the .ins: {}", f.get("pwd"));
         assert!(f.get("env").lines().any(|l| l == "openout_any=p"));
+        assert!(env_path(&f, "TEXMFVAR").ends_with(Path::new("docstrip").join("var")), "the catalogue's docstrip has the private cache too (TEX-112)");
         // what is written down
         let s = scan(&v).remove(0).info.unwrap();
         assert_eq!(s.meta.catalogue.as_deref(), Some("uni-test"));
@@ -665,4 +704,31 @@ fn sec_056_a_linked_templates_folder_gets_no_set_placed_behind_it() {
     let req = Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), engine: None, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) };
     assert!(import(&req, &Handle::default(), &|| {}).is_err());
     assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0, "nothing was made behind the link");
+}
+
+/// The real LuaLaTeX of the container, started as the sandbox of SEC-060 starts it: a read-only system, one writable folder.
+fn read_only_container_engine(work: &Path) -> crate::pdf::tex::engine::Engine {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tex-env/tex-env.sh");
+    let mut e = crate::pdf::tex::engine::Engine::new(crate::pdf::tex::engine::Kind::System, PathBuf::new());
+    e.wrapper = vec!["sh".into(), script.to_string_lossy().into_owned(), "exec-ro".into(), work.to_string_lossy().into_owned(), "--".into()];
+    e
+}
+
+// spec: TEX-112, SEC-060
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_tex_112_docstrip_runs_in_a_read_only_container_with_a_private_font_cache() {
+    use crate::pdf::tex::install::Handle;
+    crate::env_lock::hold();
+    // the folder the container mounts: the sources and the scratch folder of docstrip are in it, nothing else is writable
+    let root = crate::fsutil::private_temp_root("shale-tex").unwrap();
+    let work = test_dir::TestDir::new_in(&root, "docstrip-ro");
+    let (src, scratch) = (work.join("src"), work.join("docstrip"));
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("t.ins"), "\\input docstrip.tex\n\\keepsilent\n\\generate{\\file{t.sty}{\\from{t.dtx}{package}}}\n\\endbatchfile\n").unwrap();
+    std::fs::write(src.join("t.dtx"), "% \\iffalse\n%<*package>\n\\ProvidesPackage{t}[2026/01/01 test]\n%</package>\n% \\fi\n").unwrap();
+    docstrip(&read_only_container_engine(&work), "lualatex", &Handle::default(), &src, &scratch, "t.ins").unwrap_or_else(|e| panic!("docstrip failed in the read-only container: {e}"));
+    let sty = std::fs::read_to_string(src.join("t.sty")).expect("docstrip made t.sty");
+    assert!(sty.contains("\\ProvidesPackage{t}"), "{sty}");
+    assert!(scratch.join("var").is_dir() && scratch.join("tmp").is_dir(), "the private folders were made");
 }
