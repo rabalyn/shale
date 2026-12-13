@@ -158,7 +158,7 @@ fn ext_162_the_session_secret_travels_in_account_open_and_back_and_is_never_prin
 // spec: EXT-162
 #[test]
 fn ext_162_a_host_that_appears_at_run_time_asks_with_net_allow_and_is_checked_for_shape() {
-    let ok = NetAllow { account: "acct".into(), host: "matrix-client.example.org".into(), port: 443 };
+    let ok = NetAllow::grant("acct", "matrix-client.example.org", 443);
     round_trip(&ok);
     ok.validate().unwrap();
     for bad in [
@@ -235,4 +235,27 @@ fn ext_162_a_1_2_chat_add_on_talks_to_the_recording_host_and_its_batches_arrive_
     apply_order(&mut order, &batches[0]);
     assert_eq!(order, ["$a", "$b"]);
     assert_eq!(batches[0].upserts.iter().filter_map(ChatEvent::from_item).map(|e| e.event_id).collect::<Vec<_>>(), ["$a", "$b"]);
+}
+
+// spec: EXT-172
+#[test]
+fn ext_172_net_allow_says_why_it_asks_and_an_older_message_is_a_grant() {
+    // the three added fields are optional: a message without them is a grant, and a grant prints none of them
+    let old: NetAllow = serde_json::from_str(r#"{"account":"acct","host":"cdn.example.org","port":443}"#).unwrap();
+    assert_eq!(old, NetAllow::grant("acct", "cdn.example.org", 443));
+    assert_eq!(serde_json::to_value(&old).unwrap(), serde_json::json!({"account": "acct", "host": "cdn.example.org", "port": 443, "reason": "grant"}));
+    // a redirect names where it came from and whether the request had a body, and round-trips
+    let redirect = NetAllow::redirect("acct", "cdn.example.org", 443, "matrix.example.org:443", true);
+    redirect.validate().unwrap();
+    let json = serde_json::to_value(&redirect).unwrap();
+    assert_eq!(json, serde_json::json!({"account": "acct", "host": "cdn.example.org", "port": 443, "reason": "redirect", "from": "matrix.example.org:443", "with_body": true}));
+    assert_eq!(serde_json::from_value::<NetAllow>(json).unwrap(), redirect);
+    // a reason this version does not know is read as a name and refused by the check
+    let odd: NetAllow = serde_json::from_str(r#"{"account":"acct","host":"cdn.example.org","port":443,"reason":"teleport"}"#).unwrap();
+    assert_eq!(odd.reason, NetAllowReason::Other("teleport".into()));
+    assert!(odd.validate().is_err());
+    assert!(NetAllow { from: Some("x".repeat(400)), ..redirect }.validate().is_err());
+    // the answer: an empty object is a plain yes, `as_address` is the one that lets a body go on
+    assert_eq!(serde_json::from_str::<NetAllowAnswer>("{}").unwrap(), NetAllowAnswer { as_address: false });
+    assert_eq!(serde_json::from_str::<NetAllowAnswer>(r#"{"as_address":true}"#).unwrap(), NetAllowAnswer { as_address: true });
 }

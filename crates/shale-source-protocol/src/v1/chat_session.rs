@@ -213,14 +213,57 @@ impl Validate for AccountSession {
     }
 }
 
+open_enum! {
+    /// Why a host is asked for (`net/allow`, feature `net-allow`, EXT-172): a host that goes on the account's list, or the target of a redirect that the client
+    /// did not follow because the host is not on it. The host words its question by it.
+    NetAllowReason {
+        Grant = "grant",
+        Redirect = "redirect",
+    }
+}
+
+fn reason_grant() -> NetAllowReason {
+    NetAllowReason::Grant
+}
+
 /// The params of `net/allow` (feature `net-allow`, EXT-172): a host the add-on learned while the account is open (a delegation `.well-known`, the account
-/// service, a media host). The host checks it with the broker's rules before the next `net/connect` and answers [`ChatAck`](super::ChatAck), or an error
-/// of the code [`NET_ALLOW_REFUSED`] that says why.
+/// service, a media host), or the target of a redirect. The host checks it with the broker's rules before the next `net/connect` and answers
+/// [`NetAllowAnswer`] (an empty answer is a plain yes), or an error of the code [`NET_ALLOW_REFUSED`] that says why. For a redirect the host turns it into
+/// its question "Allow redirects to …"; the add-on does not wait, it fails the request at once ("asks first") and learns the answer for the next try.
+/// The three added fields are optional and older hosts ignore them: `reason` (default `grant`), `from` (the `host:port` the request was sent on from, for a
+/// redirect) and `with_body` (the redirect was a 307 or 308 of a request that has a body, which is only sent on when the person says the target is the
+/// server's new address).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetAllow {
     pub account: String,
     pub host: String,
     pub port: u16,
+    #[serde(default = "reason_grant")]
+    pub reason: NetAllowReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub with_body: bool,
+}
+
+impl NetAllow {
+    /// A host that goes on the account's list.
+    pub fn grant(account: &str, host: &str, port: u16) -> NetAllow {
+        NetAllow { account: account.to_string(), host: host.to_string(), port, reason: NetAllowReason::Grant, from: None, with_body: false }
+    }
+
+    /// The target of a redirect from `from` (`host:port`).
+    pub fn redirect(account: &str, host: &str, port: u16, from: &str, with_body: bool) -> NetAllow {
+        NetAllow { account: account.to_string(), host: host.to_string(), port, reason: NetAllowReason::Redirect, from: Some(from.to_string()), with_body }
+    }
+}
+
+/// The answer to `net/allow`: yes. `as_address` says the person gave the host as **the new address of the server** (the one answer that lets a request with a
+/// body be sent on, SEC-066); an empty object is a plain yes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetAllowAnswer {
+    #[serde(default)]
+    pub as_address: bool,
 }
 
 impl Validate for NetAllow {
@@ -232,6 +275,12 @@ impl Validate for NetAllow {
         }
         if self.port == 0 {
             return Err(fail("net.allow.port", "is 0"));
+        }
+        if let NetAllowReason::Other(r) = &self.reason {
+            return Err(fail("net.allow.reason", format!("{r:?} is not a reason that this version knows")));
+        }
+        if let Some(from) = &self.from {
+            check_text("net.allow.from", from, 300)?;
         }
         Ok(())
     }
