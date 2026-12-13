@@ -2,7 +2,7 @@
 
 use crate::keys::Chord;
 use crate::vim::Mode;
-use eframe::egui::{Event, Key, Modifiers};
+use eframe::egui::{Event, ImeEvent, Key, Modifiers};
 use std::collections::VecDeque;
 
 /// The most chips on screen.
@@ -12,6 +12,11 @@ pub const LIFE: f64 = 2.0;
 /// The part of a chip's life in which it fades.
 pub const FADE: f64 = 0.5;
 
+/// The characters of a run of typing that a chip shows at most; a longer run is cut at the front with `…` (KEY-085).
+pub const RUN_SHOWN: usize = 24;
+/// How many characters of a run are kept (more than [`RUN_SHOWN`], so that a cut is known).
+const RUN_KEPT: usize = 2 * RUN_SHOWN;
+
 /// One key pressed (not a repeat, no modifier key by itself).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Press {
@@ -19,18 +24,35 @@ pub struct Press {
     pub mods: Modifiers,
 }
 
-impl Press {
-    /// The presses among the events of a frame.
-    pub fn of_events(events: &[Event]) -> Vec<Press> {
+/// One thing the user did in a frame, in the order of the events: a key pressed, or text typed (KEY-085).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Input {
+    Key(Press),
+    /// text that was really typed: `Event::Text` (letters, dead keys) and the commit of an input method
+    Text(String),
+}
+
+impl Input {
+    /// The inputs among the events of a frame. A paste, a copy and a cut take the key away (egui-winit makes `Event::Paste` of
+    /// Ctrl+V and no key event, no text), so they are the chord they came from; the pasted text is not typed text.
+    pub fn of_events(events: &[Event]) -> Vec<Input> {
+        let chord = |key| Input::Key(Press { key, mods: Modifiers::COMMAND });
         events
             .iter()
             .filter_map(|e| match e {
-                Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !crate::keys::is_modifier_key(*key) => Some(Press { key: *key, mods: *modifiers }),
+                Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !crate::keys::is_modifier_key(*key) => Some(Input::Key(Press { key: *key, mods: *modifiers })),
+                Event::Text(t) => Some(Input::Text(t.clone())),
+                Event::Ime(ImeEvent::Commit(t)) => Some(Input::Text(t.clone())),
+                Event::Paste(_) | Event::PasteImage(_) => Some(chord(Key::V)),
+                Event::Copy => Some(chord(Key::C)),
+                Event::Cut => Some(chord(Key::X)),
                 _ => None,
             })
             .collect()
     }
+}
 
+impl Press {
     /// A key that has a name of its own and types no character (Enter, Esc, Tab, the arrows, Backspace, F5, ...).
     fn is_named(self) -> bool {
         use Key::*;
@@ -40,11 +62,6 @@ impl Press {
 
     fn has_command(self) -> bool {
         self.mods.ctrl || self.mods.command || self.mods.alt || self.mods.mac_cmd
-    }
-
-    /// Does this press type a character (a letter, a digit, a sign, Space, with at most Shift)? Then the text shows it, not a chip.
-    fn types_text(self) -> bool {
-        !self.is_named() && !self.has_command()
     }
 
     /// The chord in the app's notation: `Ctrl+S`, `Esc`, `Shift+Tab`; `Cmd+` and `Opt+` on a Mac.
@@ -82,6 +99,18 @@ fn mode_name(mode: Mode) -> &'static str {
 struct Chip {
     text: String,
     born: f64,
+    /// the last characters typed, for a chip of typed text (a run of typing, KEY-085); `None` for a chord
+    run: Option<String>,
+}
+
+/// What a run of typing shows: the last [`RUN_SHOWN`] characters, with `…` in front when there were more.
+fn run_text(run: &str) -> String {
+    let n = run.chars().count();
+    if n <= RUN_SHOWN {
+        return run.to_string();
+    }
+    let tail: String = run.chars().skip(n - RUN_SHOWN).collect();
+    format!("…{tail}")
 }
 
 /// What to draw: the chips from the oldest to the newest with their opacity (0 to 1), and the line of vim or of a sequence
@@ -107,23 +136,38 @@ pub struct OverlayState {
     sequence: Option<String>,
     /// `VimSnap::finished` of the last frame, while vim was on
     finished: Option<u64>,
+    /// the vim mode of the last frame, while vim was on: typed text counts only when it was insert mode (or no vim) before the keys
+    mode: Option<Mode>,
 }
 
 impl OverlayState {
-    /// One frame: the keys pressed in it, vim's state after it, the sequence the keymap waits in, and the time.
-    pub fn feed(&mut self, presses: &[Press], vim: Option<&VimSnap>, sequence: Option<&str>, secret: bool, mac: bool, now: f64) {
+    /// One frame: what was pressed and typed in it, vim's state after it, the sequence the keymap waits in, and the time.
+    pub fn feed(&mut self, inputs: &[Input], vim: Option<&VimSnap>, sequence: Option<&str>, secret: bool, mac: bool, now: f64) {
         if secret {
-            // nothing of this time is kept, and nothing that was shown before stays
-            *self = OverlayState { finished: vim.map(|v| v.finished), ..OverlayState::default() };
+            // nothing of this time is kept, and nothing that was shown before stays: a run of typing is dropped with the chips
+            *self = OverlayState { finished: vim.map(|v| v.finished), mode: vim.map(|v| v.mode), ..OverlayState::default() };
             return;
         }
         self.chips.retain(|c| now - c.born < LIFE);
         let first_new = self.chips.len();
-        let shown: Vec<&Press> = presses.iter().filter(|p| !p.types_text()).collect();
-        for p in &shown {
-            self.push(p.text(mac), now);
+        // typed text shows in a text field and in vim's insert mode; vim's commands and the keys of a sequence are not typing
+        let text_ok = self.mode.or(vim.map(|v| v.mode)).is_none_or(|m| m == Mode::Insert) && sequence.is_none() && self.sequence.is_none();
+        let mut after_chord = false;
+        for input in inputs {
+            match input {
+                Input::Key(p) => {
+                    after_chord = p.has_command();
+                    if p.is_named() || after_chord {
+                        self.push(p.text(mac), now);
+                    }
+                }
+                // the text a chord left behind (Opt+E on a Mac) is part of the chord
+                Input::Text(t) if text_ok && !after_chord => self.type_text(t, now),
+                Input::Text(_) => {}
+            }
         }
-        self.sequence_step(presses, sequence, mac, now);
+        let presses: Vec<Press> = inputs.iter().filter_map(|i| if let Input::Key(p) = i { Some(*p) } else { None }).collect();
+        self.sequence_step(&presses, sequence, mac, now);
         // a command that vim finished is one chip with its notation, in place of the keys of this frame
         let finished = vim.map(|v| v.finished);
         if let (Some(v), Some(before)) = (vim, self.finished) {
@@ -135,6 +179,29 @@ impl OverlayState {
             }
         }
         self.finished = finished;
+        self.mode = vim.map(|v| v.mode);
+    }
+
+    /// Typed text goes on the run that is the newest chip (its fade starts again), or starts a new chip; a chord pushed since ended
+    /// the run, because it is the newest chip then.
+    fn type_text(&mut self, text: &str, now: f64) {
+        let text: String = text.chars().filter(|c| !c.is_control()).collect();
+        if text.is_empty() {
+            return;
+        }
+        if let Some(chip) = self.chips.back_mut() {
+            if let Some(run) = chip.run.as_mut() {
+                run.push_str(&text);
+                let n = run.chars().count();
+                if n > RUN_KEPT {
+                    *run = run.chars().skip(n - RUN_KEPT).collect();
+                }
+                chip.text = run_text(run);
+                chip.born = now;
+                return;
+            }
+        }
+        self.push_chip(Chip { text: run_text(&text), born: now, run: Some(text) });
     }
 
     /// A sequence of the keymap (`Space f f`, `Ctrl+K Ctrl+0`) is one chip when it ends; while it waits the overlay shows it.
@@ -146,7 +213,7 @@ impl OverlayState {
                     // the sequence is done (or broken) by the key of this frame: the keys it was made of are one chip
                     let last = presses[0].text(mac);
                     let parts: Vec<&str> = prev.split(' ').collect();
-                    while self.chips.back().is_some_and(|c| c.text == last || parts.contains(&c.text.as_str())) {
+                    while self.chips.back().is_some_and(|c| c.run.is_none() && (c.text == last || parts.contains(&c.text.as_str()))) {
                         self.chips.pop_back();
                     }
                     self.push(format!("{prev} {last}"), now);
@@ -162,7 +229,11 @@ impl OverlayState {
     }
 
     fn push(&mut self, text: String, now: f64) {
-        self.chips.push_back(Chip { text, born: now });
+        self.push_chip(Chip { text, born: now, run: None });
+    }
+
+    fn push_chip(&mut self, chip: Chip) {
+        self.chips.push_back(chip);
         while self.chips.len() > MAX_CHIPS {
             self.chips.pop_front();
         }
