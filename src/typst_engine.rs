@@ -151,7 +151,7 @@ mod tests {
     // spec: EXT-226
     #[test]
     fn ext_226_the_errors_of_the_export_are_the_messages_of_the_compiler_a_cancel_and_the_reason_otherwise() {
-        let diagnostic = |level, text: &str| Diagnostic { level, file: None, line: None, text: text.to_string() };
+        let diagnostic = |level, text: &str| Diagnostic { level, file: None, line: None, text: text.to_string(), missing: None };
         let failed = EngineError::Failed { message: "first".into(), diagnostics: vec![diagnostic(DiagnosticLevel::Error, "a"), diagnostic(DiagnosticLevel::Warning, "w"), diagnostic(DiagnosticLevel::Error, "b")] };
         assert_eq!(errors_of(failed), ["a", "b"], "the errors, not the warnings");
         assert_eq!(errors_of(EngineError::Failed { message: "only the message".into(), diagnostics: Vec::new() }), ["only the message"]);

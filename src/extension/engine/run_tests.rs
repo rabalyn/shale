@@ -47,7 +47,7 @@ fn rejected(r: Result<super::run::CompiledPdf, EngineError>) -> String {
 #[test]
 fn ext_226_a_finished_compile_gives_its_pdf_pages_and_warnings_and_the_folders_are_gone() {
     let (dir, mut job, base) = rig("engine-run-done", (60, 100, 1 << 20));
-    let diagnostics = vec![Diagnostic { level: DiagnosticLevel::Warning, file: Some("main.typ".into()), line: Some(3), text: "see [[Private note]]\u{202e} and file:///etc/passwd\nmore".into() }];
+    let diagnostics = vec![Diagnostic { level: DiagnosticLevel::Warning, file: Some("main.typ".into()), line: Some(3), text: "see [[Private note]]\u{202e} and file:///etc/passwd\nmore".into(), missing: None }];
     let value = serde_json::to_value(EngineResult::done(2, diagnostics)).unwrap();
     let (launcher, seen) = fake(Script { progress: true, ..answering(value, Out::Bytes(PDF.to_vec())) });
     job.input.put_text("refs.bib", b"@book{a}").unwrap();
@@ -104,7 +104,7 @@ fn ext_226_a_result_with_another_file_name_outcome_or_field_is_not_taken() {
 // spec: EXT-222
 #[test]
 fn ext_222_a_document_that_did_not_compile_gives_the_first_error_and_all_diagnostics() {
-    let diag = |level, text: &str| Diagnostic { level, file: None, line: None, text: text.into() };
+    let diag = |level, text: &str| Diagnostic { level, file: None, line: None, text: text.into(), missing: None };
     let value =
         serde_json::to_value(EngineResult { diagnostics: vec![diag(DiagnosticLevel::Warning, "unused"), diag(DiagnosticLevel::Error, "unknown variable"), diag(DiagnosticLevel::Error, "second")], ..EngineResult::failed("x") }).unwrap();
     let (_dir, job, base) = rig("engine-run-failed", (60, 10, 1 << 20));
