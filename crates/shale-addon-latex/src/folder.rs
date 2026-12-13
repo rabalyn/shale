@@ -28,10 +28,12 @@ pub fn valid_main_name(name: &str) -> bool {
     name.ends_with(".tex") && name.len() > 4 && !name.starts_with(['-', '.']) && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
 }
 
-/// The scratch folder of a compile: the folder `scratch` the host made next to the output folder. (The compile request has no field for it: when the
-/// host names one, this is the only place that changes.)
-pub fn scratch_dir(out_dir: &Path) -> Option<PathBuf> {
-    Some(out_dir.parent()?.join(SCRATCH))
+/// The scratch folder of a compile: the one the request names (`scratch_dir`, EXT-269); without one, the folder `scratch` next to the output folder.
+pub fn scratch_dir(named: Option<&str>, out_dir: &Path) -> Option<PathBuf> {
+    match named {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => Some(out_dir.parent()?.join(SCRATCH)),
+    }
 }
 
 /// The folders of the search path of TeX: the set's `tex` and `logo` below `in_dir` when they are there, then `in_dir` itself, each with all its sub folders.

@@ -9,11 +9,11 @@
 use crate::confine::{self, unsafe_datasource};
 use crate::folder::{self, valid_main_name};
 use crate::log::{self, Problem};
-use crate::runner::{Job, Programs};
 use crate::ENGINE;
 use shale_source_protocol::{
     Diagnostic, DiagnosticLevel, EngineAccepts, EngineCompile, EngineOutcome, EngineResult, LatexOptions, LOG_FILE, MAX_DIAGNOSTICS, MAX_DIAGNOSTIC_FILE, MAX_DIAGNOSTIC_TEXT, MAX_LATEX_RUNS, MAX_LOG_BYTES, OUT_FILE,
 };
+use shale_source_protocol::{Programs, Ran as Output, RanEnding};
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
@@ -109,8 +109,9 @@ impl Context<'_> {
         (!left.is_zero()).then(|| left.min(Duration::from_secs(self.opts.run_limit_seconds())))
     }
 
-    fn run(&self, program: &str, args: &[String], limit: Duration) -> std::io::Result<crate::runner::Run> {
-        self.programs.run(&Job { program, args, dir: self.work, env: &self.env, limit, cancel: self.cancel })
+    fn run(&self, program: &str, args: &[String], limit: Duration) -> std::io::Result<Output> {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        self.programs.run(program, &args, self.work, &self.env, limit)
     }
 
     fn read(&self, extension: &str) -> Option<Vec<u8>> {
@@ -177,16 +178,16 @@ pub fn run_loop(ctx: &Context) -> Ran {
         };
         let log_text_full = ctx.read_log();
         ran.font_cache_built |= log::built_font_cache(&log_text_full);
-        let log_text = if log_text_full.is_empty() { run.tail_text() } else { log_text_full.clone() };
-        if run.cancelled {
+        let log_text = if log_text_full.is_empty() { run.tail.clone() } else { log_text_full.clone() };
+        if ctx.cancelled() {
             return ran.end(Ending::Cancelled, "the compile was cancelled", vec![]);
         }
-        if run.timed_out {
+        if run.ending == RanEnding::TimedOut {
             let headline = format!("LuaLaTeX ran for more than {} seconds and was stopped", limit.as_secs());
             let problems = log::problems(&log_text);
             return ran.end(Ending::Limit, headline, problems);
         }
-        if run.code != Some(0) {
+        if !run.success() {
             let mut problems = log::problems(&log_text);
             if !font_lines.is_empty() {
                 if let Some(made) = drop_missing_fonts(ctx, &mut font_lines, &log_text) {
@@ -198,7 +199,11 @@ pub fn run_loop(ctx: &Context) -> Ran {
             if problems.is_empty() {
                 // an exit with no error line in the log: under a heavy load a run is cut off now and then, so it is run once more (#848); a second one
                 // says what is known about it
-                let said = log::unexplained_note(run.code, &log_text_full, &run.tail_text());
+                let code = match run.ending {
+                    RanEnding::Exited(code) => code,
+                    RanEnding::TimedOut => None,
+                };
+                let said = log::unexplained_note(code, &log_text_full, &run.tail);
                 if !unexplained_seen {
                     unexplained_seen = true;
                     font_retries += 1;
@@ -229,20 +234,20 @@ pub fn run_loop(ctx: &Context) -> Ran {
                         ran.warnings.push(format!("biber could not be started ({e}): the PDF has no bibliography. Install biber next to LuaLaTeX, or use the TeX Live that Shale installs."));
                     }
                     Ok(b) => {
-                        if b.cancelled {
+                        if ctx.cancelled() {
                             return ran.end(Ending::Cancelled, "the compile was cancelled", vec![]);
                         }
-                        if b.timed_out {
+                        if b.ending == RanEnding::TimedOut {
                             return ran.end(Ending::Limit, format!("biber ran for more than {} seconds and was stopped", limit.as_secs()), vec![]);
                         }
-                        if b.code != Some(0) {
-                            let mut problems = log::biber_problems(&b.tail_text());
+                        if !b.success() {
+                            let mut problems = log::biber_problems(&b.tail);
                             if problems.is_empty() {
                                 problems.push(Problem::plain("biber stopped without saying why"));
                             }
                             return ran.end(Ending::Failed, format!("biber stopped with an error (its log is {}.blg)", ctx.stem()), problems);
                         }
-                        for w in log::biber_warnings(&b.tail_text()) {
+                        for w in log::biber_warnings(&b.tail) {
                             if !ran.warnings.contains(&w) {
                                 ran.warnings.push(w);
                             }
@@ -290,7 +295,7 @@ pub fn compile_until(req: &EngineCompile, deadline: Instant, cancel: &AtomicBool
     if !std::fs::symlink_metadata(out_dir).is_ok_and(|m| m.is_dir()) {
         return refused("the output folder is not a folder");
     }
-    let Some(scratch) = folder::scratch_dir(out_dir) else { return refused("the output folder has no place for a scratch folder next to it") };
+    let Some(scratch) = folder::scratch_dir(req.scratch_dir.as_deref(), out_dir) else { return refused("the output folder has no place for a scratch folder next to it") };
     if let Err(e) = folder::stage(in_dir, &req.entry, &scratch) {
         return refused(&e);
     }
@@ -298,7 +303,7 @@ pub fn compile_until(req: &EngineCompile, deadline: Instant, cancel: &AtomicBool
         Ok(both) => both,
         Err(e) => return refused(&e),
     };
-    let env = match confine::prepare(programs, &scratch, opts, inputs, bib, cancel) {
+    let env = match confine::prepare(programs, &scratch, opts, inputs, bib) {
         Ok(env) => env,
         Err(e) => return refused(&format!("the scratch folder could not be prepared ({e})")),
     };

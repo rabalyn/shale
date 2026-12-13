@@ -1,15 +1,17 @@
 //! The one module that starts a program (EXT-277): the TeX programs of the folder `tex_bin` of the request, without a shell, with the cleaned
 //! environment of SEC-060, in a process group of its own on Unix (so that a program that is stopped takes its children with it), with no console
-//! window on Windows, a limit of time and the cancel flag. Everything else of the crate runs a program through the [`Programs`] trait, which a
-//! test replaces with one that replays recorded logs, and which the host's in-process starter on Windows and macOS may replace too.
+//! window on Windows, a limit of time and the cancel flag. Everything else of the crate runs a program through the shared `Programs` trait of the
+//! protocol crate (EXT-271), which a test replaces with one that replays recorded logs, and which the host's confined starter on Windows and macOS
+//! replaces too.
 
+use shale_source_protocol::{Programs, Ran, RanEnding};
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 /// The variables of the helper's environment that the programs get (SEC-060): where things are (`PATH`, the home, the temporary folder, the TeX
@@ -45,60 +47,17 @@ const KEEP_LINES: usize = 400;
 /// How long to keep reading what a finished program left in its pipes.
 const DRAIN: Duration = Duration::from_secs(2);
 
-/// One program to run.
-pub struct Job<'a> {
-    /// The name of a program of the TeX folder (`lualatex`, `biber`, `kpsewhich`): plain letters, digits, `-` and `_`.
-    pub program: &'a str,
-    pub args: &'a [String],
-    /// The folder the program runs in (the scratch folder).
-    pub dir: &'a Path,
-    /// Variables on top of the cleaned environment.
-    pub env: &'a [(OsString, OsString)],
-    /// The time the program may take; then it is ended with everything it started.
-    pub limit: Duration,
-    /// Set to end the program: the helper's cancel flag.
-    pub cancel: &'a AtomicBool,
-}
-
-/// What a run did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Run {
-    /// The exit code (none: the program was ended by a signal, or by the helper).
-    pub code: Option<i32>,
-    /// The program ran longer than the limit and was ended.
-    pub timed_out: bool,
-    /// The cancel flag was set and the program was ended.
-    pub cancelled: bool,
-    /// The last lines of its output, standard output and standard error mixed, in order.
-    pub tail: Vec<String>,
-}
-
-impl Run {
-    pub fn success(&self) -> bool {
-        self.code == Some(0) && !self.timed_out && !self.cancelled
-    }
-
-    /// The tail as text.
-    pub fn tail_text(&self) -> String {
-        self.tail.join("\n")
-    }
-}
-
-/// Where the TeX programs run: the crate asks this trait and nothing else to start one.
-pub trait Programs {
-    /// Run the program and wait for it. Fails only when it cannot be started.
-    fn run(&self, job: &Job<'_>) -> io::Result<Run>;
-}
-
 /// The programs of the folder `tex_bin`, as processes of this system.
 pub struct StdPrograms {
     tex_bin: PathBuf,
+    /// Set by `tasks/cancel`: the program that runs is ended with everything it started.
+    cancel: Arc<AtomicBool>,
 }
 
 impl StdPrograms {
     /// `tex_bin` is the absolute folder of the TeX programs (`LatexOptions::tex_bin`).
-    pub fn new(tex_bin: &str) -> StdPrograms {
-        StdPrograms { tex_bin: PathBuf::from(tex_bin) }
+    pub fn new(tex_bin: &str, cancel: Arc<AtomicBool>) -> StdPrograms {
+        StdPrograms { tex_bin: PathBuf::from(tex_bin), cancel }
     }
 
     /// `PATH` with the TeX folder in front, so that `lualatex` finds `luatex` and its scripts.
@@ -107,19 +66,19 @@ impl StdPrograms {
         std::env::join_paths(std::iter::once(self.tex_bin.clone()).chain(std::env::split_paths(&old))).unwrap_or_else(|_| self.tex_bin.clone().into_os_string())
     }
 
-    fn command(&self, job: &Job<'_>) -> io::Result<Command> {
-        if job.program.is_empty() || !job.program.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    fn command(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)]) -> io::Result<Command> {
+        if program.is_empty() || !program.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not the name of a program"));
         }
-        let mut cmd = Command::new(self.tex_bin.join(job.program));
-        cmd.args(job.args).current_dir(job.dir).env_clear();
+        let mut cmd = Command::new(self.tex_bin.join(program));
+        cmd.args(args.iter().map(OsString::as_os_str)).current_dir(dir).env_clear();
         for name in KEEP_ENV {
             if let Some(value) = std::env::var_os(name) {
                 cmd.env(name, value);
             }
         }
         cmd.env("PATH", self.path());
-        cmd.envs(job.env.iter().map(|(k, v)| (k, v)));
+        cmd.envs(env.iter().map(|(k, v)| (k.as_os_str(), v.as_os_str())));
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
         {
@@ -153,8 +112,8 @@ fn spawn(cmd: &mut Command) -> io::Result<std::process::Child> {
 }
 
 impl Programs for StdPrograms {
-    fn run(&self, job: &Job<'_>) -> io::Result<Run> {
-        let mut cmd = self.command(job)?;
+    fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration) -> io::Result<Ran> {
+        let mut cmd = self.command(program, args, dir, env)?;
         // killed with all it started when this function is left any other way than by the program's end
         let mut child = Reaper(spawn(&mut cmd)?);
         let (tx, rx) = mpsc::channel::<String>();
@@ -167,9 +126,9 @@ impl Programs for StdPrograms {
             })
             .collect();
         drop(tx);
-        let deadline = Instant::now() + job.limit;
+        let deadline = Instant::now() + limit;
         let mut tail: VecDeque<String> = VecDeque::new();
-        let mut run = Run::default();
+        let mut ending = RanEnding::Exited(None);
         let mut ended = false;
         let mut ended_at: Option<Instant> = None;
         loop {
@@ -185,16 +144,16 @@ impl Programs for StdPrograms {
                 Err(mpsc::RecvTimeoutError::Disconnected) => closed = true,
             }
             if !ended {
-                if job.cancel.load(Ordering::SeqCst) {
+                if self.cancel.load(Ordering::SeqCst) {
+                    // the compile looks at its cancel flag after every run: the run ends like a program that a signal ended
                     kill_tree(&mut child);
-                    run.cancelled = true;
                     ended = true;
                 } else if Instant::now() >= deadline {
                     kill_tree(&mut child);
-                    run.timed_out = true;
+                    ending = RanEnding::TimedOut;
                     ended = true;
                 } else if let Ok(Some(status)) = child.try_wait() {
-                    run.code = status.code();
+                    ending = RanEnding::Exited(status.code());
                     ended = true;
                 }
                 if ended {
@@ -216,8 +175,7 @@ impl Programs for StdPrograms {
         let _ = child.wait();
         // the readers end by themselves; one whose pipe a stray grandchild still holds is not waited for
         drop(readers);
-        run.tail = tail.into();
-        Ok(run)
+        Ok(Ran { ending, tail: tail.into_iter().collect::<Vec<_>>().join("\n") })
     }
 }
 

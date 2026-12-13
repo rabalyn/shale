@@ -7,15 +7,17 @@
 //! options of the request, so a test serves with programs that replay logs.
 
 use crate::compile::compile;
-use crate::runner::{Job, Programs, StdPrograms};
+use crate::runner::StdPrograms;
 use crate::{ENGINE, ID};
 use shale_addon_sdk::error::{internal, invalid, params, result};
 use shale_addon_sdk::hello::{hello as build_hello, V1_1};
 use shale_addon_sdk::threaded::{self, Call, Handled, Options, Outbox, Service};
 use shale_source_protocol::framing::{Id, RpcError};
 use shale_source_protocol::validate::Validate;
+use shale_source_protocol::Programs;
 use shale_source_protocol::{compile_task_key, feature, EngineAccepts, EngineChecked, EngineCompile, EngineOutcome, EngineResult, Hello, LatexOptions};
 use shale_source_protocol::{ENGINE_CHECK, ENGINE_COMPILE};
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,8 +27,8 @@ use std::time::Duration;
 /// How long `lualatex --version` may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Makes the programs of a request from its options (`tex_bin`): the real ones, or those of a test.
-pub(crate) type Starter = Arc<dyn Fn(&LatexOptions) -> Box<dyn Programs> + Send + Sync>;
+/// Makes the programs of a request from its options (`tex_bin`) and its cancel flag: the real ones, or those of a test.
+pub(crate) type Starter = Arc<dyn Fn(&LatexOptions, Arc<AtomicBool>) -> Box<dyn Programs> + Send + Sync>;
 
 /// Our `ssp/hello`: protocol 1.0 and 1.1 and the feature `engines` (EXT-004, EXT-221).
 pub fn hello() -> Hello {
@@ -86,16 +88,13 @@ impl Compiler {
             return Handled::Answer(Err(invalid("engine/check of a LaTeX engine names the folder of the TeX programs as tex_bin")));
         };
         let opts = LatexOptions::new(tex_bin);
-        if let Err(e) = (EngineCompile { latex: Some(opts.clone()), ..EngineCompile::new("check", ENGINE, "main.tex", "/in", "/out", &shale_source_protocol::EngineLimits { wall_seconds: 1, max_pages: 1, max_bytes: 1 }) }).validate_for(&EngineAccepts::Latex) {
-            return Handled::Answer(Err(invalid(e)));
+        if !std::path::Path::new(tex_bin).is_absolute() || tex_bin.contains(char::is_control) {
+            return Handled::Answer(Err(invalid("tex_bin is not an absolute path")));
         }
-        let programs = (self.starter)(&opts);
-        let args = vec!["--version".to_string()];
-        let no_cancel = AtomicBool::new(false);
-        let dir = std::path::Path::new(tex_bin);
-        let run = programs.run(&Job { program: "lualatex", args: &args, dir, env: &[], limit: VERSION_TIMEOUT, cancel: &no_cancel });
+        let programs = (self.starter)(&opts, Arc::new(AtomicBool::new(false)));
+        let run = programs.run("lualatex", &[OsString::from("--version")], std::path::Path::new(tex_bin), &[], VERSION_TIMEOUT);
         let first = match run {
-            Ok(r) if r.success() => r.tail.iter().map(|l| l.trim()).find(|l| !l.is_empty()).map(String::from),
+            Ok(r) if r.success() => r.tail.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from),
             Ok(_) => None,
             Err(e) => return Handled::Answer(Err(internal(format!("lualatex is not ready: it could not be started ({e})")))),
         };
@@ -170,7 +169,7 @@ impl Compiler {
             Claim::Gone => return Handled::Replied,
             Claim::Mine(cancel) => cancel,
         };
-        let programs = (self.starter)(req.latex.as_ref().expect("validate_for checked the latex options"));
+        let programs = (self.starter)(req.latex.as_ref().expect("validate_for checked the latex options"), Arc::clone(&cancel));
         let mut done = catch_unwind(AssertUnwindSafe(|| compile(&req, cancel, &*programs))).unwrap_or_else(|_| EngineResult::failed("the compiler stopped unexpectedly"));
         if !self.release(&call.id) {
             return Handled::Replied;
@@ -224,7 +223,7 @@ impl Service for Compiler {
 /// Serve the host until it closes the connection. `reader` and `writer` are the helper's stdin and stdout, or the ends of an in-process pipe. The helper's
 /// working directory is its own data folder (EXT-022); it keeps nothing there.
 pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(reader: R, writer: W) -> Result<(), String> {
-    serve_with(reader, writer, Arc::new(|opts: &LatexOptions| Box::new(StdPrograms::new(&opts.tex_bin)) as Box<dyn Programs>))
+    serve_with(reader, writer, Arc::new(|opts: &LatexOptions, cancel| Box::new(StdPrograms::new(&opts.tex_bin, cancel)) as Box<dyn Programs>))
 }
 
 /// [`serve`] with the starter of the programs given (a test serves programs that replay logs).

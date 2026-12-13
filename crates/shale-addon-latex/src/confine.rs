@@ -4,11 +4,10 @@
 //! and every other TeX of the user, would read, and (3) writes only into the scratch folder (`openout_any=p`). The sandbox of the whole helper is the
 //! host's (EXT-224).
 
-use crate::runner::{Job, Programs};
 use shale_source_protocol::LatexOptions;
+use shale_source_protocol::Programs;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// How long finding out where TeX keeps its files may take.
@@ -63,12 +62,11 @@ pub fn parse_trees<'a>(names: &[&'a str], output: &str) -> Vec<(&'a str, Vec<Pat
 }
 
 /// Where TeX keeps its font caches, as `kpsewhich` expands the variables. Empty when it cannot be asked.
-fn cache_roots(programs: &dyn Programs, work: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
+fn cache_roots(programs: &dyn Programs, work: &Path) -> Vec<PathBuf> {
     const NAMES: [&str; 3] = ["TEXMFCACHE", "TEXMFSYSVAR", "TEXMFVAR"];
-    let args = vec![format!("-expand-var={}", NAMES.map(|n| format!("${n}")).join("|"))];
-    let job = Job { program: "kpsewhich", args: &args, dir: work, env: &[], limit: ASK_TIMEOUT, cancel };
-    let Ok(run) = programs.run(&job) else { return vec![] };
-    parse_trees(&NAMES, &run.tail_text()).into_iter().flat_map(|(_, folders)| folders).collect()
+    let args = [OsString::from(format!("-expand-var={}", NAMES.map(|n| format!("${n}")).join("|")))];
+    let Ok(ran) = programs.run("kpsewhich", &args, work, &[], ASK_TIMEOUT) else { return vec![] };
+    parse_trees(&NAMES, &ran.tail).into_iter().flat_map(|(_, folders)| folders).collect()
 }
 
 /// Copy a folder with its files and sub folders (links are left out, nothing is linked: every file is a copy of its own) into `to`; stops without an
@@ -102,10 +100,10 @@ fn shared_cache(sources: &[PathBuf]) -> Option<PathBuf> {
 /// Prepare a compile in `work` (the scratch folder): the private font cache (a copy of the cache of this TeX, which stays as it is) and the temporary
 /// folder. The environment of the programs: where the private cache is, `openout_any=p` (a document writes only into its own folder, not into a
 /// parent or a dot file), and the template search paths `inputs` for `TEXINPUTS` and `bib` for `BIBINPUTS`.
-pub fn prepare(programs: &dyn Programs, work: &Path, opts: &LatexOptions, inputs: OsString, bib: OsString, cancel: &AtomicBool) -> std::io::Result<Vec<(OsString, OsString)>> {
+pub fn prepare(programs: &dyn Programs, work: &Path, opts: &LatexOptions, inputs: OsString, bib: OsString) -> std::io::Result<Vec<(OsString, OsString)>> {
     let private = work.join("texmf-var");
     std::fs::create_dir_all(&private)?;
-    let sources: Vec<PathBuf> = cache_roots(programs, work, cancel).into_iter().chain(opts.tex_trees.iter().map(PathBuf::from)).collect();
+    let sources: Vec<PathBuf> = cache_roots(programs, work).into_iter().chain(opts.tex_trees.iter().map(PathBuf::from)).collect();
     if let Some(shared) = shared_cache(&sources).or_else(|| sources.iter().map(|d| d.join("luatex-cache")).find(|d| d.is_dir())) {
         let mut left = CACHE_LIMIT;
         copy_tree(&shared, &private.join("luatex-cache"), &mut left)?;
