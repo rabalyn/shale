@@ -71,6 +71,10 @@ impl Out {
     }
 }
 
+/// Why a remote call over ssh does not run on Windows (SEC-067, #1257): Git's ssh is an msys program, which an AppContainer cannot start,
+/// so it cannot reach the connection broker there.
+pub const SSH_WINDOWS: &str = "git over ssh has no network on Windows yet: Git's ssh cannot run in Shale's sandbox there, so use an https address of the remote (#1257)";
+
 impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
     pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> GitCommand {
@@ -104,7 +108,7 @@ impl Git {
         let mut ssh_env = None;
         match &net {
             Some(Brokered { socket, ssh: false }) => {
-                c.arg("-c").arg(crate::sandbox::policies::git::proxy_setting(socket));
+                crate::sandbox::policies::git::through_broker(&mut c, socket);
             }
             Some(Brokered { socket, ssh: true }) => match self.relay_command(&pins, socket) {
                 Ok(command) => {
@@ -142,14 +146,16 @@ impl Git {
     /// connection broker (SEC-071, fail closed: a git too old to use it, an address that is not understood and a broker that does not
     /// start are errors with the reason and git does not run). The named exception is an LFS transfer on Linux and macOS: git-lfs makes
     /// its own connections and cannot use a proxy on a unix socket, so it runs as it did before the broker, with the network by the
-    /// kind of address and the port of the remote (`plan.policy`) and no broker, until #1244. Where there is no broker (Windows,
-    /// #1250) a remote call has no network: the error says so (SEC-067).
+    /// kind of address and the port of the remote (`plan.policy`) and no broker, until #1244. On Windows a remote call over ssh has no network:
+    /// Git's ssh cannot run in the AppContainer (#1257), and the error says so (SEC-067).
     fn start(&self, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
-        if !plan.policy.network || (plan.lfs_transfer && crate::sandbox::BROKERED) {
+        if !plan.policy.network || plan.lfs_transfer {
             return Ok((crate::program::confined(&self.program, &plan.policy), None));
         }
-        crate::program::need_broker(crate::sandbox::BROKERED)?;
         let server = plan.server.as_ref().ok_or("the address of the remote is not one Shale connects to (a folder, git:// or not understood), so git does not use the network")?;
+        if server.ssh && cfg!(windows) {
+            return Err(SSH_WINDOWS.to_string());
+        }
         self.broker_version_ok()?;
         let mut link = crate::program::Link::new("git", crate::grant::Grant::new().own(&server.host, &[server.port]));
         link.proxy = crate::sandbox::curl::proxy_link(&|n| std::env::var(n).ok(), true, &server.host);
@@ -242,7 +248,7 @@ impl Git {
         if let Some(why) = denied {
             return Err(why);
         }
-        let o: Output = cmd.output().map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        let o: Output = crate::program::spawn(&mut cmd).and_then(std::process::Child::wait_with_output).map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
         if (makes || rewrites) && o.status.success() {
             known::trust(dir).map_err(|e| e.to_string())?;
         }

@@ -11,7 +11,6 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long a peer may take to say what it wants (the SOCKS handshake, the first bytes of a connection).
-#[cfg(unix)]
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The bytes one run may move, both ways, over all its connections: 2 GiB.

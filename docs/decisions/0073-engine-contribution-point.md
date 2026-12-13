@@ -89,6 +89,7 @@ The decision has these parts.
    Live outside the binary, no crate), about 24k lines tangled with the Word export, the updater and
    the settings, and the host already confines LuaLaTeX per ADR-0055. If it moves later, it is a copy
    of this pattern with the program `lualatex` as a `programs` capability.
+   Owner 2026-12-13: it moves out as an engine add-on (#1239) after the add-on SDK (#1269, ADR-0077), before the next release.
 10. **Git sync and the site publish** are handled in a later batch (ADR-0075, reserved). They buy no
     megabytes and need a typed host git service. For the record, the owner's answers of 2026-12-12 for
     that batch: **T2** git sync becomes a helper with typed `git/*` requests; **T3** for the site

@@ -100,6 +100,7 @@ name (ADR-0058).
    listed in a signed `addons.json` whose version only goes up and that expires. **Index-only install:**
    Settings → Add-ons (changed 2026-12-04, was Extensions) lists the packages of the signed index; there is no install from a file or a URL.
    **First-party only:** only the owner's key signs packages; no third-party extensions for now.
+   *(Amended by ADR-0077, 2026-12-13: after the freeze of the version a third-party class may be installed from a pasted release link; first-class stays signed by the owner's key alone.)*
    Extensions are built from the same tag as Shale and **update together with the app**.
 9. **A vault that needs a missing extension.** Archived notes stay plain Markdown. Deep links
    (`shale://source/<id>/...`) and saved tabs show "needs extension X" with an install button. The

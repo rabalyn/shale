@@ -4,6 +4,7 @@
 use super::*;
 
 // spec: SEC-072
+#[cfg(unix)]
 #[test]
 fn sec_072_the_peer_line_written_between_the_fork_and_the_exec_is_the_one_of_the_protocol() {
     for pid in [1u32, 42, 4242, 4_194_304, u32::MAX] {
@@ -28,6 +29,7 @@ fn sec_067_a_broker_that_cannot_start_is_an_error_with_a_reason_and_leaves_nothi
 }
 
 // spec: SEC-067
+#[cfg(unix)]
 #[test]
 fn sec_067_a_socket_path_curl_cannot_take_is_refused() {
     assert!(is_plain(Path::new("/run/user/1000/shale-broker-1000/12-0/s.sock")));
@@ -37,6 +39,7 @@ fn sec_067_a_socket_path_curl_cannot_take_is_refused() {
 }
 
 // spec: SEC-067
+#[cfg(unix)]
 #[test]
 fn sec_067_a_long_temp_folder_leaves_the_endpoint_for_a_short_one_and_the_socket_path_fits() {
     // a temp folder as long as macOS's `/var/folders/…/T/` or a test's own (#1248): the endpoint goes to the next base
@@ -54,9 +57,29 @@ fn sec_067_a_long_temp_folder_leaves_the_endpoint_for_a_short_one_and_the_socket
 }
 
 // spec: SEC-067
+#[cfg(unix)]
 #[test]
 fn sec_067_the_last_place_for_the_endpoint_is_the_short_tmp_whatever_the_temp_folder_is() {
     let bases = bases();
     assert_eq!(bases.last().map(PathBuf::as_path), Some(Path::new("/tmp")));
     assert!(bases.contains(&crate::userdirs::temp_dir()));
+}
+
+// spec: SEC-067
+#[cfg(windows)]
+#[test]
+fn sec_067_a_windows_socket_path_curl_and_git_cannot_take_is_refused() {
+    assert!(is_plain(Path::new(r"C:\Users\someone\AppData\Local\Temp\shale-broker-x\12-0\e1-ff\broker.sock")));
+    for bad in [r"relative\s.sock", r"C:\with space\s.sock", r"C:\a%20b\s.sock", r"C:\a?b\s.sock", r"C:\ü\s.sock", r"\\server\share\s.sock", "C:/a/s.sock", r"C:\"] {
+        assert!(!is_plain(Path::new(bad)), "{bad}");
+    }
+}
+
+// spec: SEC-067
+#[cfg(windows)]
+#[test]
+fn sec_067_on_windows_the_endpoint_goes_in_the_temp_folder_on_its_drive() {
+    // the tests have a temp folder of their own, so the process's own `%TEMP%` follows it; outside the tests they are one folder
+    assert_eq!(bases(), vec![crate::userdirs::temp_dir(), std::env::temp_dir()]);
+    assert!(bases().iter().all(|b| b.is_absolute() && b.components().next().is_some_and(|c| matches!(c, std::path::Component::Prefix(_)))), "on a drive: {:?}", bases());
 }
