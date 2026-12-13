@@ -21,7 +21,7 @@ use test_dir::TestDir;
 
 // ---------------------------------------------------------------- EXT-086: the state
 
-// spec: EXT-086, EXT-083
+// spec: EXT-086, EXT-083, FORGE-038
 #[test]
 fn ext_086_the_list_has_the_shipped_and_the_downloaded_add_ons_at_their_versions() {
     let f = plain("list");
