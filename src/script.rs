@@ -33,6 +33,10 @@
 //! | `dropdata:mime:data` | data dropped by another program at the pointer (Linux) |
 //! | `dump` | prints every label drawn, with its place, to stderr (to find the `@label` of a widget) |
 //! | `focus-end` | puts the editor's cursor at the end of the note |
+//! | `type:abc` | types the text one character at a time (`pace:type`), for recordings (DEV-141) |
+//! | `pace:step=N` `pace:type=N` `pace:glide=N` | the frames between steps (6), between typed characters (3) and of a pointer glide (8) (DEV-140) |
+//! | `say:caption` | shows a caption in the lower third until the next `say:` (an empty one removes it) (DEV-142) |
+//! | `pointer:on` `pointer:off` | draws the pointer; while on, pointer steps glide to their target first (DEV-143) |
 //!
 //! Steps are joined by `|`. Inside a step `\|` stands for a literal `|` (so `text:[[a\|b]]` types an alias link
 //! and `expect-file:T.md~| a \| b |` checks a table row) and `\\` for one backslash (so a step can end in one:
@@ -49,6 +53,8 @@
 //! `--events <file.jsonl>` writes the event log of the run (DEV-132 to DEV-137): the input the window got, each step as it was
 //! taken (a step that types is only its length), the outcome of each check, and what the window showed. Typed text and note
 //! paths are in it only with `--events-content`.
+
+pub mod pace;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -113,6 +119,14 @@ pub enum Step {
     Server(String),
     /// what `Server` leaves at the front of the script until the runner has answered: the file of the answer, and the name (DEV-105); no step text makes it
     ServerWait(PathBuf, String),
+    /// the pace of the script: frames between steps, between typed characters, of a pointer glide (DEV-140)
+    Pace(pace::Pace, u32),
+    /// types the text one character at a time (DEV-141)
+    Type(String),
+    /// the caption under the picture; empty: none (DEV-142)
+    Say(String),
+    /// draws the pointer, and glides it to its targets (DEV-143)
+    Pointer(bool),
 }
 
 /// How long a wait or check waits when no `timeout:N` step says otherwise.
@@ -168,6 +182,10 @@ fn step(raw: &str) -> Result<Step, String> {
     let (name, arg) = raw.split_once(':').ok_or_else(|| format!("`{raw}` is not a step"))?;
     Ok(match name {
         "text" => Step::Text(arg.to_string()),
+        "type" => Step::Type(arg.to_string()),
+        "say" => Step::Say(arg.to_string()),
+        "pace" => pace::parse_pace(raw, arg)?,
+        "pointer" => pace::parse_pointer(raw, arg)?,
         "key" => {
             let k = split_key(arg, cfg!(target_os = "macos")).1;
             if eframe::egui::Key::from_name(k).is_none() {
@@ -309,6 +327,8 @@ pub struct ScriptRun {
     pub children: crate::script_live::Children,
     /// the requests to the test runner (DEV-105)
     pub server: crate::script_live::ServerCalls,
+    /// the pace, caption and pointer of a recording (DEV-140 to DEV-143)
+    pub pace: pace::PaceState,
 }
 
 impl ScriptRun {
@@ -328,7 +348,13 @@ impl ScriptRun {
             last_frame: 0,
             children: Default::default(),
             server: Default::default(),
+            pace: Default::default(),
         }
+    }
+
+    /// Nothing is left to do: no step, and no typing or gliding of a step that is done.
+    pub fn finished(&self) -> bool {
+        self.steps.is_empty() && !self.pace.busy()
     }
 
     /// The next step to do. A step of the script starts its entry in the report (and ends the one
@@ -740,6 +766,20 @@ mod tests {
         hint(&other, "Elsewhere", r);
         assert!(take_hints(&running).is_empty(), "collecting in another context collects nothing here");
         assert_eq!(take_hints(&other).len(), 1);
+    }
+
+    // spec: DEV-140
+    #[test]
+    fn dev_140_the_pacing_steps_parse_with_the_escapes_of_every_step() {
+        use pace::Pace;
+        assert_eq!(
+            parse("pace:step=15|pace:type=2|pace:glide=10|type:a\\|b|say:Open a link|say:|pointer:on|pointer:off").unwrap(),
+            vec![Step::Pace(Pace::Step, 15), Step::Pace(Pace::Type, 2), Step::Pace(Pace::Glide, 10), Step::Type("a|b".into()), Step::Say("Open a link".into()), Step::Say(String::new()), Step::Pointer(true), Step::Pointer(false)]
+        );
+        assert_eq!(parse("type:[[").unwrap(), vec![Step::Type("[[".into())]);
+        for bad in ["pace:step", "pace:step=0", "pace:fast=3", "pointer:maybe", "pointer"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     // spec: BUILD-007, DEV-080
@@ -1234,6 +1274,68 @@ mod tests {
             assert_eq!(listed, names, "{}", String::from_utf8_lossy(&out.stderr));
         } else {
             eprintln!("skipping: bash or ffmpeg is missing");
+        }
+    }
+
+    /// The recipes of the review videos (`videos.conf`, DEV-145): the keys of a clip, but no guide note, and what the video shows.
+    fn videos() -> Vec<Recipe> {
+        recipes_of("videos.conf", &["size", "view", "steps", "vault", "env", "title", "feature", "spec", "limit"])
+    }
+
+    /// The frames a recording of `steps` takes at the pace the script sets: a slot per step, the characters typed, the glides.
+    fn paced_frames(steps: &[Step]) -> u32 {
+        use pace::Pace;
+        let (mut step, mut typing, mut glide, mut pointer) = (pace::DEFAULT_STEP, pace::DEFAULT_TYPE, pace::DEFAULT_GLIDE, false);
+        let mut frames = 30;
+        for s in steps {
+            frames += step;
+            match s {
+                Step::Pace(Pace::Step, n) => step = *n,
+                Step::Pace(Pace::Type, n) => typing = *n,
+                Step::Pace(Pace::Glide, n) => glide = *n,
+                Step::Pointer(on) => pointer = *on,
+                Step::Wait(n) => frames += step * n.saturating_sub(1),
+                Step::Type(t) => frames += typing * t.chars().count() as u32,
+                Step::Move(_) | Step::Click(..) | Step::Down(_) | Step::Up(_) | Step::DoubleClick(_) if pointer => frames += glide,
+                _ => {}
+            }
+        }
+        frames
+    }
+
+    // spec: DEV-145
+    #[test]
+    fn dev_145_every_review_recipe_parses_names_what_it_shows_and_fits_its_limit() {
+        let videos = videos();
+        let mut names: Vec<&str> = videos.iter().map(|r| r.name.as_str()).collect();
+        names.sort_unstable();
+        let mut unique = names.clone();
+        unique.dedup();
+        assert_eq!(names, unique, "a video name twice");
+        assert!(videos.len() >= 2, "the first recipes are there");
+        let features = std::fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
+        let specs: String = std::fs::read_dir(root().join("docs/spec")).unwrap().filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok()).collect();
+        for r in &videos {
+            let k = |key: &str| r.keys.get(key).map(String::as_str);
+            assert!(k("title").is_some_and(|t| !t.is_empty()), "[{}] has no title", r.name);
+            let feature = k("feature").unwrap_or_else(|| panic!("[{}] names no feature", r.name));
+            assert!(features.lines().any(|l| l.trim_start_matches('#').trim() == feature && l.starts_with('#')), "[{}]: docs/FEATURES.md has no section {feature}", r.name);
+            let rows: Vec<&str> = k("spec").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+            assert!(!rows.is_empty(), "[{}] names no spec rows it shows", r.name);
+            for id in rows {
+                assert!(specs.contains(&format!("| {id} |")), "[{}]: no spec row {id}", r.name);
+            }
+            let (w, h) = k("size").and_then(|s| s.split_once('x')).map(|(w, h)| (w.parse::<u32>().unwrap(), h.parse::<u32>().unwrap())).unwrap_or((1920, 1080));
+            assert!(crate::parse_size(k("size").unwrap_or("1920x1080")).is_some() && w <= 1920 && h <= 1080, "[{}] size", r.name);
+            if let Some(v) = k("vault") {
+                assert!(root().join("docs/screenshots").join(v).is_dir(), "[{}] vault {v}", r.name);
+            }
+            let steps = parse(k("steps").unwrap_or("")).unwrap_or_else(|e| panic!("[{}] steps: {e}", r.name));
+            assert!(steps.iter().any(|s| matches!(s, Step::Say(t) if !t.is_empty())), "[{}] has no caption: a review video says what it shows", r.name);
+            let limit: u32 = k("limit").map_or(crate::recorder::DEFAULT_LIMIT_SECS, |l| l.parse().unwrap_or_else(|_| panic!("[{}] limit {l}", r.name)));
+            assert!((1..=crate::recorder::MAX_LIMIT_SECS).contains(&limit), "[{}] limit {limit}", r.name);
+            let frames = paced_frames(&steps) + 30;
+            assert!(frames <= limit * crate::recorder::FPS, "[{}] takes about {frames} frames, more than its limit of {limit} s", r.name);
         }
     }
 }

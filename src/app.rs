@@ -300,6 +300,9 @@ mod remote;
 mod remote_tests;
 #[cfg(test)]
 mod script_check_tests;
+mod script_pace;
+#[cfg(test)]
+mod script_pace_tests;
 mod shared_edit;
 #[cfg(test)]
 mod shared_edit_tests;
@@ -1056,6 +1059,11 @@ impl ShaleApp {
             Some(rel) => self.open(&rel, true),
             None => self.toast(format!("“{}” is not in the open vault", path.display())),
         }
+    }
+
+    /// `--record-limit`: how many seconds a recording may last before the run fails (DEV-144).
+    pub fn set_record_limit(&mut self, seconds: u32) {
+        self.shot.set_limit_seconds(seconds);
     }
 
     /// Testing aid (`--result`): where the report of the scripted run is written (DEV-083).
@@ -4115,6 +4123,8 @@ impl ShaleApp {
     fn screenshot_tick(&mut self, ui: &Ui) {
         self.frames += 1;
         let Some(path) = self.shot.path.clone() else { return };
+        // the caption and the pointer of a recording (DEV-142, DEV-143)
+        crate::script::pace::paint(ui.ctx(), &self.script.pace);
         ui.ctx().request_repaint();
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         if self.script.report.failed_step().is_some() {
@@ -4126,7 +4136,7 @@ impl ShaleApp {
             self.send_close_when_done(ui);
             return;
         }
-        if self.frames >= 120 && self.script.steps.is_empty() && self.frames >= self.script.last_frame + 12 && !self.shot.requested {
+        if self.frames >= 120 && self.script.finished() && self.frames >= self.script.last_frame + 12 && !self.shot.requested {
             self.shot.requested = true;
             self.write_report();
             let done = self.shot.done.clone();
@@ -4168,8 +4178,9 @@ impl ShaleApp {
     /// Testing aid (`--keys`): add the next scripted step to this frame's input.
     fn feed_script(&mut self, raw: &mut egui::RawInput) {
         use crate::script::{Button, Step};
-        // (a vault that is still being read holds the script: the window has nothing to type into)
-        if self.script.steps.is_empty() || self.frames < 30 || !self.frames.is_multiple_of(6) || self.vault_load.is_loading() {
+        // (a vault that is still being read holds the script: the window has nothing to type into; a step goes every
+        // `pace:step` frames, 6 unless a script says otherwise, and typing and gliding go on between steps, DEV-140)
+        if self.frames < 30 || self.vault_load.is_loading() || self.feed_pace(raw) || self.script.steps.is_empty() || !self.script.pace.due(self.frames) {
             return;
         }
         let Some(step) = self.script.pop() else { return };
@@ -4181,6 +4192,9 @@ impl ShaleApp {
             Some(crate::script::Verdict::Fail(message)) => return self.script_failed(&step, &message),
             Some(_) => return,
             None => {}
+        }
+        if self.glide_start(&step, raw) {
+            return;
         }
         let key_event = |name: &str| {
             let (mods, k) = crate::script::split_key(name, cfg!(target_os = "macos"));
@@ -4232,67 +4246,19 @@ impl ShaleApp {
             Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
             Step::ExpectConfig(_) | Step::AbsentConfig(_) => {}
             // (only a run that keeps its settings file may replace it, and only one that listens may start a second process:
-            // else the step would touch the person's own file, or talk to nothing, DEV-102, DEV-104)
-            Step::WriteConfig(text) => {
-                let done = if self.config_kept { crate::script_live::write_config(text) } else { Err("write-config needs a run that keeps its settings file (SHALE_KEEP_CONFIG=1)".into()) };
-                if let Err(message) = done {
+            // else the step would touch the person's own file, or talk to nothing, DEV-102, DEV-104; the runner is asked to change a test server, DEV-105)
+            Step::WriteConfig(_) | Step::Server(_) | Step::SpawnMcp(_) => {
+                if let Err(message) = self.feed_live(&step) {
                     self.script.steps.clear();
                     self.script.report.fail(message.clone());
                     return self.script_failed(&step, &message);
                 }
             }
-            // the runner is asked to change a test server; the wait for its answer is a check that takes the front of the script (DEV-105)
-            Step::Server(name) => match self.script.server.request(name) {
-                Ok(done) => self.script.push_front(Step::ServerWait(done, name.clone())),
-                Err(message) => {
-                    self.script.steps.clear();
-                    self.script.report.fail(message.clone());
-                    return self.script_failed(&step, &message);
-                }
-            },
-            Step::SpawnMcp(request) => {
-                let done = if self.handover.is_some() { self.script.children.spawn_mcp(request) } else { Err("spawn-mcp needs a run that listens for a second process (SHALE_SCRIPT_INSTANCE=1)".into()) };
-                if let Err(message) = done {
-                    self.script.steps.clear();
-                    self.script.report.fail(message.clone());
-                    return self.script_failed(&step, &message);
-                }
-            }
-            Step::Drop(at, paths) => match at {
-                // files dropped at a place by another program: a file list at the pointer, the
-                // way `wl_drop` delivers it (IMP-002, BUILD-007)
-                #[cfg(target_os = "linux")]
-                Some(t) => {
-                    let pos = self.script.point(t);
-                    raw.events.push(egui::Event::PointerMoved(pos));
-                    let list: String = paths.iter().map(|p| format!("{}\r\n", crate::import::file_uri(p))).collect();
-                    self.drag.fake_drops.push(crate::import::wl_drop::DropEvent::Drop { x: pos.x, y: pos.y, parts: vec![("text/uri-list".into(), list.into_bytes())], offered: vec!["text/uri-list".into()], report: vec![] });
-                }
-                _ => paths.iter().for_each(|p| raw.dropped_files.push(std::sync::Arc::new(ScriptDrop(p.clone())))),
-            },
-            Step::DropData(rest) => {
-                // data dropped by another program at the pointer: dropdata:text/plain:hello
-                // (several kinds: dropdata:text/uri-list:|text/x-moz-url:link — an empty part is allowed)
-                #[cfg(target_os = "linux")]
-                if let Some((mime, data)) = rest.split_once(':') {
-                    let at = self.ctx.as_ref().and_then(|c| c.input(|i| i.pointer.latest_pos())).unwrap_or_default();
-                    let data = if let Some(f) = data.strip_prefix('@') { crate::fsutil::read(f).unwrap_or_default() } else { data.replace("\\n", "\n").into_bytes() };
-                    let mut parts = vec![(mime.to_string(), data)];
-                    // more kinds follow as ";;kind:data"
-                    if let Some(pos) = parts[0].1.windows(2).position(|w| w == b";;") {
-                        let rest = String::from_utf8_lossy(&parts[0].1[pos + 2..]).into_owned();
-                        parts[0].1.truncate(pos);
-                        for p in rest.split(";;") {
-                            if let Some((m, d)) = p.split_once(':') {
-                                parts.push((m.to_string(), d.as_bytes().to_vec()));
-                            }
-                        }
-                    }
-                    let offered = parts.iter().map(|p| p.0.clone()).collect();
-                    self.drag.fake_drops.push(crate::import::wl_drop::DropEvent::Drop { x: at.x, y: at.y, parts, offered, report: vec![] });
-                }
-                #[cfg(not(target_os = "linux"))]
-                let _ = rest;
+            Step::Drop(..) | Step::DropData(_) => self.feed_drop(raw, &step),
+            Step::Pace(..) | Step::Say(_) | Step::Pointer(_) => self.script.pace.apply(&step),
+            Step::Type(text) => {
+                self.script.pace.start_typing(text, self.frames);
+                self.script.pace.tick(self.frames, &mut raw.events);
             }
             Step::Dump => self.dump_texts(),
             Step::FocusEnd => {
@@ -4305,16 +4271,7 @@ impl ShaleApp {
                 }
             }
         }
-        let step = format!("{step:?}");
-        if std::env::var_os("SHALE_DEBUG").is_some() {
-            if let Some(d) = self.current_path().and_then(|p| self.drawings.get(&p)) {
-                eprintln!("step {step:?}: drawing {}", d.debug_state());
-            }
-            if let (Some(t), Some(p)) = (self.tabbar.tabs.get(self.tabbar.active), self.current_path()) {
-                let tail: String = self.notes.get(&p).map(|d| d.text.chars().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect()).unwrap_or_default();
-                eprintln!("step {step:?}: tabs={} active={} tab_id={} editor={:?} picker_visible={} {} tail={tail:?}", self.tabbar.tabs.len(), self.tabbar.active, t.id, t.editor.id, t.editor.picker_visible(), t.editor.debug_state());
-            }
-        }
+        self.debug_step(&format!("{step:?}"));
     }
 
     /// Passwords are typed in the calendar and mail account settings and in every other password

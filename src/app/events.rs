@@ -146,7 +146,7 @@ impl ShaleApp {
         let content = self.events.content();
         for e in script {
             self.events.record(match e {
-                crate::script::ScriptEvent::Step { index, step } => Event::step(index, &step, content),
+                crate::script::ScriptEvent::Step { index, step } => pacing_step(index, &step, content),
                 crate::script::ScriptEvent::Check { index, ok, message } => Event::check(index, ok, message.as_deref(), content),
             });
         }
@@ -177,5 +177,14 @@ impl ShaleApp {
         if let Err(e) = self.events.start_file(&path, Owner::InputLog, false, false) {
             eprintln!("shale: could not start the key recording {}: {e}", path.display());
         }
+    }
+}
+
+/// The event of a script step. `type:` and `say:` carry text of their own, as `text:` does: without content only their verb and
+/// length are logged (DEV-133, DEV-141, DEV-142).
+pub(super) fn pacing_step(index: usize, step: &str, content: bool) -> Event {
+    match step.split_once(':') {
+        Some((verb @ ("type" | "say"), rest)) if !content => Event::Step { index, step: format!("{verb}:"), len: Some(rest.chars().count()) },
+        _ => Event::step(index, step, content),
     }
 }

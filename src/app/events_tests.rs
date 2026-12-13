@@ -202,3 +202,14 @@ fn dev_137_an_events_file_of_a_script_run_is_started_with_its_content_choice_and
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.lines().next().is_some_and(|l| l.contains("\"clock\":\"fake\"") && l.contains("\"content\":true")), "{text}");
 }
+
+// spec: DEV-133, DEV-141
+#[test]
+fn dev_141_a_type_or_say_step_is_logged_as_its_verb_and_length_unless_the_run_has_content() {
+    use super::events::pacing_step;
+    use crate::events::Event;
+    assert_eq!(pacing_step(3, "type:secret words", false), Event::Step { index: 3, step: "type:".into(), len: Some(12) });
+    assert_eq!(pacing_step(4, "say:Open a link", false), Event::Step { index: 4, step: "say:".into(), len: Some(11) });
+    assert_eq!(pacing_step(3, "type:secret words", true), Event::step(3, "type:secret words", true));
+    assert_eq!(pacing_step(5, "pace:type=2", false), Event::step(5, "pace:type=2", false));
+}

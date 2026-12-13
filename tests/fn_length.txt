@@ -14,7 +14,6 @@ crates/shale-addon-zammad/src/sync.rs | run | 129
 crates/shale-source-protocol/src/ical.rs | rule_occurrences | 111
 src/actions/import.rs | files | 103
 src/app.rs | build_with | 289
-src/app.rs | feed_script | 137
 src/app.rs | process_actions | 105
 src/app.rs | run_frame | 127
 src/app.rs | shortcuts | 143
