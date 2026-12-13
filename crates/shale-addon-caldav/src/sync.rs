@@ -230,8 +230,6 @@ pub struct Run<'a> {
     pub token: Option<&'a str>,
     /// the person asked for a reload: the whole window is fetched whatever the tags say
     pub manual: bool,
-    /// the host keeps no token for this collection (a sync of all calendars at once)
-    pub tokenless: bool,
     /// UTC seconds
     pub now: i64,
 }
@@ -245,11 +243,11 @@ pub fn sync_calendar(dav: &Dav, host: &mut dyn Host, run: &Run) -> Result<Done, 
     let state = calendar_state(dav, host, run.calendar).unwrap_or_default();
     let now_token = Token::of(&state);
     let known = run.token.and_then(Token::decode);
-    if !run.manual && !run.tokenless && !now_token.is_empty() && known.as_ref() == Some(&now_token) {
+    if !run.manual && !now_token.is_empty() && known.as_ref() == Some(&now_token) {
         return Ok(Done { unchanged: true, ..Done::default() });
     }
     let mut done = Done::default();
-    let incremental = !(run.manual || run.tokenless) && state.sync_token.is_some();
+    let incremental = !run.manual && state.sync_token.is_some();
     if let Some(old) = known.as_ref().and_then(|k| k.sync.as_deref()).filter(|_| incremental) {
         if let Some(delta) = changes_since(dav, host, run.calendar, old)? {
             let token = Token { ctag: now_token.ctag.clone(), sync: delta.token.or_else(|| now_token.sync.clone()) };
@@ -264,7 +262,7 @@ pub fn sync_calendar(dav: &Dav, host: &mut dyn Host, run: &Run) -> Result<Done, 
     let (from, to) = window(run.now);
     let resources = fetch_window(dav, host, run.calendar, from, to)?;
     // the tags are the ones read before the fetch: a change in between is fetched again next time, never lost
-    let token = (!run.tokenless && !now_token.is_empty()).then(|| now_token.encode());
+    let token = (!now_token.is_empty()).then(|| now_token.encode());
     let mut sender = Sender { account: run.account, calendar: run.calendar, reset: true, token, sent_any: false };
     send_all(host, &mut sender, &resources, Vec::new(), &mut done);
     Ok(done)

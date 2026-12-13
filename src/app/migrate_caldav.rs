@@ -8,7 +8,8 @@
 //! file's), written under the login's key `shale/login/<id>`, read back, and only then are the old entries cleared. The source itself becomes a calendar of the
 //! add-on (`type = "addon"`), in the same place of the list with the same id, name, colour and sync interval; local `.ics` sources are not touched. The marker
 //! `addons.caldav.migrated` is set only when no CalDAV source is left, so a start after a half-done move finishes the rest: a source whose password could not
-//! be moved (a keyring that refuses) stays as it was, works as it did, and is tried again.
+//! be moved (a keyring that refuses) stays as it was and is tried again at the next start. Shale has no CalDAV client of its own any more (EXT-199), so such a
+//! calendar does not load meanwhile: its row stays in the list and says that it waits for the add-on (`CalendarStore::unavailable`, EXT-187), and nothing is lost.
 
 use crate::addons::migrate_zammad::Report;
 use crate::calendar::store::{CalendarSource, SourceKind};

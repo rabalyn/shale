@@ -167,7 +167,7 @@ fn without_a_version_an_event_that_differs_or_is_gone_stops_the_write_before_any
     assert!(host.sent.is_empty());
 }
 
-// spec: SEC-051, CAL-004
+// spec: SEC-051, CAL-004, SEC-004
 #[test]
 fn an_event_on_another_server_is_never_contacted() {
     let mut host = host();
@@ -289,7 +289,7 @@ fn a_write_that_could_not_be_sent_at_all_is_an_error_in_the_words_of_the_host() 
     assert_eq!(host.sent.len(), 1, "not lost, so nothing to settle");
 }
 
-// spec: CAL-004, EXT-192
+// spec: CAL-004, EXT-192, CAL-011, CAL-020
 #[test]
 fn a_delete_names_the_version_and_an_event_that_is_already_gone_counts_as_removed() {
     let mut host = host();

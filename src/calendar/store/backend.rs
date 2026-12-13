@@ -2,7 +2,6 @@
 //! editor, drag and undo, the alarms, CAL-003, CAL-017, CAL-040), and each calendar's way to load and to write is one [`CalendarBackend`]:
 //!
 //! * [`Local`]: an `.ics` file of this computer, as it always was (CAL-001, CAL-021, SEC-056);
-//! * [`Dav`]: a CalDAV server asked by the host's own client (`calendar::dav`), until the add-on has taken that over (EXT-197, EXT-199);
 //! * [`Addon`]: a calendar that an add-on of the family `icalendar` offers (EXT-192). Its load is a `sync` of the collection, its save and its delete
 //!   are `put` and `delete` with the version of the event the host read, and an answer that says `conflict`, `unsure` or `refused` is shown with the words
 //!   of CAL-004, CAL-016 and CAL-020. The rules about versions, the check before a write and a lost answer are the add-on's (EXT-084, EXT-197).
@@ -10,16 +9,17 @@
 //! The way to the add-on is the shell's: the store holds an [`AddonLink`] that gives a job its [`AddonCall`] (made on the window's thread, used on the
 //! job's thread). Without a link, or while the add-on is off or not installed, a calendar of an add-on says so in words and loses nothing (EXT-187).
 
-use super::{load_calendar, local_read, local_write, Loaded};
+use super::{local_read, local_write, Loaded};
 use crate::busy::Cancel;
-use crate::calendar::dav;
 use crate::calendar::ics::{self, Event};
-use crate::http_curl::Account;
 use serde_json::{json, Value};
-use shale_source_protocol::{ConflictKind, DeleteParams, Item, Payload, PutParams, WriteResult, ACTION_COLLECTIONS, ACTION_DELETE, ACTION_PUT};
+use shale_source_protocol::{CollectionsResult, ConflictKind, DeleteParams, Item, Payload, PutParams, WriteResult, ACTION_COLLECTIONS, ACTION_DELETE, ACTION_PUT};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+/// What a load that Cancel stopped reports instead of a result (JOB-033, JOB-034).
+pub const STOPPED: &str = "stopped";
 
 /// What a write answers: the address of the event and its new version, when the backend knows them (a server's file and its tag).
 pub(crate) type Written = Option<(String, Option<String>)>;
@@ -46,9 +46,9 @@ pub(crate) trait CalendarBackend: Send + Sync {
     }
 
     /// Loads the calendar. `known` is the tag of the last load that still holds (the calendar is not loaded again when it did not change, CAL-022),
-    /// `current` the events as they are now (for a backend that sends only what changed), `window` the time that is wanted (CAL-002), as UTC seconds.
-    /// A stop that came while a request ran is the error [`dav::STOPPED`].
-    fn load(&self, known: Option<&str>, current: &[Event], window: (i64, i64), cancel: &Cancel) -> Result<Loaded, String>;
+    /// `current` the events as they are now (for a backend that sends only what changed). The time that is wanted (CAL-002) is the add-on's to choose.
+    /// A stop that came while a request ran is the error [`STOPPED`].
+    fn load(&self, known: Option<&str>, current: &[Event], cancel: &Cancel) -> Result<Loaded, String>;
 
     /// Writes an event: `parts` is the event first and the other parts of its series, `in_place` says it is already in the calendar and is replaced,
     /// `before` is the event's parts as they were loaded (CAL-016). The address and the new version of the event, when they are known.
@@ -79,7 +79,7 @@ impl CalendarBackend for Local {
         }
     }
 
-    fn load(&self, _known: Option<&str>, _current: &[Event], _window: (i64, i64), _cancel: &Cancel) -> Result<Loaded, String> {
+    fn load(&self, _known: Option<&str>, _current: &[Event], _cancel: &Cancel) -> Result<Loaded, String> {
         local_read(&self.file).map(|events| Loaded { events: Some(events), tag: None, read_only: None })
     }
 
@@ -95,39 +95,6 @@ impl CalendarBackend for Local {
         let mut evs = local_read(&self.file)?;
         evs.retain(|x| x.uid != e.uid);
         local_write(&self.file, self.vault.as_deref(), &self.name, &evs)
-    }
-}
-
-/// A CalDAV server, asked by the host's own client until the add-on has taken that over (EXT-199).
-pub(super) struct Dav {
-    pub(super) url: String,
-    pub(super) acct: Account,
-}
-
-impl CalendarBackend for Dav {
-    fn peer(&self) -> &'static str {
-        "caldav"
-    }
-
-    fn load(&self, known: Option<&str>, _current: &[Event], window: (i64, i64), cancel: &Cancel) -> Result<Loaded, String> {
-        load_calendar(&self.url, &self.acct, known, window, cancel)
-    }
-
-    fn write(&self, parts: &[Event], in_place: bool, before: &[Event]) -> Result<Written, String> {
-        let Some(e) = parts.first() else { return Ok(None) };
-        let existing = match (in_place, e.href.as_deref()) {
-            (true, Some(h)) => Some((h, e.etag.as_deref())),
-            (true, None) => return Err(UNKNOWN_ADDRESS.into()),
-            (false, _) => None,
-        };
-        dav::put_event(&self.url, &self.acct, parts, existing, before).map(Some)
-    }
-
-    fn remove(&self, e: &Event, series: &[Event]) -> Result<(), String> {
-        match &e.href {
-            Some(h) => dav::delete_event(h, &self.acct, e.etag.as_deref(), series),
-            None => Err(UNKNOWN_ADDRESS.into()),
-        }
     }
 }
 
@@ -149,7 +116,7 @@ pub struct Synced {
 /// started when it is first asked and ends with the call.
 pub trait AddonCall: Send {
     /// `sync` of the collection with the token of the last one; the add-on's `changes` and its answer, put together. A stop that came while it ran
-    /// is the error [`dav::STOPPED`].
+    /// is the error [`STOPPED`].
     fn sync(&mut self, collection: &str, token: Option<&str>, cancel: &Cancel) -> Result<Synced, String>;
 
     /// `invoke` of an action with its params; the answer's value, or the add-on's error in its words.
@@ -162,9 +129,44 @@ pub trait AddonLink: Send + Sync {
     /// gone, the add-on cannot start (EXT-187). It runs on the window's thread and starts nothing yet.
     fn call(&self, addon: &str, account: &str) -> Result<Box<dyn AddonCall>, String>;
 
+    /// The accounts of the add-ons that offer calendars and are installed and on, for the list of "Add calendars" in the settings of the calendars (EXT-199).
+    fn accounts(&self) -> Vec<CalendarAccount>;
+
     /// Why the calendars of `addon` cannot be loaded now, in words for the note under the calendar, and the id of the page to open for it
     /// (EXT-187); none when it can be used.
     fn unavailable(&self, addon: &str) -> Option<Unavailable>;
+}
+
+/// An account of an add-on that offers calendars.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarAccount {
+    /// The add-on's id.
+    pub addon: String,
+    /// The add-on's name, as the settings show it.
+    pub addon_name: String,
+    /// The account's id and name.
+    pub account: String,
+    pub name: String,
+}
+
+/// A calendar that an account offers and that is not in the list yet (the answer of `collections`, EXT-192, EXT-197): `collection` is the add-on's id for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+    pub collection: String,
+    pub name: String,
+    pub color: Option<String>,
+    /// the server says this account may not change it
+    pub read_only: bool,
+}
+
+/// The calendars an account offers, asked of its add-on. A stop that came after the answer is the error [`STOPPED`].
+pub(super) fn offered(call: &mut dyn AddonCall, cancel: &Cancel) -> Result<Vec<Offered>, String> {
+    let answer = call.invoke(ACTION_COLLECTIONS, json!({}))?;
+    if cancel.is_cancelled() {
+        return Err(STOPPED.into());
+    }
+    let listed: CollectionsResult = serde_json::from_value(answer).map_err(|e| format!("the add-on's list of calendars is not one ({e})"))?;
+    Ok(listed.collections.into_iter().map(|c| Offered { collection: c.id, name: c.name, color: c.color, read_only: !c.caps.write }).collect())
 }
 
 /// An add-on that cannot be used now.
@@ -197,8 +199,14 @@ impl Addon {
     fn read_only(&self, call: &mut dyn AddonCall) -> Option<bool> {
         let answer = call.invoke(ACTION_COLLECTIONS, json!({})).ok()?;
         let listed: shale_source_protocol::CollectionsResult = serde_json::from_value(answer).ok()?;
-        listed.collections.iter().find(|c| c.id == self.collection).map(|c| !c.caps.write)
+        listed.collections.iter().find(|c| same_calendar(&c.id, &self.collection)).map(|c| !c.caps.write)
     }
+}
+
+/// Whether two addresses name one calendar: the add-on's id of a calendar is its address as the server wrote it (EXT-197), and the address a person or the
+/// move of an old install (EXT-196) entered may lack the closing slash.
+fn same_calendar(a: &str, b: &str) -> bool {
+    a.trim().trim_end_matches('/') == b.trim().trim_end_matches('/')
 }
 
 /// The events of an item: one resource may hold a series with its changed dates. The item's id is the events' address, its version their tag (EXT-192).
@@ -237,7 +245,7 @@ impl CalendarBackend for Addon {
         "caldav"
     }
 
-    fn load(&self, known: Option<&str>, current: &[Event], _window: (i64, i64), cancel: &Cancel) -> Result<Loaded, String> {
+    fn load(&self, known: Option<&str>, current: &[Event], cancel: &Cancel) -> Result<Loaded, String> {
         let mut call = self.call();
         let _flow = tracing::info_span!("flow.caldav_load", peer = "calendar").entered();
         let synced = tracing::info_span!("flow.caldav_load.fetch_events", peer = "caldav").in_scope(|| call.sync(&self.collection, known, cancel))?;
@@ -257,7 +265,9 @@ impl CalendarBackend for Addon {
         };
         let params = PutParams { collection: self.collection.clone(), expected_version: id.as_ref().and(e.etag.clone()), before: id.as_ref().map(|_| ics::to_ics("", before)), id, payload: Payload::Icalendar(ics::to_ics("", parts)) };
         let params = serde_json::to_value(&params).map_err(|e| e.to_string())?;
-        let answer = self.call().invoke(ACTION_PUT, params)?;
+        // (the steps of a write are those of the flow `caldav_put`, DEV-028)
+        let _flow = tracing::info_span!("flow.caldav_put", peer = "calendar").entered();
+        let answer = tracing::info_span!("flow.caldav_put.put", peer = "caldav").in_scope(|| self.call().invoke(ACTION_PUT, params))?;
         words(answer, false)
     }
 
@@ -265,7 +275,8 @@ impl CalendarBackend for Addon {
         let Some(id) = e.href.clone() else { return Err(UNKNOWN_ADDRESS.into()) };
         let params = DeleteParams { collection: self.collection.clone(), id, expected_version: e.etag.clone(), before: Some(ics::to_ics("", series)) };
         let params = serde_json::to_value(&params).map_err(|e| e.to_string())?;
-        let answer = self.call().invoke(ACTION_DELETE, params)?;
+        let _flow = tracing::info_span!("flow.caldav_delete", peer = "calendar").entered();
+        let answer = tracing::info_span!("flow.caldav_delete.delete", peer = "caldav").in_scope(|| self.call().invoke(ACTION_DELETE, params))?;
         // (an event that is gone already counts as removed, CAL-020)
         words(answer, true).map(|_| ())
     }

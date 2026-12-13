@@ -3244,7 +3244,8 @@ impl ShaleApp {
     }
 
     pub fn open_calendar_settings(&mut self) {
-        self.modal = Some(Modal::calendars(crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.calendar.week_starts_monday)));
+        let dialog = crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.calendar.week_starts_monday).with_accounts(self.calendar.calendar_accounts());
+        self.modal = Some(Modal::calendars(dialog));
     }
 
     /// Apply a calendar settings dialog action. Returns true when the dialog should close.
@@ -3252,15 +3253,20 @@ impl ShaleApp {
         use crate::calendar::dialog::CalDialogAction;
         match a {
             CalDialogAction::Done => {
-                self.cfg.calendars = d.sources.clone();
-                self.cfg.calendar.week_starts_monday = d.week_monday;
-                self.calendar.set_sources(self.cfg.calendars.clone());
-                self.save_config();
+                self.keep_calendar_dialog(d);
                 true
             }
             CalDialogAction::Cancel => true,
+            // the list of the dialog is kept (saved as with Done), then the page of the add-on opens (EXT-187, EXT-199)
             CalDialogAction::OpenAddon(id) => {
+                self.keep_calendar_dialog(d);
                 self.open_addon_page(&id, None);
+                true
+            }
+            CalDialogAction::AddAccount(id) => {
+                self.keep_calendar_dialog(d);
+                self.open_addon_page(&id, None);
+                self.addons_app.add_account(&id);
                 true
             }
             CalDialogAction::Refresh => {

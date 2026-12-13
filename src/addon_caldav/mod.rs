@@ -7,9 +7,9 @@
 //! * [`env_tests`]: the cases of CALENV-002 at the add-on's level against the Radicale of `tests/caldav-env/`, each in process and as the
 //!   real helper in the sandbox (ignored unless asked for, like every env suite).
 //!
-//! The crate's own unit tests, on its fake host and pretend server, are in `crates/shale-addon-caldav/`; the calendar store's cases against
-//! the stack (the views, the drag, the undo) stay with the store (`calendar::env_tests`), which reaches the add-on through the backend
-//! seam of EXT-195.
+//! The crate's own unit tests, on its fake host and pretend server, are in `crates/shale-addon-caldav/`. The calendar store's cases against
+//! the stack (the views, saving and moving, the drag, the undo, the stop of a sync) are `env_tests::store` and `env_tests::drag`: the store
+//! reaches the add-on through the backend seam of EXT-195 (`AddonLink`) over the same rig, so they run in process and in the sandbox too.
 
 mod env_tests;
 mod rig;

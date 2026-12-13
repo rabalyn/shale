@@ -167,22 +167,13 @@ fn ext_197_a_sync_over_the_wire_sends_the_items_as_changes_and_the_token_spares_
     assert_eq!(e.code, INVALID_PARAMS);
 }
 
-// spec: CAL-002, EXT-197
+// spec: EXT-105, EXT-197, EXT-199
 #[test]
-fn the_sync_of_all_calendars_discovers_them_and_loads_each_whole_with_no_token_of_its_own() {
+fn ext_197_the_sync_of_all_calendars_is_a_quick_empty_answer_that_asks_nothing_of_the_server() {
     let mut w = Wire::new();
-    w.host.dav.add_calendar("private").resources.clear();
     let done: SyncResult = serde_json::from_value(w.sync("*", None).unwrap()).unwrap();
-    assert_eq!(done.counts.map(|c| c.new), Some(2));
-    assert_eq!(w.host.changes.len(), 2, "one batch per calendar");
-    assert!(w.host.changes.iter().all(|c| c.reset && c.new_token.is_none()), "the host keeps one token for the name `*`, which would be no calendar's");
-    let mut names: Vec<String> = w.host.changes.iter().map(|c| c.collection.clone()).collect();
-    names.sort();
-    assert_eq!(names, [format!("{SERVER}/calendars/ada/private/"), Wire::calendar()]);
-    // and again: still whole, the token was never given
-    let n = w.host.changes.len();
-    w.sync("*", None).unwrap();
-    assert_eq!(w.host.changes.len(), n + 2);
+    assert_eq!(done.counts, Some(SyncCounts::default()));
+    assert!(w.host.changes.is_empty() && w.host.sent.is_empty(), "no calendar was loaded and no request went out");
 }
 
 // spec: CAL-004, EXT-192, EXT-197

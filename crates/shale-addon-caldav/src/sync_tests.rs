@@ -25,7 +25,7 @@ fn url(name: &str) -> String {
 
 fn run(host: &mut FakeHost, token: Option<&str>, manual: bool) -> Result<Done, String> {
     let cal = calendar();
-    sync_calendar(&dav(), host, &Run { account: "acct", calendar: &cal, token, manual, tokenless: false, now: NOW })
+    sync_calendar(&dav(), host, &Run { account: "acct", calendar: &cal, token, manual, now: NOW })
 }
 
 fn holding(events: &[(&str, &str)]) -> FakeHost {
@@ -147,7 +147,7 @@ fn a_sync_token_the_server_refuses_is_a_whole_load_and_a_reset() {
     assert!(host.changes[0].reset);
 }
 
-// spec: CAL-002
+// spec: CAL-002, CAL-022
 #[test]
 fn a_server_with_only_a_ctag_loads_the_window_when_it_changes_and_one_with_no_tags_every_time() {
     let mut host = holding(&[("a.ics", "A")]);
@@ -182,7 +182,7 @@ fn a_state_request_that_fails_does_not_stop_the_load() {
     assert_eq!(host.changes[0].new_token, None);
 }
 
-// spec: CAL-004, SEC-051
+// spec: CAL-004, SEC-051, SEC-004
 #[test]
 fn an_event_whose_address_is_on_another_server_is_shown_with_no_version_and_flagged() {
     let mut host = holding(&[]);

@@ -30,6 +30,14 @@ impl ShaleApp {
         true
     }
 
+    /// The dialog of the calendar settings is left for the page of an add-on: what it holds is kept as if Done was pressed, so nothing the person did there is lost.
+    pub(crate) fn keep_calendar_dialog(&mut self, d: &crate::calendar::dialog::CalendarDialog) {
+        self.cfg.calendars = d.sources.clone();
+        self.cfg.calendar.week_starts_monday = d.week_monday;
+        self.calendar.set_sources(self.cfg.calendars.clone());
+        self.save_config();
+    }
+
     /// Every frame: the login (server and user name) of each calendar of an add-on goes to the store, for the own addresses of the person (CAL-047).
     pub(crate) fn calendar_logins_tick(&mut self) {
         let mut logins: HashMap<String, (String, String)> = HashMap::new();

@@ -200,9 +200,9 @@ fn dialogs_calendars_add_a_local_calendar_and_keep_it_with_done() {
     assert!(p.app.modal.is_none() && p.app.cfg.calendars.len() == 1);
 }
 
-// spec: CAL-001
+// spec: CAL-001, CAL-010, EXT-199
 #[test]
-fn dialogs_calendars_sample_events_are_written_and_a_bad_address_is_refused() {
+fn dialogs_calendars_sample_events_are_written_and_a_caldav_account_is_made_in_its_add_on_with_the_list_kept() {
     let mut p = P::new("cal-sample", &[]);
     let _dir = own_calendar_dir(&mut p, "sample");
     p.app.open_calendar_settings();
@@ -217,20 +217,17 @@ fn dialogs_calendars_sample_events_are_written_and_a_bad_address_is_refused() {
     assert_eq!(p.app.calendar.events.get(&src.id).map(Vec::len), Some(in_file.len()));
     let said = format!("Added {} sample events around today.", in_file.len());
     assert!(p.shows(Show::Modals, &said), "{said}");
-    // an address that is not https
-    fill(&mut p, "dav-url", "http://calendar.example.com/dav/");
-    click_control(&mut p, "dav-add-url");
-    assert!(p.shows(Show::Modals, "Can't use this address"));
-    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 1));
-    // one that is: listed, and kept with Done
-    fill(&mut p, "dav-url", "https://127.0.0.1:9/dav/work/");
-    click_control(&mut p, "dav-add-url");
-    assert!(p.shows(Show::Modals, "Added. Press Done to save."));
-    p.click(Show::Modals, "Done");
-    assert!(p.app.modal.is_none());
-    let dav: Vec<_> = p.app.cfg.calendars.iter().filter(|s| matches!(&s.kind, crate::calendar::store::SourceKind::Caldav { url, .. } if url == "https://127.0.0.1:9/dav/work/")).collect();
-    assert_eq!(dav.len(), 1);
-    assert_eq!(dav[0].name, "work");
+    // CalDAV is an add-on: with no account the dialog says so, and offers the way to make one
+    assert!(p.shows(Show::Modals, "CalDAV is an add-on that ships with Shale"));
+    // a calendar added here and not saved yet is kept when the dialog is left for the page of the add-on
+    fill(&mut p, "local-name", "Not saved yet");
+    p.click(Show::Modals, "Add");
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_some_and(|d| d.sources.len() == 2));
+    assert_eq!(p.app.cfg.calendars.len(), 1);
+    click_control(&mut p, "add-account");
+    assert!(p.app.modal.as_ref().and_then(Modal::as_calendars).is_none(), "the dialog is closed");
+    assert!(matches!(p.app.modal, Some(Modal::Settings { .. })), "the settings of the add-ons are open");
+    assert_eq!(p.app.cfg.calendars.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Samples", "Not saved yet"], "what the dialog held is kept");
 }
 
 fn walk_files(dir: &Path) -> Vec<PathBuf> {

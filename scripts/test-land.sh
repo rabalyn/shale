@@ -477,7 +477,7 @@ git checkout -q -b pk-seed origin/main
 mkdir -p .forgejo/scripts tests
 cp "$(dirname "$LAND")/../.forgejo/scripts/env-tests.sh" .forgejo/scripts/env-tests.sh
 cp "$(dirname "$LAND")/../tests/env-lock.sh" tests/env-lock.sh
-printf 'a tests/a-env/ calendar::env_tests package(shale) & test(/^addon_a::/)\n' > .forgejo/scripts/addon-envs.map
+printf 'a tests/a-env/ addon_caldav::env_tests package(shale) & test(/^addon_a::/)\n' > .forgejo/scripts/addon-envs.map
 git add -A && git commit -q -m "the selection script and a map (Refs #1045)"
 git push -q origin pk-seed:main
 git checkout -q --detach

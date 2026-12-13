@@ -1206,7 +1206,11 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   in three sizes.
 - Local calendars (`.ics` files, for testing; with sample events) and **CalDAV** calendars
   (for example Nextcloud). Each CalDAV calendar has its own automatic sync interval (15 minutes
-  by default).
+  by default). **CalDAV is an add-on** (#1023, EXT-197 to EXT-199): the program `shale-source-caldav` ships next to Shale and is on by
+  default; it reaches the server only through Shale and never sees the password, which is kept once in a login of Settings → Add-ons
+  (Logins) that CardDAV can use later too. CalDAV calendars of an earlier version move to it by themselves at the first start. A
+  calendar whose add-on is off or not installed stays in the list and in the sidebar's Calendar pane, dimmed, with a note and a
+  button that opens the add-on's page.
 
 ![Week view and event details](userguide/z_media/screenshots/calendar-week.webp)
 
@@ -1253,10 +1257,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
 
 ![Calendar settings](userguide/z_media/screenshots/calendar-settings.webp)
 
-- Settings → Calendar: add local calendars or CalDAV accounts ("Find calendars" asks the
-  server), choose colours, show or hide calendars, and set the sync interval per calendar. **Edit**
-  on a CalDAV calendar changes its address, user name or password (empty password = keep the saved
-  one); a new user name or password also goes to the other calendars of the same server and user.
+- Settings → Calendar: add local calendars or the calendars of a CalDAV account ("Add a CalDAV account" opens the form of a new
+  account in Settings → Add-ons and keeps what you changed here; "Find calendars" asks the account's server through the add-on),
+  choose colours, show or hide calendars, and set the sync interval per calendar. The **Account** button of a CalDAV calendar opens the
+  page of its account, where the address, user name and password are changed once for all of its calendars.
 
 In a narrow sidebar the header wraps: the month name on its own line, the buttons below it, never over it (LAY-019).
 

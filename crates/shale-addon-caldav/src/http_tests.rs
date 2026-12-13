@@ -7,7 +7,7 @@ use crate::fake_server::{ics, Reply, PASSWORD, SERVER};
 
 const CAL: &str = "/calendars/ada/work/";
 
-// spec: SEC-051
+// spec: SEC-051, SEC-004
 #[test]
 fn two_addresses_are_on_the_same_server_when_scheme_host_and_port_agree() {
     assert!(same_server("https://dav.example/a/", "https://DAV.example:443/b"));
@@ -70,7 +70,7 @@ fn the_words_of_a_status_are_the_ones_of_the_calendar_rows() {
     }
 }
 
-// spec: EXT-197, EXT-094
+// spec: EXT-197, EXT-094, EXT-084
 #[test]
 fn a_request_carries_the_account_the_method_the_headers_and_the_body_and_no_login() {
     let mut host = FakeHost::with_calendar();

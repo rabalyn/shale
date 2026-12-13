@@ -599,6 +599,7 @@ pub fn secret_field_shown() -> bool {
 
 /// Where passwords end up, for the settings dialog. Says so when secrets could not be locked
 /// into memory (they are then only wiped when dropped, SEC-018).
+#[cfg(test)] // until a form that takes a password says where it is kept (the CalDAV form that did is the add-on's now)
 pub fn where_stored() -> String {
     let base = if backend::available() { format!("Passwords are kept in {}.", store_name()) } else { no_keyring_text().to_string() };
     if crate::secret::lock_failures() > 0 {
@@ -609,6 +610,7 @@ pub fn where_stored() -> String {
 }
 
 /// What the settings dialog calls the store of this system (SEC-003).
+#[cfg(test)] // until a form that takes a password says where it is kept (the CalDAV form that did is the add-on's now)
 fn store_name() -> &'static str {
     if cfg!(target_os = "macos") {
         "the macOS Keychain"
@@ -620,6 +622,7 @@ fn store_name() -> &'static str {
 }
 
 /// What the settings dialog says when the system's store cannot be used (SEC-003, SEC-021).
+#[cfg(test)] // until a form that takes a password says where it is kept (the CalDAV form that did is the add-on's now)
 fn no_keyring_text() -> &'static str {
     if cfg!(target_os = "linux") {
         "No system keyring found (install secret-tool / libsecret to use one): passwords are stored in the settings file, readable only by you."

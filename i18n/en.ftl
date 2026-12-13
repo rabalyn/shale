@@ -508,3 +508,30 @@ login-field-edit = Edit
 # calendars of an add-on (EXT-195, EXT-187)
 calendar-addon-missing = This calendar needs the add-on { $name }, which is not installed.
 calendar-addon-off = This calendar needs the add-on { $name }, which is switched off.
+
+# the calendar settings and the calendar pane (EXT-199, EXT-195, EXT-187)
+calendar-caldav-not-moved = This calendar is waiting for the CalDAV add-on: it moves there when Shale starts with the add-on installed and switched on.
+calendar-pane-unavailable = Calendars that cannot be loaded now
+calendar-account-button = Account
+calendar-account-hover = The server, user name and password of this calendar are those of its account: change them in Settings → Add-ons
+calendar-add-heading = Add CalDAV calendars
+calendar-add-no-account = CalDAV is an add-on that ships with Shale. Add an account of it, then come back here to find its calendars.
+calendar-add-account = Account
+calendar-add-account-button = Add a CalDAV account
+calendar-add-account-hover = Opens Settings → Add-ons with the form of a new account. What you changed here is kept.
+calendar-find-button = Find calendars
+calendar-find-hover = Ask the server which calendars this account has
+calendar-find-label = Looking for the calendars of { $name }…
+calendar-find-running = The look for calendars is still running.
+calendar-find-failed = Could not find calendars: { $why }
+calendar-find-lost = the look for calendars stopped unexpectedly
+calendar-find-stopped = The look for calendars was stopped.
+calendar-find-found =
+    { $count ->
+        [one] Found { $shown } calendar. Tick the ones to add.
+       *[other] Found { $shown } calendars. Tick the ones to add.
+    }
+calendar-found-added = in the list
+calendar-found-add-button = Add selected calendars
+calendar-add-added = Added. Press Done to save.
+calendar-add-note = New CalDAV calendars sync every { $minutes } minutes; change it per calendar above. Saving an event syncs its calendar right away.

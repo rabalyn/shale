@@ -60,31 +60,34 @@ no switch to skip that. The test CA is `tests/caldav-env/certs/ca.crt`. Either:
   tests/caldav-env/certs/ca.crt`, Debian/Ubuntu: copy it to `/usr/local/share/ca-certificates/`
   and run `sudo update-ca-certificates`) and remove it afterwards.
 
-Then Settings, Calendars, CalDAV: server `https://localhost:15232/`, user `shale`, password
-`shale-test-pw`, Find calendars.
+Then make a login with server `https://localhost:15232/`, user `shale` and password `shale-test-pw` (Settings, Add-ons, Logins),
+add an account of the CalDAV add-on that names it (Settings, Calendars, Add a CalDAV account) and press Find calendars.
 
 ## The automated tests
 
 ```sh
 tests/caldav-env/caldav-env.sh up
-cargo test -- --ignored calendar::env_tests
+cargo build -p shale-addon-caldav        # the helper `shale-source-caldav` and its manifest (env-tests.sh does it for the suite)
+cargo test -- --ignored addon_caldav::env_tests
 ```
 
-Seven tests in `src/calendar/env_tests.rs` (ignored by default, so `cargo test` never needs
-containers): discovery and loading of the seeded calendars; create, edit and delete; changing and
-removing one date of a repeating event; moving between calendars; a change made on the server
-meanwhile (the save and the delete are refused, with and without a version tag); a wrong
-password; and the https, redirect and certificate rules (without the test CA the certificate is
-refused). They take turns, give every event they make a unique UID starting with `caldav-env-` and
-remove what they made (also what a failed earlier run left), so they can be run again at once; the
-seeded events are only read. The tests trust the CA through `calendar::dav::TEST_CA`, which exists only
-in test builds. Use `SHALE_CALDAV_ENV_COMPOSE` as above for Docker.
+The tests are in `src/addon_caldav/env_tests.rs`, `env_tests/store.rs` and `env_tests/drag.rs` (ignored by default, so `cargo test`
+never needs containers). Each runs twice, `<case>::in_process` and, on Linux, `<case>::in_the_sandbox` (the real helper as a child
+process with no network of its own, EXT-198), through the host's own connection service. At the add-on's level: discovery and loading
+of the seeded calendars; create, edit and delete; changing and removing one date of a repeating event; a change made on the server
+meanwhile (the save and the delete are refused, with and without a version); the changes since a token; a wrong login; and the https and
+certificate rules (without the test CA the certificate is refused). At the calendar store's level, over the add-on: the views of the
+loaded calendars, saving, moving between calendars and deleting, one date of a repeating event, the attendees of an event, the stop of a
+sync, the drag and the undo (CAL-036 to CAL-040), the finding of the account's calendars, and a redirect to another host. They take
+turns, give every event they make a unique UID starting with `caldav-env-` and remove what they made (also what a failed earlier run
+left), so they can be run again at once; the seeded events are only read. The tests trust the CA through `http_curl::TEST_CA`, which
+exists only in test builds. Use `SHALE_CALDAV_ENV_COMPOSE` as above for Docker.
 
 ## In CI
 
 The `env-tests` job of `.forgejo/workflows/ci.yml` (DEV-011, CALENV-004, MAIL-093) runs both this
 suite and the mail suite (`tests/mail-env/`) with `.forgejo/scripts/env-tests.sh run`: on pushes to
-`main`, on pull requests that touch `src/calendar/`, `src/imap*`, `src/mail*`,
+`main`, on pull requests that touch `src/calendar/`, `src/addon_caldav/`, `crates/shale-addon-caldav/`, `src/imap*`, `src/mail*`,
 `src/smtp*` or `tests/{caldav,mail}-env/`, and weekly. It starts both stacks (and the TeX image build) at the same time, runs the ignored
 suites at the same time, each with its own log (one test thread each, except the TeX compiles of `tex_env`, which run with four, `SHALE_ENV_TESTS_TEX_THREADS`; it fails if a suite ran no test) and always takes the stacks down.
 

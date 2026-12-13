@@ -156,7 +156,7 @@ fn ext_191_an_href_is_made_absolute_and_a_foreign_one_is_left_for_the_caller_to_
     assert_eq!(resolve("https://h.example", "c.ics"), "https://h.example/c.ics");
 }
 
-// spec: EXT-191, CAL-005
+// spec: EXT-191, CAL-005, SEC-008
 #[test]
 fn ext_191_a_resource_name_is_the_uid_when_plain_and_else_cut_and_hashed_so_two_uids_never_share_a_file() {
     assert_eq!(resource_name("abc-123_x.y", "ics"), "abc-123_x.y.ics");

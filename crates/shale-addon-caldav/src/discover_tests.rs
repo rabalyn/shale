@@ -31,7 +31,7 @@ fn status(host: &mut FakeHost, n: usize, code: u16, body: &str) {
     }
 }
 
-// spec: CAL-002, CAL-019, EXT-094
+// spec: CAL-002, CAL-019, EXT-094, EXT-084
 #[test]
 fn discovery_goes_from_the_server_by_the_principal_and_the_home_to_the_calendars_and_the_add_on_sends_no_login() {
     let mut host = FakeHost::new();
@@ -45,7 +45,7 @@ fn discovery_goes_from_the_server_by_the_principal_and_the_home_to_the_calendars
     assert!(!has_login(&host), "the add-on sends no Authorization header: the host adds the login");
 }
 
-// spec: CAL-019
+// spec: CAL-019, CAL-010
 #[test]
 fn an_address_that_is_a_calendar_or_the_principal_is_found_with_one_or_two_requests() {
     let mut host = FakeHost::new();
@@ -109,7 +109,7 @@ fn a_first_answer_that_lists_calendars_is_the_discovery() {
     assert_eq!(host.requests(), ["PROPFIND /"]);
 }
 
-// spec: CAL-019, SEC-051
+// spec: CAL-019, SEC-051, EXT-084
 #[test]
 fn a_principal_or_home_on_another_server_is_refused_and_never_asked() {
     let mut host = FakeHost::new();
@@ -164,7 +164,7 @@ fn a_server_answer_nested_too_deeply_is_an_error() {
     assert!(err.starts_with("the server's answer could not be read (the XML is nested too deeply"), "{err}");
 }
 
-// spec: CAL-010, CAL-030
+// spec: CAL-010, CAL-030, CAL-019
 #[test]
 fn a_request_that_got_no_answer_is_an_error_in_the_words_of_the_host() {
     let mut host = FakeHost::new();

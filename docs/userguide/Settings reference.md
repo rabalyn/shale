@@ -185,7 +185,7 @@ size of the two editor areas when you updated.
 
 | Key | Default | Where |
 |---|---|---|
-| `calendars` | empty; each entry has `id`, `name`, `color`, `enabled`, `sync_minutes` (15 for a new CalDAV calendar) and its source (a local `.ics` file, or a CalDAV URL with user name and password) | Settings → Calendar → Calendars… |
+| `calendars` | empty; each entry has `id`, `name`, `color`, `enabled`, `sync_minutes` (15 for a new CalDAV calendar) and its source (a local `.ics` file, or a calendar of an add-on, see the next row; a CalDAV entry with a URL, user name and password is what earlier versions wrote: it moves to the add-on at the start) | Settings → Calendar → Calendars… |
 | `week_starts_monday` | on | Settings → Calendar, and the Calendars… dialog; the weeks of the graph's year rings start on this day too, and with Sunday week 1 is the week that holds 1 January |
 | `calendar_own_addresses` | empty; for each CalDAV account, written `"user@host" = ["shared@example.com"]`, the other addresses of yours that invitations go to | Settings → Calendar, "Your other addresses" (an event counts as declined only when every invited address of yours declined) |
 
@@ -627,7 +627,7 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | `tree_filters` | empty | the filters you set above the tree in the view of an add-on (Zammad Tickets), per view: one entry for each filter chip (a time rule, a state, a group, a person, a tag, a department). Kept in this vault's state and not in the settings, because a chip can name a person, so it does not travel with the vault. A chip that Shale cannot read is dropped when the file is read, and so is a chip of a filter the add-on no longer offers; a value that no note has right now stays |
 | `latex_export` | `latex` false, `set` and `kind` empty, `setup_seen` false | what the note export dialog had last: `latex` (the LaTeX engine was used), `set` (the folder name of the template set) and `kind` (its id) ([[PDF]], "a note through a template"); `setup_seen` (the guided setup of the LaTeX export has been opened in this vault, so it does not open by itself again: [[PDF]], "the guided setup") |
 | `logins` | empty | Settings → Add-ons → Logins: one table `[[logins]]` each: `id` (made from the name, never changed), `name`, `url` (the server) and `user`. The password is **never** in the file: it is in the system keyring as `shale/login/<id>`. |
-| `calendars` of the type `addon` | none | a calendar that an add-on offers (the CalDAV calendars that moved from an earlier version): `id`, `name`, `color`, `enabled` and `sync_minutes` as for any calendar, `addon` (its id, `caldav`), `account` (the add-on's account) and `collection` (the calendar's address on the server). |
+| `calendars` of the type `addon` | none | a calendar that an add-on offers (the CalDAV calendars you add under Calendars… with an account of the CalDAV add-on, and the ones that moved from an earlier version): `id`, `name`, `color`, `enabled` and `sync_minutes` as for any calendar, `addon` (its id, `caldav`), `account` (the add-on's account) and `collection` (the calendar's address on the server). The server, user name and password are not here: they are the account's login. |
 | `addons.caldav.migrated` | set once | marks that the CalDAV calendars of the file were moved to the add-on; the accounts are `[[addons.caldav.accounts]]` with `login` (a login id) and `address` (the calendar's address on the login's server). |
 
 #userguide #settings

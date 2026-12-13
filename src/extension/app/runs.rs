@@ -17,7 +17,7 @@ use crate::extension::net::NetService;
 use crate::extension::services::spool::Spool;
 use crate::logins::Login;
 use serde_json::{json, Map, Value};
-use shale_source_protocol::{feature, methods, sync_task_key, AccountRecord, Capabilities, InvokeParams, Item, Manifest, SyncParams, SyncResult, TaskCancel};
+use shale_source_protocol::{feature, methods, sync_task_key, AccountRecord, Capabilities, Family, InvokeParams, Item, Manifest, SyncParams, SyncResult, TaskCancel};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
@@ -122,6 +122,19 @@ impl Runner {
         } else {
             None
         }
+    }
+
+    /// The accounts of the add-ons that are installed and on and offer items of `family`, as `(add-on id, account)` in the order of the add-ons' ids: what the
+    /// settings of the calendars list to find calendars of (EXT-199).
+    pub fn accounts_of(&self, family: Family) -> Vec<(String, model::Account)> {
+        let t = lock(&self.table);
+        let mut out = Vec::new();
+        for (id, installed) in &t.installed {
+            if t.enabled.contains(id) && installed.manifest.families.contains(&family) && installed.manifest.credential.is_some() {
+                out.extend(model::read(&t.accounts, id).into_iter().map(|a| (id.clone(), a)));
+            }
+        }
+        out
     }
 
     /// A call for one job on account `account` of add-on `addon`, which must list the features `needs` in its hello (an older add-on that does not is
