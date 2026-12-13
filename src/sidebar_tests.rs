@@ -1550,7 +1550,7 @@ fn lay_036_the_pane_says_why_it_is_empty() {
 // spec: LAY-036
 #[test]
 fn lay_036_the_pane_says_so_while_the_calendars_load() {
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     // a server that answers when the test lets it

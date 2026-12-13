@@ -152,16 +152,21 @@ pub fn support() -> Support {
 }
 
 /// Whether the programs that need the network reach it through Shale's connection broker (SEC-067, SEC-071, ADR-0065): Linux and
-/// macOS. On Windows they keep the network capability of their policy by the kind of address (the fallback of ADR-0065 5.11, until
-/// an AppContainer is proven to connect to a unix socket), and the support line says so (SEC-061).
+/// macOS. On Windows there is no broker yet (#1250) and so no network for them: curl and git do not run for a request that needs it
+/// (owner decision 2026-12-13), and the support line says so (SEC-061).
 pub const BROKERED: bool = cfg!(unix);
 
 /// What the support line says where there is no broker (SEC-061): `support` with that named as what is missing.
-pub const BROKER_MISSING: &str = "the connection broker is missing: curl and git keep their network access by the kind of address, no list of hosts is enforced for them";
+pub const BROKER_MISSING: &str = "the connection broker is missing on Windows, so sandboxed downloads, calendars, feeds and git sync have no network (#1250)";
 
-/// `support` with the missing broker named when `brokered` is false.
+/// What the support line says where there is a broker (SEC-061, SEC-071): the one program that keeps a network of its own.
+pub const LFS_EXCEPTION: &str = "git LFS transfers keep their own network until #1244";
+
+/// `support` with the missing broker named when `brokered` is false, and with the exception of git LFS named when it is true.
 pub fn with_broker(mut support: Support, brokered: bool) -> Support {
-    if !brokered {
+    if brokered {
+        support.how = format!("{}; {LFS_EXCEPTION}", support.how);
+    } else {
         support.missing = Some(support.missing.map_or_else(|| BROKER_MISSING.to_string(), |m| format!("{m}; {BROKER_MISSING}")));
     }
     support

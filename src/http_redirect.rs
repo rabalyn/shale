@@ -9,8 +9,8 @@
 //!   no body; a redirect that would send a body or an upload again to another host is never sent;
 //! * a host that is not granted is a [`HttpError::NeedsApproval`], a structured error the caller can turn into a question;
 //! * every hop is checked here: the name is resolved and classified, and a later hop is not more internal than the first (public,
-//!   local network, this computer). Where a program has the connection broker (SEC-071) the broker resolves and pins again for itself;
-//!   where it has none (Windows) curl gets `--resolve host:port:addr1,addr2,…`.
+//!   local network, this computer). The connection broker (SEC-071) resolves and pins again for itself;
+//!   where there is none (Windows) the program has no network (SEC-067).
 
 use crate::connlog::{self, Line, Verdict};
 use crate::grant::Grant;
@@ -88,24 +88,11 @@ fn system_proxy(o: &Origin) -> Option<(String, u16)> {
 /// The system's resolver and proxy settings.
 pub static SYSTEM: Env<'static> = Env { resolve: &netguard::system_resolve, proxy: &system_proxy };
 
-/// What curl is pinned to for one hop.
+/// What the core found out about one hop: the kind of address curl will connect to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pin {
-    /// the value of curl's `--resolve`: `host:port:addr1,addr2,…`; none when the host is an address already. Only a program without a
-    /// connection broker is given it (Windows); the broker pins for itself (SEC-071)
-    pub resolve_arg: Option<String>,
-    /// the kind of address curl connects to (a Windows AppContainer chooses its network capability by it)
+    /// the kind of address the hop goes to (the broker's grant for the hop is built from it, SEC-071)
     pub target: Target,
-}
-
-/// `host:port:addr1,addr2` for curl's `--resolve` (IPv6 addresses in brackets); none for a host that is an address.
-fn resolve_arg(host: &str, port: u16, ips: &[IpAddr]) -> Option<String> {
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if bare.parse::<IpAddr>().is_ok() {
-        return None;
-    }
-    let list: Vec<String> = ips.iter().map(|ip| if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() }).collect();
-    Some(format!("{host}:{port}:{}", list.join(",")))
 }
 
 /// Resolve the host of one hop and pin it. `stranger`: the server is not the person's own, so every address must be
@@ -114,15 +101,15 @@ fn resolve_arg(host: &str, port: u16, ips: &[IpAddr]) -> Option<String> {
 /// that is refused (multicast, `0.0.0.0`, Teredo, …) refuses the host on both paths (SEC-073).
 pub fn hop_pin(origin: &Origin, stranger: bool, env: &Env) -> Result<Pin, String> {
     if stranger && netguard::enforced() {
-        let ips = netguard::pin_public(&origin.host, origin.port, env.resolve)?;
-        return Ok(Pin { resolve_arg: resolve_arg(&origin.host, origin.port, &ips), target: Target::Public });
+        netguard::pin_public(&origin.host, origin.port, env.resolve)?;
+        return Ok(Pin { target: Target::Public });
     }
     let (host, port) = (env.proxy)(origin).unwrap_or_else(|| (origin.host.clone(), origin.port));
     let ips = netguard::own_addresses(&host, port, env.resolve)?;
     if ips.is_empty() {
         return Err(format!("the server's name {host} could not be found — check the address and your network"));
     }
-    Ok(Pin { resolve_arg: resolve_arg(&host, port, &ips), target: netguard::most_internal(&ips)? })
+    Ok(Pin { target: netguard::most_internal(&ips)? })
 }
 
 fn kind_words(kind: Target) -> &'static str {
@@ -280,15 +267,15 @@ mod tests {
         BytesResponse { status, body: Vec::new(), url: String::new(), etag: None, content_type: None, date: None, retry_after: None, x_headers: Vec::new(), set_cookies: Vec::new() }
     }
 
-    /// What the sender saw of one hop: address, credentials, method, body bytes, pinned `--resolve`.
-    type Seen = (String, bool, String, usize, Option<String>);
+    /// What the sender saw of one hop: address, credentials, method, body bytes.
+    type Seen = (String, bool, String, usize);
 
     /// Run `plan` with a sender that answers from `script` (status and `Location` per hop; a 200 after the script).
     fn run(grant: &Grant, method: &str, url: &str, body: &str, script: &[(u16, &str)], follow_on: bool) -> (Result<Sent, HttpError>, Vec<Seen>) {
         let plan = Plan { method, url, body, upload: None, grant, follow: follow_on };
         let mut seen: Vec<Seen> = Vec::new();
         let mut send = |h: &Hop| -> Result<Sent, HttpError> {
-            seen.push((h.url.to_string(), h.credentials, h.method.to_string(), h.body.len(), h.pin.resolve_arg.clone()));
+            seen.push((h.url.to_string(), h.credentials, h.method.to_string(), h.body.len()));
             Ok(match script.get(seen.len() - 1) {
                 Some((status, location)) => (answer(*status), Some(location.to_string())),
                 None => (answer(200), None),
@@ -443,7 +430,7 @@ mod tests {
         let at = |url: &str| Origin::parse(url).unwrap();
         // every address of the name, each once, IPv6 in brackets (curl tries them in turn)
         let pin = hop_pin(&at("https://two.example/"), false, &ENV).unwrap();
-        assert_eq!(pin, Pin { resolve_arg: Some("two.example:443:93.184.216.40,[2606:4700:4700::1111]".into()), target: Target::Public });
+        assert_eq!(pin, Pin { target: Target::Public });
         // the class is the most internal address
         let mixed = |h: &str, _: u16| -> Vec<IpAddr> {
             match h {
@@ -453,10 +440,10 @@ mod tests {
         };
         let env = Env { resolve: &mixed, proxy: &no_proxy };
         let pin = hop_pin(&at("https://mixed.example:8443/"), false, &env).unwrap();
-        assert_eq!((pin.resolve_arg.as_deref(), pin.target), (Some("mixed.example:8443:8.8.8.8,192.168.0.7"), Target::Private));
-        // an address in the URL is not pinned (curl connects to it), only classified
+        assert_eq!(pin.target, Target::Private);
+        // an address in the URL is classified as it is
         let pin = hop_pin(&at("http://127.0.0.1:5232/"), false, &ENV).unwrap();
-        assert_eq!((pin.resolve_arg, pin.target), (None, Target::Loopback));
+        assert_eq!(pin.target, Target::Loopback);
         assert_eq!(hop_pin(&at("http://[::1]:5232/"), false, &ENV).unwrap().target, Target::Loopback);
         assert_eq!(hop_pin(&at("http://[fd00::5]:5232/"), false, &ENV).unwrap().target, Target::Private);
         // a name with no address is an error in words, not left to curl's own resolver
@@ -467,7 +454,7 @@ mod tests {
         let lan_proxy = |_: &Origin| -> Option<(String, u16)> { Some(("lan.example".into(), 3128)) };
         let env = Env { resolve: &names, proxy: &lan_proxy };
         let pin = hop_pin(&at("https://a.example/"), false, &env).unwrap();
-        assert_eq!((pin.resolve_arg.as_deref(), pin.target), (Some("lan.example:3128:192.168.1.5"), Target::Private));
+        assert_eq!(pin.target, Target::Private);
     }
 
     fn keyed() -> Grant {
@@ -593,7 +580,7 @@ mod tests {
         crate::netguard::ENFORCE.with(|e| e.set(true));
         let at = |url: &str| Origin::parse(url).unwrap();
         let pin = hop_pin(&at("https://two.example/"), true, &ENV).unwrap();
-        assert_eq!((pin.resolve_arg.as_deref(), pin.target), (Some("two.example:443:93.184.216.40,[2606:4700:4700::1111]"), Target::Public));
+        assert_eq!(pin.target, Target::Public);
         for internal in ["https://lan.example/", "https://local.example/", "http://127.0.0.1/"] {
             assert!(hop_pin(&at(internal), true, &ENV).is_err(), "{internal}");
         }

@@ -4,6 +4,7 @@ use crate::app::{Options, ShaleApp, View};
 use crate::editor::NoteEditor;
 use crate::keys::{Action, Binding};
 use crate::link_preview::{Content, Target};
+#[cfg(unix)]
 use crate::social::fake_server::FakeServer;
 use crate::ui_test_support::Headless;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Modifiers, Pos2, Rect};
@@ -337,6 +338,7 @@ fn edit_033_the_action_can_be_bound_to_space_space() {
 }
 
 // spec: EDIT-034
+#[cfg(unix)]
 #[test]
 fn edit_034_a_web_link_loads_in_the_background_and_is_kept() {
     let server = FakeServer::start();

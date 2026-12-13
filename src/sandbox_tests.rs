@@ -703,14 +703,18 @@ fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable()
 
 // spec: SEC-061
 #[test]
-fn sec_061_the_support_line_says_the_broker_is_missing_where_there_is_none() {
-    use crate::sandbox::{with_broker, Support, BROKERED, BROKER_MISSING};
+fn sec_061_the_support_line_names_the_lfs_exception_and_says_the_broker_is_missing_where_there_is_none() {
+    use crate::sandbox::{with_broker, Support, BROKERED, BROKER_MISSING, LFS_EXCEPTION};
     let whole = Support { files: true, network: true, how: "AppContainer".into(), missing: None };
-    assert_eq!(with_broker(whole.clone(), true), whole, "with a broker the line is as it was");
+    // with a broker the line is as it was, and names the one exception (the LFS transfers)
+    let brokered = with_broker(whole.clone(), true);
+    assert_eq!((brokered.missing.as_deref(), brokered.how.as_str()), (None, "AppContainer; git LFS transfers keep their own network until #1244"));
+    assert!(brokered.how.ends_with(LFS_EXCEPTION) && brokered.describe().starts_with("confined (AppContainer; git LFS"), "{}", brokered.describe());
+    assert!(BROKER_MISSING.contains("Windows") && BROKER_MISSING.contains("no network") && BROKER_MISSING.contains("#1250"), "{BROKER_MISSING}");
     let none = with_broker(whole.clone(), false);
     assert_eq!(none.missing.as_deref(), Some(BROKER_MISSING));
     assert!(none.describe().starts_with("partly confined (AppContainer; the connection broker is missing"), "{}", none.describe());
     let other = with_broker(Support { missing: Some("no sandbox-exec".into()), ..whole }, false);
     assert_eq!(other.missing.unwrap(), format!("no sandbox-exec; {BROKER_MISSING}"), "what was missing stays, the broker is added");
-    assert_eq!(BROKERED, cfg!(unix), "Linux and macOS have the broker, Windows keeps its fallback until it is proven");
+    assert_eq!(BROKERED, cfg!(unix), "Linux and macOS have the broker, Windows has no network for curl and git until #1250");
 }
