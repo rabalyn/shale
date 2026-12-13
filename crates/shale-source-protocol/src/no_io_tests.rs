@@ -89,21 +89,28 @@ fn ext_076_the_scanner_finds_files_sockets_processes_environment_and_threads() {
     assert!(io_uses(&code("use std::io::{BufRead, Write};\nuse std::sync::mpsc;\nuse std::collections::HashMap;\n")).is_empty(), "the Read and Write traits and channels are not I/O");
 }
 
-// spec: EXT-076, EXT-190
+// spec: EXT-076, EXT-190, EXT-253
 #[test]
-fn ext_076_the_protocol_crate_does_no_io() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    rust_files(&src, &mut files);
-    assert!(files.len() > 5, "the sources were found");
+fn ext_076_the_protocol_crate_and_the_helper_crates_do_no_io() {
+    // the protocol crate and the pure domain helper crates of EXT-253, which hold the code that used to be in this crate
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
     let mut found = Vec::new();
-    for p in files {
-        if p.file_name().is_some_and(|n| n == "no_io_tests.rs") {
-            continue;
+    for name in ["shale-source-protocol", "shale-tzrule", "shale-ical", "shale-dav", "shale-people"] {
+        let src = crates.join(name).join("src");
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        assert!(!files.is_empty(), "the sources of {name} were found");
+        if name == "shale-source-protocol" {
+            assert!(files.len() > 5, "the sources were found");
         }
-        for u in io_uses(&code(&std::fs::read_to_string(&p).unwrap())) {
-            found.push(format!("{}: {u}", p.strip_prefix(&src).unwrap().display()));
+        for p in files {
+            if p.file_name().is_some_and(|n| n == "no_io_tests.rs") {
+                continue;
+            }
+            for u in io_uses(&code(&std::fs::read_to_string(&p).unwrap())) {
+                found.push(format!("{name}/{}: {u}", p.strip_prefix(&src).unwrap().display()));
+            }
         }
     }
-    assert!(found.is_empty(), "the protocol crate names I/O (EXT-076):\n{}", found.join("\n"));
+    assert!(found.is_empty(), "the protocol crate or a helper crate names I/O (EXT-076):\n{}", found.join("\n"));
 }

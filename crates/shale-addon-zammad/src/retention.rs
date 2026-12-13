@@ -14,13 +14,13 @@
 use crate::account::AccountConfig;
 use crate::client::{Article, Client, Ticket};
 use crate::clock::{iso_utc, months_before, parse_iso_utc};
-use crate::host::{request, Host};
 use crate::note::PersonName;
 use crate::note::{self, name_of, one_line};
 use crate::people::FAMILY;
 use crate::state::{path_of, people_path, retired_path, sha256_hex, size_all, PeopleStore, Retired, TicketPeople};
 use crate::sync::{known_of, list_family, list_notes, user_ids, People};
 use serde_json::json;
+use shale_addon_sdk::host::{request, Host};
 use shale_source_protocol::{methods, BodyKind, KeyValue, LayoutKey, LayoutProposal, PruneAction, RetireMode, Usage, VaultRetire, VaultRetired, VaultState, VaultStateValue};
 use std::collections::BTreeSet;
 use std::path::Path;

@@ -259,3 +259,20 @@ fn ext_172_net_allow_says_why_it_asks_and_an_older_message_is_a_grant() {
     assert_eq!(serde_json::from_str::<NetAllowAnswer>("{}").unwrap(), NetAllowAnswer { as_address: false });
     assert_eq!(serde_json::from_str::<NetAllowAnswer>(r#"{"as_address":true}"#).unwrap(), NetAllowAnswer { as_address: true });
 }
+
+// spec: EXT-253
+#[test]
+fn ext_253_a_chat_secret_is_a_plain_json_string_and_debug_shows_only_a_length() {
+    let secret = ChatSecret::new("syt_access");
+    assert_eq!(serde_json::to_value(&secret).unwrap(), serde_json::json!("syt_access"), "it serializes as the plain string it always did");
+    assert_eq!(serde_json::to_string(&secret).unwrap(), "\"syt_access\"");
+    let back: ChatSecret = serde_json::from_str("\"syt_access\"").unwrap();
+    assert_eq!(back, secret);
+    assert_eq!(back.expose(), "syt_access");
+    assert_eq!(format!("{secret:?}"), "ChatSecret(10 bytes)");
+    // inside a message it is the same string, as before
+    let s = session();
+    let v = serde_json::to_value(&s).unwrap();
+    assert_eq!(v["access_token"], "syt_access");
+    assert_eq!(v["store_key"], "store-passphrase");
+}

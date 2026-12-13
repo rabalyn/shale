@@ -4,10 +4,10 @@
 
 use crate::client::{Client, Error};
 use crate::clock::months_before;
-use crate::host::Host;
 use crate::query::Query;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use shale_addon_sdk::host::Host;
 
 /// The overlap of an incremental run: it asks from this long before the start of the last good run (ZAM-032). Fixed; the setting
 /// "Look back days" of the first versions is gone (#1094), and one that an older settings file still holds is not read.
