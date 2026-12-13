@@ -215,6 +215,19 @@ pub enum Event {
     },
     /// input of a frame in which a secret is typed: nothing of it is kept
     Secret,
+    /// a flow span (`flow.<flow>.<step>`, DEV-026) was entered or left in a `--dev` run: its name only (DEV-152)
+    Span {
+        name: String,
+        phase: &'static str,
+    },
+    /// the file of a `--dev` run reached its size cap and stops growing (DEV-151)
+    Truncated,
+    /// the blind-spot report at the end of a `--dev` run: counts and names of kinds, nothing of the run's content (DEV-154)
+    Coverage {
+        never: Vec<String>,
+        silent_frames: u32,
+        dead_clicks: u32,
+    },
 }
 
 /// The steps that carry typed text or other data of their own: only their verb and length are logged without content.

@@ -11,6 +11,7 @@
 //!   shale --screenshot out.png --keys 'click:@Sync|waitfor:@Compose'   (scripted input, see script.rs)
 //!   shale --record out.webm --keys '…'   (the same run as a short video, encoded by ffmpeg; docs/screenshots/regen-clips.sh)
 //!   shale --screenshot out.png --size 1400x900   (window size; docs/screenshots/regen.sh makes all pictures)
+//!   shale --dev[=content]       the normal window that also writes an event log for developers (dev-logs folder of the cache; `=content` keeps typed text and note paths for this run)
 //!   shale --native-host         the web clipper's native messaging host (CLIP-001): one message on stdin, one reply on stdout, no window (a browser starts it with its own arguments too)
 //!
 //! A release build on Windows has no console window of its own (BUILD-042): it attaches to the one of the terminal it was started from, if any.
@@ -95,8 +96,8 @@ mod dataflow;
 #[cfg(test)]
 mod dataflow_tests;
 mod device_local;
-mod dialog;
 mod diag;
+mod dialog;
 mod digest;
 mod dms;
 mod doc_text;
@@ -110,10 +111,10 @@ mod editor_keys_ui_tests;
 mod editor_preview;
 mod embed_size;
 mod encoding;
-mod events;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
+mod events;
 mod exe_paths;
 mod field_select;
 mod file_drag;
@@ -432,7 +433,7 @@ fn window(size: [f32; 2]) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default().with_title("Shale").with_app_id("shale").with_icon(icon()).with_inner_size(size).with_min_inner_size(MIN_WINDOW)
 }
 
-const USAGE: &str = "usage: shale [<folder> | --vault <folder>] [(--screenshot <file.png> | --record <file.webm>) [--view <name>] [--size WIDTHxHEIGHT] [--keys <script>] [--record-limit <seconds>] [--result <file.json>] [--events <file.jsonl> [--events-content]]] [--overlay keys]\n       shale <command> [<arguments>] [<options>]   (shale help lists the commands: export pdf, export site, publish site, vault check, update check, sync status)";
+const USAGE: &str = "usage: shale [<folder> | --vault <folder>] [(--screenshot <file.png> | --record <file.webm>) [--view <name>] [--size WIDTHxHEIGHT] [--keys <script>] [--record-limit <seconds>] [--result <file.json>] [--events <file.jsonl> [--events-content]]] [--overlay keys]\n       shale [<folder> | --vault <folder>] [--dev[=content]]   (a window that also writes an event log for developers)\n       shale <command> [<arguments>] [<options>]   (shale help lists the commands: export pdf, export site, publish site, vault check, update check, sync status)";
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq)]
@@ -457,6 +458,10 @@ struct Cli {
     overlay_keys: bool,
     /// `--record-limit <seconds>`: how long a recording may be before the run fails (DEV-144)
     record_limit: Option<u32>,
+    /// `--dev`: the normal window with an event log of the run in the dev-logs folder (DEV-150)
+    dev: bool,
+    /// `--dev=content`: that log also holds typed text and note paths, for this run only (DEV-150)
+    dev_content: bool,
     /// `--restarted`: started by an update's "Restart now"; waits for the old Shale to end (UPD-019)
     restarted: bool,
 }
@@ -479,7 +484,22 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Parsed {
 }
 
 fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
-    let mut cli = Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, overlay_keys: false, record_limit: None, restarted: false };
+    let mut cli = Cli {
+        screenshot: None,
+        record: None,
+        vault: None,
+        view: None,
+        keys: None,
+        size: [1360.0, 840.0],
+        result: None,
+        events: None,
+        events_content: false,
+        overlay_keys: false,
+        record_limit: None,
+        dev: false,
+        dev_content: false,
+        restarted: false,
+    };
     let mut args = args.into_iter();
     while let Some(opt) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{opt} needs a value"));
@@ -508,6 +528,12 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
                 "keys" => cli.overlay_keys = true,
                 other => return Err(format!("--overlay needs keys, not {other}")),
             },
+            "--dev" => cli.dev = true,
+            "--dev=content" => {
+                cli.dev = true;
+                cli.dev_content = true;
+            }
+            o if o.starts_with("--dev=") => return Err(format!("--dev takes no value, or =content, not {o}")),
             "--size" => {
                 let v = value()?;
                 cli.size = parse_size(&v).ok_or_else(|| format!("--size needs WIDTHxHEIGHT (at least 1280x720), e.g. 1360x840, not {v}"))?;
@@ -535,12 +561,24 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     if cli.events_content && cli.events.is_none() {
         return Err("--events-content goes with --events".into());
     }
+    if cli.dev && (cli.screenshot.is_some() || cli.record.is_some()) {
+        return Err("--dev is for a normal window, not --screenshot or --record (--events writes the log of a script run)".into());
+    }
     script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
     Ok(Parsed::Run(cli))
 }
 
 /// The app of this run, with the `--result` file (DEV-083) and the `--events` file (DEV-137) if they were asked for.
-fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Option<instance::Handover>, result: Option<PathBuf>, events: Option<(PathBuf, bool)>, overlay_keys: bool, record_limit: Option<u32>) -> app::ShaleApp {
+fn new_app(
+    cc: &eframe::CreationContext<'_>,
+    opts: app::Options,
+    handover: Option<instance::Handover>,
+    result: Option<PathBuf>,
+    events: Option<(PathBuf, bool)>,
+    overlay_keys: bool,
+    record_limit: Option<u32>,
+    dev: Option<bool>,
+) -> app::ShaleApp {
     let mut app = app::ShaleApp::new(cc, opts, handover);
     if overlay_keys {
         app.show_key_overlay();
@@ -551,6 +589,9 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
     }
     if let Some((path, content)) = events {
         app.start_events_file(&path, content);
+    }
+    if let Some(content) = dev {
+        app.start_dev(content);
     }
     app
 }
@@ -657,7 +698,7 @@ fn main() -> eframe::Result {
             std::process::exit(code);
         }
     }
-    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, overlay_keys, record_limit, restarted } = match parse_args(std::env::args().skip(1)) {
+    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, overlay_keys, record_limit, dev, dev_content, restarted } = match parse_args(std::env::args().skip(1)) {
         Parsed::Run(cli) => cli,
         Parsed::Help => {
             println!("{USAGE}");
@@ -741,11 +782,12 @@ fn main() -> eframe::Result {
         // before the clipboard helper starts (see wl_drop).
         let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build().map_err(eframe::Error::WinitEventLoop)?;
         import::wl_drop::attach(&event_loop);
-        let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys, record_limit)))), &event_loop);
+        let mut app =
+            eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys, record_limit, dev.then_some(dev_content))))), &event_loop);
         event_loop.run_app(&mut app).map_err(eframe::Error::WinitEventLoop)
     }
     #[cfg(not(target_os = "linux"))]
-    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys, record_limit)))))
+    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys, record_limit, dev.then_some(dev_content))))))
 }
 
 #[cfg(test)]
@@ -879,6 +921,23 @@ mod tests {
     }
 
     // spec: BUILD-019
+    // spec: DEV-150
+    #[test]
+    fn dev_150_dev_and_dev_content_turn_the_dev_log_on_and_go_with_a_normal_window() {
+        let c = cli(parse(&["--dev"]));
+        assert_eq!((c.dev, c.dev_content), (true, false));
+        let c = cli(parse(&["--dev=content", "--vault", "/v", "--size", "1400x900"]));
+        assert_eq!((c.dev, c.dev_content, c.vault), (true, true, Some(PathBuf::from("/v"))));
+        let c = cli(parse(&["/v", "--keys", "key:Down", "--dev"]));
+        assert!(c.dev, "scripted keys of a normal window are fine");
+        let c = cli(parse(&[]));
+        assert_eq!((c.dev, c.dev_content), (false, false));
+        assert_eq!(bad(&["--dev=all"]), "--dev takes no value, or =content, not --dev=all");
+        assert!(bad(&["--dev", "--screenshot", "o.png"]).starts_with("--dev is for a normal window"));
+        assert!(bad(&["--record", "c.webm", "--dev=content"]).starts_with("--dev is for a normal window"));
+        assert!(matches!(parse(&["--dev", "--help"]), Parsed::Help));
+    }
+
     #[test]
     fn an_option_needs_its_value() {
         for o in ["--screenshot", "--record", "--vault", "--view", "--keys", "--size", "--result", "--events", "--record-limit"] {
@@ -897,14 +956,50 @@ mod tests {
     // spec: DEV-013
     #[test]
     fn no_arguments_start_with_the_defaults() {
-        assert_eq!(cli(parse(&[])), Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, overlay_keys: false, record_limit: None, restarted: false });
+        assert_eq!(
+            cli(parse(&[])),
+            Cli {
+                screenshot: None,
+                record: None,
+                vault: None,
+                view: None,
+                keys: None,
+                size: [1360.0, 840.0],
+                result: None,
+                events: None,
+                events_content: false,
+                overlay_keys: false,
+                record_limit: None,
+                dev: false,
+                dev_content: false,
+                restarted: false
+            }
+        );
     }
 
     // spec: DEV-013
     #[test]
     fn every_option_is_read() {
         let c = cli(parse(&["--vault", "/v", "--screenshot", "out.png", "--view", "tasks", "--keys", "key:Down|key:Tab", "--size", "1400x900"]));
-        assert_eq!(c, Cli { screenshot: Some("out.png".into()), record: None, vault: Some("/v".into()), view: Some("tasks".into()), keys: Some("key:Down|key:Tab".into()), size: [1400.0, 900.0], result: None, events: None, events_content: false, overlay_keys: false, record_limit: None, restarted: false });
+        assert_eq!(
+            c,
+            Cli {
+                screenshot: Some("out.png".into()),
+                record: None,
+                vault: Some("/v".into()),
+                view: Some("tasks".into()),
+                keys: Some("key:Down|key:Tab".into()),
+                size: [1400.0, 900.0],
+                result: None,
+                events: None,
+                events_content: false,
+                overlay_keys: false,
+                record_limit: None,
+                dev: false,
+                dev_content: false,
+                restarted: false
+            }
+        );
     }
 
     // spec: DEV-013, BUILD-019

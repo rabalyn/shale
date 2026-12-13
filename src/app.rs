@@ -941,6 +941,8 @@ pub struct ShaleApp {
     pub(crate) key_overlay: crate::key_overlay::KeyOverlay,
     /// whether a secret was typed at the start of this frame (the overlay shows nothing then)
     key_overlay_secret: bool,
+    /// the `--dev` run, if this is one (DEV-150)
+    pub(crate) dev: Option<events::Dev>,
     /// where unsaved text is rescued to, and the rescues not dismissed yet (DATA-011)
     pub recovery: crate::recovery::RecoveryState,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
@@ -1342,6 +1344,7 @@ impl ShaleApp {
             recent: Default::default(),
             key_overlay: Default::default(),
             key_overlay_secret: false,
+            dev: None,
             frames: 0,
             title_applied: "Shale".into(),
             cfg_error: None,
@@ -4311,6 +4314,7 @@ impl eframe::App for ShaleApp {
     }
 
     fn on_exit(&mut self) {
+        self.finish_dev_log();
         // flush_all waits for a running sync's merge step first
         self.flush_all();
         self.history_flush_now();
@@ -4440,6 +4444,7 @@ impl ShaleApp {
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
         self.query_blocks.tick(ui.ctx(), &mut self.search_worker, self.vault.as_ref());
+        self.dev_banner(ui);
         if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
             self.release_notes_start_screen(ui);
         } else if self.vault.is_none() || self.vault_load.is_loading() {

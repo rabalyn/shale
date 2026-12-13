@@ -1191,6 +1191,11 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   (off by default) keeps the last 300 actions of the last two minutes, as event log lines without note text, typed text or note names, in
   memory only (never on disk, never sent); they are forgotten when the vault closes or changes and when the switch goes off.
   **Copy recent actions** shows them in a window to copy into a bug report; the feedback dialog of #1096 will attach them.
+  **`shale --dev`** (DEV-150 to DEV-154, #1265): the normal window that also writes the event log (every kind, no note text, typed text or
+  note names; `--dev=content` adds them for that run) to a private file `<cache>/shale/dev-logs/<UTC date-time>.jsonl`, which stops at 50 MB
+  (last line `{"kind":"truncated"}`); the ten newest logs are kept. The `flow.*` spans (DEV-026) go into it by name and phase. A bar says
+  "Dev logging on" while it runs; at exit a `coverage` line and a short text on stderr count the blind spots (kinds never logged, input
+  frames and clicks with no visible result).
   **Online** (#831, BUILD-050 to BUILD-053, SITE-088): every release also has the guide as a website,
   `shale-userguide-site-<version>.tar.gz` (the program's own site export of the guide with its publishing settings,
   built by Hugo with Pagefind search), and GitHub Pages serves every version that is not archived at

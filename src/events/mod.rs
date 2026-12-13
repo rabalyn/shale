@@ -10,10 +10,15 @@
 //! any writer: a file, or the ring of [`ring`] that keeps the recent actions in memory (DEV-155, DEV-156). The app runs one log for
 //! the file of a run and one for the ring, because the ring never has content, whatever the file has.
 
+pub mod coverage;
+pub mod dev;
 pub mod event;
 pub mod observe;
 pub mod ring;
+pub mod spans;
 
+#[cfg(test)]
+mod dev_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -41,6 +46,8 @@ pub enum Owner {
     InputLog,
     /// the setting `recent_actions`: the ring in memory
     Recent,
+    /// `--dev`: the file of a developer run (DEV-150)
+    Dev,
 }
 
 /// Where the lines go.
@@ -83,6 +90,8 @@ pub struct EventLog {
     observer: observe::Observer,
     /// the ring when the sink is one (DEV-156)
     ring: Option<ring::Ring>,
+    /// the blind-spot counts of a `--dev` run (DEV-154)
+    coverage: Option<coverage::Coverage>,
 }
 
 impl EventLog {
@@ -115,6 +124,22 @@ impl EventLog {
     /// How many events the ring holds now.
     pub fn recent_len(&self) -> usize {
         self.ring.as_ref().map_or(0, ring::Ring::count)
+    }
+
+    /// Start the log of a `--dev` run (DEV-150, DEV-151): a new private file `path`, which stops growing at `cap` bytes, with the
+    /// blind-spot counts of DEV-154 on.
+    pub fn start_dev_file(&mut self, path: &Path, content: bool, cap: u64) -> std::io::Result<()> {
+        let file = crate::fsutil::open_private_log(path, false)?;
+        self.start(Box::new(dev::CappedWriter::new(file, cap)), Owner::Dev, content, false);
+        self.coverage = Some(coverage::Coverage::new(content));
+        Ok(())
+    }
+
+    /// End of a `--dev` run: write the blind-spot event (DEV-154) as the last line and give its report, or `None` for any other log.
+    pub fn finish_coverage(&mut self) -> Option<coverage::Report> {
+        let report = self.coverage.take()?.report();
+        self.emit(&report.event());
+        Some(report)
     }
 
     pub fn stop(&mut self) {
@@ -153,6 +178,9 @@ impl EventLog {
     /// The frame the next events belong to.
     pub fn set_frame(&mut self, frame: u32) {
         self.frame = frame;
+        if let Some(c) = self.coverage.as_mut() {
+            c.advance(frame);
+        }
     }
 
     /// A secret is typed now (SEC-009): [`record`](Self::record) keeps a marker instead of any event.
@@ -199,6 +227,9 @@ impl EventLog {
     }
 
     fn emit(&mut self, event: &Event) {
+        if let Some(c) = self.coverage.as_mut() {
+            c.note(self.frame, event);
+        }
         let Ok(line) = serde_json::to_string(&Line { f: self.frame, ms: self.ms(), event }) else { return };
         if self.header_written {
             self.write_line(&line);

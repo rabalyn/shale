@@ -96,6 +96,15 @@ pub(crate) struct Recent {
     pub(crate) window: bool,
 }
 
+/// A `--dev` run (DEV-150 to DEV-154).
+pub(crate) struct Dev {
+    pub(crate) content: bool,
+    /// the folder and the file of the log, as the banner names them
+    pub(crate) place: String,
+    /// the flow spans waiting to go into the log (DEV-152)
+    spans: Option<std::sync::Arc<crate::events::spans::Queue>>,
+}
+
 impl ShaleApp {
     /// The facts of this run for the header of the event log and for a report (DEV-131).
     pub(crate) fn run_facts(&self, ctx: &egui::Context) -> crate::diag::Meta {
@@ -178,6 +187,11 @@ impl ShaleApp {
         log.set_frame(self.frames);
         let content = log.content();
         log.observe(self.events_snapshot(ctx, content));
+        if let Some(queue) = self.dev.as_ref().and_then(|d| d.spans.as_ref()).filter(|_| log.owner() == Some(Owner::Dev)) {
+            for (name, phase) in queue.drain() {
+                log.record(Event::Span { name: name.to_string(), phase });
+            }
+        }
         // what is taken in now is delivered to the frame that comes
         log.set_frame(self.frames + 1);
         for e in script {
@@ -239,7 +253,7 @@ impl ShaleApp {
     /// Start the troubleshooting recording of the setting `input_log` (DEV-137): the event log without content, into
     /// [`crate::config::input_log_path`]. A run that has its own `--events` file keeps it.
     pub fn start_input_log(&mut self) {
-        if self.events.owner() == Some(Owner::Script) {
+        if matches!(self.events.owner(), Some(Owner::Script | Owner::Dev)) {
             return;
         }
         let path: PathBuf = crate::config::input_log_path();
@@ -253,5 +267,44 @@ impl ShaleApp {
             eprintln!("shale: could not start the key recording {}: {e}", path.display());
         }
     }
-}
 
+    /// `--dev` (DEV-150): the event log of this run, with every kind, into a new file of [`crate::events::dev::dir`]; the flow
+    /// spans go into it too (DEV-152). A file that cannot be made ends the run with exit code 1, like `--events`.
+    pub fn start_dev(&mut self, content: bool) {
+        let spans = crate::events::spans::install();
+        if let Err(e) = self.start_dev_in(&crate::events::dev::dir(), crate::scheduler::unix_now(), content, crate::events::dev::MAX_BYTES, spans) {
+            eprintln!("shale: could not write the dev log: {e}");
+            std::process::exit(1);
+        }
+    }
+
+    /// The part of [`start_dev`](Self::start_dev) that needs no process-wide state: the folder, the time, the cap and the queue of
+    /// spans are given. Makes the file, then keeps the newest [`crate::events::dev::KEEP`] logs of the folder (DEV-151).
+    pub(crate) fn start_dev_in(&mut self, dir: &Path, secs: u64, content: bool, cap: u64, spans: Option<std::sync::Arc<crate::events::spans::Queue>>) -> std::io::Result<()> {
+        let name = crate::events::dev::file_name(secs);
+        self.events.start_dev_file(&dir.join(&name), content, cap)?;
+        if let Err(e) = crate::events::dev::prune(dir, crate::events::dev::KEEP) {
+            eprintln!("shale: could not remove old dev logs: {e}");
+        }
+        let folder = dir.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        self.dev = Some(Dev { content, place: format!("{folder}/{name}"), spans });
+        Ok(())
+    }
+
+    /// The window closes: the blind-spot report (DEV-154) goes as the last line of the dev log and to stderr.
+    pub(crate) fn finish_dev_log(&mut self) {
+        if let Some(report) = self.events.finish_coverage() {
+            eprintln!("{}", report.text());
+        }
+    }
+
+    /// The bar at the top of a `--dev` run (DEV-153); nothing in any other run.
+    pub(crate) fn dev_banner(&self, ui: &mut egui::Ui) {
+        let Some(dev) = &self.dev else { return };
+        let text = format!("Dev logging on{} ({})", if dev.content { ", with content" } else { "" }, dev.place);
+        let fill = crate::theme::palette().link_missing.gamma_multiply(0.25);
+        egui::Panel::top("dev-banner").exact_size(22.0).resizable(false).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(10, 2))).show(ui, |ui| {
+            ui.label(egui::RichText::new(text).strong());
+        });
+    }
+}
