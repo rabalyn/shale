@@ -7313,6 +7313,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "shale-addon-sdk"
+version = "0.9.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shale-source-protocol",
+]
+
+[[package]]
 name = "shale-addon-typst"
 version = "0.1.0"
 dependencies = [

@@ -13,9 +13,9 @@ default-run = "shale"
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/serde_yaml"]
+members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/shale-addon-sdk", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/serde_yaml"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/shale-addon-sdk", "crates/serde_yaml"]
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
