@@ -287,8 +287,14 @@ fn sec_071_curl_needs_libcurl_7_84_for_a_socks_proxy_on_a_unix_socket() {
 // spec: SEC-071, SEC-075
 #[test]
 fn sec_071_curl_gets_the_proxy_of_the_broker_socket_and_never_a_resolved_address() {
-    let args = proxy_args(Path::new("/run/shale-broker/1-0/s.sock"));
-    assert_eq!(args, ["--proxy", "socks5h://localhost/run/shale-broker/1-0/s.sock", "--noproxy", ""], "socks5h: the broker resolves the name; an empty list: no_proxy cannot keep a host from it");
+    // Windows (#1250): the device path of the socket, with `\?` encoded, since curl decodes its URL
+    let (socket, url) = if cfg!(windows) {
+        (r"C:\Users\a\AppData\Local\Temp\shale-broker-a\1-0\s.sock", "socks5h://localhost/%5C%3F/C:/Users/a/AppData/Local/Temp/shale-broker-a/1-0/s.sock")
+    } else {
+        ("/run/shale-broker/1-0/s.sock", "socks5h://localhost/run/shale-broker/1-0/s.sock")
+    };
+    let args = proxy_args(Path::new(socket));
+    assert_eq!(args, ["--proxy", url, "--noproxy", ""], "socks5h: the broker resolves the name; an empty list: no_proxy cannot keep a host from it");
     assert!(!args.iter().any(|a| a.contains("resolve")), "{args:?}");
 }
 
@@ -337,29 +343,42 @@ fn sec_067_curl_does_not_run_when_the_broker_cannot_start() {
     assert!(e.contains("connection broker"), "the error says what failed: {e}");
 }
 
+/// A pretend web server on this computer that answers every request with `hello` and counts the requests it was sent.
+#[cfg(any(target_os = "linux", windows))]
+fn pretend_server() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut buf = [0u8; 2048];
+            if s.read(&mut buf).is_ok_and(|n| n > 0) {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+        }
+    });
+    (port, asked)
+}
+
+/// Start `cmd` as Shale starts a program (Windows tells the broker the started process there, #1250) and wait for its output.
+#[cfg(any(target_os = "linux", windows))]
+fn run_brokered(cmd: &mut std::process::Command) -> std::process::Output {
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    crate::program::spawn(cmd).unwrap().wait_with_output().unwrap()
+}
+
 // spec: SEC-071, SEC-072
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn sec_071_a_confined_curl_reaches_a_listed_host_through_the_broker_and_nothing_else() {
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    let serve = || {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for mut s in listener.incoming().flatten() {
-                let mut buf = [0u8; 2048];
-                let _ = s.read(&mut buf);
-                let _ = s.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\nhello");
-            }
-        });
-        port
-    };
     if crate::program::unconfined("curl", crate::program::Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {
-        eprintln!("skipping: no curl or no Landlock here");
+        eprintln!("skipping: no curl or no sandbox here");
         return;
     }
-    let (listed, other) = (serve(), serve());
+    let ((listed, _), (other, other_asked)) = (pretend_server(), pretend_server());
     let ask = |port: u16, granted: u16| -> (bool, String) {
         let url = format!("http://127.0.0.1:{port}/a");
         let fetch = fetch(&url, None);
@@ -368,11 +387,48 @@ fn sec_071_a_confined_curl_reaches_a_listed_host_through_the_broker_and_nothing_
         policy.target = Target::Loopback;
         let (mut cmd, endpoint) = crate::program::confined_net("curl", &policy, &link).unwrap();
         cmd.args(["-q", "-sS", "-f"]).args(proxy_args(&endpoint)).arg(&url);
-        let out = cmd.output().unwrap();
-        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+        let out = run_brokered(&mut cmd);
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
     };
     assert_eq!(ask(listed, listed), (true, "hello".to_string()), "the listed host is reached through the broker");
     assert!(!ask(other, listed).0, "a host the grant does not list is refused by the broker");
+    assert_eq!(other_asked.load(std::sync::atomic::Ordering::SeqCst), 0, "the host that is not listed never saw a request");
+    // without the broker's proxy the same confined curl has no network at all
+    let url = format!("http://127.0.0.1:{listed}/a");
+    let link = link_for(&url, "test", Target::Loopback);
+    let mut policy = curl(&fetch(&url, None));
+    policy.target = Target::Loopback;
+    let (mut cmd, _) = crate::program::confined_net("curl", &policy, &link).unwrap();
+    cmd.args(["-q", "-sS", "-f", "--noproxy", "*"]).arg(&url);
+    assert!(!run_brokered(&mut cmd).status.success(), "no connection of its own");
+}
+
+// spec: SEC-071, SEC-072
+#[cfg(windows)]
+#[test]
+fn sec_071_a_confined_git_reaches_a_listed_host_through_the_broker_and_nothing_else() {
+    if crate::program::unconfined("git", crate::program::Why::TestOnly).arg("--version").output().is_err() || !crate::sandbox::available() {
+        eprintln!("skipping: no git or no sandbox here");
+        return;
+    }
+    let ((listed, listed_asked), (other, other_asked)) = (pretend_server(), pretend_server());
+    let home = test_dir::TestDir::new("broker-git-home");
+    let ask = |port: u16, granted: u16| -> String {
+        let url = format!("http://127.0.0.1:{port}/a.git");
+        let link = crate::program::Link::new("test", crate::grant::Grant::new().own("127.0.0.1", &[granted]));
+        let policy = Policy { write: vec![home.to_path_buf()], network: true, ports: vec![granted], target: Target::Loopback, ..Policy::default() };
+        let (mut cmd, endpoint) = crate::program::confined_net("git", &policy, &link).unwrap();
+        cmd.env("HOME", home.as_os_str()).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0");
+        crate::sandbox::policies::git::through_broker(&mut cmd, &endpoint);
+        cmd.args(["ls-remote", &url]);
+        let out = run_brokered(&mut cmd);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    // the pretend server is no git server: the request arriving is what counts
+    let said = ask(listed, listed);
+    assert!(listed_asked.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the listed host is reached through the broker: {said}");
+    let said = ask(other, listed);
+    assert_eq!(other_asked.load(std::sync::atomic::Ordering::SeqCst), 0, "a host the grant does not list is refused by the broker: {said}");
 }
 
 // spec: SEC-071
@@ -387,16 +443,4 @@ fn sec_071_a_connection_the_broker_did_not_make_is_read_back_to_the_exit_code_of
     assert_eq!(unbrokered_exit(97, "curl: (97) something else"), 97, "no reply code to read");
     assert_eq!(unbrokered_exit(56, &said(5)), 56, "only exit 97 is read");
     assert_eq!(unbrokered_exit(7, ""), 7);
-}
-
-// spec: SEC-067
-#[test]
-fn sec_067_where_there_is_no_broker_curl_does_not_run_and_the_words_say_why() {
-    let words = crate::program::need_broker(false).unwrap_err();
-    assert!(words.contains("no connection broker on Windows") && words.contains("cannot use the network") && words.contains("#1250"), "{words}");
-    assert_eq!(crate::program::need_broker(true), Ok(()));
-    // on Windows the real call gives the same words, before any program is looked for
-    if !crate::sandbox::BROKERED {
-        assert_eq!(confined_curl(&fetch("https://example.org/", None), Target::Public, "curl").unwrap_err(), words);
-    }
 }

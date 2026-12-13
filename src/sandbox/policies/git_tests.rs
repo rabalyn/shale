@@ -411,9 +411,27 @@ fn sec_071_git_needs_the_version_that_keeps_the_path_of_the_socks_proxy() {
 // spec: SEC-071
 #[test]
 fn sec_071_git_over_https_gets_the_socks_proxy_of_the_broker_socket_and_no_resolved_address() {
-    let setting = proxy_setting(Path::new("/run/shale-broker/1-0/s.sock"));
-    assert_eq!(setting, "http.proxy=socks5h://localhost/run/shale-broker/1-0/s.sock", "socks5h: the broker resolves");
+    // Windows (#1250): the device path of the socket, as it is (git does not decode it)
+    let (socket, expected) = if cfg!(windows) {
+        (r"C:\Users\a\AppData\Local\Temp\shale-broker-a\1-0\s.sock", r"http.proxy=socks5h://localhost/\?/C:/Users/a/AppData/Local/Temp/shale-broker-a/1-0/s.sock")
+    } else {
+        ("/run/shale-broker/1-0/s.sock", "http.proxy=socks5h://localhost/run/shale-broker/1-0/s.sock")
+    };
+    let setting = proxy_setting(Path::new(socket));
+    assert_eq!(setting, expected, "socks5h: the broker resolves");
     assert!(!setting.to_ascii_lowercase().contains("resolve"), "{setting}");
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_git_through_the_broker_gets_the_proxy_and_on_windows_does_not_ask_the_folders_above_for_their_drive() {
+    let socket = std::env::temp_dir().join("shale-broker-a").join("s.sock");
+    let mut cmd = std::process::Command::new("git");
+    through_broker(&mut cmd, &socket);
+    let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
+    assert_eq!(args, [std::ffi::OsStr::new("-c"), std::ffi::OsStr::new(&proxy_setting(&socket))]);
+    let across = cmd.get_envs().find(|(k, _)| *k == "GIT_DISCOVERY_ACROSS_FILESYSTEM").and_then(|(_, v)| v);
+    assert_eq!(across, cfg!(windows).then_some(std::ffi::OsStr::new("1")), "only the AppContainer of Windows cannot read the folders above (#1250)");
 }
 
 // spec: SEC-076

@@ -16,8 +16,10 @@
 //! 4. the end of standard input ends the broker, its endpoint and every connection.
 //!
 //! `shale --relay <path> %h %p` ([`relay_main`]) is ssh's `ProxyCommand`: a SOCKS5 client to the endpoint that then copies
-//! standard input and output. Both modes are for Linux and macOS; Windows keeps the fallback of the ADR.
+//! standard input and output. Windows has the same broker over its own Unix sockets ([`afunix`], ADR-0065 amendment "Windows proven").
 
+#[cfg(windows)]
+mod afunix;
 mod endpoint;
 pub use endpoint::max_dir_bytes;
 mod peer;
@@ -31,11 +33,14 @@ mod wire;
 
 use crate::connlog::{self, Line, Verdict};
 use crate::grant::Grant;
+#[cfg(windows)]
+pub(crate) use afunix::{UnixListener, UnixStream};
 use endpoint::Endpoint;
 use serde::{Deserialize, Serialize};
 use session::Settings;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
+pub(crate) use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -126,6 +131,9 @@ pub struct BrokerSpec {
     pub proxy: Option<ProxySpec>,
     /// the bytes the run may move in all, both ways (`netlimits::RUN_BUDGET` is the usual number)
     pub budget: u64,
+    /// Windows: the name of the job object the sandbox's trampoline makes, whose processes are let in (#1250); none elsewhere
+    #[serde(default)]
+    pub job: Option<String>,
 }
 
 impl BrokerSpec {
@@ -310,11 +318,12 @@ fn relay_usage() -> i32 {
 /// In a test build the test program is the broker's program, as it is the confining image (`sandbox/confine_exec.rs`): `Command`
 /// starts `current_exe()` with `--broker` or `--relay`, and the test harness would refuse the option. The function sits in the
 /// table of initializers the loader runs before `main` (`.init_array` on Linux, `__mod_init_func` on macOS), so it looks at the
-/// arguments before the harness does.
+/// arguments before the harness does (on Windows the table of the C runtime, `.CRT$XCU`, as for the trampoline in `sandbox/windows.rs`).
 #[cfg(test)]
 #[used]
 #[cfg_attr(target_os = "linux", link_section = ".init_array")]
 #[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
+#[cfg_attr(windows, link_section = ".CRT$XCU")]
 static TEST_IMAGE: extern "C" fn() = test_image;
 
 #[cfg(test)]

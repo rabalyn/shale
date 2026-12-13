@@ -359,7 +359,9 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if let Err(why) = profile_of(policy) {
         return Mode::Unconfined { why };
     }
-    if let Some(why) = msys_program(f.program) {
+    // a run through the connection broker is the exception: git over https runs in the container (its msys shell is not needed for
+    // it, #1250), and git fails where it would need the shell rather than reach the network unconfined
+    if let Some(why) = msys_program(f.program).filter(|_| policy.broker_endpoint.is_none()) {
         return Mode::JobOnly { why };
     }
     let low = |why: &str| Mode::LowIntegrity { why: why.to_string() };
@@ -381,7 +383,7 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     if policy.desktop {
         return low("it uses the desktop (the screen), which an AppContainer has no access to");
     }
-    if !policy.unix_sockets.is_empty() {
+    if policy.unix_sockets.iter().any(|s| Some(s) != policy.broker_endpoint.as_ref()) {
         return low("it talks to a daemon of the person (an agent), whose socket on Windows is a loopback connection that an AppContainer cannot make");
     }
     if policy.network && policy.target == Target::Loopback {
@@ -413,6 +415,12 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
             return cannot_grant(&real);
         }
         add(&mut grants, real, true, tree);
+    }
+    // the broker's socket (#1250): connecting needs `FILE_WRITE_DATA` on the socket file and nothing of its folder; the broker made it
+    // as this user in Shale's private folder, so its permissions can be changed (a socket file is a reparse point, which the check of
+    // `can_grant` does not open), and a grant that fails all the same stops the run in the trampoline
+    if let Some(endpoint) = &policy.broker_endpoint {
+        add(&mut grants, endpoint.clone(), true, false);
     }
     let exe_real = resolve(exe).unwrap_or_else(|| exe.to_path_buf());
     let stem = exe.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

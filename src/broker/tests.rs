@@ -35,7 +35,12 @@ fn settings(resolve: Resolver) -> Settings {
 }
 
 fn spec(dir: &Path, grant: Grant) -> BrokerSpec {
-    BrokerSpec { dir: dir.to_path_buf(), who: "curl".into(), grant: GrantSpec::from(&grant), proxy: None, budget: netlimits::RUN_BUDGET }
+    // on Windows the endpoint lets in the processes of a job: the test's own
+    #[cfg(windows)]
+    let job = Some(super::peer::own_test_job().to_string());
+    #[cfg(unix)]
+    let job = None;
+    BrokerSpec { dir: dir.to_path_buf(), who: "curl".into(), grant: GrantSpec::from(&grant), proxy: None, budget: netlimits::RUN_BUDGET, job }
 }
 
 fn start(spec: &BrokerSpec, settings: Settings) -> Endpoint {
@@ -152,7 +157,9 @@ fn fixture(tag: &str) -> Fixture {
     let ep = if dir.as_os_str().len() <= super::max_dir_bytes() {
         dir.to_path_buf()
     } else {
-        let root = crate::fsutil::private_temp_root_in(Path::new("/tmp"), "shale-broker-test").unwrap();
+        // Windows has no `/tmp`: its temporary folder is the short place there
+        let short = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
+        let root = crate::fsutil::private_temp_root_in(&short, "shale-broker-test").unwrap();
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         let ep = root.join(format!("{}-{nanos:x}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         crate::fsutil::create_private_dir_new(&ep).unwrap();
@@ -310,8 +317,18 @@ impl Drop for Sleeper {
 #[test]
 fn sec_072_a_peer_that_is_not_the_sandbox_is_closed_and_logged() {
     let f = fixture("broker-peer");
-    let other = Sleeper(std::process::Command::new("sleep").arg("600").spawn().unwrap());
-    let mut endpoint = Endpoint::bind(&spec(&f.ep, Grant::new().own("127.0.0.1", &[80])), settings(loopback())).unwrap();
+    // a process that is not the sandbox's (Windows has no `sleep`: `ping` of this computer waits a second between its echoes)
+    let mut sleeper = if cfg!(windows) { std::process::Command::new("ping") } else { std::process::Command::new("sleep") };
+    if cfg!(windows) {
+        sleeper.args(["-n", "600", "127.0.0.1"]).stdout(std::process::Stdio::null());
+    } else {
+        sleeper.arg("600");
+    }
+    let other = Sleeper(sleeper.spawn().unwrap());
+    let mut spec = spec(&f.ep, Grant::new().own("127.0.0.1", &[80]));
+    // on Windows the test process is in the job of `spec`, whoever the sandbox is: here the run has a job of its own, which it is not in
+    spec.job = spec.job.map(|own| format!("{own}-other"));
+    let mut endpoint = Endpoint::bind(&spec, settings(loopback())).unwrap();
     endpoint.start_accepting().unwrap();
     for n in 1..=2 {
         // no peer line yet, then one that names another process: both are refused
@@ -413,13 +430,13 @@ fn sec_072_the_byte_budget_of_the_run_ends_a_connection() {
 // spec: SEC-072
 #[test]
 fn sec_072_the_folder_is_private_holds_the_one_socket_and_goes_with_the_endpoint() {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture("broker-folder");
     let endpoint = start(&spec(&f.ep, Grant::new()), settings(loopback()));
     let path = endpoint.path().to_path_buf();
     let folder = path.parent().unwrap().to_path_buf();
     assert_eq!(path.file_name().unwrap(), "broker.sock");
-    assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&folder).unwrap().permissions()) & 0o777, 0o700);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
     drop(endpoint);
     assert!(!folder.exists(), "the folder and the socket are removed");
@@ -492,8 +509,14 @@ fn sec_072_the_spec_round_trips_exactly_and_never_shows_the_proxy_credentials() 
         .extra("git.example", &[22, 443])
         .approved(&["a.example:8443".to_string(), "*.b.example".to_string()]);
     for grant in [grant, Grant::any(), Grant::new()] {
-        let original =
-            BrokerSpec { dir: PathBuf::from("/run/shale"), who: "git".into(), grant: GrantSpec::from(&grant), proxy: Some(ProxySpec { host: "proxy.example".into(), port: 3128, authorization: Some("Basic c2VjcmV0".into()) }), budget: 7 };
+        let original = BrokerSpec {
+            dir: PathBuf::from("/run/shale"),
+            who: "git".into(),
+            grant: GrantSpec::from(&grant),
+            proxy: Some(ProxySpec { host: "proxy.example".into(), port: 3128, authorization: Some("Basic c2VjcmV0".into()) }),
+            budget: 7,
+            job: Some("Local\\shale-run-00ff".into()),
+        };
         let mut wire = Vec::new();
         write_spec(&mut wire, &original).unwrap();
         assert_eq!(wire.iter().filter(|b| **b == b'\n').count(), 1, "one line");

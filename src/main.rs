@@ -59,7 +59,6 @@ mod block_cuts;
 #[cfg(test)]
 mod block_cuts_tests;
 mod board;
-#[cfg(unix)]
 mod broker;
 mod busy;
 mod calendar;
@@ -519,16 +518,12 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
 /// hold no secret, are started by Shale itself and come before the process is hardened (the image must be dumpable to write the id
 /// maps of its user namespace), before logging, configuration, the keyring, a vault or a window.
 fn early_mode() -> Option<i32> {
-    #[cfg(unix)]
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     #[cfg(target_os = "linux")]
     if sandbox::confine_exec::requested(&args) {
         return Some(sandbox::confine_exec::run(&args));
     }
-    #[cfg(unix)]
-    return broker::mode(&args);
-    #[cfg(not(unix))]
-    None
+    broker::mode(&args)
 }
 
 fn main() -> eframe::Result {

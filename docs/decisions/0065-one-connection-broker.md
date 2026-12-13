@@ -212,7 +212,8 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
 
 - Whether git over https keeps the path of `socks5h://localhost/<path>` (section 2): the first test of the issue.
 - Whether OpenSSH passes an inherited descriptor to a `ProxyCommand` (5.2).
-- Whether a Windows AppContainer can connect to an AF_UNIX socket with the ACL, and whether `SIO_AF_UNIX_GETPEERPID` is there.
+- ~~Whether a Windows AppContainer can connect to an AF_UNIX socket with the ACL, and whether `SIO_AF_UNIX_GETPEERPID` is
+  there.~~ Answered: yes and yes (amendment of 2026-12-13, Windows proven).
 - On Linux the endpoint could be bound inside a mount namespace that only the sandbox sees, which would make the peer
   check a second line of defence; macOS and Windows have no equal, so the model is kept the same.
 
@@ -267,3 +268,42 @@ connection log (5.12) are **not there yet**: they arrive with the broker core an
      exemption from the idle timeout starts only when the server answers the add-on's `IDLE` with its continuation
      (`+ …`). It ends with `DONE`, with the server's tagged reply, or with any other byte from the add-on. One IDLE lasts
      at most 30 minutes from the continuation. Every other time, the 120 s idle timeout counts. SEC-078 has the details.
+- **2026-12-13, Windows proven on a real host (#1250).** Tried on Windows 11 (build 26300, x64) with curl 8.23.0 of the
+  system (Schannel, `UnixSockets`) and Git for Windows 2.56.1, each started in an AppContainer with **no capability**:
+  1. **An AppContainer connects to an `AF_UNIX` socket** when the socket file has an entry for the container's SID. The one
+     right it needs is `FILE_WRITE_DATA` on the socket file itself; its folder needs no entry (the container may pass
+     through folders, `SeChangeNotifyPrivilege`). Without the entry the connection is refused. Without a proxy the same
+     program has no network and no resolver ("Could not resolve host").
+  2. **`SIO_AF_UNIX_GETPEERPID` is there** and names the process at the other end. For git it is `git-remote-https`, two
+     levels below the `git.exe` that was started. **The parents cannot be walked from the broker**, though: at the low
+     integrity level a snapshot of the process list (`CreateToolhelp32Snapshot`) shows only the caller, and a low process
+     that is not in an AppContainer cannot open a process of an AppContainer at all (access denied, even for
+     `PROCESS_QUERY_LIMITED_INFORMATION`, although the access list grants the person and both labels are low). The broker
+     can read the member list of a **job object** without opening any of its processes, and every process the program
+     starts stays in the job its trampoline puts it in. So the peer check of Windows is membership of the run's job
+     (decisions below); Windows has no process groups, and the group rule of decision 3 above is Unix only.
+  3. **Both programs take a socket path**, and the name reaches the broker unresolved (`socks5h`). A plain `C:\…` path
+     cannot be written: curl and git hand Windows the URL's path with its leading `/` (`/C:/…` is refused), and a path
+     without its drive (`/Users/…`) is read against the program's current drive, which is the vault's and may be another
+     one. The spelling that works from any drive is the device path `\\?\C:\…`, written with `/\?/` in front: curl
+     decodes its URL, so it gets `socks5h://localhost/%5C%3F/C:/…/broker.sock`; git passes the path of `http.proxy` to
+     libcurl as it is and strips leading slashes, so it gets `socks5h://localhost/\?/C:/…/broker.sock`. Both reach the
+     socket address `/\?/C:/…/broker.sock`, four bytes longer than the path itself, which counts against the 108 bytes
+     of `sun_path`.
+  4. **No other transport is needed** (no named pipe, no relay): the Unix socket works.
+  
+  **Decisions (made on #1250, owner to confirm).** The broker of Windows is the same `shale --broker`, started through the
+  trampoline. It runs at the **low integrity level**, not in an AppContainer: it must reach this computer and the local
+  network, which an AppContainer cannot (loopback), and the low level still keeps it from writing anything of the person's
+  but its own folder. The program runs in the AppContainer with no capability; its trampoline gives the container's SID
+  the right to the socket file for the run (as any file of the run) and takes it off afterwards. **The peer check is the
+  run's job**: Shale draws a secret name for each run (`Local\shale-run-<128 random bits>`) and hands it to the broker in
+  its spec and to the trampoline in a variable the trampoline takes out of the program's environment. The trampoline,
+  still at the medium level, makes the job under that name and refuses to run when a job of that name is there already;
+  the broker opens it with the query right alone and lets in a peer whose process is in its member list. A lower process
+  cannot put itself in the job (it cannot write to an object of the medium level), and the program never learns the name.
+  The broker needs no `peer <pid>` line on Windows (which has no hook between the fork and the exec to send it from): the
+  job is made before the program starts, and a connection from a process outside it is refused. The broker of a run
+  ends when the trampoline ends. The fallback of 5.11 and the "no network on Windows" of 2026-12-13 end for https; git
+  over **ssh** has no network on Windows still (Git's ssh is an msys program, which an AppContainer cannot start), and git
+  **LFS** keeps the named exception as on Linux and macOS.
