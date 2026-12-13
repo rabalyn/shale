@@ -11,7 +11,7 @@ crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
 crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
 crates/shale-addon-zammad/src/fake_host.rs | answer | 105
 crates/shale-addon-zammad/src/sync.rs | run | 129
-crates/shale-source-protocol/src/ical.rs | rule_occurrences | 111
+crates/shale-ical/src/lib.rs | rule_occurrences | 111
 src/actions/import.rs | files | 103
 src/app.rs | build_with | 288
 src/app.rs | feed_script | 137

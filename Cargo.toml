@@ -13,9 +13,9 @@ default-run = "shale"
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/serde_yaml"]
+members = ["crates/shale-source-protocol", "crates/shale-tzrule", "crates/shale-ical", "crates/shale-dav", "crates/shale-people", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/serde_yaml"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-tzrule", "crates/shale-ical", "crates/shale-dav", "crates/shale-people", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/serde_yaml"]
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
@@ -70,6 +70,10 @@ serde_yaml = { path = "crates/serde_yaml" }
 toml = { version = "1", default-features = false, features = ["parse", "display", "serde"] }
 # the host side of the extension API (src/extension, EXT-001, ADR-0056): the app runs the add-on host (#992, EXT-086)
 shale-source-protocol = { path = "crates/shale-source-protocol" }
+# the pure domain helpers that left the protocol crate (EXT-253): the POSIX TZ rule, iCalendar and the people rule; the host needs no DAV helper
+shale-tzrule = { path = "crates/shale-tzrule" }
+shale-ical = { path = "crates/shale-ical" }
+shale-people = { path = "crates/shale-people" }
 # the Mermaid parser and layout (MERM-001, ADR-0057): always built in, no cargo feature; `default-features = false` leaves out its CLI and PNG output. Pinned: 0.x, one maintainer
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 # the PNG of a Mermaid diagram for the Word export (MERM-013): it draws the SVG file of the diagram; text only (the fonts are Shale's own), no raster images; already in the tree through typst-pdf

@@ -9,8 +9,11 @@ publish = false
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# the XML of CalDAV and CardDAV answers (`dav`, EXT-191), read through `dav_xml.rs`, which limits the depth (DEV-038)
-roxmltree = "0.20"
+# the one Shale crate the wire contract uses (EXT-253): `validate` of the sync params checks the POSIX TZ rule with `Rule::parse`;
+# a leaf without dependencies and without I/O
+shale-tzrule = { path = "../shale-tzrule" }
+# the text of a `ChatSecret` is wiped when it is dropped (EXT-253); the version is the one the tree already has (matrix-sdk)
+zeroize = "1"
 
 [dev-dependencies]
 # the tests read a manifest as TOML, as the host does (EXT-144)

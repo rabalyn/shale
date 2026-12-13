@@ -10,8 +10,8 @@ use crate::discover::{calendar_state, CalState, STOPPED};
 use crate::host::Host;
 use crate::http::{same_server, Dav};
 use serde::{Deserialize, Serialize};
-use shale_source_protocol::dav::{calendar_query_body, multiget_body, resolve, sync_collection_body, Kind, Multistatus};
-use shale_source_protocol::ical::parse_ics;
+use shale_dav::{calendar_query_body, multiget_body, resolve, sync_collection_body, Kind, Multistatus};
+use shale_ical::parse_ics;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{methods, Changes, Envelope, Family, Item, Payload, Times};
 

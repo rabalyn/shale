@@ -5,7 +5,7 @@ use super::*;
 use crate::fake_host::FakeHost;
 use crate::fake_server::{Reply, SERVER};
 use crate::http::Dav;
-use shale_source_protocol::dav::Multistatus;
+use shale_dav::Multistatus;
 
 fn dav() -> Dav {
     Dav::new("acct")

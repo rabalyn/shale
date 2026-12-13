@@ -1,7 +1,7 @@
 //! The CalDAV add-on (ADR-0056, #1023, EXT-197): the calendars and events of a CalDAV server, through the Shale Source Protocol 1.1.
 //!
 //! It is the second add-on after Zammad and moves what `calendar/dav.rs` held that is not the wire helper (that is
-//! `shale_source_protocol::dav`): discovery (`discover.rs`: `.well-known`, principal, home set, calendars), the sync of a calendar with
+//! `shale_dav`): discovery (`discover.rs`: `.well-known`, principal, home set, calendars), the sync of a calendar with
 //! its tags (`sync.rs`: the window of events as items with their versions, the changes since a sync token), and `put` and `delete` with
 //! an expected version and the typed answers of EXT-192 (`write.rs`: the check before a write, the settling of a lost `PUT`).
 //! Every request goes out as `http/request` to the host (`http.rs`), which adds the account's login for this account's server alone: the
