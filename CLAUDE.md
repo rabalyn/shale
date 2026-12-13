@@ -141,7 +141,7 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   - **Temporary files:** in a test a folder is `test_dir::TestDir::new(tag)` (DEV-052: unique per
     call, removed on drop; never a name made from `std::process::id()`, because `cargo test --release`
     runs the tests as threads of one process), elsewhere `std::env::temp_dir()` with a unique name
-    (pid + counter); never `/tmp/...`. Test ports: `closed_port()` (`calendar::dav::tests`).
+    (pid + counter); never `/tmp/...`. Test ports: `closed_port()` (`http_curl::tests`).
   - **File names:** none that Windows forbids (`: * ? " < > |`, trailing dot or space, `CON`...),
     and no assumptions about case sensitivity.
   - **Users and processes:** don't assume a non-root user (CI runs as root), a Unix shell or Unix

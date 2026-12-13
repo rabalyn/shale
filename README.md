@@ -118,7 +118,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   - Enter the Application (client) ID in Shale (Accounts…, OAuth2, Microsoft); no secret needed.
   Details in [docs/FEATURES.md](docs/FEATURES.md). A local test mail server with an OAuth2
   provider (podman) is in [tests/mail-env](tests/mail-env/README.md).
-  A local CalDAV server (Radicale, podman) with seeded calendars is in [tests/caldav-env](tests/caldav-env/README.md).
+  A local CalDAV server (Radicale, podman) with seeded calendars is in [tests/caldav-env](tests/caldav-env/README.md); CalDAV itself is an add-on (`crates/shale-addon-caldav`, the program `shale-source-caldav` next to `shale`), on by default.
   - *Your keys from Thunderbird:* Thunderbird keeps OpenPGP keys in its own store, not in GnuPG's. In
     Thunderbird: Account settings, End-to-End Encryption, your key, "Backup secret key to file" (the
     public keys of others: the key manager, Export). Then `gpg --import file.asc`. S/MIME certificates:
@@ -475,7 +475,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env` / `dms::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md), [tests/xwiki-env](tests/xwiki-env/README.md) and [tests/paperless-env](tests/paperless-env/README.md)).
+(`cargo test -- --ignored addon_caldav::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env` / `dms::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md), [tests/xwiki-env](tests/xwiki-env/README.md) and [tests/paperless-env](tests/paperless-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 
