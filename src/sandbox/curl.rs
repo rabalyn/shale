@@ -273,11 +273,10 @@ pub fn unbrokered_exit(code: i32, stderr: &str) -> i32 {
 }
 
 /// A confined `curl` for one request (SEC-067, SEC-071): the program has no network and no resolver and is given the socket of the
-/// broker (the caller adds [`proxy_args`]; the broker resolves the name, checks it against the hop's link and connects). Where there is
-/// no broker (Windows, #1250) there is no network: the error says so and curl does not run. `who` is named in the connection log;
+/// broker (the caller adds [`proxy_args`]; the broker resolves the name, checks it against the hop's link and connects; on Windows
+/// too, #1250). `who` is named in the connection log;
 /// `target` is the kind of address the core found for this hop. Keep the command until curl has ended.
 pub fn confined_curl(f: &Fetch, target: Target, who: &str) -> Result<(std::process::Command, PathBuf), String> {
-    crate::program::need_broker(super::BROKERED)?;
     installed_version_ok()?;
     let mut policy = curl(f);
     policy.target = target;
@@ -287,7 +286,20 @@ pub fn confined_curl(f: &Fetch, target: Target, who: &str) -> Result<(std::proce
 /// The arguments that point curl at the broker's socket (SEC-071): `--proxy socks5h://localhost/<socket>` (the broker resolves the
 /// name) and an empty `--noproxy`, so no `no_proxy` of an environment keeps a host from it. Added after `-q`, which must be first.
 pub fn proxy_args(socket: &Path) -> [String; 4] {
-    ["--proxy".into(), format!("socks5h://localhost{}", socket.display()), "--noproxy".into(), String::new()]
+    ["--proxy".into(), format!("socks5h://localhost{}", socket_url_path(socket, true)), "--noproxy".into(), String::new()]
+}
+
+/// The path of the broker's socket in a proxy address `socks5h://localhost<path>`: the path itself on Unix. On Windows curl and git hand
+/// Windows the URL's path with its leading `/`, which a `C:\…` path cannot have and a path without its drive reads against the
+/// program's current drive, so the socket is named by its device path `\\?\C:\…` written `/\?/C:/…`, which Windows reads the same
+/// from any drive (ADR-0065 amendment "Windows proven"). curl decodes its URL, so it gets `\?` as `%5C%3F` (`url`); git passes
+/// the path as it is.
+pub fn socket_url_path(socket: &Path, url: bool) -> String {
+    if cfg!(windows) {
+        format!("/{}/{}", if url { "%5C%3F" } else { r"\?" }, socket.display().to_string().replace('\\', "/"))
+    } else {
+        socket.display().to_string()
+    }
 }
 
 /// The link of one curl run to `url` (SEC-071): exactly that host and port, as the account's own server where the address is on this

@@ -80,7 +80,12 @@ fn sec_060_a_run_never_gets_the_temp_folder_of_the_process_only_its_own_private_
 // spec: SEC-071
 #[test]
 fn sec_071_an_lfs_transfer_keeps_the_policy_of_the_remote_with_its_network_and_the_other_calls_do_not_count_as_lfs() {
-    let git = Git::default();
+    // a home of its own: a `Port` in the person's `~/.ssh/config` would send git elsewhere and take the remote's port off
+    let home = test_dir::TestDir::new("confine-lfs-home");
+    let mut git = Git::default();
+    for name in ["HOME", "USERPROFILE"] {
+        git.env.push((OsString::from(name), home.as_os_str().to_os_string()));
+    }
     let dir = Path::new("/work/vault");
     let plan = |args: &[&str]| {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
@@ -108,7 +113,7 @@ fn sec_071_an_lfs_transfer_starts_with_its_own_network_and_no_broker_on_linux_an
 
 // spec: SEC-067, SEC-071
 #[test]
-fn sec_067_where_there_is_no_broker_a_remote_call_and_an_lfs_transfer_have_no_network() {
+fn sec_067_a_local_call_has_no_network_and_on_windows_a_remote_call_over_ssh_has_none_either() {
     let git = Git::default();
     let remote = |args: &[&str]| {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
@@ -116,10 +121,9 @@ fn sec_067_where_there_is_no_broker_a_remote_call_and_an_lfs_transfer_have_no_ne
     };
     let local = remote(&["status"]);
     assert!(git.start(&local).is_ok(), "a call with no network is as it is on every system");
-    if !crate::sandbox::BROKERED {
-        for call in [&["fetch", "https://git.example.org/a.git"][..], &["lfs", "pull", "https://git.example.org/a.git"]] {
-            assert_eq!(git.start(&remote(call)).err().as_deref(), Some(crate::program::NO_BROKER), "{call:?}");
-        }
+    // Git's ssh cannot run in the AppContainer, so it cannot reach the broker there (#1257): the error says so before git is run
+    if cfg!(windows) {
+        assert_eq!(git.start(&remote(&["fetch", "ssh://git@git.example.org/a.git"])).err().as_deref(), Some(crate::git::SSH_WINDOWS));
     }
 }
 

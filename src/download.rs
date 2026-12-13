@@ -46,7 +46,7 @@ const MARK: &str = "shale-hop ";
 /// The curl command of one hop that writes the file `to` (without the arguments that name the file and the address). Confined
 /// (SEC-060): the system and the certificates to read, no home, the folder of `to` to write in. Where there is a connection broker
 /// (SEC-071) curl has no network and goes through the broker's endpoint, which resolves and checks the hop's host (public addresses
-/// only for a stranger); where there is no broker (Windows) there is no network and the error says so. Keep the command until curl ended.
+/// only for a stranger). Keep the command until curl ended.
 fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Result<Command, String> {
     let fetch = crate::sandbox::curl::Fetch { url: hop.url, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] };
     let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, hop.pin.target, "download")?;
@@ -136,14 +136,7 @@ mod tests {
         }
         let pin = http_redirect::Pin { target: Target::Public };
         let hop = Hop { method: "GET", url: "https://example.org/a", body: "", upload: None, credentials: false, pin: &pin };
-        // where there is no broker (Windows, #1250) there is no network and no command (SEC-067)
-        let args: Vec<String> = match command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)) {
-            Ok(c) => c.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
-            Err(why) => {
-                assert_eq!(why, crate::program::NO_BROKER, "only where there is no broker");
-                return;
-            }
-        };
+        let args: Vec<String> = command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert!(args.windows(2).any(|w| w == ["--proto-redir", "=https"]) && args.contains(&"-q".to_string()), "{args:?}");
         // curl follows nothing itself (SEC-066), and it is given the broker's socket and never an address (SEC-071)
         assert!(args.windows(2).any(|w| w == ["--max-redirs", "0"]) && !args.contains(&"-L".to_string()), "{args:?}");
@@ -156,17 +149,8 @@ mod tests {
         let dir = test_dir::TestDir::new("download");
         let to = dir.join("out");
         let e = to_file(&AtomicBool::new(false), &req("http://127.0.0.1:9/a", false), &to).unwrap_err();
-        assert!(e.contains("failed") || e.contains("curl") || e.contains(crate::program::NO_BROKER), "{e}");
+        assert!(e.contains("failed") || e.contains("curl"), "{e}");
         assert!(!to.exists());
-    }
-
-    // spec: SEC-067
-    #[cfg(windows)]
-    #[test]
-    fn sec_067_a_download_on_windows_has_no_network_and_says_why() {
-        let dir = test_dir::TestDir::new("download-nobroker");
-        let e = to_file(&AtomicBool::new(false), &req("http://127.0.0.1:9/a", true), &dir.join("out")).unwrap_err();
-        assert!(e.contains(crate::program::NO_BROKER), "{e}");
     }
 
     // spec: UPD-021

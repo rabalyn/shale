@@ -7,8 +7,10 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
-#[cfg(unix)]
 mod brokered;
+/// The mark of a brokered command on Windows, which the trampoline takes out of the program's environment (#1250).
+#[cfg(windows)]
+pub use brokered::RUN_VAR as BROKER_RUN_VAR;
 
 /// Why a program is started without a [`Policy`] (SEC-060): the start names its reason, and a test keeps a
 /// program from being started without one (no file may say `NotYetConfined`: every start has a policy or a reason).
@@ -62,16 +64,13 @@ pub fn confined(program: impl AsRef<OsStr>, policy: &Policy) -> Command {
 /// given this and nothing else.
 #[derive(Clone, Debug)]
 pub struct Link {
-    /// who asks, for the connection log (the connector or the program); the broker's, so not on Windows (ADR-0065 5.11)
-    #[cfg(unix)]
+    /// who asks, for the connection log (the connector or the program)
     pub who: String,
     /// the hosts and ports the run may connect to, with the rules of the grant (own server, public only)
-    #[cfg(unix)]
     pub grant: crate::grant::Grant,
     /// the system's proxy for the run, which the broker alone talks to and keeps the credentials of (ADR-0065 5.9)
     pub proxy: Option<ProxyLink>,
     /// the most bytes the run may move, both ways
-    #[cfg(unix)]
     pub budget: u64,
 }
 
@@ -87,30 +86,7 @@ pub struct ProxyLink {
 impl Link {
     /// A link for `who` with the default byte budget (2 GiB) and no proxy.
     pub fn new(who: impl Into<String>, grant: crate::grant::Grant) -> Link {
-        #[cfg(not(unix))]
-        let _ = (who.into(), grant);
-        Link {
-            #[cfg(unix)]
-            who: who.into(),
-            #[cfg(unix)]
-            grant,
-            proxy: None,
-            #[cfg(unix)]
-            budget: crate::netlimits::RUN_BUDGET,
-        }
-    }
-}
-
-/// What a program that needs the network is told where Shale has no connection broker (Windows, #1250).
-pub const NO_BROKER: &str = "Shale has no connection broker on Windows yet, so this program cannot use the network there (#1250)";
-
-/// `Ok` where there is a connection broker (`brokered`, [`sandbox::BROKERED`]), else [`NO_BROKER`] (SEC-067): there is no fallback to
-/// a network of the program's own.
-pub fn need_broker(brokered: bool) -> Result<(), String> {
-    if brokered {
-        Ok(())
-    } else {
-        Err(NO_BROKER.to_string())
+        Link { who: who.into(), grant, proxy: None, budget: crate::netlimits::RUN_BUDGET }
     }
 }
 
@@ -119,23 +95,13 @@ pub fn need_broker(brokered: bool) -> Result<(), String> {
 /// `link` and splices the bytes. The command is given back with the endpoint of the broker (a socket path) for the caller to put
 /// into the program's proxy setting (`socks5h://localhost/<path>`). Keep the command until the program has ended: the broker ends
 /// with it. If the broker cannot start the error says why and the program does not run: there is no fallback to the network
-/// (ADR-0065 5.6). Where there is no broker (Windows) the error is [`NO_BROKER`] and the program does not run (#1250).
+/// (ADR-0065 5.6). Windows has the same broker (#1250).
 pub fn confined_net(program: impl AsRef<OsStr>, policy: &Policy, link: &Link) -> Result<(Command, PathBuf), String> {
-    need_broker(sandbox::BROKERED)?;
-    #[cfg(unix)]
-    {
-        let exe = std::env::current_exe().map_err(|e| format!("the connection broker cannot be started: Shale's own program is not found ({e})"))?;
-        confined_net_with(&exe, program, policy, link)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (program, policy, link);
-        Err(NO_BROKER.to_string())
-    }
+    let exe = std::env::current_exe().map_err(|e| format!("the connection broker cannot be started: Shale's own program is not found ({e})"))?;
+    confined_net_with(&exe, program, policy, link)
 }
 
 /// [`confined_net`] with the program of the broker given (a test points it at a file that is not there).
-#[cfg(unix)]
 pub fn confined_net_with(broker_exe: &Path, program: impl AsRef<OsStr>, policy: &Policy, link: &Link) -> Result<(Command, PathBuf), String> {
     let run = brokered::start_with(broker_exe, link)?;
     let mut cmd = confined(program, &sandbox::policies::broker::through(policy, &run.endpoint));
@@ -180,6 +146,17 @@ pub fn relaunch_command(program: impl AsRef<OsStr>) -> Command {
 /// is tried again for a short while (#232, #316). Every start of an external program goes through
 /// here.
 pub fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
+    // Windows: the run of a brokered command ends with the process it starts (`brokered::end_with`, #1250)
+    #[cfg(windows)]
+    if let Some(run) = brokered::run_of(cmd).map_err(std::io::Error::other)? {
+        let mut child = cmd.spawn()?;
+        if let Err(why) = brokered::end_with(&run, &child) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::other(why));
+        }
+        return Ok(child);
+    }
     let mut tries = 0;
     loop {
         match cmd.spawn() {

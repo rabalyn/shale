@@ -88,6 +88,13 @@ impl TestDir {
         TestDir::for_sockets_in(&std::env::temp_dir(), tag)
     }
 
+    /// Windows: [`TestDir::new`]. The temp folder there is on a drive with a letter and short, and there is no `/tmp` to fall back
+    /// to; a path that is too long all the same is a clear error of the bind (#1250).
+    #[cfg(windows)]
+    pub fn for_sockets(tag: &str) -> TestDir {
+        TestDir::new(tag)
+    }
+
     /// [`TestDir::for_sockets`] with the temp folder `temp` given, so that a test can pass a long one.
     #[cfg(unix)]
     pub fn for_sockets_in(temp: &Path, tag: &str) -> TestDir {
