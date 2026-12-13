@@ -10,6 +10,8 @@
 //!   before it is taken (EXT-221, EXT-225, EXT-226);
 //! * [`call`]: the calls the rest of Shale makes: [`call::ticket`] picks an installed add-on's engine and makes the folder and the launcher, [`call::Ticket::compile`] turns the filled
 //!   folder into a checked PDF, [`call::check_job`] asks the engine for its version and fonts.
+//! * [`templates`]: the build of a template set by a `latex` engine (`templates/build`, EXT-273): the archive in the input folder, the proposed set in the output folder, and the host's check
+//!   of it before it is placed (EXT-274).
 //! * [`state`]: what the page of an add-on keeps of the check of its engine (EXT-221).
 //!
 //! The messages (the manifest table, `engine/check`, `engine/compile` and `engine/result`) are the protocol crate's, in `shale_source_protocol` (`v1/engine.rs`).
@@ -21,6 +23,7 @@ pub mod folder;
 pub mod programs;
 pub mod run;
 pub mod state;
+pub mod templates;
 
 #[cfg(test)]
 mod call_tests;
@@ -32,5 +35,7 @@ mod folder_tests;
 mod programs_tests;
 #[cfg(test)]
 mod run_tests;
+#[cfg(test)]
+pub(crate) mod templates_tests;
 #[cfg(test)]
 pub(crate) mod testkit;

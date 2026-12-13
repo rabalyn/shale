@@ -121,7 +121,7 @@ impl Compile {
 }
 
 /// What the wait of the answer came to.
-enum Waited {
+pub(super) enum Waited {
     Answer(Result<Value, shale_source_protocol::framing::RpcError>),
     /// The wall limit passed: the helper has to be ended.
     Limit,
@@ -130,12 +130,12 @@ enum Waited {
 }
 
 /// What the wait looks at: the clock, the limit, the grace, the person's Cancel and where the helper's progress goes.
-struct Watch<'a> {
-    clock: &'a dyn Clock,
-    wall: Duration,
-    grace: Duration,
-    cancel: &'a Cancel,
-    progress: &'a dyn Fn(&TaskProgress),
+pub(super) struct Watch<'a> {
+    pub(super) clock: &'a dyn Clock,
+    pub(super) wall: Duration,
+    pub(super) grace: Duration,
+    pub(super) cancel: &'a Cancel,
+    pub(super) progress: &'a dyn Fn(&TaskProgress),
 }
 
 impl Watch<'_> {
@@ -148,7 +148,7 @@ impl Watch<'_> {
     }
 
     /// Waits for the hello of the helper; Cancel and the wall limit end the wait.
-    fn started(&self, host: &Host) -> Result<(), EngineError> {
+    pub(super) fn started(&self, host: &Host) -> Result<(), EngineError> {
         let ping = host.request(methods::PING, json!({}));
         loop {
             match ping.wait(TICK) {
@@ -164,7 +164,7 @@ impl Watch<'_> {
 
     /// Waits for the answer of `pending`, passing the helper's progress on and sending `tasks/cancel` once when the person cancels. Returns what the wait came to and whether Cancel
     /// was asked. The clock is asked once per turn.
-    fn answer(&self, host: &Host, pending: &Pending, key: &str) -> (Waited, bool) {
+    pub(super) fn answer(&self, host: &Host, pending: &Pending, key: &str) -> (Waited, bool) {
         let mut asked: Option<Duration> = None;
         loop {
             self.hear(host);
@@ -188,11 +188,11 @@ impl Watch<'_> {
     }
 }
 
-fn limit_error(wall: Duration) -> EngineError {
+pub(super) fn limit_error(wall: Duration) -> EngineError {
     EngineError::Limit(format!("The add-on took longer than {} seconds and was ended.", wall.as_secs()))
 }
 
-fn config(addon: &str) -> Config {
+pub(super) fn config(addon: &str) -> Config {
     let mut config = Config::new(addon, std::sync::Arc::new(|| {}));
     config.features = vec![feature::ENGINES.to_string()];
     // a compile has nothing left to say when its input is closed: a helper that does not end is killed soon (EXT-225)
@@ -201,12 +201,12 @@ fn config(addon: &str) -> Config {
 }
 
 /// The text of the first error of `diagnostics`, else `otherwise`.
-fn first_error(diagnostics: &[Diagnostic], otherwise: &str) -> String {
+pub(super) fn first_error(diagnostics: &[Diagnostic], otherwise: &str) -> String {
     diagnostics.iter().find(|d| d.level == DiagnosticLevel::Error).map(|d| d.text.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| otherwise.to_string())
 }
 
 /// The text of the add-on as the host shows it: one line, its links and file addresses inert (EXT-017, EXT-226).
-fn inert(text: &str) -> String {
+pub(super) fn inert(text: &str) -> String {
     plain_name(&neutralise(text))
 }
 

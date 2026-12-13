@@ -461,10 +461,13 @@ when there is one), and has these buttons:
   ([tuda-ci](https://github.com/tudace/tuda_latex_templates), 11 kinds: publication, report,
   exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet and
   announcement). It downloads the version Shale was tested with (4.06, a fixed commit whose
-  checksum is checked: a different file is refused), makes the class files with docstrip using your
-  TeX, and puts the finished set into the vault in one step. Every entry is imported the same way (and
+  checksum is checked: a different file is refused). Shale downloads it, and then the **LaTeX** add-on
+  (Settings → Add-ons) builds the set in its sandbox, without a network connection: it reads the archive,
+  makes the class files with docstrip using your TeX, and lays the files out. Shale checks what the add-on
+  made and puts the finished set into the vault in one step. Every entry is imported the same way (and
   **Update set** fetches the same entry again). A progress bar shows where it is, and
-  **Cancel** stops it; a cancelled or failed import leaves the vault as it was.
+  **Cancel** stops it; a cancelled or failed import leaves the vault as it was. Without the LaTeX add-on
+  (not installed or switched off) these imports are not possible; Shale's own thesis set below needs no add-on.
 - **Import thesis templates (KOMA-Script)** imports Shale's own set "Thesis (KOMA-Script)" for people
   outside the TU Darmstadt: two kinds, **Thesis (book)** (`scrbook`) and **Thesis (report)** (`scrreprt`),
   made with the KOMA-Script classes that every TeX Live has. Nothing is downloaded (the files are part of
@@ -477,9 +480,9 @@ when there is one), and has these buttons:
 - **Import from GitHub…** takes a repository address (`https://github.com/owner/repository`) and
   optionally a branch, tag or commit. **Import from file or folder…** takes the path of a `.zip` or
   `.tar.gz` file or of a folder. Shale does not know the document kinds of such a set: it imports the
-  files and says so; the kinds must be added by hand (see below). Archives are read by Shale itself
-  and anything that could write outside the set's folder (`..`, absolute paths, links) refuses the
-  whole archive.
+  files and says so; the kinds must be added by hand (see below). Archives are read by the LaTeX add-on
+  in its sandbox, and anything that could write outside the set's folder (`..`, absolute paths, links)
+  refuses the whole archive, as does an archive that would unpack to far more than its own size.
 - **Update set** imports the set again from where it came from. The old folder of the set is
   moved to the vault's `.trash` (so changes you made by hand to a class or a kind are not lost),
   the new files are put in place, and your `settings.toml` and your logos are kept.

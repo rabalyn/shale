@@ -7,6 +7,7 @@ use crate::extension::app::AddonsApp;
 use crate::extension::engine::catalog::{find, Engine, Missing};
 use crate::extension::engine::folder::{Confinement, InputFolder};
 use crate::extension::engine::run::{self, Compile, CompiledPdf, EngineError, WallClock};
+use crate::extension::engine::templates::{self, Proposed, TemplatesJob, TemplatesRun};
 use crate::extension::launch::Launcher;
 #[cfg(test)]
 use crate::pdf::tex::confine::engine_read;
@@ -38,6 +39,13 @@ impl Ticket {
         Ticket { engine, folder, launcher, latex: None }
     }
 
+    /// This ticket with the options of a `latex` compile: what `ticket_latex` makes, for a test that has its own engine and launcher.
+    #[cfg(test)]
+    pub fn with_latex(mut self, latex: LatexOptions) -> Ticket {
+        self.latex = Some(latex);
+        self
+    }
+
     /// The input folder to fill (EXT-223).
     pub fn folder(&mut self) -> &mut InputFolder {
         &mut self.folder
@@ -47,6 +55,14 @@ impl Ticket {
     /// (EXT-225) and gives its PDF only when the checks of EXT-226 pass. The folders of the run are removed when this returns, also for an error.
     pub fn compile(self, run: Run<'_>) -> Result<CompiledPdf, EngineError> {
         run::compile(self.launcher, Compile::new(self.engine, self.folder, run.options).with_latex(self.latex), run.cancel, run.progress)
+    }
+
+    /// Builds a template set from what the caller put into the input folder (EXT-273, EXT-274): the archive or the person's folder. The ticket must be one of `ticket_latex` (the
+    /// helper needs the TeX options for docstrip). The helper runs in the sandbox of EXT-224 with no network, ends at its wall limit and cannot write the vault; the set it proposes
+    /// is checked by the host before it is given back, and it stays in the run's output folder until the [`Proposed`] is dropped, so place it first.
+    pub fn build_templates(self, run: TemplatesRun, call: Run<'_>) -> Result<Proposed, EngineError> {
+        let latex = self.latex.ok_or_else(|| EngineError::Start("A template set is built by the LaTeX engine: use `ticket_latex`.".to_string()))?;
+        templates::build(self.launcher, TemplatesJob::new(self.engine, self.folder, latex, run), call.cancel, call.progress)
     }
 }
 

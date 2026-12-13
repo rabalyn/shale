@@ -206,7 +206,8 @@ impl LatexOptions {
         self.run_seconds.unwrap_or(DEFAULT_RUN_SECONDS)
     }
 
-    fn check(&self) -> Result<(), ValidationError> {
+    /// The checks of the options as they are (a build of templates, #1239, EXT-273, carries them too).
+    pub(super) fn check(&self) -> Result<(), ValidationError> {
         if let Some(n) = self.max_runs {
             if n == 0 || n > MAX_LATEX_RUNS {
                 return Err(fail("compile.latex.max_runs", format!("is {n}, which is not between 1 and {MAX_LATEX_RUNS}")));

@@ -128,6 +128,8 @@ shale-addon-typst = { path = "crates/shale-addon-typst" }
 # the Typst add-on, run in process by the tests of the export (src/pdf/typst/test_engine.rs): they compile what the writer makes, as Typst reads it; a dev-dependency only,
 # so the compiler is in the test build and not in `shale` (EXT-229)
 shale-addon-typst = { path = "crates/shale-addon-typst" }
+# the LaTeX add-on, run in process by the env tests of the template import (`src/pdf/tex/import_tests.rs`, EXT-273): its helper builds the set; a dev-dependency only (BUILD-056 allows this direction only)
+shale-addon-latex = { path = "crates/shale-addon-latex" }
 # the parser of Typst, for the tests that check that no text of a note becomes Typst code (SEC-086); tests only
 typst-syntax = "0.15"
 # the address type of the headless browser of the Matrix env suite, a file of the add-on's crate that the host's tests include (`src/extension/chat/env_tests.rs`); tests only
