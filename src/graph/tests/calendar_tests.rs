@@ -60,8 +60,9 @@ fn zoom_for_month(f: &Frames, px: f32) -> f32 {
     px / (f.g.rings.as_ref().unwrap().rings[0].inner * SECTOR)
 }
 
+/// Whether the frame wrote `text`, with or without the "−" a label carries when its click would zoom out (LINK-076).
 fn has(f: &Frames, text: &str) -> bool {
-    f.text.iter().any(|t| t == text)
+    f.text.iter().any(|t| t == text || t.strip_prefix("− ") == Some(text))
 }
 
 /// Where a point of the graph is on the 400 x 400 screen now.
@@ -94,9 +95,10 @@ fn link_038_zoomed_in_a_ring_writes_its_weeks_then_its_days_and_a_cut_week_too_n
         assert!(has(&f, day), "day {day}: {:?}", f.text);
     }
     // a day is 16 points wide at the inner edge, a little more at this zoom: the two days of week 9 reach the 24 points of a name, the one day of week 14 does not
-    assert!(has(&f, "W10") && has(&f, "W9") && !has(&f, "W14"), "{:?}", f.text);
+    // (a week as wide as WEEK_DATED is written with the date it starts, LINK-073)
+    assert!(has(&f, "W10 · 3 Mar") && has(&f, "W9") && !has(&f, "W14"), "{:?}", f.text);
     // what is out of the view is not drawn: July is on the other side of the circle
-    assert_eq!(f.text.iter().filter(|t| *t == "31").count(), 1, "the other months with a 31st are out of view and not drawn: only March has one");
+    assert_eq!(f.text.iter().filter(|t| t.strip_prefix("− ").unwrap_or(t) == "31").count(), 1, "the other months with a 31st are out of view and not drawn: only March has one");
 }
 
 // spec: LINK-038
@@ -123,7 +125,7 @@ fn link_038_an_idle_frame_with_weeks_shown_works_out_nothing_new_and_asks_for_no
     let mut f = rings_frames("cal-idle");
     let (_, march) = ring_month(&f, 2);
     still_px(&mut f, DAYS_FROM * (1.0 + FADE) * 31.0 * 1.05, march);
-    assert!(has(&f, "W10") && has(&f, "15"), "weeks and days are shown");
+    assert!(has(&f, "W10 · 3 Mar") && has(&f, "15"), "weeks and days are shown");
     // the zoom made the notes move to their cells (LINK-056): the frame is idle once that move is over
     let mut frames = 0;
     while f.repaint {

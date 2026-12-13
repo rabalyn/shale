@@ -216,7 +216,8 @@ fn link_033_the_years_and_months_are_written_on_the_rings_and_fewer_years_when_t
     f.g.offset = Vec2::ZERO;
     f.g.zoom = 1.5;
     f.frame(vec![]);
-    let years = |f: &Frames| f.text.iter().filter(|t| t.len() == 4 && t.starts_with("20")).count();
+    // a year whose click would zoom out carries a "−" (LINK-076)
+    let years = |f: &Frames| f.text.iter().map(|t| t.strip_prefix("− ").unwrap_or(t)).filter(|t| t.len() == 4 && t.starts_with("20")).count();
     assert_eq!(years(&f), 15, "close enough on the screen: every year: {:?}", f.text);
     assert!(f.text.iter().any(|t| t == "Jan") && f.text.iter().any(|t| t == "Dec"), "months in full: {:?}", f.text);
     f.g.zoom = 0.2;
@@ -373,7 +374,7 @@ fn link_029_a_note_without_a_date_is_as_new_as_the_newest_dated_note_it_is_linke
 #[test]
 fn link_033_the_ring_and_the_year_of_the_note_pointed_at_or_open_are_lit_the_pointed_one_wins_and_no_date_lights_nothing() {
     let accent = crate::theme::palette().accent;
-    let lit = |f: &Frames| ["2022", "2023", "2024"].into_iter().filter(|y| f.colours.iter().any(|(t, c)| t == y && *c == Some(accent))).collect::<Vec<_>>();
+    let lit = |f: &Frames| ["2022", "2023", "2024"].into_iter().filter(|y| f.colours.iter().any(|(t, c)| t.strip_prefix("− ").unwrap_or(t) == *y && *c == Some(accent))).collect::<Vec<_>>();
     let mut f = Frames::of("lit", tickets());
     f.layout = Layout::Rings;
     f.frame(vec![]);
@@ -406,7 +407,7 @@ fn link_033_the_ring_and_the_year_of_the_note_pointed_at_or_open_are_lit_the_poi
 #[test]
 fn link_033_the_open_note_of_the_local_graph_lights_its_year_though_it_lies_in_the_middle_and_a_year_without_a_ring_lights_nothing() {
     let accent = crate::theme::palette().accent;
-    let lit = |f: &Frames| ["2022", "2023", "2024"].into_iter().filter(|y| f.colours.iter().any(|(t, c)| t == y && *c == Some(accent))).collect::<Vec<_>>();
+    let lit = |f: &Frames| ["2022", "2023", "2024"].into_iter().filter(|y| f.colours.iter().any(|(t, c)| t.strip_prefix("− ").unwrap_or(t) == *y && *c == Some(accent))).collect::<Vec<_>>();
     let files = vec![dated("D", "2023-04-04", &[]), dated("E", "2024-01-01", &["D"]), dated("F", "2022-05-05", &["D"])];
     let mut f = Frames::of("lit-local", files);
     f.layout = Layout::Rings;
