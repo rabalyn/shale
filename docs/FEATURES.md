@@ -1858,13 +1858,13 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   (those with Matrix's `m.favourite` tag, not in Unread), above the spaces, direct messages and other rooms. A room is shown
   once; the group headings carry the badges of the rooms they show, so the account's count is unchanged; the search filters
   both groups. **Add to favourites** / **Remove from favourites** in the room's **⋯** menu and the list's context menu (not for
-  a space) write the tag (`Room::set_is_favourite`, `matrix/chat_send.rs`, reached only through `ChatCommand::SetFavourite`,
+  a space) write the tag (`Room::set_is_favourite`, `crates/shale-addon-matrix/src/chat_send.rs`, reached only through `ChatCommand::SetFavourite`,
   CHAT-501); the entry says "Saving…" until the room list reports the tag, and a failure says why. A tag set in another
   client reaches the list by the sync.
 - **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
   list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
   one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
-  `matrix/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
+  `crates/shale-addon-matrix/src/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
   until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
   is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
