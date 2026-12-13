@@ -159,6 +159,35 @@ fn tpl_043_ctrl_n_with_a_typed_name_in_a_folder_with_a_rule_makes_that_name_from
     assert!(!w.exists("Work/Monday.md"), "the pattern of the template names the file");
 }
 
+// spec: TPL-090, TPL-043, CFG-043
+#[test]
+fn tpl_090_a_folder_rule_template_with_a_filename_gets_no_date_prefix_and_one_without_gets_it() {
+    let mut w = W::new("rule-prefix-fixed", &[("Work", "Fixed")]);
+    w.app.cfg.date_prefix_new_notes = true;
+    w.app.open(Path::new("Work/Inner.md"), false);
+    w.settle();
+    w.key(Key::N, Modifiers::COMMAND);
+    w.type_text("Monday");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert_eq!(w.read("Work/Fixed.md"), "fixed\n", "the filename of the template is the whole name");
+    // a template without one keeps the prefix rule of the vault
+    let mut w = W::new("rule-prefix-daily", &[("Work", "Daily")]);
+    w.app.cfg.date_prefix_new_notes = true;
+    w.app.open(Path::new("Work/Inner.md"), false);
+    w.settle();
+    w.key(Key::N, Modifiers::COMMAND);
+    w.type_text("Monday");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.type_text("Ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let name = format!("Work/{}Monday.md", crate::vault::date_prefix_today());
+    assert!(w.exists(&name), "{name}");
+}
+
 // spec: TPL-042
 #[test]
 fn tpl_042_new_note_of_the_file_list_follows_the_rule_of_its_folder_and_a_folder_without_one_makes_an_empty_note() {

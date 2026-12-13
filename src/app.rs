@@ -2247,7 +2247,13 @@ impl ShaleApp {
     /// [`ShaleApp::create_note`] with the text the note starts with (a note made from a template,
     /// TEX-074); without one, an empty note (a drawing: its empty scene).
     pub fn create_note_with(&mut self, folder: &Path, typed: &str, new_tab: bool, text: Option<&str>) -> Option<PathBuf> {
-        let rel = self.make_note(folder, typed, text)?;
+        self.create_note_as(folder, typed, new_tab, text, true)
+    }
+
+    /// [`ShaleApp::create_note_with`]; `prefix` false: the name is used as it is, without the date prefix of CFG-043 (a template's
+    /// own `filename`, TPL-090).
+    pub(crate) fn create_note_as(&mut self, folder: &Path, typed: &str, new_tab: bool, text: Option<&str>, prefix: bool) -> Option<PathBuf> {
+        let rel = self.make_note_as(folder, typed, text, prefix)?;
         self.open(&rel, new_tab);
         if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) {
             t.editor.request_focus = true;
@@ -2258,7 +2264,12 @@ impl ShaleApp {
     /// Make the note (or drawing) `typed` in `folder` as [`ShaleApp::create_note_with`] does, and
     /// say so, without opening it. `typed` may have folders (a red link, VAULT-018).
     fn make_note(&mut self, folder: &Path, typed: &str, text: Option<&str>) -> Option<PathBuf> {
-        let name = self.with_date_prefix_in(folder, typed);
+        self.make_note_as(folder, typed, text, true)
+    }
+
+    /// [`ShaleApp::make_note`]; `prefix` false: no date prefix (TPL-090).
+    pub(crate) fn make_note_as(&mut self, folder: &Path, typed: &str, text: Option<&str>, prefix: bool) -> Option<PathBuf> {
+        let name = if prefix { self.with_date_prefix_in(folder, typed) } else { typed.trim().to_string() };
         self.vault.as_ref()?;
         let content = if let Some(text) = text {
             Some(text.to_string())
