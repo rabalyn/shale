@@ -5,11 +5,11 @@
 use crate::address::show;
 use crate::client::{Client, Target};
 use crate::config::Config;
-use crate::host::{request, Host};
 use crate::names::{self, PageRef};
 use crate::plan::{layout, Entries};
 use crate::push::{self, Run, State};
 use crate::{export, files, result};
+use shale_addon_sdk::host::{request, Host};
 use shale_source_protocol::{push_task_key, SinkCheck, SinkChecked, SinkDescribe, SinkDescribed, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkMode, SinkOutcome, SinkPush, SinkResult, MAX_PLAN};
 use std::collections::HashSet;
 

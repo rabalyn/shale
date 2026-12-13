@@ -4,9 +4,13 @@
 use super::*;
 use crate::fake_host::{FakeHost, RUN, SERVER};
 use serde_json::json;
+use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
+use shale_addon_sdk::host::Host;
 use shale_source_protocol::doc::{Block as B, Doc, Inline as I};
 use shale_source_protocol::framing::Message;
+use shale_source_protocol::framing::{Id, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::{in_process, PipeEndpoint};
+use shale_source_protocol::{methods, Manifest, ProtocolVersion};
 use shale_source_protocol::{SinkChecked, SinkDescribed, SinkOutcome, SinkResult};
 use test_dir::TestDir;
 
@@ -80,6 +84,15 @@ impl Wire {
         let doc = Doc { blocks: vec![B::Paragraph { content: vec![I::Text { text: text.into() }] }], ..Doc::default() };
         self.host.note(key, &doc);
     }
+}
+
+// spec: EXT-252, EXT-254
+#[test]
+fn ext_254_xwiki_conforms() {
+    let mut manifest: Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    // the source manifest names no target: the packaging does
+    manifest.targets = vec!["x86_64-unknown-linux-gnu".into()];
+    assert_conforms(&Subject { id: crate::ID.into(), start: Box::new(|| Helper::serving(Xwiki)), manifest, retry: crate::client::RETRY });
 }
 
 // spec: EXT-004, EXT-139, EXT-141

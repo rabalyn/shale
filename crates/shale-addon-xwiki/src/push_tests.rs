@@ -334,7 +334,7 @@ fn xwiki_097_a_cancelled_push_stops_at_the_next_page_and_writes_the_status_and_t
     for k in ["A.md", "B.md", "C.md"] {
         w.host.note(k, &text_doc(k, k));
     }
-    w.host.cancel_after = Some(1);
+    w.host.cancel_after = Some(("progress".into(), 1));
     let r = w.go();
     assert_eq!(r.outcome, SinkOutcome::Partly);
     assert!(r.summary.contains("Cancelled"), "{}", r.summary);
@@ -669,7 +669,7 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
     for n in 0..20 {
         w.host.note(&format!("N{n:03}.md"), &text_doc("N", "n"));
     }
-    w.host.cancel_after = Some(5);
+    w.host.cancel_after = Some(("progress".into(), 5));
     let (out, _) = drive(&mut w);
     assert!(out.cancelled);
     assert_eq!((out.state_writes, out.created.len()), (1, 5));

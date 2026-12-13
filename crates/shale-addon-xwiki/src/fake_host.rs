@@ -1,19 +1,19 @@
 //! A fake host and a pretend XWiki for the crate's tests (EXT-109): the host answers `sink/entries` and `sink/open` from a plan it was given and
 //! `http/request` from the pretend server, which keeps pages and attachments in memory, answers the way a stock 18.4.8 does (the REST resources of
 //! XWIKI-020, the `XWiki-User` and form-token headers of XWIKI-049 and XWIKI-050, 201 and 202, 404, 401) and records every request. The tests assert on what
-//! was asked, never on time: a wait is recorded, not slept.
+//! was asked, never on time: a wait is recorded, not slept. What every add-on's fake host does (the record of calls and notifications, the waits, the
+//! refusals, the cancelling after a number of notifications) is the add-on SDK's fake host (EXT-251), which [`FakeHost`] holds and dereferences to.
 
-use crate::host::Host;
 use base64::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use shale_addon_sdk::host::Host;
+use shale_addon_sdk::testing::FakeHost as Recorder;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
-use shale_source_protocol::{
-    methods, EntryKind, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkOpen, SinkOpened, TaskProgress, MAX_READ_CHUNK, PLAN_PAGE, SINK_ENTRIES, SINK_OPEN,
-};
+use shale_source_protocol::{methods, EntryKind, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, SinkEntriesPage, SinkEntriesParams, SinkEntry, SinkOpen, SinkOpened, MAX_READ_CHUNK, PLAN_PAGE, SINK_ENTRIES, SINK_OPEN};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use std::time::Duration;
 
 pub const SERVER: &str = "https://wiki.example.test";
 pub const VERSION: &str = "18.4.8";
@@ -267,8 +267,11 @@ impl FakeXwiki {
     }
 }
 
-/// The host as the add-on's tests see it.
+/// The host as the add-on's tests see it: the SDK's fake host for the record (`calls`, `progress`, `waits`, `refuse`, `cancel_after`, ...), and what only
+/// the XWiki add-on has: the plan, the copies and the pretend XWiki.
 pub struct FakeHost {
+    /// the SDK's fake host: `progress`, `waits`, `refuse` and the cancelling are reached through it (`Deref`)
+    recorder: Recorder,
     pub xwiki: FakeXwiki,
     pub entries: Vec<SinkEntry>,
     /// what `sink/open` copies, by the key of the entry and the block of a picture of a diagram
@@ -279,13 +282,6 @@ pub struct FakeHost {
     pub requests: Vec<HttpRequest>,
     /// every `sink/open`, in order
     pub opened: Vec<(String, Option<u32>)>,
-    pub progress: Vec<TaskProgress>,
-    /// how long the add-on waited between tries
-    pub waits: Vec<Duration>,
-    /// the run is cancelled once this many progress notifications arrived
-    pub cancel_after: Option<usize>,
-    /// a refusal to answer for a method
-    pub refuse: HashMap<String, RpcError>,
     /// the run's output folder: a body may be a file the helper wrote there (`from_output`)
     pub output: Option<PathBuf>,
     /// the big answers the host keeps for `http/read`, by handle, and how many reads were made (EXT-110)
@@ -299,16 +295,13 @@ pub struct FakeHost {
 impl FakeHost {
     pub fn new(input: PathBuf) -> FakeHost {
         FakeHost {
+            recorder: Recorder::new(),
             xwiki: FakeXwiki::default(),
             entries: Vec::new(),
             contents: HashMap::new(),
             input,
             requests: Vec::new(),
             opened: Vec::new(),
-            progress: Vec::new(),
-            waits: Vec::new(),
-            cancel_after: None,
-            refuse: HashMap::new(),
             output: None,
             large: HashMap::new(),
             reads: 0,
@@ -359,9 +352,24 @@ fn invalid(e: impl std::fmt::Display) -> RpcError {
     RpcError::new(INVALID_PARAMS, e.to_string())
 }
 
+impl Deref for FakeHost {
+    type Target = Recorder;
+
+    fn deref(&self) -> &Recorder {
+        &self.recorder
+    }
+}
+
+impl DerefMut for FakeHost {
+    fn deref_mut(&mut self) -> &mut Recorder {
+        &mut self.recorder
+    }
+}
+
 impl Host for FakeHost {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
-        if let Some(e) = self.refuse.get(method) {
+        self.recorder.calls.push((method.to_string(), params.clone()));
+        if let Some(e) = self.recorder.refuse.get(method) {
             return Err(e.clone());
         }
         match method {
@@ -419,18 +427,14 @@ impl Host for FakeHost {
     }
 
     fn notify(&mut self, method: &str, params: Value) {
-        if method == methods::PROGRESS {
-            if let Ok(p) = serde_json::from_value::<TaskProgress>(params) {
-                self.progress.push(p);
-            }
-        }
+        self.recorder.notify(method, params);
     }
 
     fn cancelled(&mut self) -> bool {
-        self.cancel_after.is_some_and(|n| self.progress.len() >= n)
+        self.recorder.cancelled()
     }
 
-    fn wait(&mut self, duration: Duration) {
-        self.waits.push(duration);
+    fn wait(&mut self, duration: std::time::Duration) {
+        self.recorder.wait(duration);
     }
 }
