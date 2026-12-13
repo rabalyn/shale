@@ -113,6 +113,8 @@ pub(crate) struct Loaded {
     read_only: Option<bool>,
 }
 
+/// The job of a look for calendars: what the add-on offers, or why it cannot.
+type FindJob = BusyJob<Result<Vec<Offered>, String>>;
 /// Where a calendar's events are loaded from and written to (EXT-195): one backend for each kind of source.
 type Target = Arc<dyn backend::CalendarBackend>;
 
@@ -688,7 +690,7 @@ impl CalendarStore {
 
     /// Asks the add-on of an account which calendars it offers, as a task of the busy list under `key` (JOB-034): the job's answer, or why it cannot be asked
     /// (EXT-187). None: a look for calendars is running already.
-    pub fn find_calendars(&self, key: Key, addon: &str, account: &str, label: String) -> Result<Option<BusyJob<Result<Vec<Offered>, String>>>, String> {
+    pub fn find_calendars(&self, key: Key, addon: &str, account: &str, label: String) -> Result<Option<FindJob>, String> {
         let link = self.link.as_ref().ok_or_else(|| format!("the add-on {addon} is not available in this window"))?;
         let mut call = link.call(addon, account)?;
         Ok(self.busy.spawn_cancellable(key, label, move |cancel| backend::offered(&mut *call, cancel), || {}))

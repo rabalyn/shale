@@ -1913,9 +1913,10 @@ mod tests {
     // spec: EXT-187, EXT-199
     #[test]
     fn ext_187_a_calendar_of_an_add_on_that_is_off_keeps_its_row_with_the_note_and_the_button_that_opens_the_add_on() {
-        let (store, link, _dir) = with_add_on("caldlg-off");
+        let (mut store, link, _dir) = with_add_on("caldlg-off");
         let src = CalendarSource { id: "w".into(), name: "Work".into(), color: "#1971c2".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() } };
         *link.down.lock().unwrap() = Some(crate::calendar::store::Unavailable { note: "This calendar needs the add-on CalDAV, which is switched off.".into(), addon: "caldav".into(), button: "Click here to enable CalDAV".into() });
+        store.sources.push(src.clone());
         let mut d = CalendarDialog::new(vec![src], true);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));

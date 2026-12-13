@@ -369,7 +369,7 @@ fn cal_032_a_calendar_whose_account_changed_is_loaded_again_from_the_start() {
     store.set_sources(vec![source_of("w", "acct2")]);
     settle(&mut store);
     assert_eq!(link.syncs(), 2);
-    assert!(link.log().last().is_some_and(|l| l.starts_with("sync token=None")), "{:?}", link.log());
+    assert!(link.log().iter().rev().find(|l| l.starts_with("sync")).is_some_and(|l| l.starts_with("sync token=None")), "{:?}", link.log());
 }
 
 // spec: CAL-004
