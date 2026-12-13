@@ -14,8 +14,8 @@
 #       --time-limit N    seconds after which a run is stopped and counts as failed (default 120)
 #   Exit code: 0 every run passed (or --list, --coverage), 1 a run failed, 2 a usage or scenario error.
 #
-# The report folder holds junit.xml, report.md, report.html and, per run, <name>.log, <name>.json, <name>.png and (on a failure)
-# <name>-failed.png. Needs bash 4, jq, and podman (through ui-env.sh).
+# The report folder holds junit.xml, report.md, report.html and, per run, <name>.log, <name>.json, <name>.png, <name>.jsonl (the
+# event log of a scenario with `events` or `never`, DEV-138) and (on a failure) <name>-failed.png. Needs bash 4, jq, and podman (through ui-env.sh).
 #
 # Environment (for the tests of this script, which use stand-ins):
 #   SHALE_UI_TESTS_UI_ENV         the fence script (default tests/ui-env/ui-env.sh)
@@ -85,13 +85,39 @@ shopt -u nullglob
 
 # ---- the scenarios (DEV-088) -------------------------------------------------------------------------------------------------
 # one entry per scenario, in the order of the files (by name) and of the sections
-S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=() S_CONFIG=() S_SERVER=() S_REMOTE=() S_OAUTH=() S_REVOKED=()
+S_AREA=() S_NAME=() S_STEPS=() S_VIEW=() S_SIZE=() S_VAULT=() S_ENV=() S_STACKS=() S_SPEC=() S_RESET=() S_CONFIG=() S_SERVER=() S_REMOTE=() S_OAUTH=() S_REVOKED=() S_EVENTS=() S_NEVER=() S_EVCONTENT=()
 declare -A seen_name=() # name -> "file:line"
 errors=()
 err() { errors+=("$1:$2: $3"); }
 
 # the words of a list, one space between them
 normalize() { local w=($1); echo "${w[*]}"; }
+
+# The patterns of an `events` or `never` key (DEV-138): patterns separated by ` ; `, each one or more `key=value` words (the key is
+# letters, digits and _, the value has no space and no ;, a key once per pattern). Sets $patterns_out to them with one space between
+# words and ` ; ` between patterns; or returns 1 with the mistake in $patterns_err.
+read_patterns() {
+    local val=$1 p w k
+    local word_re='^[A-Za-z0-9_]+=[^[:space:];]+$' edge_re='^[[:space:]]*;|;[[:space:]]*$'
+    local -a pats words
+    local -A seen
+    patterns_out="" patterns_err=""
+    if [[ -z ${val//[[:space:]]/} ]]; then patterns_err="no pattern"; return 1; fi
+    if [[ $val =~ $edge_re ]]; then patterns_err="an empty pattern at the start or end ('$val')"; return 1; fi
+    IFS=$'\x01' read -ra pats <<<"${val// ; /$'\x01'}"
+    for p in "${pats[@]}"; do
+        words=($p)
+        if [ ${#words[@]} -eq 0 ]; then patterns_err="an empty pattern between two ;"; return 1; fi
+        seen=()
+        for w in "${words[@]}"; do
+            if [[ ! $w =~ $word_re ]]; then patterns_err="'$w' is not key=value (a value has no space and no ;, patterns are separated by ' ; ')"; return 1; fi
+            k=${w%%=*}
+            if [ -n "${seen[$k]:-}" ]; then patterns_err="the key '$k' is twice in the pattern '$p'"; return 1; fi
+            seen[$k]=1
+        done
+        patterns_out+="${patterns_out:+ ; }${words[*]}"
+    done
+}
 
 parse_file() {
     local file=$1 area line n=0 cur=-1 key val i rest
@@ -113,7 +139,7 @@ parse_file() {
             # a section in error is still read, so the mistakes inside it are listed too
             cur=${#S_NAME[@]}
             S_AREA+=("$area") S_NAME+=("$name") S_STEPS+=("") S_VIEW+=("") S_SIZE+=("1360x840") S_VAULT+=("") S_ENV+=("")
-            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no") S_CONFIG+=("") S_SERVER+=("") S_REMOTE+=("") S_OAUTH+=("") S_REVOKED+=("no")
+            S_STACKS+=("") S_SPEC+=("") S_RESET+=("no") S_CONFIG+=("") S_SERVER+=("") S_REMOTE+=("") S_OAUTH+=("") S_REVOKED+=("no") S_EVENTS+=("") S_NEVER+=("") S_EVCONTENT+=("no")
             S_LINE[$cur]="$rel:$n"
             continue
         fi
@@ -214,6 +240,18 @@ parse_file() {
             mail-oauth-revoked)
                 case $val in yes | no) S_REVOKED[$cur]=$val ;; *) err "$rel" "$n" "mail-oauth-revoked is yes or no, not '$val'" ;; esac
                 ;;
+            events | never)
+                # patterns that the event log of the run must (`events`, in this order, other events between are fine) or must never
+                # (`never`) hold (DEV-138)
+                if read_patterns "$val"; then
+                    if [ "$key" = events ]; then S_EVENTS[$cur]=$patterns_out; else S_NEVER[$cur]=$patterns_out; fi
+                else
+                    err "$rel" "$n" "$key: $patterns_err"
+                fi
+                ;;
+            events-content)
+                case $val in yes | no) S_EVCONTENT[$cur]=$val ;; *) err "$rel" "$n" "events-content is yes or no, not '$val'" ;; esac
+                ;;
             *) err "$rel" "$n" "unknown key '$key'" ;;
         esac
     done <"$file"
@@ -254,6 +292,9 @@ for ((i = 0; i < ${#S_NAME[@]}; i++)); do
     fi
     if [ "${S_REVOKED[$i]}" = yes ] && [ -z "${S_OAUTH[$i]}" ]; then
         errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has mail-oauth-revoked without mail-oauth")
+    fi
+    if [ "${S_EVCONTENT[$i]}" = yes ] && [ -z "${S_EVENTS[$i]}${S_NEVER[$i]}" ]; then
+        errors+=("${S_LINE[$i]}: the scenario '${S_NAME[$i]}' has events-content without events or never")
     fi
     check_server "$i"
 done
@@ -487,6 +528,41 @@ serve_requests() {
     done
 }
 
+# The check of the event log of a run (DEV-138): `jq` reads the log (DEV-132) and prints nothing when it holds every pattern of
+# `expect` in order and none of `never` (patterns as read_patterns made them), else the first thing that is wrong. Only input of
+# the log is compared as text: a field is equal to a word when its JSON text is.
+read -r -d '' EVENTS_JQ <<'JQ' || true
+def vstr: if type == "string" then . else tojson end;
+def patterns($t): if $t == "" then [] else ($t | split(" ; ") | map(split(" ") | map(select(. != "") | capture("^(?<k>[^=]+)=(?<v>.+)$") | {(.k): .v}) | add)) end;
+def hit($p): . as $e | ($p | to_entries | all(.[]; $e[.key] != null and ($e[.key] | vstr) == .value));
+def pat: [to_entries[] | "\(.key)=\(.value)"] | join(" ");
+def brief: tojson | .[0:160];
+[inputs] as $all
+| ($all[0]) as $h | ($all[1:]) as $ev
+| patterns($expect) as $want | patterns($never) as $not
+| if ($h.format // "") != "shale-events" or $h.version != 1 then "the log is not shale-events version 1"
+  else
+    (reduce $want[] as $p ({i: 0, miss: null};
+        if .miss != null then .
+        else ([range(.i; $ev | length)] | map(select($ev[.] | hit($p))) | first) as $at
+            | if $at == null then .miss = $p else .i = $at + 1 end
+        end)) as $r
+    | ([$not[] as $n | $ev[] | select(hit($n)) | {n: $n, e: .}] | first) as $bad
+    | if $r.miss != null then "no event matches `\($r.miss | pat)` (after the ones that matched before it; \($ev | length) events, the last: \($ev[-3:] | map(brief) | join(" | ")))"
+      elif $bad != null then "an event that must never happen did: `\($bad.n | pat)` matches \($bad.e | brief)"
+      else "" end
+  end
+JQ
+# check_events FILE EXPECT NEVER: no output and 0 when the log is as the scenario says; else the reason on stdout and 1
+check_events() {
+    local file=$1 expect=$2 never=$3 lines bad msg
+    [ -s "$file" ] || { echo "the run wrote no event log"; return 1; }
+    lines=$(jq -Rn '[inputs | try (fromjson | if type == "object" then "ok" else "bad" end) catch "bad"] | index("bad") // empty' "$file" 2>&1) || { echo "the event log could not be read: $lines"; return 1; }
+    if [ -n "$lines" ]; then bad=$((lines + 1)); echo "the event log is not JSON Lines: line $bad of $(basename "$file") is not a JSON object"; return 1; fi
+    msg=$(jq -nr --arg expect "$expect" --arg never "$never" "$EVENTS_JQ" "$file" 2>&1) || { echo "the event log could not be checked: $msg"; return 1; }
+    [ -z "$msg" ] || { echo "$msg"; return 1; }
+}
+
 run_one() {
     local i=$1 run=$2
     local name=${S_NAME[$i]} stem label
@@ -554,6 +630,11 @@ run_one() {
         args+=(--env "${w%%=*}=${val//_/ }")
     done
     args+=(-- --screenshot "/out/$stem.png" --result "/out/$stem.json" --size "${S_SIZE[$i]}")
+    # a scenario that checks the event log gets one (DEV-138), without content unless it asks for it
+    if [ -n "${S_EVENTS[$i]}${S_NEVER[$i]}" ]; then
+        args+=(--events "/out/$stem.jsonl")
+        [ "${S_EVCONTENT[$i]}" != yes ] || args+=(--events-content)
+    fi
     [ -z "${S_VIEW[$i]}" ] || args+=(--view "${S_VIEW[$i]}")
     args+=("${vault_arg[@]}" --keys "${S_STEPS[$i]}")
 
@@ -596,6 +677,12 @@ run_one() {
         reason="no result file"
     else
         ok=yes
+    fi
+    if [ "$ok" = yes ] && [ -n "${S_EVENTS[$i]}${S_NEVER[$i]}" ]; then
+        local why=""
+        check_events "$out/$stem.jsonl" "${S_EVENTS[$i]}" "${S_NEVER[$i]}" >"$work/why-$stem" 2>&1 || ok=no
+        if [ "$ok" = no ]; then why=$(one_line <"$work/why-$stem"); reason="event log: $why"; fi
+        rm -f "$work/why-$stem"
     fi
     local failpng=no png=no
     [ -f "$out/$stem-failed.png" ] && failpng=yes

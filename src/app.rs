@@ -240,6 +240,9 @@ mod drops;
 #[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
 pub(crate) mod engine_check;
+mod events;
+#[cfg(test)]
+mod events_tests;
 pub(crate) mod export_fonts;
 mod formula_pick;
 mod git_ask;
@@ -251,6 +254,7 @@ mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
 mod key_moves;
+mod key_overlay;
 #[cfg(test)]
 mod sink_cache_tests;
 mod sink_describe;
@@ -295,8 +299,12 @@ mod redirect_ask_tests;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
+mod replay_feed;
 #[cfg(test)]
 mod script_check_tests;
+mod script_pace;
+#[cfg(test)]
+mod script_pace_tests;
 mod shared_edit;
 #[cfg(test)]
 mod shared_edit_tests;
@@ -926,6 +934,10 @@ pub struct ShaleApp {
     pub themes: crate::themes::ThemeState,
     /// the scripted input of tests of the real window (BUILD-007)
     script: crate::script::ScriptRun,
+    /// the event log of this run, the recent actions and the `--dev` run (DEV-132, DEV-155, DEV-150)
+    pub(crate) events: events::EventState,
+    /// the keys shown at the bottom right of the window, off unless `--overlay keys` asked for them (KEY-082)
+    pub(crate) key_overlay: crate::key_overlay::KeyOverlay,
     /// where unsaved text is rescued to, and the rescues not dismissed yet (DATA-011)
     pub recovery: crate::recovery::RecoveryState,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
@@ -1051,6 +1063,11 @@ impl ShaleApp {
             Some(rel) => self.open(&rel, true),
             None => self.toast(format!("“{}” is not in the open vault", path.display())),
         }
+    }
+
+    /// `--record-limit`: how many seconds a recording may last before the run fails (DEV-144).
+    pub fn set_record_limit(&mut self, seconds: u32) {
+        self.shot.set_limit_seconds(seconds);
     }
 
     /// Testing aid (`--result`): where the report of the scripted run is written (DEV-083).
@@ -1317,6 +1334,8 @@ impl ShaleApp {
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
+            events: Default::default(),
+            key_overlay: Default::default(),
             frames: 0,
             title_applied: "Shale".into(),
             cfg_error: None,
@@ -1418,18 +1437,22 @@ impl ShaleApp {
         }
         // SHALE_INPUT_LOG=1 turns the key recording on from the command line too
         if std::env::var_os("SHALE_INPUT_LOG").is_some() {
-            app.cfg.input_log = true;
+            app.cfg.troubleshoot.input_log = true;
         }
-        if app.cfg.input_log {
-            app.start_input_log();
-            // an old setting must not keep recording unnoticed; the start of the window is slow, so the
-            // toast gets a later start time to stay visible long enough (SEC-009)
-            app.toasts.push((format!("Keyboard recording is on: everything typed outside password fields is written to {}. Switch it off in Settings.", crate::config::input_log_path().display()), Instant::now() + Duration::from_secs(8)));
+        if app.cfg.troubleshoot.input_log {
+            app.start_input_log_at_launch();
         }
         cfg = app.cfg.clone();
         let _ = cfg;
         app.settings_file_baseline();
         app
+    }
+
+    /// The first program of the session that should have been confined and was not (SEC-061).
+    fn sandbox_notice_toast(&mut self) {
+        if let Some(text) = crate::sandbox::notice::session().take() {
+            self.toast(text);
+        }
     }
 
     /// What `--view` asked for, shown once the vault is open (NET-019: when it has arrived).
@@ -4102,6 +4125,8 @@ impl ShaleApp {
     fn screenshot_tick(&mut self, ui: &Ui) {
         self.frames += 1;
         let Some(path) = self.shot.path.clone() else { return };
+        // the caption and the pointer of a recording (DEV-142, DEV-143)
+        crate::script::pace::paint(ui.ctx(), &self.script.pace);
         ui.ctx().request_repaint();
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         if self.script.report.failed_step().is_some() {
@@ -4113,7 +4138,7 @@ impl ShaleApp {
             self.send_close_when_done(ui);
             return;
         }
-        if self.frames >= 120 && self.script.steps.is_empty() && self.frames >= self.script.last_frame + 12 && !self.shot.requested {
+        if self.frames >= 120 && self.script.finished() && self.frames >= self.script.last_frame + 12 && !self.shot.requested {
             self.shot.requested = true;
             self.write_report();
             let done = self.shot.done.clone();
@@ -4155,8 +4180,9 @@ impl ShaleApp {
     /// Testing aid (`--keys`): add the next scripted step to this frame's input.
     fn feed_script(&mut self, raw: &mut egui::RawInput) {
         use crate::script::{Button, Step};
-        // (a vault that is still being read holds the script: the window has nothing to type into)
-        if self.script.steps.is_empty() || self.frames < 30 || !self.frames.is_multiple_of(6) || self.vault_load.is_loading() {
+        // (a vault that is still being read holds the script: the window has nothing to type into; a step goes every
+        // `pace:step` frames, 6 unless a script says otherwise, and typing and gliding go on between steps, DEV-140)
+        if self.frames < 30 || self.vault_load.is_loading() || self.feed_pace(raw) || self.script.steps.is_empty() || !self.script.pace.due(self.frames) {
             return;
         }
         let Some(step) = self.script.pop() else { return };
@@ -4168,6 +4194,9 @@ impl ShaleApp {
             Some(crate::script::Verdict::Fail(message)) => return self.script_failed(&step, &message),
             Some(_) => return,
             None => {}
+        }
+        if self.glide_start(&step, raw) {
+            return;
         }
         let key_event = |name: &str| {
             let (mods, k) = crate::script::split_key(name, cfg!(target_os = "macos"));
@@ -4219,67 +4248,19 @@ impl ShaleApp {
             Step::Timeout(secs) => self.script.timeout = Duration::from_secs(u64::from(*secs)),
             Step::ExpectConfig(_) | Step::AbsentConfig(_) => {}
             // (only a run that keeps its settings file may replace it, and only one that listens may start a second process:
-            // else the step would touch the person's own file, or talk to nothing, DEV-102, DEV-104)
-            Step::WriteConfig(text) => {
-                let done = if self.config_kept { crate::script_live::write_config(text) } else { Err("write-config needs a run that keeps its settings file (SHALE_KEEP_CONFIG=1)".into()) };
-                if let Err(message) = done {
+            // else the step would touch the person's own file, or talk to nothing, DEV-102, DEV-104; the runner is asked to change a test server, DEV-105)
+            Step::WriteConfig(_) | Step::Server(_) | Step::SpawnMcp(_) => {
+                if let Err(message) = self.feed_live(&step) {
                     self.script.steps.clear();
                     self.script.report.fail(message.clone());
                     return self.script_failed(&step, &message);
                 }
             }
-            // the runner is asked to change a test server; the wait for its answer is a check that takes the front of the script (DEV-105)
-            Step::Server(name) => match self.script.server.request(name) {
-                Ok(done) => self.script.push_front(Step::ServerWait(done, name.clone())),
-                Err(message) => {
-                    self.script.steps.clear();
-                    self.script.report.fail(message.clone());
-                    return self.script_failed(&step, &message);
-                }
-            },
-            Step::SpawnMcp(request) => {
-                let done = if self.handover.is_some() { self.script.children.spawn_mcp(request) } else { Err("spawn-mcp needs a run that listens for a second process (SHALE_SCRIPT_INSTANCE=1)".into()) };
-                if let Err(message) = done {
-                    self.script.steps.clear();
-                    self.script.report.fail(message.clone());
-                    return self.script_failed(&step, &message);
-                }
-            }
-            Step::Drop(at, paths) => match at {
-                // files dropped at a place by another program: a file list at the pointer, the
-                // way `wl_drop` delivers it (IMP-002, BUILD-007)
-                #[cfg(target_os = "linux")]
-                Some(t) => {
-                    let pos = self.script.point(t);
-                    raw.events.push(egui::Event::PointerMoved(pos));
-                    let list: String = paths.iter().map(|p| format!("{}\r\n", crate::import::file_uri(p))).collect();
-                    self.drag.fake_drops.push(crate::import::wl_drop::DropEvent::Drop { x: pos.x, y: pos.y, parts: vec![("text/uri-list".into(), list.into_bytes())], offered: vec!["text/uri-list".into()], report: vec![] });
-                }
-                _ => paths.iter().for_each(|p| raw.dropped_files.push(std::sync::Arc::new(ScriptDrop(p.clone())))),
-            },
-            Step::DropData(rest) => {
-                // data dropped by another program at the pointer: dropdata:text/plain:hello
-                // (several kinds: dropdata:text/uri-list:|text/x-moz-url:link — an empty part is allowed)
-                #[cfg(target_os = "linux")]
-                if let Some((mime, data)) = rest.split_once(':') {
-                    let at = self.ctx.as_ref().and_then(|c| c.input(|i| i.pointer.latest_pos())).unwrap_or_default();
-                    let data = if let Some(f) = data.strip_prefix('@') { crate::fsutil::read(f).unwrap_or_default() } else { data.replace("\\n", "\n").into_bytes() };
-                    let mut parts = vec![(mime.to_string(), data)];
-                    // more kinds follow as ";;kind:data"
-                    if let Some(pos) = parts[0].1.windows(2).position(|w| w == b";;") {
-                        let rest = String::from_utf8_lossy(&parts[0].1[pos + 2..]).into_owned();
-                        parts[0].1.truncate(pos);
-                        for p in rest.split(";;") {
-                            if let Some((m, d)) = p.split_once(':') {
-                                parts.push((m.to_string(), d.as_bytes().to_vec()));
-                            }
-                        }
-                    }
-                    let offered = parts.iter().map(|p| p.0.clone()).collect();
-                    self.drag.fake_drops.push(crate::import::wl_drop::DropEvent::Drop { x: at.x, y: at.y, parts, offered, report: vec![] });
-                }
-                #[cfg(not(target_os = "linux"))]
-                let _ = rest;
+            Step::Drop(..) | Step::DropData(_) => self.feed_drop(raw, &step),
+            Step::Pace(..) | Step::Say(_) | Step::Pointer(_) => self.script.pace.apply(&step),
+            Step::Type(text) => {
+                self.script.pace.start_typing(text, self.frames);
+                self.script.pace.tick(self.frames, &mut raw.events);
             }
             Step::Dump => self.dump_texts(),
             Step::FocusEnd => {
@@ -4292,89 +4273,13 @@ impl ShaleApp {
                 }
             }
         }
-        let step = format!("{step:?}");
-        if std::env::var_os("SHALE_DEBUG").is_some() {
-            if let Some(d) = self.current_path().and_then(|p| self.drawings.get(&p)) {
-                eprintln!("step {step:?}: drawing {}", d.debug_state());
-            }
-            if let (Some(t), Some(p)) = (self.tabbar.tabs.get(self.tabbar.active), self.current_path()) {
-                let tail: String = self.notes.get(&p).map(|d| d.text.chars().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect()).unwrap_or_default();
-                eprintln!("step {step:?}: tabs={} active={} tab_id={} editor={:?} picker_visible={} {} tail={tail:?}", self.tabbar.tabs.len(), self.tabbar.active, t.id, t.editor.id, t.editor.picker_visible(), t.editor.debug_state());
-            }
-        }
-    }
-
-    /// Start a fresh troubleshooting recording (with a header describing the setup).
-    pub fn start_input_log(&self) {
-        let path = crate::config::input_log_path();
-        if let Some(d) = path.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
-        let header = format!(
-            "Shale key recording\nbuild: {}\nsession: {}  desktop: {}\ninput method: GTK_IM_MODULE={} QT_IM_MODULE={} XMODIFIERS={}\nkeyboard: XKB_DEFAULT_LAYOUT={} LANG={}\n---\n",
-            crate::config::build_stamp(),
-            env("XDG_SESSION_TYPE"),
-            env("XDG_CURRENT_DESKTOP"),
-            env("GTK_IM_MODULE"),
-            env("QT_IM_MODULE"),
-            env("XMODIFIERS"),
-            env("XKB_DEFAULT_LAYOUT"),
-            env("LANG"),
-        );
-        if let Ok(mut f) = crate::fsutil::open_private_log(&path, false) {
-            use std::io::Write;
-            let _ = f.write_all(header.as_bytes());
-        }
+        self.debug_step(&format!("{step:?}"));
     }
 
     /// Passwords are typed in the calendar and mail account settings and in every other password
     /// field (`secrets::password_edit`): no key of theirs is recorded (MAIL-041, SEC-009).
     pub(crate) fn input_is_secret(&self) -> bool {
         self.modal.as_ref().is_some_and(Modal::is_secret_input) | crate::secrets::secret_field_shown()
-    }
-
-    /// Append the keyboard-related events of this frame, plus the editor's picker state.
-    pub(crate) fn log_input(&mut self, raw: &egui::RawInput) {
-        use std::io::Write;
-        // the calendar settings hold the CalDAV password field: record nothing typed there
-        // (not even key names, they would spell the password)
-        if self.input_is_secret() {
-            if raw.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_))) {
-                if let Ok(mut f) = crate::fsutil::open_private_log(&crate::config::input_log_path(), true) {
-                    let _ = writeln!(f, "frame {} | (input in the account settings is not recorded)", self.frames);
-                }
-            }
-            return;
-        }
-        let lines: Vec<String> = raw
-            .events
-            .iter()
-            .filter_map(|e| match e {
-                egui::Event::Key { key, physical_key, pressed, repeat, modifiers } => Some(format!("key {key:?} physical={physical_key:?} pressed={pressed} repeat={repeat} mods={modifiers:?}")),
-                egui::Event::Text(t) => Some(format!("text {t:?}")),
-                egui::Event::Ime(i) => Some(format!("ime {i:?}")),
-                egui::Event::Paste(t) => Some(format!("paste {t:?}")),
-                egui::Event::WindowFocused(f) => Some(format!("window focused={f}")),
-                _ => None,
-            })
-            .collect();
-        if lines.is_empty() {
-            return;
-        }
-        let state = match (self.tabbar.tabs.get(self.tabbar.active), self.current_path()) {
-            (Some(t), Some(p)) => {
-                let line = self.notes.get(&p).map(|d| d.text.lines().last().unwrap_or("").chars().rev().take(50).collect::<Vec<_>>().into_iter().rev().collect::<String>()).unwrap_or_default();
-                format!("{} | last line: {line:?}", t.editor.debug_state())
-            }
-            _ => "no note open".into(),
-        };
-        if let Ok(mut f) = crate::fsutil::open_private_log(&crate::config::input_log_path(), true) {
-            let _ = writeln!(f, "frame {} | before: {state}", self.frames);
-            for l in lines {
-                let _ = writeln!(f, "    {l}");
-            }
-        }
     }
 }
 
@@ -4390,9 +4295,8 @@ impl eframe::App for ShaleApp {
             raw.focused = true;
         }
         self.feed_script(raw);
-        if self.cfg.input_log {
-            self.log_input(raw);
-        }
+        self.feed_replay(raw);
+        self.events_frame(ctx, raw);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -4400,6 +4304,7 @@ impl eframe::App for ShaleApp {
     }
 
     fn on_exit(&mut self) {
+        self.finish_dev_log();
         // flush_all waits for a running sync's merge step first
         self.flush_all();
         self.history_flush_now();
@@ -4435,6 +4340,7 @@ impl ShaleApp {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
         crate::overlay::begin_frame(ui.ctx());
+        self.observers_begin(ui);
         self.drag.begin_frame();
         self.screenshot_tick(ui);
         self.cursor_blink_tick(ui.ctx());
@@ -4548,13 +4454,11 @@ impl ShaleApp {
         self.bib_tick(ui.ctx());
         self.usage_tick();
         self.paint_focus_overlay(ui);
-        // the first program of the session that should have been confined and was not (SEC-061)
-        if let Some(text) = crate::sandbox::notice::session().take() {
-            self.toast(text);
-        }
+        self.sandbox_notice_toast();
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
         self.paint_update_notice(ui);
+        self.observers_end(ui.ctx());
         if !self.script.steps.is_empty() {
             self.script.note_texts(ui.ctx());
         }
@@ -5119,49 +5023,6 @@ pub(crate) mod tests {
         app.open_link("Later", None, Some(PathBuf::from("Source.md")), false);
         assert!(d.join("Later.md").exists());
         assert_eq!(app.notes[Path::new("Source.md")].text, "[[Later]]\n");
-    }
-
-    // spec: SEC-009
-    #[test]
-    fn nothing_typed_or_pasted_into_a_password_field_is_recorded() {
-        use eframe::egui::{Event as Ev, Modifiers};
-        let (mut app, d) = test_app("keyrec");
-        let log = d.join("input-debug.log");
-        crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = Some(log.clone()));
-        app.cfg.input_log = true;
-        let typed = |s: &str| egui::RawInput {
-            events: vec![Ev::Key { key: egui::Key::H, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }, Ev::Text(s.into()), Ev::Paste(s.into()), Ev::Ime(egui::ImeEvent::Commit(s.into()))],
-            ..Default::default()
-        };
-        let read = || std::fs::read_to_string(&log).unwrap_or_default();
-        // a normal field is recorded (so the checks below are not vacuous)
-        app.log_input(&typed("visible-text"));
-        assert!(read().contains("visible-text"));
-        // while a password field is on screen, nothing of it is
-        let ctx = egui::Context::default();
-        let mut pw = crate::secret::Secret::default();
-        let mut show = || {
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    crate::secrets::password_edit(ui, &mut pw, "", 200.0);
-                });
-            });
-            // no renderer here: drop the font texture upload on purpose (debug builds assert)
-            out.textures_delta.clear();
-        };
-        show();
-        app.log_input(&typed("hunter2-secret"));
-        show();
-        app.log_input(&typed("pasted-secret"));
-        assert!(!read().contains("secret"), "{}", read());
-        assert!(!read().contains("Key H"), "not even key names: {}", read());
-        // a few frames after the field is gone, recording goes on
-        for _ in 0..4 {
-            app.log_input(&egui::RawInput::default());
-        }
-        app.log_input(&typed("visible-again"));
-        assert!(read().contains("visible-again"));
-        crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = None);
     }
 
     // spec: TASK-003

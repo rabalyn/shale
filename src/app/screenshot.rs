@@ -12,8 +12,6 @@ use std::sync::{Arc, Mutex};
 const RECORD_FROM: u32 = 24;
 /// The frames the clip goes on after the last script step: the end state is shown for a second.
 const RECORD_TAIL: u32 = 30;
-/// A clip longer than this (a minute) is a script that does not end: the run fails.
-const RECORD_MAX_FRAMES: u32 = 60 * recorder::FPS;
 
 /// What the callbacks of the frame captures share with the app.
 #[derive(Default)]
@@ -39,11 +37,28 @@ pub(super) struct ScreenshotRun {
     /// a check failed: the frame the picture of the failure was asked for, and whether it is saved (DEV-082)
     failed_at: Option<u32>,
     failed_done: Arc<AtomicBool>,
+    /// the frames a recording may have asked for (`--record-limit`, DEV-144)
+    max_frames: u32,
 }
 
 impl ScreenshotRun {
     pub(super) fn new(path: Option<PathBuf>) -> Self {
-        Self { path, requested: false, done: Arc::new(AtomicBool::new(false)), rec: Arc::default(), asked: 0, result: None, failed_at: None, failed_done: Arc::new(AtomicBool::new(false)) }
+        Self {
+            path,
+            requested: false,
+            done: Arc::new(AtomicBool::new(false)),
+            rec: Arc::default(),
+            asked: 0,
+            result: None,
+            failed_at: None,
+            failed_done: Arc::new(AtomicBool::new(false)),
+            max_frames: recorder::DEFAULT_LIMIT_SECS * recorder::FPS,
+        }
+    }
+
+    /// The longest a recording may be, in seconds (`--record-limit`).
+    pub(super) fn set_limit_seconds(&mut self, seconds: u32) {
+        self.max_frames = seconds.clamp(1, recorder::MAX_LIMIT_SECS) * recorder::FPS;
     }
 
     /// A screenshot or recording is being made (the text cursor then stays steady).
@@ -125,7 +140,7 @@ impl ShaleApp {
                 self.shot.done.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         }
-        let ended = self.script.steps.is_empty() && self.frames >= self.script.last_frame.max(30) + RECORD_TAIL;
+        let ended = self.script.finished() && self.frames >= self.script.last_frame.max(30) + RECORD_TAIL;
         if ended && !self.shot.requested {
             self.shot.requested = true;
             self.write_report();
@@ -133,8 +148,8 @@ impl ShaleApp {
         if self.shot.requested {
             return;
         }
-        if self.shot.asked >= RECORD_MAX_FRAMES {
-            failed(&format!("the script did not end within {} frames", RECORD_MAX_FRAMES));
+        if self.shot.asked >= self.shot.max_frames {
+            failed(&format!("the script did not end within {} frames ({} s; --record-limit allows up to {} s)", self.shot.max_frames, self.shot.max_frames / recorder::FPS, recorder::MAX_LIMIT_SECS));
         }
         if self.frames < RECORD_FROM {
             return;
@@ -212,7 +227,8 @@ impl ShaleApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_png, failed_picture};
+    use super::{encode_png, failed_picture, ScreenshotRun};
+    use crate::recorder;
     use std::path::Path;
 
     // spec: DEV-082
@@ -270,5 +286,18 @@ mod tests {
         assert_eq!(back.color(), image::ColorType::Rgba8);
         assert_eq!(back.to_rgba8().into_raw(), rgba);
         assert!(encode_png(w, h, &rgba[4..]).is_err(), "too few pixels for the size is an error, not a broken file");
+    }
+
+    // spec: DEV-144
+    #[test]
+    fn dev_144_a_recording_may_last_a_minute_unless_the_limit_says_more_and_never_more_than_half_an_hour() {
+        let mut run = ScreenshotRun::new(None);
+        assert_eq!(run.max_frames, 60 * recorder::FPS);
+        run.set_limit_seconds(600);
+        assert_eq!(run.max_frames, 600 * recorder::FPS);
+        run.set_limit_seconds(100_000);
+        assert_eq!(run.max_frames, 1800 * recorder::FPS);
+        run.set_limit_seconds(0);
+        assert_eq!(run.max_frames, recorder::FPS, "at least a second");
     }
 }
