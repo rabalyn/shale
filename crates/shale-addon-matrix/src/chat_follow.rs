@@ -15,8 +15,8 @@
 use super::chat_map::{self, Ctx, RawEvent, RawItem, RawPerson};
 use super::chat_rt::ChatRt;
 use super::chat_sdk::{self, What};
-use crate::chat::archive::render::anchor;
-use crate::chat::{ChatUpdate, Content, EventItem, TimelineItem};
+use crate::model::{ChatUpdate, Content, EventItem};
+use crate::text::anchor;
 use futures_util::StreamExt;
 use matrix_sdk::event_handler::EventHandlerHandle;
 use matrix_sdk::room::{IncludeRelations, MessagesOptions, RelationsOptions};
@@ -169,9 +169,6 @@ impl ChatRt {
             edit_send: None,
             redaction_send: None,
         };
-        match chat_map::item(RawItem::Event(Box::new(raw)), ctx)? {
-            TimelineItem::Event(e) if !matches!(e.content, Content::State(_)) => Some(*e),
-            _ => None,
-        }
+        chat_map::item(RawItem::Event(Box::new(raw)), ctx).filter(|e| !matches!(e.content, Content::State(_)))
     }
 }

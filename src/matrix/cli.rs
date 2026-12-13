@@ -2,7 +2,8 @@
 //! through the Matrix thread, without a window. It is the first command that uses the thread end to end, a
 //! quick check of a homeserver and of this build's TLS, and a way to try the client against the test stack.
 
-use super::{Command, Config, Event, MatrixHandle, SignInStep};
+use super::services::host_config;
+use shale_addon_matrix::{Command, Config, Event, MatrixHandle, SignInStep};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -35,7 +36,7 @@ fn run_to(args: impl IntoIterator<Item = String>, out: &mut dyn Write, err: &mut
             return 2;
         }
     };
-    let handle = match MatrixHandle::spawn(|| {}) {
+    let handle = match MatrixHandle::spawn(host_config(), || {}) {
         Ok(handle) => handle,
         Err(message) => {
             let _ = writeln!(err, "shale: {message}");
@@ -110,8 +111,9 @@ pub fn parse_account(command: &str, args: impl IntoIterator<Item = String>) -> R
 
 /// The command: the exit code (0 done, 1 it did not work, 2 wrong arguments).
 pub fn run_account(command: &str, args: impl IntoIterator<Item = String>) -> i32 {
-    let patience = Config::default().signin_timeout + Duration::from_secs(60);
-    run_account_to(command, args, Config::default(), &mut std::io::stdout(), &mut std::io::stderr(), patience)
+    let config = host_config();
+    let patience = config.signin_timeout + Duration::from_secs(60);
+    run_account_to(command, args, config, &mut std::io::stdout(), &mut std::io::stderr(), patience)
 }
 
 /// [`run_account`] with its files, output and patience given.
@@ -123,7 +125,7 @@ fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, config:
             return 2;
         }
     };
-    let handle = match MatrixHandle::spawn_with(config, || {}) {
+    let handle = match MatrixHandle::spawn(config, || {}) {
         Ok(handle) => handle,
         Err(message) => {
             let _ = writeln!(err, "shale: {message}");
@@ -131,7 +133,7 @@ fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, config:
         }
     };
     handle.send(match request {
-        Account::SignIn { target, legacy } => Command::SignIn { target, legacy },
+        Account::SignIn { target, legacy } => Command::SignIn { account: None, target, legacy },
         Account::SignOut { account, forget: false } => Command::SignOut { account },
         Account::SignOut { account, forget: true } => Command::ForgetLocally { account },
         Account::WhoAmI { account } => Command::WhoAmI { account },
@@ -199,8 +201,9 @@ fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, config:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::matrix::signin_tests::{Browse, Browser, FakeHomeserver};
-    use crate::matrix::tests::PretendServer;
+    use shale_addon_matrix::fake::{test_services, Browse, Browser, FakeHomeserver, PretendServer};
+    use shale_addon_matrix::sessions::Handover;
+    use std::sync::Arc;
     use test_dir::TestDir;
 
     // spec: CHAT-241
@@ -220,18 +223,17 @@ mod tests {
         assert_eq!(parse_account("matrix-signin", args(&["--forget", "a"])), Err("unknown option --forget".to_string()));
         assert!(parse_account("matrix-other", args(&["a"])).unwrap_err().contains("unknown command"));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        assert_eq!(run_account_to("matrix-signin", args(&[]), Config::default(), &mut out, &mut err, Duration::from_secs(1)), 2);
+        assert_eq!(run_account_to("matrix-signin", args(&[]), host_config(), &mut out, &mut err, Duration::from_secs(1)), 2);
         assert!(String::from_utf8(err).unwrap().contains(ACCOUNT_USAGE) && out.is_empty());
     }
 
     // spec: CHAT-241
     #[test]
     fn chat_241_sign_in_who_am_i_and_sign_out_run_from_the_command_line() {
-        if !crate::matrix::browser_tests::HeadlessBrowser::available() {
-            return;
-        }
-        let (dir, server, _browser) = (TestDir::new("matrix-cli"), FakeHomeserver::start(), Browser::install(Browse::Approve));
-        let config = || Config::for_test(dir.path().join("matrix"), Duration::from_secs(30));
+        let (dir, server, browser) = (TestDir::new("matrix-cli"), FakeHomeserver::start(), Browser::new(Browse::Approve));
+        // what the host keeps (the keyring) lasts from one command to the next
+        let sessions = Arc::new(Handover::new(Box::new(|_, _, _| {})));
+        let config = || Config::for_test(dir.path().join("matrix"), Duration::from_secs(30), test_services(dir.path(), &browser, &sessions));
         let run = |command: &str, a: &[&str]| {
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let code = run_account_to(command, args(a), config(), &mut out, &mut err, Duration::from_secs(60));
@@ -266,9 +268,10 @@ mod tests {
     // spec: CHAT-241
     #[test]
     fn chat_241_a_command_that_gets_no_answer_in_time_says_so() {
-        let (dir, server, _browser) = (TestDir::new("matrix-cli-slow"), FakeHomeserver::start(), Browser::install(Browse::Nothing));
+        let (dir, server, browser) = (TestDir::new("matrix-cli-slow"), FakeHomeserver::start(), Browser::new(Browse::Nothing));
+        let sessions = Arc::new(Handover::new(Box::new(|_, _, _| {})));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let config = Config::for_test(dir.path().join("matrix"), Duration::from_secs(30));
+        let config = Config::for_test(dir.path().join("matrix"), Duration::from_secs(30), test_services(dir.path(), &browser, &sessions));
         assert_eq!(run_account_to("matrix-signin", args(&[&server.address()]), config, &mut out, &mut err, Duration::from_millis(1500)), 1);
         assert!(String::from_utf8(err).unwrap().contains("no answer in time"));
     }

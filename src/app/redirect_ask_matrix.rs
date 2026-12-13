@@ -22,7 +22,7 @@ pub(super) fn holds_server(key: &str, from: &Origin) -> bool {
     #[cfg(feature = "matrix")]
     {
         use crate::matrix::accounts::Layout;
-        crate::matrix::redirects::holds_server(&Layout::new(Layout::default_root()), key, from)
+        crate::matrix::redirects::holds_server(&Layout::new(crate::matrix::default_root()), key, from)
     }
     #[cfg(not(feature = "matrix"))]
     {
@@ -36,7 +36,7 @@ pub(super) fn move_server(key: &str, from: &Origin, to: &Origin) -> Result<usize
     #[cfg(feature = "matrix")]
     {
         use crate::matrix::accounts::Layout;
-        crate::matrix::redirects::move_homeserver(&Layout::new(Layout::default_root()), key, from, to).map(usize::from)
+        crate::matrix::redirects::move_homeserver(&Layout::new(crate::matrix::default_root()), key, from, to).map(usize::from)
     }
     #[cfg(not(feature = "matrix"))]
     {

@@ -12,8 +12,8 @@
 //! not logged and not in an error message (CHAT-305).
 
 use super::chat_rt::{lock, ChatRt, Task};
-use crate::chat::trust::{BackupStatus, DeviceRow, Emoji, Recover, Secret, TrustCmd, TrustUpdate, Verify};
-use crate::chat::ChatUpdate;
+use crate::model::ChatUpdate;
+use crate::model::{BackupStatus, DeviceRow, Emoji, Recover, Secret, TrustCmd, TrustUpdate, Verify};
 use futures_util::StreamExt;
 use matrix_sdk::encryption::backups::BackupState;
 use matrix_sdk::encryption::recovery::RecoveryError;

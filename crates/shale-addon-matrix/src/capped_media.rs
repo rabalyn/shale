@@ -16,7 +16,7 @@
 //! same fetcher, so they have the same cap. A file that the SDK gives from its own cache is checked against the cap
 //! of the current request too (see [`scoped`]).
 
-use crate::limits::MAX_CHAT_MEDIA_BYTES;
+use crate::MAX_CHAT_MEDIA_BYTES;
 use matrix_sdk::media::{MediaFetcher, MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::api::auth_scheme::SendAccessToken;
 use matrix_sdk::ruma::api::client::authenticated_media;
@@ -209,7 +209,7 @@ async fn send(client: &Client, request: &MediaRequestParameters, versions: matri
     } else {
         tokio::time::timeout(idle, super::net::bodyless(legacy_request(client, request)?.send())).await
     };
-    sent.map_err(|_| Stop::Timeout)?.map_err(|e| Stop::Net(super::net::explain(&e)))
+    sent.map_err(|_| Stop::Timeout)?.map_err(|e| Stop::Net(crate::net::explain(&e)))
 }
 
 /// The `MediaFetcher` of the chat: the SDK's, with a cap on the bytes read.

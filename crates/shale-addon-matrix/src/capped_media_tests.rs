@@ -2,7 +2,7 @@
 //! that sends bodies of any length, and a real SDK client that asks it.
 
 use super::capped_media::{get, get_within, install, Limits, TOO_LARGE};
-use crate::limits::MAX_CHAT_MEDIA_BYTES;
+use crate::MAX_CHAT_MEDIA_BYTES;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::{owned_mxc_uri, uint};
@@ -349,11 +349,11 @@ fn sec_059_a_redirect_to_another_host_drops_the_token_and_the_cap_still_holds() 
     b.assert_stopped_early();
 }
 
-/// A client with a session built the way Shale builds it (`net::guarded`: its redirect policy and its resolver), for the account `key`.
-async fn guarded_in(server: &Server, key: &str) -> Client {
+/// A client with a session built the way the crate builds it (`net::guarded`: its list, its redirect policy and its route).
+async fn guarded_in(server: &Server) -> Client {
     use matrix_sdk::authentication::matrix::MatrixSession;
     use matrix_sdk::{AuthSession, SessionMeta, SessionTokens};
-    let (builder, _) = super::net::guarded(&server.url, false, &[], Some(key)).await.expect("a list");
+    let (builder, _) = crate::net::guarded(&crate::testkit::refusing_network(&std::env::temp_dir()), &server.url, false, &[], true).await.expect("a list");
     let client = builder.homeserver_url(&server.url).build().await.expect("a client");
     let meta = SessionMeta { user_id: matrix_sdk::ruma::UserId::parse("@a:x.org").expect("a user"), device_id: "DEVICE".into() };
     client.restore_session(AuthSession::Matrix(MatrixSession { meta, tokens: SessionTokens { access_token: "OLD-TOKEN".into(), refresh_token: None } })).await.expect("a session");
@@ -361,32 +361,20 @@ async fn guarded_in(server: &Server, key: &str) -> Client {
     client
 }
 
-// spec: SEC-065, SEC-066
+// spec: EXT-172, SEC-066
 #[test]
-fn sec_066_a_media_download_redirected_to_a_cdn_asks_once_and_after_allow_follows_without_the_token() {
-    use crate::connector_hosts;
-    connector_hosts::resolve_all();
-    let key = "matrix/sec066-cdn";
+fn ext_172_a_media_download_redirected_to_a_host_that_is_not_on_the_list_is_asked_and_after_a_no_nothing_is_sent_there() {
     let cdn = stand_in(vec![("small", vec![5u8; 50])]);
     let cdn_url = cdn.url.replace("127.0.0.1", "localhost");
-    let home = stand_in_redirecting(vec![], Some(cdn_url.clone()));
+    let home = stand_in_redirecting(vec![], Some(cdn_url));
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
     let _g = rt.enter();
     rt.block_on(async {
-        let client = guarded_in(&home, key).await;
+        let client = guarded_in(&home).await;
         let words = get(&client, &file("redir-small"), CAP, false).await.unwrap_err();
-        assert!(words.contains("Matrix") && words.contains("localhost") && words.contains("approve"), "the failure says what to approve: {words}");
-        let q = connector_hosts::pending().filter(|q| q.key == key).expect("the question is posted");
-        assert_eq!((q.connector.as_str(), q.from.host.as_str(), q.to.host.as_str(), q.with_body), ("Matrix", "127.0.0.1", "localhost", false), "a download has no body");
-        assert!(cdn.heads.lock().expect("heads").is_empty(), "nothing was sent to the CDN");
-        // Allow redirects: the next try follows, and the CDN gets no token
-        connector_hosts::resolve(&q);
-        connector_hosts::allow_redirects(key, &crate::http_curl::Origin::parse(&cdn_url).expect("an origin")).expect("kept");
-        assert_eq!(get(&client, &file("redir-small"), CAP, false).await.map(|v| v.len()), Ok(50));
-        let sent = |s: &Server| s.heads.lock().expect("heads").iter().filter(|h| h.contains("/download/")).map(|h| h.contains("authorization: bearer old-token")).collect::<Vec<_>>();
-        assert_eq!((sent(&home), sent(&cdn)), (vec![true, true], vec![false]), "the homeserver got the token, the CDN did not");
+        assert!(words.contains("Matrix") && words.contains("localhost") && words.contains("the person said no"), "the failure says which host and why: {words}");
+        assert!(cdn.heads.lock().expect("heads").is_empty(), "nothing was sent to the other host, and the token least of all");
     });
-    connector_hosts::forget(key).expect("forgotten");
 }
 
 // spec: SEC-059

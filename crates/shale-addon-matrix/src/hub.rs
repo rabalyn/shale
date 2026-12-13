@@ -4,10 +4,13 @@
 //! Everything here runs on the Matrix thread. The [`Hub`] is shared by the tasks of the commands, so it only
 //! holds a lock for a moment and never across an `await`.
 
-use super::accounts::{self, Layout, Method, Record};
+use super::accounts::{Layout, Method, Record};
 use super::{AccountInfo, Event};
-use crate::chat::{ChatUpdate, SendPolicy};
-use crate::fsutil;
+use crate::browser::Browser;
+use crate::files as fsutil;
+use crate::model::{ChatUpdate, SendPolicy};
+use crate::net::Network;
+use crate::sessions::{Session, Sessions};
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
 use matrix_sdk::ruma::api::error::ErrorKind;
@@ -42,7 +45,7 @@ impl Out {
     }
 }
 
-/// A client that is signed in, and the task that keeps its refreshed tokens in the keyring.
+/// A client that is signed in, and the task that hands its refreshed tokens back to the host (EXT-171).
 struct Live {
     client: Client,
     watcher: JoinHandle<()>,
@@ -54,10 +57,19 @@ impl Drop for Live {
     }
 }
 
+/// What the program that runs the crate gives it (EXT-179): where the secrets are, the browser and the network.
+#[derive(Clone)]
+pub struct Services {
+    pub sessions: Arc<dyn Sessions>,
+    pub browser: Arc<dyn Browser>,
+    pub net: Network,
+}
+
 /// What the Matrix thread holds: the files, the signed-in clients and the sign-in that waits for the browser.
 pub(super) struct Hub {
     pub(super) layout: Layout,
     pub(super) out: Out,
+    pub(super) services: Services,
     /// How long a sign-in waits for the browser (a test shortens it).
     pub(super) signin_timeout: Duration,
     /// Whether an address with `http` to this computer is taken (only a test sets it, CHAT-201).
@@ -127,14 +139,14 @@ pub(super) async fn clear_media_cache(client: &Client) -> Result<u64, String> {
 /// A client for one account with its encrypted store in `dir`. The folder is owner-only (DATA-014). Its cache of
 /// media follows [`media_policy`].
 #[cfg(test)]
-pub(super) async fn build_client(source: Source<'_>, dir: &std::path::Path, key: &str, exclude_insecure: bool) -> Result<Client, String> {
-    build_client_with(source, &[], None, dir, key, exclude_insecure).await.map(|(client, _)| client)
+pub(super) async fn build_client(net: &Network, source: Source<'_>, dir: &std::path::Path, key: &str, exclude_insecure: bool) -> Result<Client, String> {
+    build_client_with(net, source, &[], dir, key, exclude_insecure, true).await.map(|(client, _)| client)
 }
 
 /// [`build_client`] with the servers of the account service that were kept from an earlier start (`known`: allowed with no
-/// lookup, replaced by what the homeserver answers now) and the connector key of the account (`redirects.rs`: its approved hosts and its questions); also returns the servers of the account service that are on the
-/// list at the end, for the record of the account.
-pub(super) async fn build_client_with(source: Source<'_>, known: &[String], account: Option<&str>, dir: &std::path::Path, key: &str, exclude_insecure: bool) -> Result<(Client, Vec<String>), String> {
+/// lookup, replaced by what the homeserver answers now; each is asked of the host program first, EXT-172); also returns the servers of the
+/// account service that are on the list at the end, for the record of the account. `local_http`: `http` to this computer is an address (tests only).
+pub(super) async fn build_client_with(net: &Network, source: Source<'_>, known: &[String], dir: &std::path::Path, key: &str, exclude_insecure: bool, local_http: bool) -> Result<(Client, Vec<String>), String> {
     fsutil::ensure_private_dir(dir).map_err(|e| format!("the folder of the account's local data cannot be made: {e}"))?;
     // who gets the keys of a message, and whom is read (CHAT-516): Element X's, set wherever a client is built
     let (strategy, decryption) = super::chat_send::strategies(exclude_insecure);
@@ -144,13 +156,13 @@ pub(super) async fn build_client_with(source: Source<'_>, known: &[String], acco
         Source::Discover(server) => (server, true),
         Source::Homeserver(url) => (url, false),
     };
-    let (builder, guarded) = super::net::guarded(what, discover, known, account).await?;
+    let (builder, guarded) = crate::net::guarded(net, what, discover, known, local_http).await?;
     let builder = builder.sqlite_store_with_config_and_cache_path(store, None::<&std::path::Path>).handle_refresh_tokens().with_room_key_recipient_strategy(strategy).with_decryption_settings(decryption);
     let builder = if discover { builder.server_name_or_homeserver_url(what) } else { builder.homeserver_url(what) };
     let client = builder.build().await.map_err(|e| format!("Could not reach a Matrix server at “{what}”: {}", words(e)))?;
     guarded.learn_account_service(&client.homeserver()).await;
     // a name that `.well-known` answers with a plain http address is not followed (SEC-052): the sign-in and the messages would go unencrypted
-    crate::http_curl::check_url(client.homeserver().as_str()).map_err(|e| format!("The Matrix server at “{what}” names {} as its address: {e}", client.homeserver().host_str().unwrap_or("?")))?;
+    crate::net::check_url(client.homeserver().as_str(), local_http).map(|_| ()).map_err(|e| format!("The Matrix server at “{what}” names {} as its address: {e}", client.homeserver().host_str().unwrap_or("?")))?;
     let media = client.media();
     // The SDK starts a cleanup in the background when a policy with a cleanup frequency is set on a store that was never
     // cleaned, and a `clean()` while one runs does nothing and says Ok. Under load that made the Clear of CHAT-426 free
@@ -164,8 +176,8 @@ pub(super) async fn build_client_with(source: Source<'_>, known: &[String], acco
 }
 
 impl Hub {
-    pub(super) fn new(layout: Layout, out: Out, signin_timeout: Duration, allow_local_http: bool) -> Hub {
-        Hub { layout, out, signin_timeout, allow_local_http, live: Mutex::new(HashMap::new()), signin: Mutex::new(None), restoring: tokio::sync::Mutex::new(()), chats: Mutex::new(HashMap::new()), policy: Arc::default() }
+    pub(super) fn new(layout: Layout, out: Out, services: Services, signin_timeout: Duration, allow_local_http: bool) -> Hub {
+        Hub { layout, out, services, signin_timeout, allow_local_http, live: Mutex::new(HashMap::new()), signin: Mutex::new(None), restoring: tokio::sync::Mutex::new(()), chats: Mutex::new(HashMap::new()), policy: Arc::default() }
     }
 
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<String, Live>> {
@@ -194,12 +206,12 @@ impl Hub {
         }
     }
 
-    /// Keep a client: its refreshed tokens are written to the keyring as they change (the SDK rotates the
-    /// refresh token with each refresh, so a token that is not saved is a sign-in lost), and the end of the
-    /// session by the server is told to the window.
-    pub(super) fn adopt(&self, id: &str, client: Client) {
+    /// Keep a client: its refreshed tokens go back to the host as they change (the SDK rotates the refresh token with each refresh, so a token
+    /// that is not kept is a sign-in lost, EXT-171), and the end of the session by the server is told to the window. `store_key` is the
+    /// passphrase of the account's store, which goes back with the tokens.
+    pub(super) fn adopt(&self, id: &str, client: Client, store_key: String) {
         let mut changes = client.subscribe_to_session_changes();
-        let (out, watched, account) = (self.out.clone(), client.clone(), id.to_string());
+        let (out, watched, account, sessions) = (self.out.clone(), client.clone(), id.to_string(), self.services.sessions.clone());
         let watcher = tokio::spawn(async move {
             use matrix_sdk::SessionChange;
             use tokio::sync::broadcast::error::RecvError;
@@ -207,7 +219,7 @@ impl Hub {
                 match changes.recv().await {
                     Ok(SessionChange::TokensRefreshed) => {
                         if let Some(tokens) = watched.session_tokens() {
-                            if let Err(message) = accounts::save_tokens(&account, &tokens) {
+                            if let Err(message) = sessions.save(&account, None, &Session { tokens, store_key: store_key.clone() }) {
                                 out.failed("keep the sign-in", format!("The renewed sign-in could not be saved: {message}"));
                             }
                         }
@@ -265,8 +277,8 @@ impl Hub {
         if let Some(live) = self.live().get(&record.id) {
             return Ok(live.client.clone());
         }
-        let client = self.restore(record).await?;
-        self.adopt(&record.id, client.clone());
+        let (client, store_key) = self.restore(record).await?;
+        self.adopt(&record.id, client.clone(), store_key);
         Ok(client)
     }
 
@@ -276,12 +288,13 @@ impl Hub {
         clear_media_cache(&client).await
     }
 
-    /// Restore an account from the keyring and the store, without the browser and without the network (CHAT-224).
-    async fn restore(&self, record: &Record) -> Result<Client, String> {
-        let key = accounts::load_store_key(&record.id)?;
-        let tokens = accounts::load_tokens(&record.id)?;
+    /// Restore an account from the session the host handed over and the store, without the browser and without the network (CHAT-224).
+    /// Returns the client and the passphrase of its store.
+    async fn restore(&self, record: &Record) -> Result<(Client, String), String> {
+        let Session { tokens, store_key } = self.services.sessions.load(&record.id)?;
         let (client, hosts) =
-            build_client_with(Source::Homeserver(&record.homeserver), &record.hosts, Some(&super::redirects::account_key(&record.id)), &self.layout.store_dir(&record.id), key.expose(), self.send_policy().exclude_insecure).await?;
+            build_client_with(&self.services.net.with_account(&record.id), Source::Homeserver(&record.homeserver), &record.hosts, &self.layout.store_dir(&record.id), &store_key, self.send_policy().exclude_insecure, self.allow_local_http)
+                .await?;
         if hosts != record.hosts {
             // a fresh answer of the homeserver replaced the kept servers of the account service: keep the new ones
             self.layout.save(&Record { hosts, ..record.clone() })?;
@@ -294,7 +307,7 @@ impl Hub {
             (Method::Sso, _) => AuthSession::Matrix(MatrixSession { meta, tokens }),
         };
         client.restore_session(session).await.map_err(|e| format!("The saved session could not be restored: {}", words(e)))?;
-        Ok(client)
+        Ok((client, store_key))
     }
 
     /// Restore every account of the list that is not running yet: a [`Event::SignedIn`] for each that works, a
@@ -341,7 +354,7 @@ impl Hub {
     /// server (the person can end it in the account service).
     pub(super) async fn forget(&self, record: &Record) -> Result<(), String> {
         self.release_and_wait(&record.id).await;
-        accounts::clear_secrets(&record.id);
+        self.services.sessions.clear(&record.id);
         self.remove_store(&record.id).await?;
         self.layout.remove(&record.id)
     }
