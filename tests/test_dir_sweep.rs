@@ -133,10 +133,10 @@ fn dev_054_the_sweep_does_not_fail_when_the_parent_cannot_be_read() {
     assert_eq!(sweep_in(&file, STALE_AGE, KEPT_AGE), 0);
 }
 
-// spec: DEV-049
+// spec: DEV-052, DEV-049
 #[cfg(unix)]
 #[test]
-fn dev_049_a_socket_folder_stays_short_below_a_long_temp_folder() {
+fn dev_052_a_socket_folder_is_below_tmp_only_when_the_temp_folder_is_too_long() {
     let long = (0..8).fold(std::env::temp_dir(), |p, i| p.join(format!("a-long-folder-name-{i}")));
     assert!(long.as_os_str().len() > 100, "{}", long.display());
     let dir = TestDir::for_sockets_in(&long, "socks");
