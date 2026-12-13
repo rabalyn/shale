@@ -217,6 +217,44 @@ fn tpl_035_done_makes_the_new_note_from_the_text_of_the_window_and_stays_where_y
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Captured")), "{:?}", w.app.toasts);
 }
 
+// spec: TPL-090, TPL-032, CFG-043
+#[test]
+fn tpl_090_a_capture_into_a_new_note_with_a_filename_gets_no_date_prefix() {
+    let (_clock, date) = pinned();
+    let mut w = W::new("new-note-prefix", &[("templates/notes/Meeting.md", MEETING), ("Host.md", HOST)]);
+    w.app.cfg.date_prefix_new_notes = true;
+    w.capture("m", &["Standup"]);
+    w.click_text("Done");
+    w.settle();
+    assert!(w.exists(&format!("Meetings/{date} Standup.md")), "the filename of the template is the whole name");
+    let names: Vec<String> = std::fs::read_dir(w.dir.join(Path::new("Meetings"))).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names.len(), 1, "one note, none with the date prefix: {names:?}");
+}
+
+// spec: TPL-090, TPL-072, TPL-033, CFG-043
+#[test]
+fn tpl_090_the_weekly_note_and_its_capture_write_into_one_note() {
+    let (_clock, _date) = pinned();
+    let weekly = "---\ntemplate:\n  name: Weekly\n  folder: Journal/Weekly\n  filename: \"{{date:GGGG}}-W{{date:WW}}\"\n---\n# {{date:GGGG}}-W{{date:WW}}\n\n## Goals\n\n## Todos\n\n## Review\n";
+    let todo = "---\ntemplate:\n  name: Todo this week\n  kind: capture\n  key: t\n  capture: {target: heading, file: \"Journal/Weekly/{{date:GGGG}}-W{{date:WW}}\", heading: Todos}\n---\n- [ ] {{prompt:Todo}}\n";
+    let mut w = W::new("weekly", &[("templates/notes/Weekly.md", weekly), ("templates/notes/Todo.md", todo), ("Host.md", HOST)]);
+    w.app.cfg.date_prefix_new_notes = true;
+    // 2026-12-03 is a Thursday of ISO week 49
+    w.app.new_from_template(Path::new(""), "Weekly");
+    w.settle();
+    assert!(w.exists("Journal/Weekly/2026-W49.md"), "the template's name, without the date prefix");
+    w.capture("t", &["Buy milk"]);
+    w.click_text("Done");
+    w.settle();
+    let folder = w.dir.join(Path::new("Journal")).join("Weekly");
+    let names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["2026-W49.md"], "the capture found the note of the template and made no second one");
+    let rel = Path::new("Journal").join("Weekly").join("2026-W49.md");
+    let text = w.app.notes[&rel].text.clone();
+    let (todos, added, review) = (text.find("## Todos").unwrap(), text.find("- [ ] Buy milk").unwrap(), text.find("## Review").unwrap());
+    assert!(todos < added && added < review, "the todo is under Todos: {text}");
+}
+
 // spec: TPL-035
 #[test]
 fn tpl_035_cancel_and_escape_write_nothing_and_make_no_note() {

@@ -1,0 +1,12 @@
+[package]
+name = "shale-dav"
+version.workspace = true
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The pure wire helper for WebDAV, CalDAV and CardDAV: read the XML answers, build the request bodies (EXT-191, EXT-253)"
+publish = false
+
+[dependencies]
+shale-ical = { path = "../shale-ical" }
+# the XML of CalDAV and CardDAV answers, read through `dav_xml.rs`, which limits the depth (DEV-038)
+roxmltree = "0.20"

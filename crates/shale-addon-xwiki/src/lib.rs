@@ -8,9 +8,10 @@
 //! - [`config`] reads the sink's settings, [`plan`] works out every page and attachment from the plan entries, reading only.
 //! - [`client`] makes the REST calls as `http/request`s of the host; [`push`] decides per page and keeps the state, [`status`] the states of the notes for the
 //!   file list, [`export`] writes the pages as files (the mode `files`), [`result`] says how it ended.
-//! - [`sink`] is the two requests of the sink point, [`server`] the helper's side of the protocol; the binary `shale-source-xwiki` only serves it on stdio.
+//! - [`sink`] is the two requests of the sink point, [`server`] the helper's side of the protocol on the add-on SDK (`shale-addon-sdk`: the request loop, the
+//!   host calls, the retry waits); the binary `shale-source-xwiki` only serves it on stdio.
 //!
-//! Depends on `shale-source-protocol` and external crates only (BUILD-056); the only files it touches are those of [`files`] (a guard in
+//! Depends on `shale-source-protocol`, the add-on SDK and external crates only (BUILD-056, EXT-250); the only files it touches are those of [`files`] (a guard in
 //! `tests/crate_rules.rs` reads the source).
 
 pub mod address;
@@ -20,7 +21,6 @@ pub mod export;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake_host;
 pub mod files;
-pub mod host;
 pub mod layout;
 pub mod names;
 pub mod plan;

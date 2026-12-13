@@ -3,8 +3,8 @@
 //! client), and with `dry_run` it only lists the pages and writes nothing.
 
 use crate::files;
-use crate::host::Host;
 use crate::push::{load_page, open, Run};
+use shale_addon_sdk::host::Host;
 use shale_source_protocol::{LineLevel, SinkCount, SinkLine, SinkOutcome, SinkResult};
 
 fn count(label: &str, n: usize) -> SinkCount {

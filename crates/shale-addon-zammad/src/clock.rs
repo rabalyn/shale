@@ -1,8 +1,8 @@
 //! Times as Zammad and HTTP write them, and the computer's zone (EXT-099): the host sends its zone as a POSIX TZ rule and
 //! the add-on formats the times of the headings and finds the month of a new note with the evaluator of
-//! `shale_source_protocol::tzrule`. Without a rule (a host that sent none) the zone is UTC.
+//! `shale_tzrule`. Without a rule (a host that sent none) the zone is UTC.
 
-use shale_source_protocol::tzrule::{civil_from_days, days_from_civil, days_in_month, Rule};
+use shale_tzrule::{civil_from_days, days_from_civil, days_in_month, Rule};
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 

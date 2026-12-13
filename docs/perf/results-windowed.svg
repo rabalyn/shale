@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 800" width="760" height="800" role="img" aria-labelledby="t d">
+<title id="t">The windowed editor: a key by note length, and against its targets</title>
+<desc id="d">--bench harness without drawing. Top: a key in ms by note length, 100 lines 0.68, 500 1.98, 1000 3.17, 5000 3.21, 20000 3.55, 100000 4.51, log axis, dashed target 4 ms. Bottom: before and after with targets: typing at 20000 lines 15.98 to 3.55 ms, target 4; typing at 100000 lines 22.3 to 4.51 ms, target 4, not met; frame at rest at 100000 lines 21.4 to 0.80 ms, target 1.5; scrolling at 100000 lines 21.5 to 0.91 ms, target 1.5.</desc>
+<style>
+.bg{fill:#ffffff}.tx{fill:#24292f;font:13px sans-serif}.tt{fill:#24292f;font:bold 16px sans-serif}.pt{fill:#24292f;font:bold 13px sans-serif}.sm{fill:#57606a;font:12px sans-serif}
+.gr{stroke:#d0d7de;stroke-width:1;fill:none}.ax{stroke:#57606a;stroke-width:1.5;fill:none}.tg{stroke:#1a7f37;stroke-width:1.5;stroke-dasharray:6 4;fill:none}.tgt{fill:#1a7f37;font:12px sans-serif}
+.b{stroke:#bc4c00;fill:#bc4c00}.a{stroke:#0969da;fill:#0969da}.c{stroke:#8250df;fill:#8250df}.d{stroke:#57606a;fill:#57606a}
+.ln{fill:none;stroke-width:2.5}.dash{stroke-dasharray:5 4}
+@media (prefers-color-scheme: dark){.bg{fill:#0d1117}.tx,.tt,.pt{fill:#e6edf3}.sm{fill:#9da7b3}.gr{stroke:#30363d}.ax{stroke:#9da7b3}.tg{stroke:#56d364}.tgt{fill:#56d364}.b{stroke:#f0883e;fill:#f0883e}.a{stroke:#58a6ff;fill:#58a6ff}.c{stroke:#c297ff;fill:#c297ff}.d{stroke:#9da7b3;fill:#9da7b3}}
+</style>
+<rect class="bg" width="760" height="800" rx="6"/>
+<text class="tt" x="40.0" y="28.0" text-anchor="start" >The windowed editor (--bench harness, no drawing)</text>
+<text class="sm" x="40.0" y="48.0" text-anchor="start" >Not comparable with the window rig of the other charts. One machine, other work running: read ratios.</text>
+<text class="pt" x="40.0" y="84.0" text-anchor="start" >A key in ms, by lines in the note (ui.type.editor.lines_*)</text>
+<line class="gr" x1="70.0" y1="300.0" x2="720.0" y2="300.0"/>
+<text class="sm" x="62.0" y="304.0" text-anchor="end" >0</text>
+<line class="gr" x1="70.0" y1="260.0" x2="720.0" y2="260.0"/>
+<text class="sm" x="62.0" y="264.0" text-anchor="end" >1</text>
+<line class="gr" x1="70.0" y1="220.0" x2="720.0" y2="220.0"/>
+<text class="sm" x="62.0" y="224.0" text-anchor="end" >2</text>
+<line class="gr" x1="70.0" y1="180.0" x2="720.0" y2="180.0"/>
+<text class="sm" x="62.0" y="184.0" text-anchor="end" >3</text>
+<line class="gr" x1="70.0" y1="140.0" x2="720.0" y2="140.0"/>
+<text class="sm" x="62.0" y="144.0" text-anchor="end" >4</text>
+<line class="gr" x1="70.0" y1="100.0" x2="720.0" y2="100.0"/>
+<text class="sm" x="62.0" y="104.0" text-anchor="end" >5</text>
+<text class="sm" x="95.0" y="318.0" text-anchor="middle" >100</text>
+<text class="sm" x="232.5" y="318.0" text-anchor="middle" >500</text>
+<text class="sm" x="291.7" y="318.0" text-anchor="middle" >1,000</text>
+<text class="sm" x="429.1" y="318.0" text-anchor="middle" >5,000</text>
+<text class="sm" x="547.5" y="318.0" text-anchor="middle" >20,000</text>
+<text class="sm" x="685.0" y="318.0" text-anchor="middle" >100,000</text>
+<line class="ax" x1="70.0" y1="100.0" x2="70.0" y2="300.0"/>
+<line class="ax" x1="70.0" y1="300.0" x2="720.0" y2="300.0"/>
+<text class="sm" x="395.0" y="338.0" text-anchor="middle" >Lines in the note (log scale)</text>
+<line class="tg" x1="70.0" y1="140.0" x2="720.0" y2="140.0"/>
+<text class="tgt" x="76.0" y="135.0" text-anchor="start" >target 4 ms</text>
+<polyline class="ln a" points="95.0,272.8 232.5,220.8 291.7,173.2 429.1,171.6 547.5,158.0 685.0,119.6"/>
+<circle class="a" cx="95.0" cy="272.8" r="4"/>
+<text class="tx" x="95.0" y="291.8" text-anchor="middle" >0.68</text>
+<circle class="a" cx="232.5" cy="220.8" r="4"/>
+<text class="tx" x="232.5" y="239.8" text-anchor="middle" >1.98</text>
+<circle class="a" cx="291.7" cy="173.2" r="4"/>
+<text class="tx" x="291.7" y="192.2" text-anchor="middle" >3.17</text>
+<circle class="a" cx="429.1" cy="171.6" r="4"/>
+<text class="tx" x="429.1" y="190.6" text-anchor="middle" >3.21</text>
+<circle class="a" cx="547.5" cy="158.0" r="4"/>
+<text class="tx" x="547.5" y="177.0" text-anchor="middle" >3.55</text>
+<circle class="a" cx="685.0" cy="119.6" r="4"/>
+<text class="tx" x="685.0" y="109.6" text-anchor="middle" >4.51</text>
+<text class="pt" x="40.0" y="384.0" text-anchor="start" >Before and after the windowed editor, with the targets (ms)</text>
+<rect class="b" x="40.0" y="396.0" width="12.0" height="12.0"/>
+<text class="tx" x="58.0" y="406.0" text-anchor="start" >Before</text>
+<rect class="a" x="122.0" y="396.0" width="12.0" height="12.0"/>
+<text class="tx" x="140.0" y="406.0" text-anchor="start" >After</text>
+<line class="gr" x1="180.0" y1="420.0" x2="180.0" y2="420.0"/>
+<line class="gr" x1="210.0" y1="424.0" x2="210.0" y2="728.0"/>
+<text class="sm" x="210.0" y="744.0" text-anchor="middle" >0</text>
+<line class="gr" x1="296.0" y1="424.0" x2="296.0" y2="728.0"/>
+<text class="sm" x="296.0" y="744.0" text-anchor="middle" >5</text>
+<line class="gr" x1="382.0" y1="424.0" x2="382.0" y2="728.0"/>
+<text class="sm" x="382.0" y="744.0" text-anchor="middle" >10</text>
+<line class="gr" x1="468.0" y1="424.0" x2="468.0" y2="728.0"/>
+<text class="sm" x="468.0" y="744.0" text-anchor="middle" >15</text>
+<line class="gr" x1="554.0" y1="424.0" x2="554.0" y2="728.0"/>
+<text class="sm" x="554.0" y="744.0" text-anchor="middle" >20</text>
+<line class="gr" x1="640.0" y1="424.0" x2="640.0" y2="728.0"/>
+<text class="sm" x="640.0" y="744.0" text-anchor="middle" >25</text>
+<line class="ax" x1="210.0" y1="424.0" x2="210.0" y2="728.0"/>
+<text class="tx" x="200.0" y="462.0" text-anchor="end" >Typing, 20,000 lines</text>
+<rect class="b" x="210.0" y="432.0" width="274.9" height="22.0"/>
+<text class="tx" x="490.9" y="448.0" text-anchor="start" >15.98</text>
+<rect class="a" x="210.0" y="460.0" width="61.1" height="22.0"/>
+<text class="tx" x="286.8" y="476.0" text-anchor="start" >3.55</text>
+<line class="tg" x1="278.8" y1="428.0" x2="278.8" y2="486.0"/>
+<text class="tgt" x="330.8" y="476.0" text-anchor="start" >target 4: met</text>
+<text class="tx" x="200.0" y="538.0" text-anchor="end" >Typing, 100,000 lines</text>
+<rect class="b" x="210.0" y="508.0" width="383.6" height="22.0"/>
+<text class="tx" x="599.6" y="524.0" text-anchor="start" >22.3</text>
+<rect class="a" x="210.0" y="536.0" width="77.6" height="22.0"/>
+<text class="tx" x="295.6" y="552.0" text-anchor="start" >4.51</text>
+<line class="tg" x1="278.8" y1="504.0" x2="278.8" y2="562.0"/>
+<text class="tgt" x="339.6" y="552.0" text-anchor="start" >target 4: NOT met</text>
+<text class="tx" x="200.0" y="614.0" text-anchor="end" >Frame at rest, 100,000 lines</text>
+<rect class="b" x="210.0" y="584.0" width="368.1" height="22.0"/>
+<text class="tx" x="584.1" y="600.0" text-anchor="start" >21.4</text>
+<rect class="a" x="210.0" y="612.0" width="13.8" height="22.0"/>
+<text class="tx" x="243.8" y="628.0" text-anchor="start" >0.80</text>
+<line class="tg" x1="235.8" y1="580.0" x2="235.8" y2="638.0"/>
+<text class="tgt" x="287.8" y="628.0" text-anchor="start" >target 1.5: met</text>
+<text class="tx" x="200.0" y="690.0" text-anchor="end" >Scrolling, 100,000 lines</text>
+<rect class="b" x="210.0" y="660.0" width="369.8" height="22.0"/>
+<text class="tx" x="585.8" y="676.0" text-anchor="start" >21.5</text>
+<rect class="a" x="210.0" y="688.0" width="15.7" height="22.0"/>
+<text class="tx" x="243.8" y="704.0" text-anchor="start" >0.91</text>
+<line class="tg" x1="235.8" y1="656.0" x2="235.8" y2="714.0"/>
+<text class="tgt" x="287.8" y="704.0" text-anchor="start" >target 1.5: met</text>
+<text class="sm" x="210.0" y="764.0" text-anchor="start" >Dashed green line: the target of that row. Bars start at 0.</text>
+</svg>

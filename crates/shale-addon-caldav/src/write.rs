@@ -8,10 +8,10 @@
 //!   write is either found done, sent once more, or reported as `unsure` when the add-on cannot tell.
 //! * An address that is not on the calendar's server is never contacted (SEC-051).
 
-use crate::host::Host;
 use crate::http::{write_words, Dav, Failure, Reply, OTHER_SERVER};
-use shale_source_protocol::dav::{clean_etag, propfind_body, resolve, resource_name, Multistatus};
-use shale_source_protocol::ical::{parse_ics, Event};
+use shale_addon_sdk::Host;
+use shale_dav::{clean_etag, propfind_body, resolve, resource_name, Multistatus};
+use shale_ical::{parse_ics, Event};
 use shale_source_protocol::{ConflictKind, DeleteParams, Payload, PutParams, WriteResult};
 
 /// Why a write stopped before it had a result of the protocol: an answer to give as it is, or a failure of the connection.

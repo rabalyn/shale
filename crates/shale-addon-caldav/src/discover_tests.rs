@@ -5,7 +5,7 @@ use super::*;
 use crate::fake_host::FakeHost;
 use crate::fake_server::{Reply, SERVER};
 use crate::http::Dav;
-use shale_source_protocol::dav::Multistatus;
+use shale_dav::Multistatus;
 
 fn dav() -> Dav {
     Dav::new("acct")
@@ -16,7 +16,7 @@ fn entered() -> String {
 }
 
 fn has_login(host: &FakeHost) -> bool {
-    host.sent.iter().any(|r| r.headers.iter().any(|h| h.name.eq_ignore_ascii_case("authorization")))
+    host.sent().iter().any(|r| r.headers.iter().any(|h| h.name.eq_ignore_ascii_case("authorization")))
 }
 
 const EMPTY: &str = r#"<d:multistatus xmlns:d="DAV:"/>"#;
@@ -27,7 +27,7 @@ fn calendar_answer() -> String {
 
 fn status(host: &mut FakeHost, n: usize, code: u16, body: &str) {
     for _ in 0..n {
-        host.dav.script("", "", Reply::Status(code, Vec::new(), body.into()));
+        host.dav().script("", "", Reply::Status(code, Vec::new(), body.into()));
     }
 }
 
@@ -35,9 +35,9 @@ fn status(host: &mut FakeHost, n: usize, code: u16, body: &str) {
 #[test]
 fn discovery_goes_from_the_server_by_the_principal_and_the_home_to_the_calendars_and_the_add_on_sends_no_login() {
     let mut host = FakeHost::new();
-    host.dav.add_calendar("work").color = Some("#1971c2".into());
-    host.dav.add_calendar("holidays").read_only = true;
-    host.dav.add_calendar("todo").tasks_only = true;
+    host.dav().add_calendar("work").color = Some("#1971c2".into());
+    host.dav().add_calendar("holidays").read_only = true;
+    host.dav().add_calendar("todo").tasks_only = true;
     let found = discover(&dav(), &mut host, &entered()).unwrap();
     assert_eq!(found.iter().map(|f| (f.name.as_str(), f.read_only, f.color.as_deref())).collect::<Vec<_>>(), [("work", false, Some("#1971c2")), ("holidays", true, None)], "the list of tasks is left out");
     assert_eq!(found[0].url, format!("{SERVER}/calendars/ada/work/"));
@@ -49,12 +49,12 @@ fn discovery_goes_from_the_server_by_the_principal_and_the_home_to_the_calendars
 #[test]
 fn an_address_that_is_a_calendar_or_the_principal_is_found_with_one_or_two_requests() {
     let mut host = FakeHost::new();
-    host.dav.add_calendar("work");
+    host.dav().add_calendar("work");
     let principal = format!("{SERVER}/principals/ada/");
     assert_eq!(discover(&dav(), &mut host, &principal).unwrap().len(), 1);
     assert_eq!(host.requests(), ["PROPFIND /principals/ada/", "PROPFIND /calendars/ada/"], "the principal names the home");
     let mut host = FakeHost::new();
-    host.dav.add_calendar("work");
+    host.dav().add_calendar("work");
     let found = discover(&dav(), &mut host, &format!("{SERVER}/calendars/ada/work/")).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(host.requests(), ["PROPFIND /calendars/ada/work/"], "a calendar needs no more than itself");
@@ -90,8 +90,8 @@ fn discovery_says_in_words_what_the_server_answered() {
 fn discovery_asks_the_well_known_address_when_the_first_is_not_found() {
     for first in [404, 405] {
         let mut host = FakeHost::new();
-        host.dav.add_calendar("work");
-        host.dav.root_status = Some(first);
+        host.dav().add_calendar("work");
+        host.dav().root_status = Some(first);
         let found = discover(&dav(), &mut host, &entered()).unwrap();
         assert_eq!(found.len(), 1, "{first}");
         assert_eq!(host.requests()[..2], ["PROPFIND /", "PROPFIND /.well-known/caldav"]);
@@ -102,7 +102,7 @@ fn discovery_asks_the_well_known_address_when_the_first_is_not_found() {
 #[test]
 fn a_first_answer_that_lists_calendars_is_the_discovery() {
     let mut host = FakeHost::new();
-    host.dav.script("PROPFIND", "/", Reply::Status(207, Vec::new(), calendar_answer()));
+    host.dav().script("PROPFIND", "/", Reply::Status(207, Vec::new(), calendar_answer()));
     // the first answer lists a calendar at `/dav/work/`: nothing more is asked of the home
     let found = discover(&dav(), &mut host, &entered()).unwrap();
     assert_eq!(found[0].url, format!("{SERVER}/dav/work/"));
@@ -114,16 +114,16 @@ fn a_first_answer_that_lists_calendars_is_the_discovery() {
 fn a_principal_or_home_on_another_server_is_refused_and_never_asked() {
     let mut host = FakeHost::new();
     let other = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/</d:href><d:propstat><d:prop><d:current-user-principal><d:href>https://other.example/principals/a/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
-    host.dav.script("PROPFIND", "/", Reply::Status(207, Vec::new(), other.into()));
+    host.dav().script("PROPFIND", "/", Reply::Status(207, Vec::new(), other.into()));
     let err = discover(&dav(), &mut host, &entered()).unwrap_err();
     assert!(err.contains("other.example") && err.contains("another server"), "{err}");
-    assert_eq!(host.sent.len(), 1, "nothing was sent to the other server");
+    assert_eq!(host.sent().len(), 1, "nothing was sent to the other server");
     let home = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>https://other.example/calendars/a/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
     let mut host = FakeHost::new();
-    host.dav.script("PROPFIND", "/", Reply::Status(207, Vec::new(), home.into()));
+    host.dav().script("PROPFIND", "/", Reply::Status(207, Vec::new(), home.into()));
     let err = discover(&dav(), &mut host, &entered()).unwrap_err();
     assert!(err.contains("other.example") && err.contains("another server"), "{err}");
-    assert_eq!(host.sent.len(), 1);
+    assert_eq!(host.sent().len(), 1);
 }
 
 // spec: CAL-002, SEC-051
@@ -168,10 +168,10 @@ fn a_server_answer_nested_too_deeply_is_an_error() {
 #[test]
 fn a_request_that_got_no_answer_is_an_error_in_the_words_of_the_host() {
     let mut host = FakeHost::new();
-    host.dav.script("", "", Reply::Fail("could not connect to the server — it is down, the address or port is wrong, or a firewall is in the way".into()));
+    host.dav().script("", "", Reply::Fail("could not connect to the server — it is down, the address or port is wrong, or a firewall is in the way".into()));
     let err = discover(&dav(), &mut host, &entered()).unwrap_err();
     assert!(err.contains("could not connect"), "{err}");
-    assert_eq!(host.sent.len(), 1, "no second try: the host has repeated a read already (EXT-084)");
+    assert_eq!(host.sent().len(), 1, "no second try: the host has repeated a read already (EXT-084)");
     // an address on another server than the account's is refused by the host
     let mut host = FakeHost::new();
     let err = discover(&dav(), &mut host, "https://elsewhere.example/").unwrap_err();
@@ -186,17 +186,17 @@ fn no_address_and_an_unsafe_address_are_refused_before_anything_is_sent() {
     assert!(discover(&dav(), &mut host, "http://dav.example.com/").unwrap_err().contains("only https://"));
     assert!(discover(&dav(), &mut host, "https://dav.example/a b").unwrap_err().contains("spaces"));
     assert!(discover(&dav(), &mut host, "ftp://dav.example/").is_err());
-    assert!(host.sent.is_empty());
+    assert!(host.sent().is_empty());
 }
 
 // spec: JOB-034
 #[test]
 fn a_cancelled_discovery_stops_between_two_requests() {
     let mut host = FakeHost::new();
-    host.dav.add_calendar("work");
-    host.cancel_after = Some(1);
+    host.dav().add_calendar("work");
+    host.cancel_after = Some(("http/request".into(), 1));
     assert_eq!(discover(&dav(), &mut host, &entered()).unwrap_err(), STOPPED);
-    assert_eq!(host.sent.len(), 1, "the request that ran is finished, the next is not sent");
+    assert_eq!(host.sent().len(), 1, "the request that ran is finished, the next is not sent");
 }
 
 // spec: CAL-002
@@ -204,12 +204,12 @@ fn a_cancelled_discovery_stops_between_two_requests() {
 fn the_state_of_a_calendar_is_its_tags_and_its_permission() {
     let mut host = FakeHost::new();
     let x = r#"<d:multistatus xmlns:d="DAV:" xmlns:cs="http://calendarserver.org/ns/"><d:response><d:href>/c/</d:href><d:propstat><d:prop><cs:getctag>42</cs:getctag><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><d:sync-token/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"#;
-    host.dav.script("PROPFIND", "", Reply::Status(207, Vec::new(), x.into()));
+    host.dav().script("PROPFIND", "", Reply::Status(207, Vec::new(), x.into()));
     let st = calendar_state(&dav(), &mut host, &format!("{SERVER}/c/")).unwrap();
     assert_eq!(st, CalState { ctag: Some("42".into()), sync_token: None, read_only: Some(true) });
     // a server with a sync token and a writable calendar
     let mut host = FakeHost::new();
-    host.dav.add_calendar("work");
+    host.dav().add_calendar("work");
     let st = calendar_state(&dav(), &mut host, &format!("{SERVER}/calendars/ada/work/")).unwrap();
     assert_eq!((st.ctag.as_deref(), st.sync_token.as_deref(), st.read_only), (Some("1"), Some("http://fake.example/sync/1"), Some(false)));
     // an error status is words

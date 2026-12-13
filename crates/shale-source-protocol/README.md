@@ -9,8 +9,9 @@ rules: [`docs/spec/addon-api.md`](../../docs/spec/addon-api.md) (EXT-003 to EXT-
 - `v1`: the frozen snapshot of protocol major 1 (`ssp/hello` and its negotiation, the data model, the method names);
   the crate root re-exports the current major. Unknown fields are ignored and every enum has an `Other` arm.
   There is no `secret/get`: an extension never gets a password.
-- `tzrule`: the POSIX TZ rule that carries the time zone on the wire (EXT-099), with the calendar arithmetic it needs; the
-  core's `time.rs` imports it.
+- The domain helpers moved out into crates of their own (EXT-253): `shale-tzrule` (the POSIX TZ rule that carries the time zone
+  on the wire, EXT-099, with the calendar arithmetic it needs), `shale-ical` (EXT-190), `shale-dav` (EXT-191) and `shale-people`
+  (EXT-114). This crate uses only `shale-tzrule`, to check the zone rule of a sync.
 - Protocol 1.1 (#1020): additive features named in `hello` (`feature::V1_1`): the manifest's `credential`, `note_layout` and
   `account_schema`, the layout proposal, `http/request` to a blob, `usage/prune`, `vault/list`, `vault/retire`, `vault/state`,
   and the sync params' vault id, zone and confirmation (EXT-094 to EXT-105).
@@ -19,10 +20,10 @@ rules: [`docs/spec/addon-api.md`](../../docs/spec/addon-api.md) (EXT-003 to EXT-
   says which a negotiated pair has). `v1/chat.rs` has the typed payloads (`ChatEvent`, the room list), `v1/chat_timeline.rs` the
   timeline as a collection per (room, thread) with `TimelineBuilder` and `apply_order`, `v1/chat_cmd.rs` the requests
   (`chat/command`, `chat/trust`, media and archive by blob handle) and the notices, `v1/chat_session.rs` the OAuth redirect
-  answer, the session secret and `net/allow`. Secrets show only a length in `Debug`.
+  answer, the session secret and `net/allow`. Secrets show only a length in `Debug`, and a `ChatSecret` is wiped when it is dropped.
 - `transport`: an `Endpoint` over any `Read + Write`, and `in_process()`, two endpoints in one process that carry the
   same lines as stdio.
 - `validate`: the size and shape checks the host runs on what an extension sends.
 - `testing`: `FakeHost` and `FakeSource`, to test each side alone.
 
-Depends on `serde` and `serde_json` only, and never on Shale.
+Depends on `serde`, `serde_json`, `zeroize` and the leaf crate `shale-tzrule` only, and on no other Shale crate.

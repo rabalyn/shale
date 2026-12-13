@@ -3,13 +3,13 @@
 //! of a thread that answers by events: which timelines are open (and open again when the client was built again), the batches of a timeline
 //! ([`TimelineBuilder`]), who waits for which media file, the sign-in that is a step machine over `invoke`, and the ids of the host's accounts.
 //!
-//! Everything is told to the host through the [`Outbox`] of [`crate::server`]; nothing here reads or writes a file but the blobs of the spool.
+//! Everything is told to the host through the [`Outbox`] of the SDK (re-exported by [`crate::server`]); nothing here reads or writes a file but the blobs of the spool.
 
 use crate::accounts::{self, Layout};
 use crate::browser::Browser;
 use crate::model::{ChatCommand, ChatUpdate, MediaKey, TimelineDiff, TimelineId};
 use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
-use crate::server::Outbox;
+use crate::server::{request_async, Outbox};
 use crate::sessions::{Handover, Session, Sessions};
 use crate::wire;
 use crate::{AccountInfo, Command, Config, Event, MatrixHandle, Services};
@@ -151,7 +151,7 @@ impl Grants for HostGrants {
         Box::pin(async move {
             let ask = self.ask(account, host, port);
             ask.validate().map_err(|e| e.to_string())?;
-            self.out.request(NET_ALLOW, &ask).await.map(|_| ()).map_err(|e| refusal(host, e))
+            request_async(&self.out, NET_ALLOW, &ask).await.map(|_| ()).map_err(|e| refusal(host, e))
         })
     }
 
@@ -181,7 +181,7 @@ impl Grants for HostGrants {
         }
         let (out, redirects) = (self.out.clone(), self.redirects.clone());
         tokio::spawn(async move {
-            let answer = match out.request(NET_ALLOW, &ask).await {
+            let answer = match request_async(&out, NET_ALLOW, &ask).await {
                 Ok(value) => match serde_json::from_value::<NetAllowAnswer>(value) {
                     Ok(NetAllowAnswer { as_address: true }) => Redirect::AllowedAsAddress,
                     _ => Redirect::Allowed,

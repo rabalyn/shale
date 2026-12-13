@@ -99,8 +99,8 @@ pub struct Back {
 /// Where the text of the window goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dest {
-    /// a new note named `name` in `folder`
-    NewNote { folder: PathBuf, name: String },
+    /// a new note named `name` in `folder`; `prefix`: the vault's date prefix goes in front of the name (not for the template's own `filename`, TPL-090)
+    NewNote { folder: PathBuf, name: String, prefix: bool },
     /// into the note `rel` (made when it is not there; a name alone goes into `folder`) at `spot`
     Note { rel: PathBuf, spot: Spot },
 }
@@ -109,7 +109,7 @@ impl Dest {
     /// What the window says about where the text goes.
     pub fn describe(&self) -> String {
         match self {
-            Dest::NewNote { folder, name } => {
+            Dest::NewNote { folder, name, .. } => {
                 if folder.as_os_str().is_empty() {
                     format!("Into a new note “{name}”")
                 } else {

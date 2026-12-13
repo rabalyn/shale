@@ -31,9 +31,9 @@ fn run(host: &mut FakeHost, token: Option<&str>, manual: bool) -> Result<Done, S
 fn holding(events: &[(&str, &str)]) -> FakeHost {
     let mut host = FakeHost::with_calendar();
     for (name, summary) in events {
-        host.dav.write(CAL, name, &ics(name.trim_end_matches(".ics"), summary, DAY));
+        host.dav().write(CAL, name, &ics(name.trim_end_matches(".ics"), summary, DAY));
     }
-    host.dav.forget();
+    host.dav().forget();
     host
 }
 
@@ -55,7 +55,7 @@ fn the_window_is_four_months_back_to_thirteen_months_ahead() {
     assert_eq!((DAYS_BACK, DAYS_AHEAD), (120, 400));
     let mut host = holding(&[("a.ics", "A")]);
     run(&mut host, None, false).unwrap();
-    assert_eq!(host.dav.ranges, [("19701008T000000Z".to_string(), "19720311T000000Z".to_string())], "the query asks for that window in UTC");
+    assert_eq!(host.dav().ranges, [("19701008T000000Z".to_string(), "19720311T000000Z".to_string())], "the query asks for that window in UTC");
 }
 
 // spec: CAL-004, EXT-011, EXT-192
@@ -86,7 +86,7 @@ fn a_calendar_with_the_tags_of_the_last_sync_fetches_nothing() {
     run(&mut host, None, false).unwrap();
     let token = last_token(&host);
     host.changes.clear();
-    host.dav.forget();
+    host.dav().forget();
     let done = run(&mut host, Some(&token), false).unwrap();
     assert!(done.unchanged);
     assert!(host.changes.is_empty(), "nothing is sent");
@@ -104,10 +104,10 @@ fn what_changed_since_the_sync_token_is_asked_for_and_the_removed_ones_are_named
     run(&mut host, None, false).unwrap();
     let token = last_token(&host);
     host.changes.clear();
-    host.dav.write(CAL, "c.ics", &ics("c", "C", DAY));
-    host.dav.write(CAL, "a.ics", &ics("a", "A changed", DAY));
-    host.dav.remove(CAL, "b.ics");
-    host.dav.forget();
+    host.dav().write(CAL, "c.ics", &ics("c", "C", DAY));
+    host.dav().write(CAL, "a.ics", &ics("a", "A changed", DAY));
+    host.dav().remove(CAL, "b.ics");
+    host.dav().forget();
     let done = run(&mut host, Some(&token), false).unwrap();
     assert_eq!((done.upserts, done.deletes), (2, 1));
     assert_eq!(host.changes.len(), 1);
@@ -117,12 +117,13 @@ fn what_changed_since_the_sync_token_is_asked_for_and_the_removed_ones_are_named
     assert_eq!(c.deletes, [url("b.ics")]);
     assert_eq!(c.upserts.iter().find(|i| i.id == url("a.ics")).unwrap().envelope.title, "A changed");
     assert_eq!(host.requests(), [format!("PROPFIND {CAL}"), format!("REPORT {CAL}"), format!("REPORT {CAL}")], "state, sync-collection, multiget");
-    assert!(host.dav.bodies[1].contains("sync-collection") && host.dav.bodies[2].contains("calendar-multiget"));
-    assert!(host.dav.bodies[2].contains(&format!("{CAL}a.ics")) && !host.dav.bodies[2].contains(&format!("{CAL}b.ics")), "the removed one is not asked for");
+    let bodies = host.dav().bodies.clone();
+    assert!(bodies[1].contains("sync-collection") && bodies[2].contains("calendar-multiget"));
+    assert!(bodies[2].contains(&format!("{CAL}a.ics")) && !bodies[2].contains(&format!("{CAL}b.ics")), "the removed one is not asked for");
     // the new token is the server's now: the next sync has nothing to do
     let again = last_token(&host);
     assert_ne!(again, token);
-    host.dav.forget();
+    host.dav().forget();
     assert!(run(&mut host, Some(&again), false).unwrap().unchanged);
 }
 
@@ -138,7 +139,7 @@ fn a_sync_token_the_server_refuses_is_a_whole_load_and_a_reset() {
     // a server that knows no sync-collection (501) is the same
     let mut host = holding(&[("a.ics", "A")]);
     let token = Token { ctag: Some("old".into()), sync: Some("http://fake.example/sync/1".into()) }.encode();
-    host.dav.script("REPORT", "", Reply::Status(501, Vec::new(), String::new()));
+    host.dav().script("REPORT", "", Reply::Status(501, Vec::new(), String::new()));
     run(&mut host, Some(&token), false).unwrap();
     assert!(host.changes[0].reset);
     // a text that is no token is a first sync
@@ -151,11 +152,11 @@ fn a_sync_token_the_server_refuses_is_a_whole_load_and_a_reset() {
 #[test]
 fn a_server_with_only_a_ctag_loads_the_window_when_it_changes_and_one_with_no_tags_every_time() {
     let mut host = holding(&[("a.ics", "A")]);
-    host.dav.calendar(CAL).no_sync = true;
+    host.dav().calendar(CAL).no_sync = true;
     run(&mut host, None, false).unwrap();
     let token = Token::decode(&last_token(&host)).unwrap();
     assert_eq!((token.ctag.is_some(), token.sync.as_deref()), (true, None));
-    host.dav.write(CAL, "b.ics", &ics("b", "B", DAY));
+    host.dav().write(CAL, "b.ics", &ics("b", "B", DAY));
     host.changes.clear();
     let done = run(&mut host, Some(&token.encode()), false).unwrap();
     assert_eq!(done.upserts, 2);
@@ -163,7 +164,8 @@ fn a_server_with_only_a_ctag_loads_the_window_when_it_changes_and_one_with_no_ta
     // no tags at all
     let mut host = holding(&[("a.ics", "A")]);
     {
-        let c = host.dav.calendar(CAL);
+        let mut dav = host.dav();
+        let c = dav.calendar(CAL);
         (c.no_sync, c.no_ctag) = (true, true);
     }
     run(&mut host, None, false).unwrap();
@@ -176,7 +178,7 @@ fn a_server_with_only_a_ctag_loads_the_window_when_it_changes_and_one_with_no_ta
 #[test]
 fn a_state_request_that_fails_does_not_stop_the_load() {
     let mut host = holding(&[("a.ics", "A")]);
-    host.dav.script("PROPFIND", "", Reply::Status(500, Vec::new(), String::new()));
+    host.dav().script("PROPFIND", "", Reply::Status(500, Vec::new(), String::new()));
     let done = run(&mut host, None, false).unwrap();
     assert_eq!(done.upserts, 1);
     assert_eq!(host.changes[0].new_token, None);
@@ -192,7 +194,7 @@ fn an_event_whose_address_is_on_another_server_is_shown_with_no_version_and_flag
         data("a"),
         data("b")
     );
-    host.dav.script("REPORT", "", Reply::Status(207, Vec::new(), x));
+    host.dav().script("REPORT", "", Reply::Status(207, Vec::new(), x));
     run(&mut host, None, false).unwrap();
     let items = &host.changes[0].upserts;
     assert_eq!(items.len(), 2);
@@ -210,7 +212,7 @@ fn a_resource_without_an_event_and_one_without_an_address_are_left_out() {
         r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>{CAL}t.ics</d:href><d:propstat><d:prop><d:getetag>"t"</d:getetag><c:calendar-data>{todo}</c:calendar-data></d:prop></d:propstat></d:response><d:response><d:href></d:href><d:propstat><d:prop><c:calendar-data>{}</c:calendar-data></d:prop></d:propstat></d:response></d:multistatus>"#,
         ics("n", "N", DAY).replace("\r\n", "\n")
     );
-    host.dav.script("REPORT", "", Reply::Status(207, Vec::new(), x));
+    host.dav().script("REPORT", "", Reply::Status(207, Vec::new(), x));
     let done = run(&mut host, None, false).unwrap();
     assert_eq!(done.upserts, 0);
     assert!(host.changes[0].upserts.is_empty() && host.changes[0].reset, "an empty calendar is still a reset: what the host held is gone");
@@ -221,7 +223,7 @@ fn a_resource_without_an_event_and_one_without_an_address_are_left_out() {
 fn many_events_go_in_batches_with_the_reset_first_and_the_token_last() {
     let mut host = FakeHost::with_calendar();
     for n in 0..450 {
-        host.dav.write(CAL, &format!("e{n}.ics"), &ics(&format!("e{n}"), "E", DAY));
+        host.dav().write(CAL, &format!("e{n}.ics"), &ics(&format!("e{n}"), "E", DAY));
     }
     let done = run(&mut host, None, false).unwrap();
     assert_eq!(done.upserts, 450);
@@ -232,9 +234,9 @@ fn many_events_go_in_batches_with_the_reset_first_and_the_token_last() {
     let mut host = FakeHost::with_calendar();
     let big = |uid: &str, n: usize| ics(uid, uid, DAY).replace("SUMMARY", &format!("DESCRIPTION:{}\r\nSUMMARY", "d".repeat(n)));
     for uid in ["a", "b", "c"] {
-        host.dav.write(CAL, &format!("{uid}.ics"), &big(uid, 200_000));
+        host.dav().write(CAL, &format!("{uid}.ics"), &big(uid, 200_000));
     }
-    host.dav.write(CAL, "huge.ics", &big("huge", 700_000));
+    host.dav().write(CAL, "huge.ics", &big("huge", 700_000));
     let done = run(&mut host, None, false).unwrap();
     assert_eq!((done.upserts, done.too_big), (3, 1));
     assert_eq!(host.changes.iter().map(|c| c.upserts.len()).collect::<Vec<_>>(), [2, 1]);
@@ -247,14 +249,14 @@ fn many_events_go_in_batches_with_the_reset_first_and_the_token_last() {
 #[test]
 fn a_server_that_fails_is_an_error_in_words_and_sends_nothing() {
     let mut host = holding(&[("a.ics", "A")]);
-    host.dav.script("REPORT", "", Reply::Status(500, Vec::new(), String::new()));
+    host.dav().script("REPORT", "", Reply::Status(500, Vec::new(), String::new()));
     assert_eq!(run(&mut host, None, false).unwrap_err(), "the server answered with status 500");
     assert!(host.changes.is_empty());
     let mut host = holding(&[("a.ics", "A")]);
-    host.dav.script("REPORT", "", Reply::Status(401, Vec::new(), String::new()));
+    host.dav().script("REPORT", "", Reply::Status(401, Vec::new(), String::new()));
     assert_eq!(run(&mut host, None, false).unwrap_err(), "the server refused the user name or password");
     let mut host = holding(&[("a.ics", "A")]);
-    host.dav.script("REPORT", "", Reply::Fail("the server took too long to answer".into()));
+    host.dav().script("REPORT", "", Reply::Fail("the server took too long to answer".into()));
     assert!(run(&mut host, None, false).unwrap_err().contains("too long"));
 }
 
@@ -262,14 +264,14 @@ fn a_server_that_fails_is_an_error_in_words_and_sends_nothing() {
 #[test]
 fn a_cancelled_sync_stops_between_two_requests_and_sends_nothing() {
     let mut host = holding(&[("a.ics", "A")]);
-    host.cancel_after = Some(1);
+    host.cancel_after = Some(("http/request".into(), 1));
     assert_eq!(run(&mut host, None, false).unwrap_err(), STOPPED);
     assert!(host.changes.is_empty());
-    assert_eq!(host.sent.len(), 1, "the state request ran, the window was not asked");
+    assert_eq!(host.sent().len(), 1, "the state request ran, the window was not asked");
     let mut host = holding(&[("a.ics", "A")]);
     host.cancelled = true;
     assert_eq!(run(&mut host, None, false).unwrap_err(), STOPPED);
-    assert!(host.sent.is_empty());
+    assert!(host.sent().is_empty());
 }
 
 // spec: EXT-011
@@ -287,5 +289,5 @@ fn a_token_is_text_the_host_keeps_and_gives_back() {
 fn a_sync_of_a_calendar_names_a_server_that_asks_nothing_of_other_servers() {
     let mut host = holding(&[("a.ics", "A")]);
     run(&mut host, None, false).unwrap();
-    assert!(host.sent.iter().all(|r| crate::http::same_server(&r.url, SERVER)));
+    assert!(host.sent().iter().all(|r| crate::http::same_server(&r.url, SERVER)));
 }
