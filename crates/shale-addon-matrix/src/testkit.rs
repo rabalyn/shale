@@ -1,7 +1,7 @@
 //! What the tests give the crate in place of a program (EXT-179): sessions in memory, no browser and the open network of this computer.
 
 use crate::browser::Browser;
-use crate::net::{BoxFuture, Grants, Network, Resolver, Route, SystemResolver};
+use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
 use crate::sessions::Handover;
 use crate::Services;
 use shale_source_protocol::{RedirectAnswer, RedirectGive};
@@ -18,8 +18,8 @@ impl Grants for Refusing {
         Box::pin(async { Ok(()) })
     }
 
-    fn allow_redirect(&self, _account: &str, _from: (&str, u16), _host: &str, _port: u16) -> Result<(), String> {
-        Err("the person said no".to_string())
+    fn redirect(&self, _account: &str, _from: (&str, u16), _host: &str, _port: u16, _with_body: bool) -> Redirect {
+        Redirect::Refused("the person said no".to_string())
     }
 }
 

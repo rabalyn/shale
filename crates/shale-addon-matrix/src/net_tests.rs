@@ -36,24 +36,31 @@ fn runtime() -> tokio::runtime::Runtime {
 /// A program that records what it was asked and refuses the hosts named in `refuse`.
 struct Recording {
     asked: Mutex<Vec<(String, u16)>>,
-    redirects: Mutex<Vec<(String, u16, String)>>,
+    redirects: Mutex<Vec<(String, u16, String, bool)>>,
+    script: Mutex<Vec<(String, Redirect)>>,
     refuse: Vec<&'static str>,
     calls: AtomicUsize,
 }
 
 impl Recording {
+    /// What the person will say to the next question about `host`.
+    fn says(&self, host: &str, answer: Redirect) {
+        self.script.lock().unwrap().push((host.to_string(), answer));
+    }
+
     fn new(refuse: Vec<&'static str>) -> Arc<Recording> {
-        Arc::new(Recording { asked: Mutex::new(Vec::new()), redirects: Mutex::new(Vec::new()), refuse, calls: AtomicUsize::new(0) })
+        Arc::new(Recording { asked: Mutex::new(Vec::new()), redirects: Mutex::new(Vec::new()), script: Mutex::new(Vec::new()), refuse, calls: AtomicUsize::new(0) })
     }
 }
 
 impl Grants for Recording {
-    fn allow_redirect(&self, _account: &str, from: (&str, u16), host: &str, port: u16) -> Result<(), String> {
-        self.redirects.lock().unwrap().push((host.to_string(), port, from.0.to_string()));
-        if self.refuse.contains(&host) {
-            Err(format!("the person said no to {host}"))
-        } else {
-            Ok(())
+    /// The answers the test scripted for a host, one per call; none left is "asked, not answered yet".
+    fn redirect(&self, _account: &str, from: (&str, u16), host: &str, port: u16, with_body: bool) -> Redirect {
+        self.redirects.lock().unwrap().push((host.to_string(), port, from.0.to_string(), with_body));
+        let mut script = self.script.lock().unwrap();
+        match script.iter().position(|(h, _)| h == host) {
+            Some(at) => script.remove(at).1,
+            None => Redirect::Asked,
         }
     }
 
@@ -97,10 +104,10 @@ fn sec_066_a_hop_from_https_to_plain_http_is_refused_even_on_this_computer() {
 
 // spec: EXT-172, SEC-065
 #[test]
-fn ext_172_a_redirect_to_a_server_that_is_not_listed_is_asked_and_a_no_fails_it_with_the_reason_and_adds_nothing() {
+fn ext_172_a_redirect_to_a_server_that_is_not_listed_is_refused_with_the_reason_when_the_person_says_no_and_adds_nothing() {
     let h = hosts("matrix.example.org");
     let why = h.judge_redirect(302, &previous(1), &url("https://evil.example.net/x")).unwrap_err();
-    assert!(why.contains("Matrix") && why.contains("evil.example.net") && why.contains("the connection was not allowed to reach"), "{why}");
+    assert!(why.contains("Matrix") && why.contains("evil.example.net") && why.contains("the connection was not allowed to reach") && why.contains("the person said no"), "{why}");
     // the same name at another port is another server
     runtime().block_on(h.add_url("https://auth.example.org")).unwrap();
     assert!(h.judge_redirect(302, &previous(1), &url("https://auth.example.org:8443/")).is_err());
@@ -112,21 +119,32 @@ fn ext_172_a_redirect_to_a_server_that_is_not_listed_is_asked_and_a_no_fails_it_
 
 // spec: EXT-172, SEC-065
 #[test]
-fn ext_172_a_yes_to_the_question_follows_the_redirect_and_puts_the_host_on_the_list_and_the_program_is_asked_once() {
-    let grants = Recording::new(vec!["no.example.net"]);
+fn ext_172_the_first_try_fails_and_asks_after_a_yes_the_second_try_follows_and_after_a_no_it_fails_with_the_reason() {
+    let grants = Recording::new(vec![]);
     let h = Hosts::new("matrix.example.org", &network_with(grants.clone()), true).unwrap();
-    assert_eq!(h.judge_redirect(302, &previous(1), &url("https://cdn.example.net/file")), Ok(()), "a yes");
-    assert!(h.permits(&origin("https://cdn.example.net")), "the host is on the list from now on");
-    assert_eq!(h.judge_redirect(302, &previous(1), &url("https://cdn.example.net/other")), Ok(()), "and is not asked again");
-    assert_eq!(*grants.redirects.lock().unwrap(), vec![("cdn.example.net".to_string(), 443, "matrix.example.org".to_string())]);
-    let why = h.judge_redirect(302, &previous(1), &url("https://no.example.net/x")).unwrap_err();
+    let cdn = url("https://cdn.example.net/file");
+    // the first try: it fails at once, saying that Shale asks first, and the request is not sent again
+    let why = h.judge_redirect(302, &previous(1), &cdn).unwrap_err();
+    assert!(why.contains("cdn.example.net") && why.contains("asks first"), "{why}");
+    assert!(!h.permits(&origin("https://cdn.example.net")), "an unanswered question puts nothing on the list");
+    // the person says yes: the next try follows, and the host is on the list from then on
+    grants.says("cdn.example.net", Redirect::Allowed);
+    assert_eq!(h.judge_redirect(302, &previous(1), &cdn), Ok(()));
+    assert!(h.permits(&origin("https://cdn.example.net")));
+    assert_eq!(h.judge_redirect(302, &previous(1), &cdn), Ok(()), "and is not asked again");
+    assert_eq!(grants.redirects.lock().unwrap().len(), 2, "two questions' worth of calls: the first try, the second try");
+    // a no: the next try fails with the reason, and the host stays off the list
+    let no = url("https://no.example.net/x");
+    assert!(h.judge_redirect(302, &previous(1), &no).unwrap_err().contains("asks first"));
+    grants.says("no.example.net", Redirect::Refused("the person said no to no.example.net".into()));
+    let why = h.judge_redirect(302, &previous(1), &no).unwrap_err();
     assert!(why.contains("no.example.net") && why.contains("the person said no to no.example.net"), "a no says why: {why}");
     assert!(!h.permits(&origin("https://no.example.net")));
 }
 
 // spec: SEC-066
 #[test]
-fn sec_066_a_307_or_308_of_a_request_with_a_body_is_never_sent_to_another_host_a_download_may_be() {
+fn sec_066_a_307_or_308_of_a_request_with_a_body_goes_to_another_host_only_when_it_is_the_new_address_of_the_server() {
     let grants = Recording::new(vec![]);
     let h = Hosts::new("matrix.example.org", &network_with(grants.clone()), true).unwrap();
     let rt = runtime();
@@ -134,15 +152,25 @@ fn sec_066_a_307_or_308_of_a_request_with_a_body_is_never_sent_to_another_host_a
     for status in [307, 308] {
         let why = h.judge_redirect(status, &previous(1), &url("https://auth.example.org/login")).unwrap_err();
         assert!(why.contains("Matrix") && why.contains("carries data") && why.contains("auth.example.org"), "a request that may carry data goes to no other server: {why}");
-        assert!(h.judge_redirect(status, &previous(1), &url("https://cdn.example.net/x")).is_err(), "not even after a yes: the program is not asked");
     }
-    assert!(grants.redirects.lock().unwrap().is_empty());
-    // on the same server a 307 is fine; the other statuses go on to a listed server
+    // "Allow redirects" is not enough for a body: the listed host is still refused, and asked again
+    grants.says("auth.example.org", Redirect::Allowed);
+    assert!(h.judge_redirect(307, &previous(1), &url("https://auth.example.org/login")).unwrap_err().contains("carries data"));
+    // "this is the new address of my server": the body may go on, now and next time, without a question
+    grants.says("auth.example.org", Redirect::AllowedAsAddress);
+    assert_eq!(h.judge_redirect(307, &previous(1), &url("https://auth.example.org/login")), Ok(()));
+    let asked = grants.redirects.lock().unwrap().len();
+    assert_eq!(h.judge_redirect(308, &previous(1), &url("https://auth.example.org/login")), Ok(()));
+    assert_eq!(grants.redirects.lock().unwrap().len(), asked, "no question again");
+    assert!(grants.redirects.lock().unwrap().iter().all(|(_, _, _, with_body)| *with_body), "every question was about a body");
+    // on the same server a 307 is fine, and the other statuses go on to a listed server
     assert_eq!(h.judge_redirect(307, &previous(1), &url("https://matrix.example.org/other")), Ok(()));
     assert_eq!(h.judge_redirect(302, &previous(1), &url("https://auth.example.org/login")), Ok(()));
-    // a download has no body: its 307 may go to a host the person allows
-    assert_eq!(rt.block_on(bodyless(async { h.judge_redirect(307, &previous(1), &url("https://cdn.example.net/x")) })), Ok(()));
-    assert!(h.permits(&origin("https://cdn.example.net")));
+    // a download has no body: its 307 is an ordinary redirect, asked like a 302
+    let cdn = url("https://cdn.example.net/x");
+    assert!(rt.block_on(bodyless(async { h.judge_redirect(307, &previous(1), &cdn) })).unwrap_err().contains("asks first"));
+    grants.says("cdn.example.net", Redirect::Allowed);
+    assert_eq!(rt.block_on(bodyless(async { h.judge_redirect(307, &previous(1), &cdn) })), Ok(()));
 }
 
 // spec: EXT-172, SEC-065
@@ -171,11 +199,12 @@ fn ext_172_the_list_holds_the_typed_server_and_what_is_learned_from_it_and_each_
 #[test]
 fn ext_172_a_host_that_the_program_refuses_stays_off_the_list_and_the_reason_is_told() {
     let grants = Recording::new(vec!["nas.home.example"]);
-    let h = Hosts::new("matrix.example.org", &network_with(grants), true).unwrap();
+    let h = Hosts::new("matrix.example.org", &network_with(grants.clone()), true).unwrap();
     let rt = runtime();
     let why = rt.block_on(h.add_url("https://nas.home.example")).unwrap_err();
     assert!(why.contains("nas.home.example") && why.contains("on the local network"), "{why}");
     assert!(!h.permits(&origin("https://nas.home.example")));
+    grants.says("nas.home.example", Redirect::Refused("it is on the local network".into()));
     let redirect = h.judge_redirect(302, &previous(1), &url("https://nas.home.example/x")).unwrap_err();
     assert!(redirect.contains("on the local network"), "a redirect there says why: {redirect}");
     // the account service list keeps the hosts that were allowed and leaves the refused one out

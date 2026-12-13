@@ -8,7 +8,7 @@
 use crate::accounts::{self, Layout};
 use crate::browser::Browser;
 use crate::model::{ChatCommand, ChatUpdate, MediaKey, TimelineDiff, TimelineId};
-use crate::net::{BoxFuture, Grants, Network, Resolver, Route, SystemResolver};
+use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
 use crate::server::Outbox;
 use crate::sessions::{Handover, Session};
 use crate::wire;
@@ -118,17 +118,22 @@ impl Browser for FlowBrowser {
 struct HostGrants {
     out: Arc<Outbox>,
     ids: Arc<Mutex<Ids>>,
+    /// the questions about redirects: by account, host and port
+    redirects: Arc<Mutex<HashMap<(String, String, u16), Asking>>>,
+}
+
+/// What the host said to a question about a redirect, or that none came yet.
+enum Asking {
+    Pending,
+    Answered(Redirect),
 }
 
 impl HostGrants {
     fn ask(&self, account: &str, host: &str, port: u16) -> NetAllow {
         let account = lock(&self.ids).host(account);
-        NetAllow { account: if account.is_empty() { "none".to_string() } else { account }, host: host.to_string(), port }
+        NetAllow::grant(&if account.is_empty() { "none".to_string() } else { account }, host, port)
     }
 }
-
-/// How long the host has to answer the question about a redirect (the window asks the person).
-const REDIRECT_WAIT: Duration = Duration::from_secs(300);
 
 fn refusal(host: &str, e: RpcError) -> String {
     if e.code == NET_ALLOW_REFUSED {
@@ -147,12 +152,42 @@ impl Grants for HostGrants {
         })
     }
 
-    /// A redirect to a host that is not on the list is the same `net/allow` (EXT-172): the host turns it into the question "Allow redirects to …" and answers
-    /// when the person has; this thread waits for the answer.
-    fn allow_redirect(&self, account: &str, _from: (&str, u16), host: &str, port: u16) -> Result<(), String> {
-        let ask = self.ask(account, host, port);
-        ask.validate().map_err(|e| e.to_string())?;
-        self.out.request_blocking(NET_ALLOW, &ask, REDIRECT_WAIT).map(|_| ()).map_err(|e| refusal(host, e))
+    /// A redirect to a host that is not on the list is a `net/allow` of the reason `redirect` (EXT-172): the host turns it into the question "Allow redirects to …".
+    /// The request goes out and this returns [`Redirect::Asked`] at once; the answer is recorded when it comes, and the next call says it (and asks again after a no).
+    /// Nothing waits.
+    fn redirect(&self, account: &str, from: (&str, u16), host: &str, port: u16, with_body: bool) -> Redirect {
+        let key = (account.to_string(), host.to_string(), port);
+        {
+            let mut asking = lock(&self.redirects);
+            match asking.get(&key) {
+                Some(Asking::Pending) => return Redirect::Asked,
+                Some(Asking::Answered(answer)) => {
+                    let answer = answer.clone();
+                    asking.remove(&key);
+                    return answer;
+                }
+                None => {}
+            }
+            asking.insert(key.clone(), Asking::Pending);
+        }
+        let mut ask = self.ask(account, host, port);
+        ask = NetAllow::redirect(&ask.account, host, port, &format!("{}:{}", from.0, from.1), with_body);
+        if let Err(e) = ask.validate() {
+            lock(&self.redirects).remove(&key);
+            return Redirect::Refused(e.to_string());
+        }
+        let (out, redirects) = (self.out.clone(), self.redirects.clone());
+        tokio::spawn(async move {
+            let answer = match out.request(NET_ALLOW, &ask).await {
+                Ok(value) => match serde_json::from_value::<NetAllowAnswer>(value) {
+                    Ok(NetAllowAnswer { as_address: true }) => Redirect::AllowedAsAddress,
+                    _ => Redirect::Allowed,
+                },
+                Err(e) => Redirect::Refused(refusal(&ask.host, e)),
+            };
+            lock(&redirects).insert(key, Asking::Answered(answer));
+        });
+        Redirect::Asked
     }
 }
 
@@ -203,7 +238,7 @@ impl Service {
                 },
             );
         })));
-        let grants = Arc::new(HostGrants { out: out.clone(), ids: ids.clone() });
+        let grants = Arc::new(HostGrants { out: out.clone(), ids: ids.clone(), redirects: Arc::default() });
         let resolver: Arc<dyn Resolver> = Arc::new(SystemResolver { local: false });
         let flow_browser = Arc::new(FlowBrowser::default());
         let services = Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, dir.clone()) };

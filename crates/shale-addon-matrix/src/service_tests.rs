@@ -194,7 +194,7 @@ fn ext_175_usage_lists_the_size_of_each_accounts_store() {
 #[test]
 fn ext_172_a_host_is_asked_of_the_host_program_with_net_allow_and_its_refusal_comes_back_in_words() {
     let (_dir, out, service, mut host) = started();
-    let grants = HostGrants { out: out.clone(), ids: service.ids.clone() };
+    let grants = HostGrants { out: out.clone(), ids: service.ids.clone(), redirects: Arc::default() };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     for refuse in [false, true] {
         let answering = out.clone();
@@ -234,26 +234,46 @@ fn ext_171_a_session_that_is_made_or_renewed_goes_back_to_the_host_as_account_se
 
 // spec: EXT-172, SEC-066
 #[test]
-fn ext_172_a_redirect_to_an_unlisted_host_is_a_net_allow_and_a_yes_follows_it_and_a_no_fails_it_with_the_reason() {
+fn ext_172_a_redirect_to_an_unlisted_host_is_a_net_allow_of_its_own_reason_that_does_not_wait_and_its_answer_is_there_for_the_next_try() {
     let (_dir, out, service, mut host) = started();
-    let grants = HostGrants { out: out.clone(), ids: service.ids.clone() };
-    for yes in [true, false] {
+    let grants = HostGrants { out: out.clone(), ids: service.ids.clone(), redirects: Arc::default() };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    // yes, yes as the new address, and no: each is asked once, answered by the host, and told to the next try
+    for (answer, expected) in [
+        (Ok(json!({})), Redirect::Allowed),
+        (Ok(json!({"as_address": true})), Redirect::AllowedAsAddress),
+        (Err(RpcError::new(NET_ALLOW_REFUSED, "the person said no to cdn.example.net")), Redirect::Refused("the person said no to cdn.example.net".into())),
+    ] {
         let answering = out.clone();
-        let outcome = std::thread::scope(|scope| {
-            // the redirect policy blocks a thread of the Matrix thread's runtime: here a plain thread stands in for it
-            let policy = scope.spawn(|| grants.allow_redirect("acct1", ("hs.example", 443), "cdn.example.net", 443));
-            let Some(Message::Request(r)) = host.recv().unwrap() else { panic!("a request") };
-            assert_eq!(r.method, NET_ALLOW);
-            let ask: NetAllow = serde_json::from_value(r.params).unwrap();
-            assert_eq!((ask.account.as_str(), ask.host.as_str(), ask.port), ("acct1", "cdn.example.net", 443));
-            answering.answered(&r.id, if yes { Ok(json!({})) } else { Err(RpcError::new(NET_ALLOW_REFUSED, "the person said no to cdn.example.net")) });
-            policy.join().unwrap()
+        std::thread::scope(|scope| {
+            let host_side = scope.spawn(|| {
+                let Some(Message::Request(r)) = host.recv().unwrap() else { panic!("a request") };
+                assert_eq!(r.method, NET_ALLOW);
+                let ask: NetAllow = serde_json::from_value(r.params).unwrap();
+                assert_eq!((ask.account.as_str(), ask.host.as_str(), ask.port, ask.reason.clone(), ask.from.as_deref(), ask.with_body), ("acct1", "cdn.example.net", 443, NetAllowReason::Redirect, Some("hs.example:443"), true));
+                answering.answered(&r.id, answer);
+            });
+            rt.block_on(async {
+                // the first call asks and fails at once; a second one while the question is open does not ask again
+                assert_eq!(grants.redirect("acct1", ("hs.example", 443), "cdn.example.net", 443, true), Redirect::Asked);
+                assert_eq!(grants.redirect("acct1", ("hs.example", 443), "cdn.example.net", 443, true), Redirect::Asked);
+                // the answer is recorded when the host's reader has routed it: a counted number of turns of the runtime, no timer
+                let mut turns = 0;
+                let told = loop {
+                    tokio::task::yield_now().await;
+                    turns += 1;
+                    let now = grants.redirect("acct1", ("hs.example", 443), "cdn.example.net", 443, true);
+                    if now != Redirect::Asked {
+                        break now;
+                    }
+                    assert!(turns < 100_000, "the answer never came");
+                };
+                assert_eq!(told, expected);
+            });
+            host_side.join().unwrap();
         });
-        match (yes, outcome) {
-            (true, Ok(())) => {}
-            (false, Err(why)) => assert_eq!(why, "the person said no to cdn.example.net"),
-            other => panic!("{other:?}"),
-        }
+        // the answer is told once: after it, the next try asks anew (and the host's request is the next one the loop reads)
+        assert!(lock(&grants.redirects).is_empty());
     }
     service.shutdown();
 }

@@ -6,7 +6,7 @@ use crate::oauth_loopback::{self, Callback, Loopback};
 use crate::sandbox::Target;
 use crate::secret::Secret;
 use crate::secrets::{self, MatrixSecret};
-use shale_addon_matrix::net::{BoxFuture, Grants, Network, Resolver, Route};
+use shale_addon_matrix::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route};
 use shale_addon_matrix::{Browser, Config, Services, Session, Sessions};
 use shale_source_protocol::{ChatSecret, RedirectAnswer, RedirectGive};
 use std::collections::HashMap;
@@ -112,43 +112,45 @@ pub fn judge(head: &str, port: u16, state: &str, wanted: &str) -> Callback {
 
 /// `net/allow` in process (EXT-172): the helper's transport is a pipe to the host's connection broker; in process there is none, so the program answers the
 /// crate's [`Grants`] itself. A host that gets on a list is vetted by the resolver (the address kind, SEC-066); a redirect to a host that is not on the list is
-/// the window's question "Allow redirects to …" (`connector_hosts`), which this waits for, as the helper's `net/allow` waits for the host's answer.
-pub struct HostGrants;
-
-/// How long the person has to answer the question about a redirect.
-const QUESTION_WAIT: Duration = Duration::from_secs(300);
+/// the window's question "Allow redirects to …" (`connector_hosts`), posted at once, as the helper's `net/allow` is sent at once: the request fails ("asks first"), and
+/// the person's answer is read by the next try, as the old client did. Nothing waits.
+#[derive(Default)]
+pub struct HostGrants {
+    /// the questions that were posted and are not read yet: by account key, host and port
+    asked: Mutex<std::collections::HashSet<(String, String, u16)>>,
+}
 
 impl Grants for HostGrants {
     fn allow<'a>(&'a self, _account: &'a str, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
 
-    fn allow_redirect(&self, account: &str, from: (&str, u16), host: &str, port: u16) -> Result<(), String> {
+    fn redirect(&self, account: &str, from: (&str, u16), host: &str, port: u16, with_body: bool) -> Redirect {
         let key = super::redirects::account_key(account);
+        let item = (key.clone(), host.to_string(), port);
+        let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
+        // the answers of the person, as the old client read them: the new address of the server, or "Allow redirects"
+        if super::redirects::moved(&key, host, Some(port)) {
+            asked.remove(&item);
+            return Redirect::AllowedAsAddress;
+        }
+        if connector_hosts::approved(&key).iter().filter_map(|e| crate::grant::Grant::entry(e).ok()).any(|(h, p)| h == host && p == port) {
+            asked.remove(&item);
+            return Redirect::Allowed;
+        }
         let origin = |host: &str, port: u16| crate::http_curl::Origin { scheme: "https".into(), host: host.to_string(), port };
-        let listed = || connector_hosts::approved(&key).iter().filter_map(|e| crate::grant::Grant::entry(e).ok()).any(|(h, p)| h == host && p == port);
-        if listed() {
-            return Ok(());
+        let error = crate::http_redirect::HttpError::NeedsApproval { connector: "Matrix".to_string(), from: Box::new(origin(from.0, from.1)), to: Box::new(origin(host, port)), with_body };
+        if !asked.contains(&item) {
+            connector_hosts::post(Some(&key), &error);
+            asked.insert(item);
+            return Redirect::Asked;
         }
-        let error = crate::http_redirect::HttpError::NeedsApproval { connector: "Matrix".to_string(), from: Box::new(origin(from.0, from.1)), to: Box::new(origin(host, port)), with_body: false };
-        connector_hosts::post(Some(&key), &error);
-        let started = std::time::Instant::now();
-        loop {
-            std::thread::sleep(Duration::from_millis(250));
-            if listed() {
-                return Ok(());
-            }
-            // the question is gone and nothing was allowed: the person said no
-            let asked = connector_hosts::pending().is_some_and(|q| q.key == key);
-            if !asked {
-                // the window resolves the question and then keeps the answer: give the second step a moment before it is read as a no
-                std::thread::sleep(Duration::from_millis(250));
-                return if listed() { Ok(()) } else { Err(error.to_string()) };
-            }
-            if started.elapsed() > QUESTION_WAIT {
-                return Err(error.to_string());
-            }
+        if connector_hosts::pending().is_some_and(|q| q.key == key) {
+            return Redirect::Asked;
         }
+        // the question is gone and nothing was allowed: the person said no
+        asked.remove(&item);
+        Redirect::Refused(error.to_string())
     }
 }
 
@@ -190,7 +192,7 @@ impl Resolver for CheckedResolver {
 
 /// The services of the program: the keyring, the loopback browser, the question about a redirect and the checked resolver.
 pub fn host_services(folder: std::path::PathBuf) -> Services {
-    Services { sessions: Arc::new(KeyringSessions), browser: Arc::new(LoopbackBrowser::default()), net: Network::new(Route::Direct, Arc::new(HostGrants), Arc::new(CheckedResolver::default()), folder) }
+    Services { sessions: Arc::new(KeyringSessions), browser: Arc::new(LoopbackBrowser::default()), net: Network::new(Route::Direct, Arc::new(HostGrants::default()), Arc::new(CheckedResolver::default()), folder) }
 }
 
 /// The configuration of the window and the command line: the accounts' folder of the person and the host's services.
@@ -251,6 +253,32 @@ mod tests {
         crate::secrets::pretend_no_keyring(true);
         assert_eq!(sessions.save(&id, None, &session).unwrap_err(), NO_KEYRING);
         crate::secrets::pretend_no_keyring(false);
+    }
+
+    // spec: EXT-172, SEC-066
+    #[test]
+    fn ext_172_in_process_a_redirect_asks_the_window_at_once_and_the_answer_is_read_by_the_next_try() {
+        use crate::http_curl::Origin;
+        connector_hosts::resolve_all();
+        let (account, grants) = ("ext172-in-process", HostGrants::default());
+        let key = super::super::redirects::account_key(account);
+        let cdn = Origin { scheme: "https".into(), host: "cdn.example.net".into(), port: 443 };
+        let ask = || grants.redirect(account, ("matrix.example.org", 443), "cdn.example.net", 443, false);
+        // the first try posts the question and does not wait; the second, with the question still open, does not post it again
+        assert_eq!(ask(), Redirect::Asked);
+        let question = connector_hosts::pending().filter(|q| q.key == key).expect("the question is posted");
+        assert_eq!((question.connector.as_str(), question.from.host.as_str(), question.to.host.as_str(), question.with_body), ("Matrix", "matrix.example.org", "cdn.example.net", false));
+        assert_eq!(ask(), Redirect::Asked);
+        // no: the window resolves it and allows nothing; the next try is refused with the words, and the one after asks again
+        connector_hosts::resolve(&question);
+        assert!(matches!(ask(), Redirect::Refused(why) if why.contains("approve")));
+        assert_eq!(ask(), Redirect::Asked);
+        // yes: the host is allowed for the account; the next try reads it
+        let question = connector_hosts::pending().filter(|q| q.key == key).expect("asked again");
+        connector_hosts::resolve(&question);
+        connector_hosts::allow_redirects(&key, &cdn).expect("kept");
+        assert_eq!(ask(), Redirect::Allowed);
+        connector_hosts::forget(&key).expect("forgotten");
     }
 
     fn matrix_sdk_tokens(access: &str, refresh: &str) -> shale_addon_matrix::SessionTokens {

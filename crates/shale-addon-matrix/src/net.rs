@@ -6,9 +6,10 @@
 //!   browser opens it). Each host that gets on the list is first asked of the host program (`net/allow`, [`Grants`], EXT-172): it checks the
 //!   address and extends the grant, or refuses, and a refused host stays off;
 //! * a **redirect policy**: at most ten hops, a hop from https to plain http is refused, a 307 or 308 of a request that has a body is never sent
-//!   on to another host (a download, [`bodyless`], has none), and a redirect to a host that is not on the list is **asked of the host program** with the same
-//!   `net/allow` ([`Grants::allow_redirect`], EXT-172): the host turns it into the question "Allow redirects to …?", on a yes the redirect is followed (and
-//!   the host is on the list), on a no the request fails with the reason. `reqwest` itself takes the `Authorization` and cookie headers off a request that goes to another host, port or
+//!   on to another host unless the person said the target is the server's new address (a download, [`bodyless`], has no body), and a redirect to a host that is
+//!   not on the list **fails at once** and **asks first** ([`Grants::redirect`], EXT-172): the host program turns it into the question "Allow redirects to …?" and
+//!   the request is not sent again; the person's answer puts the host on the list (or refuses it), and the next request follows the redirect, or fails with the
+//!   reason. Nothing waits, so the Matrix thread is never held up. `reqwest` itself takes the `Authorization` and cookie headers off a request that goes to another host, port or
 //!   scheme, so a followed redirect never carries the access token;
 //! * a **route** (EXT-173): in the Linux sandbox the helper has no network and no resolver, only a unix socket of the host's connection broker
 //!   ([`Route::Broker`]); the client sends every connection to the [`forward`](crate::forward)er of the helper, which reads the server name of the TLS
@@ -60,21 +61,34 @@ fn is_bodyless() -> bool {
 
 /// What the program that runs this crate does for its network (EXT-172): asked before a host goes on the list of an account.
 pub trait Grants: Send + Sync {
-    /// A request of an account was sent on from `from` (host and port) to `host`, which is not on its list: the program asks the person (the window's question
-    /// "Allow redirects to …") and answers `Ok` for a yes, or the reason in words. It **blocks** until the answer is there (the redirect policy of the HTTP
-    /// client is not async). In the helper it is the same `net/allow` request as [`Grants::allow`].
-    fn allow_redirect(&self, account: &str, from: (&str, u16), host: &str, port: u16) -> Result<(), String>;
+    /// A request of an account was sent on from `from` (host and port) to `host`, which is not on its list (or a request with a body to another host):
+    /// the first call **asks** the person (the window's question "Allow redirects to …") and says [`Redirect::Asked`] at once; the call after the answer says
+    /// what it was, and a new question is asked after a refusal. It never waits.
+    fn redirect(&self, account: &str, from: (&str, u16), host: &str, port: u16, with_body: bool) -> Redirect;
 
     /// Let the account reach `host` at `port`: the answer is `Ok` when the grant was extended, or the reason in words.
     fn allow<'a>(&'a self, account: &'a str, host: &'a str, port: u16) -> BoxFuture<'a, Result<(), String>>;
+}
+
+/// What the program says to a redirect that left the account's list (EXT-172).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Redirect {
+    /// The person said yes: the host goes on the list.
+    Allowed,
+    /// The person said the host is **the new address of the server**: it goes on the list, and a request with a body may be sent on to it too.
+    AllowedAsAddress,
+    /// The person said no (or the host could not allow it): the reason in words.
+    Refused(String),
+    /// The question is asked and not answered yet.
+    Asked,
 }
 
 /// A [`Grants`] that says yes to everything: for a program that limits the hosts another way (the in-process host, the tests).
 pub struct GrantAll;
 
 impl Grants for GrantAll {
-    fn allow_redirect(&self, _account: &str, _from: (&str, u16), _host: &str, _port: u16) -> Result<(), String> {
-        Ok(())
+    fn redirect(&self, _account: &str, _from: (&str, u16), _host: &str, _port: u16, _with_body: bool) -> Redirect {
+        Redirect::Allowed
     }
 
     fn allow<'a>(&'a self, _account: &'a str, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<(), String>> {
@@ -247,6 +261,8 @@ struct State {
     service: Vec<Origin>,
     /// the hosts the host program refused, with its reason: they stay off the list
     refused: Vec<(String, String)>,
+    /// the hosts the person gave as the new address of the server: a request with a body may be sent on to them
+    moved: Vec<(String, u16)>,
     local_http: bool,
 }
 
@@ -264,7 +280,7 @@ impl Hosts {
         let url = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
         let origin = Origin::check(&url, local_http).map_err(|e| format!("Matrix: the server address “{typed}” is not allowed: {e}"))?;
         net.ports().insert(origin.host.clone(), origin.port);
-        let state = State { servers: vec![(origin.host.clone(), origin.port)], service: Vec::new(), typed: origin, refused: Vec::new(), local_http };
+        let state = State { servers: vec![(origin.host.clone(), origin.port)], service: Vec::new(), typed: origin, refused: Vec::new(), moved: Vec::new(), local_http };
         Ok(Hosts { state: Arc::new(Mutex::new(state)), net: net.clone() })
     }
 
@@ -346,28 +362,48 @@ impl Hosts {
         self.state().service.iter().map(|o| format!("{}://{}", o.scheme, o.label())).collect()
     }
 
-    /// A redirect to a host that is not on the list: the program is asked (EXT-172); on a yes the host is on the list from now on.
-    fn ask_redirect(&self, from: &Origin, to: &Origin) -> Result<(), String> {
-        match self.net.grants.allow_redirect(&self.net.account, (&from.host, from.port), &to.host, to.port) {
-            Ok(()) => {
+    /// Whether `to` is the address the person gave as the new one of the server (it may be sent data again).
+    fn moved_to(&self, to: &Origin) -> bool {
+        self.state().moved.iter().any(|(h, p)| *h == to.host && *p == to.port)
+    }
+
+    /// A redirect that needs the person: the program is asked (EXT-172) and the request fails at once. An answer that is there already puts the host on the list
+    /// (and in the list of new addresses) and lets this request go on; a request with a body goes on only to a new address.
+    fn ask_redirect(&self, from: &Origin, to: &Origin, with_body: bool) -> Result<(), String> {
+        match self.net.grants.redirect(&self.net.account, (&from.host, from.port), &to.host, to.port, with_body) {
+            answer @ (Redirect::Allowed | Redirect::AllowedAsAddress) => {
                 self.net.ports().insert(to.host.clone(), to.port);
                 let mut state = self.state();
                 if !state.servers.iter().any(|(h, p)| *h == to.host && *p == to.port) {
                     state.servers.push((to.host.clone(), to.port));
                 }
+                if answer == Redirect::AllowedAsAddress && !state.moved.iter().any(|(h, p)| *h == to.host && *p == to.port) {
+                    state.moved.push((to.host.clone(), to.port));
+                }
+                drop(state);
+                // a request with a body goes on only to the new address of the server
+                if with_body && answer != Redirect::AllowedAsAddress {
+                    return Err(self.carries_data(to));
+                }
                 Ok(())
             }
-            Err(why) => {
-                self.state().refused.push((to.label(), why.clone()));
+            Redirect::Refused(why) => {
+                self.state().refused.push((to.label(), why));
                 Err(self.not_listed(to))
             }
+            Redirect::Asked => Err(if with_body { self.carries_data(to) } else { format!("Matrix was sent on to {}, which is not one of this account's servers. Shale asks first: allow it, then try again.", to.label()) }),
         }
+    }
+
+    /// The words for a request with a body that was sent on to another host.
+    fn carries_data(&self, to: &Origin) -> String {
+        format!("Matrix was sent on to {} by a redirect that carries data. Shale asks first: only the new address of your server gets it; answer, then try again.", to.label())
     }
 
     /// Why a host is not on the list, in words: the host program's reason when it refused it.
     fn not_listed(&self, to: &Origin) -> String {
         let state = self.state();
-        match state.refused.iter().find(|(label, _)| *label == to.label()) {
+        match state.refused.iter().rev().find(|(label, _)| *label == to.label()) {
             Some((_, why)) => format!("Matrix was sent on to {}, which the connection was not allowed to reach: {why}", to.label()),
             None => format!("Matrix was sent on to {}, which is not one of this account's servers; Shale does not follow that", to.label()),
         }
@@ -387,12 +423,10 @@ impl Hosts {
             return Err(format!("Matrix was sent on from {} to {} over plain http; Shale does not follow that", from.label(), to.label()));
         }
         if from.host != to.host || from.port != to.port {
-            // a 307 or 308 sends the request again as it is, body included: that never goes to another host
-            if matches!(status, 307 | 308) && !is_bodyless() {
-                return Err(format!("Matrix was sent on to {} by a redirect that carries data; Shale does not send data to another server that way", to.label()));
-            }
-            if !self.permits(&to) {
-                self.ask_redirect(&from, &to)?;
+            // a 307 or 308 sends the request again as it is, body included: that goes to another host only if the person said it is the server's new address
+            let with_body = matches!(status, 307 | 308) && !is_bodyless();
+            if (with_body && !self.moved_to(&to)) || !self.permits(&to) {
+                self.ask_redirect(&from, &to, with_body)?;
             }
         }
         Ok(())
