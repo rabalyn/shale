@@ -119,7 +119,14 @@ impl CalendarDialog {
         for c in picked {
             let id = format!("{}-{}-{}", account.addon, t::now(), self.sources.len());
             let color = c.color.clone().unwrap_or_else(|| PALETTE[self.sources.len() % PALETTE.len()].to_string());
-            self.sources.push(CalendarSource { id, name: c.name, color, enabled: true, sync_minutes: DEFAULT_SYNC_MINUTES, kind: SourceKind::Addon { addon: account.addon.clone(), account: account.account.clone(), collection: c.collection } });
+            self.sources.push(CalendarSource {
+                id,
+                name: c.name,
+                color,
+                enabled: true,
+                sync_minutes: DEFAULT_SYNC_MINUTES,
+                kind: SourceKind::Addon { addon: account.addon.clone(), account: account.account.clone(), collection: c.collection },
+            });
         }
         self.found.clear();
         self.message = Some(tr("calendar-add-added"));

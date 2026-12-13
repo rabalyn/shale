@@ -14,8 +14,8 @@
 use crate::app::muted;
 use crate::calendar::drag::{self, Grid, Kind};
 use crate::calendar::store::{CalendarStore, Occ, Unavailable};
-use crate::i18n::tr;
 use crate::calendar::ui::{parse_hex, week_start_of, CalAction, CalDrag};
+use crate::i18n::tr;
 use crate::theme;
 use crate::time::{self as t, civil_from_days, days_from_civil, MONTHS, WEEKDAYS};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};

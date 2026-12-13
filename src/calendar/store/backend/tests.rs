@@ -562,7 +562,14 @@ fn job_033_the_timer_starts_a_quiet_sync_that_the_indicator_lists_only_after_two
 // spec: EXT-196, EXT-187, EXT-199
 #[test]
 fn ext_196_a_calendar_of_the_old_settings_waits_for_the_add_on_and_says_so_and_nothing_is_asked_of_a_server() {
-    let old = CalendarSource { id: "old".into(), name: "Old".into(), color: "#112233".into(), enabled: true, sync_minutes: 5, kind: SourceKind::Caldav { url: "https://dav.example.com/cal/".into(), username: "ada".into(), password: "pw".into() } };
+    let old = CalendarSource {
+        id: "old".into(),
+        name: "Old".into(),
+        color: "#112233".into(),
+        enabled: true,
+        sync_minutes: 5,
+        kind: SourceKind::Caldav { url: "https://dav.example.com/cal/".into(), username: "ada".into(), password: "pw".into() },
+    };
     let dir = test_dir::TestDir::new("cal-backend-old");
     let mut store = CalendarStore::new(vec![], dir.to_path_buf());
     // no way to the add-ons yet: the note says what it waits for, with no button

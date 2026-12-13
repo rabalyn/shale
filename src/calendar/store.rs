@@ -88,9 +88,9 @@ mod backend;
 mod reschedule;
 #[cfg(test)]
 mod reschedule_tests;
-pub use backend::{AddonCall, AddonLink, CalendarAccount, Offered, Synced, Unavailable, STOPPED};
 #[cfg(test)]
 pub(crate) use backend::fake;
+pub use backend::{AddonCall, AddonLink, CalendarAccount, Offered, Synced, Unavailable, STOPPED};
 pub use reschedule::{Scope, UndoStep};
 
 /// What a started job stands for until it has ended (CAL-040).
