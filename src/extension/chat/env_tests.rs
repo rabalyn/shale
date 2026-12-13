@@ -28,10 +28,10 @@ use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, RealBackend};
 use crate::chat::{ChatAccountEntry, ChatSource, ChatUpdate};
 use crate::extension::app::testkit::linux;
 use crate::extension::app::{shipped_dir, AddonsApp, Env as AppEnv, Launchers};
-use crate::extension::host::Timing;
 use crate::extension::launch::{work_dir, Launcher};
 use crate::extension::package::installer::{installer, shipped_manifest_name, Kind};
 use crate::extension::package::store::Store;
+use crate::extension::supervise::Timing;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -133,7 +133,6 @@ fn people() -> &'static People {
 /// The test stack's names and the accounts, from the environment.
 struct Env {
     server_name: String,
-    homeserver: String,
     alice: (String, String),
     bob: (String, String),
 }
@@ -156,7 +155,7 @@ struct Stack {
 
 impl Stack {
     fn up() -> Option<Stack> {
-        let (Some(server_name), Some(homeserver)) = (var("SHALE_MATRIX_TEST_SERVER_NAME"), var("SHALE_MATRIX_TEST_HOMESERVER")) else {
+        let (Some(server_name), Some(_homeserver)) = (var("SHALE_MATRIX_TEST_SERVER_NAME"), var("SHALE_MATRIX_TEST_HOMESERVER")) else {
             eprintln!("SKIPPED: matrix_env needs SHALE_MATRIX_TEST_SERVER_NAME and SHALE_MATRIX_TEST_HOMESERVER (source ~/.config/shale-test/matrix-env.env): the chat was NOT tested against a real server");
             return None;
         };
@@ -172,7 +171,7 @@ impl Stack {
         let (problem, problems) = std::sync::mpsc::channel();
         *people().problem.lock().unwrap() = Some(problem);
         *people().person.lock().unwrap() = alice.clone();
-        Some(Stack { env: Env { server_name, homeserver, alice, bob }, problems })
+        Some(Stack { env: Env { server_name, alice, bob }, problems })
     }
 
     fn as_user(&self, user: &(String, String)) {
@@ -370,24 +369,6 @@ impl Drop for Signed {
     }
 }
 
-/// The test stack's names and the accounts, from the environment.
-struct Env {
-    server_name: String,
-    homeserver: String,
-    alice: (String, String),
-    bob: (String, String),
-}
-
-impl Env {
-    fn user_id(&self, user: &(String, String)) -> String {
-        format!("@{}:{}", user.0, self.server_name)
-    }
-}
-
-fn var(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
-}
-
 // ---- the chat (CHAT-150): the real source against the seeded rooms ----------------------------------------------
 
 /// What the chat of an account delivered so far, kept the way the window keeps it.
@@ -398,8 +379,6 @@ struct Watch {
     timelines: std::collections::HashMap<crate::chat::TimelineId, crate::chat::timeline::TimelineState>,
     media: std::collections::HashMap<crate::chat::MediaKey, Result<Vec<u8>, String>>,
     errors: Vec<String>,
-    /// how often the chat said its client was built again (CHAT-516)
-    restarts: u32,
     /// how many messages the chat said are in its stored send queue (CHAT-509)
     queued: u32,
     /// the files the chat said are in its stored send queue (CHAT-528), the ones it refused with the reason (CHAT-529), and
@@ -443,7 +422,6 @@ impl Watch {
             ChatUpdate::NotSentIn { timeline, why, .. } => self.errors.push(format!("{}: {why}", timeline.room)),
             ChatUpdate::EditNotSent { timeline, why, .. } => self.errors.push(format!("{}: {why}", timeline.room)),
             ChatUpdate::DeleteFailed { room, why, .. } => self.errors.push(format!("{room}: {why}")),
-            ChatUpdate::Restarted => self.restarts += 1,
             ChatUpdate::Queued { .. } => self.queued += 1,
             ChatUpdate::FileQueued { name, .. } => self.files_queued.push(name),
             ChatUpdate::FileNotSent { name, why, .. } => self.files_refused.push((name, why)),
@@ -708,7 +686,7 @@ impl Duo {
         let alice = stack.sign_in(&mut signed, &stack.env.alice, None, false);
         let bob = stack.sign_in(&mut signed, &stack.env.bob, None, false);
         for id in [&alice.id, &bob.id] {
-            signed.chat_start(&id);
+            signed.chat_start(id);
         }
         let mut duo = Duo { signed, alice, bob, wa: Watch::default(), wb: Watch::default() };
         duo.until("both connections", |a, b| a.syncing() && b.syncing());

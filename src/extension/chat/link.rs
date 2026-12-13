@@ -124,10 +124,11 @@ impl AddonLink {
 
     // ---------------------------------------------------------------- the window's side
 
-    /// What was asked for since the last call (the flags are taken), and the accounts the window made.
+    /// What was asked for since the last call (the start is taken; a stop stays asked for until the helper's host is gone, [`AddonLink::publish`] with none, so that a request made
+    /// meanwhile waits for the new helper and is not sent to the one that is being stopped), and the accounts the window made.
     pub fn take_wants(&self) -> Wants {
         let mut s = lock(&self.state);
-        Wants { start: std::mem::take(&mut s.start), stop: std::mem::take(&mut s.stop), accounts: s.accounts.iter().cloned().collect() }
+        Wants { start: std::mem::take(&mut s.start), stop: s.stop, accounts: s.accounts.iter().cloned().collect() }
     }
 
     /// Whether the helper is to be started on the window's own: while there are accounts to serve, unless it was found that it cannot be (and nothing changed since:
@@ -155,6 +156,7 @@ impl AddonLink {
                 s.requester = Some(seen.requester);
             }
             None => {
+                s.stop = false;
                 s.requester = None;
                 s.status = None;
                 s.support = ChatSupport::default();
@@ -356,6 +358,20 @@ mod tests {
         let pending = link.request("ping", serde_json::json!({}));
         assert!(wait(&pending).is_none());
         assert_eq!(link.take_wants(), Wants { start: true, stop: true, accounts: vec![] });
+    }
+
+    // spec: EXT-172, EXT-170
+    #[test]
+    fn ext_172_a_stop_stays_asked_for_until_the_helper_is_gone_so_that_a_request_meanwhile_waits_for_the_new_one() {
+        let link = AddonLink::new("link-stop-held");
+        link.restart();
+        assert!(link.take_wants().stop, "the window takes the stop and stops the helper");
+        // the window has not told the link that the helper is gone yet: a request made now is held back, not sent to the one that is being stopped
+        assert!(link.take_wants().stop, "still asked for");
+        let pending = link.request("ping", serde_json::json!({}));
+        assert!(wait(&pending).is_none(), "waiting for the new helper");
+        link.publish(None);
+        assert!(!link.take_wants().stop, "the helper is gone: the stop is done");
     }
 
     // spec: EXT-170

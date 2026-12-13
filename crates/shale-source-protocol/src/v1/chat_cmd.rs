@@ -9,7 +9,7 @@ use super::chat::{check_emoji_step, ChatAccountInfo, ChatBackup, ChatEvent, Chat
 use super::chat_timeline::ChatTimeline;
 use super::flow::FlowStep;
 use super::model::BlobHandle;
-use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_ID, MAX_TEXT};
+use crate::validate::{check_id, check_len, check_media_key, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_ID, MAX_TEXT};
 use serde::{Deserialize, Serialize};
 
 /// Host to add-on: start a timeline ([`ChatOpen`](super::ChatOpen)).
@@ -603,7 +603,7 @@ pub struct ChatFetchMedia {
 impl Validate for ChatFetchMedia {
     fn validate(&self) -> Result<(), ValidationError> {
         check_id("chat.media.account", &self.account)?;
-        check_id("chat.media.key", &self.key)?;
+        check_media_key("chat.media.key", &self.key)?;
         if self.max == 0 || self.max > MAX_CHAT_BLOB_BYTES {
             return Err(fail("chat.media.max", "is zero or over the cap"));
         }

@@ -647,6 +647,21 @@ fn ext_176_the_sign_in_is_the_flow_of_the_add_on_with_the_redirect_handed_over_o
     session::clear(&rig.addon, &account.id);
 }
 
+// spec: EXT-172, EXT-176
+#[test]
+fn ext_172_a_first_step_that_found_a_new_server_starts_the_helper_again_and_is_tried_again_whether_it_failed_or_not() {
+    for (tag, fails) in [("late-failed", true), ("late-quiet", false)] {
+        let rig = Rig::with(tag, |fake| fake.finds_a_server_while_it_signs_in("auth.late.example", fails));
+        let (b, _book) = backend(&rig, vec![], browser_that_answers("CODE-LATE"));
+        b.account(AccountCmd::SignIn { target: "@ada:example.org".into(), legacy: false });
+        let events = events_until(&b, "the sign-in", |e| e.iter().any(|e| matches!(e, AccountEvent::SignedIn { .. } | AccountEvent::Failed { .. })));
+        let Some(AccountEvent::SignedIn { account, .. }) = events.iter().find(|e| matches!(e, AccountEvent::SignedIn { .. })) else { panic!("{tag}: signed in: {events:?}") };
+        assert_eq!(rig.restarts.load(std::sync::atomic::Ordering::SeqCst), 1, "{tag}: the helper started again once, with the server that the first step found");
+        assert!(super::hosts::hosts_for(&rig.addon).union().iter().any(|(h, _)| h == "auth.late.example"), "{tag}: the server is on the list the broker is made from");
+        session::clear(&rig.addon, &account.id);
+    }
+}
+
 // spec: EXT-176
 #[test]
 fn ext_176_a_sign_in_the_add_on_refuses_or_the_person_cancels_is_a_failure_in_words() {

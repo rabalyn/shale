@@ -498,7 +498,8 @@ impl Service {
     fn chat_paginate(&self, p: &Value) -> Result<Value, RpcError> {
         let page: ChatPaginate = params(p)?;
         self.send(Command::Chat { account: self.local(&page.account), command: ChatCommand::Paginate(wire::timeline_from_proto(&page.timeline)) });
-        Self::ack()
+        // the pagination state is part of the answer (EXT-164): the page is being loaded; where it ends (more to ask, or the start of the room) the helper tells by a notice
+        serde_json::to_value(ChatTimelineState { collection: page.timeline.collection_id(), pagination: ChatPagination::Loading }).map_err(internal)
     }
 
     fn chat_command(&self, p: &Value) -> Result<Value, RpcError> {

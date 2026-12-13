@@ -7,7 +7,7 @@
 
 use super::flow::FlowStep;
 use super::model::{Collection, CollectionCaps, CollectionKind, Counts, Envelope, Family, Item, Payload, Person, Times};
-use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_ID, MAX_SMALL_LIST, MAX_TEXT};
+use crate::validate::{check_id, check_len, check_media_key, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_ID, MAX_SMALL_LIST, MAX_TEXT};
 use serde::{Deserialize, Serialize};
 
 /// The longest message text (plain or HTML), in bytes.
@@ -346,6 +346,10 @@ fn check_opt_id(field: &str, v: &Option<String>) -> Result<(), ValidationError> 
     v.as_deref().map_or(Ok(()), |s| check_id(field, s))
 }
 
+fn check_opt_media_key(field: &str, v: &Option<String>) -> Result<(), ValidationError> {
+    v.as_deref().map_or(Ok(()), |s| check_media_key(field, s))
+}
+
 fn check_big(field: &str, text: &str) -> Result<(), ValidationError> {
     check_text(field, text, MAX_CHAT_TEXT)
 }
@@ -358,7 +362,7 @@ impl Validate for ChatEvent {
         }
         check_id("chat.sender.user_id", &self.sender.user_id)?;
         check_text("chat.sender.name", &self.sender.name, MAX_TEXT)?;
-        check_opt_id("chat.sender.avatar", &self.sender.avatar)?;
+        check_opt_media_key("chat.sender.avatar", &self.sender.avatar)?;
         match &self.content {
             ChatContent::Message(m) => {
                 check_big("chat.message.body", &m.body)?;
@@ -368,8 +372,8 @@ impl Validate for ChatEvent {
                 if let Some(a) = &m.attachment {
                     check_text("chat.attachment.name", &a.name, MAX_TEXT)?;
                     check_text("chat.attachment.mime", &a.mime, MAX_ID)?;
-                    check_id("chat.attachment.source", &a.source)?;
-                    check_opt_id("chat.attachment.thumbnail", &a.thumbnail)?;
+                    check_media_key("chat.attachment.source", &a.source)?;
+                    check_opt_media_key("chat.attachment.thumbnail", &a.thumbnail)?;
                 }
             }
             ChatContent::State { text } => check_text("chat.state.text", text, MAX_TEXT)?,
@@ -501,7 +505,7 @@ impl Validate for ChatRoom {
         check_len("chat.room.children", s.children.len(), MAX_ENTRIES)?;
         s.children.iter().try_for_each(|c| check_id("chat.room.children", c))?;
         check_text("chat.room.last_message", &s.last_message, MAX_TEXT)?;
-        check_opt_id("chat.room.avatar", &s.avatar)
+        check_opt_media_key("chat.room.avatar", &s.avatar)
     }
 }
 

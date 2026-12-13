@@ -372,3 +372,31 @@ fn ext_164_a_batch_for_a_timeline_is_checked_item_by_item() {
     bad_event.upserts[0] = event("a", &"x".repeat(MAX_CHAT_TEXT + 1)).to_item(&t.collection_id());
     assert!(check_timeline_changes(&bad_event).is_err());
 }
+
+// spec: EXT-167, EXT-164
+#[test]
+fn ext_167_the_media_key_of_an_encrypted_file_is_longer_than_an_id_and_has_its_own_limit() {
+    use crate::validate::MAX_MEDIA_KEY;
+    // an encrypted file's key is the whole description of the file (address, key, vector, hashes): several hundred bytes, which an id may not be
+    let encrypted = format!("{{\"url\":\"mxc://example.org/{}\",\"key\":\"{}\",\"iv\":\"{}\",\"hashes\":{{\"sha256\":\"{}\"}}}}", "a".repeat(24), "k".repeat(180), "i".repeat(40), "h".repeat(60));
+    assert!(encrypted.len() > crate::validate::MAX_ID && encrypted.len() < MAX_MEDIA_KEY);
+    let mut e = full_event();
+    if let ChatContent::Message(m) = &mut e.content {
+        let a = m.attachment.as_mut().expect("the full event has a file");
+        a.source = encrypted.clone();
+        a.thumbnail = Some(encrypted.clone());
+    }
+    e.sender.avatar = Some(encrypted);
+    e.validate().expect("a media key of an encrypted file is valid");
+    // but not without a limit, and not with a control character
+    let mut long = full_event();
+    if let ChatContent::Message(m) = &mut long.content {
+        m.attachment.as_mut().unwrap().source = "x".repeat(MAX_MEDIA_KEY + 1);
+    }
+    assert!(long.validate().unwrap_err().to_string().contains("chat.attachment.source"));
+    let mut control = full_event();
+    if let ChatContent::Message(m) = &mut control.content {
+        m.attachment.as_mut().unwrap().source = "x".repeat(300) + "\n";
+    }
+    assert!(control.validate().is_err());
+}

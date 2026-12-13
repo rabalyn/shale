@@ -162,11 +162,15 @@ fn target_host(target: &str) -> Option<String> {
 fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Result<AccountRow, String> {
     // no restart for a new grant cuts this sign-in off: the flow is open until it ends, and the helper stops at the next safe point after it
     let _flow = inner.hosts.begin_flow();
-    let account = format!("{}-{}", inner.env.addon, crate::random::random_hex(6));
-    inner.env.link.allow_account(&account);
-    if let Some(host) = target_host(target) {
-        inner.hosts.set_own(&account, vec![(host, 443)]);
-    }
+    let new_account = || {
+        let account = format!("{}-{}", inner.env.addon, crate::random::random_hex(6));
+        inner.env.link.allow_account(&account);
+        if let Some(host) = target_host(target) {
+            inner.hosts.set_own(&account, vec![(host, 443)]);
+        }
+        account
+    };
+    let mut account = new_account();
     // a sign-in that needs the server the person typed first starts the helper again **before** the flow, with the grant that has it
     if inner.hosts.grant_changed() && inner.env.link.status() == Status::Running {
         inner.env.link.restart();
@@ -174,8 +178,26 @@ fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Re
     inner.push(AccountEvent::Progress(SignInStep::Discovering));
     // the address the person comes back to is told in the first request: the add-on's client needs it to build the address of the sign-in (EXT-168)
     let reserved = Reserved::bind()?;
-    let first = inner.invoke(&account, ACTION_SIGN_IN, json!({"server": target, "legacy": legacy, "redirect_uri": reserved.redirect_uri()}))?;
-    let step: FlowStep = serde_json::from_value(first).map_err(|e| format!("the add-on's answer is not a sign-in step: {e}"))?;
+    // The add-on finds more servers while it looks at the first step (the delegation of the typed server, the account service) and asks the host for each (`net/allow`); the
+    // broker of the run has only the grant the helper started with. A request that needed such a server fails at once, and one that is needed later (the token of the account
+    // service, when the registration of the client was kept from an earlier sign-in and so asked nothing of it) would fail after the browser, when the flow cannot be started
+    // again. Nothing the person sees has happened yet at the first step, so when a server came the helper starts again with the whole list and the first step is tried
+    // again, as many times as a new server comes (EXT-172).
+    let mut tries = 0;
+    let step = loop {
+        let asked = inner.invoke(&account, ACTION_SIGN_IN, json!({"server": target, "legacy": legacy, "redirect_uri": reserved.redirect_uri()}));
+        if tries < MAX_STEPS && inner.hosts.grant_changed() && inner.env.link.status() == Status::Running {
+            tries += 1;
+            tracing::debug!("a new server was asked for at the first step of a sign-in: the helper starts again");
+            inner.env.link.restart();
+            // (the first step made the store of the account with a key of its own, in the helper that ends now: the next try is an account of its own, so that no store
+            // is opened with the key of another; the servers that the first one asked for stay on the list)
+            account = new_account();
+            continue;
+        }
+        let first = asked?;
+        break serde_json::from_value::<FlowStep>(first).map_err(|e| format!("the add-on's answer is not a sign-in step: {e}"))?;
+    };
     let mut flow = SignIn::start_reserved(&inner.env.addon, &account, step, false, inner.env.link.support().session_secret, reserved)?;
     let mut done = Value::Null;
     for _ in 0..MAX_STEPS {

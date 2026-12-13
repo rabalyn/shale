@@ -111,6 +111,9 @@ pub struct FakeChat {
     /// The id the add-on says in its hello.
     id: String,
     spool_dir: PathBuf,
+    /// The server the first request of a sign-in finds (see [`FakeChat::finds_a_server_while_it_signs_in`]) and whether it did.
+    late_host: Option<(String, bool)>,
+    late_found: Arc<std::sync::atomic::AtomicBool>,
     versions: Vec<ProtocolVersion>,
     features: Vec<String>,
     blobs: Arc<AtomicUsize>,
@@ -129,6 +132,8 @@ impl FakeChat {
             redirects: Arc::default(),
             id: "chatfake".into(),
             spool_dir,
+            late_host: None,
+            late_found: Arc::default(),
             versions: vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2],
             features: feature::V1_2.iter().map(|f| (*f).to_string()).collect(),
             blobs: Arc::default(),
@@ -147,6 +152,13 @@ impl FakeChat {
         self
     }
 
+    /// An add-on whose first request of a sign-in finds a server that is not on the list yet: it asks the host for `host` (`net/allow`) and, when `fails`, fails once, as a
+    /// request through a broker that lacks the server does; else it answers, and only a later request would fail.
+    pub fn finds_a_server_while_it_signs_in(mut self, host: &str, fails: bool) -> FakeChat {
+        self.late_host = Some((host.to_string(), fails));
+        self
+    }
+
     /// An add-on that does not list `session-secret`.
     pub fn without_session(mut self) -> FakeChat {
         self.features.retain(|f| f != feature::SESSION_SECRET);
@@ -155,7 +167,11 @@ impl FakeChat {
 
     pub fn launcher(&self) -> Box<dyn Launcher> {
         let me = self.clone();
-        Box::new(InProcessLauncher::new(move |end| me.run(end)))
+        Box::new(InProcessLauncher::new(move |end| {
+            // the grant of the run is taken when the helper starts, as the launcher behind the broker does (`BrokeredLauncher::launch`)
+            super::hosts::hosts_for(&me.id).mark_started();
+            me.run(end)
+        }))
     }
 
     /// The params of every request of `method`, in order.
@@ -347,6 +363,14 @@ impl FakeChat {
                 if let Some(server) = p.params.get("server") {
                     // the first request: the host's redirect address comes with it (EXT-168), and the add-on puts the literal `{state}` into the address
                     let redirect = p.params["redirect_uri"].as_str().unwrap_or_default().to_string();
+                    if let Some((host, fails)) = &self.late_host {
+                        if !self.late_found.swap(true, Ordering::SeqCst) {
+                            let _ = super::hosts::hosts_for(&self.id).allow(p.account.as_str(), host, 443);
+                            if *fails {
+                                return Err(RpcError::new(-32000, "client registration failed: Request failed"));
+                            }
+                        }
+                    }
                     self.redirects.lock().unwrap_or_else(|e| e.into_inner()).push(redirect.clone());
                     if server == "@nobody:example.org" {
                         return Ok(step(FlowStep::Failed { reason: "no such server".into() }));
