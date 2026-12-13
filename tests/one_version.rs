@@ -51,8 +51,11 @@ fn violations(root_manifest: &toml::Table, crates: &[(String, toml::Table)], man
     out
 }
 
+/// The folders of `crates/` with one parsed file each.
+type Named = Vec<(String, toml::Table)>;
+
 /// Every folder below `crates/`, sorted, with its `Cargo.toml` and, when it has one, its `manifest.toml`.
-fn real_tree(root: &Path) -> (Vec<(String, toml::Table)>, Vec<(String, toml::Table)>) {
+fn real_tree(root: &Path) -> (Named, Named) {
     let mut folders: Vec<String> = fs::read_dir(root.join("crates")).expect("crates/ is there").filter_map(|e| e.ok()).filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     folders.sort();
     let mut crates = Vec::new();
@@ -67,7 +70,7 @@ fn real_tree(root: &Path) -> (Vec<(String, toml::Table)>, Vec<(String, toml::Tab
     (crates, manifests)
 }
 
-fn good() -> (toml::Table, Vec<(String, toml::Table)>, Vec<(String, toml::Table)>) {
+fn good() -> (toml::Table, Named, Named) {
     (
         table("[package]\nname = \"shale\"\nversion.workspace = true\n\n[workspace.package]\nversion = \"1.2.3\"\n"),
         vec![("shale-addon-a".into(), table("[package]\nname = \"shale-addon-a\"\nversion.workspace = true\n")), ("serde_yaml".into(), table("[package]\nname = \"serde_yaml\"\nversion = \"0.9.34+shale-adapter\"\n"))],
