@@ -122,7 +122,8 @@ impl Rig {
         }
     }
 
-    fn invoke(&mut self, action: &str, params: Value) -> Result<Value, RpcError> {
+    /// `invoke` of an action of the account, with the answer as the add-on gave it.
+    pub(super) fn invoke(&mut self, action: &str, params: Value) -> Result<Value, RpcError> {
         let record = self.record();
         self.call(methods::INVOKE, json!({"account": ACCOUNT, "action": action, "params": params, "record": record}))
     }

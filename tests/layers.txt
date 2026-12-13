@@ -245,7 +245,6 @@ board -> drawing
 board -> panels
 busy -> script_live
 calendar -> app
-calendar -> connect
 calendar -> drawing
 callout -> layout
 callout -> thesis

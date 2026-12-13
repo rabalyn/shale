@@ -129,9 +129,10 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
-suites_case "CalDAV code" "calendar::env_tests" src/calendar/ui.rs
-suites_case "CalDAV environment" "calendar::env_tests" tests/caldav-env/caldav-env.sh
+ALL="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
+suites_case "CalDAV code" "addon_caldav::env_tests" src/calendar/ui.rs
+suites_case "CalDAV environment" "addon_caldav::env_tests" tests/caldav-env/caldav-env.sh
+suites_case "the CalDAV add-on, its host-side suite and its helper crate" "addon_caldav::env_tests" src/addon_caldav/env_tests/store.rs
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
 suites_case "mail code (src/mail/)" "mail_env" src/mail/imap.rs
 suites_case "mail environment" "mail_env" tests/mail-env/mail-env.sh
@@ -146,7 +147,7 @@ suites_case "the askpass fake keyring" "forgejo_env" tests/askpass/secret-tool
 suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_tests.rs
 suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
-suites_case "CalDAV and TeX together, in a fixed order" "calendar::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
+suites_case "CalDAV and TeX together, in a fixed order" "addon_caldav::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
 suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs
 suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
 suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
@@ -192,7 +193,7 @@ suites_case "another CI file needs none" "" .forgejo/scripts/check-coverage.sh
 cat > "$TMP/addon-envs.map" <<'MAP'
 # comment line, then a blank one
 
-a tests/a-env/ calendar::env_tests package(shale) & test(/^addon_a::/)
+a tests/a-env/ addon_caldav::env_tests package(shale) & test(/^addon_a::/)
 b tests/b-env/ mail_env
 MAP
 export SHALE_ADDON_ENV_MAP="$TMP/addon-envs.map"
@@ -250,9 +251,9 @@ packages_case "the CI workflow: everything" "--workspace" .forgejo/workflows/ci.
 packages_case "a doc file: everything (any other change tests everything)" "--workspace" docs/a.md
 packages_case "an unmapped env dir: everything" "--workspace" tests/c-env/c.sh
 packages_case "no change at all: everything" "--workspace"
-suites_case "an add-on crate names the suite of its map line" "calendar::env_tests" crates/shale-addon-a/src/lib.rs
+suites_case "an add-on crate names the suite of its map line" "addon_caldav::env_tests" crates/shale-addon-a/src/lib.rs
 suites_case "an add-on's env dir names its suite" "mail_env" tests/b-env/b-env.sh
-suites_case "a core suite and an add-on suite together, no duplicate" "calendar::env_tests mail_env" crates/shale-addon-b/src/x.rs src/calendar/y.rs crates/shale-addon-a/src/z.rs
+suites_case "a core suite and an add-on suite together, no duplicate" "addon_caldav::env_tests mail_env" crates/shale-addon-b/src/x.rs src/calendar/y.rs crates/shale-addon-a/src/z.rs
 unset SHALE_ADDON_ENV_MAP
 packages_case "without a map file an add-on path still selects its package" "-p shale-addon-zz" crates/shale-addon-zz/src/lib.rs
 suites_case "without a map file an add-on path names no suite" "" crates/shale-addon-zz/src/lib.rs
@@ -315,7 +316,7 @@ run_case() {
 }
 CAL_UP="caldav up"
 MAIL_UP="mail up"
-CAL_RUN="cargo test --locked -- --ignored calendar::env_tests --test-threads=1"
+CAL_RUN="cargo test --locked -- --ignored addon_caldav::env_tests --test-threads=1"
 MAIL_RUN="cargo test --locked -- --ignored mail_env --test-threads=1"
 TEX_RUN="cargo test --locked -- --ignored tex_env --test-threads=4"
 FJ_UP="forgejo up"
@@ -329,6 +330,7 @@ MAIL_DOWN="mail reset"
 WARM="cargo test --locked --no-run"
 MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
 ZAM_BUILD="cargo build --locked -p shale-addon-zammad"
+CAL_BUILD="cargo build --locked -p shale-addon-caldav"
 ZAM_UP="zammad up"
 ZAM_RUN="cargo test --locked -- --ignored zammad::env_tests --test-threads=1"
 ZAM_DOWN="zammad reset"
@@ -393,14 +395,14 @@ run_case "without /dev/fuse the Samba suite is skipped and the others still run"
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env smb_fuse_env" SHALE_FUSE_DEVICE=/nonexistent/fuse
 run_case "a Forgejo list starts only the Forgejo stack, no image" \
   "$WARM,$FJ_DOWN,$FJ_UP,$FJ_RUN,$FJ_DOWN" "SHALE_ENV_TESTS_SUITES=forgejo_env"
-run_case "a CalDAV list starts only the CalDAV stack, no image" \
-  "$WARM,$CAL_DOWN,$CAL_UP,$CAL_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=calendar::env_tests"
+run_case "a CalDAV list builds the helper and starts only the CalDAV stack, no image (EXT-198, EXT-199)" \
+  "$WARM,$CAL_BUILD,$CAL_DOWN,$CAL_UP,$CAL_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=addon_caldav::env_tests"
 run_case "a mail list starts only the mail stack, no image" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env"
 run_case "a TeX list starts no stack and builds the image" \
   "$WARM,tex build,$TEX_RUN" "SHALE_ENV_TESTS_SUITES=tex_env"
 run_case "CalDAV and TeX start the CalDAV stack and build the image" \
-  "$WARM,$CAL_DOWN,$CAL_UP,tex build,$CAL_RUN,$TEX_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=calendar::env_tests tex_env"
+  "$WARM,$CAL_BUILD,$CAL_DOWN,$CAL_UP,tex build,$CAL_RUN,$TEX_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=addon_caldav::env_tests tex_env"
 run_case "tex_install and tex_import ask for the image, and run on top of the list" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,tex build,$MAIL_RUN,cargo test --locked -- --ignored tex_install --test-threads=1,cargo test --locked -- --ignored tex_import --test-threads=1,$MAIL_DOWN" \
   "SHALE_ENV_TESTS_SUITES=mail_env" SHALE_ENV_TESTS_TEX_INSTALL=yes SHALE_ENV_TESTS_TEX_IMPORT=yes
@@ -425,7 +427,7 @@ run_case "an extension list runs the environment's setup and its tests, and neit
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
 run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, XWiki, the image, the extension and Matrix (#880)" \
-  "$WARM,$SEED_BUILD,$ZAM_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
+  "$WARM,$SEED_BUILD,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
 # spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
 # `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
 known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
@@ -444,7 +446,7 @@ else
   FAILED=1
 fi
 # spec: DEV-011 (#855): the tag CI names its suites explicitly (narrower than the default of `run`); every one must be a suite `run` knows
-ci_list=$(sed -n 's/^ *SHALE_ENV_TESTS_SUITES: *\(calendar::env_tests .*\)$/\1/p' "$(dirname "$SCRIPT")/../workflows/ci.yml")
+ci_list=$(sed -n 's/^ *SHALE_ENV_TESTS_SUITES: *\(addon_caldav::env_tests .*\)$/\1/p' "$(dirname "$SCRIPT")/../workflows/ci.yml")
 ci_bad=""
 for k in $ci_list; do case " $(printf "%s " $known) " in *" $k "*) ;; *) ci_bad="$ci_bad $k" ;; esac; done
 if [ -n "$ci_list" ] && [ -z "$ci_bad" ]; then
@@ -557,7 +559,7 @@ par_run() {
   EVENTS="$SCENARIO/events"
   local t0 t1
   t0=$(date +%s%N)
-  OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
+  OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/pbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" \
     SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
@@ -577,7 +579,7 @@ nopos() { local p; p=$(pos "$1"); echo "${p:-0}"; }
 # (S = FAKE_SLEEP; a big S keeps a loaded machine's start-up and polling overhead, #659, small against the gap)
 S=1
 par_run "all" FAKE_SLEEP=$S
-check "run: all seven suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start calendar::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS" && grep -qx "start zammad::env_tests --test-threads=1" "$EVENTS"'
+check "run: all seven suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start addon_caldav::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS" && grep -qx "start zammad::env_tests --test-threads=1" "$EVENTS"'
 # sequential: 3 helpers (3 S) + the two warm-ups (2 S) + 6 suites of 3 S (18 S) = 23 S = 23 s;
 # at the same time: helpers S + warm-ups 2 S + suites 3 S = 6 S = 6 s plus the polling.
 # The bound 12 S (about half of the sum) sits in the middle: measured 7.4 s, so 4 s of extra overhead are fine, and the sum (23 s) fails by far.
@@ -586,28 +588,28 @@ check "run: the stacks, the image and the suites go at the same time (about as l
 check "run: every helper started before the first suite and ended before it (the suites wait for the stacks)" '
   [ "$(nopos "begin caldav up")" -gt 0 ] && [ "$(nopos "begin mail up")" -gt 0 ] && [ "$(nopos "begin tex build")" -gt 0 ] &&
   [ "$(nopos "begin tex build")" -lt "$(nopos "finish caldav up")" ] && [ "$(nopos "begin mail up")" -lt "$(nopos "finish caldav up")" ] &&
-  [ "$(nopos "finish caldav up")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ] &&
+  [ "$(nopos "finish caldav up")" -lt "$(nopos "start addon_caldav::env_tests --test-threads=1")" ] &&
   [ "$(nopos "finish mail up")" -lt "$(nopos "start mail_env --test-threads=1")" ] &&
   [ "$(nopos "finish tex build")" -lt "$(nopos "start tex_env --test-threads=4")" ]'
 check "run: the suites overlap (all started before the first ended)" '
-  [ "$(nopos "start tex_env --test-threads=4")" -lt "$(nopos "end calendar::env_tests")" ] && [ "$(nopos "start mail_env --test-threads=1")" -lt "$(nopos "end calendar::env_tests")" ]'
+  [ "$(nopos "start tex_env --test-threads=4")" -lt "$(nopos "end addon_caldav::env_tests")" ] && [ "$(nopos "start mail_env --test-threads=1")" -lt "$(nopos "end addon_caldav::env_tests")" ]'
 # each log is printed on its own, in one piece
 check "run: the output of a suite is not interleaved with another one" '
   [ "$(printf "%s\n" "$OUT" | grep "^out " | awk "{print \$2}" | uniq | wc -l)" = 7 ] && [ "$(printf "%s\n" "$OUT" | grep -c "^out ")" = 21 ]'
 check "run: every log has a heading with its exit code" '
-  printf "%s\n" "$OUT" | grep -q "^===== calendar::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== forgejo_env: exit 0"'
+  printf "%s\n" "$OUT" | grep -q "^===== addon_caldav::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== forgejo_env: exit 0"'
 
 # one suite fails: the others still end and are reported, and the failing one is named
 par_run "one failing" FAKE_SLEEP=0.1 FAKE_FAIL=mail_env
 check "run: a failing suite fails the run and is named" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^FAILED suites: mail_env$"'
 check "run: the other suites still ran to the end and are reported with their results" '
-  grep -qx "end calendar::env_tests" "$EVENTS" && grep -qx "end tex_env" "$EVENTS" &&
-  printf "%s\n" "$OUT" | grep -q "^===== calendar::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" &&
+  grep -qx "end addon_caldav::env_tests" "$EVENTS" && grep -qx "end tex_env" "$EVENTS" &&
+  printf "%s\n" "$OUT" | grep -q "^===== addon_caldav::env_tests: exit 0" && printf "%s\n" "$OUT" | grep -q "^===== tex_env: exit 0" &&
   printf "%s\n" "$OUT" | grep -q "^===== mail_env: exit 1" && printf "%s\n" "$OUT" | grep -q "test result: FAILED"'
-par_run "two failing" FAKE_SLEEP=0 FAKE_FAIL=calendar::env_tests SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env"
-check "run: a suite that fails and one that passes: only the failing one is named" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^FAILED suites: calendar::env_tests$"'
+par_run "two failing" FAKE_SLEEP=0 FAKE_FAIL=addon_caldav::env_tests SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env"
+check "run: a suite that fails and one that passes: only the failing one is named" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^FAILED suites: addon_caldav::env_tests$"'
 # a suite that ran no test (a filter that matches nothing) is a failure of that suite
-par_run "no test" FAKE_NONE=mail_env SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env"
+par_run "no test" FAKE_NONE=mail_env SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env"
 check "run: a suite that ran no test fails on its own, as before" '[ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "^no mail_env test passed$" && printf "%s\n" "$OUT" | grep -q "^FAILED suites: mail_env$"'
 
 # a stack that does not come up: the other parts of the start are waited for, the status of the stacks is shown, no suite starts
@@ -625,7 +627,7 @@ par_run "warm-up" FAKE_SLEEP=0.05
 check "run: the warm-up cargo test --locked --no-run runs before any suite and after the stacks and the image" '
   [ "$CODE" = 0 ] && [ "$(grep -c "^warmup begin$" "$EVENTS")" = 1 ] && [ "$(nopos "warmup end")" -gt 0 ] &&
   [ "$(nopos "finish tex build")" -lt "$(nopos "warmup begin")" ] && [ "$(nopos "finish caldav up")" -lt "$(nopos "warmup begin")" ] &&
-  [ "$(nopos "warmup end")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ] &&
+  [ "$(nopos "warmup end")" -lt "$(nopos "start addon_caldav::env_tests --test-threads=1")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start mail_env --test-threads=1")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start tex_env --test-threads=4")" ]'
 check "run: a successful warm-up does not print its log" '! printf "%s\n" "$OUT" | grep -q "warmup log line"'
@@ -650,13 +652,13 @@ check "run: a failing build of the seeding tool fails the run, shows its log and
 # spec: DEV-011 (#1087): the builds run before any stack starts when SHALE_ENV_TESTS_BUILD_FIRST=yes (the tag CI: rustc was killed
 # next to the running stacks on the arm64 runner), after the stacks are up by default (a landing keeps the overlap of the stack starts)
 par_run "build first" SHALE_ENV_TESTS_BUILD_FIRST=yes
-check "run: with BUILD_FIRST=yes the warm-up, the seeding tool build and the Zammad helper build end before the first stack helper begins" '
-  [ "$CODE" = 0 ] && [ "$(nopos "warmup end")" -gt 0 ] && [ "$(grep -cx "seed build" "$EVENTS")" = 2 ] &&
+check "run: with BUILD_FIRST=yes the warm-up, the seeding tool build and the Zammad and CalDAV helper builds end before the first stack helper begins" '
+  [ "$CODE" = 0 ] && [ "$(nopos "warmup end")" -gt 0 ] && [ "$(grep -cx "seed build" "$EVENTS")" = 3 ] &&
   first_up=$(grep -nE "^begin (caldav|mail|tex|forgejo|smb|zammad|paperless|xwiki) (up|build|fuse-mount)$" "$EVENTS" | head -n 1 | cut -d: -f1) &&
   [ -n "$first_up" ] && [ "$(nopos "warmup end")" -lt "$first_up" ] &&
   [ "$(grep -nx "seed build" "$EVENTS" | tail -n 1 | cut -d: -f1)" -lt "$first_up" ]'
 check "run: with BUILD_FIRST=yes the suites still start after the stacks are up" '
-  [ "$(nopos "finish caldav up")" -lt "$(nopos "start calendar::env_tests --test-threads=1")" ]'
+  [ "$(nopos "finish caldav up")" -lt "$(nopos "start addon_caldav::env_tests --test-threads=1")" ]'
 par_run "build first failing" SHALE_ENV_TESTS_BUILD_FIRST=yes FAKE_FAIL_WARMUP=yes
 check "run: with BUILD_FIRST=yes a failing warm-up starts no stack and no suite" '
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo warm-up .* failed" && ! grep -q "^begin .* up" "$EVENTS" && ! grep -q "^start " "$EVENTS"'
@@ -707,7 +709,7 @@ echo "child got through" >> "$LOG"
 CHILD
 
 lt_run() { # runs `env-tests.sh run podman` in the copy, in the background; $1 is the log
-  (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 SHALE_ENV_TESTS_SUITES="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
+  (cd "$LT" && PATH="$LT/lbin:$PATH" LOG="$1" SHALE_ENV_TESTS_TEX_THREADS=1 SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env" sh .forgejo/scripts/env-tests.sh run podman > "$1.out" 2>&1; echo $? > "$1.rc") &
 }
 lt_wait_for() { # <file> <text>: up to 30 s (a landing runs this beside everything else)
   i=0; while [ "$i" -lt 300 ]; do grep -Fq -- "$2" "$1" 2>/dev/null && return 0; i=$((i + 1)); sleep 0.1; done; return 1

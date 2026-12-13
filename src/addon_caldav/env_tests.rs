@@ -14,7 +14,7 @@
 //! Trust: the server's certificate is made by `setup-certs.sh`; here it is trusted as an extra authority by test code only
 //! (`http_curl::TEST_CA`, handed to curl as `--cacert`). The production client has no such switch (CALENV-002).
 //!
-//! The tests share one server, so they take turns (`TURN`). Every event they make has a unique UID starting with `caldav-env-`; each test
+//! The cases of the calendar store over the add-on are in `store` and `drag` (below). The tests share one server, so they take turns (`TURN`). Every event they make has a unique UID starting with `caldav-env-`; each test
 //! removes what it made, and the next test first removes what a failed earlier run left. The seeded events are only read.
 
 use super::rig::{Mode, Rig};
@@ -172,6 +172,11 @@ macro_rules! both {
         }
     };
 }
+
+// the calendar store over the add-on (the views, saving, moving, the drag and the undo, the stop of a sync): the cases of `calendar::env_tests` that moved here
+// with the removal of the host's CalDAV client (EXT-199)
+mod drag;
+mod store;
 
 fn discovers_and_loads_the_seeded_calendars(mode: Mode) {
     let _env = Env::start();

@@ -8,7 +8,7 @@ src/broker/peer.rs | Some(std::process::id()), "the child's parent | test data: 
 src/broker/tests.rs | e.set_peer(std::process::id()) | test data: the process ID of the allowed peer, not a path
 src/broker/tests.rs | write_peer(&mut parent_in, std::process::id()) | test data: the process ID sent to the broker, not a path
 src/calendar/dialog.rs | @shale", std::process::id() | production: the UID of a new event
-src/calendar/env_tests.rs | @shale.test", std::process::id() | test data: the UID of an event on the real CalDAV server, not a path
+src/addon_caldav/env_tests.rs | @shale.test", std::process::id() | test data: the UID of an event on the real CalDAV server, not a path
 src/env_lock/unix.rs | let token = format!("{}-{nanos:x}", std::process::id()) | production: the token of the lock file
 src/git/host/forgejo_fixture_tests.rs | format!("{prefix}-{}-{n}", std::process::id()) | test data: the name of a repository on the real Forgejo server, not a path
 src/import/docx.rs | .import-docx- | production: the scratch folder of an import
