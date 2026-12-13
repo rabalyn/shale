@@ -293,3 +293,43 @@ fn tex_env_the_guide_sample_thesis_compiles_with_tuda() {
     let (pages, tex) = compile_guide_sample(&set, "thesis", &[("department", "ce"), ("reviewer", "Prof. Sample Supervisor")], None);
     check_guide_sample("tuda thesis", &pages, &tex);
 }
+
+/// A book of two chapters that refer to each other, to a section and to an equation, compiled with the headings numbered or
+/// not: the text of its PDF without spaces, what the compile says, and the `main.tex`.
+fn compile_referring_book(numbered: bool) -> (String, Vec<String>, String) {
+    use super::writer_tests::temp_vault;
+    let set = thesis_set_in(Language::En);
+    let files: [(&str, &[u8]); 3] = [
+        ("Book/Book.md", b"---\ntitle: The Book\norder: [One, Two]\nlanguage: en\n---\nThe book starts with @sec:one.\n"),
+        ("Book/One.md", b"# One {#sec:one}\n\nSee @sec:two.\n\n$$ a = b $$ {#eq:e}\n"),
+        ("Book/Two.md", b"# Two {#sec:two}\n\n## Inner {#sec:inner}\n\nBack to @sec:one, @sec:inner and @eq:e.\n"),
+    ];
+    let (v, _dir) = temp_vault(if numbered { "refs-env-on" } else { "refs-env-off" }, &files);
+    let plan = crate::pdf::book::plan(&v, std::path::Path::new("Book")).unwrap();
+    let opts = ExportOptions { numbered_headings: numbered, ..ExportOptions::for_note() };
+    let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind: &set.kinds[0].1, fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"));
+    let engine = container_engine(&mounted_root());
+    let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let text: String = page_texts(out.output.pdf).concat().chars().filter(|c| !c.is_whitespace()).collect();
+    (text, out.output.warnings, doc.tex)
+}
+
+// spec: BOOK-032, BOOK-014, BOOK-020
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_a_book_refers_to_its_chapters_by_number_when_numbered_and_by_title_when_not() {
+    crate::env_lock::hold();
+    // numbered: the contents have the chapters' numbers, a reference prints the word and the number, the equations count per chapter
+    let (text, warnings, tex) = compile_referring_book(true);
+    for want in ["1One", "2Two", "Thebookstartswith", "SeeChapter2.", "Chapter1,Section2.1", "(1.1)"] {
+        assert!(text.contains(want), "{want} is not in the PDF text:\n{text}\n--- main.tex:\n{tex}");
+    }
+    assert!(!text.contains("??") && !text.contains("Rerun") && !warnings.iter().any(|w| w.contains("undefined") || w.contains("stale")), "an unresolved reference: {warnings:?}\n{text}\n{tex}");
+    // not numbered: no `??`, the title where the number would be, no `0.1`, and the equations count on
+    let (text, warnings, tex) = compile_referring_book(false);
+    for want in ["Thebookstartswith", "SeeTwo.", "BacktoOne,Inner", "(1)"] {
+        assert!(text.contains(want), "{want} is not in the PDF text:\n{text}\n--- main.tex:\n{tex}");
+    }
+    assert!(!text.contains("??") && !text.contains("0.1") && !text.contains("Rerun") && !warnings.iter().any(|w| w.contains("undefined") || w.contains("stale")), "an unresolved reference or a count within a chapter without number: {warnings:?}\n{text}\n{tex}");
+}

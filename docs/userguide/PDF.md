@@ -831,6 +831,11 @@ the LaTeX export of the folder) is **one document**:
   language for every chapter; the same properties in a chapter are ignored.
 - **References** find their label in any note of the book: `@fig:results` in chapter 1 can name a figure of
   chapter 4 and is written "Figure 4.2" (a link in the PDF).
+  The LaTeX export of a book follows the setting **Number headings** (Settings, Editor): with it off the
+  chapters have no numbers, so a reference to a chapter or section is written with its **title** (a link), never
+  `??`, the figures, tables and equations count on from 1 instead of per chapter (the export says so), and each
+  chapter title is the running head of its pages. The headings of the front matter (abstract, declaration) have
+  no numbers either way and are referred to by their title.
 - **One bibliography** for all the chapters: the top note's `bibliography:` (or the vault's default). A key cited
   in several chapters is one entry, only cited keys are printed, and the numbers of a numeric style follow the
   first citation in the whole book. The list is printed after the last chapter, in the contents, or where a

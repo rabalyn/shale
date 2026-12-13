@@ -284,6 +284,22 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // the book's numbering, whatever a note's own front matter says (BOOK-006)
     let (numbered, toc) = (req.opts.numbered_headings, req.opts.toc);
     let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(t)));
+    // the headings that have no number: a reference to one prints its title and its label is an anchor (BOOK-032).
+    // Known before the text is written, because a reference may come before its heading.
+    for s in &secs {
+        let th = &theses[s.seg];
+        let chapter = s.role == Role::Chapter && s.part != LabelRole::Front;
+        if let Some(h) = s.title_heading.as_deref().filter(|_| !(numbered && s.part != LabelRole::Front)) {
+            th.mark_unnumbered(h);
+        }
+        if !(numbered && chapter) {
+            for b in &s.blocks {
+                if let Block::Heading { text, .. } = b {
+                    th.mark_unnumbered(text);
+                }
+            }
+        }
+    }
     // one list of files for all notes: the work folder's files are named by it, so they never collide
     let files = RefCell::new(Files::default());
     files.borrow_mut().warnings.extend(web_warnings);
@@ -310,7 +326,9 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     // A top note that is only list markers (or nothing) has no text to start a page: the lists are chapters
     // of their own, and a break before them would leave an empty page with a stray running head (TEX-051)
     let intro_has_text = secs.iter().find(|s| s.role == Role::Intro).is_none_or(|s| s.blocks.iter().any(|b| !matches!(b, Block::Marker(_))));
-    if (toc || !lists.is_empty()) && req.opts.toc_break && intro_has_text {
+    let contents = toc || !lists.is_empty();
+    let intro_starts_page = contents && req.opts.toc_break && intro_has_text;
+    if intro_starts_page {
         main.push_str(super::body::NEW_PAGE);
     }
     let (mut main_started, mut appendix_started) = (!has_front, false);
@@ -349,6 +367,9 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
             main.push_str(&format!("{}\\begin{{abstract}}\n", anchor_named(&s.anchor)));
         }
         match s.role {
+            // the text of the top folder note has no heading that sets the running head: on a page of its own it has none,
+            // not the contents' (BOOK-032)
+            Role::Intro if book && intro_has_text && (intro_starts_page || !contents) => main.push_str(&format!("{}\\markboth{{}}{{}}\n", anchor_named(&s.anchor))),
             Role::Intro => main.push_str(&format!("{}\n", anchor_named(&s.anchor))),
             _ if abstract_env => {}
             _ => {

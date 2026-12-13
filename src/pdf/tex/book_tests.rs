@@ -64,7 +64,9 @@ fn the_introduction_of_a_latex_book_starts_a_page_after_the_contents_unless_aske
     let (v, _dir) = handbook("tocbreak");
     for kind_id in ["thesis", "pub"] {
         let on = tex_of(&v, kind_id, &ExportOptions::for_note());
-        assert!(on.contains("\\tableofcontents\n\\newpage\n\n\\shaleanchor{shale-1}\nIntro text"), "{kind_id}: {on}");
+        // a book has no heading that sets the running head of the introduction's page: it is emptied (BOOK-032)
+        let mark = if kind_id == "thesis" { "\\markboth{}{}" } else { "" };
+        assert!(on.contains(&format!("\\tableofcontents\n\\newpage\n\n\\shaleanchor{{shale-1}}{mark}\nIntro text")), "{kind_id}: {on}");
         assert_eq!(on.matches("\\tableofcontents").count(), 1);
         let off = tex_of(&v, kind_id, &ExportOptions { toc_break: false, ..ExportOptions::for_note() });
         assert!(off.contains("\\tableofcontents\n\\shaleanchor{shale-1}\nIntro text") && !off.contains("\\newpage"), "{kind_id}: {off}");
@@ -80,13 +82,13 @@ fn a_book_kind_has_parts_for_the_subfolders_chapters_for_the_notes_and_the_headi
     let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
     // the reading order by name: Appendix, Getting started, R&D (Deep, Lists); the intro first
     let order = [
-        "\\maketitle\n\\tableofcontents\n\\newpage\n\n\\shaleanchor{shale-1}\nIntro text",
+        "\\maketitle\n\\tableofcontents\n\\newpage\n\n\\shaleanchor{shale-1}\\markboth{}{}\nIntro text",
         "\\section*{Intro head}\\shaleanchor{shale-1-1}\n\n",
         "\\chapter{Appendix}\\shaleanchor{shale-2}\n\nThe end",
         "\\chapter{Getting started}\\shaleanchor{shale-3}\n\nStart here",
         "\\section{First steps}\\shaleanchor{shale-3-1}\n",
         "\\part{R\\&D}\\shaleanchor{shale-4}\n\nPart intro text",
-        "\\chapter*{Note on the part}\\shaleanchor{shale-4-1}\n\n",
+        "\\chapter*{Note on the part}\\shaleanchor{shale-4-1}\n\\markboth{Note on the part}{Note on the part}\n\n",
         "\\chapter{Deep}\\shaleanchor{shale-5}\n",
         "\\section{x}\\shaleanchor{shale-6}\n\n\\subsection{In x}\\shaleanchor{shale-6-1}\n",
         "\\chapter{Lists}\\shaleanchor{shale-7}\n\n\\section{Bullets}\\shaleanchor{shale-7-1}\n\n\\subsection{Deeper}\\shaleanchor{shale-7-2}\n",
@@ -160,7 +162,7 @@ fn the_books_numbering_and_contents_decide_and_a_notes_own_switch_does_not() {
         assert!(tex.contains(want), "{want:?} in\n{tex}");
     }
     // a folder note's headings are never in the contents
-    assert!(tex.contains("\\chapter*{Note on the part}\\shaleanchor{shale-4-1}\n\n") && !tex.contains("{Note on the part}\n\\addcontentsline"), "{tex}");
+    assert!(tex.contains("\\chapter*{Note on the part}\\shaleanchor{shale-4-1}\n\\markboth{Note on the part}{Note on the part}\n\n") && !tex.contains("{Note on the part}\n\\addcontentsline"), "{tex}");
     // no contents: no \tableofcontents and nothing added to it
     let tex = tex_of(&v, "thesis", &ExportOptions { numbered_headings: false, toc: false, ..ExportOptions::for_note() });
     assert!(!tex.contains("\\tableofcontents") && !tex.contains("\\addcontentsline") && !tex.contains("tocdepth"), "{tex}");
@@ -475,4 +477,99 @@ fn edit_186_a_latex_book_has_the_web_images_of_the_cache_as_files_with_the_box_t
     assert_eq!(on.warnings.iter().filter(|w| w.contains(miss)).count(), 1, "{:?}", on.warnings);
     let off = write(false);
     assert!(!off.tex.contains("\\includegraphics") && off.files.is_empty() && !off.warnings.iter().any(|w| w.contains("could not be included")), "{:?}", off.warnings);
+}
+
+/// A book of two chapters that refer to each other and to a section, an abstract and an equation (BOOK-032, #1297): the
+/// introduction of the top folder note is only a reference.
+fn referring_book(tag: &str) -> (Vault, TestDir) {
+    vault(
+        tag,
+        &[
+            ("Book/index.md", b"---\ntitle: The Book\n---\nThe first chapter is @sec:one.\n"),
+            ("Book/Abstract.md", b"---\nthesis-part: abstract\n---\n# Abstract {#sec:abstract}\n\nShort.\n"),
+            ("Book/One.md", b"# One {#sec:one}\n\nSee @sec:two and @sec:abstract.\n\n$$ a = b $$ {#eq:e}\n"),
+            ("Book/Two.md", b"# Two {#sec:two}\n\n## Inner {#sec:inner}\n\nBack to @sec:one, @sec:inner and @eq:e, as [@sec:one; @sec:two].\n"),
+        ],
+    )
+}
+
+// spec: BOOK-032
+#[test]
+fn book_032_with_numbering_off_a_reference_to_a_heading_prints_its_title_and_its_label_is_an_anchor() {
+    let (v, _dir) = referring_book("refs-off");
+    let tex = tex_of(&v, "thesis", &ExportOptions { numbered_headings: false, ..ExportOptions::for_note() });
+    // a `\label` after a starred heading has no number to name, so `\cref` would print `??`
+    assert!(!tex.contains("\\label{sec:") && !tex.contains("\\cref{sec:") && !tex.contains("\\labelcref{sec:"), "{tex}");
+    for want in [
+        "\\chapter*{One}",
+        "\\shaleanchor{sec:one}",
+        "\\shaleanchor{sec:two}",
+        "\\shaleanchor{sec:inner}",
+        // the introduction's text and the chapters' texts
+        "The first chapter is \\hyperlink{sec:one}{One}.",
+        "See \\hyperlink{sec:two}{Two} and \\hyperlink{sec:abstract}{Abstract}.",
+        "Back to \\hyperlink{sec:one}{One}, \\hyperlink{sec:inner}{Inner}",
+        // a group of references is the titles, one after the other
+        "\\hyperlink{sec:one}{One}, \\hyperlink{sec:two}{Two}",
+    ] {
+        assert!(tex.contains(want), "{want:?} in\n{tex}");
+    }
+    // an equation is still numbered by the class and referred to by number
+    assert!(tex.contains("\\label{eq:e}") && tex.contains("\\cref{eq:e}"), "{tex}");
+}
+
+// spec: BOOK-032
+#[test]
+fn book_032_with_numbering_on_only_the_headings_without_a_number_are_referred_to_by_title() {
+    let (v, _dir) = referring_book("refs-on");
+    let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
+    for want in [
+        "\\label{sec:one}",
+        "\\label{sec:two}",
+        "\\label{sec:inner}",
+        "The first chapter is \\cref{sec:one}.",
+        "See \\cref{sec:two} and \\hyperlink{sec:abstract}{Abstract}.",
+        "\\cref{sec:one,sec:two}",
+        // the abstract is front matter: starred whatever the numbering, so its label is an anchor
+        "\\chapter*{Abstract}",
+        "\\shaleanchor{sec:abstract}",
+    ] {
+        assert!(tex.contains(want), "{want:?} in\n{tex}");
+    }
+    assert!(!tex.contains("\\label{sec:abstract}"), "{tex}");
+}
+
+// spec: BOOK-032, BOOK-020
+#[test]
+fn book_032_a_book_without_numbers_counts_its_floats_on_and_says_so() {
+    let (v, _dir) = referring_book("floats-off");
+    let doc = write_as(&v, "thesis", &ExportOptions { numbered_headings: false, ..ExportOptions::for_note() }, &[("author", "Ada")]).unwrap();
+    // `\chapter*` does not count, so per chapter would be `0.1`
+    assert!(doc.tex.contains("\\counterwithout{equation}{chapter}"), "{}", doc.tex);
+    let said = "The headings of the book are not numbered, so its figures, tables and equations are numbered continuously, not per chapter";
+    assert!(doc.warnings.iter().any(|w| w == said), "{:?}", doc.warnings);
+    // numbering on: per chapter, the class's own way, and nothing to say
+    let doc = write_as(&v, "thesis", &ExportOptions::for_note(), &[("author", "Ada")]).unwrap();
+    assert!(!doc.tex.contains("\\counterwithout") && !doc.warnings.iter().any(|w| w == said), "{:?}\n{}", doc.warnings, doc.tex);
+    // numbering off and `float-numbering: continuous` asked for: the same, without the warning
+    let (v2, _dir2) = vault("floats-off-continuous", &[("Book/index.md", b"---\nfloat-numbering: continuous\n---\n"), ("Book/One.md", b"# One\n\n$$ a = b $$ {#eq:e}\n")]);
+    let doc = write_as(&v2, "thesis", &ExportOptions { numbered_headings: false, ..ExportOptions::for_note() }, &[("author", "Ada")]).unwrap();
+    assert!(doc.tex.contains("\\counterwithout{equation}{chapter}") && !doc.warnings.iter().any(|w| w == said), "{:?}", doc.warnings);
+}
+
+// spec: BOOK-032
+#[test]
+fn book_032_a_starred_chapter_sets_the_running_head_and_the_text_after_the_contents_has_none() {
+    let (v, _dir) = referring_book("heads");
+    let tex = tex_of(&v, "thesis", &ExportOptions { numbered_headings: false, ..ExportOptions::for_note() });
+    // the chapter's title is the head, after its listing in the contents; `\chapter*` alone keeps the one of the page before
+    assert!(tex.contains("\\chapter*{One}\\shaleanchor{shale-3}\\shaleanchor{sec:one}\n\\addcontentsline{toc}{chapter}{One}\n\\markboth{One}{One}\n"), "{tex}");
+    // the top folder note's text, on the page after the contents, is not under "Inhaltsverzeichnis"
+    assert!(tex.contains("\\newpage\n\n\\shaleanchor{shale-1}\\markboth{}{}\nThe first chapter"), "{tex}");
+    // numbered chapters set it themselves
+    let tex = tex_of(&v, "thesis", &ExportOptions::for_note());
+    assert!(tex.contains("\\chapter{One}") && !tex.contains("\\chapter*{One}"), "{tex}");
+    // an article has no chapters and no mark to set
+    let tex = tex_of(&v, "report", &ExportOptions { numbered_headings: false, ..ExportOptions::for_note() });
+    assert!(!tex.contains("\\markboth"), "{tex}");
 }

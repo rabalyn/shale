@@ -491,7 +491,8 @@ const CLASSES: &str = "# Abstract {.abstract}\n\nA short abstract.\n\n# Declarat
 fn tex_049_the_class_of_a_heading_makes_it_the_abstract_an_unnumbered_declaration_or_the_appendix() {
     let t = note_as(CLASSES, "pub", &ExportOptions::for_note(), SetSettings::default()).tex;
     in_order(&t, &["\\begin{abstract}", "A short abstract.", "\\end{abstract}", "\\section*{Declaration}", "Own work.", "\\section{Introduction}", "\\appendix\n\\section{Notes}"]);
-    assert!(t.contains("\\addcontentsline{toc}{section}{Declaration}") && t.contains("\\label{sec:decl}"), "{t}");
+    assert!(t.contains("\\addcontentsline{toc}{section}{Declaration}") && t.contains("\\shaleanchor{sec:decl}") && !t.contains("\\label{sec:decl}"), "an unnumbered heading has no number to refer to: its label is an anchor (BOOK-032)\n{t}");
+    assert!(t.contains("see \\hyperlink{sec:decl}{Declaration}."), "the reference prints the title (BOOK-032)\n{t}");
     assert!(!t.contains("{.") && !t.contains("\\section{Abstract}"), "the class is not text: {t}");
     // a book class: unnumbered chapters
     let t = note_as(CLASSES, "thesis", &ExportOptions::for_note(), SetSettings::default()).tex;

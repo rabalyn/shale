@@ -88,6 +88,9 @@ pub struct Thesis {
     glossary_used: Cell<bool>,
     numbered_used: Cell<bool>,
     floats_used: Cell<bool>,
+    /// the IDs of the section labels whose heading has no number (numbering off, front matter, a folder note's headings):
+    /// `\label` has nothing to refer to there, so the label is an anchor and a reference prints the title (BOOK-032)
+    unnumbered: RefCell<HashSet<String>>,
     /// the book of its own the document is (BOOK-026, #773): 0 is the exported book. A nested book has its labels
     /// with a prefix and its bibliography in a `refsection` of its own.
     seg: usize,
@@ -139,8 +142,15 @@ impl Thesis {
         let lang = Lang::property(i.top).unwrap_or(set_lang);
         let style = i.opts.thesis.style.or_else(|| Style::property(i.top)).or_else(|| Style::named(&i.set.settings.citation_style)).unwrap_or_default();
         let (k, s) = (i.kind, &i.set.settings);
-        let numbering = Numbering::property(i.top).unwrap_or(if i.book { Numbering::PerChapter } else { Numbering::Continuous });
+        let mut numbering = Numbering::property(i.top).unwrap_or(if i.book { Numbering::PerChapter } else { Numbering::Continuous });
         let mut warnings = i.bib_messages;
+        // a book whose chapters have no numbers has nothing to count the floats within: they count on (BOOK-032)
+        if i.book && !i.opts.numbered_headings && numbering == Numbering::PerChapter {
+            numbering = Numbering::Continuous;
+            if i.seg == 0 && i.labels.entries.iter().any(|e| matches!(e.kind, Kind::Figure | Kind::Table | Kind::Equation)) {
+                warnings.push("The headings of the book are not numbered, so its figures, tables and equations are numbered continuously, not per chapter".to_string());
+            }
+        }
         // a book says it with the names of its notes (BOOK-020, `Thesis::book_warnings`)
         if !i.book {
             for d in &i.labels.duplicates {
@@ -173,6 +183,7 @@ impl Thesis {
             glossary_used: Cell::new(false),
             numbered_used: Cell::new(false),
             floats_used: Cell::new(false),
+            unnumbered: RefCell::default(),
             seg: i.seg,
             biblatex_for_nested: Cell::new(false),
         }
@@ -274,8 +285,20 @@ impl Thesis {
         if !self.known(kind, id) || !self.written.borrow_mut().insert((kind, id.to_string())) {
             return None;
         }
+        // a heading without a number is a place to link to, not a number to refer to (BOOK-032)
+        if kind == Kind::Section && self.unnumbered.borrow().contains(id) {
+            return Some(format!("\\shaleanchor{{{}{}:{id}}}", self.label_prefix(), kind.prefix()));
+        }
         self.numbered_used.set(true);
         Some(format!("\\label{}{{{}{}:{id}}}", if appendix { "[appendix]" } else { "" }, self.label_prefix(), kind.prefix()))
+    }
+
+    /// Say that this heading line (`## Method {#sec:method}`) is printed without a number, before any reference to it is
+    /// written: a reference to it prints its title and its label is an anchor (BOOK-032).
+    pub fn mark_unnumbered(&self, heading: &str) {
+        if let Some(id) = section_id(heading) {
+            self.unnumbered.borrow_mut().insert(id);
+        }
     }
 
     /// The label a heading line ends with (`## Method {#sec:method}`) as `\label`, and the text
@@ -287,8 +310,7 @@ impl Thesis {
     /// [`Thesis::heading`] of the title line of an appendix chapter (`appendix`): its label has the
     /// type of an appendix.
     pub fn heading_as(&self, text: &str, appendix: bool) -> (String, String) {
-        let id = text.rfind("{#").and_then(|at| citations::parse_label(&text[at..]).filter(|(kind, _, len)| *kind == Kind::Section && at + len == text.trim_end().len()).map(|(_, id, _)| id));
-        let label = id.and_then(|id| self.label_typed(Kind::Section, &id, appendix)).unwrap_or_default();
+        let label = section_id(text).and_then(|id| self.label_typed(Kind::Section, &id, appendix)).unwrap_or_default();
         (crate::markdown::labels::without_labels(text), label)
     }
 
@@ -396,12 +418,31 @@ impl Thesis {
 
     fn refer(&self, g: &Group) -> Option<String> {
         let mut ids = Vec::new();
+        // the title of a section that has no number: its `\hyperlink` prints it (BOOK-032)
+        let mut titles: Vec<Option<String>> = Vec::new();
         for i in &g.items {
             let Target::Reference { kind, id } = &i.target else { return None };
             if !self.known(*kind, id) {
                 return None;
             }
             ids.push(format!("{}{}:{id}", self.label_prefix(), kind.prefix()));
+            let unnumbered = *kind == Kind::Section && self.unnumbered.borrow().contains(id);
+            titles.push(unnumbered.then(|| self.labels.get(*kind, id).map(|e| tex_escape(&e.caption)).unwrap_or_default()));
+        }
+        if titles.iter().any(Option::is_some) {
+            let parts: Vec<String> = g
+                .items
+                .iter()
+                .zip(ids.iter().zip(&titles))
+                .map(|(i, (name, title))| match title {
+                    Some(title) => format!("\\hyperlink{{{name}}}{{{title}}}"),
+                    None => {
+                        self.refs_used.set(true);
+                        format!("\\{}{{{name}}}", if i.suppress_author { "labelcref" } else { "cref" })
+                    }
+                })
+                .collect();
+            return Some(parts.join(", "));
         }
         self.refs_used.set(true);
         let alone = g.items.iter().all(|i| i.suppress_author);
@@ -576,6 +617,12 @@ impl Thesis {
         }
         t
     }
+}
+
+/// The ID of the section label a heading line ends with (`## Method {#sec:method}`).
+fn section_id(text: &str) -> Option<String> {
+    let at = text.rfind("{#")?;
+    citations::parse_label(&text[at..]).filter(|(kind, _, len)| *kind == Kind::Section && at + len == text.trim_end().len()).map(|(_, id, _)| id)
 }
 
 /// The label of an abbreviation or a term in the TeX of the export: letters and digits as they are,
