@@ -46,8 +46,12 @@ use headless::HeadlessBrowser;
 
 /// How long a sign-in through the real pages may take (a guard against a hang).
 const SIGN_IN: Duration = Duration::from_secs(120);
-/// The rounds of the window's frame that `listen` counts for a second.
-const ROUNDS_A_SECOND: u64 = 50;
+/// The rounds of the window's frame that `listen` counts for a second: each waits for the next event for a tenth of a second at most (a bound for a round in which
+/// nothing comes, which is what a test that looks at what did not happen is about, never a measure).
+const ROUNDS_A_SECOND: u64 = 10;
+const QUIET: Duration = Duration::from_millis(100);
+/// How long a round waits for the next event when the test waits for something: the guard against a hang, the same two minutes as the tests'.
+const GUARD: Duration = Duration::from_secs(120);
 
 /// Starts the helper the way the app does on Linux: a child process behind the broker, in the sandbox.
 struct Brokered {
@@ -87,8 +91,32 @@ fn patient() -> Timing {
     Timing { heartbeat: Duration::from_secs(1), heartbeat_timeout: Duration::from_secs(60), ..super::testkit::quick() }
 }
 
-fn waker() -> crate::chat::Waker {
-    Arc::new(|| {})
+/// What the window's waker does here: counts the wake-ups of the helper's host, of the link, of the inbox and of the backend's workers, and lets a round that waits
+/// for the next event go on at once. A round takes the count before it looks and waits for a change of it, so a wake-up between the look and the wait is not lost.
+#[derive(Default)]
+struct Wake {
+    count: Mutex<u64>,
+    changed: std::sync::Condvar,
+}
+
+impl Wake {
+    fn count(&self) -> u64 {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn waker(self: &Arc<Self>) -> crate::chat::Waker {
+        let wake = Arc::clone(self);
+        Arc::new(move || {
+            *wake.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+            wake.changed.notify_all();
+        })
+    }
+
+    /// Waits until the count is not `seen` any more, or `within` is over.
+    fn wait_past(&self, seen: u64, within: Duration) {
+        let guard = self.count.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self.changed.wait_timeout_while(guard, within, |c| *c == seen);
+    }
 }
 
 /// Whom the next page of the account service signs in, and where the headless browser reports what went wrong.
@@ -184,6 +212,7 @@ struct Signed {
     app: AddonsApp,
     link: Arc<AddonLink>,
     enabled: Vec<String>,
+    wake: Arc<Wake>,
     backend: ProtocolChatBackend,
     sources: HashMap<String, Box<dyn ChatSource>>,
     accounts: Vec<String>,
@@ -196,11 +225,15 @@ impl Signed {
         let installer = installer(Kind::InApp, Store::new(data.clone()), linux(), env!("CARGO_PKG_VERSION"), helper_dir());
         let app = AddonsApp::new(AppEnv { installer, launchers: Box::new(Brokered { data_root: data.clone() }), allow_experimental: true, timing: patient(), data_root: data.clone(), index_save_every: Duration::ZERO });
         let dir = work_dir(&data, super::MATRIX);
+        let wake = Arc::new(Wake::default());
         let link = Arc::new(AddonLink::new(super::MATRIX));
+        link.set_waker(wake.waker());
+        let inbox = inbox_for(super::MATRIX);
+        inbox.set_waker(wake.waker());
         let env = BackendEnv {
             addon: super::MATRIX.to_string(),
             link: link.clone(),
-            inbox: inbox_for(super::MATRIX),
+            inbox,
             spool: spool_for(super::MATRIX, &dir.join("spool")).expect("the spool"),
             book: Arc::new(FileBook::new(dir.clone())),
             // what a person does with the address of the sign-in: the headless browser, on a thread of its own, since the listener waits in the backend's worker
@@ -216,24 +249,25 @@ impl Signed {
                 });
                 Ok(())
             }),
-            wake: waker(),
+            wake: wake.waker(),
             browser_wait: SIGN_IN,
             dir,
         };
         let backend = ProtocolChatBackend::new(env);
-        Signed { app, link, enabled: vec![super::MATRIX.to_string()], backend, sources: HashMap::new(), accounts: Vec::new(), events: VecDeque::new() }
+        Signed { app, link, enabled: vec![super::MATRIX.to_string()], wake, backend, sources: HashMap::new(), accounts: Vec::new(), events: VecDeque::new() }
     }
 
     /// One frame of the window: what the add-on's host sends goes to the inbox, the helper is started or stopped as the link asked.
     fn pump(&mut self) {
-        let waker = waker();
+        let waker = self.wake.waker();
         self.app.pump(&self.enabled);
         let _ = self.app.tick(&self.enabled);
         self.app.serve_chat(&self.link, &self.enabled, &waker);
     }
 
-    /// One round: a frame, the events of the accounts, and the updates of every source. A round that brings nothing waits a moment (a step, never a measure).
-    fn round(&mut self) -> Vec<(String, ChatUpdate)> {
+    /// One round: a frame, the events of the accounts, and the updates of every source. A round that brings nothing waits for the next wake-up (`within` at most).
+    fn round_for(&mut self, within: Duration) -> Vec<(String, ChatUpdate)> {
+        let seen = self.wake.count();
         self.pump();
         self.events.extend(self.backend.poll_accounts());
         let mut got = Vec::new();
@@ -242,10 +276,14 @@ impl Signed {
                 got.push((account.clone(), update));
             }
         }
-        if got.is_empty() {
-            std::thread::sleep(Duration::from_millis(20));
+        if got.is_empty() && self.events.is_empty() {
+            self.wake.wait_past(seen, within);
         }
         got
+    }
+
+    fn round(&mut self) -> Vec<(String, ChatUpdate)> {
+        self.round_for(GUARD)
     }
 
     /// A command of the account that failed is a failure of the test, with its words.
@@ -321,7 +359,8 @@ impl Drop for Signed {
         for account in std::mem::take(&mut self.accounts) {
             self.backend.account(AccountCmd::SignOut { account });
             // the answer decides nothing here: the test's own result is the one that counts
-            for _ in 0..(60 * ROUNDS_A_SECOND) {
+            let deadline = Instant::now() + SIGN_IN;
+            while Instant::now() < deadline {
                 self.round();
                 if self.events.drain(..).any(|e| matches!(e, AccountEvent::SignedOut(_) | AccountEvent::Failed { .. })) {
                     break;
@@ -525,8 +564,7 @@ impl Helper {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     let status = self.child.lock().unwrap().wait().map(|s| s.to_string()).unwrap_or_else(|e| format!("unknown ({e})"));
-                    // the stderr reader may still be draining the pipe
-                    std::thread::sleep(Duration::from_millis(200));
+                    // (the stderr reader may still be draining the pipe: what it has is told)
                     let (stdout, stderr) = self.seen.lock().unwrap().clone();
                     panic!("the helper ended ({status}) before it said {part:?}; stdout: {stdout:?}; stderr: {stderr:?}");
                 }
@@ -679,8 +717,12 @@ impl Duo {
 
     /// Take in the next updates of either account's chat.
     fn step(&mut self) {
+        self.step_for(GUARD);
+    }
+
+    fn step_for(&mut self, within: Duration) {
         let (a, b) = (self.alice.id.clone(), self.bob.id.clone());
-        for (account, update) in self.signed.round() {
+        for (account, update) in self.signed.round_for(within) {
             if account == a {
                 self.wa.take(update);
             } else if account == b {
@@ -699,10 +741,10 @@ impl Duo {
         }
     }
 
-    /// Take in updates for a number of rounds (about `seconds` of them a second when nothing comes; nothing is expected: the test looks at what did not happen).
+    /// Take in updates for a number of rounds (ten for each of `seconds`; a round ends at the next event, or after a tenth of a second when nothing comes: nothing is expected, the test looks at what did not happen).
     fn listen(&mut self, seconds: u64) {
         for _ in 0..seconds * ROUNDS_A_SECOND {
-            self.step();
+            self.step_for(QUIET);
         }
     }
 
