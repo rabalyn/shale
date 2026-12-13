@@ -12,8 +12,9 @@
 //! templates/tex/<set>/README.md         a note for people browsing the vault
 //! ```
 
-use super::compile::{compile, CompileError, CompileOutput, Options, WorkDir};
+use super::compile::{compile, CompileError, CompileOutput, Options};
 use super::engine::Engine;
+use crate::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 

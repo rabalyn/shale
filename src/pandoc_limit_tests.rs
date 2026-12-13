@@ -1,8 +1,8 @@
 //! Tests of the memory limit of pandoc (IMP-062, DOCX-012).
 
 use crate::pandoc_limit::{overflow_message, overflowed, run_with, MAX_HEAP};
-use crate::pdf::tex::proc;
-use crate::pdf::tex::proc::{Ending, Run};
+use crate::proc_run;
+use crate::proc_run::{Ending, Run};
 use std::io;
 use std::process::Command;
 use std::time::Duration;

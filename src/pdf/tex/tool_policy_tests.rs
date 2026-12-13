@@ -121,7 +121,7 @@ fn sec_060_a_real_install_of_tex_live_works_with_curl_tar_install_tl_and_tlmgr_i
     let t = Instant::now();
     let mut update = engine.tool("luaotfload-tool", &Tool { write: std::slice::from_ref(&root), timeout: Some(Duration::from_secs(1800)), ..Tool::default() });
     update.arg("--update");
-    let run = super::proc::run(update, Duration::from_secs(1800), None, |_| {}).unwrap();
+    let run = crate::proc_run::run(update, Duration::from_secs(1800), None, |_| {}).unwrap();
     assert!(run.success(), "luaotfload-tool failed in the sandbox: {}", run.tail_text());
     assert!(!names(&root).is_empty(), "the font names database was built in the tree of the TeX");
     eprintln!("TIMING luaotfload-tool --update confined: {:?}", t.elapsed());

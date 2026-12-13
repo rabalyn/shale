@@ -25,9 +25,9 @@ mod schema_check;
 #[cfg(test)]
 mod thesis_tests;
 
-use crate::pdf::tex::compile::WorkDir;
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self, Ending};
 use crate::vault::{rel_to_string, Vault};
+use crate::work_dir::WorkDir;
 pub use look::PrintLook;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
