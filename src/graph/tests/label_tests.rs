@@ -82,12 +82,12 @@ fn rest(f: &mut Frames) {
 /// The zoom a click on the label of `target` fits, as the view works it out.
 fn fit_zoom(f: &Frames, target: Target) -> f32 {
     let ring = *f.g.rings.as_ref().unwrap().rings.iter().find(|r| r.year == target.year()).unwrap();
-    f.g.box_zoom(Rect::from_min_size(Pos2::ZERO, f.screen), target.bbox(&ring), 16.0, 10.0, f.g.zoom_range().1)
+    f.g.target_zoom(Rect::from_min_size(Pos2::ZERO, f.screen), target, &ring)
 }
 
 /// The place on the screen of the text nearest to the middle of the view.
 fn nearest(f: &Frames, text: &str) -> Pos2 {
-    let middle = Pos2::new(200.0, 200.0);
+    let middle = (f.screen / 2.0).to_pos2();
     f.boxes.iter().filter(|(t, _)| t == text).map(|(_, p)| *p).min_by(|a, b| (*a - middle).length().total_cmp(&(*b - middle).length())).unwrap_or_else(|| panic!("no {text}: {:?}", f.text))
 }
 
@@ -251,6 +251,25 @@ fn link_074_the_sticky_label_is_worked_out_once_for_each_change_of_the_view_and_
 
 // spec: LINK-074, LANG-015
 #[test]
+fn link_074_a_switch_of_the_language_makes_the_sticky_label_again_once() {
+    let _restore = Restore;
+    crate::i18n::select("en");
+    let mut f = rings_frames("lbl-sticky-switch", one_year());
+    let (_, march) = ring_month(&f, 2);
+    still_px(&mut f, 105.0, march);
+    assert_eq!(f.g.labels.sticky.as_deref(), Some("2025 · March"));
+    let made = f.g.labels.made;
+    crate::i18n::select("de");
+    f.frame(vec![]);
+    assert_eq!(f.g.labels.sticky.as_deref(), Some("2025 · März"), "no move of the view needed");
+    assert_eq!(f.g.labels.made, made + 1);
+    f.frame(vec![]);
+    f.frame(vec![]);
+    assert_eq!(f.g.labels.made, made + 1, "once");
+}
+
+// spec: LINK-074, LANG-015
+#[test]
 fn link_074_the_sticky_label_is_german_in_german() {
     let _restore = Restore;
     let mut f = rings_frames("lbl-sticky-de", one_year());
@@ -329,21 +348,39 @@ fn link_075_a_click_on_a_week_label_zooms_to_the_slice_of_the_week_and_changes_n
 
 // spec: LINK-075, LINK-076
 #[test]
-fn link_075_a_click_on_a_day_label_zooms_to_the_slice_of_the_day() {
-    let mut f = rings_frames("lbl-day", one_year());
+fn link_075_a_week_or_a_day_label_never_zooms_out_and_a_year_label_does_on_a_small_viewport() {
+    let mut f = Frames::of("lbl-small", one_year());
+    f.layout = Layout::Rings;
+    f.screen = Vec2::new(400.0, 300.0);
+    f.frame(vec![]);
+    still(&mut f, 1.0, Vec2::ZERO);
     let (_, march) = ring_month(&f, 2);
     still_px(&mut f, DAYS_FROM * (1.0 + FADE) * 31.0 * 1.05, march);
     rest(&mut f);
-    // on this small screen the day fits at a lower zoom than the one the days show at: the click zooms out, so it says so
+    // the days and the weeks show; the slice of a day fits at a lower zoom than the one they show at, but their click never goes there
+    assert!(f.text.iter().any(|t| t == "16") && f.text.iter().any(|t| t == "W11 · 10 Mar"), "plain, no marker: {:?}", f.text);
+    assert!(f.g.labels.out.iter().all(|t| !matches!(t, Target::Week { .. } | Target::Day { .. })), "{:?}", f.g.labels.out);
     let day = Target::Day { year: 2025, month: 2, day: 16, days: 31 };
-    assert!(fit_zoom(&f, day) < f.g.zoom && f.g.labels.out.contains(&day));
-    let at = nearest(&f, "− 16");
-    assert!(f.click_at(at).is_none());
-    assert_eq!(f.g.fit_to, Some(day));
+    let ring = f.g.rings.as_ref().unwrap().rings[0];
+    let plain = f.g.box_zoom(Rect::from_min_size(Pos2::ZERO, f.screen), day.bbox(&ring), 16.0, 10.0, f.g.zoom_range().1);
+    assert!(plain < f.g.zoom, "the plain fit of the day would zoom out");
+    for (label, target) in [("16", day), ("W11 · 10 Mar", MARCH_WEEK_11)] {
+        let before = f.g.zoom;
+        let at = nearest(&f, label);
+        assert!(f.click_at(at).is_none());
+        assert_eq!(f.g.fit_to, Some(target));
+        rest(&mut f);
+        assert!(f.g.zoom >= before - 1e-4, "{label}: {} after {before}", f.g.zoom);
+        assert_eq!(f.g.filter, GraphFilter::default());
+    }
+    // a year label at this zoom says "−", and its click lowers the zoom to the ring
+    let year = Target::Year(2025);
+    assert!(f.g.labels.out.contains(&year));
+    let before = f.g.zoom;
+    let ctx = f.ctx.clone();
+    assert!(f.g.label_click(&ctx, year).is_none());
     rest(&mut f);
-    assert!((f.g.zoom - fit_zoom(&f, day)).abs() < 0.01, "{}", f.g.zoom);
-    assert_eq!(f.g.filter, GraphFilter::default());
-    assert!(!f.g.labels.out.contains(&day), "there, the marker is gone");
+    assert!(f.g.zoom < before && (f.g.zoom - fit_zoom(&f, year)).abs() < 0.01, "{} after {before}", f.g.zoom);
 }
 
 // spec: LINK-075
