@@ -178,6 +178,8 @@ pub struct Vim {
     last_search: Option<String>,
     /// the command a key has just finished, in Vim notation (EDIT-304)
     last: Option<String>,
+    /// how many commands have been finished (the key overlay sees a new one, KEY-084)
+    finished: u64,
     /// the jump list (EDIT-303)
     jumps: Jumps,
     /// a short message for the status bar ("Pattern not found: …")
@@ -190,7 +192,7 @@ pub struct Vim {
 
 impl Default for Vim {
     fn default() -> Self {
-        Vim { mode: Mode::Normal, cursor: 0, anchor: 0, want_col: None, pend: Pending::default(), cmdline: None, last_search: None, last: None, jumps: Jumps::default(), message: None, paste_pending: false, paste_count: 1 }
+        Vim { mode: Mode::Normal, cursor: 0, anchor: 0, want_col: None, pend: Pending::default(), cmdline: None, last_search: None, last: None, finished: 0, jumps: Jumps::default(), message: None, paste_pending: false, paste_count: 1 }
     }
 }
 
@@ -220,6 +222,25 @@ impl Vim {
     /// and while a command is pending (EDIT-304).
     pub fn last_command(&self) -> Option<&str> {
         self.last.as_deref()
+    }
+
+    /// The keys of the command being typed, in Vim notation (`2d3`, or `:42` on the command line), for the key overlay (KEY-084).
+    pub fn pending_keys(&self) -> String {
+        match &self.cmdline {
+            Some((k, t)) => format!("{k}{t}"),
+            None => self.pend.keys.clone(),
+        }
+    }
+
+    /// How many commands have been finished since this vim began: a number that rises with each, so that the same command twice
+    /// in a row is seen twice (KEY-084).
+    pub fn finished_commands(&self) -> u64 {
+        self.finished
+    }
+
+    fn finish(&mut self, notation: String) {
+        self.last = Some(notation);
+        self.finished += 1;
     }
 
     /// Forget the jump list (another note was opened: its places are of the old text).
@@ -266,7 +287,7 @@ impl Vim {
     /// Back to normal mode with the cursor on a character (e.g. the note got the keyboard). The search and the jump list stay.
     pub fn reset(&mut self, text: &str, cursor: usize) {
         let c: Vec<char> = text.chars().collect();
-        *self = Vim { last_search: self.last_search.take(), jumps: std::mem::take(&mut self.jumps), ..Vim::default() };
+        *self = Vim { last_search: self.last_search.take(), finished: self.finished, jumps: std::mem::take(&mut self.jumps), ..Vim::default() };
         self.cursor = clamp_normal(&c, cursor);
     }
 
@@ -311,7 +332,7 @@ impl Vim {
                 self.pend = Pending::default();
                 if !self.visual() {
                     self.step(hist.redo(text), "Already at newest change", text, fx);
-                    self.last = Some(k.notation());
+                    self.finish(k.notation());
                 }
                 return;
             }
@@ -329,7 +350,7 @@ impl Vim {
         match step {
             Step::Pending => {}
             Step::Done => {
-                self.last = Some(std::mem::take(&mut self.pend.keys));
+                self.finish(std::mem::take(&mut self.pend.keys));
                 self.pend = Pending::default();
             }
             Step::Cancel | Step::Restart => self.pend = Pending::default(),
@@ -475,7 +496,7 @@ impl Vim {
         if self.mode != Mode::Normal {
             return;
         }
-        self.last = Some(if back { VimKey::JumpBack } else { VimKey::JumpForward }.notation());
+        self.finish(if back { VimKey::JumpBack } else { VimKey::JumpForward }.notation());
         let pos = self.cursor.min(c.len());
         let to = if back { self.jumps.back(c, pos) } else { self.jumps.forward() };
         if let Some(to) = to {
@@ -659,7 +680,7 @@ impl Vim {
             VimKey::Enter => {
                 let c: Vec<char> = text.chars().collect();
                 let before = self.cursor;
-                self.last = Some(format!("{kind}{line}<CR>"));
+                self.finish(format!("{kind}{line}<CR>"));
                 if kind == ':' {
                     match line.trim().parse::<usize>() {
                         Ok(n) => self.cursor = clamp_normal(&c, line_n(&c, n.saturating_sub(1))),

@@ -2177,6 +2177,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
   `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
   all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
+  `--overlay keys` shows the keys pressed (the last five chords, the vim mode and the command as it builds) at the bottom right of the window, for recordings and screen sharing; never typed text, nothing while a password is typed (KEY-082 to KEY-086).
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and

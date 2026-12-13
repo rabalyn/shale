@@ -588,6 +588,12 @@ pub fn password_edit(ui: &mut egui::Ui, secret: &mut Secret, hint: &str, width: 
     response
 }
 
+/// Is a password field on screen (or just was)? Unlike [`secret_field_shown`] it does not count a frame off, so a second reader in
+/// the same frame (the key overlay, KEY-086) is safe.
+pub fn secret_field_on_screen() -> bool {
+    SECRET_ON_SCREEN.with(|c| c.get() > 0)
+}
+
 /// Called once per frame by the key recording: is (or was just) a password field on screen?
 pub fn secret_field_shown() -> bool {
     SECRET_ON_SCREEN.with(|c| {

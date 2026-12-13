@@ -137,6 +137,11 @@ impl EventLog {
         self.secret = secret;
     }
 
+    /// Is a secret typed now (as the window said at the start of this frame)?
+    pub fn is_secret(&self) -> bool {
+        self.secret
+    }
+
     /// Log `event`. While a secret is typed only one `secret` marker per frame is written.
     pub fn record(&mut self, event: Event) {
         if self.sink.is_none() {
