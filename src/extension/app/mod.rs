@@ -489,7 +489,13 @@ impl AddonsApp {
         if let Some((root, addons_folder)) = &self.vault {
             services.bind(Some(root), addons_folder);
         }
-        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).map(str::to_string).collect();
+        // a chat add-on gets the chat features (EXT-162), and the session secret when it is the add-on that is handed its own (EXT-171)
+        let manifest = self.env.installer.manifest(id);
+        let chat = super::chat::services::features(id, manifest.as_ref());
+        if !chat.is_empty() {
+            services.set_chat(super::chat::services::ChatServices::new(id));
+        }
+        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).chain(chat).map(str::to_string).collect();
         config.net = Some(Arc::clone(&net));
         config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
@@ -597,6 +603,12 @@ impl AddonsApp {
     /// Did the add-on agree to have its secrets kept by Shale (`credential-stored`, EXT-094)? Only a running add-on has agreed.
     pub fn keeps_secrets(&self, id: &str) -> bool {
         self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature::CREDENTIAL_STORED))
+    }
+
+    /// Did the add-on agree to be handed its own session (`session-secret`, EXT-168, EXT-171)? Only a running chat add-on that is listed for it has: it is what lets a
+    /// sign-in step hand it the code of a redirect, once.
+    pub fn hands_session(&self, id: &str) -> bool {
+        self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature::SESSION_SECRET))
     }
 
     /// The data usage is opened: the running add-ons are asked for their caches again.

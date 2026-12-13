@@ -1,0 +1,215 @@
+//! What the host serves a chat add-on beyond the generic services (EXT-171, EXT-172, EXT-170): which of the chat features it offers to which add-on
+//! ([`features`]), and the two requests only a chat add-on sends: `account/session` (a new or renewed session to keep in the keyring, feature
+//! `session-secret`) and `net/allow` (a host that appeared while the account is open, feature `net-allow`). Both are answered at once and need no vault,
+//! so [`Services`](crate::extension::app::services::Services) hands them to [`ChatServices`] before it asks for a vault.
+
+use super::hosts::RunHosts;
+use super::session;
+use crate::extension::services::ServiceHandler;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{feature, AccountSession, ChatAck, Family, Manifest, NetAllow, ACCOUNT_SESSION, NET_ALLOW, NET_ALLOW_REFUSED};
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::Mutex;
+
+/// The add-ons that are handed their own session (`session-secret`, EXT-171): the one named exception to "an add-on never gets a token". The host
+/// keeps the tokens of such an add-on and hands them back to it, and to no other.
+pub const SESSION_ADDONS: [&str; 1] = ["matrix"];
+
+/// The chat features the host offers add-on `id` with this manifest: an add-on whose families name the chat events gets the timelines, sending, trust, media
+/// and run-time hosts; the session secret goes to the add-ons of [`SESSION_ADDONS`] only. They count when the add-on lists them too and both speak
+/// protocol 1.2 (EXT-162).
+pub fn features(id: &str, manifest: Option<&Manifest>) -> Vec<&'static str> {
+    if !manifest.is_some_and(|m| m.families.contains(&Family::ChatEvent)) {
+        return Vec::new();
+    }
+    let mut features = vec![feature::CHAT_TIMELINE, feature::CHAT_SEND, feature::CHAT_TRUST, feature::CHAT_MEDIA, feature::NET_ALLOW];
+    if SESSION_ADDONS.contains(&id) {
+        features.push(feature::SESSION_SECRET);
+    }
+    features
+}
+
+/// The chat services of one add-on.
+pub struct ChatServices {
+    addon: String,
+    hosts: RunHosts,
+    /// The device ids the server gave, by account, as `account/session` told them; the window puts them into the account's record.
+    #[cfg(test)]
+    devices: Mutex<HashMap<String, String>>,
+}
+
+fn refused(what: &str, feature: &str) -> RpcError {
+    RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {what} without the {feature} feature"))
+}
+
+/// The params as a `T` that passed its checks. What the add-on sent is not echoed: the text of a parse error may hold a value, and a session holds secrets.
+fn parse<T: DeserializeOwned + Validate>(params: &Value, what: &str) -> Result<T, RpcError> {
+    let value: T = serde_json::from_value(params.clone()).map_err(|_| RpcError::new(INVALID_PARAMS, format!("the params are not {what}")))?;
+    value.validate().map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
+    Ok(value)
+}
+
+fn account_of(account: &str, accounts: &HashSet<String>) -> Result<(), RpcError> {
+    if accounts.contains(account) {
+        Ok(())
+    } else {
+        Err(RpcError::new(INVALID_PARAMS, "account: is an account this extension never reported"))
+    }
+}
+
+impl ChatServices {
+    pub fn new(addon: &str) -> Arc<ChatServices> {
+        Arc::new(ChatServices {
+            addon: addon.to_string(),
+            hosts: RunHosts::default(),
+            #[cfg(test)]
+            devices: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Whether `method` is one of the requests this handles; any other goes to the generic services.
+    pub fn handles(method: &str) -> bool {
+        matches!(method, ACCOUNT_SESSION | NET_ALLOW)
+    }
+
+    /// The hosts the add-on asked for at run time (EXT-172).
+    /// Built for tests only until the broker's endpoint is made for an add-on's helper (EXT-173).
+    #[cfg(test)]
+    pub fn hosts(&self) -> &RunHosts {
+        &self.hosts
+    }
+
+    /// The device id the server gave `account`, as the last `account/session` said.
+    /// Built for tests only until the window keeps the account records of an add-on (EXT-170, L4).
+    #[cfg(test)]
+    pub fn device(&self, account: &str) -> Option<String> {
+        self.devices.lock().unwrap_or_else(|e| e.into_inner()).get(account).cloned()
+    }
+
+    fn session(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
+        if !features.iter().any(|f| f == feature::SESSION_SECRET) {
+            return Err(refused(ACCOUNT_SESSION, feature::SESSION_SECRET));
+        }
+        let session: AccountSession = parse(&request.params, "an account session")?;
+        account_of(&session.account, accounts)?;
+        session::keep(&self.addon, &session).map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
+        #[cfg(test)]
+        if let Some(device) = &session.device_id {
+            self.devices.lock().unwrap_or_else(|e| e.into_inner()).insert(session.account.clone(), device.clone());
+        }
+        Ok(ack())
+    }
+
+    fn allow(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
+        if !features.iter().any(|f| f == feature::NET_ALLOW) {
+            return Err(refused(NET_ALLOW, feature::NET_ALLOW));
+        }
+        let ask: NetAllow = parse(&request.params, "a host to allow")?;
+        account_of(&ask.account, accounts)?;
+        self.hosts.allow(&ask.account, &ask.host, ask.port).map_err(|why| RpcError::new(NET_ALLOW_REFUSED, why))?;
+        Ok(ack())
+    }
+}
+
+fn ack() -> Value {
+    serde_json::to_value(ChatAck {}).unwrap_or(Value::Null)
+}
+
+impl ServiceHandler for ChatServices {
+    fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
+        match request.method.as_str() {
+            ACCOUNT_SESSION => self.session(request, accounts, features),
+            NET_ALLOW => self.allow(request, accounts, features),
+            other => Err(RpcError::new(METHOD_NOT_FOUND, format!("the host does not offer {other}"))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use shale_source_protocol::framing::Id;
+
+    fn manifest(families: &str) -> Manifest {
+        toml::from_str(&format!("id = \"chat\"\nversion = \"1\"\nfamilies = [{families}]\n[protocol]\nmin = \"1.0\"\nmax = \"1.2\"\n")).expect("a manifest")
+    }
+
+    fn request(method: &str, params: Value) -> Request {
+        Request { id: Id::Number(1), method: method.to_string(), params }
+    }
+
+    fn accounts() -> HashSet<String> {
+        HashSet::from(["m1".to_string()])
+    }
+
+    fn features_of(names: &[&str]) -> Vec<String> {
+        names.iter().map(|f| (*f).to_string()).collect()
+    }
+
+    fn session_params(account: &str) -> Value {
+        json!({"account": account, "device_id": "DEV9", "session": {"access_token": "ACCESS-SECRET", "refresh_token": "REFRESH-SECRET", "store_key": "STORE-SECRET"}})
+    }
+
+    // spec: EXT-171, EXT-170
+    #[test]
+    fn ext_171_the_session_secret_is_offered_to_the_add_on_of_that_name_only() {
+        let chat = manifest("\"chat_event\"");
+        let all = [feature::CHAT_TIMELINE, feature::CHAT_SEND, feature::CHAT_TRUST, feature::CHAT_MEDIA, feature::NET_ALLOW];
+        assert_eq!(features("matrix", Some(&chat)), [all.as_slice(), &[feature::SESSION_SECRET]].concat());
+        assert_eq!(features("irc", Some(&chat)), all, "another chat add-on gets the chat features and no session");
+        assert!(features("zammad", Some(&manifest("\"ticket\""))).is_empty(), "an add-on that is no chat gets none");
+        assert!(features("matrix", None).is_empty(), "no manifest, no chat");
+    }
+
+    // spec: EXT-171
+    #[test]
+    fn ext_171_a_session_the_add_on_reports_is_kept_in_the_keyring_and_its_device_is_noted() {
+        let s = ChatServices::new("matrix");
+        let yes = features_of(&[feature::SESSION_SECRET]);
+        assert_eq!(s.handle(&request(ACCOUNT_SESSION, session_params("m1-sess")), &HashSet::from(["m1-sess".to_string()]), &yes).unwrap(), json!({}));
+        let kept = session::read("matrix", "m1-sess").unwrap().unwrap();
+        assert_eq!(kept.access_token.expose(), "ACCESS-SECRET");
+        assert_eq!(s.device("m1-sess").as_deref(), Some("DEV9"));
+        session::clear("matrix", "m1-sess");
+    }
+
+    // spec: EXT-171
+    #[test]
+    fn ext_171_a_session_of_an_add_on_that_did_not_negotiate_the_feature_or_of_an_account_it_never_reported_is_refused() {
+        let s = ChatServices::new("matrix");
+        let e = s.handle(&request(ACCOUNT_SESSION, session_params("m1")), &accounts(), &features_of(&[])).unwrap_err();
+        assert_eq!(e.code, METHOD_NOT_FOUND);
+        let e = s.handle(&request(ACCOUNT_SESSION, session_params("other")), &accounts(), &features_of(&[feature::SESSION_SECRET])).unwrap_err();
+        assert_eq!(e.code, INVALID_PARAMS);
+        assert!(session::read("matrix", "m1").unwrap().is_none() && session::read("matrix", "other").unwrap().is_none(), "nothing was kept");
+        // what the add-on sent is not echoed back: a wrong shape names no value
+        let e = s.handle(&request(ACCOUNT_SESSION, json!({"account": "m1", "session": {"access_token": 12345, "store_key": "STORE-SECRET"}})), &accounts(), &features_of(&[feature::SESSION_SECRET])).unwrap_err();
+        assert!(!e.message.contains("12345") && !e.message.contains("STORE-SECRET"), "{}", e.message);
+    }
+
+    // spec: EXT-172
+    #[test]
+    fn ext_172_net_allow_puts_a_checked_host_on_the_list_of_the_account_and_refuses_the_rest_with_its_own_code() {
+        let s = ChatServices::new("matrix");
+        let yes = features_of(&[feature::NET_ALLOW]);
+        let ask = |account: &str, host: &str| s.handle(&request(NET_ALLOW, json!({"account": account, "host": host, "port": 443})), &accounts(), &yes);
+        assert_eq!(ask("m1", "auth.example.org").unwrap(), json!({}));
+        assert_eq!(s.hosts().entries("m1"), [("auth.example.org".to_string(), 443)]);
+        let e = ask("m1", "192.168.1.5").unwrap_err();
+        assert_eq!(e.code, NET_ALLOW_REFUSED, "{}", e.message);
+        assert!(e.message.contains("inside a network"));
+        assert_eq!(ask("other", "x.example.org").unwrap_err().code, INVALID_PARAMS, "an account the host never saw");
+        assert_eq!(s.hosts().entries("m1").len(), 1);
+        let none = s.handle(&request(NET_ALLOW, json!({"account": "m1", "host": "y.example.org", "port": 443})), &accounts(), &features_of(&[])).unwrap_err();
+        assert_eq!(none.code, METHOD_NOT_FOUND);
+        assert!(ChatServices::handles(ACCOUNT_SESSION) && ChatServices::handles(NET_ALLOW) && !ChatServices::handles("vault/propose"));
+    }
+}

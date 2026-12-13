@@ -26,6 +26,8 @@ use crate::app::Action;
 use crate::busy::Busy;
 use crate::data_usage::caches::{addon_cache, register_live as register_cache, unregister_live as unregister_cache, AddonCache};
 use crate::data_usage::{CacheStats, Freed};
+use crate::extension::chat::inbox::{inbox_for, ChatInbox, Inbound};
+use crate::extension::check::Incoming;
 use crate::extension::host::{Host, Pending, Requester, Status};
 use crate::extension::services::index::Index;
 use crate::extension::services::notify::{notifications, ExtNotification};
@@ -277,6 +279,8 @@ pub(super) struct Wired {
     writer: Writer,
     dirty: bool,
     last_save: Option<Instant>,
+    /// Where the chat notifications of this add-on wait for the source of their account (EXT-170).
+    chat: Arc<ChatInbox>,
 }
 
 impl Wired {
@@ -324,6 +328,7 @@ impl Wired {
             writer: Writer::new(index_path),
             dirty: false,
             last_save: None,
+            chat: inbox_for(id),
         };
         wired.sync_views();
         wired
@@ -410,7 +415,16 @@ impl Wired {
                 let incoming = host.drain();
                 if !incoming.is_empty() {
                     self.tasks.absorb(&incoming, now);
-                    let changed = incoming.iter().any(|i| matches!(i, crate::extension::check::Incoming::Changes(_)));
+                    let changed = incoming.iter().any(|i| matches!(i, Incoming::Changes(_) | Incoming::ChatRooms(_)));
+                    // what is for the chat (the timelines, the room list and the notices) goes to the source of its account (EXT-170)
+                    for i in &incoming {
+                        match i {
+                            Incoming::Timeline(c) => self.chat.push(Inbound::Timeline(c.clone())),
+                            Incoming::ChatRooms(r) => self.chat.push(Inbound::Rooms(r.clone())),
+                            Incoming::Chat(n) => self.chat.push(Inbound::Notice(n.clone())),
+                            Incoming::Changes(_) | Incoming::Progress(_) | Incoming::Notify(_) => {}
+                        }
+                    }
                     self.dirty |= changed;
                     // the index takes each batch in the order it came, so a notification finds the item of the batch before it
                     let found = notifications(&self.id, &incoming, &mut lock(&self.handle.index));

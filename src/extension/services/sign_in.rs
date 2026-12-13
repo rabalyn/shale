@@ -135,7 +135,9 @@ fn judge_login_token(head: &str, port: u16, state: &str) -> Callback {
 }
 
 impl SignIn {
-    /// Starts at `first` (the `login` step of an account that needs one, or the first result of the sign-in action).
+    /// Starts at `first` (the `login` step of an account that needs one, or the first result of the sign-in action), for an add-on that is not handed a
+    /// session. Built for tests only: the dialog tells whether the add-on negotiated `session-secret` ([`SignIn::start_with`], EXT-168).
+    #[cfg(test)]
     pub fn start(addon: &str, account: &str, first: FlowStep, stored: bool) -> Result<SignIn, String> {
         SignIn::start_with(addon, account, first, stored, false)
     }
