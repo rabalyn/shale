@@ -112,6 +112,10 @@ impl ShaleApp {
                 self.sync.purge.now = true;
                 continue;
             }
+            if let crate::chat::accounts_ui::Action::OpenAddon(id) = a {
+                self.open_addon_page(&id, None);
+                continue;
+            }
             let added = a == crate::chat::accounts_ui::Action::AddDemo;
             let did = crate::chat::accounts_ui::apply(&mut self.cfg.chat_accounts, &mut self.chat, a);
             // the first account brings the Chat icon to the ribbon (CHAT-109)

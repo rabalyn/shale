@@ -39,7 +39,6 @@ fn refresh_counts_again_and_a_changed_setting_prunes_that_cache_after_it_settled
 }
 
 // spec: CHAT-426
-#[cfg(feature = "matrix")]
 #[test]
 fn chat_426_a_clear_of_a_matrix_media_cache_goes_to_the_client_once_and_its_answer_is_told() {
     let (mut app, d) = test_app("usage-matrix-clear");

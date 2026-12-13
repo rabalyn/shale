@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 /// The add-ons-to-be: the name and the modules of `src/` (`a::b` is the module `b` of `a`, with
 /// everything below it) that belong to it. Everything else is core.
 ///
-/// - Matrix and the chat code are one add-on: the chat views draw what the Matrix backend gives.
+/// - The chat code (`chat`: the model, the views, the composer, the archive) is core (EXT-161, EXT-180): the Matrix backend is the add-on `shale-addon-matrix`
+///   and is not in `src/` at all.
 /// - Of the calendar, only CalDAV is an add-on, and it left the host (EXT-199): what is left here is the keyring side of the old settings'
 ///   record (`passwords`, until the move of EXT-196 has run everywhere) and the host-side suite of the add-on (`addon_caldav`);
 ///   the `.ics` store and the month, week and day views are core.
@@ -23,7 +24,6 @@ use std::path::{Path, PathBuf};
 /// - Typst (`pdf::typst`) and the LaTeX templates (`pdf::tex`) are the engines; the PDF export
 ///   around them is core.
 const ADDONS: &[(&str, &[&str])] = &[
-    ("matrix-chat", &["chat", "matrix"]),
     ("mail", &["mail"]),
     ("caldav", &["addon_caldav", "calendar::passwords"]),
     ("social", &["social"]),
@@ -162,18 +162,12 @@ fn ext_075_the_scanner_finds_a_use_of_another_add_on_in_every_form() {
     let found = cross_uses("social/note.rs", fixture);
     assert_eq!(
         found,
-        [
-            "social/note.rs: the add-on social uses the add-on caldav: crate::addon_caldav::parse",
-            "social/note.rs: the add-on social uses the add-on mail: crate::mail::ui::full_date",
-            "social/note.rs: the add-on social uses the add-on matrix-chat: crate::chat::archive",
-            "social/note.rs: the add-on social uses the add-on matrix-chat: crate::chat::state",
-            "social/note.rs: the add-on social uses the add-on matrix-chat: crate::chat::view",
-        ],
-        "its own module, the core (the `.ics` calendar, time) and a comment are free"
+        ["social/note.rs: the add-on social uses the add-on caldav: crate::addon_caldav::parse", "social/note.rs: the add-on social uses the add-on mail: crate::mail::ui::full_date",],
+        "its own module, the core (the `.ics` calendar, time, the chat) and a comment are free"
     );
     // a file of the core is not checked, a file of an add-on may name its own modules
     assert!(cross_uses("app.rs", fixture).is_empty());
-    assert!(cross_uses("chat/archive/ui.rs", "use crate::chat::state;\nuse crate::matrix::hub;\n").is_empty(), "the Matrix and chat code are one add-on");
+    assert!(cross_uses("chat/archive/ui.rs", "use crate::chat::state;\nuse crate::mail::ui;\n").is_empty(), "the chat is core: it may use an add-on's module (until that leaves the binary)");
     assert!(cross_uses("pdf/typst/book.rs", "use crate::pdf::tex::blocks;\n").len() == 1, "Typst and LaTeX are two");
     assert!(cross_uses("pdf/export.rs", "use crate::pdf::tex::blocks;\n").is_empty(), "the PDF export around the engines is core");
 }

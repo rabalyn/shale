@@ -4,7 +4,7 @@
 //!   shale                       open the last vault (or the start screen)
 //!   shale --vault <folder>      open a specific folder as vault
 //!   shale <group> <verb> …      a command without a window (CLI-001): `shale help` lists them (export pdf, export site, publish site, vault check, update check, sync now, sync status)
-//!   shale matrix-versions <server>   the Matrix versions of a server (CHAT-006; only in a build with the default feature `matrix`), without a window
+//!   shale matrix-versions <server>   the Matrix versions of a server (CHAT-006), asked of the Matrix add-on's helper, without a window
 //!   shale matrix-signin [--legacy] <user ID or server>   sign in to a Matrix account with the browser (CHAT-241); `matrix-signout [--forget] <user ID>`, `matrix-whoami <user ID>` and `matrix-accounts [--restore]` end, check and list
 //!   shale --screenshot out.png  start with a demo vault, draw ~120 frames, save a picture, exit
 //!   shale --screenshot out.png --view tasks|graph|drawing|reading|calendar|mail   (same, other view)
@@ -60,7 +60,6 @@ mod block_cuts;
 #[cfg(test)]
 mod block_cuts_tests;
 mod board;
-#[cfg(unix)]
 mod broker;
 mod busy;
 mod calendar;
@@ -203,8 +202,6 @@ mod markdown_tests;
 mod math;
 #[cfg(test)]
 mod math_ui_tests;
-#[cfg(feature = "matrix")]
-mod matrix;
 mod media;
 mod media_download;
 mod mermaid;
@@ -648,16 +645,12 @@ fn read_replay(path: Option<&std::path::Path>, keys: Option<String>) -> (Option<
 /// hold no secret, are started by Shale itself and come before the process is hardened (the image must be dumpable to write the id
 /// maps of its user namespace), before logging, configuration, the keyring, a vault or a window.
 fn early_mode() -> Option<i32> {
-    #[cfg(unix)]
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     #[cfg(target_os = "linux")]
     if sandbox::confine_exec::requested(&args) {
         return Some(sandbox::confine_exec::run(&args));
     }
-    #[cfg(unix)]
-    return broker::mode(&args);
-    #[cfg(not(unix))]
-    None
+    broker::mode(&args)
 }
 
 fn main() -> eframe::Result {
@@ -727,15 +720,12 @@ fn main() -> eframe::Result {
             std::process::exit(git::credentials::run_askpass(&args[0]));
         }
     }
-    // the Matrix client's first command: a server's versions, no window, no instance lock (CHAT-006)
-    #[cfg(feature = "matrix")]
+    // the Matrix add-on's commands: a server's versions (CHAT-006), and sign-in, sign-out, who-am-I and the list of accounts (CHAT-241); no window, no instance lock
     if std::env::args().nth(1).as_deref() == Some("matrix-versions") {
-        std::process::exit(matrix::cli::run(std::env::args().skip(2)));
+        std::process::exit(extension::chat::cli::run(std::env::args().skip(2)));
     }
-    // sign-in, sign-out and who-am-I of a Matrix account, no window, no instance lock (CHAT-241)
-    #[cfg(feature = "matrix")]
     if let Some(command) = std::env::args().nth(1).filter(|c| matches!(c.as_str(), "matrix-signin" | "matrix-signout" | "matrix-whoami" | "matrix-accounts")) {
-        std::process::exit(matrix::cli::run_account(&command, std::env::args().skip(2)));
+        std::process::exit(extension::chat::cli::run_account(&command, std::env::args().skip(2)));
     }
     // a command: no window, no instance lock, the exit code says how it went (CLI-001, CLI-008, SITE-011, BOOK-011)
     {

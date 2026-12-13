@@ -59,9 +59,6 @@ const SOCIAL: &str = "shale-social";
 const GIT: &str = "shale-git";
 /// Keyring application name of the Paperless-ngx token (`dms/`, DMS-011): its own entries too.
 const PAPERLESS: &str = "shale-paperless";
-/// Keyring application name of Matrix accounts (`matrix/`, CHAT-005, CHAT-230): their own entries too.
-#[cfg(feature = "matrix")]
-const MATRIX: &str = "shale-matrix";
 
 /// What a mail account secret is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -130,11 +127,6 @@ fn social_name<'a>(server: &'a str, handle: &'a str) -> Option<(addon::Name, Old
 
 fn caldav_name<'a>(server: &'a str, user: &'a str) -> Option<(addon::Name, OldName<'a>)> {
     Some((core_name(format!("caldav:{}:{server}:{user}", server.len()), "password")?, OldName(CALDAV, server, user)))
-}
-
-#[cfg(feature = "matrix")]
-fn matrix_name(account_id: &str, kind: MatrixSecret) -> Option<(addon::Name, OldName<'_>)> {
-    Some((core_name(format!("matrix:{account_id}"), kind.name())?, OldName(MATRIX, account_id, kind.name())))
 }
 
 /// A map of per-run secret state. In the app one process-wide map; in tests one per test thread, so
@@ -413,50 +405,6 @@ pub fn git_token(server: &str, user: &str) -> Option<Secret> {
 /// not kept anywhere (no settings file, no `.git/config`, SYNC-053).
 pub fn git_token_store(server: &str, user: &str, token: &str) -> bool {
     backend::store(GIT, server, user, token)
-}
-
-// ---------------------------------------------------------------- Matrix accounts
-
-/// What of a Matrix account is in the keyring (CHAT-230).
-#[cfg(feature = "matrix")]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MatrixSecret {
-    /// The passphrase of the account's encrypted store (random, made at sign-in).
-    StoreKey,
-    /// The access token and the refresh token of the session, as one JSON text.
-    Tokens,
-}
-
-#[cfg(feature = "matrix")]
-impl MatrixSecret {
-    fn name(self) -> &'static str {
-        match self {
-            MatrixSecret::StoreKey => "store-key",
-            MatrixSecret::Tokens => "tokens",
-        }
-    }
-}
-
-/// A secret of a Matrix account (`account_id` is Shale's own id of it, not the Matrix user id), if the keyring has it.
-#[cfg(feature = "matrix")]
-pub fn matrix_secret(account_id: &str, kind: MatrixSecret) -> Option<Secret> {
-    let (name, old) = matrix_name(account_id, kind)?;
-    addon::get(&name, Some(old.legacy()))
-}
-
-/// Put a secret of a Matrix account into the keyring and read it back. False when that did not work: the
-/// secret is then not kept anywhere (never in a settings file).
-#[cfg(feature = "matrix")]
-pub fn set_matrix_secret(account_id: &str, kind: MatrixSecret, secret: &str) -> bool {
-    matrix_name(account_id, kind).is_some_and(|(name, old)| addon::put(&name, Some(old.legacy()), secret))
-}
-
-/// Remove a secret of a Matrix account (the account was signed out or forgotten).
-#[cfg(feature = "matrix")]
-pub fn clear_matrix_secret(account_id: &str, kind: MatrixSecret) {
-    if let Some((name, old)) = matrix_name(account_id, kind) {
-        addon::remove(&name, Some(old.legacy()));
-    }
 }
 
 // ---------------------------------------------------------------- the secrets of add-ons (EXT-094, EXT-104)
@@ -743,7 +691,7 @@ mod backend {
                 // (the namespaced layer, `addon.rs`: the built-in sources and the extensions)
                 "Shale source"
             } else if app == "shale-matrix" {
-                // (the name of `MATRIX`, which only a build with the Matrix feature has)
+                // (the name of the Matrix accounts' keyring layer of the first client, which the move to the add-on reads, EXT-174)
                 "Shale Matrix"
             } else {
                 "Shale mail"
@@ -1053,18 +1001,6 @@ mod tests {
         assert_eq!(caldav_entry("https://c049.example.com:443", "ada").as_ref().map(|s| s.expose()), Some("old-dav"));
         let _ = for_file::<Dav>(&[]);
         assert_eq!(caldav_entry("https://c049.example.com:443", "ada"), None, "an account that is gone leaves no entry");
-    }
-
-    // spec: EXT-049
-    #[cfg(feature = "matrix")]
-    #[test]
-    fn ext_049_a_matrix_secret_of_an_earlier_version_is_found_under_the_namespaced_name() {
-        let _serial = serial();
-        assert!(backend::store(MATRIX, "m-049", "tokens", "{\"old\":1}"));
-        assert_eq!(matrix_secret("m-049", MatrixSecret::Tokens).as_ref().map(|s| s.expose()), Some("{\"old\":1}"));
-        assert_eq!(backend::lookup(MATRIX, "m-049", "tokens"), None);
-        clear_matrix_secret("m-049", MatrixSecret::Tokens);
-        assert_eq!(matrix_secret("m-049", MatrixSecret::Tokens), None);
     }
 
     /// Every notice so far, also those an app frame of another test already took.

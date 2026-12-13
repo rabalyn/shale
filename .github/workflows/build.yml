@@ -33,8 +33,8 @@
 #    from Forgejo's `mirror` job after that run was green, BUILD-016). So the `linux` job builds
 #    and packages only, and a run by hand (workflow_dispatch) tests nothing on Linux; it is only
 #    for trying the workflow. The code of the commit is checked by land.sh and Forgejo.
-# 4. The Matrix client (CHAT-008, ADR-0045): the feature `matrix` is on by default, so every build
-#    and test below has it and the shipped downloads contain it.
+# 4. The Matrix client (CHAT-008, ADR-0045, ADR-0072): it is the add-on `shale-addon-matrix`, a member of the workspace, so every build
+#    and test below has it and the shipped downloads contain its helper (not installed by default).
 name: build
 
 on:

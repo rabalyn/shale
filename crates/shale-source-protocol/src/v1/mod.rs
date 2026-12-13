@@ -40,6 +40,10 @@ macro_rules! open_enum {
     };
 }
 
+mod chat;
+mod chat_cmd;
+mod chat_session;
+mod chat_timeline;
 pub mod doc;
 mod engine;
 mod flow;
@@ -60,6 +64,10 @@ mod templates;
 mod vault;
 mod write;
 
+pub use chat::*;
+pub use chat_cmd::*;
+pub use chat_session::*;
+pub use chat_timeline::*;
 pub use engine::*;
 pub use flow::*;
 pub use hello::*;

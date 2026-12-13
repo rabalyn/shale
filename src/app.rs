@@ -1223,8 +1223,7 @@ impl ShaleApp {
                 vault: None,
                 addons: vec![],
                 linked: Default::default(),
-                #[cfg(feature = "matrix")]
-                matrix_root: crate::matrix::accounts::Layout::default_root(),
+                matrix_root: crate::extension::chat::accounts_root(),
             }
         } else {
             let mut places = crate::data_usage::Places {

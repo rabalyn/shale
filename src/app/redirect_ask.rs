@@ -33,7 +33,7 @@ impl ShaleApp {
             return;
         }
         let Some(q) = connector_hosts::pending() else { return };
-        let movable = !q.key.starts_with(connector_hosts::EXTENSION_KEY_PREFIX) && self.holds_server(&q.key, &q.from);
+        let movable = (!q.key.starts_with(connector_hosts::EXTENSION_KEY_PREFIX) || redirect_ask_matrix::is_account(&q.key)) && self.holds_server(&q.key, &q.from);
         let mut answer = None;
         let resp = crate::dialog::Dialog::new("redirect-ask", "A server sent the request on").width(520.0).show(ctx, |ui| answer = redirect_question(ui, &q, movable));
         if answer.is_none() && resp.should_close() {
@@ -148,7 +148,7 @@ impl ShaleApp {
 /// The words of the question and its buttons; the answer when one was clicked.
 fn redirect_question(ui: &mut egui::Ui, q: &Question, movable: bool) -> Option<Answer> {
     let (from, to) = (q.from.label(), q.to.label());
-    let extension = q.key.starts_with(connector_hosts::EXTENSION_KEY_PREFIX);
+    let extension = q.key.starts_with(connector_hosts::EXTENSION_KEY_PREFIX) && !redirect_ask_matrix::is_account(&q.key);
     let mut answer = None;
     if redirect_ask_matrix::is_login(&q.key) {
         return login_question(ui, q);

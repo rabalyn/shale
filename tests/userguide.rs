@@ -326,7 +326,7 @@ fn chat_014_the_guide_has_a_page_for_matrix_at_northfield_university_that_chat_a
     for note in ["Chat.md", "Start here.md", "Glossary.md"] {
         assert!(fs::read_to_string(guide().join(note)).unwrap().contains("[[Matrix at Northfield University]]"), "{note} links the page");
     }
-    assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("feature `matrix`, on by default"), "the README names the cargo feature");
+    assert!(fs::read_to_string(root().join("README.md")).unwrap().contains("It is the Matrix add-on"), "the README names the add-on");
 }
 
 // spec: DEV-048

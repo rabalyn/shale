@@ -148,7 +148,7 @@ suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_t
 suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "addon_caldav::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i src/matrix/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs
 suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
 suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
 suites_case "the Zammad helper crate" "zammad::env_tests" crates/shale-addon-zammad/src/sync.rs
@@ -163,7 +163,7 @@ suites_case "the XWiki env suite" "xwiki_env" src/xwiki_env_tests/export.rs
 suites_case "the XWiki env recorder" "xwiki_env" src/xwiki_env_tests/recorder.rs
 suites_case "the XWiki environment" "xwiki_env" tests/xwiki-env/xwiki-env.sh
 suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwiki_env" tests/xwiki-env/compose.yaml src/addon_zammad/a.rs
-suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs src/matrix/b.rs src/mail/c.rs
+suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs crates/shale-addon-matrix/src/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
@@ -178,11 +178,12 @@ suites_case "the extension's test environment" "extension_env" tests/ext-env/lib
 suites_case "the script that makes the signed CRX" "extension_env" scripts/extension-crx.mjs
 suites_case "the pack script needs no suite (its Rust test runs anyway)" "" scripts/extension-pack.sh
 suites_case "the NFS environment needs none (kernel mount, by hand)" "" tests/nfs-env/nfs-env.sh
-suites_case "the Matrix client code" "matrix_env" src/matrix/hub.rs
-suites_case "the Matrix env suite" "matrix_env" src/matrix/env_tests.rs
+suites_case "the Matrix client code" "matrix_env" crates/shale-addon-matrix/src/hub.rs
+suites_case "the host side of the chat add-on"  "matrix_env" src/extension/chat/source.rs
+suites_case "the Matrix env suite" "matrix_env" crates/shale-addon-matrix/src/env_tests.rs
 suites_case "the Matrix seeding tool" "matrix_env" tools/matrix-seed/src/main.rs
 suites_case "the lock file (the SDK is in it)" "matrix_env" Cargo.lock
-suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" src/matrix/a.rs src/mail/b.rs
+suites_case "mail and the Matrix client together, in a fixed order" "mail_env matrix_env" crates/shale-addon-matrix/src/a.rs src/mail/b.rs
 suites_case "the CI workflow runs all of them" "$ALL" .forgejo/workflows/ci.yml
 suites_case "env-tests.sh itself runs all of them" "$ALL" .forgejo/scripts/env-tests.sh
 suites_case "another file needs none" "" src/editor/x.rs docs/a.md
@@ -290,6 +291,8 @@ chmod +x "$TMP/runbin/"*
 export SHALE_MATRIX_SEED_TARGET=/seed-target
 unset SHALE_MATRIX_TEST_SEED_BIN
 SEED_BUILD="cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir /seed-target"
+# the Matrix helper the host part of the suite starts through the broker and the sandbox (EXT-183): built after the seeding tool
+MATRIX_HELPER="cargo build --locked -p shale-addon-matrix"
 
 # run_case <name> <expected calls, comma separated> [VAR=value…]: `run` with those variables
 run_case() {
@@ -347,7 +350,7 @@ run_case "an XWiki list starts only the XWiki stack, no image (DEV-100)" \
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_BUILD,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 run_case "a Matrix list starts no stack and no image, builds the seeding tool, and builds and runs it like the others (CHAT-240)" \
-  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env"
 # the seeding tool reads the files the run sourced, not its default under ~/.config (CHAT-240, #975); HOME is a test folder
 # with the developer's two files (SHALE_TEST_ETC_DIR is empty, so the system folder is not there)
 MHOME="$TMP/mhome"
@@ -355,7 +358,7 @@ mkdir -p "$MHOME/.config/shale-test"
 echo "SHALE_MATRIX_TEST_HOMESERVER=https://hs.example" > "$MHOME/.config/shale-test/matrix-env.env"
 echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$MHOME/.config/shale-test/matrix-seed.json" > "$MHOME/.config/shale-test/matrix-seed.env"
 run_case "a Matrix run exports the test-values file and the seed folder it sourced (#975)" \
-  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME"
 if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$MHOME/.config/shale-test/matrix-env.env config_dir=$MHOME/.config/shale-test" ]; then
   echo "ok - dev_011: run exports SHALE_MATRIX_TEST_ENV_FILE and SHALE_MATRIX_TEST_CONFIG_DIR from the files it sourced (#975)"
 else
@@ -369,10 +372,10 @@ echo "SHALE_MATRIX_TEST_HOMESERVER=https://etc.example" > "$ETC/matrix-env.env"
 echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$ETC/seed/matrix-seed.json" > "$ETC/seed/matrix-seed.env"
 # the CI job container has the values but not the saved sessions of the seeded users: no tool, the tests that need it say SKIPPED (#1103)
 run_case "a Matrix run with the system folder's files and no saved session builds no seeding tool (#1103)" \
-  "$WARM,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+  "$WARM,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
 mkdir -p "$MHOME/.cache/shale-test/matrix-seed/bob"
 run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086)" \
-  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
 if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/seed" ]; then
   echo "ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086)"
 else
@@ -380,7 +383,7 @@ else
   FAILED=1
 fi
 run_case "a Matrix run without the files exports neither variable (the tests say SKIPPED, #975)" \
-  "$WARM,$SEED_BUILD,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$TMP/nohome"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$TMP/nohome"
 if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file= config_dir=" ]; then
   echo "ok - dev_011: run exports neither Matrix variable without the files (#975)"
 else
@@ -388,7 +391,7 @@ else
   FAILED=1
 fi
 run_case "Matrix and mail: the mail stack only, no second build for Matrix" \
-  "$WARM,$SEED_BUILD,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MATRIX_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env matrix_env"
 run_case "a Samba list starts only the Samba server and its FUSE mount (NET-018), no image" \
   "$WARM,$SMB_DOWN,$SMB_UP,$SMB_RUN,$SMB_DOWN" "SHALE_ENV_TESTS_SUITES=smb_fuse_env"
 run_case "without /dev/fuse the Samba suite is skipped and the others still run" \
@@ -427,7 +430,7 @@ run_case "an extension list runs the environment's setup and its tests, and neit
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
 run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, XWiki, the image, the extension and Matrix (#880)" \
-  "$WARM,$SEED_BUILD,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP"
 # spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
 # `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
 known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
@@ -515,6 +518,8 @@ cat > "$TMP/pbin/cargo" <<'CARGO'
 # cargo test --locked -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
 # cargo build (the seeding tool of the Matrix suite): logged, FAKE_FAIL_SEED makes it fail
 if [ "$1" = build ]; then
+  # the Matrix helper (EXT-183) is its own event, so that the builds of the seeding tool and the add-on helpers are counted as before
+  case "$*" in *shale-addon-matrix*) echo "matrix helper build" >> "$SCENARIO/events"; exit 0 ;; esac
   echo "seed build" >> "$SCENARIO/events"
   if [ -n "${FAKE_FAIL_SEED:-}" ]; then echo "seed broke" >&2; exit 101; fi
   exit 0

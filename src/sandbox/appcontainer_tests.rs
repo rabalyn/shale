@@ -739,6 +739,26 @@ fn sec_060_the_program_of_the_msys_shell_runs_in_a_job_object_alone_and_every_ot
     assert_eq!(got.spec.cpu_secs, Some(20));
 }
 
+// spec: SEC-067, SEC-071
+#[test]
+fn sec_067_a_program_through_the_broker_runs_in_the_container_with_no_capability_and_the_right_to_its_socket_alone() {
+    let pc = Pc::new("ac-broker");
+    let git = pc.file("tools/ffmpeg/bin/git.exe");
+    let endpoint = pc.file("temp/work/broker.sock");
+    let wanted = Policy { network: true, ports: vec![443], ..Policy::default() };
+    let through = crate::sandbox::policies::broker::through(&wanted, &endpoint);
+    // git over https leaves the job of the msys shell for the container: no network capability, one grant on the socket file
+    let Mode::AppContainer { grants, capabilities } = pc.mode(&through, Some(&git), &[], None) else { panic!("not in the container") };
+    assert!(capabilities.is_empty(), "no network capability: {capabilities:?}");
+    assert!(grants.contains(&Grant { path: endpoint.clone(), write: true, tree: false }), "{grants:?}");
+    assert!(!grants.iter().any(|g| g.tree && endpoint.starts_with(&g.path) && g.path != pc.p("tools/ffmpeg/bin")), "nothing of the socket's folder: {grants:?}");
+    // another socket beside it is a daemon of the person's, which keeps the program out of the container as before
+    let mut agent = through.clone();
+    agent.unix_sockets.push(pc.p("temp"));
+    let Mode::LowIntegrity { why } = pc.mode(&agent, Some(&git), &[], None) else { panic!("not at the low level") };
+    assert!(why.contains("daemon"), "{why}");
+}
+
 // spec: SEC-060
 #[test]
 fn sec_060_a_gnupg_program_runs_at_the_low_integrity_level_because_windows_refuses_to_start_it_in_the_container() {
