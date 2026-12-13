@@ -1,0 +1,85 @@
+# ADR-0077: One SDK for every add-on, two classes of add-ons, a soft version until the extractions settle
+
+- **Status**: Proposed (draft for the owner's review; the five decisions below are the owner's of 2026-12-13, the third-party trust rules are proposals, marked)
+- **Date**: 2026-12-13
+- **Specs**: EXT-250 to EXT-264 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE). Rows this ADR will amend when the owner accepts it: EXT-072 and EXT-073 (the "no general shared util crate" wording), EXT-006 (the version is fixed only at the freeze), EXT-027 (the index lists first-class packages; a second list is new), EXT-030 (the same-tag rule holds for first-class add-ons only)
+- **Issues**: #1269 (this decision); #1021 (Matrix extraction, done first), #1237, #1254 (CardDAV), #1253 (People), #1255 (LDAP), #1024 (Mail), #1022 (Mastodon, Bluesky), #1026 (sinks), #810 (the add-on epic), #993, #1250, #1019, #1046 (the OS sandboxes)
+- **Builds on**: [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (confinement at the program chokepoint), [ADR-0056](0056-addon-api-source-protocol.md) (the protocol; amended: "First-party only", decision 8), [ADR-0064](0064-network-allowlist-and-socket-relay.md) (network allowlist), [ADR-0065](0065-one-connection-broker.md) (one connection broker)
+- **Related**: ADR-0074 and ADR-0075 are reserved for other work; [ADR-0073](0073-engine-contribution-point.md) and [ADR-0076](0076-people-identities.md) are the two newest add-on decisions
+
+## Context
+
+Six add-ons speak protocol v1 through `shale-source-protocol`: Zammad, CalDAV, XWiki, DokuWiki, Typst, and Matrix (on its branch, #1021). Each writes its own add-on side. Counted with `wc -l` on this branch:
+
+- **The request loop** (`server.rs`): five copies of 190 to 292 lines (Zammad 292, CalDAV 274, DokuWiki 216, Typst 202, XWiki 190), and a sixth of 148 lines for Matrix on its branch.
+- **The `Host` trait** (`host.rs`): three near-identical copies (Zammad 39, CalDAV 18, XWiki 39 lines): `call`, `notify`, `cancelled`.
+- **The fake host** for tests: three copies (Zammad 404, CalDAV 205, XWiki 436 lines), plus Matrix's `fake.rs` (322 lines on its branch).
+- **The fake server**: two copies (Zammad 339, CalDAV 380 lines).
+
+That is about 3,000 duplicated lines, and a fix to the add-on side of the protocol (a cancel, a retry wait, a framing detail) has to be made in each add-on. The shared code that exists is in `shale-source-protocol`, which EXT-072 and EXT-073 allow to hold the wire contract and pure data helpers, and say there is "no general shared util crate".
+
+The protocol crate has grown beyond the wire contract. Next to `framing`, `v1`, `transport` and `validate` it holds domain helpers that only some add-ons use: `ical` (1,133 lines), `dav` (374 plus 88 lines of XML), `tzrule` (322) and `people` (36), by EXT-190, EXT-191, EXT-099 and EXT-114. The crate is 4,084 lines in total, so an add-on that needs none of these still compiles them.
+
+The version is not one number. `ProtocolVersion::CURRENT` is 1.0, and every add-on announces 1.1 with the nine features of `feature::V1_1`; `sinks`, `engines` and `importers` are loose features that "have no minor of their own" (`v1/hello.rs`). More features will come with the planned extractions.
+
+ADR-0056 decision 8 says: "First-party only: only the owner's key signs packages; no third-party extensions for now." EXT-027 lists only packages of the signed index and says there is no install from a file or a URL.
+
+## Decision
+
+Decided by the owner, 2026-12-13:
+
+1. **Two classes of add-ons.**
+   - **First-class**: built by the Shale project, signed with the owner's release key, listed in the signed index (EXT-026, EXT-027), trusted. Nothing changes for them (EXT-030: built from the same tag as Shale).
+   - **Second-class (third-party)**: installable through Shale from a list of add-ons that gives each one's download location. A downloader in Shale fetches it and plugs it in like a first-class add-on, with a clear warning that it is third-party code, not tested by the Shale project.
+   This amends ADR-0056's "First-party only".
+2. **An add-on SDK crate, `shale-addon-sdk`, is allowed.** It loosens the "no general shared util crate" wording of EXT-072 and EXT-073, on the owner's condition:
+   - it is **compiled into each add-on's own helper executable**, never a shared library loaded at run time (EXT-001 has no dylibs);
+   - it covers **only the add-on side of the protocol**, so that a hijacked add-on process gains nothing through it that the add-on did not already have: no host power, no secret, no host code;
+   - **the host never depends on it**;
+   - it depends on **no Shale crate except `shale-source-protocol`**.
+   Contents: the request loop and dispatch on stdio, typed `Host` calls, cancellation and retry waits, a manifest builder, one shared fake host, and a conformance test kit every add-on runs.
+3. **Split `shale-source-protocol`** into the wire contract and the domain helpers (ical, dav, tzrule, people) in their own crate or crates, used only by the add-ons that need them. The contract crate keeps EXT-076 (it does no I/O).
+4. **The version stays soft** while the planned extractions (CardDAV #1237 and #1254, People #1253, LDAP #1255, Mail #1024, Mastodon and Bluesky #1022, sinks #1026) find what is missing. Changes may break during that time, because first-class add-ons are built from the same tag as Shale (EXT-030). The version is fixed when those are done: then EXT-006 applies and the loose feature flags (`sinks`, `engines`, `importers`) fold into a numbered version. Only then comes the developer guide for outside developers.
+5. **Order.** This work comes after the Matrix extraction (#1021) and before every other add-on work, so later add-ons start from the common base. All six add-ons (Zammad, CalDAV, XWiki, DokuWiki, Typst, Matrix) move onto the SDK.
+
+### Why the SDK is safe (decision 2)
+
+The boundary that protects the host is the process and its sandbox (ADR-0055), the allowlist (ADR-0064) and the broker (ADR-0065), none of which the SDK touches. A hijacked add-on already controls its own process, so code that lives in the same process and only speaks the add-on's half of the protocol gives it nothing new. The rules that keep it so:
+
+- the SDK has no `secret`, no file or vault access, no network of its own, and no way to open a connection except the protocol's `net/connect` and `http/request` that the host grants (EXT-018);
+- the host cannot be confused by it, because the host validates every incoming message (EXT-005) and never links the SDK, so a bug in the SDK cannot become a bug of the host;
+- a guard test checks the dependency list (only `shale-source-protocol`, `serde`, `serde_json`) and the SDK's source for I/O the add-on side does not need.
+
+### Third-party trust rules (proposed, owner to confirm)
+
+Each rule rests on what the code and ADRs already enforce.
+
+1. **Always out of process, always in the OS sandbox.** A third-party add-on never runs in process (EXT-178, on the Matrix branch #1021, lets Matrix do that on Windows and macOS, first-class only); where the platform's sandbox is not built yet (#993, #1250, #1019, #1046), third-party install is refused on that platform. Reason: process isolation alone is not enough (ADR-0056 decision 12).
+2. **A warning and a lasting mark.** The install names it as third-party, untested code and needs a click; the row in Settings → Add-ons and every view it draws carry a "third-party" mark for good. Reason: consent per EXT-020 and EXT-028, and a person should always know whose code is on screen.
+3. **Id namespace.** A third-party id cannot take a first-class id or a reserved prefix, and the two classes cannot replace each other's package. Reason: EXT-081 keys the program folder and the state by id, so a clash would let one class overwrite the other.
+4. **Integrity.** The list gives a sha256 per package, and the author's signing key is pinned at first install; an update signed by another key is refused. Reason: the same trust-on-first-use check as the SSHSIG of EXT-026, with the author's key in place of the owner's.
+5. **The list.** Proposed: a directory file that the owner signs (as `addons.json`, EXT-082). Being listed means "found", not "tested". Other directory addresses are an open question. Reason: a signed file keeps the version-only-goes-up and expiry checks of EXT-082 and needs no new trust anchor.
+6. **The downloader.** Built now, tested against a test add-on; the public directory opens only when the version is frozen (decision 4). Whether third-party installs are allowed before that is an open question for the owner. Reason: an outside developer should not build against a protocol that may still break.
+
+What a third-party add-on gets is exactly what a first-class one gets: no secret (EXT-018), only the hosts of its manifest (ADR-0064), connections only through the broker (ADR-0065), consent for what it writes (EXT-020), and a capability widening asks again (EXT-028). Third-party status removes nothing from the host's checks and adds the rules above.
+
+## Consequences
+
+- About 3,000 duplicated lines go: the add-on side of the protocol is written, fixed and tested once. A new add-on starts from the SDK and its conformance kit.
+- The conformance kit makes "speaks the protocol correctly" a test every add-on runs, first-class and third-party alike; a third-party author can run it before submitting.
+- The protocol crate shrinks to the wire contract; an add-on that needs no calendar code no longer compiles it. A pure helper still lives outside the host's reach (EXT-073's second kind), only in its own crate.
+- The soft version costs nothing for first-class add-ons (same tag as Shale, EXT-030) but means no outside developer can rely on the API yet; that is why the public directory and the developer guide wait for the freeze.
+- Work order: ADR accepted, SDK and the conformance kit, protocol split, the six add-ons moved one by one (each keeps its tests green), then the downloader and the third-party rules, and at the freeze EXT-006 and the guide.
+- Rows to amend on acceptance: EXT-072 and EXT-073 (name the SDK as allowed under its boundary), EXT-006 (applies from the freeze), EXT-027 (a second list for third-party), EXT-030 (same-tag rule for first-class only). Nothing is amended before then.
+- The risk of a shared SDK is one bug in every add-on; that is the price of fixing it in one place, and the fix lands in every add-on at the next release, as all first-class add-ons update with the app.
+
+## Open questions
+
+1. Are third-party installs allowed before the version is frozen, or only the downloader (built and tested against a test add-on)?
+2. Is the directory file signed by the owner the only list, or may a person add other directory addresses (each with its own trust)?
+3. Which prefixes are reserved for first-class ids, and how is a third-party id requested (first come, or checked against the directory)?
+4. Is "author key pinned at first install" enough, or does a third-party update also need a rotation path (a new key signed by the old one)?
+5. Where the sandbox is not built (macOS and Windows until #1046 and the others land), is "refuse third-party install" acceptable, or is the downloader hidden there?
+6. One new crate for all domain helpers, or one per helper (ical, dav, tzrule, people)?
+7. Is the SDK versioned on its own, or with Shale until the freeze?
+8. May a third-party add-on use every feature (`sinks`, `engines`, `importers`), or only sources at first?
