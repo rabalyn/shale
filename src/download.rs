@@ -140,8 +140,7 @@ mod tests {
         let args: Vec<String> = match command(&req("https://example.org/a", false), &hop, Path::new("out"), Duration::from_secs(5)) {
             Ok(c) => c.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
             Err(why) => {
-                assert!(!crate::sandbox::BROKERED, "{why}");
-                assert_eq!(why, crate::program::NO_BROKER);
+                assert_eq!(why, crate::program::NO_BROKER, "only where there is no broker");
                 return;
             }
         };

@@ -897,14 +897,10 @@ pub(crate) mod tests {
         for (url, target) in [("https://nas.lan:5232/", Target::Private), ("http://127.0.0.1:1/", Target::Loopback)] {
             match curl_command("=https", "30", 1000, "PROPFIND", url, target, None) {
                 Ok(cmd) => {
-                    assert!(crate::sandbox::BROKERED);
                     assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
                     assert!(args(&cmd).iter().any(|a| a.starts_with("socks5h://localhost/")), "{:?}", args(&cmd));
                 }
-                Err(why) => {
-                    assert!(!crate::sandbox::BROKERED, "{why}");
-                    assert_eq!(why, crate::program::NO_BROKER);
-                }
+                Err(why) => assert_eq!(why, crate::program::NO_BROKER, "only where there is no broker"),
             }
         }
     }

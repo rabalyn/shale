@@ -66,9 +66,11 @@ pub(crate) enum Uploaded {
 #[cfg(test)]
 /// What a document source offers the host (EXT-025).
 pub(crate) trait DocumentSource {
-    /// `remote_search`: documents whose title matches, at most `limit`.
+    /// `remote_search`: documents whose title matches, at most `limit` (its tests need a server, so not on Windows, #1250).
+    #[cfg(unix)]
     fn remote_search(&self, query: &str, limit: usize) -> Result<Vec<Hit>, Error>;
     /// The blob export: the document as a private file (DMS-016, DMS-017).
+    #[cfg(unix)]
     fn export_blob(&self, id: u64, title: &str) -> Result<Blob, Error>;
     /// The upload action on a host-provided blob handle; `cancel` is looked at between the waits of the task poll.
     fn upload(&self, file: &BlobHandle, meta: &UploadMeta, cancel: &AtomicBool) -> Result<Uploaded, Error>;
