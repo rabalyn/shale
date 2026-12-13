@@ -1,0 +1,23 @@
+[package]
+name = "shale-addon-sdk"
+version.workspace = true
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The add-on SDK of Shale: the add-on side of the Shale Source Protocol (request loop, typed host calls, retry waits, manifest builder, fake host, conformance kit; #1269, EXT-250)"
+publish = false
+
+# The SDK is compiled into each add-on's own helper executable (EXT-250, ADR-0077 decision 2), never loaded at run time. It holds the
+# add-on side of the protocol only and depends on `shale-source-protocol` and the two crates the protocol crate uses already:
+# the guard test `boundary_tests.rs` checks this list.
+[lib]
+name = "shale_addon_sdk"
+path = "src/lib.rs"
+
+[features]
+# the fake host and the conformance kit, for an add-on's own tests (EXT-251, EXT-252); the crate's tests use them too
+testing = []
+
+[dependencies]
+shale-source-protocol = { path = "../shale-source-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,7 +1,7 @@
 # The manifest of the DokuWiki add-on (EXT-009, EXT-143, EXT-144): what the host reads at install and draws. It declares no network
 # capability: the importer reads one folder that the host unpacked and checked (EXT-145) and proposes notes and files (EXT-146).
 id = "dokuwiki"
-version = "0.1.0"
+version = "0.9.0"
 # ships switched on: the importer works out of the box (EXT-144)
 default_enabled = true
 # the name the host shows
