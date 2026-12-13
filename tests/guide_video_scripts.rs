@@ -235,6 +235,53 @@ fn dev_144_a_recipe_with_a_limit_asks_for_a_longer_recording() {
     assert_eq!(manifest["spec"], serde_json::json!(["DEV-144", "DEV-145"]));
 }
 
+/// Runs a copy of the script beside a recipe file of its own; returns the output and the test setup.
+fn run_with_recipe(s: &Setup, conf: &str) -> Output {
+    let repo = s.dir.join("repo");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    std::fs::create_dir_all(repo.join("docs/screenshots/fixtures")).unwrap();
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::copy(root().join("scripts/guide-video.sh"), repo.join("scripts/guide-video.sh")).unwrap();
+    std::fs::write(repo.join("docs/screenshots/videos.conf"), conf).unwrap();
+    let path = format!("{}:{}", s.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+    Command::new("bash")
+        .arg(repo.join("scripts/guide-video.sh"))
+        .env("PATH", path)
+        .env("HOME", s.dir.join("home"))
+        .env("SHALE", &s.shale)
+        .env("SHALE_REGEN_DISPLAY", "host")
+        .env("SHALE_REVIEW_DIR", s.dir.join("review"))
+        .env("FAKE_LOG", s.dir.join("log"))
+        .env("FAKE_MODE", "pass")
+        .output()
+        .unwrap()
+}
+
+// spec: DEV-159
+#[test]
+fn dev_159_overlay_keys_adds_the_option_and_the_manifest_field_and_any_other_value_is_refused() {
+    let s = Setup::new("overlay");
+    let out = run_with_recipe(&s, "[plain]\nsteps = wait:1\n\n[keys]\nsteps = wait:1\noverlay = keys\n");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let takes = stdout_lines(&out);
+    assert_eq!(takes.len(), 2, "{takes:?}");
+    let log = s.log();
+    let runs: Vec<&str> = log.lines().filter(|l| l.starts_with("args ")).collect();
+    assert!(!runs[0].contains("--overlay"), "{}", runs[0]);
+    assert!(runs[1].contains("--overlay keys"), "{}", runs[1]);
+    let manifest = |take: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(Path::new(take).join("manifest.json")).unwrap()).unwrap() };
+    assert!(manifest(&takes[0]).get("overlay").is_none());
+    assert_eq!(manifest(&takes[1])["overlay"], "keys");
+
+    // any other value: an error of the recipe, and no take at all
+    let s = Setup::new("overlay-bad");
+    let out = run_with_recipe(&s, "[plain]\nsteps = wait:1\n\n[bad]\nsteps = wait:1\noverlay = mouse\n");
+    assert_eq!(out.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("guide-video: [bad]: overlay = mouse is not known"), "{err}");
+    assert!(stdout_lines(&out).is_empty() && s.log().is_empty() && std::fs::read_dir(s.dir.join("review")).map_or(true, |mut d| d.next().is_none()), "no take is made");
+}
+
 /// A repository tree for `promote-video.sh`: its own copy of the script, a clips file, a recipe and a guide note.
 fn promote_setup(tag: &str) -> (TestDir, PathBuf) {
     let dir = TestDir::new(&format!("promote-video-{tag}"));

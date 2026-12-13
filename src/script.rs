@@ -1282,7 +1282,7 @@ mod tests {
 
     /// The recipes of the review videos (`videos.conf`, DEV-145): the keys of a clip, but no guide note, and what the video shows.
     fn videos() -> Vec<Recipe> {
-        recipes_of("videos.conf", &["size", "view", "steps", "vault", "env", "title", "feature", "spec", "limit"])
+        recipes_of("videos.conf", &["size", "view", "steps", "vault", "env", "title", "feature", "spec", "limit", "overlay"])
     }
 
     /// The frames a recording of `steps` takes at the pace the script sets: a slot per step, the characters typed, the glides.

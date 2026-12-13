@@ -101,7 +101,7 @@ impl ShaleApp {
             Err(why) => return self.toast(format!("The capture template “{}” cannot be used: {why}", flow.template.name)),
         };
         let dest = match (goal, &flow.target) {
-            (Goal::NewNote, Target::Capture { new_note_in }) => Dest::NewNote { folder: new_note_in.clone().unwrap_or_default(), name: made.file_name.clone() },
+            (Goal::NewNote, Target::Capture { new_note_in }) => Dest::NewNote { folder: new_note_in.clone().unwrap_or_default(), name: made.file_name.clone(), prefix: !flow.template.own_filename },
             (Goal::Heading { file, heading, prepend }, _) => {
                 let path: Vec<String> = target::path_parts(&heading).into_iter().map(|p| target::one_line(&flow.pattern(p))).filter(|p| !p.is_empty()).collect();
                 Dest::Note { rel: self.capture_note(&flow.pattern(&file), flow.template.folder.as_deref()), spot: Spot::Heading { path, prepend } }
@@ -152,8 +152,8 @@ impl ShaleApp {
             return Ok(None);
         }
         match &w.dest {
-            Dest::NewNote { folder, name } => {
-                let rel = self.make_note(folder, name, Some(&w.text)).ok_or("The note could not be made")?;
+            Dest::NewNote { folder, name, prefix } => {
+                let rel = self.make_note_as(folder, name, Some(&w.text), *prefix).ok_or("The note could not be made")?;
                 self.toast(format!("Captured into the new note “{}”", crate::vault::rel_to_string(&rel)));
                 Ok(None)
             }
