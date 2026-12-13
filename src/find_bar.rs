@@ -368,6 +368,19 @@ pub fn replace_id(editor: egui::Id) -> egui::Id {
     editor.with("replace-field")
 }
 
+/// The width of the find and the replace field (EDIT-135).
+const FIELD_WIDTH: f32 = 220.0;
+
+/// Show a one-line field in a place of its own of `FIELD_WIDTH` and the height of a button, which it fills (EDIT-135). Left to size itself (`desired_width`), an empty
+/// field with a hint came out as narrow as its hint in the wrapped row, and the buttons that follow drew over it (#1273): the width is the place's, not the field's,
+/// so it cannot depend on whether the field has text.
+fn fixed_field(ui: &mut Ui, field: egui::TextEdit<'_>) -> egui::text_edit::TextEditOutput {
+    let size = egui::vec2(FIELD_WIDTH, ui.spacing().interact_size.y);
+    let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
+    let (_, rect) = ui.allocate_space(size);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| field.show(ui)).inner
+}
+
 /// Draw the bar (one line, wrapping on a narrow pane, and the replace row under it when it is open).
 pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Options, keys: &Keys, mode: Mode) -> Outcome {
     let mut out = Outcome::default();
@@ -404,11 +417,11 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
             let status = bar.status_text();
             let bad = bar.is_bad();
             // Esc stays with the field, so that the bar can close and give the keyboard back itself
-            let mut field = egui::TextEdit::singleline(&mut bar.text).id(id).hint_text("Find").desired_width(220.0).event_filter(egui::EventFilter { escape: true, ..Default::default() });
+            let mut field = egui::TextEdit::singleline(&mut bar.text).id(id).hint_text("Find").event_filter(egui::EventFilter { escape: true, ..Default::default() });
             if bad {
                 field = field.text_color(p.link_missing);
             }
-            let res = field.show(ui);
+            let res = fixed_field(ui, field);
             if bad {
                 ui.painter().rect_stroke(res.response.rect.expand(1.0), 3.0, egui::Stroke::new(1.0, p.link_missing), egui::StrokeKind::Outside);
             }
@@ -454,8 +467,8 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
         if bar.replace_open {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let field = egui::TextEdit::singleline(&mut bar.replace_text).id(rid).hint_text("Replace").desired_width(220.0).event_filter(egui::EventFilter { escape: true, ..Default::default() });
-                let res = field.show(ui);
+                let field = egui::TextEdit::singleline(&mut bar.replace_text).id(rid).hint_text("Replace").event_filter(egui::EventFilter { escape: true, ..Default::default() });
+                let res = fixed_field(ui, field);
                 if bar.focus_replace {
                     bar.focus_replace = false;
                     ui.memory_mut(|m| m.request_focus(rid));

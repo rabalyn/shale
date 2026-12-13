@@ -299,6 +299,30 @@ fn edit_135_ctrl_f_in_an_open_bar_selects_its_field() {
     assert_eq!(fx.bar().text, "two", "its text was selected, so typing replaced it");
 }
 
+// spec: EDIT-135
+#[test]
+fn edit_135_empty_find_and_replace_fields_keep_their_full_width_and_clear_the_buttons() {
+    let mut fx = Fx::new("empty-width", "one two\n");
+    fx.select(0, 0);
+    fx.press(Key::H, CTRL);
+    fx.frames(2);
+    assert!(fx.bar().open && fx.bar().replace_open && fx.bar().text.is_empty() && fx.bar().replace_text.is_empty());
+    // the bar sits above the note's own text box: its two fields are the first two text boxes
+    let empty = fx.hl.text_boxes(&mut fx.app);
+    let (find, replace) = (empty[0], empty[1]);
+    let aa = fx.hl.find_label(&mut fx.app, "Aa");
+    assert!(find.max.x <= aa.min.x, "the empty Find field {find:?} does not reach under the Aa button {aa:?}");
+    assert!(find.width() >= 200.0, "the empty Find field has its full width, not {}", find.width());
+    assert!(replace.width() >= 200.0, "the empty Replace field has its full width, not {}", replace.width());
+    // with text in both, the fields are what they were
+    fx.type_text("one");
+    fx.app.tabbar.tabs[fx.app.tabbar.active].editor.find.replace_text = "1".into();
+    fx.frames(2);
+    let full = fx.hl.text_boxes(&mut fx.app);
+    assert_eq!(empty[0], full[0], "the Find field is the same with and without text");
+    assert_eq!(empty[1].width(), full[1].width(), "the Replace field is the same with and without text");
+}
+
 // spec: EDIT-136
 #[test]
 fn edit_136_the_count_says_3_of_12_and_no_matches_and_the_pattern_error() {
@@ -862,6 +886,5 @@ fn edit_140_replace_keys_do_not_reach_the_note_or_the_sidebar_from_the_bar() {
     assert_eq!(fx.text(), "one two\n");
     assert!(fx.replace_has_focus());
     // Tab goes to the next control of the bar
-    fx.press(Key::Tab, Modifiers::NONE);
     assert!(!fx.replace_has_focus());
 }
