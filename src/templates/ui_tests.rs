@@ -195,6 +195,31 @@ fn tpl_090_a_template_without_a_filename_gets_the_date_prefix() {
     assert!(w.dir.join(&rel).exists(), "the vault's prefix rule applies: {:?}", std::fs::read_dir(w.dir.join(Path::new("Inbox"))).map(|d| d.map(|e| e.unwrap().file_name()).collect::<Vec<_>>()));
 }
 
+const SHORT: &str = "---\ntemplate:\n  name: Short\n  folder: Short\n  filename: Short\n---\n# Short\n\n{{cursor}}\n";
+const LONG: &str = "---\ntemplate:\n  name: Long\n  folder: Long\n  filename: Long\ntags: [meeting, weekly]\nstatus: draft\nowner: somebody\n---\n# Long heading of the note\n\n## Agenda\n\n{{cursor}}\n\n## Notes\n";
+
+// spec: TPL-091, TPL-001
+#[test]
+fn tpl_091_a_note_from_a_template_has_its_cursor_at_the_cursor_place_after_another_templated_note_was_edited() {
+    let mut w = W::new("cursor-after", &[("templates/notes/Short.md", SHORT), ("templates/notes/Long.md", LONG)]);
+    // 1. a note from a template, typed in: the editor of the tab remembers a selection (a few chars into the note)
+    w.app.new_from_template(Path::new(""), "Short");
+    w.settle();
+    w.type_text("first\nsecond");
+    assert!(w.app.notes[Path::new("Short/Short.md")].text.contains("first\nsecond"), "the first note was typed in");
+    // 2. the tab shows another view; the editor is not shown, so it has no keyboard
+    w.app.show_view(crate::app::View::graph(), false);
+    w.settle();
+    // 3. a note from a second template whose front matter is longer than the place the first note left: the old offset would be in it
+    w.app.new_from_template(Path::new(""), "Long");
+    w.settle();
+    // 4. typing goes to the line of {{cursor}}, under Agenda
+    w.type_text("XYZ");
+    let text = w.app.notes[Path::new("Long/Long.md")].text.clone();
+    assert!(text.contains("## Agenda\n\nXYZ\n"), "the text is at {{cursor}}: {text:?}");
+    assert_eq!(text.matches("XYZ").count(), 1, "{text:?}");
+}
+
 // spec: TPL-004
 #[test]
 fn tpl_004_escape_makes_no_note_and_no_folder() {
