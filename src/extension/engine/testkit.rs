@@ -19,8 +19,19 @@ pub(crate) const ADDON: &str = "testengine";
 
 /// The engine the tests run: its limits are the ones of `wall_seconds`, `max_pages` and `max_bytes`.
 pub(crate) fn engine(wall_seconds: u64, max_pages: u64, max_bytes: u64) -> Engine {
+    engine_accepting("typst", wall_seconds, max_pages, max_bytes)
+}
+
+/// The same engine for a LaTeX document (EXT-267): it accepts `latex` and its manifest asks for `programs` as well.
+pub(crate) fn latex_engine(wall_seconds: u64, max_pages: u64, max_bytes: u64) -> Engine {
+    let mut engine = engine_accepting("latex", wall_seconds, max_pages, max_bytes);
+    engine.capabilities.programs = true;
+    engine
+}
+
+fn engine_accepting(accepts: &str, wall_seconds: u64, max_pages: u64, max_bytes: u64) -> Engine {
     let decl: EngineDecl = serde_json::from_value(json!({
-        "id": "typst", "name": "Test engine", "output": "pdf", "accepts": "typst",
+        "id": accepts, "name": "Test engine", "output": "pdf", "accepts": accepts,
         "limits": {"wall_seconds": wall_seconds, "max_pages": max_pages, "max_bytes": max_bytes}
     }))
     .unwrap();
@@ -35,6 +46,10 @@ pub(crate) enum Out {
     Bytes(Vec<u8>),
     /// `out.pdf` is a symbolic link to a file that is a PDF.
     Link,
+    /// `out.pdf` and `main.log` (EXT-268), with these bytes.
+    PdfAndLog(Vec<u8>, Vec<u8>),
+    /// Only `main.log`, with these bytes: the compile failed.
+    LogOnly(Vec<u8>),
 }
 
 /// What the helper does with `engine/compile`.
@@ -139,6 +154,11 @@ fn leave(out: &Out, out_dir: &str) {
     match out {
         Out::Nothing => {}
         Out::Bytes(bytes) => std::fs::write(&path, bytes).unwrap(),
+        Out::PdfAndLog(pdf, log) => {
+            std::fs::write(&path, pdf).unwrap();
+            std::fs::write(Path::new(out_dir).join("main.log"), log).unwrap();
+        }
+        Out::LogOnly(log) => std::fs::write(Path::new(out_dir).join("main.log"), log).unwrap(),
         Out::Link => {
             let target = Path::new(out_dir).join("decoy.pdf");
             std::fs::write(&target, b"%PDF-1.7 decoy").unwrap();

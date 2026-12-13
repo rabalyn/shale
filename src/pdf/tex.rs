@@ -9,7 +9,7 @@ pub mod book;
 mod callout;
 pub mod catalogue;
 pub mod compile;
-mod confine;
+pub(crate) mod confine;
 mod ctan;
 pub mod dialog;
 pub mod engine;

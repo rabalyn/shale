@@ -202,6 +202,7 @@ impl Validate for Manifest {
         crate::v1::check_sinks(&self.sinks)?;
         crate::v1::check_importers(&self.importers)?;
         crate::v1::check_engines(&self.engines)?;
+        crate::v1::check_engine_programs(&self.capabilities, &self.engines)?;
         if let Some(a) = &self.account_schema {
             a.validate()?;
             // (a row action is an action of this manifest, EXT-104)

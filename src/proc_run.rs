@@ -184,8 +184,8 @@ fn read_lines(mut pipe: Box<dyn Read + Send>, tx: mpsc::Sender<String>) {
     send(&pending);
 }
 
-/// Kill the program and everything it started.
-fn kill_tree(child: &mut std::process::Child) {
+/// Kill the program and everything it started. On Unix the program must lead a process group of its own (`process_group(0)`).
+pub(crate) fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
         // the program leads a process group of its own (`process_group(0)`): kill all of it
