@@ -1448,7 +1448,7 @@ fn cal_051_the_meeting_note_links_every_attendee_of_an_event_made_in_the_dialog(
     assert_eq!(p.app.event_values(&m).attendees, [format!("[[Berta Frei]] ({none})"), format!("[[Jane Roe]] ({none})")]);
 }
 
-// spec: CAL-048
+// spec: CAL-048, CAL-051
 #[test]
 fn cal_048_a_chip_is_removed_with_its_cross_and_what_is_typed_when_saving_is_not_lost() {
     let (mut p, src, _dir) = with_people("evt-people-del");

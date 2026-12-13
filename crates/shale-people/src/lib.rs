@@ -76,7 +76,7 @@ mod tests {
         assert!(is_robot("noreply") && !is_robot("julia"));
     }
 
-    // spec: CAL-048
+    // spec: CAL-048, CAL-050
     #[test]
     fn cal_048_a_name_is_made_from_the_local_part_of_an_address() {
         assert_eq!(name_from_email("hans.mueller@x.de"), "Hans Mueller");

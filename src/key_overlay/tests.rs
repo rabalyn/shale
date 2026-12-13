@@ -109,6 +109,14 @@ fn key_085_text_and_ime_events_make_inputs_and_a_paste_is_a_chord_not_text() {
 
 // spec: KEY-085
 #[test]
+fn key_085_inputs_come_from_key_down_events_without_repeats_or_modifier_keys_and_from_text_events() {
+    let key = |key, pressed, repeat| Event::Key { key, physical_key: None, pressed, repeat, modifiers: Modifiers::NONE };
+    let events = [key(Key::Enter, true, false), key(Key::Enter, false, false), key(Key::Tab, true, true), key(Key::ShiftLeft, true, false), Event::Text("x".into())];
+    assert_eq!(Input::of_events(&events), [Input::Key(plain(Key::Enter)), text("x")]);
+}
+
+// spec: KEY-085
+#[test]
 fn key_085_a_chord_or_named_key_ends_the_run_and_the_next_typing_starts_a_new_chip() {
     let mut s = OverlayState::default();
     typed(&mut s, "ab", 0.0);
@@ -151,7 +159,7 @@ fn key_085_a_long_run_shows_its_last_characters_cut_at_the_front_with_an_ellipsi
     assert!(chips[0].starts_with('…') && chips[0].ends_with("xyzEND"), "{chips:?}");
 }
 
-// spec: KEY-085
+// spec: KEY-085, KEY-083
 #[test]
 fn key_085_the_text_chip_counts_among_the_five_and_each_character_restarts_its_fade() {
     let mut s = OverlayState::default();
@@ -177,7 +185,7 @@ fn key_085_the_text_chip_counts_among_the_five_and_each_character_restarts_its_f
     assert_eq!(s.chip_texts(), ["d"]);
 }
 
-// spec: KEY-085
+// spec: KEY-085, KEY-084
 #[test]
 fn key_085_vim_insert_typing_is_a_run_and_normal_mode_keys_are_commands_not_typing() {
     let mut s = OverlayState::default();
