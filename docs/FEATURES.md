@@ -1797,7 +1797,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
 save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the Matrix add-on
-(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180). The guide has a walk-through for
+(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180; on Linux it runs in the sandbox behind the connection broker, on Windows and macOS in process; without it Settings → Matrix shows a note and a button to the add-on's page, EXT-186; accounts and stores of earlier versions are moved over at the start, EXT-174; a redirect to another server asks first, with "This is the new address of my server"). The guide has a walk-through for
 a made-up university, Northfield University (`matrix.northfield.example`, login through `login.northfield.example`): *Matrix at Northfield University*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.webp)
@@ -2139,13 +2139,13 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   calendars, calendar trash, recovered notes and the file history of a vault that has no `.git` (with `.git` it is
   counted in the vault's `.git/`), and, when notes link media from outside the vault, **Outside media linked by this
   vault**: the files that are there, each once, with their size, and how many are not found or not set up (USE-026).
-  In a build with Matrix support, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
+  With the Matrix add-on installed, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
   state, the cache of events, the keys and the cache of media), and a vault with saved chats shows **Chat archive:
   notes and the files they link** (the `type: chat-…` notes and the `z_media/` files they link, part of the vault's
   lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
-- With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
+- With the Matrix add-on, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
   the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
-- With Matrix support, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
+- With the Matrix add-on, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
   stored messages load from the server again; keys, notes and sign-in stay, CHAT-456, CHAT-457), and Settings → Data →
   "How long caches are kept" has a block **Matrix @you:server** per account (CHAT-451…CHAT-460): the limits of the media
   cache, **Forget the messages of rooms not opened for N days** (off by default), and **Archive history back to** (the

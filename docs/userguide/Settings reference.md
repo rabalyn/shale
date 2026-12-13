@@ -242,6 +242,8 @@ system keyring, never in this file):
 
 ## Matrix ([[Chat]])
 
+Matrix is an add-on: install it and switch it on in Settings → Add-ons ([[Add-ons]]). Without it this tab shows a note and a button that opens the add-on's page, and the accounts below stay listed as not connected. Accounts, their stores and their sessions from before Matrix became an add-on are moved over by themselves at the first start of the chat ([[Chat#The Matrix add-on]]); the setting `chat_accounts` is read as before.
+
 | Key | Default | Where |
 |---|---|---|
 | `chat_accounts` | empty | Settings → Matrix: the accounts that are signed in (Sign in, Sign out, Forget locally, Sign in again; Add demo account and Remove for the made-up one). Under each account: whether the device is verified, the key backup, **Verify this device…**, **Enter recovery key…** and **Your devices** (nothing of it is saved in the settings file: the recovery key is never stored, the SDK keeps what it needs in the account's encrypted store). The list holds the account's id, user ID and server only: the session (tokens, the passphrase of the encrypted local store) is in the system keyring, the store in Shale's data folder |
@@ -511,7 +513,7 @@ The last lines of Settings → Help say how Shale was built and **whether the ex
 
 **Connections** (Settings → Data, below it): the log of the connections Shale made or refused, newest first, with **Clear**. It is not a key of the settings file: it is the file `connections.log` in Shale's data folder. See [[Connection security and keys]].
 
-The Matrix media cache of each account (Data usage…, with Matrix support) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
+The Matrix media cache of each account (Data usage…, with the Matrix add-on) has no setting in the file: the Matrix client keeps at most 1 GB, no file above 64 MB and nothing not looked at for 30 days (CHAT-423); **Clear** on its row empties it.
 
 # Properties of a note
 
