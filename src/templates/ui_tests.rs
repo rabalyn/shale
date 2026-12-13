@@ -163,6 +163,38 @@ fn tpl_008_a_note_is_made_from_the_template_after_its_questions_in_the_folder_it
     assert_eq!(at, doc.text.len() - 1..doc.text.len() - 1, "the cursor is on the line of {{cursor}}");
 }
 
+// spec: TPL-090, TPL-008, CFG-043
+#[test]
+fn tpl_090_a_template_with_a_filename_makes_the_note_without_the_date_prefix() {
+    let _clock = pinned();
+    let fixed = "---\ntemplate:\n  folder: Inbox\n  filename: Fixed name\n---\nbody\n";
+    let mut w = W::new("own-name", &[("templates/notes/Fixed.md", fixed)]);
+    w.app.cfg.date_prefix_new_notes = true;
+    w.app.new_from_template(Path::new(""), "Fixed");
+    w.settle();
+    assert!(!w.asking(), "a template that does not use the title asks nothing");
+    assert_eq!(w.read("Inbox/Fixed name.md"), "body\n");
+    let names: Vec<String> = std::fs::read_dir(w.dir.join(Path::new("Inbox"))).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["Fixed name.md"], "no note with the date prefix");
+}
+
+// spec: TPL-090, TPL-008, CFG-043
+#[test]
+fn tpl_090_a_template_without_a_filename_gets_the_date_prefix() {
+    let _clock = pinned();
+    let plain = "---\ntemplate:\n  folder: Inbox\n---\n# {{title}}\n";
+    let mut w = W::new("no-own-name", &[("templates/notes/Plain.md", plain)]);
+    w.app.cfg.date_prefix_new_notes = true;
+    w.app.new_from_template(Path::new(""), "Plain");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.asking() && w.painted("Name"), "{:?}", w.hl.text);
+    w.type_text("Idea");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.settle();
+    let rel = PathBuf::from("Inbox").join(format!("{}Idea.md", crate::vault::date_prefix_today()));
+    assert!(w.dir.join(&rel).exists(), "the vault's prefix rule applies: {:?}", std::fs::read_dir(w.dir.join(Path::new("Inbox"))).map(|d| d.map(|e| e.unwrap().file_name()).collect::<Vec<_>>()));
+}
+
 // spec: TPL-004
 #[test]
 fn tpl_004_escape_makes_no_note_and_no_folder() {
