@@ -982,11 +982,14 @@ impl GraphView {
         }
         // all of it, with room round it; or a label of the rings that was clicked, or one month of a ring, as close as the zoom goes
         // (LINK-075, LINK-039)
-        let clicked = self.fit_to.and_then(|t| self.rings.as_ref()?.rings.iter().find(|r| r.year == t.year()).map(|r| t.bbox(r)));
-        let month = clicked.or_else(|| self.month_box());
+        let clicked = self.fit_to.and_then(|t| {
+            let ring = self.rings.as_ref()?.rings.iter().find(|r| r.year == t.year())?;
+            Some((t.bbox(ring), self.target_zoom(rect, t, ring)))
+        });
+        let month = clicked.map(|c| c.0).or_else(|| self.month_box());
         let (lo, hi) = month.unwrap_or_else(|| self.bounds());
         let (room, floor, most) = if month.is_some() { (16.0, 10.0, self.zoom_range().1) } else { (80.0, 60.0, if compact { 1.6 } else { 2.2 }) };
-        let target = self.box_zoom(rect, (lo, hi), room, floor, most);
+        let target = clicked.map_or_else(|| self.box_zoom(rect, (lo, hi), room, floor, most), |c| c.1);
         let near = (target - self.zoom).abs() <= FIT_NEAR;
         self.zoom = if near { target } else { self.zoom + (target - self.zoom) * 0.2 };
         self.offset = -((lo + hi) / 2.0) * self.zoom;

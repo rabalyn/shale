@@ -5,7 +5,7 @@
 
 use super::rings::{month_at, month_box, span_box, Arranged, Ring, SECTOR};
 use super::rings_draw::{month_radius, tracks, year_anchor, MONTH_WIDE, WEEK_NAME};
-use super::rings_weeks::{detail, level, Level, WEEKS_FROM};
+use super::rings_weeks::{detail, level, Level, DAYS_FROM, FADE, WEEKS_FROM};
 use super::{Cam, GraphClick, GraphFilter, GraphView, FIT_NEAR};
 use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Pos2, Rect, Vec2};
@@ -149,12 +149,14 @@ pub(super) struct Labels {
 }
 
 /// Where the view was when the labels were worked out.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Key {
     offset: Vec2,
     zoom: f32,
     rect: Rect,
     generation: u64,
+    /// the language of the window: the texts are made again when it changes (LINK-074)
+    language: String,
 }
 
 impl Labels {
@@ -174,8 +176,9 @@ impl GraphView {
             self.labels.clear();
             return;
         }
-        let key = Key { offset: self.offset, zoom: self.zoom, rect, generation: self.labels.generation };
-        if self.labels.key == Some(key) {
+        let language = crate::i18n::language_tag();
+        let key = Key { offset: self.offset, zoom: self.zoom, rect, generation: self.labels.generation, language };
+        if self.labels.key.as_ref() == Some(&key) {
             return;
         }
         let (out, year, sticky) = self.label_facts(rect);
@@ -199,7 +202,7 @@ impl GraphView {
         let under = month_at(&a.rings, centre);
         let year = under.map(|(year, _)| year).or_else(|| a.rings.first().map(|r| r.year));
         // the zoom a click fits is the one the move to it ends at (`fit`), so the marker says what the click will do
-        let zooms_out = |target: Target, ring: &Ring| self.box_zoom(rect, target.bbox(ring), 16.0, 10.0, self.zoom_range().1) < zoom - FIT_NEAR;
+        let zooms_out = |target: Target, ring: &Ring| self.target_zoom(rect, target, ring) < zoom - FIT_NEAR;
         let mut out = HashSet::new();
         for ring in &a.rings {
             let target = Target::Year(ring.year);
@@ -257,6 +260,20 @@ impl GraphView {
             Some(sticky_text(y, month, week))
         });
         (out, year, sticky)
+    }
+
+    /// The zoom a click on the label of `target` (on `ring`) moves the view to: the fit of its box (`box_zoom`, the one rule of the move and of
+    /// the "−"). A week or a day label only shows at its level's zoom, so its click goes at least to the zoom where that level shows at full
+    /// strength for the ring, and never below the zoom now: it never zooms out (LINK-075). A year or a month keeps the plain fit.
+    pub(super) fn target_zoom(&self, rect: Rect, target: Target, ring: &Ring) -> f32 {
+        let most = self.zoom_range().1;
+        let fit = self.box_zoom(rect, target.bbox(ring), 16.0, 10.0, most);
+        let month_px = match target {
+            Target::Week { .. } => WEEKS_FROM * (1.0 + FADE),
+            Target::Day { days, .. } => DAYS_FROM * (1.0 + FADE) * days as f32,
+            Target::Year(_) | Target::Month(..) => return fit,
+        };
+        fit.max(month_px / (ring.inner * SECTOR)).max(self.zoom).min(most)
     }
 
     /// The label under the screen point `p`, if one is written there (LINK-075): a year on its plate, a month name outside the rings,
