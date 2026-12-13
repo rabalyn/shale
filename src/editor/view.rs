@@ -442,6 +442,13 @@ impl View {
         Some(self.galley.pos_from_cursor(CCursor::new(c)).translate(self.pos.to_vec2()))
     }
 
+    /// The rectangle that egui's text box scrolls to for its cursor at the char `note_char` of the note (`text_cursor_state::cursor_rect`:
+    /// the row, at least `row_height` tall, a little taller each side), on the screen.
+    pub(crate) fn cursor_scroll_rect(&self, note_char: usize, row_height: f32) -> Option<Rect> {
+        let c = self.to_slice_char(note_char)?;
+        Some(egui::text_selection::text_cursor_state::cursor_rect(&self.galley, &CCursor::new(c), row_height).translate(self.pos.to_vec2()))
+    }
+
     /// The rectangle on the screen of the cursor at the byte `note_byte` of the note.
     pub(crate) fn byte_rect(&self, note_byte: usize) -> Option<Rect> {
         let b = self.to_slice_byte(note_byte).filter(|b| self.text().is_char_boundary(*b))?;
