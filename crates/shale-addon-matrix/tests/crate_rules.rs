@@ -31,8 +31,11 @@ fn ext_179_the_crate_depends_on_the_protocol_crate_and_external_crates_only() {
     assert!(doc.get("target").is_none(), "no target-specific dependency has been looked at: add the check when there is one");
     assert!(deps.contains(&"shale-source-protocol".to_string()) && deps.contains(&"matrix-sdk".to_string()));
     let shale: Vec<&String> = deps.iter().filter(|d| d.as_str() == "shale" || d.starts_with("shale-")).collect();
-    assert_eq!(shale, ["shale-source-protocol"], "an add-on depends on no Shale crate but the protocol: {deps:?}");
-    assert!(!deps.iter().any(|d| d.starts_with("shale-addon-")), "{deps:?}");
+    let mut shale: Vec<&str> = shale.iter().map(|d| d.as_str()).collect();
+    shale.sort_unstable();
+    shale.dedup();
+    assert_eq!(shale, ["shale-addon-sdk", "shale-source-protocol"], "an add-on depends on no Shale crate but the protocol and the SDK (EXT-250): {deps:?}");
+    assert!(!deps.iter().any(|d| d.starts_with("shale-addon-") && d != "shale-addon-sdk"), "{deps:?}");
     for keyring in ["keyring", "secret-service", "oauth2", "reqwest"] {
         assert!(!deps.iter().any(|d| d == keyring), "{keyring}: the crate keeps no secret itself and reaches reqwest through the SDK");
     }
