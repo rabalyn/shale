@@ -401,7 +401,9 @@ fn ext_094_no_message_between_the_helper_and_the_host_carries_the_token() {
 fn ext_254_zammad_conforms() {
     use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
     use shale_addon_sdk::retry::RetryPolicy;
-    let manifest: shale_source_protocol::Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    let mut manifest: shale_source_protocol::Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    // the packaging names the targets; the file does not
+    manifest.targets.push("x86_64-unknown-linux-gnu".into());
     let dir = test_dir::TestDir::new("zammad-conformance");
     let data_dir = dir.path().to_path_buf();
     let subject = Subject { id: crate::ID.to_string(), start: Box::new(move || Helper::serving(Zammad { data_dir: data_dir.clone() })), manifest, retry: RetryPolicy::DEFAULT };

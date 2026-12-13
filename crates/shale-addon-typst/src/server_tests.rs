@@ -184,7 +184,6 @@ fn ext_225_a_cancel_that_follows_the_request_answers_it_cancelled_once_though_it
     let Handled::Answer(Ok(next)) = compiler.handle(second) else { panic!("the second compile answers") };
     assert_eq!(serde_json::from_value::<EngineResult>(next).unwrap().outcome, EngineOutcome::Done);
     drop(compiler);
-    drop(call);
     drop(out);
     let mut reader = BufReader::new(reads);
     let mut sent = Vec::new();

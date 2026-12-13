@@ -100,7 +100,9 @@ fn chat_006_the_versions_action_needs_a_server_and_a_server_that_is_no_address_i
 fn ext_254_matrix_conforms() {
     use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
     use shale_addon_sdk::retry::RetryPolicy;
-    let manifest: shale_source_protocol::Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    let mut manifest: shale_source_protocol::Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    // the packaging names the targets; the file does not
+    manifest.targets.push("x86_64-unknown-linux-gnu".into());
     let start = || {
         let dir = TestDir::new("matrix-conforms");
         Helper::in_process(move |reader, writer| {
