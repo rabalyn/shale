@@ -189,6 +189,7 @@ mod link_preview_ui_tests;
 mod link_row;
 mod linkage;
 mod lists;
+mod logins;
 mod mail;
 mod markdown;
 #[cfg(test)]

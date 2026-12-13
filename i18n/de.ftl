@@ -447,3 +447,30 @@ note-type-clippings = Ausschnitte und Beiträge
 note-type-chats = Chat-Archive
 note-type-missing = Fehlende Notizen
 note-type-other = Sonstige
+
+# das Zugangsregister (EXT-194): Einstellungen → Add-ons → Zugänge, und die Wahl eines Zugangs in einem Konto
+settings-logins-title = Zugänge
+settings-logins-intro = Ein Zugang ist ein Server mit einem Benutzernamen, den mehr als ein Add-on nutzen kann. Das Passwort liegt im System-Schlüsselbund und wird keinem Add-on gezeigt.
+settings-logins-none = Noch kein Zugang.
+settings-logins-new = Neuer Zugang
+settings-logins-edit = Bearbeiten
+settings-logins-remove = Entfernen
+settings-logins-name = Name
+settings-logins-address = Adresse
+settings-logins-user = Benutzername
+settings-logins-password = Passwort
+settings-logins-password-keep = leer: das gespeicherte behalten
+settings-logins-keyring-note = Das Passwort liegt im System-Schlüsselbund und wird nie in eine Datei geschrieben.
+settings-logins-save = Speichern
+settings-logins-cancel = Abbrechen
+settings-logins-form-new = Neuer Zugang
+settings-logins-form-edit = Zugang bearbeiten
+settings-logins-saved = Zugang gespeichert
+settings-logins-removed = Zugang entfernt. Sein Passwort ist aus dem Schlüsselbund gelöscht.
+login-field-none = (kein Zugang)
+login-field-new = Neuer Zugang
+login-field-edit = Bearbeiten
+
+# Kalender eines Add-ons (EXT-195, EXT-187)
+calendar-addon-missing = Dieser Kalender braucht das Add-on { $name }, das nicht installiert ist.
+calendar-addon-off = Dieser Kalender braucht das Add-on { $name }, das ausgeschaltet ist.

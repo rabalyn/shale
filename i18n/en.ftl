@@ -448,3 +448,30 @@ note-type-clippings = Clippings and posts
 note-type-chats = Chat archives
 note-type-missing = Missing notes
 note-type-other = Other
+
+# the logins registry (EXT-194): Settings → Add-ons → Logins, and the choice of a login in an account
+settings-logins-title = Logins
+settings-logins-intro = A login is a server and a user name that more than one add-on can use. The password is kept in the system keyring and is never shown to an add-on.
+settings-logins-none = No login yet.
+settings-logins-new = New login
+settings-logins-edit = Edit
+settings-logins-remove = Remove
+settings-logins-name = Name
+settings-logins-address = Address
+settings-logins-user = User name
+settings-logins-password = Password
+settings-logins-password-keep = empty: keep the stored one
+settings-logins-keyring-note = The password is kept in the system keyring and never written to a file.
+settings-logins-save = Save
+settings-logins-cancel = Cancel
+settings-logins-form-new = New login
+settings-logins-form-edit = Edit the login
+settings-logins-saved = Saved the login
+settings-logins-removed = Removed the login. Its password is gone from the keyring.
+login-field-none = (no login)
+login-field-new = New login
+login-field-edit = Edit
+
+# calendars of an add-on (EXT-195, EXT-187)
+calendar-addon-missing = This calendar needs the add-on { $name }, which is not installed.
+calendar-addon-off = This calendar needs the add-on { $name }, which is switched off.

@@ -489,6 +489,58 @@ pub fn move_legacy_addon_secret(addon: &str, account: &str, field: &str, legacy_
     Err(format!("the secret of the account \u{201c}{account}\u{201d} could not be saved in the system keyring"))
 }
 
+// ---------------------------------------------------------------- the logins registry (EXT-194)
+
+/// Keyring application name of the passwords of the logins registry (`shale/login/<id>`, `logins.rs`): the server of the entry is the login's id.
+const LOGIN_APP: &str = "shale/login";
+/// The name of the one secret of a login.
+const LOGIN_FIELD: &str = "password";
+
+/// The password of login `id` (`shale/login/<id>`), if the keyring has it. Only the host reads it (EXT-018, EXT-194): it goes onto a connection of
+/// whichever add-on's account names the login, never to an add-on.
+pub fn login_secret(id: &str) -> Option<Secret> {
+    (!id.is_empty()).then(|| backend::lookup(LOGIN_APP, id, LOGIN_FIELD)).flatten()
+}
+
+/// Put the password of login `id` into the keyring (read back). False when that did not work (no keyring, or the unlock was refused): the password
+/// is then not kept anywhere, never in a file.
+pub fn set_login_secret(id: &str, password: &str) -> bool {
+    !id.is_empty() && backend::store(LOGIN_APP, id, LOGIN_FIELD, password)
+}
+
+/// Remove the password of login `id` (the login was removed).
+pub fn clear_login_secret(id: &str) {
+    if !id.is_empty() {
+        backend::clear(LOGIN_APP, id, LOGIN_FIELD);
+    }
+}
+
+/// Moves the password of a CalDAV calendar of an older Shale to the login `login` (EXT-196): `in_memory` is what the settings hold for it now (the
+/// keyring's entry `shale-caldav` of the calendar's server and user read in, EXT-049, or the settings file's own); without it the old entry is read
+/// (the namespaced name, then `shale-caldav`). The login's entry is written and read back, and only then the old entries are cleared, so a keyring
+/// that refuses the new entry keeps the password where it was. A login that has its password already is left as it is. Nothing to move (a calendar
+/// that needs no password) is no error. `Err` says why the old data stays for a later try.
+pub fn move_caldav_password_to_login(url: &str, user: &str, in_memory: &str, login: &str) -> Result<(), String> {
+    let acct = account_of(url, user);
+    let old = || acct.as_ref().and_then(|(server, user)| caldav_name(server, user));
+    let password: Option<Secret> = if in_memory.is_empty() { old().and_then(|(name, legacy)| addon::get(&name, Some(legacy.legacy()))) } else { Some(Secret::new(in_memory)) };
+    let Some(password) = password.filter(|p| !p.is_empty()) else { return Ok(()) };
+    if login_secret(login).is_none() && !set_login_secret(login, password.expose()) {
+        return Err(format!("the password of the login \u{201c}{login}\u{201d} could not be saved in the system keyring"));
+    }
+    if login_secret(login).as_ref().map(Secret::expose) != Some(password.expose()) {
+        return Err(format!("the login \u{201c}{login}\u{201d} has another password in the system keyring than the calendar had; the calendar keeps its own"));
+    }
+    if let Some((name, legacy)) = old() {
+        addon::remove(&name, Some(legacy.legacy()));
+    }
+    if let Some(acct) = &acct {
+        // (the run's memory of the entry goes with it, so saving the settings does not write it again)
+        known().get_or_insert_with(HashMap::new).remove(acct);
+    }
+    Ok(())
+}
+
 /// Puts an entry under any name into the pretend keyring and reads one: how the tests set up and look at the entry an older Shale made.
 #[cfg(test)]
 pub fn raw_store_for_test(app: &str, server: &str, user: &str, secret: &str) -> bool {
@@ -676,6 +728,8 @@ mod backend {
                 "Shale Zammad"
             } else if app == "shale-paperless" {
                 "Shale Paperless"
+            } else if app == super::LOGIN_APP {
+                "Shale login"
             } else if app.starts_with("shale-addon/") {
                 // (the namespaced layer, `addon.rs`: the built-in sources and the extensions)
                 "Shale source"

@@ -118,6 +118,7 @@ link_preview shared
 link_row shared
 linkage shared
 lists shared
+logins base
 mail feature
 markdown base
 math shared

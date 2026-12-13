@@ -92,4 +92,8 @@ Events can also become notes: use **Import**, or drag one onto a folder, see [[I
 
 **CalDAV server on your local network (macOS):** macOS 15 and newer ask once whether Shale may reach devices on your local network. Choose **Allow**. If you chose **Don't Allow**, a connection to a server at home or at work fails, and the error says the server may be off or that macOS has not allowed Shale; turn Shale on in System Settings → Privacy & Security → Local Network. The same applies to ticket and chat servers on your local network.
 
+## CalDAV as an add-on
+
+CalDAV calendars are served by the CalDAV add-on, which ships with Shale and is on by default. The first time the add-on is there, the CalDAV calendars you had move to it by themselves: same names, colours, order and sync intervals, one **login** for each server and user name (Settings → Add-ons → Logins), and your reminders and saved views keep working. Local `.ics` calendars need no add-on. If the add-on is switched off or missing, its calendars stay in the list of Settings → Calendar → Calendars… with a note and a button that opens its setup.
+
 #userguide #calendar
