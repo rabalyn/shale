@@ -161,20 +161,27 @@ fn ext_254_typst_conforms() {
 
 // spec: EXT-225
 #[test]
-fn ext_225_a_cancel_read_before_the_compile_registers_answers_it_cancelled_once_and_is_then_forgotten() {
+fn ext_225_a_cancel_that_follows_the_request_answers_it_cancelled_once_though_its_thread_has_not_started() {
     let d = TestDir::new("typst-server-early-cancel");
     let (writes, reads) = pipe();
     let out = Arc::new(Outbox::new(Box::new(writes)));
     let compiler = Compiler::new(Arc::clone(&out));
     let call = |id: i64, params: Value| Call { id: Id::Number(id), method: ENGINE_COMPILE.into(), params, out: Arc::clone(&out) };
-    // the cancel is read first, the compile registers after it (the order of two threads, made certain)
+    // the reader accepts the request and takes the cancel after it; the request's thread runs `handle` last (the order the SDK guarantees, made certain)
+    let first = call(7, compile_params(&d, "out1", "= One\n"));
+    compiler.accept(&first);
     compiler.cancel("somebody/else");
     compiler.cancel(&compile_task_key("typst", "typst"));
-    let early = compiler.handle(call(7, compile_params(&d, "out1", "= One\n")));
+    let early = compiler.handle(first);
     assert!(matches!(early, Handled::Replied), "the compile does not answer, the cancel did");
     assert!(!d.join("out1").join(OUT_FILE).exists(), "the compile did not run");
-    // the record is gone: the next compile runs
-    let Handled::Answer(Ok(next)) = compiler.handle(call(8, compile_params(&d, "out2", "= Two\n"))) else { panic!("the next compile answers") };
+    // a compile accepted while another one is going on is refused as busy
+    let (second, third) = (call(8, compile_params(&d, "out2", "= Two\n")), call(9, compile_params(&d, "out3", "= Three\n")));
+    compiler.accept(&second);
+    compiler.accept(&third);
+    let Handled::Answer(Err(busy)) = compiler.handle(third) else { panic!("the third compile is busy") };
+    assert!(busy.message.contains("busy"), "{busy:?}");
+    let Handled::Answer(Ok(next)) = compiler.handle(second) else { panic!("the second compile answers") };
     assert_eq!(serde_json::from_value::<EngineResult>(next).unwrap().outcome, EngineOutcome::Done);
     drop(compiler);
     drop(call);
