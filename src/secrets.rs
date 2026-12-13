@@ -597,38 +597,41 @@ pub fn secret_field_shown() -> bool {
     })
 }
 
-/// Where passwords end up, for the settings dialog. Says so when secrets could not be locked
+/// Where passwords end up, for the settings dialog, in the language of the window. Says so when secrets could not be locked
 /// into memory (they are then only wiped when dropped, SEC-018).
 pub fn where_stored() -> String {
-    let base = if backend::available() { format!("Passwords are kept in {}.", store_name()) } else { no_keyring_text().to_string() };
+    use crate::i18n::tr_args;
+    let base = if backend::available() { tr_args("secrets-kept-in", &[("store", store_name().as_str())]) } else { no_keyring_text() };
     if crate::secret::lock_failures() > 0 {
-        format!("{base} The system would not lock typed passwords into memory ({}), so they could end up in swap; use encrypted swap.", crate::secret::LOCK_LIMIT)
+        format!("{base} {}", tr_args("secrets-lock-failed", &[("limit", crate::secret::LOCK_LIMIT)]))
     } else {
         base
     }
 }
 
 /// What the settings dialog calls the store of this system (SEC-003).
-fn store_name() -> &'static str {
+fn store_name() -> String {
+    use crate::i18n::tr;
     if cfg!(target_os = "macos") {
-        "the macOS Keychain"
+        tr("secrets-store-macos")
     } else if cfg!(windows) {
-        "the Windows Credential Manager"
+        tr("secrets-store-windows")
     } else {
-        "the system keyring"
+        tr("secrets-store-linux")
     }
 }
 
 /// What the settings dialog says when the system's store cannot be used (SEC-003, SEC-021).
-fn no_keyring_text() -> &'static str {
+fn no_keyring_text() -> String {
+    use crate::i18n::tr;
     if cfg!(target_os = "linux") {
-        "No system keyring found (install secret-tool / libsecret to use one): passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-linux")
     } else if cfg!(target_os = "macos") {
-        "The macOS Keychain cannot be reached: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-macos")
     } else if cfg!(windows) {
-        "The Windows Credential Manager cannot be used: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-windows")
     } else {
-        "This system has no keyring support in Shale: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-other")
     }
 }
 
@@ -1207,9 +1210,10 @@ mod tests {
         let _unlocked = Secret::new("x");
         crate::secret::fail_locks_on_this_thread(false);
         let text = where_stored();
-        assert!(text.contains(crate::secret::LOCK_LIMIT) && text.contains("encrypted swap"), "{text}");
+        let warning = crate::i18n::tr_args("secrets-lock-failed", &[("limit", crate::secret::LOCK_LIMIT)]);
+        assert!(text.contains(crate::secret::LOCK_LIMIT) && text.ends_with(&warning), "{text}");
         // the store of this system is still named (the Keychain and the Credential Manager are not called "keyring")
-        assert!(text.contains(store_name()), "{text}");
+        assert!(text.contains(&store_name()), "{text}");
     }
 
     // spec: SEC-021
@@ -1219,7 +1223,7 @@ mod tests {
         pretend_no_keyring(true);
         let text = where_stored();
         pretend_no_keyring(false);
-        assert!(text.contains("settings file") && text.contains("readable only by you"), "{text}");
+        assert!(text.starts_with(&no_keyring_text()), "{text}");
         assert_eq!(text.contains("secret-tool"), cfg!(target_os = "linux"), "{text}");
     }
 
@@ -1228,13 +1232,6 @@ mod tests {
     fn the_dialog_names_the_store_of_this_system() {
         let _serial = serial();
         let text = where_stored();
-        let name = if cfg!(target_os = "macos") {
-            "macOS Keychain"
-        } else if cfg!(windows) {
-            "Windows Credential Manager"
-        } else {
-            "system keyring"
-        };
-        assert!(text.contains(name), "{text}");
+        assert!(text.starts_with(&crate::i18n::tr_args("secrets-kept-in", &[("store", store_name().as_str())])), "{text}");
     }
 }

@@ -534,3 +534,13 @@ calendar-found-added = in the list
 calendar-found-add-button = Add selected calendars
 calendar-add-added = Added. Press Done to save.
 calendar-add-note = New CalDAV calendars sync every { $minutes } minutes; change it per calendar above. Saving an event syncs its calendar right away.
+
+secrets-kept-in = Passwords are kept in { $store }.
+secrets-store-macos = the macOS Keychain
+secrets-store-windows = the Windows Credential Manager
+secrets-store-linux = the system keyring
+secrets-no-keyring-linux = No system keyring found (install secret-tool / libsecret to use one): passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-macos = The macOS Keychain cannot be reached: passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-windows = The Windows Credential Manager cannot be used: passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-other = This system has no keyring support in Shale: passwords are stored in the settings file, readable only by you.
+secrets-lock-failed = The system would not lock typed passwords into memory ({ $limit }), so they could end up in swap; use encrypted swap.

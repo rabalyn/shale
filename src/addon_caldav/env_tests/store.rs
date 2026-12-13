@@ -362,14 +362,17 @@ fn a_redirect_to_another_host_asks_first_and_then_goes_on_without_the_login(mode
     let (base, helper) = crate::http_curl::tests::mock_http_with(2, |_, _, _, _| (302, format!("Location: {SERVER}{USER}/work/\r\n"), String::new()));
     let key = crate::http_curl::Origin::parse(&base).unwrap().label();
     let mut rig = Rig::new(mode, "redirect", &format!("{base}/"), USER, PASSWORD);
-    // no answer yet: the request stops at the redirect, names the new host, and asks
+    // no answer yet: the request (a PROPFIND with a body) stops at the redirect, names the new host, and asks; a request with a body is
+    // never sent on to another host, so the question has no standing "allow redirects" (the old test used a GET)
     let err = rig.collections().unwrap_err().message;
     assert!(err.contains("localhost:15232"), "{err}");
     let q = crate::connector_hosts::pending().expect("the question is posted");
-    assert_eq!((q.key.as_str(), q.to.host.as_str(), q.to.port, q.with_body), (key.as_str(), "localhost", 15232, false));
-    // "Allow redirects to localhost:15232": followed, and the login stays behind (Radicale asks for it: 401)
+    assert_eq!((q.key.as_str(), q.to.host.as_str(), q.to.port, q.with_body), (key.as_str(), "localhost", 15232, true));
+    // even with the host allowed for redirects the data of the request does not go there: it asks again, and the login never reaches
+    // Radicale (a 401 from it would be REFUSED)
     crate::connector_hosts::allow_redirects(&key, &q.to).unwrap();
-    assert_eq!(rig.collections().unwrap_err().message, REFUSED, "the user name and password did not go to the other host");
+    let again = rig.collections().unwrap_err().message;
+    assert!(again.contains("localhost:15232") && again != REFUSED, "{again}");
     crate::connector_hosts::forget(&key).unwrap();
     crate::connector_hosts::resolve_all();
     helper.join().unwrap();

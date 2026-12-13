@@ -533,3 +533,13 @@ calendar-found-added = schon in der Liste
 calendar-found-add-button = Ausgewählte Kalender hinzufügen
 calendar-add-added = Hinzugefügt. Zum Speichern „Done“ drücken.
 calendar-add-note = Neue CalDAV-Kalender werden alle { $minutes } Minuten abgeglichen; ändern Sie das oben pro Kalender. Beim Speichern eines Termins wird sein Kalender sofort abgeglichen.
+
+secrets-kept-in = Passwörter werden in { $store } gespeichert.
+secrets-store-macos = dem macOS-Schlüsselbund
+secrets-store-windows = der Windows-Anmeldeinformationsverwaltung
+secrets-store-linux = dem System-Schlüsselbund
+secrets-no-keyring-linux = Kein System-Schlüsselbund gefunden (zum Nutzen secret-tool / libsecret installieren): Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-macos = Der macOS-Schlüsselbund ist nicht erreichbar: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-windows = Die Windows-Anmeldeinformationsverwaltung kann nicht genutzt werden: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-other = Dieses System hat in Shale keine Schlüsselbund-Unterstützung: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-lock-failed = Das System wollte getippte Passwörter nicht im Speicher sperren ({ $limit }); sie könnten daher im Auslagerungsspeicher landen. Verschlüsseln Sie ihn.
