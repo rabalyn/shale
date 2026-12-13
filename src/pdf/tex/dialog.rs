@@ -306,6 +306,15 @@ impl TexExport {
         }
     }
 
+    /// A line under a field that holds a value of the book note, for a chapter exported on its own (BOOK-031).
+    fn from_book_line(&self, ui: &mut Ui, key: &str, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+        if let Some(book) = self.inherited_from(key) {
+            ui.label("");
+            rec(&format!("from-book:{key}"), ui.label(egui::RichText::new(format!("from the book “{book}”")).size(12.0).color(theme::palette().muted)));
+            ui.end_row();
+        }
+    }
+
     /// The title of the book a field's value comes from, while the box still holds the value of the
     /// book note (BOOK-031); none for a value of the note's own or one the person typed.
     pub fn inherited_from(&self, key: &str) -> Option<&str> {
@@ -542,12 +551,7 @@ impl TexExport {
                     let value = self.values.entry(f.key.clone()).or_default();
                     rec(&format!("field:{}", f.key), ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(250.0)));
                     ui.end_row();
-                    // a value of the book note, for a chapter exported on its own (BOOK-031)
-                    if let Some(book) = self.inherited_from(&f.key) {
-                        ui.label("");
-                        rec(&format!("from-book:{}", f.key), ui.label(muted(&format!("from the book “{book}”"))));
-                        ui.end_row();
-                    }
+                    self.from_book_line(ui, &f.key, rec);
                 }
                 ui.label(muted("Include"));
                 ui.vertical(|ui| {

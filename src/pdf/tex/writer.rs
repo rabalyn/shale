@@ -182,6 +182,21 @@ fn rank_of(book: bool, level: usize) -> usize {
     level + usize::from(!book)
 }
 
+/// The nested levels of the headings of a note (LINK-014). It also tells the thesis syntax which headings have no number, so a reference to one prints
+/// its title (BOOK-032): that is known before the first reference is written.
+fn heading_levels(blocks: &[Block], thesis: &Thesis, numbered: bool) -> Vec<usize> {
+    let levels: Vec<usize> = blocks.iter().filter_map(|b| if let Block::Heading { level, .. } = b { Some(*level) } else { None }).collect();
+    for b in blocks {
+        if let Block::Heading { text, .. } = b {
+            let (class, text) = labels::heading_class(text);
+            if !(numbered && class.is_none_or(|c| c == labels::Part::Appendix)) {
+                thesis.mark_unnumbered(&text);
+            }
+        }
+    }
+    nested_levels(&levels)
+}
+
 /// A heading of the article or book family at a rank of [`COMMANDS`]: numbered, or starred and
 /// (when the table of contents is there) put into it by hand so it is still listed (TEX-009);
 /// `mark` is its anchor (TEX-032, a book's BOOK-016). A starred `\chapter*` sets no running head
@@ -405,17 +420,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let mut main = String::new();
     match family {
         Family::Article | Family::Book | Family::Poster => {
-            let levels: Vec<usize> = blocks.iter().filter_map(|b| if let Block::Heading { level, .. } = b { Some(*level) } else { None }).collect();
-            let mut nested = nested_levels(&levels).into_iter();
-            // a reference to a heading that has no number prints its title (BOOK-032): known before the first reference is written
-            for b in &blocks {
-                if let Block::Heading { text, .. } = b {
-                    let (class, text) = labels::heading_class(text);
-                    if !(numbered && class.is_none_or(|c| c == labels::Part::Appendix)) {
-                        thesis.mark_unnumbered(&text);
-                    }
-                }
-            }
+            let mut nested = heading_levels(&blocks, &thesis, numbered).into_iter();
             main.push_str("\\maketitle\n");
             if toc {
                 main.push_str("\\tableofcontents\n");

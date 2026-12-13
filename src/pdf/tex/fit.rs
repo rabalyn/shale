@@ -106,6 +106,7 @@ fn headings(text: &str) -> Vec<(usize, String)> {
 /// set's settings fill it (`author`, `department`). The headings must have the shape the mapping expects
 /// (TEX-070): a book needs a `#` chapter besides a first `#` that only repeats the title, so a slides
 /// note (a title `#` over `##` frames) is not a book.
+#[cfg(test)]
 pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, settings: &SetSettings) -> Fit {
     fit_in_book(text, &[], set_id, kind_id, kind, settings)
 }

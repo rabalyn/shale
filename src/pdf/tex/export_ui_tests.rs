@@ -1013,7 +1013,7 @@ mod fake {
         assert_eq!((dialog(&t).engine, dialog(&t).tex.as_ref().unwrap().kind.as_str()), (ExportEngine::Latex, "report"));
     }
 
-    // spec: TEX-016
+    // spec: TEX-016, TEX-114
     #[test]
     fn a_required_field_that_is_empty_stops_the_export_and_names_it_without_starting_a_job() {
         let mut t = T::new("dlg-required", usable());

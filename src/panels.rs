@@ -1508,27 +1508,13 @@ impl ShaleApp {
                 crate::pdf::export_dialog::DialogResult::Cancel => keep = false,
                 crate::pdf::export_dialog::DialogResult::Open => {}
             }
-            if let Some(on) = d.include_books_asked.take() {
-                self.write_include_books(d, on);
-            }
-            // the box "Only this note" of the dialog of a book note (BOOK-030)
-            if let Some(only) = d.only_note_asked.take() {
-                self.switch_book_note(d, only);
-            }
+            self.book_dialog_asks(d);
             if d.tex.as_ref().is_some_and(|t| t.save_requested) {
                 self.save_failed_tex(d);
             }
             // a hint's "Set up…", or the first LaTeX choice while something is missing (TEX-017)
             if let Some(step) = self.tex_setup_wanted(d) {
-                // the dialog of a book note returns as itself, with its box "Only this note" (BOOK-030)
-                let ret = if let Some(nb) = &d.note_book {
-                    crate::pdf::tex::setup::Return::Export(nb.book.note.clone())
-                } else if d.book.is_some() {
-                    crate::pdf::tex::setup::Return::ExportFolder(d.rel.clone())
-                } else {
-                    crate::pdf::tex::setup::Return::Export(d.rel.clone())
-                };
-                self.open_tex_setup(Some(step), ret);
+                self.open_tex_setup(Some(step), crate::pdf::tex::setup::Return::of_dialog(d));
                 keep = false;
             }
             if close_asked {

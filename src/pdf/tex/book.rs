@@ -231,6 +231,55 @@ fn appendix_closed(book: bool) -> String {
     }
 }
 
+/// The thesis syntax of each book of the document: the exported book and each book of its own that is printed as a part (BOOK-026, ADR-0039).
+fn book_theses(req: &BookRequest, secs: &[Section], nested_tops: &[Option<PathBuf>]) -> Vec<Thesis> {
+    let (vault, plan, kind) = (req.vault, req.plan, req.kind);
+    let top_note = plan.note.as_deref().and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str())));
+    let all_text: Vec<&str> = secs.iter().map(|s| s.text.as_str()).collect();
+    let mut theses: Vec<Thesis> = Vec::new();
+    for seg in 0..=nested_tops.len() {
+        let top_note = if seg == 0 { top_note } else { nested_tops[seg - 1].as_deref().and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str()))) };
+        let top_text = top_note.map_or("", |(_, t)| t);
+        let mine: Vec<&Section> = secs.iter().filter(|s| s.seg == seg).collect();
+        let sources: Vec<Source> = mine.iter().map(|s| Source { text: &s.text, role: s.part, title: Some(s.title.as_str()), number: None }).collect();
+        let markers = mine.iter().flat_map(|s| s.blocks.iter()).filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
+        let (bib, bib_messages) = if mine.iter().any(|s| s.text.contains('@')) { crate::bibliography::load::load_bib_in(vault, top_note, &req.opts.thesis.default_bibliography, true, seg) } else { (None, Vec::new()) };
+        theses.push(Thesis::new(Input {
+            top: top_text,
+            opts: req.opts,
+            set: req.set,
+            kind,
+            book: true,
+            labels: labels::of_book(&sources, top_note.map(|(_, t)| t)),
+            glossary: crate::thesis::glossary::Glossary::of_texts(&all_text),
+            bib,
+            bib_messages,
+            markers,
+            seg,
+        }));
+    }
+    theses
+}
+
+/// Say which headings of the book have no number (numbering off, the front matter, a folder note's headings): a reference to one prints its title
+/// and its label is an anchor (BOOK-032). Known before the text is written, because a reference may come before its heading.
+fn mark_unnumbered_headings(secs: &[Section], theses: &[Thesis], numbered: bool) {
+    for s in secs {
+        let th = &theses[s.seg];
+        let chapter = s.role == Role::Chapter && s.part != LabelRole::Front;
+        if let Some(h) = s.title_heading.as_deref().filter(|_| !(numbered && s.part != LabelRole::Front)) {
+            th.mark_unnumbered(h);
+        }
+        if !(numbered && chapter) {
+            for b in &s.blocks {
+                if let Block::Heading { text, .. } = b {
+                    th.mark_unnumbered(text);
+                }
+            }
+        }
+    }
+}
+
 /// Write the book as one document of the kind (BOOK-014…BOOK-016). Fails with a sentence for the
 /// person when the kind cannot hold a folder or a required field has no value.
 pub fn write_book(req: &BookRequest) -> Result<Document, String> {
@@ -256,50 +305,12 @@ fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Do
     let targets = targets(&secs);
     // the thesis syntax of the whole book: one bibliography (the top folder note's), the labels of all its notes (ADR-0039);
     // a book of its own that is printed as a part has a thesis document of its own (BOOK-026, #773)
-    let top_note = plan.note.as_deref().and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str())));
-    let all_text: Vec<&str> = secs.iter().map(|s| s.text.as_str()).collect();
-    let mut theses: Vec<Thesis> = Vec::new();
-    for seg in 0..=nested_tops.len() {
-        let top_note = if seg == 0 { top_note } else { nested_tops[seg - 1].as_deref().and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str()))) };
-        let top_text = top_note.map_or("", |(_, t)| t);
-        let mine: Vec<&Section> = secs.iter().filter(|s| s.seg == seg).collect();
-        let sources: Vec<Source> = mine.iter().map(|s| Source { text: &s.text, role: s.part, title: Some(s.title.as_str()), number: None }).collect();
-        let markers = mine.iter().flat_map(|s| s.blocks.iter()).filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
-        let (bib, bib_messages) = if mine.iter().any(|s| s.text.contains('@')) { crate::bibliography::load::load_bib_in(vault, top_note, &req.opts.thesis.default_bibliography, true, seg) } else { (None, Vec::new()) };
-        theses.push(Thesis::new(Input {
-            top: top_text,
-            opts: req.opts,
-            set: req.set,
-            kind,
-            book: true,
-            labels: labels::of_book(&sources, top_note.map(|(_, t)| t)),
-            glossary: crate::thesis::glossary::Glossary::of_texts(&all_text),
-            bib,
-            bib_messages,
-            markers,
-            seg,
-        }));
-    }
+    let theses = book_theses(req, &secs, &nested_tops);
     let thesis = &theses[0];
     // the book's numbering, whatever a note's own front matter says (BOOK-006)
     let (numbered, toc) = (req.opts.numbered_headings, req.opts.toc);
     let plain = |t: &str| tex_escape(&markdown::heading_plain(&labels::without_labels(t)));
-    // the headings that have no number: a reference to one prints its title and its label is an anchor (BOOK-032).
-    // Known before the text is written, because a reference may come before its heading.
-    for s in &secs {
-        let th = &theses[s.seg];
-        let chapter = s.role == Role::Chapter && s.part != LabelRole::Front;
-        if let Some(h) = s.title_heading.as_deref().filter(|_| !(numbered && s.part != LabelRole::Front)) {
-            th.mark_unnumbered(h);
-        }
-        if !(numbered && chapter) {
-            for b in &s.blocks {
-                if let Block::Heading { text, .. } = b {
-                    th.mark_unnumbered(text);
-                }
-            }
-        }
-    }
+    mark_unnumbered_headings(&secs, &theses, numbered);
     // one list of files for all notes: the work folder's files are named by it, so they never collide
     let files = RefCell::new(Files::default());
     files.borrow_mut().warnings.extend(web_warnings);

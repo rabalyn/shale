@@ -427,7 +427,7 @@ impl Thesis {
             }
             ids.push(format!("{}{}:{id}", self.label_prefix(), kind.prefix()));
             let unnumbered = *kind == Kind::Section && self.unnumbered.borrow().contains(id);
-            titles.push(unnumbered.then(|| self.labels.get(*kind, id).map(|e| tex_escape(&e.caption)).unwrap_or_default()));
+            titles.push(unnumbered.then(|| self.labels.get(*kind, id).map(|e| tex_escape(&crate::markdown::labels::heading_class(&e.caption).1)).unwrap_or_default()));
         }
         if titles.iter().any(Option::is_some) {
             let parts: Vec<String> = g

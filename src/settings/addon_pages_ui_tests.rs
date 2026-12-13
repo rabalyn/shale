@@ -361,10 +361,12 @@ fn book_033_the_link_of_the_line_in_the_dialog_of_a_board_opens_settings_at_the_
     let mut w = W::new("board-link", with_settings("pages-book-033-board", &everything()), &[], SettingsTab::Vault);
     w.app.cfg.numbered_headings = false;
     w.app.modal = None;
-    // the dialog of a board is made at another place than the others (`open_export_board_dialog`) and shown by the same frame
-    w.app.open_export_board_dialog(std::path::Path::new("A.md"));
+    // the dialog of a board is made at another place than the others (`open_export_board_dialog`) and shown by the same frame as theirs
+    std::fs::write(w._dir.join("Sprint.md"), "---\ntype: board\nauthor: Ada\n---\n# Sprint\n\n## Todo\nquery: status:todo\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open_export_dialog(std::path::Path::new("Sprint.md"));
     w.hl.frames(&mut w.app, 4);
-    assert!(matches!(w.app.modal, Some(Modal::Export(_))), "the export dialog is open");
+    assert!(matches!(&w.app.modal, Some(Modal::Export(d)) if d.book.as_ref().is_some_and(|b| b.board)), "the dialog of the board is open");
     let link = w.hl.find_label(&mut w.app, "Number headings…");
     w.hl.click(&mut w.app, link.center(), PointerButton::Primary);
     w.hl.frames(&mut w.app, 4);

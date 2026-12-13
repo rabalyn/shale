@@ -360,6 +360,14 @@ impl ExportDialog {
 
 /// The choices of the engine Typst (TYP-004): the template, the images from the web, where to save, and what Typst does not do.
 /// What the dialog of the note of a book says about what it exports, and the box "Only this note" (BOOK-030).
+/// What the dialog says before its choices: that the note makes its folder a book (BOOK-030) and that the headings are not numbered (BOOK-033).
+fn top_notes(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    if let Some(nb) = d.note_book.clone() {
+        note_book_choice(ui, d, &nb, muted, rec);
+    }
+    numbering_note(ui, d, muted, rec);
+}
+
 /// The id of the setting "Number headings" in the table of the settings (CFG-042).
 pub const NUMBER_HEADINGS_SETTING: &str = "editor.numbered_headings";
 
@@ -562,10 +570,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         r
     };
     let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
-    if let Some(nb) = d.note_book.clone() {
-        note_book_choice(ui, d, &nb, &muted, &mut rec);
-    }
-    numbering_note(ui, d, &muted, &mut rec);
+    top_notes(ui, d, &muted, &mut rec);
     if d.tex.is_some() || d.typst_offered() {
         let busy = d.tex.as_ref().is_some_and(|t| t.working()) || d.book.as_ref().is_some_and(|b| b.working()) || d.note_working();
         ui.horizontal(|ui| {

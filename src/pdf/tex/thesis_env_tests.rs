@@ -331,5 +331,8 @@ fn tex_env_a_book_refers_to_its_chapters_by_number_when_numbered_and_by_title_wh
     for want in ["Thebookstartswith", "SeeTwo.", "BacktoOne,Inner", "(1)"] {
         assert!(text.contains(want), "{want} is not in the PDF text:\n{text}\n--- main.tex:\n{tex}");
     }
-    assert!(!text.contains("??") && !text.contains("0.1") && !text.contains("Rerun") && !warnings.iter().any(|w| w.contains("undefined") || w.contains("stale")), "an unresolved reference or a count within a chapter without number: {warnings:?}\n{text}\n{tex}");
+    assert!(
+        !text.contains("??") && !text.contains("0.1") && !text.contains("Rerun") && !warnings.iter().any(|w| w.contains("undefined") || w.contains("stale")),
+        "an unresolved reference or a count within a chapter without number: {warnings:?}\n{text}\n{tex}"
+    );
 }
