@@ -16,6 +16,10 @@ open_enum! {
         /// A list of records, each a row of fields of the other kinds (EXT-104, feature `account-schema`); in a
         /// manifest's account schema only.
         List = "list",
+        /// The id of a login of the host's registry (EXT-194, feature `account-schema`); in a manifest's account schema only, at
+        /// the top of the form (not in a record). The value is no secret: the host builds the account's server and credentials from
+        /// the login.
+        Login = "login",
     }
 }
 

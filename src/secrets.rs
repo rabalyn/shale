@@ -489,6 +489,58 @@ pub fn move_legacy_addon_secret(addon: &str, account: &str, field: &str, legacy_
     Err(format!("the secret of the account \u{201c}{account}\u{201d} could not be saved in the system keyring"))
 }
 
+// ---------------------------------------------------------------- the logins registry (EXT-194)
+
+/// Keyring application name of the passwords of the logins registry (`shale/login/<id>`, `logins.rs`): the server of the entry is the login's id.
+const LOGIN_APP: &str = "shale/login";
+/// The name of the one secret of a login.
+const LOGIN_FIELD: &str = "password";
+
+/// The password of login `id` (`shale/login/<id>`), if the keyring has it. Only the host reads it (EXT-018, EXT-194): it goes onto a connection of
+/// whichever add-on's account names the login, never to an add-on.
+pub fn login_secret(id: &str) -> Option<Secret> {
+    (!id.is_empty()).then(|| backend::lookup(LOGIN_APP, id, LOGIN_FIELD)).flatten()
+}
+
+/// Put the password of login `id` into the keyring (read back). False when that did not work (no keyring, or the unlock was refused): the password
+/// is then not kept anywhere, never in a file.
+pub fn set_login_secret(id: &str, password: &str) -> bool {
+    !id.is_empty() && backend::store(LOGIN_APP, id, LOGIN_FIELD, password)
+}
+
+/// Remove the password of login `id` (the login was removed).
+pub fn clear_login_secret(id: &str) {
+    if !id.is_empty() {
+        backend::clear(LOGIN_APP, id, LOGIN_FIELD);
+    }
+}
+
+/// Moves the password of a CalDAV calendar of an older Shale to the login `login` (EXT-196): `in_memory` is what the settings hold for it now (the
+/// keyring's entry `shale-caldav` of the calendar's server and user read in, EXT-049, or the settings file's own); without it the old entry is read
+/// (the namespaced name, then `shale-caldav`). The login's entry is written and read back, and only then the old entries are cleared, so a keyring
+/// that refuses the new entry keeps the password where it was. A login that has its password already is left as it is. Nothing to move (a calendar
+/// that needs no password) is no error. `Err` says why the old data stays for a later try.
+pub fn move_caldav_password_to_login(url: &str, user: &str, in_memory: &str, login: &str) -> Result<(), String> {
+    let acct = account_of(url, user);
+    let old = || acct.as_ref().and_then(|(server, user)| caldav_name(server, user));
+    let password: Option<Secret> = if in_memory.is_empty() { old().and_then(|(name, legacy)| addon::get(&name, Some(legacy.legacy()))) } else { Some(Secret::new(in_memory)) };
+    let Some(password) = password.filter(|p| !p.is_empty()) else { return Ok(()) };
+    if login_secret(login).is_none() && !set_login_secret(login, password.expose()) {
+        return Err(format!("the password of the login \u{201c}{login}\u{201d} could not be saved in the system keyring"));
+    }
+    if login_secret(login).as_ref().map(Secret::expose) != Some(password.expose()) {
+        return Err(format!("the login \u{201c}{login}\u{201d} has another password in the system keyring than the calendar had; the calendar keeps its own"));
+    }
+    if let Some((name, legacy)) = old() {
+        addon::remove(&name, Some(legacy.legacy()));
+    }
+    if let Some(acct) = &acct {
+        // (the run's memory of the entry goes with it, so saving the settings does not write it again)
+        known().get_or_insert_with(HashMap::new).remove(acct);
+    }
+    Ok(())
+}
+
 /// Puts an entry under any name into the pretend keyring and reads one: how the tests set up and look at the entry an older Shale made.
 #[cfg(test)]
 pub fn raw_store_for_test(app: &str, server: &str, user: &str, secret: &str) -> bool {
@@ -545,38 +597,41 @@ pub fn secret_field_shown() -> bool {
     })
 }
 
-/// Where passwords end up, for the settings dialog. Says so when secrets could not be locked
+/// Where passwords end up, for the settings dialog, in the language of the window. Says so when secrets could not be locked
 /// into memory (they are then only wiped when dropped, SEC-018).
 pub fn where_stored() -> String {
-    let base = if backend::available() { format!("Passwords are kept in {}.", store_name()) } else { no_keyring_text().to_string() };
+    use crate::i18n::tr_args;
+    let base = if backend::available() { tr_args("secrets-kept-in", &[("store", store_name().as_str())]) } else { no_keyring_text() };
     if crate::secret::lock_failures() > 0 {
-        format!("{base} The system would not lock typed passwords into memory ({}), so they could end up in swap; use encrypted swap.", crate::secret::LOCK_LIMIT)
+        format!("{base} {}", tr_args("secrets-lock-failed", &[("limit", crate::secret::LOCK_LIMIT)]))
     } else {
         base
     }
 }
 
 /// What the settings dialog calls the store of this system (SEC-003).
-fn store_name() -> &'static str {
+fn store_name() -> String {
+    use crate::i18n::tr;
     if cfg!(target_os = "macos") {
-        "the macOS Keychain"
+        tr("secrets-store-macos")
     } else if cfg!(windows) {
-        "the Windows Credential Manager"
+        tr("secrets-store-windows")
     } else {
-        "the system keyring"
+        tr("secrets-store-linux")
     }
 }
 
 /// What the settings dialog says when the system's store cannot be used (SEC-003, SEC-021).
-fn no_keyring_text() -> &'static str {
+fn no_keyring_text() -> String {
+    use crate::i18n::tr;
     if cfg!(target_os = "linux") {
-        "No system keyring found (install secret-tool / libsecret to use one): passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-linux")
     } else if cfg!(target_os = "macos") {
-        "The macOS Keychain cannot be reached: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-macos")
     } else if cfg!(windows) {
-        "The Windows Credential Manager cannot be used: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-windows")
     } else {
-        "This system has no keyring support in Shale: passwords are stored in the settings file, readable only by you."
+        tr("secrets-no-keyring-other")
     }
 }
 
@@ -676,6 +731,8 @@ mod backend {
                 "Shale Zammad"
             } else if app == "shale-paperless" {
                 "Shale Paperless"
+            } else if app == super::LOGIN_APP {
+                "Shale login"
             } else if app.starts_with("shale-addon/") {
                 // (the namespaced layer, `addon.rs`: the built-in sources and the extensions)
                 "Shale source"
@@ -1153,9 +1210,10 @@ mod tests {
         let _unlocked = Secret::new("x");
         crate::secret::fail_locks_on_this_thread(false);
         let text = where_stored();
-        assert!(text.contains(crate::secret::LOCK_LIMIT) && text.contains("encrypted swap"), "{text}");
+        let warning = crate::i18n::tr_args("secrets-lock-failed", &[("limit", crate::secret::LOCK_LIMIT)]);
+        assert!(text.contains(crate::secret::LOCK_LIMIT) && text.ends_with(&warning), "{text}");
         // the store of this system is still named (the Keychain and the Credential Manager are not called "keyring")
-        assert!(text.contains(store_name()), "{text}");
+        assert!(text.contains(&store_name()), "{text}");
     }
 
     // spec: SEC-021
@@ -1165,7 +1223,7 @@ mod tests {
         pretend_no_keyring(true);
         let text = where_stored();
         pretend_no_keyring(false);
-        assert!(text.contains("settings file") && text.contains("readable only by you"), "{text}");
+        assert!(text.starts_with(&no_keyring_text()), "{text}");
         assert_eq!(text.contains("secret-tool"), cfg!(target_os = "linux"), "{text}");
     }
 
@@ -1174,13 +1232,6 @@ mod tests {
     fn the_dialog_names_the_store_of_this_system() {
         let _serial = serial();
         let text = where_stored();
-        let name = if cfg!(target_os = "macos") {
-            "macOS Keychain"
-        } else if cfg!(windows) {
-            "Windows Credential Manager"
-        } else {
-            "system keyring"
-        };
-        assert!(text.contains(name), "{text}");
+        assert!(text.starts_with(&crate::i18n::tr_args("secrets-kept-in", &[("store", store_name().as_str())])), "{text}");
     }
 }

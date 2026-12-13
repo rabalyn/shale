@@ -1,11 +1,12 @@
 //! `CalendarStore::reschedule` and `undo_last` on local calendars: what a move or resize of an
 //! event, of one date of a series or of the whole series writes, and how it is undone (CAL-036
-//! to CAL-040). The same on a CalDAV server is in `calendar/env_tests.rs`.
+//! to CAL-040), and on a calendar of an add-on through the pretend add-on of the store's tests (EXT-195). The same against a real CalDAV server, through the
+//! real add-on, is `addon_caldav::env_tests::drag`.
 
 use super::Scope;
 use crate::calendar::ics::{parse_ics, Event};
 use crate::calendar::store::tests::wait;
-use crate::calendar::store::{file_of, CalendarSource, CalendarStore, Occ};
+use crate::calendar::store::{fake, file_of, CalendarSource, CalendarStore, Occ, SourceKind};
 use std::path::PathBuf;
 
 const H: i64 = 3600;
@@ -225,4 +226,133 @@ fn cal_040_only_the_last_20_steps_are_kept() {
         run(&mut store, &src, &o, o.start + 15 * 60, o.end + 15 * 60, Scope::All).unwrap();
     }
     assert_eq!(store.undo.len(), super::reschedule::UNDO_STEPS);
+}
+
+// ---- the same on a calendar of an add-on, through the pretend add-on of the store's tests (EXT-195): the version of the event, a change made meanwhile, one date or
+// all repeats of a series, and the undo (the cases that run against the real server are `addon_caldav::env_tests::drag`)
+
+/// The resource of the item `uid` of [`SERIES`]: an event of a server has a file of its own.
+fn resource(uid: &str) -> String {
+    let parts: Vec<Event> = parse_ics(SERIES).into_iter().filter(|e| e.uid == uid).collect();
+    crate::calendar::ics::to_ics("", &parts)
+}
+
+/// A store with the calendar "Work" of the pretend add-on, which holds the daily series and the single event as one resource each, loaded.
+fn addon_store(tag: &str) -> (CalendarStore, CalendarSource, std::sync::Arc<fake::FakeLink>, test_dir::TestDir) {
+    let link = fake::link();
+    link.add("daily.ics", &resource("daily"));
+    link.add("once.ics", &resource("once"));
+    let dir = test_dir::TestDir::new(&format!("calresched-{tag}"));
+    let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+    store.set_link(link.clone());
+    let src = CalendarSource { id: "w".into(), name: "Work".into(), color: "#336699".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: fake::COLLECTION.into() } };
+    store.set_sources(vec![src.clone()]);
+    settle(&mut store);
+    (store, src, link, dir)
+}
+
+/// Polls until the loads have ended (a guard against a hang, DEV-130).
+fn settle(store: &mut CalendarStore) {
+    crate::ui_test_support::poll_until("the loads end", || {
+        store.poll();
+        !store.is_loading()
+    });
+}
+
+fn text_events(link: &fake::FakeLink, id: &str) -> Vec<Event> {
+    parse_ics(&link.text(id).unwrap_or_default())
+}
+
+// spec: CAL-036, CAL-039, CAL-040, EXT-195
+#[test]
+fn cal_039_a_move_on_a_calendar_of_an_add_on_is_written_with_the_version_that_was_read_and_undone_with_the_one_it_has_now() {
+    let (mut store, src, link, _dir) = addon_store("addon-move");
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    let said = run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    assert!(said.starts_with("Saved to"), "{said}");
+    settle(&mut store);
+    assert!(link.log().iter().any(|l| l == &format!("put id=Some(\"once.ics\") expected=Some({:?}) before=true", fake::version_of(1))), "{:?}", link.log());
+    let moved = text_events(&link, "once.ics");
+    assert_eq!((moved.len(), moved[0].start), (1, o.start + H), "the event moved and nothing else was written to its resource");
+    assert_eq!(text_events(&link, "daily.ics").len(), 2, "the other resources were not touched");
+    assert_eq!(store.undo_title(), Some("Once"));
+    // the undo names the version the event has now
+    assert_eq!(undo(&mut store, &src).unwrap(), "Undone: “Once” is back as it was");
+    settle(&mut store);
+    assert!(link.log().iter().any(|l| l == &format!("put id=Some(\"once.ics\") expected=Some({:?}) before=true", fake::version_of(2))), "{:?}", link.log());
+    assert_eq!(text_events(&link, "once.ics")[0].start, o.start);
+    assert!(store.undo_title().is_none(), "the step is used up");
+}
+
+// spec: CAL-039, CAL-040, CAL-004, EXT-195
+#[test]
+fn cal_039_a_change_on_the_server_meanwhile_refuses_a_move_and_an_undo_and_leaves_the_step_to_try_again() {
+    let (mut store, src, link, _dir) = addon_store("addon-conflict");
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    // somebody else changes the event after it was read: the move is refused and the server keeps their version
+    link.change("once.ics", &resource("once").replace("SUMMARY:Once", "SUMMARY:Theirs"));
+    let err = run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap_err();
+    assert!(err.contains("changed on the server meanwhile"), "{err}");
+    settle(&mut store);
+    assert_eq!(text_events(&link, "once.ics")[0].summary, "Theirs");
+    assert!(store.undo_title().is_none(), "a refused move leaves no step");
+    // loaded again, the move goes through; then they change it once more, and the undo is refused and can be tried again
+    let o = occ(&store, "Theirs", o.start);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    settle(&mut store);
+    link.change("once.ics", &fake_text_with(&link, "SUMMARY:Theirs", "SUMMARY:Second thought"));
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed on the server meanwhile"), "{err}");
+    assert_eq!(store.undo_title(), Some("Theirs"), "the step is still there");
+    settle(&mut store);
+    undo(&mut store, &src).unwrap();
+    settle(&mut store);
+    assert_eq!(text_events(&link, "once.ics")[0].start, o.start, "the event is back where it was");
+}
+
+/// The text of the resource `once.ics` with a line replaced.
+fn fake_text_with(link: &fake::FakeLink, from: &str, to: &str) -> String {
+    link.text("once.ics").unwrap_or_default().replace(from, to)
+}
+
+// spec: CAL-038, CAL-040, EXT-195
+#[test]
+fn cal_038_one_date_or_all_repeats_of_a_series_of_an_add_on_are_written_to_its_resource_and_undone() {
+    let (mut store, src, link, _dir) = addon_store("addon-series");
+    let original = shape(&text_events(&link, "daily.ics"));
+    // only this date: the series is as it was, the date has its own copy
+    let o = occ(&store, "Daily", start() + DAY);
+    assert!(store.asks_scope(&o));
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::This).unwrap();
+    settle(&mut store);
+    let parts = text_events(&link, "daily.ics");
+    assert!(parts.iter().any(|e| e.recurrence_id == Some(o.start) && e.start == o.start + H), "{parts:?}");
+    assert!(parts.iter().any(|e| e.rrule.is_some() && e.start == start()), "the series did not move");
+    undo(&mut store, &src).unwrap();
+    settle(&mut store);
+    assert_eq!(shape(&text_events(&link, "daily.ics")), original);
+    // all repeats: the series moves, with its skipped and its changed dates
+    let o = occ(&store, "Daily", start() + 4 * DAY);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    settle(&mut store);
+    let master = text_events(&link, "daily.ics").into_iter().find(|e| e.rrule.is_some()).unwrap();
+    assert_eq!(master.start, start() + H);
+    undo(&mut store, &src).unwrap();
+    settle(&mut store);
+    assert_eq!(shape(&text_events(&link, "daily.ics")), original);
+}
+
+// spec: CAL-039, EXT-195
+#[test]
+fn cal_039_a_calendar_of_an_add_on_that_the_account_cannot_change_refuses_a_move_and_says_why() {
+    let (mut store, src, link, _dir) = addon_store("addon-ro");
+    link.writable.store(false, std::sync::atomic::Ordering::SeqCst);
+    store.sync_now(&src.id);
+    settle(&mut store);
+    let o = occ(&store, "Once", start() + DAY + 3 * H);
+    let before = link.text("once.ics");
+    assert_eq!(store.why_not_movable(&o).as_deref(), Some("“Work” is read-only, so its events cannot be moved"));
+    let e = store.reschedule(&src.id, &o, o.start + H, o.end + H, Scope::All, None).err().unwrap();
+    assert!(e.contains("“Work” is read-only"), "{e}");
+    assert_eq!(link.text("once.ics"), before, "nothing was written");
 }

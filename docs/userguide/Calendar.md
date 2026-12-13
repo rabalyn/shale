@@ -17,19 +17,25 @@ The calendar tab comes back after a restart in the mode (month, week or day) and
 
 # Calendars
 
-Settings → Calendar → Calendars… adds local calendars (`.ics` files) or CalDAV accounts (for
-example Nextcloud; "Find calendars" asks the server), chooses colours, shows or hides calendars
+Settings → Calendar → Calendars… adds local calendars (`.ics` files) or the calendars of a CalDAV account (for
+example Nextcloud), chooses colours, shows or hides calendars
 and sets the sync interval per calendar (15 minutes by default). While a calendar loads, its line shows
 "Syncing the calendar …" with **Cancel**; "Find calendars" shows the same (see [[Background work]]).
 
-**Edit** on a CalDAV calendar changes its address, user name or password without removing it: leave
-the password empty to keep the saved one. A new user name or password also goes to your other
-CalDAV calendars on the same server with the same old user name, and the dialog says how many
-calendars it changed. Name, colour and sync interval stay, and the calendar is loaded again.
-**Save** applies it to the list, **Done** writes it; **Cancel** drops the change. Local calendars
-have no Edit button.
+**CalDAV is an add-on** that ships with Shale and is on by default ([[Add-ons]]). A CalDAV account is an account of that add-on:
+a server and login (kept once under Settings → Add-ons → Logins, with the password in the system keyring) and, only when the server
+needs it, the address of the calendars. In the Calendars… dialog, **Add a CalDAV account** opens the form of a new account in
+Settings → Add-ons (what you changed in the dialog is kept first, as with **Done**); when it is saved, open Calendars… again, choose
+the account, press **Find calendars** and tick the calendars to add. A calendar of an account has an **Account** button that opens
+the account's page: its address, user name and password are changed there once for all of its calendars, and the calendars are
+loaded again. Local calendars have no Account button.
 
-"Find calendars" sends your password only to the server whose address you entered. If that server sends you on to another one (a redirect, or a calendar home on another host), Shale stops and says which address to enter instead.
+If you used CalDAV calendars before the add-on, they moved by themselves at the first start: each kept its name, colour, place and
+sync interval, and its events, reminders and saved views work as before. One that could not move yet (the keyring refused the
+password) stays in the list and says that it waits for the add-on; it is tried again at the next start. A calendar whose add-on is switched off or not installed stays in the list, dimmed, with a note and a button
+that opens the add-on's page, here and in the Calendar pane of the sidebar; its events come back when the add-on is on again.
+
+The add-on sends your password only to the server of the login. If that server sends you on to another one (a redirect, or a calendar home on another host), Shale stops and says which address to enter instead.
 
 ![[calendar-settings.webp]]
 
@@ -91,5 +97,9 @@ have no Edit button.
 Events can also become notes: use **Import**, or drag one onto a folder, see [[Import]].
 
 **CalDAV server on your local network (macOS):** macOS 15 and newer ask once whether Shale may reach devices on your local network. Choose **Allow**. If you chose **Don't Allow**, a connection to a server at home or at work fails, and the error says the server may be off or that macOS has not allowed Shale; turn Shale on in System Settings → Privacy & Security → Local Network. The same applies to ticket and chat servers on your local network.
+
+## CalDAV as an add-on
+
+CalDAV calendars are served by the CalDAV add-on, which ships with Shale and is on by default. The first time the add-on is there, the CalDAV calendars you had move to it by themselves: same names, colours, order and sync intervals, one **login** for each server and user name (Settings → Add-ons → Logins), and your reminders and saved views keep working. Local `.ics` calendars need no add-on. If the add-on is switched off or missing, its calendars stay in the list of Settings → Calendar → Calendars… with a note and a button that opens its setup.
 
 #userguide #calendar

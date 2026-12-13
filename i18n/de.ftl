@@ -480,3 +480,66 @@ note-type-clippings = Ausschnitte und Beiträge
 note-type-chats = Chat-Archive
 note-type-missing = Fehlende Notizen
 note-type-other = Sonstige
+
+# das Zugangsregister (EXT-194): Einstellungen → Add-ons → Zugänge, und die Wahl eines Zugangs in einem Konto
+settings-logins-title = Zugänge
+settings-logins-intro = Ein Zugang ist ein Server mit einem Benutzernamen, den mehr als ein Add-on nutzen kann. Das Passwort liegt im System-Schlüsselbund und wird keinem Add-on gezeigt.
+settings-logins-none = Noch kein Zugang.
+settings-logins-new = Neuer Zugang
+settings-logins-edit = Bearbeiten
+settings-logins-remove = Entfernen
+settings-logins-name = Name
+settings-logins-address = Adresse
+settings-logins-user = Benutzername
+settings-logins-password = Passwort
+settings-logins-password-keep = leer: das gespeicherte behalten
+settings-logins-save = Speichern
+settings-logins-cancel = Abbrechen
+settings-logins-form-new = Neuer Zugang
+settings-logins-form-edit = Zugang bearbeiten
+settings-logins-saved = Zugang gespeichert
+settings-logins-removed = Zugang entfernt. Sein Passwort ist aus dem Schlüsselbund gelöscht.
+login-field-none = (kein Zugang)
+login-field-new = Neuer Zugang
+login-field-edit = Bearbeiten
+
+# Kalender eines Add-ons (EXT-195, EXT-187)
+calendar-addon-missing = Dieser Kalender braucht das Add-on { $name }, das nicht installiert ist.
+calendar-addon-off = Dieser Kalender braucht das Add-on { $name }, das ausgeschaltet ist.
+
+# die Kalendereinstellungen und die Kalenderleiste (EXT-199, EXT-195, EXT-187)
+calendar-caldav-not-moved = Dieser Kalender wartet auf das CalDAV-Add-on: Er zieht dorthin um, wenn Shale mit installiertem und eingeschaltetem Add-on startet.
+calendar-pane-unavailable = Kalender, die jetzt nicht geladen werden können
+calendar-account-button = Konto
+calendar-account-hover = Server, Benutzername und Passwort dieses Kalenders sind die seines Kontos: Ändern unter Einstellungen → Add-ons
+calendar-add-heading = CalDAV-Kalender hinzufügen
+calendar-add-no-account = CalDAV ist ein Add-on, das mit Shale kommt. Legen Sie ein Konto dafür an und kommen Sie dann hierher zurück, um seine Kalender zu suchen.
+calendar-add-account = Konto
+calendar-add-account-button = CalDAV-Konto hinzufügen
+calendar-add-account-hover = Öffnet Einstellungen → Add-ons mit dem Formular für ein neues Konto. Was Sie hier geändert haben, bleibt erhalten.
+calendar-find-button = Kalender suchen
+calendar-find-hover = Den Server fragen, welche Kalender dieses Konto hat
+calendar-find-label = Suche die Kalender von { $name }…
+calendar-find-running = Die Suche nach Kalendern läuft noch.
+calendar-find-failed = Kalender konnten nicht gefunden werden: { $why }
+calendar-find-lost = die Suche nach Kalendern wurde unerwartet beendet
+calendar-find-stopped = Die Suche nach Kalendern wurde abgebrochen.
+calendar-find-found =
+    { $count ->
+        [one] { $shown } Kalender gefunden. Haken Sie die an, die hinzukommen sollen.
+       *[other] { $shown } Kalender gefunden. Haken Sie die an, die hinzukommen sollen.
+    }
+calendar-found-added = schon in der Liste
+calendar-found-add-button = Ausgewählte Kalender hinzufügen
+calendar-add-added = Hinzugefügt. Zum Speichern „Done“ drücken.
+calendar-add-note = Neue CalDAV-Kalender werden alle { $minutes } Minuten abgeglichen; ändern Sie das oben pro Kalender. Beim Speichern eines Termins wird sein Kalender sofort abgeglichen.
+
+secrets-kept-in = Passwörter werden in { $store } gespeichert.
+secrets-store-macos = dem macOS-Schlüsselbund
+secrets-store-windows = der Windows-Anmeldeinformationsverwaltung
+secrets-store-linux = dem System-Schlüsselbund
+secrets-no-keyring-linux = Kein System-Schlüsselbund gefunden (zum Nutzen secret-tool / libsecret installieren): Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-macos = Der macOS-Schlüsselbund ist nicht erreichbar: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-windows = Die Windows-Anmeldeinformationsverwaltung kann nicht genutzt werden: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-other = Dieses System hat in Shale keine Schlüsselbund-Unterstützung: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-lock-failed = Das System wollte getippte Passwörter nicht im Speicher sperren ({ $limit }); sie könnten daher im Auslagerungsspeicher landen. Verschlüsseln Sie ihn.

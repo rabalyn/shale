@@ -27,6 +27,7 @@ base and shared, never another feature.
 - `limits` the named caps for everything decoded or parsed from outside (bytes, items, pixels, time budgets, image formats); use it for the size or time limit of a decoder, never a number of your own.
 - `xml_limits` parses XML from outside with a depth limit; use it instead of `roxmltree::Document::parse`.
 - `known_vaults` the vaults Shale knows (name and canonical path), kept in the global config; use it to list, add or find a vault.
+- `logins` the logins registry (EXT-194): the name, server and user name of a login that add-ons' accounts can name, with its password in the keyring (`shale/login/<id>`); use it for a login of a server that more than one add-on may use, never to keep a password in a file.
 - `vault_state` versioned JSON files with migrations, and the per-vault files in `<vault>/.shale/`; use it for any settings or state file that must survive a format change.
 - `recovery` puts text that could not be saved at exit into the recovery folder and tells the person at the next start; use it when a buffer cannot be written.
 - `trash` what is in the vault's `.trash/<date>/` and its automatic emptying; use it to list or tidy the trash (moving to it is in `vault`).

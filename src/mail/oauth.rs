@@ -9,7 +9,7 @@
 //!    and gives up after a timeout or when cancelled;
 //! 4. [`exchange_code`] / [`refresh`] talk to the token endpoint with the system `curl`
 //!    (the form goes to curl on its standard input, redirects are not followed), the same way
-//!    `calendar/dav.rs` does HTTPS, so no HTTP library is needed.
+//!    `http_curl.rs` does HTTPS, so no HTTP library is needed.
 //!
 //! The refresh token is kept in the keyring ([`KeyringStore`]); the access token only in memory
 //! ([`TokenSource`]), renewed shortly before it expires and when the server refuses it.

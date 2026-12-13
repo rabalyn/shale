@@ -63,6 +63,10 @@ impl ShaleApp {
                         if let Some(a) = out.action {
                             self.calendar_action(a);
                         }
+                        // the button under a calendar whose add-on is off or not installed (EXT-187)
+                        if let Some(addon) = out.open_addon {
+                            self.open_addon_page(&addon, None);
+                        }
                     }
                     // a click on a post opens its conversation in the Feeds tab (LAY-034)
                     Pane::Feeds => {

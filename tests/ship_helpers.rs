@@ -88,7 +88,7 @@ fn ext_106_the_macos_bundle_has_the_helper_and_its_manifest_next_to_the_program(
     assert_eq!(names(&out.join("Shale.app/Contents/MacOS")), ["shale", "shale-source-zammad", "shale-source-zammad.toml"]);
 }
 
-// spec: EXT-106, EXT-083
+// spec: EXT-106, EXT-083, EXT-199
 #[test]
 fn ext_106_the_workflows_package_the_helpers_and_the_release_checks_the_bundle() {
     let github = read(".github/workflows/build.yml");
@@ -99,6 +99,10 @@ fn ext_106_the_workflows_package_the_helpers_and_the_release_checks_the_bundle()
         "test -s dist/Shale.app/Contents/MacOS/shale-source-zammad.toml",
         "\"$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad\"",
         "\"$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad.toml\"",
+        "test -x dist/Shale.app/Contents/MacOS/shale-source-caldav",
+        "test -s dist/Shale.app/Contents/MacOS/shale-source-caldav.toml",
+        "\"$MOUNT/Shale.app/Contents/MacOS/shale-source-caldav\"",
+        "\"$MOUNT/Shale.app/Contents/MacOS/shale-source-caldav.toml\"",
     ] {
         assert!(github.contains(check), "the bundle is checked: {check}");
     }
@@ -136,9 +140,11 @@ fn ext_106_the_aur_package_installs_the_helpers_next_to_the_program() {
     assert!(pkgbuild.contains("for f in shale-source-*; do") && pkgbuild.contains("\"${pkgdir}/usr/bin/$f\""), "{pkgbuild}");
 }
 
-// spec: EXT-106
+// spec: EXT-106, EXT-199
 #[test]
 fn ext_106_the_crates_build_puts_the_manifest_next_to_the_helper_under_the_name_the_host_reads() {
     let build = read("crates/shale-addon-zammad/build.rs");
     assert!(build.contains("shale-source-zammad.toml") && build.contains("manifest.toml"), "{build}");
+    let caldav = read("crates/shale-addon-caldav/build.rs");
+    assert!(caldav.contains("shale-source-caldav.toml") && caldav.contains("manifest.toml"), "{caldav}");
 }

@@ -16,7 +16,7 @@
 #   env-tests.sh suites <base> <head>
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
-#       `calendar::env_tests` for `src/calendar/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
+#       `addon_caldav::env_tests` (the CalDAV add-on and the calendar store over it, against Radicale in a podman stack, in process and as the real helper in the sandbox, EXT-198, EXT-199: the helper built first by `cargo build -p shale-addon-caldav`) for `src/calendar/`, `src/addon_caldav/`, `crates/shale-addon-caldav/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
 #       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright and geckodriver tests of the browser extension, CLIP-016 to CLIP-031 and CLIP-076, Chromium and Firefox, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
@@ -58,10 +58,10 @@
 #       uses the given engine (the one the detect step found; detected again when left out),
 #       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all ten (the tag CI sets its own list, ci.yml);
 #       empty or an unknown name: `run` fails at once) and starts only the stacks they need
-#       (CalDAV for `calendar::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
+#       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, XWiki for `xwiki_env`, Paperless for `dms::env_tests`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which runs
 #       `cargo test --locked -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but the machine-wide Matrix lock, #897, #921) and builds the TeX image only when a TeX suite
-#       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored calendar::env_tests`,
+#       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored addon_caldav::env_tests`,
 #       `… mail_env` and `… tex_env` (SHALE_TEX_ENV_REPOSITORY and SHALE_TEX_INSTALL_REPOSITORY, when set (the CI job sets them for v* tags from vars.SHALE_TEX_MIRROR, DEV-025), reach the TeX build and the tex_install test through the environment; the TeX image is built with --refresh when SHALE_ENV_TESTS_TEX_REFRESH=yes, as the weekly run of the CI job does, not tags, ADR-0021, ADR-0026, so a change of the current TeX Live shows up; `… tex_install` with SHALE_ENV_TESTS_TEX_INSTALL=yes and `… tex_import` with SHALE_ENV_TESTS_TEX_IMPORT=yes), and always takes the stacks down again; exits 1 if a stack or a test fails or no test ran
 #       the stacks and the TeX image build start at the same time (background jobs, a log each), then the suites run at
 #       the same time (a log each, printed whole when the suite ends, not interleaved), so a run takes about as long as
@@ -153,7 +153,7 @@ matrix_lock_drop() {
 # the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
 # SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
 # scripts/test-env-tests.sh checks that every suite of that `case` is in this list.
-all_suites="calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
+all_suites="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests xwiki_env ui_env"
 
 # the add-on crates' env dirs, suites and host-side tests (BUILD-054, BUILD-055): lines `<id> <env dir> <suite> [<filterset>]`, `#` comments
 addon_map() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SHALE_ADDON_ENV_MAP:-.forgejo/scripts/addon-envs.map}" 2>/dev/null || true; }
@@ -225,7 +225,7 @@ case "${1:-}" in
       exit 0
     fi
     out=""
-    if printf '%s\n' "$files" | grep -Eq '^(src/calendar/|tests/caldav-env/)'; then out="$out calendar::env_tests"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/calendar/|src/addon_caldav/|tests/caldav-env/)'; then out="$out addon_caldav::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/mail|tests/mail-env/)'; then out="$out mail_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
@@ -360,12 +360,12 @@ EOF
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-$all_suites}
-    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no
+    need_caldav=no; need_caldav_helper=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
         extension_env) need_ext=yes ;;
-        calendar::env_tests) need_caldav=yes ;;
+        addon_caldav::env_tests) need_caldav=yes; need_caldav_helper=yes ;;
         mail_env) need_mail=yes ;;
         forgejo_env) need_forgejo=yes ;;
         tex_env) need_tex=yes ;;
@@ -595,6 +595,16 @@ EOF
       if ! cargo build --locked -p shale-addon-zammad > "$wd/zammad-helper-build.log" 2>&1; then
         cat "$wd/zammad-helper-build.log"
         echo "the build of the helper shale-source-zammad failed: no suite was started" >&2
+        exit 1
+      fi
+    fi
+
+    # the CalDAV suite does the same with `shale-source-caldav` (EXT-198)
+    if [ "$need_caldav_helper" = yes ]; then
+      echo "Building the CalDAV helper: cargo build --locked -p shale-addon-caldav"
+      if ! cargo build --locked -p shale-addon-caldav > "$wd/caldav-helper-build.log" 2>&1; then
+        cat "$wd/caldav-helper-build.log"
+        echo "the build of the helper shale-source-caldav failed: no suite was started" >&2
         exit 1
       fi
     fi

@@ -117,6 +117,13 @@ pub mod feature {
     /// The manifest's `[[engines]]` and the methods `engine/check` and `engine/compile`, answered with `engine/result` (EXT-220 to EXT-222, #1026, ADR-0073).
     /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.
     pub const ENGINES: &str = "engines";
+
+    /// `version` in an item's envelope (EXT-192, #1023).
+    pub const ITEM_VERSIONS: &str = "item-versions";
+    /// The actions `put` and `delete` of `invoke`, with `expected_version` and the typed answer `WriteResult` (EXT-192).
+    pub const ITEM_WRITE: &str = "item-write";
+    /// The action `collections` of `invoke` and the `color` and `url` of a `Collection` (EXT-192).
+    pub const COLLECTION_DISCOVERY: &str = "collection-discovery";
 }
 
 /// Whether a feature name is experimental (`x-`, EXT-007). Refusing one outside a dev build is the host's job.

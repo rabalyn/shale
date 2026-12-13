@@ -13,9 +13,9 @@ default-run = "shale"
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/serde_yaml"]
+members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/serde_yaml"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/serde_yaml"]
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
@@ -143,6 +143,8 @@ test-dir = { path = "crates/test-dir" }
 # the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this
 # direction only: the add-on never depends on `shale`)
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
+# the CalDAV add-on, run in process with its pretend server by the host-side suite `addon_caldav` (EXT-198; the add-on never depends on `shale`)
+shale-addon-caldav = { path = "crates/shale-addon-caldav", features = ["fake"] }
 # the DokuWiki add-on, run in process by the host-side suites of the importer point (EXT-143, EXT-148); the add-on never depends on `shale`
 shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
 # the XWiki add-on, run in process by the host-side suites of the sink point (EXT-141), with its pretend XWiki; the add-on never depends on `shale`
@@ -236,6 +238,8 @@ zbus = "5"
 # Linux runs its helper `shale-source-zammad` out of process and does not link it. BUILD-056 allows this direction only
 # (the core depends on an add-on crate, the add-on never on the core).
 shale-addon-zammad = { path = "crates/shale-addon-zammad" }
+# the CalDAV add-on likewise (EXT-107, EXT-197)
+shale-addon-caldav = { path = "crates/shale-addon-caldav" }
 # the DokuWiki add-on's importer runs in process on Windows and macOS for the same reason (EXT-107, EXT-143)
 shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
 # and so does the XWiki add-on's sink (EXT-107, EXT-141)
