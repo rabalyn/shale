@@ -29,7 +29,12 @@ impl Window {
 
     /// A window whose sessions are the given ones (a second run on the same folder holds what the first one had).
     pub(super) fn open_sharing(dir: &TestDir, browser: &Arc<Browser>, signin_timeout: Duration, sessions: Arc<Handover>) -> Window {
-        let services = Services { sessions: sessions.clone(), browser: browser.clone(), net: Network::open(dir.path().to_path_buf()) };
+        Window::open_with_seam(dir, browser.clone(), signin_timeout, sessions)
+    }
+
+    /// A window over any browser of the crate's seam (the real stack's tests have a headless one).
+    pub(super) fn open_with_seam(dir: &TestDir, browser: Arc<dyn super::browser::Browser>, signin_timeout: Duration, sessions: Arc<Handover>) -> Window {
+        let services = Services { sessions: sessions.clone(), browser, net: Network::open(dir.path().to_path_buf()) };
         let handle = MatrixHandle::spawn(Config::for_test(dir.path().join("matrix"), signin_timeout, services), || {}).unwrap();
         Window { handle, seen: Vec::new(), sessions }
     }

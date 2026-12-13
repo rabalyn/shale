@@ -23,7 +23,7 @@
 #       `ext-suite`), not part of the "all" of the CI (on the Forgejo runner 71 of its 72 tests passed and one flaked, #872, so it stays out until that is fixed; a manual CI run names it in its input `env_suites`; land.sh runs it
 #       whenever those files change), `ui_env` for `tests/ui-env/`, `tests/ui_env_script.rs`, `tests/ui/`, `scripts/ui-tests.sh`, `tests/ui_tests_script.rs` (the runner of the UI tests runs its scenarios in the fence, DEV-090), `docs/screenshots/regen.sh` and the
 #       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
-#       image of `tests/ui-env/` and needs no stack), `matrix_env` for `src/matrix/`,
+#       image of `tests/ui-env/` and needs no stack), `matrix_env` for `crates/shale-addon-matrix/`, `src/extension/chat/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` (a name that `cargo test` takes as part of a path: it selects `addon_zammad::env_tests::`) for `src/addon_zammad/`, `src/addons/`,
 #       `crates/shale-addon-zammad/` and `tests/zammad-env/` (the Zammad add-on against a real Zammad 7.2 in a podman stack, in process and as the real helper in the sandbox, ZAM-088, EXT-109, the helper built first by `cargo build -p shale-addon-zammad`, about 4 GB of memory), part of the "all" of the CI since the Forgejo runner brought its stack up and passed it (#855); land.sh runs it whenever those files change), `xwiki_env` for `src/xwiki_export/`, `src/xwiki_env_tests.rs` and `tests/xwiki-env/` (the XWiki export against a stock XWiki 17.10 LTS in a podman stack, DEV-100, about 2 GB of memory; the tag CI does not run it, like `extension_env`: not tried on the runner); all ten when
 #       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all ten when
@@ -231,7 +231,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/matrix/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-matrix/|src/extension/chat/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/addon_zammad/|src/addons/|crates/shale-addon-zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/dms/|tests/paperless-env/)'; then out="$out dms::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-xwiki/|src/addon_xwiki/|src/addons/migrate_xwiki|src/xwiki_env_tests|tests/xwiki-env/)'; then out="$out xwiki_env"; fi

@@ -30,6 +30,8 @@
 
 pub mod accounts;
 pub mod browser;
+#[cfg(test)]
+mod browser_tests;
 mod capped_media;
 #[cfg(test)]
 mod capped_media_tests;
@@ -39,6 +41,8 @@ mod chat_rt;
 mod chat_sdk;
 mod chat_send;
 mod chat_trust;
+#[cfg(test)]
+mod env_tests;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 pub mod files;

@@ -27,6 +27,13 @@ struct Page {
     body: String,
 }
 
+/// The text of a form as a browser sends it (`application/x-www-form-urlencoded`).
+fn form_body(fields: &[(String, String)]) -> String {
+    let mut url = Url::parse("http://form.invalid/").expect("a base address");
+    url.query_pairs_mut().extend_pairs(fields.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    url.query().unwrap_or_default().to_string()
+}
+
 /// The "browser" of one person for one sign-in: its own cookies (a second sign-in of another user must not ride on
 /// the account service's session of the first).
 pub(super) struct HeadlessBrowser {
@@ -42,7 +49,7 @@ impl HeadlessBrowser {
 
     /// Whether `curl` is there (the tests need it, like the mail tests).
     pub(super) fn available() -> bool {
-        crate::test_net::curl_usable()
+        Command::new("curl").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     }
 
     /// Do what a person does with `start` until the answer arrives on this computer. Ok(the answer's address
@@ -79,7 +86,7 @@ impl HeadlessBrowser {
         let (head, body): (PathBuf, PathBuf) = (self.dir.path().join("head"), self.dir.path().join("body"));
         let mut curl = Command::new("curl");
         curl.args(["-sS", "--max-time", "60", "-A", "Mozilla/5.0 (X11; Linux x86_64) Shale-test", "-b"]).arg(&jar).arg("-c").arg(&jar).arg("-D").arg(&head).arg("-o").arg(&body);
-        let text = form.as_ref().map(|fields| crate::encoding::form_body(&fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>()));
+        let text = form.as_ref().map(|fields| form_body(fields));
         if text.is_some() {
             curl.args(["--data-binary", "@-", "-H", "Content-Type: application/x-www-form-urlencoded"]);
         }
