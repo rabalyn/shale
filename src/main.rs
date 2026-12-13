@@ -469,7 +469,7 @@ struct Cli {
 /// The result of reading the command line.
 #[derive(Debug, PartialEq)]
 enum Parsed {
-    Run(Cli),
+    Run(Box<Cli>),
     /// `-h`: print the usage and end with success
     Help,
     /// something that cannot be used: the message for stderr; the exit code is 2
@@ -573,7 +573,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
         return Err("--dev is for a normal window, not --screenshot or --record (--events writes the log of a script run)".into());
     }
     script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
-    Ok(Parsed::Run(cli))
+    Ok(Parsed::Run(Box::new(cli)))
 }
 
 /// What a run adds to the app besides its options: the files and switches of the testing aids and of `--dev`.
@@ -735,7 +735,7 @@ fn main() -> eframe::Result {
         }
     }
     let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted } = match parse_args(std::env::args().skip(1)) {
-        Parsed::Run(cli) => cli,
+        Parsed::Run(cli) => *cli,
         Parsed::Help => {
             println!("{USAGE}");
             return Ok(());
@@ -836,7 +836,7 @@ mod tests {
 
     fn cli(p: Parsed) -> Cli {
         match p {
-            Parsed::Run(c) => c,
+            Parsed::Run(c) => *c,
             other => panic!("{other:?}"),
         }
     }
