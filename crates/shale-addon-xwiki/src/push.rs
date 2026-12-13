@@ -7,11 +7,11 @@
 use crate::client::{Client, Error, Kind, Put, Remote};
 use crate::config::Config;
 use crate::files;
-use crate::host::{notify, request, Host};
 use crate::names::PageRef;
 use crate::plan::{build_page, Entries, Layout, Page};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use shale_addon_sdk::host::{notify, request, Host};
 use shale_source_protocol::doc::Doc;
 use shale_source_protocol::{methods, SinkOpen, SinkOpened, SinkOutside, TaskProgress, SINK_OPEN};
 use std::collections::{BTreeMap, HashSet};
