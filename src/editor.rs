@@ -1027,6 +1027,8 @@ pub struct NoteEditor {
     vim_scroll: Option<usize>,
     /// the page keys of this frame, done at its start (EDIT-294)
     pages: Vec<page_keys::Page>,
+    /// Ctrl+O (true) and Ctrl+I (false) taken by the app this frame: vim's jump list goes back or forward (EDIT-303)
+    jump_requests: Vec<bool>,
     /// the char a page key moved the cursor from: the view scrolls by as much as the cursor moved since
     page_keep: Option<usize>,
     /// the char the last page key went to and the column (x in the box) it keeps for the next one
@@ -1159,6 +1161,7 @@ impl NoteEditor {
             vim_expected: None,
             vim_scroll: None,
             pages: Vec::new(),
+            jump_requests: Vec::new(),
             page_keep: None,
             page_col: None,
             page_pending: None,
@@ -1610,6 +1613,11 @@ impl NoteEditor {
         !self.vim_enabled || self.vim.mode == crate::vim::Mode::Insert
     }
 
+    /// Ctrl+O (`back`) or Ctrl+I: vim's jump list goes back or forward in this frame's keys (EDIT-303).
+    pub(crate) fn request_jump(&mut self, back: bool) {
+        self.jump_requests.push(back);
+    }
+
     /// This editor has the keyboard in vim normal mode, not typing a `:` or `/` command: the
     /// keys of the "Editor normal mode" scope (EDIT-015) are looked up before vim sees them.
     pub fn vim_normal_keys(&self, ctx: &egui::Context) -> bool {
@@ -1653,6 +1661,7 @@ impl NoteEditor {
     /// Returns true when the text changed.
     fn vim_frame(&mut self, ui: &mut Ui, text: &mut String, hist: &mut crate::undo::History) -> bool {
         use crate::vim::{Effects, Mode, VimKey};
+        let jump_keys: Vec<VimKey> = std::mem::take(&mut self.jump_requests).into_iter().map(|back| if back { VimKey::JumpBack } else { VimKey::JumpForward }).collect();
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         let now = ui.input(|i| i.time);
         if focused && !self.vim_was_focused {
@@ -1698,46 +1707,9 @@ impl NoteEditor {
         let typing_command = self.vim.typing_command();
         // a picture shown fullscreen takes the Esc (KEY-062)
         let fullscreen = self.embeds.full.is_some();
-        let (keys, pastes) = ui.input_mut(|i| {
-            let (mut keys, mut pastes) = (Vec::new(), Vec::new());
-            i.events.retain(|e| match e {
-                egui::Event::Key { key: Key::Escape, .. } if fullscreen => true,
-                egui::Event::Text(t) => {
-                    keys.extend(t.chars().map(VimKey::Char));
-                    false
-                }
-                // Ctrl+R redoes (EDIT-021); the other Ctrl chords stay
-                egui::Event::Key { key: Key::R, pressed, modifiers, .. } if (modifiers.ctrl || modifiers.command) && !modifiers.alt && !modifiers.shift && !typing_command => {
-                    if *pressed {
-                        keys.push(VimKey::Redo);
-                    }
-                    false
-                }
-                egui::Event::Key { key, pressed, modifiers, .. } if !(modifiers.ctrl || modifiers.command || modifiers.alt || modifiers.mac_cmd) => {
-                    if *pressed {
-                        let k = match key {
-                            Key::Escape => Some(VimKey::Esc),
-                            Key::Enter => Some(VimKey::Enter),
-                            Key::Backspace => Some(VimKey::Backspace),
-                            Key::ArrowLeft => Some(VimKey::Left),
-                            Key::ArrowRight => Some(VimKey::Right),
-                            Key::ArrowUp => Some(VimKey::Up),
-                            Key::ArrowDown => Some(VimKey::Down),
-                            _ => None,
-                        };
-                        keys.extend(k);
-                    }
-                    false
-                }
-                egui::Event::Paste(p) if paste_pending => {
-                    pastes.push(p.clone());
-                    false
-                }
-                egui::Event::Ime(_) => false,
-                _ => true,
-            });
-            (keys, pastes)
-        });
+        let (mut keys, pastes) = take_vim_events(ui, paste_pending, typing_command, fullscreen);
+        // Ctrl+O and Ctrl+I came from the app's key map (EDIT-303): before the typed keys of this frame
+        keys.splice(0..0, jump_keys);
         let mut fx = Effects::default();
         for p in pastes {
             self.vim.paste(&p, text, &mut fx);
@@ -3093,6 +3065,52 @@ pub fn char_under(galley: &Galley, galley_pos: Pos2, p: Pos2) -> Option<usize> {
     None
 }
 
+/// The keys of vim's frame, taken out of the input so the text box does not see them: the typed text, Esc, Enter, Backspace, the
+/// arrows and Ctrl+R (EDIT-021); the other Ctrl chords stay. The paste events that vim's `p` asked for are the second part.
+fn take_vim_events(ui: &mut Ui, paste_pending: bool, typing_command: bool, fullscreen: bool) -> (Vec<crate::vim::VimKey>, Vec<String>) {
+    use crate::vim::VimKey;
+    ui.input_mut(|i| {
+        let (mut keys, mut pastes) = (Vec::new(), Vec::new());
+        i.events.retain(|e| match e {
+            egui::Event::Key { key: Key::Escape, .. } if fullscreen => true,
+            egui::Event::Text(t) => {
+                keys.extend(t.chars().map(VimKey::Char));
+                false
+            }
+            // Ctrl+R redoes (EDIT-021); the other Ctrl chords stay
+            egui::Event::Key { key: Key::R, pressed, modifiers, .. } if (modifiers.ctrl || modifiers.command) && !modifiers.alt && !modifiers.shift && !typing_command => {
+                if *pressed {
+                    keys.push(VimKey::Redo);
+                }
+                false
+            }
+            egui::Event::Key { key, pressed, modifiers, .. } if !(modifiers.ctrl || modifiers.command || modifiers.alt || modifiers.mac_cmd) => {
+                if *pressed {
+                    let k = match key {
+                        Key::Escape => Some(VimKey::Esc),
+                        Key::Enter => Some(VimKey::Enter),
+                        Key::Backspace => Some(VimKey::Backspace),
+                        Key::ArrowLeft => Some(VimKey::Left),
+                        Key::ArrowRight => Some(VimKey::Right),
+                        Key::ArrowUp => Some(VimKey::Up),
+                        Key::ArrowDown => Some(VimKey::Down),
+                        _ => None,
+                    };
+                    keys.extend(k);
+                }
+                false
+            }
+            egui::Event::Paste(p) if paste_pending => {
+                pastes.push(p.clone());
+                false
+            }
+            egui::Event::Ime(_) => false,
+            _ => true,
+        });
+        (keys, pastes)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3288,6 +3306,58 @@ mod tests {
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("A"));
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
         assert!(ed.assist.ac_active, "insert mode: the suggestions open");
+    }
+
+    // spec: EDIT-300, EDIT-301, EDIT-302, EDIT-303, EDIT-304
+    #[test]
+    fn counts_operators_text_objects_and_jumps_in_the_real_editor() {
+        let (v, _d) = vault_for_tests("vim-ops");
+        let ctx = egui::Context::default();
+        let mut t = 0.0;
+        let mut undo = crate::undo::Histories::default();
+        let mut ed = NoteEditor::new(egui::Id::unique("vim-ops-ed"));
+        ed.vim_enabled = true;
+        let mut text = String::from("say \"hi there\" now\nsecond line\nthird");
+        let cursor = |ctx: &egui::Context, ed: &NoteEditor| egui::text_edit::TextEditState::load(ctx, ed.id).and_then(|s| s.cursor.char_range()).map(|r| r.primary.index.0).unwrap();
+        let typed = |s: &str| vec![Event::Text(s.into())];
+        let key = |k: Key| vec![Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
+        ed.pending_cursor = Some(8);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        assert_eq!(ed.vim_status().as_deref(), Some("NORMAL"));
+        // ci" typed as one frame of text events: the string goes, insert mode takes the next keys
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("ci\""));
+        assert_eq!((text.as_str(), ed.vim_status().as_deref()), ("say \"\" now\nsecond line\nthird", Some("INSERT")));
+        assert_eq!(ed.vim.last_command(), Some("ci\""));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("X"));
+        assert_eq!(text, "say \"X\" now\nsecond line\nthird");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, key(Key::Escape));
+        // a count and an operator show while they wait, 2dd takes two lines, u brings them back in one step
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("2d"));
+        assert_eq!(ed.vim_status().as_deref(), Some("NORMAL  2d"));
+        let (copied, _) = vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("d"));
+        assert_eq!((text.as_str(), copied.as_deref()), ("third", Some("say \"X\" now\nsecond line\n")));
+        assert_eq!(ed.vim.last_command(), Some("2dd"));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("u"));
+        assert_eq!(text, "say \"X\" now\nsecond line\nthird");
+        // counts on motions, and the jump list: gg, G, then Ctrl+O and Ctrl+I as the app asks for them
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("gg"));
+        let top = cursor(&ctx, &ed);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("2j"));
+        assert_eq!(ed.vim.last_command(), Some("2j"));
+        assert_eq!(cursor(&ctx, &ed), text.find("third").unwrap(), "two lines down, in the same column");
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("gg"));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("G"));
+        let last = cursor(&ctx, &ed);
+        assert_ne!(last, top);
+        ed.request_jump(true);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        assert_eq!(cursor(&ctx, &ed), top, "Ctrl+O goes back");
+        assert_eq!(ed.vim.last_command(), Some("<C-o>"));
+        ed.request_jump(false);
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, vec![]);
+        assert_eq!(cursor(&ctx, &ed), last, "Ctrl+I goes forward");
+        assert_eq!(text, "say \"X\" now\nsecond line\nthird", "no key typed anything");
     }
 
     /// One frame of the editor alone in vim mode; returns the action it asked for.

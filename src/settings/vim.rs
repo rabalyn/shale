@@ -14,7 +14,7 @@ impl ShaleApp {
     pub(super) fn vim_tab(&mut self, ui: &mut Ui, tab: &mut SettingsTab) -> bool {
         let mut changed = false;
         changed |= anchor(ui, "vim.mode", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.vim_mode, "Vim-style editing")).changed());
-        crate::theme::hint(ui, "Notes open in normal mode (h j k l w b, :line, /search, v / V, d y p); i a o to type, Esc back.");
+        crate::theme::hint(ui, "Notes open in normal mode (h j k l w b e, counts like 3j, :line, /search, v / V, d c y with motions and text objects like ciw or di\", p, Ctrl+O / Ctrl+I jumps); i a o to type, Esc back.");
         crate::theme::section(ui, "Cursor");
         ui.add_enabled_ui(self.cfg.vim_mode, |ui| {
             changed |= anchor(ui, "vim.normal_cursor", |ui| cursor_combo(ui, "Cursor in normal mode", "normal-cursor-shape", &mut self.cfg.normal_cursor_shape));
