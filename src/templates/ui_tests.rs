@@ -166,9 +166,9 @@ fn tpl_008_a_note_is_made_from_the_template_after_its_questions_in_the_folder_it
 const SHORT: &str = "---\ntemplate:\n  name: Short\n  folder: Short\n  filename: Short\n---\n# Short\n\n{{cursor}}\n";
 const LONG: &str = "---\ntemplate:\n  name: Long\n  folder: Long\n  filename: Long\ntags: [meeting, weekly]\nstatus: draft\nowner: somebody\n---\n# Long heading of the note\n\n## Agenda\n\n{{cursor}}\n\n## Notes\n";
 
-// spec: TPL-090, TPL-001
+// spec: TPL-091, TPL-001
 #[test]
-fn tpl_090_a_note_from_a_template_has_its_cursor_at_the_cursor_place_after_another_templated_note_was_edited() {
+fn tpl_091_a_note_from_a_template_has_its_cursor_at_the_cursor_place_after_another_templated_note_was_edited() {
     let mut w = W::new("cursor-after", &[("templates/notes/Short.md", SHORT), ("templates/notes/Long.md", LONG)]);
     // 1. a note from a template, typed in: the editor of the tab remembers a selection (a few chars into the note)
     w.app.new_from_template(Path::new(""), "Short");
