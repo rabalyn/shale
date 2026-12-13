@@ -180,9 +180,9 @@ fn link_035_a_note_that_is_left_out_stays_in_the_list_unticked_and_a_click_bring
     assert!(matches!(f.click_at(at), Some(GraphClick::BringBack(key)) if key == "Pat.md"));
 }
 
-// spec: LINK-034
+// spec: LINK-034, LINK-075
 #[test]
-fn link_034_a_click_on_the_year_of_a_ring_switches_it_off() {
+fn link_034_a_click_on_the_year_of_a_ring_zooms_to_it_and_no_longer_switches_it_off() {
     let mut f = Frames::of("filter-label", desk());
     f.layout = Layout::Rings;
     f.frame(vec![]);
@@ -194,7 +194,10 @@ fn link_034_a_click_on_the_year_of_a_ring_switches_it_off() {
     f.move_to(rect.center());
     f.frame(vec![]);
     assert_eq!(f.cursor, egui::CursorIcon::PointingHand);
-    assert!(matches!(f.click_at(rect.center()), Some(GraphClick::Filter(new)) if new.years_off == [year]));
+    // the click asks the window for no change of the filter: the view moves to the ring (LINK-075), hiding a year is the Filter's
+    assert!(f.click_at(rect.center()).is_none(), "a year is no longer hidden by a click on its label");
+    assert_eq!((f.g.fit_to, f.g.auto_fit), (Some(rings_labels::Target::Year(year)), true));
+    assert!(f.g.filter.years_off.is_empty());
 }
 
 /// A hub that 30 tickets of different days link, and one that two link.
@@ -325,8 +328,9 @@ fn link_033_a_year_is_on_a_plate_over_the_dots_wins_the_click_over_a_dot_under_i
         f.frame(vec![]);
     }
     assert_eq!(f.cursor, egui::CursorIcon::PointingHand);
-    assert!(f.text.iter().any(|t| t == &format!("Hide {year}")), "{:?}", f.text);
-    assert!(matches!(f.click_at(rect.center()), Some(GraphClick::Filter(new)) if new.years_off == [year]), "not the note under the plate");
+    assert!(f.text.iter().any(|t| t == &format!("Zoom to {year}")), "{:?}", f.text);
+    assert!(f.click_at(rect.center()).is_none(), "not the note under the plate, and no filter change");
+    assert_eq!(f.g.fit_to, Some(rings_labels::Target::Year(year)), "the plate wins the click over the dot under it");
 }
 
 // spec: LINK-033
