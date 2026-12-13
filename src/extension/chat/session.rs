@@ -17,7 +17,6 @@ use crate::extension::accounts::credential;
 use crate::secret::Secret;
 use serde::{Deserialize, Serialize};
 use shale_source_protocol::AccountSession;
-#[cfg(test)]
 use shale_source_protocol::{ChatSecret, SessionSecret};
 use zeroize::Zeroizing;
 
@@ -35,8 +34,6 @@ struct Tokens {
 }
 
 /// The session of an account as the host holds it: every part a [`Secret`].
-/// Built for tests only until the window opens the accounts of an add-on (EXT-170, L4).
-#[cfg(test)]
 #[derive(Debug)]
 pub struct HostSession {
     pub access_token: Secret,
@@ -44,7 +41,6 @@ pub struct HostSession {
     pub store_key: Secret,
 }
 
-#[cfg(test)]
 impl HostSession {
     /// The wire form for `account/open`: made when the message is, serialized at once.
     pub fn to_wire(&self) -> SessionSecret {
@@ -64,8 +60,6 @@ pub fn keep(addon: &str, session: &AccountSession) -> Result<(), String> {
 
 /// The session of `account` for its `account/open`; none when the account has not signed in (no tokens: it signs in first). `Err` when the entries are
 /// there and cannot be used (the tokens are no JSON, the store key is gone): the account is then asked to sign in again, never opened with half a session.
-/// Built for tests only until the window opens the accounts of an add-on (EXT-170, L4).
-#[cfg(test)]
 pub fn read(addon: &str, account: &str) -> Result<Option<HostSession>, String> {
     let Some(tokens) = crate::secrets::addon_secret(addon, account, TOKENS) else { return Ok(None) };
     let tokens: Tokens = serde_json::from_str(tokens.expose()).map_err(|_| "the sign-in kept for this account is damaged".to_string())?;
@@ -74,8 +68,6 @@ pub fn read(addon: &str, account: &str) -> Result<Option<HostSession>, String> {
 }
 
 /// Forgets the session of `account` (it was signed out or removed): the keyring entries go.
-/// Built for tests only until the window opens the accounts of an add-on (EXT-170, L4).
-#[cfg(test)]
 pub fn clear(addon: &str, account: &str) {
     credential::clear(addon, account, &[TOKENS.to_string(), STORE_KEY.to_string()]);
 }

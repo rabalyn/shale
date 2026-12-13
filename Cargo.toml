@@ -96,12 +96,6 @@ citationberg = "0.7"
 pulldown-cmark = { version = "0.13", default-features = false }
 # the length of a post in graphemes, as Bluesky counts it (SOC-052)
 unicode-segmentation = "1"
-# The Matrix client (CHAT, ADR-0045, ADR-0072): the feature `matrix`, on by default. The client is the add-on crate `shale-addon-matrix` (matrix-sdk with end-to-end
-# encryption and its SQLite stores, TLS by rustls with aws-lc-rs, its OAuth 2.0 sign-in); the program links it and runs it in process (EXT-178), lane L4 takes the
-# feature and this line out when the window speaks to the add-on through the protocol only (EXT-180). BUILD-056 allows this direction only.
-shale-addon-matrix = { path = "crates/shale-addon-matrix", optional = true }
-# the runtime that waits for the loopback listener of a sign-in and for the resolver of the in-process route (`matrix::services`); the crate has its own thread and runtime
-tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"], optional = true }
 # the file watching of the vault (VAULT-005, DATA-002, #926): inotify, FSEvents, ReadDirectoryChangesW; CC0-1.0, no default feature is turned off (the macOS one is the FSEvents backend)
 notify = "9"
 
@@ -112,11 +106,8 @@ bench = []
 # The Typst compiler is not in `shale` any more (ADR-0073, #1026, EXT-229): it is the engine of the Typst add-on (`crates/shale-addon-typst`), and the cargo feature `typst`
 # is gone. The writer, the templates and the export stay in Shale. Only Windows and macOS link the add-on's crate (a dependency below), to run it in process until the
 # sandbox is verified there (#1046); `tests/typst_feature.rs` keeps the compiler out of `shale` on Linux.
-default = ["matrix"]
-# The embedded Matrix client (CHAT-001, ADR-0045). On by default (owner decision, #843; the sources become optional
-# plugins later, #842); `--no-default-features` builds without it, and `scripts/land.sh` and
-# `scripts/cross-check.sh` check that build too, so the `cfg(feature = "matrix")` gate keeps compiling (CHAT-008).
-matrix = ["dep:shale-addon-matrix", "dep:tokio"]
+# The Matrix client is not in `shale` any more (ADR-0072, #1021, EXT-180): it is the add-on `crates/shale-addon-matrix` (matrix-sdk and its SQLite stores are its dependencies),
+# which the window talks to through the protocol as a helper program; the cargo feature `matrix` is gone and so is every dependency on it (`tests/matrix_feature.rs`).
 
 # The Typst add-on's crate, run in process by Windows and macOS until their sandboxes are verified (ADR-0073 decision 8, #1046, EXT-224); on Linux the add-on is
 # a helper program and the Typst crates are not in `shale` at all (EXT-229, tests/typst_feature.rs). This is the only table in which `shale` may name them.
@@ -134,8 +125,6 @@ test-dir = { path = "crates/test-dir" }
 # the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this
 # direction only: the add-on never depends on `shale`)
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }
-# the Matrix add-on's pretend homeserver and browser, for the tests of the `matrix-*` commands (`src/matrix/cli.rs`); the add-on never depends on `shale`
-shale-addon-matrix = { path = "crates/shale-addon-matrix", features = ["fake"] }
 # the CalDAV add-on, run in process with its pretend server by the host-side suite `addon_caldav` (EXT-198; the add-on never depends on `shale`)
 shale-addon-caldav = { path = "crates/shale-addon-caldav", features = ["fake"] }
 # the DokuWiki add-on, run in process by the host-side suites of the importer point (EXT-143, EXT-148); the add-on never depends on `shale`
@@ -275,7 +264,7 @@ hayro-syntax = { path = "vendor/hayro-syntax-0.9.0" }
 # the Mermaid layout with its text widths read by skrifa and fontdb 0.24 instead of ttf-parser and fontdb 0.23 (#268, RUSTSEC-2026-0192; BUILD-065)
 mermaid-rs-renderer = { path = "vendor/mermaid-rs-renderer-0.3.1" }
 # oauth2 on `jiff` instead of `chrono` (RUSTSEC-2026-0543, #853), as the open pull request ramosbugs/oauth2-rs 355 does it; jiff without
-# its default features, so no time zone database comes with it; matrix-sdk reaches it through the `matrix` feature
+# its default features, so no time zone database comes with it; matrix-sdk (the Matrix add-on's crate) reaches it too
 oauth2 = { path = "vendor/oauth2-5.0.0" }
 phf = { path = "vendor/phf-0.13.1" }
 phf_generator = { path = "vendor/phf_generator-0.13.1" }

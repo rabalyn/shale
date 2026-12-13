@@ -83,7 +83,6 @@ impl ShaleApp {
         // what the Matrix client said about the accounts (CHAT-151): the list in the settings follows it
         let mut changed = false;
         for change in self.chat.pump_accounts() {
-            #[cfg(feature = "matrix")]
             if let crate::chat::signin_ui::Change::MediaCleared { account, result } = change {
                 self.usage_matrix_cleared(&account, result);
                 continue;

@@ -6,9 +6,9 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 
 # Before you start
 
-- Use a Shale with Matrix support. The released builds have it, and so has a build from source
-  (the cargo feature `matrix` is on by default; with `--no-default-features` Settings → Matrix offers only the made-up demo
-  account).
+- Use a Shale with the Matrix add-on. The released builds ship it as a helper program (it is not installed by default:
+  install it and switch it on in Settings → Add-ons), and so does a build from source; without it Settings → Matrix cannot
+  sign in.
 - Your account is `@<your user ID>:northfield.example`, the server `matrix.northfield.example`. You sign in with
   your normal university login in the browser, so Shale never sees your password.
 - Have the **recovery key** of your Matrix account at hand (or its passphrase), the one that was shown

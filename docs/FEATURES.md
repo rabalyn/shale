@@ -1796,8 +1796,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
-save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the cargo feature `matrix`
-(on by default, in the release builds and in `cargo build` from source; `--no-default-features` leaves it out, CHAT-001). The guide has a walk-through for
+save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the Matrix add-on
+(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180). The guide has a walk-through for
 a made-up university, Northfield University (`matrix.northfield.example`, login through `login.northfield.example`): *Matrix at Northfield University*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.webp)

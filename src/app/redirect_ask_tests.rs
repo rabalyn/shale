@@ -160,31 +160,37 @@ fn sec_066_refuse_and_esc_change_nothing_and_a_request_with_data_offers_no_allow
     connector_hosts::forget("addon/zammad/office").unwrap();
 }
 
-// spec: SEC-066
-#[cfg(feature = "matrix")]
+// spec: SEC-066, EXT-181
 #[test]
 fn sec_066_this_is_the_new_address_moves_the_homeserver_of_a_matrix_account() {
-    use crate::matrix::accounts::{Layout, Method, Record};
+    use crate::extension::chat::accounts_file;
     let mut w = W::new("redirect-matrix-account");
-    let layout = Layout::new(crate::matrix::default_root());
-    let record = Record { id: "sec066-app".into(), user_id: "@a:x.org".into(), device_id: "D".into(), homeserver: "https://old994m.example/".into(), method: Method::Sso, client_id: None, hosts: Vec::new() };
-    layout.save(&record).unwrap();
+    // (the folder of the add-on is the one the window reads: this test adds an account with an id of its own to the list and puts the list back as it was)
+    let dir = crate::extension::chat::accounts_root();
+    std::fs::create_dir_all(&dir).unwrap();
+    let list = dir.join(accounts_file::FILE);
+    let kept = std::fs::read(&list).ok();
+    let mut records: Vec<serde_json::Value> = kept.as_deref().and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok()).and_then(|v| v["accounts"].as_array().cloned()).unwrap_or_default();
+    records.push(serde_json::json!({"id": "sec066-app", "user_id": "@a:x.org", "device_id": "D", "homeserver": "https://old994m.example/", "method": "sso"}));
+    std::fs::write(&list, serde_json::json!({"accounts": records}).to_string()).unwrap();
     // a 307 with a body on the account's homeserver: only the new address lets it go
     w.ask("addon/matrix/sec066-app", "https://old994m.example/", "https://new994m.example/", true);
     assert!(w.shown(NEW_ADDRESS) && !w.shown("Allow redirects to new994m.example for this connector"));
     w.click(NEW_ADDRESS);
-    assert_eq!(layout.find("sec066-app").unwrap().unwrap().homeserver, "https://new994m.example/", "the account's homeserver moved");
+    assert_eq!(accounts_file::homeserver_of(&dir, "sec066-app").as_deref(), Some("https://new994m.example/"), "the account's homeserver moved");
     assert!(connector_hosts::pending().is_none());
     // a server that is no account's homeserver cannot be moved
     w.ask("addon/matrix/sec066-app", "https://other994m.example/", "https://x994m.example/", true);
     w.click(NEW_ADDRESS);
     assert!(connector_hosts::pending().is_some(), "the disabled button answered nothing");
     w.click(REFUSE);
-    layout.remove("sec066-app").unwrap();
+    match kept {
+        Some(bytes) => std::fs::write(&list, bytes).unwrap(),
+        None => std::fs::remove_file(&list).unwrap(),
+    }
 }
 
 // spec: SEC-065
-#[cfg(feature = "matrix")]
 #[test]
 fn sec_065_the_question_of_a_sign_in_names_the_typed_and_the_delegated_server_and_allow_is_kept() {
     let mut w = W::new("redirect-matrix-login");

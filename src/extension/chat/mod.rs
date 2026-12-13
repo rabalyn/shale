@@ -8,33 +8,43 @@
 //! * [`services`]: the chat features the host offers an add-on, the session secret handed to its own add-on only, and the requests `account/session` and
 //!   `net/allow` (EXT-171, EXT-172); [`session`] is the keyring side of the session and [`hosts`] the run-time list of hosts of an account.
 //!
-//! What the window needs to start a source for an account of an add-on (the mapping of `ChatCommand` and `ChatUpdate` to the protocol, the timelines the
-//! host builds from the batches, the account commands, the migration, the data usage of the add-on) is built and tested in this folder and is switched on
-//! by the lane that removes the cfg sites of the built-in client (EXT-180, L4): until then those parts are built for tests only, per module.
+//! * [`link`]: the [`ChatLink`](source::ChatLink) the window gives a source and a backend over `AddonsApp` (requests from any thread, the helper started and stopped on the
+//!   window's thread, EXT-170, EXT-172); [`backend`], [`source`], [`map`] and [`timeline`] are the window's side of the protocol (the account commands, the source of an
+//!   account, the mapping both ways, the timelines the host builds from the batches); [`usage`] and [`redirects`] are what Data usage and the question about a redirect
+//!   know of the add-on's folder, read from its `accounts.json` ([`accounts_file`]).
+//!
+//! **Switched on (EXT-180, L4):** the window starts the Matrix add-on through [`start`] and no client is linked into `shale`. [`migrate`] (the move of an existing
+//! install, EXT-174) is built for tests only until the window runs it.
 
 #[cfg(unix)]
 pub mod broker;
 pub mod hosts;
 pub mod inbox;
 pub mod index;
+pub mod link;
 pub mod services;
 pub mod session;
 
-pub use index::rooms_index_changes;
+pub mod accounts_file;
+pub mod redirects;
+pub mod usage;
 
-// Built for tests only until the window starts a source for an account of an add-on (EXT-170, EXT-180, L4): the mapping, the timelines the host builds, the source
-// and the backend are tested over a fake chat add-on and are switched on when the cfg sites of the built-in client are removed.
-#[cfg(test)]
 mod backend;
-#[cfg(test)]
 pub(crate) mod map;
+// Built for tests only until the window runs the move of an existing install (EXT-174).
 #[cfg(test)]
 mod migrate;
-#[cfg(test)]
 mod source;
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
 mod timeline;
+
+pub use index::rooms_index_changes;
+pub use link::{accounts_root, start};
+#[cfg(test)]
+pub(crate) use source::ChatLink;
+
+/// The id of the Matrix add-on (the one chat add-on that is handed its own session, EXT-171).
+pub const MATRIX: &str = "matrix";

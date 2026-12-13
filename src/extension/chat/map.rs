@@ -12,10 +12,12 @@ use crate::chat::{
     SendState, Sender, Shield, SyncState, ThreadSummary, TimelineId, TrustState, UtdReason,
 };
 use shale_source_protocol::{
-    split_emoji_entry, BlobHandle, ChatAccountInfo, ChatAttachment, ChatBackup, ChatChange, ChatChangeKind, ChatCmd, ChatContent, ChatEncryption, ChatEvent, ChatFileOut, ChatIdentityAction, ChatMessage, ChatMsgKind, ChatNotice,
-    ChatNotifyMode, ChatOutgoing, ChatPagination, ChatReaction, ChatReceiptMode, ChatRecover, ChatReplyTo, ChatRoom, ChatRoomKind, ChatSecret, ChatSendState, ChatShield, ChatSync, ChatThreadSummary, ChatTimeline, ChatTrustCmd,
-    ChatTrustState, ChatTrustUpdate, ChatUtdReason, ChatVerify, FlowStep,
+    split_emoji_entry, BlobHandle, ChatAccountInfo, ChatAttachment, ChatBackup, ChatChangeKind, ChatCmd, ChatContent, ChatEncryption, ChatEvent, ChatFileOut, ChatIdentityAction, ChatMessage, ChatMsgKind, ChatNotice, ChatNotifyMode,
+    ChatOutgoing, ChatPagination, ChatReceiptMode, ChatRecover, ChatRoom, ChatRoomKind, ChatSecret, ChatSendState, ChatShield, ChatSync, ChatTimeline, ChatTrustCmd, ChatTrustState, ChatTrustUpdate, ChatUtdReason, ChatVerify, FlowStep,
 };
+// (what only the add-on's side of the mapping, `wire_event`, builds)
+#[cfg(test)]
+use shale_source_protocol::{ChatChange, ChatReaction, ChatReplyTo, ChatThreadSummary};
 
 // ---------------------------------------------------------------- small values
 

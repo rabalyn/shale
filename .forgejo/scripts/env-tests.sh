@@ -7,7 +7,7 @@
 # the real Matrix test stack on the homelab (Synapse, MAS, Keycloak; ADR-0045): it needs NO podman stack, only the LAN and the
 # variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container; SHALE_TEST_ETC_DIR names another
 # folder, which the script tests point at an empty one so that no machine's real files are read, #1086) or `~/.config/shale-test/`
-# (a developer), together with the seed variables, and it is built and run like the others (the feature `matrix` is on by default, CHAT-001); `run` also builds the seeding
+# (a developer), together with the seed variables, and it is built and run like the others (the Matrix add-on is a member of the workspace, CHAT-001, EXT-180); `run` also builds the seeding
 # tool `tools/matrix-seed` (its own manifest and lock file, `cargo build --locked`, into SHALE_MATRIX_SEED_TARGET, default
 # <target dir of the checkout>/matrix-seed, #921) and sets SHALE_MATRIX_TEST_SEED_BIN to it, which the verification test with another
 # device (`matrix_env_trust_*`) starts and which otherwise says SKIPPED (a SHALE_MATRIX_TEST_SEED_BIN already set is kept). It also
@@ -561,7 +561,7 @@ EOF
         exit 1
       fi
     fi
-    # the Matrix suite needs the seeding tool, built once here (the feature `matrix` is on by default, CHAT-001, so the warm-up above is its build)
+    # the Matrix suite needs the seeding tool, built once here (the Matrix add-on is a member of the workspace, EXT-180, so the warm-up above is its build)
     if [ "$need_matrix" = yes ]; then
       # the seeding tool (tools/matrix-seed, its own manifest and lock file) is what the verification test with another device
       # starts: built once here, unless SHALE_MATRIX_TEST_SEED_BIN already names one (the test says SKIPPED without it, CHAT-240)

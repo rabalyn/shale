@@ -22,6 +22,7 @@
 //! calls the waker when its status changes.
 
 mod accounts;
+mod chat_link;
 mod claims;
 pub mod consent;
 pub(crate) mod demo;
@@ -484,21 +485,29 @@ impl AddonsApp {
         // the host serves the accounts' features (EXT-094, EXT-104, EXT-105) and the services (EXT-101 to EXT-103), and answers
         // `http/request` for its accounts (EXT-062)
         let net = Arc::new(NetService::new());
-        let spool = Spool::new(&super::launch::work_dir(&self.env.data_root, id).join("spool")).map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
-        let services = Services::new(id, self.env.installer.manifest(id).as_ref(), Arc::clone(&net), Arc::new(spool));
+        let manifest = self.env.installer.manifest(id);
+        let chat = super::chat::services::features(id, manifest.as_ref());
+        let spool_dir = super::launch::work_dir(&self.env.data_root, id).join("spool");
+        // a chat add-on's spool is the one its source reads the files from (EXT-167): one for the run, which a start again does not clean away
+        let spool = if chat.is_empty() { Spool::new(&spool_dir).map(Arc::new) } else { super::chat::link::spool_for(id, &spool_dir) };
+        let spool = spool.map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
+        let services = Services::new(id, manifest.as_ref(), Arc::clone(&net), spool);
         if let Some((root, addons_folder)) = &self.vault {
             services.bind(Some(root), addons_folder);
         }
         // a chat add-on gets the chat features (EXT-162), and the session secret when it is the add-on that is handed its own (EXT-171)
-        let manifest = self.env.installer.manifest(id);
-        let chat = super::chat::services::features(id, manifest.as_ref());
-        if !chat.is_empty() {
+        let is_chat = !chat.is_empty();
+        if is_chat {
             services.set_chat(super::chat::services::ChatServices::new(id));
         }
         config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).chain(chat).map(str::to_string).collect();
         config.net = Some(Arc::clone(&net));
         config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
+        // the sync of a chat account is a connection that lives as long as the account is open: the helper is not stopped for being idle (EXT-002)
+        if is_chat {
+            host.set_long_lived(true);
+        }
         host.ensure_started();
         self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, registered_logins: Vec::new(), services });
         Ok(())

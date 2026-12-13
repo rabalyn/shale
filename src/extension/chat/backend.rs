@@ -13,7 +13,7 @@
 //!
 //! The list of accounts is the window's (`AccountBook`, the accounts of the add-on once per app for all vaults, #1142); the host never keeps a secret in it.
 
-use super::hosts::{hosts_for, RunHosts};
+use super::hosts::{hosts_for, refresh_own, RunHosts};
 use super::inbox::ChatInbox;
 use super::session;
 use super::source::{ChatLink, ProtocolChatSource, SourceEnv};
@@ -25,12 +25,15 @@ use crate::extension::services::spool::Spool;
 use serde_json::{json, Value};
 use shale_source_protocol::{methods, ChatCommandParams, FlowStep, InvokeParams, CHAT_COMMAND};
 use std::collections::{HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// How long the host waits for the add-on's answer to one request of a sign-in (a hang guard, not a limit of the work).
 const ANSWER_WAIT: Duration = Duration::from_secs(60);
+/// How long the host waits for the person in the browser during a sign-in (what the sign-in of the first client waited, `oauth_loopback::SIGN_IN_TIMEOUT`).
+pub const BROWSER_WAIT: Duration = Duration::from_secs(300);
 /// The most steps one sign-in goes through (a guard against an add-on that never ends it).
 const MAX_STEPS: usize = 12;
 
@@ -76,6 +79,8 @@ pub struct BackendEnv {
     pub open_url: OpenUrl,
     pub wake: Waker,
     pub browser_wait: Duration,
+    /// The add-on's own folder (`<data>/shale/addons/<id>/`): the accounts it recorded, whose servers are the accounts' own hosts (EXT-181).
+    pub dir: PathBuf,
 }
 
 struct Inner {
@@ -201,6 +206,8 @@ fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Re
     let who: SignedIn = serde_json::from_value(done["account"].clone()).map_err(|e| format!("the add-on did not say who signed in: {e}"))?;
     let row = AccountRow { id: account, user_id: who.user_id, device_id: who.device_id, homeserver: who.homeserver, oauth: who.oauth };
     inner.env.book.save(&row);
+    // the add-on recorded the account: its homeserver and the account service it named are the account's own hosts from now on, which the helper has at its next start (EXT-181)
+    refresh_own(&inner.hosts, &inner.env.dir);
     Ok(row)
 }
 
@@ -218,7 +225,6 @@ fn remove_account(inner: &Inner, account: &str, server: bool) -> Result<AccountR
 
 /// The bytes of the account's store in the add-on's `usage` and the answer of the clear of that entry (EXT-175, `usage` then `usage/clear`): the add-on empties the
 /// media cache of the account and nothing else of its store (CHAT-426).
-#[cfg(feature = "matrix")]
 fn clear_media(inner: &Inner, account: &str) -> Result<u64, String> {
     let list: Vec<shale_source_protocol::Usage> = serde_json::from_value(inner.ask(methods::USAGE, json!({}))?).map_err(|e| format!("the usage list is not a list of caches: {e}"))?;
     let bytes = list.iter().find(|u| u.id == account).map(|u| u.bytes).ok_or_else(|| "The add-on has no store for this account.".to_string())?;
@@ -261,7 +267,6 @@ impl RealBackend for ProtocolChatBackend {
                 Ok(row) => inner.push(AccountEvent::Forgotten(row)),
                 Err(why) => inner.failed("forget", why),
             }),
-            #[cfg(feature = "matrix")]
             AccountCmd::ClearMediaCache { account } => self.spawn("clear media", move |inner| {
                 let result = clear_media(inner, &account);
                 inner.push(AccountEvent::MediaCacheCleared { account, result });

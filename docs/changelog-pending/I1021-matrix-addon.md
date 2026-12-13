@@ -1,0 +1,4 @@
+### Changed
+
+- **Matrix runs as an add-on** (#1021): the chat window now talks to the Matrix add-on, a helper program that Shale starts when you sign in or open a chat account and that reaches only the servers of your accounts, through Shale's connection broker. Shale itself no longer contains the Matrix client, so it is smaller; the cargo feature `matrix` and the `matrix-versions`, `matrix-signin`, `matrix-signout`, `matrix-whoami` and `matrix-accounts` commands of `shale` are gone. Install the Matrix add-on and switch it on in Settings → Add-ons; without it a sign-in says that the add-on is not installed or is switched off.
+- Your Matrix accounts are the add-on's own list. After a sign-in, or after you answer "This is the new address of my server", the helper starts again at the next quiet moment so that it may reach the new server.

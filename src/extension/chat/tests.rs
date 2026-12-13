@@ -602,6 +602,7 @@ fn backend(rig: &Rig, rows: Vec<AccountRow>, open_url: super::backend::OpenUrl) 
         open_url,
         wake: Arc::new(|| {}),
         browser_wait: std::time::Duration::from_secs(60),
+        dir: rig._dir.join("addon"),
     };
     (ProtocolChatBackend::new(env), book)
 }
@@ -707,7 +708,6 @@ fn ext_176_signing_out_ends_the_device_and_removes_the_account_and_forgetting_on
 }
 
 // spec: EXT-175, EXT-176
-#[cfg(feature = "matrix")]
 #[test]
 fn ext_175_the_media_cache_of_an_account_is_cleared_by_usage_clear_of_its_entry_and_answers_with_the_bytes_given_back() {
     let rig = Rig::new("clear-media");

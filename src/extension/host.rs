@@ -96,6 +96,12 @@ fn stopped() -> RpcError {
 }
 
 impl Pending {
+    /// An answer that comes later: the sender is given to whoever answers (the chat link queues a request for a helper that is not running yet, EXT-170).
+    pub fn channel() -> (Sender<Result<Value, RpcError>>, Pending) {
+        let (reply, answer) = channel();
+        (reply, Pending(answer))
+    }
+
     /// Waits for the answer (for a worker thread or a test, not for the UI).
     pub fn wait(&self, timeout: Duration) -> Option<Result<Value, RpcError>> {
         match self.0.recv_timeout(timeout) {
@@ -134,6 +140,11 @@ impl Requester {
         let (reply, answer) = channel();
         let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
         Pending(answer)
+    }
+
+    /// Sends a request whose answer goes to `reply` (a request that was queued while the extension was not there, see [`Pending::channel`]).
+    pub fn request_into(&self, method: &str, params: Value, reply: Sender<Result<Value, RpcError>>) {
+        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
     }
 }
 
@@ -211,8 +222,6 @@ impl Host {
     }
 
     /// How many times the extension was started; the restarts are one less. A chat source tells a restart by it, however quick (EXT-170).
-    /// Built for tests until the chat source is switched on (EXT-180).
-    #[cfg(test)]
     pub fn starts(&self) -> u64 {
         self.shared.starts.load(Ordering::Relaxed)
     }
@@ -224,9 +233,8 @@ impl Host {
     }
 
     /// An account the extension owns, as the host knows it (it listed it, or the person added it): messages that
-    /// name another account are dropped (EXT-005).
-    /// Built for tests only: the app makes the whole set with [`Host::set_accounts`].
-    #[cfg(test)]
+    /// name another account are dropped (EXT-005). The accounts of a chat add-on (the person's Matrix accounts, which are not accounts of Settings → Add-ons)
+    /// are added one by one with this; [`Host::set_accounts`] makes the whole set for the others.
     pub fn allow_account(&self, id: &str) {
         lock(&self.shared.accounts).insert(id.to_string());
     }
@@ -243,8 +251,6 @@ impl Host {
     }
 
     /// An extension that holds a long-lived connection (a chat sync) is not stopped for being idle.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
     pub fn set_long_lived(&self, on: bool) {
         let _ = self.tx.send(Input::LongLived(on));
     }
@@ -271,7 +277,6 @@ enum Input {
         params: Value,
         reply: Sender<Result<Value, RpcError>>,
     },
-    #[cfg(test)]
     LongLived(bool),
     Retry,
     Shutdown,
@@ -397,7 +402,6 @@ impl Supervisor {
                 }
             }
             Input::Request { method, params, reply } => self.on_request(method, params, reply, now),
-            #[cfg(test)]
             Input::LongLived(on) => self.long_lived = on,
             Input::Retry => {
                 if matches!(self.phase, Phase::CrashLoop) {

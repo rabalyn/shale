@@ -10,7 +10,7 @@
 //! helper starts, so a host that appears later makes the window stop the helper and start it again (EXT-172). Linux and macOS only: on Windows the helper runs in
 //! process (EXT-178) and the same limit is a connector of its own.
 
-use super::hosts::{hosts_for, RunHosts};
+use super::hosts::{hosts_for, refresh_own, RunHosts};
 use crate::extension::launch::{work_dir, Launcher, Link};
 use crate::grant::Grant;
 use shale_source_protocol::Capabilities;
@@ -28,26 +28,6 @@ pub fn brokered(id: &str) -> bool {
 pub const FORWARD_SOCKET: &str = "f.sock";
 /// The variable that gives the helper the broker's endpoint.
 pub const BROKER_VARIABLE: &str = "SHALE_BROKER_SOCKET";
-
-/// The accounts of the add-on's own `accounts.json` (`<data>/shale/addons/<id>/`, the list the helper opens its accounts from) with the hosts each has from the start:
-/// its homeserver and the servers of the account service that it recorded (EXT-173). A file that is not there or cannot be read is no accounts: the helper then
-/// starts with what the person typed at the next sign-in. Only the host reads this file, on the supervisor's thread.
-pub fn accounts_hosts(dir: &std::path::Path) -> Vec<(String, Vec<(String, u16)>)> {
-    let Ok(text) = crate::fsutil::read_to_string(dir.join("accounts.json")) else { return Vec::new() };
-    let Ok(file) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
-    let origin = |url: &str| crate::http_curl::Origin::parse(url).ok().map(|o| (o.host, o.port));
-    let mut out = Vec::new();
-    for record in file["accounts"].as_array().into_iter().flatten() {
-        let Some(id) = record["id"].as_str().filter(|i| !i.is_empty()) else { continue };
-        let mut hosts: Vec<(String, u16)> = record["homeserver"].as_str().and_then(origin).into_iter().collect();
-        // the account service's servers are `host` or `host:port`
-        hosts.extend(record["hosts"].as_array().into_iter().flatten().filter_map(|h| h.as_str()).filter_map(|h| crate::grant::Grant::entry(h).ok()).filter(|(h, _)| !h.starts_with("*.")));
-        hosts.sort();
-        hosts.dedup();
-        out.push((id.to_string(), hosts));
-    }
-    out
-}
 
 /// The grant of a run: each host at its port as an own server of the accounts.
 pub fn grant_for(hosts: &[(String, u16)]) -> Grant {
@@ -79,9 +59,7 @@ impl Launcher for BrokeredLauncher {
         let mut policy = crate::extension::sandbox::policy(&self.exe, &dir, &Capabilities::default());
         policy.unix_sockets.push(std::path::absolute(dir.join(FORWARD_SOCKET))?);
         // the accounts that are there already have their hosts from the start, not only after a sign-in of this run (EXT-173)
-        for (account, own) in accounts_hosts(&dir) {
-            self.hosts.set_own(&account, own);
-        }
+        refresh_own(&self.hosts, &dir);
         let hosts = self.hosts.union();
         let link = crate::program::Link::new(format!("addon/{}/helper", self.id), grant_for(&hosts));
         let (mut cmd, endpoint) = crate::program::confined_net(&self.exe, &policy, &link).map_err(io::Error::other)?;
@@ -101,6 +79,7 @@ impl Launcher for BrokeredLauncher {
 
 #[cfg(test)]
 mod tests {
+    use super::super::hosts::accounts_hosts;
     use super::*;
     use serde_json::json;
 

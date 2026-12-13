@@ -37,8 +37,6 @@ impl Inbound {
 }
 
 /// What [`ChatInbox::take`] hands out.
-/// Built for tests only until the window starts a source for an add-on's account (EXT-170, L4).
-#[cfg(test)]
 #[derive(Debug, Default, PartialEq)]
 pub struct Taken {
     pub items: Vec<Inbound>,
@@ -82,8 +80,6 @@ impl ChatInbox {
     }
 
     /// What waits for `account`, in the order it came.
-    /// Built for tests only until the window starts a source for an add-on's account (EXT-170, L4).
-    #[cfg(test)]
     pub fn take(&self, account: &str) -> Taken {
         let mut queues = lock(&self.queues);
         let items = queues.waiting.get_mut(account).map(|q| q.drain(..).collect()).unwrap_or_default();
@@ -91,8 +87,6 @@ impl ChatInbox {
     }
 
     /// The call of the window's waker when something is pushed.
-    /// Built for tests only until the window starts a source for an add-on's account (EXT-170, L4).
-    #[cfg(test)]
     pub fn set_waker(&self, wake: Waker) {
         *lock(&self.wake) = Some(wake);
     }

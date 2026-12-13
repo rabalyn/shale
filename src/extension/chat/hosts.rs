@@ -31,12 +31,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// An open flow of the host with the add-on; the helper is not stopped for a new grant while one is. (Built for tests until the chat backend is switched
-/// on, see the module head.)
-#[cfg(test)]
+/// An open flow of the host with the add-on; the helper is not stopped for a new grant while one is.
 pub struct FlowGuard(Arc<RunHosts>);
 
-#[cfg(test)]
 impl Drop for FlowGuard {
     fn drop(&mut self) {
         self.0.flows.fetch_sub(1, Ordering::SeqCst);
@@ -126,7 +123,10 @@ impl RunHosts {
     pub fn decide(&self, ask: &Ask, approved: &[String], connector: &str) -> Result<Decision, String> {
         let name = RunHosts::checked(&ask.host, ask.port)?;
         let approved_here = approved.iter().filter_map(|e| crate::grant::Grant::entry(e).ok()).any(|(h, p)| h == name && p == ask.port);
-        if !ask.redirect || approved_here {
+        // the account's own server as its record says now: after "this is the new address of my server" (EXT-181) the record names the new host, which the helper's
+        // list does not have until it starts again, and a redirect to it is the move the person said yes to
+        let own_here = lock(&self.own).get(&ask.account).is_some_and(|hosts| hosts.iter().any(|(h, p)| *h == name && *p == ask.port));
+        if !ask.redirect || approved_here || own_here {
             self.insert(&ask.account, name, ask.port)?;
             return Ok(Decision::Allowed);
         }
@@ -166,7 +166,6 @@ impl RunHosts {
     }
 
     /// A flow is open until the guard is dropped.
-    #[cfg(test)]
     pub fn begin_flow(self: &Arc<Self>) -> FlowGuard {
         self.flows.fetch_add(1, Ordering::SeqCst);
         FlowGuard(Arc::clone(self))
@@ -184,8 +183,6 @@ impl RunHosts {
     }
 
     /// The account was closed or removed: what it asked for is forgotten, so the next run starts from the account's own hosts.
-    /// Built for tests only until the window closes the accounts of an add-on (EXT-170, L4).
-    #[cfg(test)]
     pub fn forget(&self, account: &str) {
         lock(&self.by_account).remove(account);
         lock(&self.own).remove(account);
@@ -209,6 +206,35 @@ impl RunHosts {
             grant = grant.extra(&host, &[port]);
         }
         grant.approved(&crate::connector_hosts::approved(&redirect_key(addon, account)))
+    }
+}
+
+/// The accounts of the add-on's own `accounts.json` (`<data>/shale/addons/<id>/`, the list the helper opens its accounts from) with the hosts each has from the start:
+/// its homeserver and the servers of the account service that it recorded (EXT-173, EXT-181). A file that is not there or cannot be read is no accounts: the helper then
+/// starts with what the person typed at the next sign-in. Only the host reads this file, on the supervisor's thread, and in the worker that ends a sign-in.
+pub fn accounts_hosts(dir: &std::path::Path) -> Vec<(String, Vec<(String, u16)>)> {
+    let Ok(text) = crate::fsutil::read_to_string(dir.join("accounts.json")) else { return Vec::new() };
+    let Ok(file) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+    let origin = |url: &str| crate::http_curl::Origin::parse(url).ok().map(|o| (o.host, o.port));
+    let mut out = Vec::new();
+    for record in file["accounts"].as_array().into_iter().flatten() {
+        let Some(id) = record["id"].as_str().filter(|i| !i.is_empty()) else { continue };
+        let mut hosts: Vec<(String, u16)> = record["homeserver"].as_str().and_then(origin).into_iter().collect();
+        // the account service's servers are `host` or `host:port`
+        hosts.extend(record["hosts"].as_array().into_iter().flatten().filter_map(|h| h.as_str()).filter_map(|h| crate::grant::Grant::entry(h).ok()).filter(|(h, _)| !h.starts_with("*.")));
+        hosts.sort();
+        hosts.dedup();
+        out.push((id.to_string(), hosts));
+    }
+    out
+}
+
+/// Reads the accounts of the add-on's folder again and makes each account's own hosts what its record says now (EXT-181): called when the helper starts, after a
+/// sign-in has saved a record and after "this is the new address of my server" moved a homeserver. A host the broker of the running helper does not have is a new
+/// grant (the helper starts again at the next safe point, EXT-172); a list that adds none is no change.
+pub fn refresh_own(hosts: &RunHosts, dir: &std::path::Path) {
+    for (account, own) in accounts_hosts(dir) {
+        hosts.set_own(&account, own);
     }
 }
 
@@ -315,6 +341,36 @@ mod tests {
         assert!(matches!(hosts.decide(&ask("93.184.216.34", true, None), &[], "c").unwrap(), Decision::NeedsApproval(_)), "a redirect without where it came from still asks");
         assert!(hosts.decide(&ask("10.1.1.1", true, None), &["10.1.1.1".to_string()], "c").is_err(), "no approval makes an address inside a network a host of a chat server");
         assert!(hosts.decide(&ask("10.1.1.1", false, None), &[], "c").is_err());
+    }
+
+    // spec: EXT-172, EXT-181
+    #[test]
+    fn ext_181_a_redirect_to_the_own_server_of_the_account_that_its_record_names_now_is_no_question_and_one_to_another_account_s_server_is() {
+        let hosts = RunHosts::default();
+        hosts.set_own("m1", vec![("new.example.org".into(), 443)]);
+        assert!(matches!(hosts.decide(&ask("new.example.org", true, Some("old.example.org:443")), &[], "c").unwrap(), Decision::Allowed), "the moved homeserver");
+        let other = Ask { account: "m2".into(), ..ask("new.example.org", true, None) };
+        assert!(matches!(hosts.decide(&other, &[], "c").unwrap(), Decision::NeedsApproval(_)), "the own hosts are the account's own");
+    }
+
+    // spec: EXT-181
+    #[test]
+    fn ext_181_the_own_hosts_follow_the_records_of_the_add_on_after_a_sign_in_or_a_move_and_a_known_host_is_no_new_grant() {
+        let dir = test_dir::TestDir::new("hosts-refresh");
+        let hosts = RunHosts::default();
+        hosts.mark_started();
+        refresh_own(&hosts, &dir);
+        assert!(!hosts.grant_changed() && hosts.union().is_empty(), "no list, no change");
+        std::fs::write(dir.join("accounts.json"), serde_json::json!({"accounts": [{"id": "a1", "homeserver": "https://hs.example.org", "hosts": ["mas.example.org"]}]}).to_string()).unwrap();
+        refresh_own(&hosts, &dir);
+        assert_eq!(hosts.union(), [("hs.example.org".to_string(), 443), ("mas.example.org".to_string(), 443)]);
+        assert!(hosts.grant_changed(), "a sign-in made a new grant");
+        hosts.mark_started();
+        refresh_own(&hosts, &dir);
+        assert!(!hosts.grant_changed(), "the same list again changes nothing");
+        std::fs::write(dir.join("accounts.json"), serde_json::json!({"accounts": [{"id": "a1", "homeserver": "https://new.example.org", "hosts": ["mas.example.org"]}]}).to_string()).unwrap();
+        refresh_own(&hosts, &dir);
+        assert!(hosts.grant_changed() && hosts.union().contains(&("new.example.org".to_string(), 443)), "a move of the homeserver is a new grant");
     }
 
     // spec: EXT-172

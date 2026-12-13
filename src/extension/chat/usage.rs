@@ -1,8 +1,8 @@
-//! What the Matrix accounts keep on disk (CHAT-427): the size of each account's store and, apart from it, of the
-//! SDK's cache of media in it. Only the files are looked at (their names and sizes): no store is opened, no key is
-//! needed, so Data usage can count while no account is running.
+//! What the Matrix add-on's accounts keep on disk (CHAT-427): the size of each account's store and, apart from it, of the SDK's cache of media in it. Only the files are
+//! looked at (their names and sizes): no store is opened, no key is needed, so Data usage can count while the helper is not running. The accounts are the add-on's list
+//! (`accounts.json`, [`super::accounts_file`]); the media cache is cleared by the add-on (`usage/clear`, EXT-175).
 
-use shale_addon_matrix::accounts::Layout;
+use super::accounts_file;
 use std::path::{Path, PathBuf};
 
 /// The file of the SDK's cache of media in an account's store (`matrix-sdk-sqlite`'s `media_store`), with its
@@ -27,10 +27,10 @@ pub struct StoreUsage {
     pub problem: Option<String>,
 }
 
-/// The accounts of the folder `root` (`<data>/shale/matrix`) with the size of their stores. A folder without
+/// The accounts of the folder `root` (`<data>/shale/addons/matrix`) with the size of their stores. A folder without
 /// accounts is an empty list; an account whose store is not there yet has zero bytes.
 pub fn measure(root: &Path) -> Result<Vec<StoreUsage>, String> {
-    let records = Layout::new(root.to_path_buf()).accounts()?;
+    let records = accounts_file::records(root)?;
     Ok(records
         .into_iter()
         .map(|r| {
@@ -61,20 +61,14 @@ pub fn measure(root: &Path) -> Result<Vec<StoreUsage>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shale_addon_matrix::accounts::{Layout, Method, Record};
-
-    pub(crate) fn record(id: &str, user: &str) -> Record {
-        Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()), hosts: Vec::new() }
-    }
+    use serde_json::json;
 
     // spec: CHAT-427
     #[test]
     fn chat_427_each_account_has_its_store_and_its_media_cache_counted_apart() {
         let dir = test_dir::TestDir::new("matrix-usage");
         assert_eq!(measure(&dir.join("none")).unwrap(), vec![], "no folder, no accounts");
-        let layout = Layout::new(dir.to_path_buf());
-        layout.save(&record("a1", "@ada:x.org")).unwrap();
-        layout.save(&record("b2", "@ben:x.org")).unwrap();
+        std::fs::write(dir.join("accounts.json"), json!({"accounts": [{"id": "a1", "user_id": "@ada:x.org"}, {"id": "b2", "user_id": "@ben:x.org"}]}).to_string()).unwrap();
         let store = dir.join("a1");
         std::fs::create_dir_all(&store).unwrap();
         for (name, len) in [("matrix-sdk-state.sqlite3", 100), ("matrix-sdk-crypto.sqlite3", 50), ("matrix-sdk-event-cache.sqlite3", 30), (MEDIA_FILE, 1000), ("matrix-sdk-media.sqlite3-wal", 7), ("matrix-sdk-media.sqlite3-shm", 3)] {
