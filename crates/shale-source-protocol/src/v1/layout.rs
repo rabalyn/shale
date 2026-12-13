@@ -178,14 +178,14 @@ pub const MAX_FILTER_KEYS: usize = 16;
 /// The `address_book` of a family (EXT-114): its notes are the contacts of one source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddressBookDecl {
-    /// The kind of book the host knows (`zammad`); the set is closed, [`ADDRESS_BOOK_KINDS`].
+    /// The kind of book the host knows (`zammad`, `carddav`); the set is closed, [`ADDRESS_BOOK_KINDS`].
     pub kind: String,
     /// The default name of the book.
     pub name: String,
 }
 
 /// The kinds of address book a family may declare (EXT-114). A new source of contacts adds its kind here and in the host.
-pub const ADDRESS_BOOK_KINDS: [&str; 1] = ["zammad"];
+pub const ADDRESS_BOOK_KINDS: [&str; 2] = ["zammad", "carddav"];
 
 /// A reference to a note of a family of the same add-on (EXT-113). The host writes a link to the note when exactly one note has
 /// these identity values, else the label as text. A link with no `family` is text.
@@ -1005,13 +1005,26 @@ mod tests {
             f(l.address_book.as_mut().unwrap());
             l.validate().unwrap_err().field
         };
-        assert_eq!(bad(&|b| b.kind = "carddav".into()), "note_layout.address_book.kind", "the set of kinds is closed");
+        assert_eq!(bad(&|b| b.kind = "carrier-pigeon".into()), "note_layout.address_book.kind", "the set of kinds is closed");
         assert_eq!(bad(&|b| b.kind.clear()), "note_layout.address_book.kind");
         assert_eq!(bad(&|b| b.name = "  ".into()), "note_layout.address_book.name");
         assert_eq!(bad(&|b| b.name = "a\nb".into()), "note_layout.address_book.name");
-        assert_eq!(ADDRESS_BOOK_KINDS, ["zammad"]);
+        assert_eq!(ADDRESS_BOOK_KINDS, ["zammad", "carddav"]);
         assert_eq!(serde_json::to_value(contact()).unwrap()["address_book"], json!({"kind": "zammad", "name": "Zammad contacts"}));
     }
+
+    // spec: EXT-193
+    #[test]
+    fn ext_193_the_carddav_kind_is_in_the_closed_set_and_any_other_kind_is_refused() {
+        let mut l = contact();
+        l.address_book = Some(AddressBookDecl { kind: "carddav".into(), name: "Contacts".into() });
+        l.validate().unwrap();
+        for kind in ["CardDAV", "caldav", "mail", " carddav"] {
+            l.address_book = Some(AddressBookDecl { kind: kind.into(), name: "Contacts".into() });
+            assert_eq!(l.validate().unwrap_err().field, "note_layout.address_book.kind", "{kind:?}");
+        }
+    }
+
     fn viewed() -> NoteLayout {
         let mut l = layout();
         l.owned_keys.extend(["group", "created", "customer", "organization"].map(String::from));

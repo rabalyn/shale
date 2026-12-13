@@ -224,6 +224,12 @@ pub struct Collection {
     /// The sync token, held by the extension and echoed to the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_token: Option<String>,
+    /// Feature `collection-discovery` (EXT-192): the colour the source gives the collection, `#RRGGBB`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Feature `collection-discovery` (EXT-192): the collection's address on its server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,6 +275,10 @@ pub struct Envelope {
     pub reply_to: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Feature `item-versions` (EXT-192): an opaque version of the item (a CalDAV ETag, a revision), which only the extension
+    /// reads and which the host sends back as `expected_version` of a write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// The body of an item, fetched with `fetch` when it is opened.
@@ -393,6 +403,7 @@ pub(crate) mod fixtures {
                 thread_key: Some("t1".into()),
                 reply_to: None,
                 tags: vec!["work".into()],
+                version: None,
             },
             body: Some(BodyRef { id: "b1".into(), mime: Some("text/plain".into()), size: Some(3) }),
             attachments: vec![blob()],
@@ -531,7 +542,36 @@ mod tests {
             counts: Counts { total: 3, unread: 1 },
             caps: CollectionCaps { read: true, write: true, create: false },
             sync_token: Some("tok".into()),
+            color: None,
+            url: None,
         });
+    }
+
+    // spec: EXT-192
+    #[test]
+    fn ext_192_an_item_may_carry_a_version_and_a_1_0_item_is_unchanged_on_the_wire() {
+        let mut i = fixtures::item("1");
+        assert!(serde_json::to_value(&i).unwrap()["envelope"].get("version").is_none(), "not sent when there is none");
+        i.envelope.version = Some("\"e1\"".into());
+        round_trip(&i);
+        assert_eq!(serde_json::to_value(&i).unwrap()["envelope"]["version"], json!("\"e1\""));
+        let old: Item = serde_json::from_value(json!({"id": "1", "collection": "c", "family": "icalendar", "envelope": {"title": "t"}})).unwrap();
+        assert_eq!(old.envelope.version, None);
+        let c = Collection {
+            id: "c".into(),
+            account: "a".into(),
+            kind: CollectionKind::Calendar,
+            name: "Work".into(),
+            parent: None,
+            counts: Counts::default(),
+            caps: CollectionCaps::default(),
+            sync_token: None,
+            color: Some("#336699".into()),
+            url: Some("https://dav.example/cal/".into()),
+        };
+        round_trip(&c);
+        let v = serde_json::to_value(Collection { color: None, url: None, ..c }).unwrap();
+        assert!(v.get("color").is_none() && v.get("url").is_none());
     }
 
     #[test]
