@@ -1,6 +1,7 @@
 //! Calendar settings dialog (local calendars, the calendars of the accounts of add-ons such as CalDAV, and their sync intervals) and
 //! the event dialog (new events and changes, saved to any configured calendar).
 
+use super::attendees::AttendeeRow;
 use crate::busy::{Job as BusyJob, Key};
 use crate::calendar::ics::{self, Alarm, Event, Freq, Repeat, RepeatEnd};
 use crate::calendar::store::{job_result, CalendarAccount, CalendarSource, CalendarStore, Job, Offered, SourceKind, CAL_SYNC, DEFAULT_SYNC_MINUTES, PALETTE, STOPPED};
@@ -400,6 +401,8 @@ pub struct EventDialog {
     pub zone: String,
     /// the last complete start the fields held (all day, day, seconds of the day), for CAL-031
     start_seen: Option<(bool, i64, i64)>,
+    /// the people invited, as chips, and the field they are typed into (CAL-048)
+    pub attendees: AttendeeRow,
 }
 
 /// How an event repeats, as the dialog shows it.
@@ -588,6 +591,7 @@ impl EventDialog {
             categories: String::new(),
             zone: String::new(),
             start_seen: None,
+            attendees: AttendeeRow::default(),
         }
     }
 
@@ -690,6 +694,7 @@ impl EventDialog {
         d.free = e.transparent;
         d.categories = e.categories.join(", ");
         d.zone = e.tzid.clone().unwrap_or_default();
+        d.attendees = AttendeeRow::from_event(&e);
         d.original = Some((source_id, e));
         d
     }
@@ -783,6 +788,7 @@ impl EventDialog {
             });
         }
         e.alarms = alarms;
+        e.attendees = self.attendees.event_attendees();
         if self.is_occurrence() {
             return Ok(e);
         }
@@ -841,6 +847,7 @@ impl EventDialog {
     /// Check the fields and start saving. Returns false (with `error` set) if it can't start.
     pub fn save(&mut self, store: &CalendarStore, ctx: Option<egui::Context>) -> bool {
         self.error = None;
+        self.attendees.take_typed();
         let started = self.event().and_then(|e| store.save_event(&self.calendar, e, self.original.clone(), ctx));
         match started {
             Ok(job) => {
@@ -977,6 +984,44 @@ pub(crate) fn date_picker_from(ui: &mut Ui, key: &str, text: &mut String, monday
     picked
 }
 
+/// The reminders of the event dialog: a row each with "15 minutes before" and a remove button, and the button that adds one.
+fn reminders_ui(ui: &mut Ui, reminders: &mut Vec<ReminderRow>, rects: &mut Vec<(String, Rect)>) {
+    let mut rec = |k: &str, r: egui::Response| -> egui::Response {
+        rects.push((k.to_string(), r.rect));
+        r
+    };
+    ui.vertical(|ui| {
+        let mut remove = None;
+        for (i, row) in reminders.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                if row.other {
+                    crate::theme::prose(ui, muted("A reminder set in another program (kept as it is)"));
+                } else {
+                    rec(&format!("rem-amount:{i}"), ui.add(egui::TextEdit::singleline(&mut row.amount).desired_width(36.0)));
+                    let combo = egui::ComboBox::from_id_salt(("event-rem", i)).width(80.0).selected_text(row.unit.label()).show_pointer(ui, |ui| {
+                        for u in Unit::ALL {
+                            if rec(&format!("rem-unit:{i}:{}", u.label()), ui.selectable_label(row.unit == u, u.label())).clicked() {
+                                row.unit = u;
+                            }
+                        }
+                    });
+                    rec(&format!("rem-unit:{i}"), combo.response);
+                    ui.label(muted("before"));
+                }
+                if rec(&format!("rem-del:{i}"), ui.small_button("✕")).on_hover_text("Remove this reminder").clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            reminders.remove(i);
+        }
+        if rec("rem-add", ui.button("＋ Add a reminder")).clicked() {
+            reminders.push(ReminderRow::new(15, Unit::Minutes));
+        }
+    });
+}
+
 /// Show the event dialog's content and take the result of a finished save (the buttons and the
 /// start of a save are in [`event_footer`]). `store` is changed only after a finished save.
 pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -> Option<EventResult> {
@@ -1045,6 +1090,9 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
             ui.end_row();
             ui.label(muted("Where"));
             rec("location", ui.add(egui::TextEdit::singleline(&mut d.location).desired_width(320.0)));
+            ui.end_row();
+            ui.label(muted("Attendees"));
+            super::attendees::show(ui, &mut d.attendees, &mut picks);
             ui.end_row();
             ui.label(muted("Notes"));
             rec("description", ui.add(egui::TextEdit::multiline(&mut d.description).desired_rows(3).desired_width(320.0)));
@@ -1156,36 +1204,7 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
                 ui.end_row();
             }
             ui.label(muted("Reminders"));
-            ui.vertical(|ui| {
-                let mut remove = None;
-                for (i, row) in d.reminders.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        if row.other {
-                            crate::theme::prose(ui, muted("A reminder set in another program (kept as it is)"));
-                        } else {
-                            rec(&format!("rem-amount:{i}"), ui.add(egui::TextEdit::singleline(&mut row.amount).desired_width(36.0)));
-                            let combo = egui::ComboBox::from_id_salt(("event-rem", i)).width(80.0).selected_text(row.unit.label()).show_pointer(ui, |ui| {
-                                for u in Unit::ALL {
-                                    if rec(&format!("rem-unit:{i}:{}", u.label()), ui.selectable_label(row.unit == u, u.label())).clicked() {
-                                        row.unit = u;
-                                    }
-                                }
-                            });
-                            rec(&format!("rem-unit:{i}"), combo.response);
-                            ui.label(muted("before"));
-                        }
-                        if rec(&format!("rem-del:{i}"), ui.small_button("✕")).on_hover_text("Remove this reminder").clicked() {
-                            remove = Some(i);
-                        }
-                    });
-                }
-                if let Some(i) = remove {
-                    d.reminders.remove(i);
-                }
-                if rec("rem-add", ui.button("＋ Add a reminder")).clicked() {
-                    d.reminders.push(ReminderRow::new(15, Unit::Minutes));
-                }
-            });
+            reminders_ui(ui, &mut d.reminders, &mut picks);
             ui.end_row();
             ui.label(muted("Status"));
             ui.horizontal(|ui| {
