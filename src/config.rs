@@ -418,6 +418,16 @@ impl Default for InterfaceCfg {
     }
 }
 
+/// The troubleshooting settings. Flattened into [`Config`], so the file keeps the keys `input_log` and `recent_actions`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct TroubleshootCfg {
+    /// Record the keys, the mouse and what the window shows to a file, without typed text (the event log, DEV-137).
+    pub input_log: bool,
+    /// Keep the last actions in memory for a bug report: no text of notes, none typed, never sent by Shale (DEV-155).
+    pub recent_actions: bool,
+}
+
 /// The calendar's settings that are not its sources. Flattened into [`Config`], so the file keeps the keys `week_starts_monday` and
 /// `calendar_own_addresses`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -558,10 +568,9 @@ pub struct Config {
     /// and `calendar_own_addresses`).
     #[serde(flatten)]
     pub calendar: CalendarCfg,
-    /// Troubleshooting: record the keys, the mouse and what the window shows to a file, without typed text (the event log, DEV-137).
-    pub input_log: bool,
-    /// Keep the last actions in memory for a bug report: no text of notes, none typed, never sent by Shale (DEV-155).
-    pub recent_actions: bool,
+    /// The troubleshooting settings `input_log` and `recent_actions`.
+    #[serde(flatten)]
+    pub troubleshoot: TroubleshootCfg,
     /// Vim-style editing in notes: normal / insert / visual mode (off by default).
     pub vim_mode: bool,
     /// The cursor while typing (EDIT-039); an unknown word in the file is the default.
@@ -745,8 +754,7 @@ impl Default for Config {
             calendars: vec![],
             logins: vec![],
             calendar: CalendarCfg::default(),
-            input_log: false,
-            recent_actions: false,
+            troubleshoot: TroubleshootCfg::default(),
             vim_mode: false,
             cursor_shape: crate::cursor_style::CursorShape::Bar,
             normal_cursor_shape: crate::cursor_style::CursorShape::Block,

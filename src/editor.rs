@@ -3267,7 +3267,7 @@ mod tests {
         assert_eq!(cursor(&ctx, &ed), 6, "arrow keys are motions too");
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, key(Key::Enter));
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, key(Key::Backspace));
-        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("q z"));
+        vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("q Q"));
         assert_eq!(text, "alpha beta\ngamma delta\nsee [[Ide", "no key types in normal mode");
         assert_eq!(cursor(&ctx, &ed), 16, "Enter = j, Backspace = h");
         vim_frame(&ctx, &mut t, &mut ed, &mut text, &v, &mut undo, typed("l"));

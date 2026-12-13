@@ -574,7 +574,7 @@ fn edit_302_word_objects() {
     assert_eq!(run("a.b c", 1, "diw").1, "ab c", "a word is one kind of character");
     assert_eq!(run("foo  bar", 3, "diw").1, "foobar", "iw on blanks: the blanks");
     assert_eq!(run("foo  bar", 3, "daw").1, "foo", "aw on blanks: the blanks and the word after them");
-    assert_eq!(run("foo\nbar", 3, "diw").1, "foo\nbar", "no word on a line break");
+    assert_eq!(run("foo\n\nbar", 4, "diw").1, "foo\n\nbar", "no word on an empty line");
     assert_eq!(run("foo bar", 0, "yiw").2.copy.as_deref(), Some("foo"));
     assert_eq!(run("éé üü", 4, "diw").1, "éé ", "characters, not bytes");
     assert_eq!(run("a\nfoo bar\nb", 3, "diw").1, "a\n bar\nb", "within the line");
@@ -656,7 +656,7 @@ fn edit_302_objects_select_in_visual_mode() {
     assert_eq!(v.mode, Mode::Visual, "no such object: the selection stays");
 }
 
-// spec: EDIT-014
+// spec: EDIT-014, EDIT-305
 #[test]
 fn c_in_visual_mode_changes_the_selection() {
     let (v, t, fx) = run("one two three", 4, "vec");
@@ -664,7 +664,7 @@ fn c_in_visual_mode_changes_the_selection() {
     assert_eq!(run("a\nb\nc", 2, "VcX<esc>").1, "a\nX\nc", "line-wise: the line stays, empty");
 }
 
-// spec: EDIT-011
+// spec: EDIT-011, EDIT-305
 #[test]
 fn e_and_caret_are_motions() {
     assert_eq!(at(T, 0, "e"), 2);

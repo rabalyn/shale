@@ -1096,7 +1096,8 @@ mod tests {
         assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4);
+        // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2);
     }
 
     // spec: KEY-074, PAL-001, PAL-009
@@ -1688,7 +1689,8 @@ mod tests {
         }
         // Ctrl+E is the reading view elsewhere (Global): no clash is reported, the box reads it first and only in its scope
         assert!(k.clashes_of(Action::CHAT_CODE, &b("Ctrl+E")).is_empty());
-        assert!(k.clashes_of(Action::ToggleReading, &b("Ctrl+I")).is_empty());
+        // Ctrl+I is vim's jump forward in normal mode (EDIT-303), a Global action on it would clash with that; the box's own key does not
+        assert!(k.clashes_of(Action::CHAT_ITALIC, &b("Ctrl+I")).is_empty());
         assert_eq!(frame(&mut k, Scope::CHAT_BOX, vec![key_event(Key::E, ctrl)]), Some(Action::CHAT_CODE));
         assert_eq!(frame(&mut k, Scope::Global, vec![key_event(Key::E, ctrl)]), Some(Action::ToggleReading), "elsewhere the key is the Global action's");
         assert_eq!(frame(&mut k, Scope::CHAT_BOX, vec![key_event(Key::N, ctrl)]), None, "a Global key is not the box's");
@@ -2151,7 +2153,7 @@ mod tests {
         assert_eq!(k.clashes_of(Action::NoteReplace, &b("Ctrl+E")), vec![Action::ToggleReading]);
     }
 
-    // spec: KEY-052
+    // spec: KEY-052, KEY-081, EDIT-303
     #[test]
     fn key_075_the_defaults_shadow_nothing_on_any_system() {
         // (KEY-075: Ctrl+H is free of focus sidebar; the one shadowing left is vim's Ctrl+6 over pane 6, KEY-076)

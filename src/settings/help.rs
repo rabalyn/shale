@@ -20,13 +20,13 @@ impl ShaleApp {
             }
         });
         crate::theme::section(ui, "Troubleshooting");
-        if anchor(ui, "help.input_log", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.input_log, "Record key presses and mouse moves to a file (to find keyboard problems)")).changed()) {
-            if self.cfg.input_log {
+        if anchor(ui, "help.input_log", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.troubleshoot.input_log, "Record key presses and mouse moves to a file (to find keyboard problems)")).changed()) {
+            if self.cfg.troubleshoot.input_log {
                 self.start_input_log();
             }
             changed = true;
         }
-        if self.cfg.input_log {
+        if self.cfg.troubleshoot.input_log {
             let p = crate::config::input_log_path();
             ui.horizontal(|ui| {
                 crate::theme::hint(ui, p.to_string_lossy());
@@ -35,14 +35,14 @@ impl ShaleApp {
                 }
             });
         }
-        if anchor(ui, "help.recent_actions", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.recent_actions, "Keep recent actions for bug reports")).changed()) {
+        if anchor(ui, "help.recent_actions", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.troubleshoot.recent_actions, "Keep recent actions for bug reports")).changed()) {
             changed = true;
         }
         crate::theme::hint(ui, "Kept in memory only, without note text or typed text, and never sent by Shale.");
-        if self.cfg.recent_actions {
-            let ready = self.recent.log.recent_len() > 0;
+        if self.cfg.troubleshoot.recent_actions {
+            let ready = self.events.recent.log.recent_len() > 0;
             if ui.add_enabled(ready, egui::Button::new("Copy recent actions")).on_hover_text("Shows the actions kept, to copy into a bug report").clicked() {
-                self.recent.window = true;
+                self.events.recent.window = true;
             }
         }
         crate::theme::hint(ui, format!("Build {}", crate::config::build_stamp()));

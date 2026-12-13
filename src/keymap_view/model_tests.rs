@@ -147,7 +147,7 @@ fn key_055_the_keys_the_system_keeps_are_marked_per_system() {
     assert!(layers.iter().any(|l| l.layer == Layer::CTRL && l.reserved == Some("Hide Shale")));
 }
 
-// spec: KEY-055
+// spec: KEY-055, EDIT-306
 #[test]
 fn key_055_every_row_of_the_two_tables_is_a_valid_chord_and_every_short_name_is_short() {
     for b in tables::BUILTIN {

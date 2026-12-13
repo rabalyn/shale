@@ -986,6 +986,7 @@ mod tests {
         assert!(matches!(parse(&["--dev", "--help"]), Parsed::Help));
     }
 
+    // spec: BUILD-019
     #[test]
     fn an_option_needs_its_value() {
         for o in ["--screenshot", "--record", "--vault", "--view", "--keys", "--size", "--result", "--events", "--record-limit"] {

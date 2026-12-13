@@ -22,6 +22,8 @@ pub struct KeyOverlay {
     state: OverlayState,
     /// the key presses of the frame in progress, taken at its start (before anything consumes them)
     held: Vec<Press>,
+    /// whether a secret was typed at the start of the frame in progress (the overlay shows nothing then)
+    secret_at_start: bool,
 }
 
 impl KeyOverlay {
@@ -33,12 +35,18 @@ impl KeyOverlay {
         self.on
     }
 
+    /// Whether a secret was typed at the start of the frame in progress.
+    pub fn secret_at_start(&self) -> bool {
+        self.secret_at_start
+    }
+
     /// The start of a frame: remember its key presses (not while a secret is typed). Does nothing when off.
     pub fn begin_frame(&mut self, ctx: &egui::Context, secret: bool) {
         if !self.on {
             return;
         }
         self.held.clear();
+        self.secret_at_start = secret;
         if !secret {
             ctx.input(|i| self.held = Press::of_events(&i.events));
         }
