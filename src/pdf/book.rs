@@ -456,7 +456,7 @@ pub struct Enclosing {
     pub title: String,
     /// The book note.
     pub note: PathBuf,
-    /// The front matter of the book note.
+    /// The front matter of the book note, with the book's title as `title` when it has none.
     pub props: Vec<(String, Vec<String>)>,
 }
 
@@ -469,7 +469,13 @@ pub fn book_of_chapter(vault: &Vault, rel: &Path) -> Option<Enclosing> {
     while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
         if let Some(note) = cx.folder_note(d).filter(|n| n.as_path() != rel && is_book_note(cx.text(n))) {
             let text = cx.text(&note);
-            return Some(Enclosing { title: property(text, "title").unwrap_or_else(|| cx.folder_name(d)), props: markdown::front_matter_values(text), note });
+            let title = property(text, "title").unwrap_or_else(|| cx.folder_name(d));
+            let mut props = markdown::front_matter_values(text);
+            // the book's title is the title page's, also when the book note has no `title:` (BOOK-004)
+            if property(text, "title").is_none() {
+                props.push(("title".to_string(), vec![title.clone()]));
+            }
+            return Some(Enclosing { title, props, note });
         }
         dir = d.parent();
     }

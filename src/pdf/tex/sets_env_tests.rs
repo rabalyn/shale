@@ -308,7 +308,7 @@ fn tex_env_the_doctoral_cover_of_the_imported_tuda_set_is_english_for_an_english
     assert!(german.contains("Vorgelegte") && german.contains("Erlangung"), "{german}");
 }
 
-// spec: TEX-113, TEX-112
+// spec: TEX-113, TEX-114
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_every_kind_of_the_imported_tuda_set_compiles_a_small_note_with_only_the_fields_it_marks_as_required() {

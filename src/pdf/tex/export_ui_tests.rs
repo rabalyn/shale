@@ -645,9 +645,41 @@ fn book_031_a_chapter_on_its_own_starts_with_the_template_and_the_title_page_of_
     assert_eq!(dialog(&t).tex.as_ref().unwrap().kind, "report");
 }
 
-// spec: TEX-112, BOOK-030, BOOK-031
+// spec: BOOK-031
 #[test]
-fn tex_112_a_book_and_a_chapter_without_the_reviewers_stop_in_the_dialog_in_words_and_start_no_tex() {
+fn book_031_the_kind_list_of_a_chapter_marks_its_kinds_with_the_fields_of_its_book() {
+    let mut t = T::new("dlg-chapter-marks", usable());
+    put_set(&t);
+    put_thesis_book(&mut t, "Schiefe Ebene", true);
+    open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    let kind = tex.current_kind().unwrap();
+    // the book note names tuda/thesis and gives title, author, reviewer and department: the chapter is made for it and misses nothing
+    assert_eq!(tex.fit_of("thesis", kind), Some(super::fit::Fit::MadeFor));
+    let pub_kind = &tex.current_set().unwrap().kinds.iter().find(|(id, _)| id == "pub").unwrap().1;
+    assert_eq!(tex.fit_of("pub", pub_kind), Some(super::fit::Fit::MadeForOther("tuda/thesis".into())), "title and author come from the book, so nothing is missing");
+}
+
+// spec: BOOK-030, TEX-017
+#[test]
+fn book_030_set_up_from_the_dialog_of_a_book_note_goes_back_to_it_with_its_box() {
+    let mut t = T::new("dlg-booknote-setup", usable());
+    put_thesis_book(&mut t, "Schiefe Ebene", true);
+    open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
+    click(&mut t, "setup:sets");
+    t.hl.frames(&mut t.app, 4);
+    assert!(matches!(t.app.modal, Some(Modal::TexSetup)), "the guided setup is open");
+    assert_eq!(t.app.tex.setup.ret, super::setup::Return::Export(Path::new("Schiefe Ebene").join("Schiefe Ebene.md")));
+    t.click("Cancel");
+    t.hl.frames(&mut t.app, 6);
+    let d = dialog(&t);
+    assert!(d.book.is_some() && d.latex() && d.note_book.as_ref().is_some_and(|n| !n.only_note), "the book note's dialog is back, on the LaTeX engine");
+    assert!(has(&t, "only-note"));
+}
+
+// spec: TEX-114, BOOK-030, BOOK-031
+#[test]
+fn tex_114_a_book_and_a_chapter_without_the_reviewers_stop_in_the_dialog_in_words_and_start_no_tex() {
     let mut t = T::new("dlg-required-book", usable());
     put_set(&t);
     put_thesis_book(&mut t, "Ohne Gutachter", false);

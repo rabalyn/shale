@@ -239,7 +239,8 @@ impl TexExport {
     /// A folder's top note only says which kind it was made for: its headings are not the book's.
     pub(super) fn fit_of(&self, id: &str, kind: &KindManifest) -> Option<Fit> {
         let set = self.current_set()?;
-        match fit::fit(&self.text, &set.id, id, kind, &set.settings) {
+        let book_props = self.enclosing.as_ref().map_or(&[][..], |b| b.props.as_slice());
+        match fit::fit_in_book(&self.text, book_props, &set.id, id, kind, &set.settings) {
             Fit::Fits | Fit::Missing(_) | Fit::TooLong(..) if self.folder => None,
             other => Some(other),
         }

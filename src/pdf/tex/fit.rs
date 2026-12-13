@@ -107,7 +107,16 @@ fn headings(text: &str) -> Vec<(usize, String)> {
 /// (TEX-070): a book needs a `#` chapter besides a first `#` that only repeats the title, so a slides
 /// note (a title `#` over `##` frames) is not a book.
 pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, settings: &SetSettings) -> Fit {
-    let props = crate::markdown::front_matter_values(text);
+    fit_in_book(text, &[], set_id, kind_id, kind, settings)
+}
+
+/// [`fit`] for a chapter of a book exported on its own (BOOK-031): a property the chapter has no value for
+/// is the book note's (`book_props`), as the dialog's fields start.
+pub(super) fn fit_in_book(text: &str, book_props: &[(String, Vec<String>)], set_id: &str, kind_id: &str, kind: &KindManifest, settings: &SetSettings) -> Fit {
+    let own = crate::markdown::front_matter_values(text);
+    let has_value = |k: &str| own.iter().any(|(key, v)| key == k && v.iter().any(|x| !x.trim().is_empty()));
+    let mut props = own.clone();
+    props.extend(book_props.iter().filter(|(k, _)| !has_value(k)).cloned());
     let mut missing: Vec<String> = kind
         .fields
         .iter()
@@ -119,7 +128,7 @@ pub(super) fn fit(text: &str, set_id: &str, kind_id: &str, kind: &KindManifest, 
     let headings = headings(text);
     let levels: Vec<usize> = headings.iter().map(|(l, _)| *l).collect();
     // the first heading, when it only says the title again, is no chapter: the writer leaves it out (PDF-008)
-    let title = props.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first()).map(|t| crate::markdown::heading_plain(t).to_lowercase());
+    let title = own.iter().find(|(k, _)| k == "title").and_then(|(_, v)| v.first()).map(|t| crate::markdown::heading_plain(t).to_lowercase());
     let title_heading = headings.first().is_some_and(|(l, h)| *l == 1 && title.as_deref() == Some(crate::markdown::heading_plain(h).to_lowercase().as_str()));
     let chapters = levels.iter().filter(|&&l| l == 1).count() - usize::from(title_heading);
     match kind.mapping {

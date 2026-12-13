@@ -534,7 +534,7 @@ section of Settings → Keybindings that holds them.
   and **Save the .tex** writes the document and its pictures into a folder for debugging with your own
   TeX. The dialog remembers the last engine, set and kind per vault, and a note can name its template
   with `latex-template: tuda/thesis`; a template the vault does not have, or a kind a folder's book cannot use, is said in the dialog (TEX-008 to
-  TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042). The thesis and doctoral kinds of tuda require the reviewers and the department, which their class needs (TEX-112).
+  TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042). The thesis and doctoral kinds of tuda require the reviewers and the department, which their class needs (TEX-114).
 
   ![The export dialog with the LaTeX template engine](userguide/z_media/screenshots/pdf-export-dialog-latex.webp)
 

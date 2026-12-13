@@ -1520,7 +1520,14 @@ impl ShaleApp {
             }
             // a hint's "Set up…", or the first LaTeX choice while something is missing (TEX-017)
             if let Some(step) = self.tex_setup_wanted(d) {
-                let ret = if d.book.is_some() { crate::pdf::tex::setup::Return::ExportFolder(d.rel.clone()) } else { crate::pdf::tex::setup::Return::Export(d.rel.clone()) };
+                // the dialog of a book note returns as itself, with its box "Only this note" (BOOK-030)
+                let ret = if let Some(nb) = &d.note_book {
+                    crate::pdf::tex::setup::Return::Export(nb.book.note.clone())
+                } else if d.book.is_some() {
+                    crate::pdf::tex::setup::Return::ExportFolder(d.rel.clone())
+                } else {
+                    crate::pdf::tex::setup::Return::Export(d.rel.clone())
+                };
                 self.open_tex_setup(Some(step), ret);
                 keep = false;
             }

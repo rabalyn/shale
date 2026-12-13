@@ -57,7 +57,7 @@ pub(super) fn kind<'a>(set: &'a SetInfo, id: &str) -> &'a KindManifest {
 }
 
 /// The values of the dialog's boxes. The reviewers and the department that the thesis and doctoral kinds of
-/// tuda require (TEX-112) are given too unless the test names them: a kind without those fields ignores them.
+/// tuda require (TEX-114) are given too unless the test names them: a kind without those fields ignores them.
 pub(super) fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     let mut given: BTreeMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     for (key, value) in [("reviewer", "Prof. Babbage"), ("department", "ce")] {
@@ -584,9 +584,9 @@ fn book_031_a_chapter_takes_the_fields_of_its_book_note_and_its_own_properties_w
     assert_eq!(untitled.iter().find(|(k, _, _)| k == "title").map(|(_, v, from)| (v.as_str(), *from)), Some(("Folder name", true)));
 }
 
-// spec: TEX-112
+// spec: TEX-114
 #[test]
-fn tex_112_the_tuda_thesis_and_doctoral_kinds_require_what_their_class_refuses_to_compile_without() {
+fn tex_114_the_tuda_thesis_and_doctoral_kinds_require_what_their_class_refuses_to_compile_without() {
     let set = tuda_set(SetSettings::default());
     let required = |id: &str| kind(&set, id).fields.iter().filter(|f| f.required).map(|f| f.key.as_str()).collect::<Vec<_>>();
     // tudathesis.cfg: `\g_ptxcd_Required_title_data_clist` is title, author, submissiondate (has `\today`), department and reviewer
