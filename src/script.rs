@@ -329,6 +329,8 @@ pub struct ScriptRun {
     pub server: crate::script_live::ServerCalls,
     /// the pace, caption and pointer of a recording (DEV-140 to DEV-143)
     pub pace: pace::PaceState,
+    /// the input of an event log that `--replay` feeds back (DEV-147); empty in any other run
+    pub replay: crate::events::replay::Replay,
 }
 
 impl ScriptRun {
@@ -349,12 +351,13 @@ impl ScriptRun {
             children: Default::default(),
             server: Default::default(),
             pace: Default::default(),
+            replay: Default::default(),
         }
     }
 
-    /// Nothing is left to do: no step, and no typing or gliding of a step that is done.
+    /// Nothing is left to do: no step, no typing or gliding of a step that is done, and no input of a replay.
     pub fn finished(&self) -> bool {
-        self.steps.is_empty() && !self.pace.busy()
+        self.steps.is_empty() && !self.pace.busy() && self.replay.is_done()
     }
 
     /// The next step to do. A step of the script starts its entry in the report (and ends the one

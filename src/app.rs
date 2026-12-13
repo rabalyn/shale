@@ -299,6 +299,7 @@ mod redirect_ask_tests;
 mod remote;
 #[cfg(test)]
 mod remote_tests;
+mod replay_feed;
 #[cfg(test)]
 mod script_check_tests;
 mod script_pace;
@@ -4306,6 +4307,7 @@ impl eframe::App for ShaleApp {
             raw.focused = true;
         }
         self.feed_script(raw);
+        self.feed_replay(raw);
         self.events_frame(ctx, raw);
     }
 
