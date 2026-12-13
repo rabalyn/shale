@@ -385,6 +385,39 @@ graph-span-years =
     }
 graph-week-short = KW{ $number }
 
+# graph: die Beschriftungen der Jahresringe (LINK-073 bis LINK-076)
+graph-week-dated = KW { $number } · { $day }. { $month }
+graph-sticky = { $year } · { $month }
+graph-sticky-week = { $year } · { $month } · { $week }
+graph-label-out = − { $label }
+graph-label-zoom = Zoomen auf { $what }
+graph-label-zoom-out = Herauszoomen auf { $what }
+graph-label-day = { $day }. { $month } { $year }
+graph-month-short-1 = Jan.
+graph-month-short-2 = Feb.
+graph-month-short-3 = Mär.
+graph-month-short-4 = Apr.
+graph-month-short-5 = Mai
+graph-month-short-6 = Juni
+graph-month-short-7 = Juli
+graph-month-short-8 = Aug.
+graph-month-short-9 = Sept.
+graph-month-short-10 = Okt.
+graph-month-short-11 = Nov.
+graph-month-short-12 = Dez.
+graph-month-long-1 = Januar
+graph-month-long-2 = Februar
+graph-month-long-3 = März
+graph-month-long-4 = April
+graph-month-long-5 = Mai
+graph-month-long-6 = Juni
+graph-month-long-7 = Juli
+graph-month-long-8 = August
+graph-month-long-9 = September
+graph-month-long-10 = Oktober
+graph-month-long-11 = November
+graph-month-long-12 = Dezember
+
 # graph: die Schritte von Zurück und Vor (LINK-054, LINK-055)
 graph-back = Zurück: { $what }
 graph-back-none = Zurück: nichts rückgängig zu machen

@@ -10,6 +10,7 @@ pub(crate) mod left_out;
 mod menu;
 pub(crate) mod rings;
 mod rings_draw;
+mod rings_labels;
 mod rings_spread;
 mod rings_weeks;
 mod sync_ui;
@@ -113,6 +114,10 @@ pub struct GraphView {
     depth_key: usize,
     /// Zoom to fit until the person pans or zooms themselves.
     auto_fit: bool,
+    /// the label of the rings a click zoomed to: the zoom to fit aims at it instead of the whole picture or the focused month (LINK-075)
+    fit_to: Option<rings_labels::Target>,
+    /// the sticky label and the labels that zoom out: worked out when the view moves (LINK-074, LINK-076)
+    labels: rings_labels::Labels,
     /// the keys of the notes this graph leaves out, as the vault's settings have them (LINK-030)
     left_out: Vec<String>,
     /// the node a right-click was on, by its key: the menu is about it
@@ -242,6 +247,8 @@ impl GraphView {
             focus_key: None,
             depth_key: 1,
             auto_fit: true,
+            fit_to: None,
+            labels: Default::default(),
             left_out: vec![],
             menu_target: None,
             layout: Layout::Force,
@@ -306,6 +313,7 @@ impl GraphView {
         self.link_count = 0;
         self.run = Run::default();
         self.auto_fit = true;
+        self.fit_to = None;
         self.save.changed(crate::scheduler::now());
         true
     }
@@ -330,7 +338,11 @@ impl GraphView {
         if self.filter == filter {
             return false;
         }
-        self.auto_fit |= self.filter.focus != filter.focus;
+        if self.filter.focus != filter.focus {
+            // the view goes to the focused month, or to the whole picture again, not to a label clicked before (LINK-075)
+            self.auto_fit = true;
+            self.fit_to = None;
+        }
         self.filter = filter;
         self.built = None;
         self.save.changed(crate::scheduler::now());
@@ -582,6 +594,8 @@ impl GraphView {
         self.dragging = None;
         self.run = Run::default();
         self.rings = Some(arranged);
+        // the labels are worked out again for these rings (LINK-074)
+        self.labels.generation += 1;
         // the notes of the weeks and days the rings show lie in their slices (LINK-056)
         self.respread();
     }
@@ -747,10 +761,11 @@ impl GraphView {
         }
         self.wheel(ui, &resp, rect);
         let cam = Cam { center: rect.center() + self.offset, zoom: self.zoom };
+        self.refresh_labels(rect);
         let hover_pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
         // the years are written over the dots on plates, and the plate wins: a dot under it is not hovered (LINK-033)
         let avoid = self.center_label(cam);
-        let plates = self.rings.as_ref().map(|a| rings_draw::year_plates(&painter, cam, &a.rings, if compact { 24.0 } else { 14.0 }, avoid)).unwrap_or_default();
+        let plates = self.rings.as_ref().map(|a| rings_draw::year_plates(&painter, cam, &a.rings, if compact { 24.0 } else { 14.0 }, avoid, &self.labels.out)).unwrap_or_default();
         self.year_labels = plates.iter().map(|p| (p.rect, p.year)).collect();
         let over_plate = hover_pos.is_some_and(|p| self.year_labels.iter().any(|(r, _)| r.contains(p)));
         let hovered = self.node_at(cam, hover_pos.filter(|_| !over_plate));
@@ -765,12 +780,15 @@ impl GraphView {
         }
         let lit = self.lit_place(highlight, current_key.as_deref());
         if let Some(a) = &self.rings {
-            rings_draw::draw(&painter, cam, a, lit);
+            rings_draw::draw(&painter, cam, a, lit, &self.labels);
         }
         self.draw_edges(&painter, cam, highlight);
         self.draw_nodes(&painter, cam, highlight, current_key.as_deref(), compact);
         self.draw_legend(&painter, rect, compact);
         rings_draw::draw_years(&painter, &plates, lit.map(|(y, _)| y));
+        if let Some(text) = &self.labels.sticky {
+            rings_draw::draw_sticky(&painter, rect, text);
+        }
         if self.edges.is_empty() {
             painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
         }
@@ -863,6 +881,7 @@ impl GraphView {
             changed |= crate::clickable::pointer(ui.checkbox(&mut self.show_orphans, "Show unlinked notes")).changed();
             if ui.button(crate::i18n::tr("graph-show-all")).on_hover_text(crate::i18n::tr("graph-show-all-tip")).clicked() {
                 self.auto_fit = true;
+                self.fit_to = None;
                 self.glide = None;
                 if self.filter.focus.is_some() {
                     click = Some(self.all_months());
@@ -961,16 +980,24 @@ impl GraphView {
         if !self.auto_fit || (self.pos.is_empty() && self.rings.as_ref().is_none_or(|a| a.rings.is_empty())) {
             return false;
         }
-        // all of it, with room round it; or one month of a ring as close as the zoom goes (LINK-039)
-        let month = self.month_box();
+        // all of it, with room round it; or a label of the rings that was clicked, or one month of a ring, as close as the zoom goes
+        // (LINK-075, LINK-039)
+        let clicked = self.fit_to.and_then(|t| self.rings.as_ref()?.rings.iter().find(|r| r.year == t.year()).map(|r| t.bbox(r)));
+        let month = clicked.or_else(|| self.month_box());
         let (lo, hi) = month.unwrap_or_else(|| self.bounds());
         let (room, floor, most) = if month.is_some() { (16.0, 10.0, self.zoom_range().1) } else { (80.0, 60.0, if compact { 1.6 } else { 2.2 }) };
-        let ext = (hi - lo).max(Vec2::splat(floor)) + Vec2::splat(room);
-        let target = ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(if self.rings.is_some() { self.zoom_range().0 } else { 0.3 }, most);
+        let target = self.box_zoom(rect, (lo, hi), room, floor, most);
         let near = (target - self.zoom).abs() <= FIT_NEAR;
         self.zoom = if near { target } else { self.zoom + (target - self.zoom) * 0.2 };
         self.offset = -((lo + hi) / 2.0) * self.zoom;
         !near
+    }
+
+    /// The zoom that fits the box `lo..hi` in `rect` with `room` points round it (and at least `floor` units of box), at 0.85 of the view, kept
+    /// between the least zoom of the layout and `most`: the one rule of the zoom to fit and of the labels that say where a click goes (LINK-076).
+    fn box_zoom(&self, rect: Rect, (lo, hi): (Vec2, Vec2), room: f32, floor: f32, most: f32) -> f32 {
+        let ext = (hi - lo).max(Vec2::splat(floor)) + Vec2::splat(room);
+        ((rect.width() / ext.x).min(rect.height() / ext.y) * 0.85).clamp(if self.rings.is_some() { self.zoom_range().0 } else { 0.3 }, most)
     }
 
     /// The corners of what the graph covers: the notes, or the whole disc of the rings, which has its middle at the origin.
@@ -1190,18 +1217,16 @@ impl GraphView {
         if resp.drag_stopped() {
             self.dragging = None;
         }
-        let label = ui.input(|i| i.pointer.hover_pos()).and_then(|p| self.year_labels.iter().find(|(r, _)| r.contains(p)).map(|(_, y)| *y));
+        // a label written on the rings (a year, a month, a week or a day): a click zooms into it (LINK-075); a note under a week or a day wins
+        let label = ui.input(|i| i.pointer.hover_pos()).filter(|p| resp.rect.contains(*p)).and_then(|p| self.label_at(cam, p)).filter(|t| hovered.is_none() || matches!(t, rings_labels::Target::Year(_)));
         if hovered.is_some() || label.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if let Some(year) = label {
-            resp.clone().on_hover_text(format!("Hide {year}"));
+        if let Some(target) = label {
+            resp.clone().on_hover_text(self.label_hint(target));
         }
-        // the year written on a ring: a click switches it off (LINK-034)
-        if let Some(year) = label.filter(|_| resp.clicked()) {
-            let mut filter = self.filter.clone();
-            filter.years_off.push(year);
-            return Some(GraphClick::Filter(filter.clamped()));
+        if let Some(target) = label.filter(|_| resp.clicked()) {
+            return self.label_click(ui.ctx(), target);
         }
         // empty ground of a ring or outside the rings (LINK-039)
         if hovered.is_none() && label.is_none() {
@@ -2124,6 +2149,7 @@ mod tests {
     mod dates_tests;
     mod filter_tests;
     mod follow_tests;
+    mod label_tests;
     mod left_out_tests;
     mod rings_tests;
     mod spread_tests;
