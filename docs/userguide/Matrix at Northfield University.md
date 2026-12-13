@@ -6,9 +6,10 @@ the first saved room, and what to know about other Matrix servers. Back to [[Sta
 
 # Before you start
 
-- Use a Shale with the Matrix add-on. The released builds ship it as a helper program (it is not installed by default:
-  install it and switch it on in Settings → Add-ons), and so does a build from source; without it Settings → Matrix cannot
-  sign in.
+- Use a Shale with the Matrix add-on installed and switched on (Settings → Add-ons; it is not installed by default). Without it
+  Settings → Matrix shows a note, "Matrix chat needs the add-on Matrix, which is not installed.", and a button that opens the
+  add-on's page; it cannot sign in until the add-on is on. If you used Matrix in Shale before it became an add-on, your accounts
+  move over by themselves and need no new sign-in.
 - Your account is `@<your user ID>:northfield.example`, the server `matrix.northfield.example`. You sign in with
   your normal university login in the browser, so Shale never sees your password.
 - Have the **recovery key** of your Matrix account at hand (or its passphrase), the one that was shown
