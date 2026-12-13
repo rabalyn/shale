@@ -489,7 +489,13 @@ impl AddonsApp {
         if let Some((root, addons_folder)) = &self.vault {
             services.bind(Some(root), addons_folder);
         }
-        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).map(str::to_string).collect();
+        // a chat add-on gets the chat features (EXT-162), and the session secret when it is the add-on that is handed its own (EXT-171)
+        let manifest = self.env.installer.manifest(id);
+        let chat = super::chat::services::features(id, manifest.as_ref());
+        if !chat.is_empty() {
+            services.set_chat(super::chat::services::ChatServices::new(id));
+        }
+        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).chain(chat).map(str::to_string).collect();
         config.net = Some(Arc::clone(&net));
         config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
@@ -599,6 +605,12 @@ impl AddonsApp {
         self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature::CREDENTIAL_STORED))
     }
 
+    /// Did the add-on agree to be handed its own session (`session-secret`, EXT-168, EXT-171)? Only a running chat add-on that is listed for it has: it is what lets a
+    /// sign-in step hand it the code of a redirect, once.
+    pub fn hands_session(&self, id: &str) -> bool {
+        self.hosts.get(id).and_then(|r| r.host.negotiated()).is_some_and(|n| n.has(feature::SESSION_SECRET))
+    }
+
     /// The data usage is opened: the running add-ons are asked for their caches again.
     pub fn refresh_usage(&mut self) {
         for w in self.wired.values_mut() {
@@ -612,6 +624,12 @@ impl AddonsApp {
         self.refresh_runs(enabled);
         let off: Vec<String> = self.hosts.keys().filter(|id| !enabled.contains(id)).cloned().collect();
         for id in off {
+            self.stop(&id);
+        }
+        // a host that a chat add-on asked for at run time is a new grant, which its broker has only when the helper starts: the helper that runs is stopped at a
+        // safe point (no long task of its own and no flow of the host open, such as a sign-in) and starts again with the whole list (EXT-172, EXT-173)
+        let stale: Vec<String> = self.hosts.iter().filter(|(id, r)| r.host.status() == Status::Running && super::chat::hosts::restart_due(id) && self.wired.get(*id).is_none_or(Wired::idle)).map(|(id, _)| id.clone()).collect();
+        for id in stale {
             self.stop(&id);
         }
         let mut notices = Vec::new();

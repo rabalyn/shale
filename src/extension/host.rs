@@ -13,7 +13,7 @@ use crate::chat::Waker;
 use serde_json::Value;
 use shale_source_protocol::framing::{write_message, FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
-use shale_source_protocol::{methods, negotiate, Hello, Negotiated, ProtocolVersion};
+use shale_source_protocol::{feature, methods, negotiate, Hello, Negotiated, ProtocolVersion};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::process::Child;
@@ -34,6 +34,17 @@ pub(crate) const SLOW_ANSWER: Duration = Duration::from_secs(10);
 /// The log line for a request of `method` that the host answered after `took`; none when that was quick (no account, URL or text in it).
 pub(crate) fn slow_answer(method: &str, took: Duration) -> Option<String> {
     (took >= SLOW_ANSWER).then(|| format!("the host took {} s to answer {method} of an add-on", took.as_secs()))
+}
+
+/// The protocol versions the host lists: 1.0 always, and 1.1 and 1.2 beside it when it offers a feature of the chat additions (EXT-162), which count only
+/// when both sides negotiated 1.2 (`ChatSupport::of`). An add-on that has none of them negotiates exactly what it did before.
+fn versions_for(features: &[String]) -> Vec<ProtocolVersion> {
+    let chat = features.iter().any(|f| feature::V1_2.contains(&f.as_str()));
+    let mut versions = vec![ProtocolVersion::CURRENT];
+    if chat {
+        versions.extend([ProtocolVersion::new(1, 1), ProtocolVersion::V1_2]);
+    }
+    versions
 }
 
 pub struct Config {
@@ -147,7 +158,7 @@ impl Host {
             wake: config.waker.clone(),
         });
         let (tx, rx) = sync_channel(INBOX);
-        let ours = Hello::new(vec![ProtocolVersion::CURRENT], &[]);
+        let ours = Hello::new(versions_for(&config.features), &[]);
         let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
         let supervisor = Supervisor {
             cfg: config,
@@ -199,9 +210,7 @@ impl Host {
         self.shared.dropped.load(Ordering::Relaxed)
     }
 
-    /// How many times the extension was started; the restarts are one less.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
+    /// How many times the extension was started; the restarts are one less. A chat source tells a restart by it, however quick (EXT-170).
     pub fn starts(&self) -> u64 {
         self.shared.starts.load(Ordering::Relaxed)
     }
@@ -600,6 +609,10 @@ impl Supervisor {
             Err(e) => return self.refuse(e.to_string()),
         };
         agreed.features = admit_features(agreed.features, self.cfg.allow_experimental);
+        // the chat features count only when both sides speak 1.2 (EXT-162): a 1.1 peer that lists a name by mistake gets none of them, and no session
+        if agreed.version < ProtocolVersion::V1_2 {
+            agreed.features.retain(|f| !feature::V1_2.contains(&f.as_str()));
+        }
         if let Some(net) = &self.cfg.net {
             net.set_large_answers(agreed.has(shale_source_protocol::feature::HTTP_READ));
         }

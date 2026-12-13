@@ -77,6 +77,8 @@ pub struct SignIn {
     listener: Option<Listener>,
     /// The add-on negotiated `session-secret` (EXT-168): it may be handed the code of a redirect, once.
     session_secret: bool,
+    /// A listener bound before the first step, for the first browser step.
+    spare: Option<Listener>,
 }
 
 /// Everything except letters, digits and `-._~` is percent-encoded.
@@ -94,7 +96,7 @@ fn percent(text: &str) -> String {
 
 /// Binds the listener of a browser step; the URL must be a web address (a `file:` or `javascript:` address is never
 /// opened for an extension).
-fn listen(step: &FlowStep, stored: bool, session_secret: bool) -> Result<Option<Listener>, String> {
+fn listen(step: &FlowStep, stored: bool, session_secret: bool, spare: &mut Option<Listener>) -> Result<Option<Listener>, String> {
     let url = match step {
         FlowStep::OpenUrlAndWait { url } => {
             if !stored {
@@ -114,9 +116,35 @@ fn listen(step: &FlowStep, stored: bool, session_secret: bool) -> Result<Option<
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("the add-on asked to open an address that is not a web address".into());
     }
+    // the listener that was bound before the first step is the one of the first browser step (its address is in the add-on's first request)
+    match spare.take() {
+        Some(l) => Ok(Some(l)),
+        None => bind_listener().map(Some),
+    }
+}
+
+fn bind_listener() -> Result<Listener, String> {
     let loopback = Loopback::bind().map_err(|e| e.to_string())?;
     let redirect_uri = format!("http://127.0.0.1:{}/", loopback.port);
-    Ok(Some(Listener { loopback, redirect_uri, state: crate::random::random_hex(16) }))
+    Ok(Listener { loopback, redirect_uri, state: crate::random::random_hex(16) })
+}
+
+/// A loopback listener bound **before** the add-on is asked for its first step (EXT-168): an add-on whose client needs the redirect address to build the address of
+/// the sign-in (matrix-sdk) is told it in its first request ([`Reserved::redirect_uri`]), and the first browser step is waited for on this very listener.
+/// Built for tests only until the window starts the sign-in of a chat add-on (EXT-176, L4).
+#[cfg(test)]
+pub struct Reserved(Listener);
+
+#[cfg(test)]
+impl Reserved {
+    pub fn bind() -> Result<Reserved, String> {
+        bind_listener().map(Reserved)
+    }
+
+    /// The address the identity provider sends the person back to.
+    pub fn redirect_uri(&self) -> &str {
+        &self.0.redirect_uri
+    }
 }
 
 /// The judgement of the redirect of a single sign-in (EXT-168): a `loginToken`, and the `state` when the add-on's address carried the host's.
@@ -135,15 +163,26 @@ fn judge_login_token(head: &str, port: u16, state: &str) -> Callback {
 }
 
 impl SignIn {
-    /// Starts at `first` (the `login` step of an account that needs one, or the first result of the sign-in action).
+    /// Starts at `first` (the `login` step of an account that needs one, or the first result of the sign-in action), for an add-on that is not handed a
+    /// session. Built for tests only: the dialog tells whether the add-on negotiated `session-secret` ([`SignIn::start_with`], EXT-168).
+    #[cfg(test)]
     pub fn start(addon: &str, account: &str, first: FlowStep, stored: bool) -> Result<SignIn, String> {
         SignIn::start_with(addon, account, first, stored, false)
     }
 
     /// Like [`SignIn::start`], and says whether the add-on negotiated `session-secret`, which an `open_url_and_give` step needs (EXT-168).
     pub fn start_with(addon: &str, account: &str, first: FlowStep, stored: bool, session_secret: bool) -> Result<SignIn, String> {
-        let listener = listen(&first, stored, session_secret)?;
-        Ok(SignIn { addon: addon.to_string(), stored, account: account.to_string(), step: first, listener, session_secret })
+        let listener = listen(&first, stored, session_secret, &mut None)?;
+        Ok(SignIn { addon: addon.to_string(), stored, account: account.to_string(), step: first, listener, session_secret, spare: None })
+    }
+
+    /// Built for tests only until the window starts the sign-in of a chat add-on (EXT-176, L4).
+    #[cfg(test)]
+    /// Like [`SignIn::start_with`] for a flow whose redirect address was told to the add-on first (EXT-168): the first browser step uses `reserved`.
+    pub fn start_reserved(addon: &str, account: &str, first: FlowStep, stored: bool, session_secret: bool, reserved: Reserved) -> Result<SignIn, String> {
+        let mut spare = Some(reserved.0);
+        let listener = listen(&first, stored, session_secret, &mut spare)?;
+        Ok(SignIn { addon: addon.to_string(), stored, account: account.to_string(), step: first, listener, session_secret, spare })
     }
 
     #[cfg(test)]
@@ -302,7 +341,7 @@ impl SignIn {
     /// The extension's result of `sign_in` is the next step. A result that is not a step ends the flow as failed.
     pub fn advance(&mut self, result: &Value) -> Result<(), String> {
         let next: FlowStep = serde_json::from_value(result.clone()).map_err(|e| format!("the add-on's answer is not a sign-in step: {e}"))?;
-        self.listener = listen(&next, self.stored, self.session_secret)?;
+        self.listener = listen(&next, self.stored, self.session_secret, &mut self.spare)?;
         self.step = next;
         Ok(())
     }
@@ -531,5 +570,24 @@ mod tests {
         assert!(e.contains("credential-stored"), "{e}");
         let mut at_form = SignIn::start("old", "a", FlowStep::Done, false).unwrap();
         assert!(at_form.advance(&json!({"step": "open_url_and_wait", "url": "https://idp.example/auth"})).is_err() && at_form.finished(), "the flow stays where it was");
+    }
+
+    // spec: EXT-168, EXT-176
+    #[test]
+    fn ext_168_a_listener_bound_before_the_first_step_is_the_one_of_the_first_browser_step() {
+        let reserved = Reserved::bind().unwrap();
+        let told = reserved.redirect_uri().to_string();
+        let step = FlowStep::OpenUrlAndGive { url: "https://idp.example/auth?redirect_uri=ABC&state={state}".into(), give: RedirectGive::Code };
+        let flow = SignIn::start_reserved("matrix", "a", step, false, true, reserved).unwrap();
+        assert_eq!(flow.listener.as_ref().map(|l| l.redirect_uri.clone()), Some(told.clone()), "the address the add-on was told");
+        let View::Browser { url } = flow.view() else { panic!("a browser view") };
+        assert!(url.contains("state=") && !url.contains('{'), "{url}");
+        // a step before the browser's keeps it for later, and the one after it takes it
+        let reserved = Reserved::bind().unwrap();
+        let told = reserved.redirect_uri().to_string();
+        let mut flow = SignIn::start_reserved("matrix", "a", FlowStep::Input { fields: vec![] }, false, true, reserved).unwrap();
+        assert!(flow.listener.is_none());
+        flow.advance(&json!({"step": "open_url_and_give", "url": "https://idp.example/auth?s={state}", "give": "code"})).unwrap();
+        assert_eq!(flow.listener.as_ref().map(|l| l.redirect_uri.clone()), Some(told));
     }
 }
