@@ -1,0 +1,3 @@
+### Internal
+
+- **UI test scenarios can check the event log, and a log can be replayed** (#1261): a scenario of `tests/ui/*.conf` may have `events` (patterns that the log of the run must hold, in order) and `never` (patterns that no event may match), such as `kind=ui what=modal id=settings open=true ; kind=ui what=modal id=settings open=false`; `events-content = yes` lets that log hold content. `--replay <file.jsonl>` with `--screenshot` or `--record` feeds the input of an event log (keys, pointer, scroll, focus, text when the log has it) back into a run, frame by frame; nothing else of the file acts.

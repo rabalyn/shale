@@ -518,7 +518,7 @@ thread_local! {
 const SECRET_FRAMES: u8 = 3;
 
 /// The one way to show a password field. The text box hides what is typed and edits the locked
-/// [`Secret`] buffer directly, the key recording (`ShaleApp::log_input`) writes nothing while any
+/// [`Secret`] buffer directly, the event log (`EventLog::record`) writes only a `secret` marker while any
 /// such field is on screen, and the field's undo history is emptied every frame: egui keeps plain
 /// text copies of the field there (SEC-015). A test refuses `.password(true)` anywhere else, so a
 /// new password field cannot forget this. `hint` is the grey text of an empty field (may be empty).
@@ -534,6 +534,12 @@ pub fn password_edit(ui: &mut egui::Ui, secret: &mut Secret, hint: &str, width: 
         state.store(ui.ctx(), response.id);
     }
     response
+}
+
+/// Is a password field on screen (or just was)? Unlike [`secret_field_shown`] it does not count a frame off, so a second reader in
+/// the same frame (the key overlay, KEY-086) is safe.
+pub fn secret_field_on_screen() -> bool {
+    SECRET_ON_SCREEN.with(|c| c.get() > 0)
 }
 
 /// Called once per frame by the key recording: is (or was just) a password field on screen?

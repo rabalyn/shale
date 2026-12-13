@@ -102,6 +102,12 @@ the settings themselves in [[Settings reference]].
 | Import | Mails, events and files become notes, notes become Word files ([[Import]]) | none | none |
 | Importing a mail | Import the mail under the cursor to the vault, or the open mail ([[Mail]]) | `i`; button `Alt+I` | Mail view |
 
+# J
+
+| Feature | What it does | Keys | Section |
+|---|---|---|---|
+| Jump list | Go back and forward through the places that `gg` `G` `:12` `/` `n` `N` jumped from, in vim normal mode ([[Editor]]) | `Ctrl+O` `Ctrl+I` (`normal.jump_back`, `normal.jump_forward`) | Vim-style editing, normal mode |
+
 # K
 
 | Feature | What it does | Keys | Section |
@@ -212,7 +218,7 @@ the settings themselves in [[Settings reference]].
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
 | Vault settings | What travels with a vault ([[Vault settings]]) | none | none |
-| Vim-style editing | Normal mode, `Space` sequences, folds with `zc` `zo` `zM` `zR` ([[Editor]]) | fixed (and the entries of Alternate view, Find a file, Search everything, Tasks, Boards, Link preview, Panes, Folding) | Vim-style editing, normal mode; Main views (search and find) |
+| Vim-style editing | Normal mode, counts (`3j`, `2dd`), `d` `c` `y` with motions and text objects (`ciw`, `di"`), the jump list, `Space` sequences, folds with `zc` `zo` `zM` `zR` ([[Editor]]) | fixed (and the entries of Alternate view, Find a file, Search everything, Tasks, Boards, Link preview, Panes, Folding) | Vim-style editing, normal mode; Main views (search and find) |
 
 # W
 

@@ -632,13 +632,17 @@ typing; "Esc from insert mode" can make it step back one character like Vim does
 
 | Keys | What it does |
 |---|---|
-| h j k l, w b, W B, 0 $, gg G | move |
+| h j k l, w b e, W B E, 0 ^ $, gg G | move |
+| a number first: `3j`, `5w`, `3x`, `2p`, `5G` | repeat the motion or command; `5G` and `5gg` go to line 5; the status bar shows the keys typed so far (`2d3`) |
 | `:12` | jump to line 12 |
 | `/text`, n, N | search and go on |
 | i a I A o O | start typing; Esc stops |
 | x | delete a character |
-| v, V | select with the same motions; d cuts, y copies, p pastes |
-| dd | delete the line (onto the clipboard; p puts it back below) |
+| v, V | select with the same motions; d cuts, c cuts and types, y copies, p pastes |
+| d, c, y with a motion | `dw` `d$` `dG` `d2j` `c2w` `y3w`: delete, change (delete and type) or copy what the motion covers; the text goes onto the clipboard; `cw` changes up to the end of the word; one operator is one undo step |
+| dd, cc, yy, D, C, Y | the same for whole lines (`3dd`), or to the end of the line (`D`, `C`) |
+| `iw` `aw`, `i"` `a"`, `i(` `a(` ... after d, c or y (or in visual mode) | text objects: the word (`aw` with its blanks), the text in quotes `"` `'` or backtick on the line, the text in brackets `(` `[` `{` `<` (nesting counted, across lines; `b` is `(` and `B` is `{`): `ciw`, `di"`, `ci(`, `da[`; nothing changes when there is none |
+| Ctrl+O, Ctrl+I | back and forward in the jump list: `gg`, `G`, `:12`, `/`, `n` and `N` leave the place they came from (100 per note, one per line); in insert mode Ctrl+O is the quick switcher |
 | u, Ctrl+R | undo, redo: up to 200 steps per note, an insert session is one step; kept in the vault for 30 days, so it works after a restart ([[Data usage and caches]]) |
 | gt | follow the link under the cursor like a click (a note link or a web address) |
 | za, zc, zo, zM, zR | toggle, fold, unfold, fold all, unfold all (see Folding above) |
@@ -674,8 +678,9 @@ it is. The size is a setting that every preview uses and that is still there aft
 Settings → Vim → "Link preview size" shows it as two numbers (width and height in points;
 at least 240 x 160, and never bigger than the window) with a **Reset size** button, see [[Settings reference]].
 
-The status bar shows NORMAL, INSERT, VISUAL or V-LINE. The vim keys themselves cannot be
-rebound. In normal mode **Space Tab** goes back to the view this tab showed just before, and
+The status bar shows NORMAL, INSERT, VISUAL or V-LINE, and after it the keys of a command that is not finished yet
+(`NORMAL  2d3`). The vim keys themselves cannot be
+rebound, except the jump keys Ctrl+O and Ctrl+I (Settings → Keybindings → Vim-style editing, normal mode). In normal mode **Space Tab** goes back to the view this tab showed just before, and
 again to return. **Space f f** and **Space f g** open the pickers of [[Search and pickers]] (in every view, not only here).
 
 # Find in the note

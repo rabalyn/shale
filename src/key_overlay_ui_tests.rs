@@ -1,0 +1,86 @@
+//! The key overlay in the whole window (KEY-082 to KEY-086), with real key events: it draws its chips at the bottom right when it
+//! is on, nothing when it is off.
+
+use crate::app::{Options, ShaleApp};
+use crate::ui_test_support::Headless;
+use eframe::egui::{Event, Key, Modifiers};
+use std::path::Path;
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    _dir: test_dir::TestDir,
+}
+
+impl W {
+    fn new(tag: &str, overlay: bool, vim: bool) -> W {
+        let dir = test_dir::TestDir::new(&format!("keyoverlay-{tag}"));
+        std::fs::write(dir.join("A.md"), "plain words here and more\n").unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        app.cfg.vim_mode = vim;
+        app.cfg.date_prefix_new_notes = false;
+        app.open(Path::new("A.md"), false);
+        app.focus_editor();
+        if overlay {
+            app.show_key_overlay();
+        }
+        let mut w = W { app, hl: Headless::new(), _dir: dir };
+        w.hl.frames(&mut w.app, 4);
+        w
+    }
+
+    fn press(&mut self, key: Key, modifiers: Modifiers, text: &str) {
+        let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+        let mut down = vec![ev(true)];
+        if !text.is_empty() {
+            down.push(Event::Text(text.to_string()));
+        }
+        self.hl.frame(&mut self.app, down);
+        self.hl.frame(&mut self.app, vec![ev(false)]);
+    }
+
+    /// Is `what` drawn in the lower right part of the window, where the overlay is?
+    fn painted_at_bottom_right(&self, what: &str) -> bool {
+        self.hl.text.iter().any(|(t, p)| t == what && p.x > 1000.0 && p.y > 500.0)
+    }
+}
+
+// spec: KEY-082
+#[test]
+fn key_082_the_overlay_draws_a_chord_when_it_is_on_and_nothing_when_it_is_off() {
+    let chord = Modifiers::COMMAND | Modifiers::SHIFT;
+    let mut off = W::new("off", false, false);
+    off.press(Key::F12, chord, "");
+    assert!(!off.painted_at_bottom_right("Ctrl+Shift+F12"));
+    assert!(!off.app.key_overlay.is_on());
+    assert!(off.app.key_overlay.chips().is_empty(), "nothing is kept when it is off");
+    let mut on = W::new("on", true, false);
+    on.press(Key::F12, chord, "");
+    assert!(on.painted_at_bottom_right("Ctrl+Shift+F12"), "{:?}", on.hl.text);
+    assert_eq!(on.app.key_overlay.chips(), ["Ctrl+Shift+F12"]);
+}
+
+// spec: KEY-084
+#[test]
+fn key_084_the_window_shows_the_pending_count_and_then_one_chip_for_the_vim_command() {
+    let mut w = W::new("vim", true, true);
+    assert!(w.painted_at_bottom_right("NORMAL"), "the mode of the note that has the keyboard");
+    w.press(Key::Num2, Modifiers::NONE, "2");
+    assert!(w.painted_at_bottom_right("NORMAL  2"), "the count is shown while the command builds");
+    w.press(Key::D, Modifiers::NONE, "d");
+    w.press(Key::W, Modifiers::NONE, "w");
+    assert_eq!(w.app.key_overlay.chips(), ["2dw"], "one chip with the notation, no chips of the single keys");
+    assert!(w.painted_at_bottom_right("2dw"));
+}
+
+// spec: KEY-085
+#[test]
+fn key_085_typed_text_in_insert_mode_is_no_chip() {
+    let mut w = W::new("insert", true, true);
+    w.press(Key::I, Modifiers::NONE, "i");
+    w.press(Key::H, Modifiers::NONE, "h");
+    w.press(Key::Enter, Modifiers::NONE, "");
+    assert!(w.painted_at_bottom_right("INSERT"));
+    assert!(!w.app.key_overlay.chips().iter().any(|c| c == "h"), "{:?}", w.app.key_overlay.chips());
+    assert!(w.app.key_overlay.chips().iter().any(|c| c == "i"), "the command that started insert mode is one");
+}

@@ -816,7 +816,14 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **Vim-style editing** (Settings → Vim, off by default): notes open in normal mode. h j k l, w b,
   W B, 0 $, gg G move; `:12` jumps to line 12; `/text` searches and n / N go on; i a I A o O
   start typing, Esc stops; x deletes a character; `dd` deletes the line (onto the clipboard,
-  `p` puts it back below); v and V select with the same motions, d cuts and y copies to the
+  `p` puts it back below); a number before a motion or command repeats it (`3j`, `5w`, `2dd`,
+  `3x`, `2p`, `d2w`, `2d3w`), and the status bar shows the keys typed so far; `d`, `c` and `y`
+  take any motion (`dw`, `c$`, `y2j`, `dG`; `cw` changes the word only, `cc` the line, `D` and
+  `C` to the line end, `Y` the line) or a text object (`ciw`, `daw`, `ci"`, `di(`, `da[`, `ci{`;
+  also quotes `'` and backtick, `<>`, and in visual mode `viw`); one operator is one undo step;
+  **Ctrl+O** and **Ctrl+I** go back and forward in the jump list that `gg`, `G`, `:12`, `/`, `n`
+  and `N` fill (100 places per editor; Ctrl+O is the quick switcher again outside normal mode);
+  v and V select with the same motions, d cuts, c cuts and types, and y copies to the
   clipboard, p pastes; `gt` follows the link under the cursor like a click (a note link or a web
   address); **Shift+K** (definable, for example as Space P) previews the link under the cursor in a floating frame like neovim's hover: a note as the reading view draws it (from the heading of the link), "Note does not exist yet" for a missing one, a picture, or for a web link the page's title, description and the start of its text, loaded in the background (https only, 30 s, 1.5 MB, kept per address while Shale runs). Moving the cursor, typing or Esc close it; Shift+K again moves the keyboard into it (j / k, ↓ / ↑, Ctrl+D / Ctrl+U, PageDown / PageUp scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc gives the keyboard back to the editor with the cursor where it was). The frame is 640 x 480 points at first; its four edges and corners are dragged to resize it, and the size is a setting (`link_preview_width`, `link_preview_height`, Settings → Editor, with Reset size) that every preview uses (EDIT-037). `u` undoes and Ctrl+R redoes, up to 200 steps per note (an insert session
   from i to Esc is one step; the history is shared by all tabs of the note and kept in the vault
@@ -1180,6 +1187,15 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   the original**, which moves your copy aside as `userguide-<version>.edited-<date>` and unpacks the original
   (DEV-050). Settings → Help also has **Restore user guide…** and **Open user guide in…**, which unpacks the guide
   into an empty folder you choose and opens it there as a known vault (DEV-051, #687).
+  **Recent actions for bug reports** (DEV-155 to DEV-158, #1266): the switch Settings → Help → Troubleshooting → *Keep recent actions for bug reports*
+  (off by default) keeps the last 300 actions of the last two minutes, as event log lines without note text, typed text or note names, in
+  memory only (never on disk, never sent); they are forgotten when the vault closes or changes and when the switch goes off.
+  **Copy recent actions** shows them in a window to copy into a bug report; the feedback dialog of #1096 will attach them.
+  **`shale --dev`** (DEV-150 to DEV-154, #1265): the normal window that also writes the event log (every kind, no note text, typed text or
+  note names; `--dev=content` adds them for that run) to a private file `<cache>/shale/dev-logs/<UTC date-time>.jsonl`, which stops at 50 MB
+  (last line `{"kind":"truncated"}`); the ten newest logs are kept. The `flow.*` spans (DEV-026) go into it by name and phase. A bar says
+  "Dev logging on" while it runs; at exit a `coverage` line and a short text on stderr count the blind spots (kinds never logged, input
+  frames and clicks with no visible result).
   **Online** (#831, BUILD-050 to BUILD-053, SITE-088): every release also has the guide as a website,
   `shale-userguide-site-<version>.tar.gz` (the program's own site export of the guide with its publishing settings,
   built by Hugo with Pagefind search), and GitHub Pages serves every version that is not archived at
@@ -2170,6 +2186,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
   `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
   all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
+  `--overlay keys` shows the keys pressed (the last five chords, the vim mode and the command as it builds) at the bottom right of the window, for recordings and screen sharing; never typed text, nothing while a password is typed (KEY-082 to KEY-086).
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and

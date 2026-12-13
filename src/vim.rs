@@ -8,10 +8,24 @@
 //!
 //! The cursor in normal mode sits *on* a character, as in vim: never on a line break, except on
 //! an empty line.
+//!
+//! The parts: `motions` (lines, words, the motions, counts), `operators` (`d` `c` `y` on a motion or an object), `objects` (text
+//! objects) and `jumps` (the jump list).
 
 use crate::find;
 use crate::markdown;
 use crate::undo::History;
+
+mod jumps;
+mod motions;
+mod objects;
+mod operators;
+#[cfg(test)]
+mod tests;
+
+use jumps::Jumps;
+use motions::{char_range_text, clamp_normal, first_non_blank, line_end, line_n, line_start, replace_chars};
+use operators::Op;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -53,10 +67,35 @@ pub enum VimKey {
     Backspace,
     /// Ctrl+R
     Redo,
+    /// Ctrl+O: back in the jump list (EDIT-303)
+    JumpBack,
+    /// Ctrl+I: forward in the jump list (EDIT-303)
+    JumpForward,
     Left,
     Right,
     Up,
     Down,
+}
+
+impl VimKey {
+    /// The key in Vim's notation (`j`, `<Esc>`, `<C-o>`), for the showcmd and `last_command` (EDIT-304).
+    fn notation(self) -> String {
+        match self {
+            VimKey::Char('<') => "<lt>".into(),
+            VimKey::Char(' ') => "<Space>".into(),
+            VimKey::Char(c) => c.to_string(),
+            VimKey::Esc => "<Esc>".into(),
+            VimKey::Enter => "<CR>".into(),
+            VimKey::Backspace => "<BS>".into(),
+            VimKey::Redo => "<C-r>".into(),
+            VimKey::JumpBack => "<C-o>".into(),
+            VimKey::JumpForward => "<C-i>".into(),
+            VimKey::Left => "<Left>".into(),
+            VimKey::Right => "<Right>".into(),
+            VimKey::Up => "<Up>".into(),
+            VimKey::Down => "<Down>".into(),
+        }
+    }
 }
 
 /// What the editor has to do after the keys of a frame.
@@ -70,13 +109,58 @@ pub struct Effects {
     pub request_paste: bool,
     /// the cursor moved: scroll it into view
     pub moved: bool,
-    /// the cursor jumped to a line or a match (`:` + number, `/`), not a step: a callout that folds the target opens (EDIT-160)
+    /// the cursor jumped to a line or a match (`:` + number, `/`, Ctrl+O), not a step: a callout that folds the target opens (EDIT-160)
     pub jumped: bool,
     /// `gt`: follow the link under the cursor, as a click on it would
     pub follow_link: bool,
     /// `za` `zc` `zo` `zM` `zR`: do this to the folds (EDIT-078)
     pub fold: Option<crate::fold::FoldCmd>,
 }
+
+/// A command in the making: what has been typed of it (EDIT-300, EDIT-301).
+#[derive(Clone, Debug, Default)]
+struct Pending {
+    /// the keys typed so far, in Vim notation (the status bar shows them like vim's showcmd)
+    keys: String,
+    /// the number typed before the command or its operator
+    count: Option<usize>,
+    /// `d`, `c` or `y`, waiting for its motion or object
+    op: Option<Op>,
+    /// the number typed after the operator (`d3w`)
+    op_count: Option<usize>,
+    /// a `g` waiting for the second key
+    g: bool,
+    /// a `z` waiting for its fold command (EDIT-078)
+    z: bool,
+    /// an `i` (true) or `a` (false) waiting for the object's key (EDIT-302)
+    obj: Option<bool>,
+}
+
+impl Pending {
+    /// The count of the command: the numbers before and after the operator multiply (`2d3w` is 6 words).
+    fn total(&self) -> Option<usize> {
+        match (self.count, self.op_count) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or(1).saturating_mul(b.unwrap_or(1)).min(motions::MAX_COUNT)),
+        }
+    }
+}
+
+/// What one key did to the command in the making.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// the command waits for more keys
+    Pending,
+    /// the command is done
+    Done,
+    /// nothing was done and the command is dropped (also the key)
+    Cancel,
+    /// the command is dropped and the key starts a new one
+    Restart,
+}
+
+/// The motions an operator takes (`g` as `gg` comes after its own key).
+const MOTIONS: &str = "hjklwWbBeE0^$G";
 
 #[derive(Clone, Debug)]
 pub struct Vim {
@@ -87,132 +171,33 @@ pub struct Vim {
     anchor: usize,
     /// column that j / k keep (char offset in the line)
     want_col: Option<usize>,
-    /// a `g` waiting for the second `g`
-    pending_g: bool,
-    /// a `d` waiting for the second `d`
-    pending_d: bool,
-    /// a `z` waiting for its fold command (EDIT-078)
-    pending_z: bool,
+    /// the command being typed
+    pend: Pending,
     /// a command being typed: `:` or `/`, and its text
     cmdline: Option<(char, String)>,
     last_search: Option<String>,
+    /// the command a key has just finished, in Vim notation (EDIT-304)
+    last: Option<String>,
+    /// how many commands have been finished (the key overlay sees a new one, KEY-084)
+    finished: u64,
+    /// the jump list (EDIT-303)
+    jumps: Jumps,
     /// a short message for the status bar ("Pattern not found: …")
     pub message: Option<String>,
     /// `p` asked for the clipboard; the next paste event is the text to put in
     pub paste_pending: bool,
+    /// how often `p` puts the text (`3p`)
+    paste_count: usize,
 }
 
 impl Default for Vim {
     fn default() -> Self {
-        Vim { mode: Mode::Normal, cursor: 0, anchor: 0, want_col: None, pending_g: false, pending_d: false, pending_z: false, cmdline: None, last_search: None, message: None, paste_pending: false }
+        Vim { mode: Mode::Normal, cursor: 0, anchor: 0, want_col: None, pend: Pending::default(), cmdline: None, last_search: None, last: None, finished: 0, jumps: Jumps::default(), message: None, paste_pending: false, paste_count: 1 }
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Lines and words on a char slice
-
-fn line_start(c: &[char], pos: usize) -> usize {
-    let pos = pos.min(c.len());
-    c[..pos].iter().rposition(|&x| x == '\n').map(|i| i + 1).unwrap_or(0)
-}
-
-/// Index of the line break ending the line (or the text length).
-fn line_end(c: &[char], pos: usize) -> usize {
-    let pos = pos.min(c.len());
-    c[pos..].iter().position(|&x| x == '\n').map(|i| pos + i).unwrap_or(c.len())
-}
-
-/// The last character of the line (the line start on an empty line).
-fn last_on_line(c: &[char], pos: usize) -> usize {
-    let (s, e) = (line_start(c, pos), line_end(c, pos));
-    if e > s {
-        e - 1
-    } else {
-        s
-    }
-}
-
-fn first_non_blank(c: &[char], pos: usize) -> usize {
-    let (s, e) = (line_start(c, pos), line_end(c, pos));
-    (s..e).find(|&i| !c[i].is_whitespace()).unwrap_or(s)
-}
-
-/// Where the cursor may stand in normal mode: on a character of its line, not on the break.
-fn clamp_normal(c: &[char], pos: usize) -> usize {
-    let pos = pos.min(c.len());
-    pos.min(last_on_line(c, pos))
-}
-
-/// 0 = blank, 1 = word character, 2 = other symbol (for `w`/`b`); for WORDs only blank or not.
-fn class(ch: char, big: bool) -> u8 {
-    if ch.is_whitespace() {
-        0
-    } else if big || ch.is_alphanumeric() || ch == '_' {
-        1
-    } else {
-        2
-    }
-}
-
-fn word_forward(c: &[char], pos: usize, big: bool) -> usize {
-    if c.is_empty() {
-        return 0;
-    }
-    let mut i = pos;
-    let k = class(c[i.min(c.len() - 1)], big);
-    if k != 0 {
-        while i < c.len() && class(c[i], big) == k {
-            i += 1;
-        }
-    }
-    while i < c.len() && class(c[i], big) == 0 {
-        // an empty line is a stop too
-        if c[i] == '\n' && i + 1 < c.len() && c[i + 1] == '\n' && i + 1 > pos {
-            return i + 1;
-        }
-        i += 1;
-    }
-    i.min(c.len().saturating_sub(1))
-}
-
-fn word_backward(c: &[char], pos: usize, big: bool) -> usize {
-    if pos == 0 || c.is_empty() {
-        return 0;
-    }
-    let mut i = pos - 1;
-    while i > 0 && class(c[i], big) == 0 {
-        i -= 1;
-    }
-    let k = class(c[i], big);
-    while i > 0 && class(c[i - 1], big) == k && k != 0 {
-        i -= 1;
-    }
-    i
-}
-
-/// Start of line `n` (0-based, clamped to the last line).
-fn line_n(c: &[char], n: usize) -> usize {
-    let mut start = 0;
-    for _ in 0..n {
-        match c[start..].iter().position(|&x| x == '\n') {
-            Some(i) => start += i + 1,
-            None => break,
-        }
-    }
-    start
-}
-
-fn char_range_text(text: &str, a: usize, b: usize) -> String {
-    text.chars().skip(a).take(b.saturating_sub(a)).collect()
-}
-
-fn replace_chars(text: &mut String, a: usize, b: usize, with: &str) {
-    let (ba, bb) = (markdown::char_to_byte(text, a), markdown::char_to_byte(text, b));
-    text.replace_range(ba..bb, with);
 }
 
 impl Vim {
-    /// What the status bar shows.
+    /// What the status bar shows: the command being typed, a message, or the mode with the keys typed of a command (`NORMAL  2d3`).
     pub fn status(&self) -> String {
         if let Some((k, t)) = &self.cmdline {
             return format!("{k}{t}");
@@ -226,15 +211,41 @@ impl Vim {
             Mode::Visual => "VISUAL",
             Mode::VisualLine => "V-LINE",
         };
-        if self.pending_g {
-            format!("{mode}  g")
-        } else if self.pending_d {
-            format!("{mode}  d")
-        } else if self.pending_z {
-            format!("{mode}  z")
-        } else {
+        if self.pend.keys.is_empty() {
             mode.to_string()
+        } else {
+            format!("{mode}  {}", self.pend.keys)
         }
+    }
+
+    /// The command that the last key finished, in Vim notation (`d2w`, `ci"`, `3j`, `<C-o>`, `:42<CR>`); `None` after the next key
+    /// and while a command is pending (EDIT-304).
+    pub fn last_command(&self) -> Option<&str> {
+        self.last.as_deref()
+    }
+
+    /// The keys of the command being typed, in Vim notation (`2d3`, or `:42` on the command line), for the key overlay (KEY-084).
+    pub fn pending_keys(&self) -> String {
+        match &self.cmdline {
+            Some((k, t)) => format!("{k}{t}"),
+            None => self.pend.keys.clone(),
+        }
+    }
+
+    /// How many commands have been finished since this vim began: a number that rises with each, so that the same command twice
+    /// in a row is seen twice (KEY-084).
+    pub fn finished_commands(&self) -> u64 {
+        self.finished
+    }
+
+    fn finish(&mut self, notation: String) {
+        self.last = Some(notation);
+        self.finished += 1;
+    }
+
+    /// Forget the jump list (another note was opened: its places are of the old text).
+    pub fn clear_jumps(&mut self) {
+        self.jumps.clear();
     }
 
     /// A `:` or `/` command is being typed: every key belongs to it.
@@ -246,10 +257,10 @@ impl Vim {
         matches!(self.mode, Mode::Visual | Mode::VisualLine)
     }
 
-    /// A key has started a command that the next one finishes (`g`, `d`, `z`, a paste): the next key
-    /// belongs to it (QUERY-036).
+    /// A key has started a command that the next one finishes (`g`, `d`, `z`, a count, a paste): the next key belongs to it
+    /// (QUERY-036).
     pub fn pending(&self) -> bool {
-        self.pending_g || self.pending_d || self.pending_z || self.paste_pending
+        !self.pend.keys.is_empty() || self.paste_pending
     }
 
     /// The selection as a char range (start, end exclusive) in visual mode.
@@ -273,10 +284,10 @@ impl Vim {
         self.cursor = clamp_normal(&c, cursor);
     }
 
-    /// Back to normal mode with the cursor on a character (e.g. the note got the keyboard).
+    /// Back to normal mode with the cursor on a character (e.g. the note got the keyboard). The search and the jump list stay.
     pub fn reset(&mut self, text: &str, cursor: usize) {
         let c: Vec<char> = text.chars().collect();
-        *self = Vim { last_search: self.last_search.take(), ..Vim::default() };
+        *self = Vim { last_search: self.last_search.take(), finished: self.finished, jumps: std::mem::take(&mut self.jumps), ..Vim::default() };
         self.cursor = clamp_normal(&c, cursor);
     }
 
@@ -294,6 +305,7 @@ impl Vim {
     /// note: every command starts with a checkpoint, so what happened since the last one (an
     /// insert session, a change from outside) is one step (EDIT-021).
     pub fn key(&mut self, k: VimKey, text: &mut String, hist: &mut History, fx: &mut Effects) {
+        self.last = None;
         if self.cmdline.is_some() {
             self.command_key(k, text, fx);
             return;
@@ -301,87 +313,199 @@ impl Vim {
         hist.checkpoint(text);
         self.message = None;
         let c: Vec<char> = text.chars().collect();
-        let pos = self.cursor.min(c.len());
-        let before = pos;
-        let g = std::mem::take(&mut self.pending_g);
-        let d = std::mem::take(&mut self.pending_d);
-        let z = std::mem::take(&mut self.pending_z);
-        let mut keep_col = false;
+        let before = self.cursor.min(c.len());
         let ch = match k {
             VimKey::Char(ch) => ch,
-            VimKey::Left => 'h',
+            VimKey::Left | VimKey::Backspace => 'h',
             VimKey::Right => 'l',
             VimKey::Up => 'k',
-            VimKey::Down => 'j',
+            VimKey::Down | VimKey::Enter => 'j',
             VimKey::Esc => {
+                self.pend = Pending::default();
                 if self.visual() {
                     self.mode = Mode::Normal;
-                    self.cursor = clamp_normal(&c, pos);
+                    self.cursor = clamp_normal(&c, before);
                 }
                 return;
             }
-            VimKey::Enter => 'j',
-            VimKey::Backspace => 'h',
             VimKey::Redo => {
+                self.pend = Pending::default();
                 if !self.visual() {
                     self.step(hist.redo(text), "Already at newest change", text, fx);
+                    self.finish(k.notation());
                 }
+                return;
+            }
+            VimKey::JumpBack | VimKey::JumpForward => {
+                self.jump_key(k == VimKey::JumpBack, &c, fx);
                 return;
             }
         };
-        let mut new = pos;
-        match ch {
-            'h' => new = if pos > line_start(&c, pos) { pos - 1 } else { pos },
-            'l' => new = if pos < last_on_line(&c, pos) { pos + 1 } else { pos },
-            'j' | 'k' => {
-                let col = self.want_col.unwrap_or(pos - line_start(&c, pos));
-                let target = if ch == 'j' {
-                    let e = line_end(&c, pos);
-                    (e < c.len()).then_some(e + 1)
-                } else {
-                    let s = line_start(&c, pos);
-                    (s > 0).then(|| line_start(&c, s - 1))
-                };
-                if let Some(t) = target {
-                    new = (t + col).min(last_on_line(&c, t));
-                }
-                self.want_col = Some(col);
-                keep_col = true;
-            }
-            'w' | 'W' => new = word_forward(&c, pos, ch == 'W'),
-            'b' | 'B' => new = word_backward(&c, pos, ch == 'B'),
-            '0' => new = line_start(&c, pos),
-            '$' => new = last_on_line(&c, pos),
-            'g' if g => new = 0,
-            't' if g && !self.visual() => fx.follow_link = true,
-            'g' => self.pending_g = true,
-            'a' if z => fx.fold = Some(crate::fold::FoldCmd::Toggle),
-            'c' if z => fx.fold = Some(crate::fold::FoldCmd::Fold),
-            'o' if z => fx.fold = Some(crate::fold::FoldCmd::Unfold),
-            'M' if z => fx.fold = Some(crate::fold::FoldCmd::FoldAll),
-            'R' if z => fx.fold = Some(crate::fold::FoldCmd::UnfoldAll),
-            // a z that no fold command follows is dropped with its key, as in vim
-            _ if z => {}
-            'z' if !self.visual() => self.pending_z = true,
-            'G' => new = line_start(&c, c.len()),
-            'n' | 'N' => new = self.search_step(text, pos, ch == 'n'),
-            ':' | '/' => self.cmdline = Some((ch, String::new())),
-            'd' if d && !self.visual() => self.delete_line(text, &c, fx),
-            'd' if !self.visual() => self.pending_d = true,
-            'u' if !self.visual() => {
-                self.step(hist.undo(text), "Already at oldest change", text, fx);
-                return;
-            }
-            _ if self.visual() => self.visual_key(ch, text, &c, fx),
-            _ => self.normal_key(ch, text, &c, fx),
+        self.pend.keys.push_str(&k.notation());
+        let mut step = self.dispatch(ch, text, &c, hist, fx);
+        if step == Step::Restart {
+            self.pend = Pending { keys: k.notation(), ..Pending::default() };
+            step = self.dispatch(ch, text, &c, hist, fx);
         }
-        if !keep_col {
+        match step {
+            Step::Pending => {}
+            Step::Done => {
+                let keys = std::mem::take(&mut self.pend.keys);
+                self.finish(keys);
+                self.pend = Pending::default();
+            }
+            Step::Cancel | Step::Restart => self.pend = Pending::default(),
+        }
+        if step != Step::Pending && !matches!(ch, 'j' | 'k') {
             self.want_col = None;
         }
-        if (self.mode == Mode::Normal || self.visual()) && new != pos {
-            self.cursor = if self.visual() { new.min(c.len().saturating_sub(1)) } else { clamp_normal(&c, new) };
-        }
         fx.moved |= self.cursor != before;
+    }
+
+    /// One key of a command in the making: a count, the second key of `g` / `z`, an operator and its motion or object, or a command.
+    fn dispatch(&mut self, ch: char, text: &mut String, c: &[char], hist: &mut History, fx: &mut Effects) -> Step {
+        let p = self.pend.clone();
+        if let Some(inner) = p.obj {
+            return self.object_key(inner, ch, text, c, fx);
+        }
+        if p.z {
+            return self.z_key(ch, fx);
+        }
+        if p.g {
+            return self.g_key(ch, text, c, fx);
+        }
+        if let Some(step) = self.count_digit(ch) {
+            return step;
+        }
+        let visual = self.visual();
+        if p.op.is_some() && !MOTIONS.contains(ch) && !matches!(ch, 'd' | 'c' | 'y' | 'i' | 'a' | 'g') {
+            // what no operator takes: the operator is dropped and the key works as usual (EDIT-020)
+            return Step::Restart;
+        }
+        match ch {
+            'd' | 'c' | 'y' if !visual => self.operator_key(ch, text, c, fx),
+            'D' | 'C' | 'Y' if !visual => self.line_operator_key(ch, text, c, fx),
+            'i' | 'a' if p.op.is_some() || visual => {
+                self.pend.obj = Some(ch == 'i');
+                Step::Pending
+            }
+            'g' => {
+                self.pend.g = true;
+                Step::Pending
+            }
+            'z' if !visual => {
+                self.pend.z = true;
+                Step::Pending
+            }
+            ':' | '/' => {
+                self.cmdline = Some((ch, String::new()));
+                Step::Cancel
+            }
+            'u' if !visual => {
+                for _ in 0..p.total().unwrap_or(1).min(100) {
+                    let landed = hist.undo(text);
+                    let more = landed.is_some();
+                    self.step(landed, "Already at oldest change", text, fx);
+                    if !more {
+                        break;
+                    }
+                }
+                Step::Done
+            }
+            'n' | 'N' => self.search_key(ch == 'n', text, c),
+            _ if MOTIONS.contains(ch) => self.motion_key(ch, text, c, fx),
+            _ if visual => self.visual_key(ch, text, c, fx),
+            _ => self.normal_key(ch, text, c, fx),
+        }
+    }
+
+    /// A digit of a count (EDIT-300): `1` to `9` always, `0` after another digit; `0` alone is the motion to the line start.
+    fn count_digit(&mut self, ch: char) -> Option<Step> {
+        let d = ch.to_digit(10)? as usize;
+        let slot = if self.pend.op.is_some() { &mut self.pend.op_count } else { &mut self.pend.count };
+        if d == 0 && slot.is_none() {
+            return None;
+        }
+        *slot = Some(slot.unwrap_or(0).saturating_mul(10).saturating_add(d).min(motions::MAX_COUNT));
+        Some(Step::Pending)
+    }
+
+    /// The second key of `z` (EDIT-078): a fold command, or nothing (the key is dropped, as in vim).
+    fn z_key(&mut self, ch: char, fx: &mut Effects) -> Step {
+        use crate::fold::FoldCmd;
+        self.pend.z = false;
+        fx.fold = match ch {
+            'a' => Some(FoldCmd::Toggle),
+            'c' => Some(FoldCmd::Fold),
+            'o' => Some(FoldCmd::Unfold),
+            'M' => Some(FoldCmd::FoldAll),
+            'R' => Some(FoldCmd::UnfoldAll),
+            _ => return Step::Cancel,
+        };
+        Step::Done
+    }
+
+    /// The second key of `g`: `gg`, or `gt` (follow the link); another key works as usual.
+    fn g_key(&mut self, ch: char, text: &mut String, c: &[char], fx: &mut Effects) -> Step {
+        self.pend.g = false;
+        match ch {
+            'g' => self.motion_key('g', text, c, fx),
+            't' if !self.visual() && self.pend.op.is_none() => {
+                fx.follow_link = true;
+                Step::Done
+            }
+            _ => Step::Restart,
+        }
+    }
+
+    /// A motion (EDIT-011, EDIT-300): the cursor goes there, or an operator takes the text it covers (EDIT-301).
+    fn motion_key(&mut self, ch: char, text: &mut String, c: &[char], fx: &mut Effects) -> Step {
+        let pos = self.cursor.min(c.len());
+        let n = self.pend.total();
+        let col = self.want_col.unwrap_or(pos - line_start(c, pos));
+        if let Some(op) = self.pend.op {
+            let change = if op == Op::Change { motions::change_word(c, pos, ch, n) } else { None };
+            let Some((to, kind)) = change.or_else(|| motions::motion(c, pos, ch, n, col, true)) else { return Step::Cancel };
+            return self.apply_motion(op, pos, (to, kind), text, fx);
+        }
+        let Some((to, _)) = motions::motion(c, pos, ch, n, col, false) else { return Step::Cancel };
+        if matches!(ch, 'j' | 'k') {
+            self.want_col = Some(col);
+        }
+        let to = if self.visual() { to.min(c.len().saturating_sub(1)) } else { clamp_normal(c, to) };
+        if matches!(ch, 'G' | 'g') && to != pos {
+            self.jumps.record(c, pos);
+        }
+        self.cursor = to;
+        Step::Done
+    }
+
+    /// `n` / `N` (EDIT-134): the next or previous match is a jump (EDIT-303).
+    fn search_key(&mut self, forward: bool, text: &str, c: &[char]) -> Step {
+        let pos = self.cursor.min(c.len());
+        let to = self.search_step(text, pos, forward);
+        self.cursor = if self.visual() { to.min(c.len().saturating_sub(1)) } else { clamp_normal(c, to) };
+        if self.cursor != pos {
+            self.jumps.record(c, pos);
+        }
+        Step::Done
+    }
+
+    /// Ctrl+O and Ctrl+I in normal mode (EDIT-303): back and forward in the jump list.
+    fn jump_key(&mut self, back: bool, c: &[char], fx: &mut Effects) {
+        self.pend = Pending::default();
+        if self.mode != Mode::Normal {
+            return;
+        }
+        self.finish(if back { VimKey::JumpBack } else { VimKey::JumpForward }.notation());
+        let pos = self.cursor.min(c.len());
+        let to = if back { self.jumps.back(c, pos) } else { self.jumps.forward() };
+        if let Some(to) = to {
+            self.cursor = clamp_normal(c, to);
+            self.want_col = None;
+            fx.moved = true;
+            fx.jumped = true;
+        }
     }
 
     /// The result of an undo or redo: the cursor goes where the text changed, or the status bar
@@ -398,21 +522,8 @@ impl Vim {
         fx.moved = true;
     }
 
-    /// `dd`: delete the cursor's line with its line break and put it on the clipboard.
-    fn delete_line(&mut self, text: &mut String, c: &[char], fx: &mut Effects) {
-        let pos = self.cursor.min(c.len());
-        let (s, e) = (line_start(c, pos), line_end(c, pos));
-        fx.copy = Some(format!("{}\n", char_range_text(text, s, e)));
-        // the last line takes the break before it; the only line is just emptied
-        let (da, db) = if e < c.len() { (s, e + 1) } else { (s.saturating_sub(1), e) };
-        replace_chars(text, da, db, "");
-        let c2: Vec<char> = text.chars().collect();
-        self.cursor = clamp_normal(&c2, first_non_blank(&c2, da.min(c2.len())));
-        fx.changed = true;
-    }
-
     /// Keys that change the text or the mode in normal mode.
-    fn normal_key(&mut self, ch: char, text: &mut String, c: &[char], fx: &mut Effects) {
+    fn normal_key(&mut self, ch: char, text: &mut String, c: &[char], fx: &mut Effects) -> Step {
         let pos = self.cursor.min(c.len());
         match ch {
             'i' => self.mode = Mode::Insert,
@@ -436,7 +547,7 @@ impl Vim {
                 if let Some((new, at)) = crate::carousel::continue_slide(text, crate::markdown::char_to_byte(text, e)) {
                     *text = new;
                     self.cursor = crate::markdown::byte_to_char(text, at);
-                    return;
+                    return Step::Done;
                 }
                 replace_chars(text, e, e, "\n");
                 self.cursor = e + 1;
@@ -448,27 +559,32 @@ impl Vim {
                 self.cursor = s;
                 fx.changed = true;
             }
-            'x' if pos < line_end(c, pos) => {
-                replace_chars(text, pos, pos + 1, "");
-                let c2: Vec<char> = text.chars().collect();
-                self.cursor = clamp_normal(&c2, pos);
-                fx.changed = true;
+            'x' => {
+                // `3x`: the characters under the cursor, as far as the line goes
+                let to = (pos + self.pend.total().unwrap_or(1)).min(line_end(c, pos));
+                if to > pos {
+                    replace_chars(text, pos, to, "");
+                    let c2: Vec<char> = text.chars().collect();
+                    self.cursor = clamp_normal(&c2, pos);
+                    fx.changed = true;
+                }
             }
-            'x' => {}
             'v' | 'V' => {
                 self.mode = if ch == 'v' { Mode::Visual } else { Mode::VisualLine };
                 self.anchor = pos;
             }
             'p' => {
                 self.paste_pending = true;
+                self.paste_count = self.pend.total().unwrap_or(1).min(1000);
                 fx.request_paste = true;
             }
-            _ => {}
+            _ => return Step::Cancel,
         }
+        Step::Done
     }
 
-    /// d / y / v / V / o in visual mode.
-    fn visual_key(&mut self, ch: char, text: &mut String, c: &[char], fx: &mut Effects) {
+    /// d / y / c / v / V in visual mode.
+    fn visual_key(&mut self, ch: char, text: &mut String, c: &[char], fx: &mut Effects) -> Step {
         match ch {
             'v' | 'V' => {
                 let want = if ch == 'v' { Mode::Visual } else { Mode::VisualLine };
@@ -477,41 +593,53 @@ impl Vim {
                     self.cursor = clamp_normal(c, self.cursor);
                 }
             }
-            'd' | 'y' | 'x' => {
-                let line = self.mode == Mode::VisualLine;
-                let (a, b) = self.selection(text);
-                // whole lines take their line break with them
-                let (mut da, mut db) = (a, b);
-                if line {
-                    if db < c.len() {
-                        db += 1;
-                    } else {
-                        da = da.saturating_sub(1);
-                    }
-                }
-                let mut taken = char_range_text(text, a, b);
-                if line {
-                    taken.push('\n');
-                }
-                fx.copy = Some(taken);
-                if ch == 'y' {
-                    self.cursor = if line { line_start(c, a) } else { a };
-                } else {
-                    replace_chars(text, da, db, "");
-                    fx.changed = true;
-                    let c2: Vec<char> = text.chars().collect();
-                    self.cursor = clamp_normal(&c2, if line { line_start(&c2, da.min(c2.len())) } else { a });
-                    if line && da < a {
-                        // the last lines went: stand on the line before them
-                        self.cursor = clamp_normal(&c2, line_start(&c2, da));
-                    }
-                }
-                self.mode = Mode::Normal;
-                let c3: Vec<char> = text.chars().collect();
-                self.cursor = clamp_normal(&c3, self.cursor);
-            }
-            _ => {}
+            'd' | 'y' | 'x' | 'c' => self.visual_take(ch, text, c, fx),
+            _ => return Step::Cancel,
         }
+        Step::Done
+    }
+
+    /// `d`, `y`, `x` and `c` on the selection: it goes to the clipboard, and out of the text but for `y`; `c` goes on in insert mode.
+    fn visual_take(&mut self, ch: char, text: &mut String, c: &[char], fx: &mut Effects) {
+        let line = self.mode == Mode::VisualLine;
+        let (a, b) = self.selection(text);
+        let mut taken = char_range_text(text, a, b);
+        if line {
+            taken.push('\n');
+        }
+        fx.copy = Some(taken);
+        if ch == 'c' {
+            // the lines stay as one empty line
+            replace_chars(text, a, b, "");
+            fx.changed = true;
+            self.mode = Mode::Insert;
+            self.cursor = a;
+            return;
+        }
+        // whole lines take their line break with them
+        let (mut da, mut db) = (a, b);
+        if line {
+            if db < c.len() {
+                db += 1;
+            } else {
+                da = da.saturating_sub(1);
+            }
+        }
+        if ch == 'y' {
+            self.cursor = if line { line_start(c, a) } else { a };
+        } else {
+            replace_chars(text, da, db, "");
+            fx.changed = true;
+            let c2: Vec<char> = text.chars().collect();
+            self.cursor = clamp_normal(&c2, if line { line_start(&c2, da.min(c2.len())) } else { a });
+            if line && da < a {
+                // the last lines went: stand on the line before them
+                self.cursor = clamp_normal(&c2, line_start(&c2, da));
+            }
+        }
+        self.mode = Mode::Normal;
+        let c3: Vec<char> = text.chars().collect();
+        self.cursor = clamp_normal(&c3, self.cursor);
     }
 
     /// The cursor after `n` / `N` (EDIT-134): the next match of the engine after the cursor,
@@ -553,6 +681,7 @@ impl Vim {
             VimKey::Enter => {
                 let c: Vec<char> = text.chars().collect();
                 let before = self.cursor;
+                self.finish(format!("{kind}{line}<CR>"));
                 if kind == ':' {
                     match line.trim().parse::<usize>() {
                         Ok(n) => self.cursor = clamp_normal(&c, line_n(&c, n.saturating_sub(1))),
@@ -566,18 +695,23 @@ impl Vim {
                 }
                 fx.moved |= self.cursor != before;
                 fx.jumped |= self.cursor != before;
+                if self.cursor != before {
+                    self.jumps.record(&c, before);
+                }
             }
             _ => self.cmdline = Some((kind, line)),
         }
     }
 
-    /// The clipboard text arrived after `p`: put it after the cursor, or below the line when it
+    /// The clipboard text arrived after `p` (`3p`: that many times): put it after the cursor, or below the line when it
     /// is whole lines.
     pub fn paste(&mut self, clip: &str, text: &mut String, fx: &mut Effects) {
         self.paste_pending = false;
         if clip.is_empty() {
             return;
         }
+        let clip = clip.repeat(std::mem::replace(&mut self.paste_count, 1).max(1));
+        let clip = clip.as_str();
         let c: Vec<char> = text.chars().collect();
         let pos = self.cursor.min(c.len());
         if clip.ends_with('\n') {
@@ -599,389 +733,5 @@ impl Vim {
         self.cursor = clamp_normal(&c2, self.cursor);
         fx.changed = true;
         fx.moved = true;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Run keys (typed characters; `<esc>`, `<cr>`, `<bs>`, `<c-r>` for the others) from `cursor`.
-    fn run(text: &str, cursor: usize, keys: &str) -> (Vim, String, Effects) {
-        run_esc(text, cursor, keys, EscCursor::default())
-    }
-
-    fn run_esc(text: &str, cursor: usize, keys: &str, esc: EscCursor) -> (Vim, String, Effects) {
-        let mut v = Vim::default();
-        let mut t = text.to_string();
-        v.reset(&t, cursor);
-        let mut fx = Effects::default();
-        let mut hist = History::default();
-        let mut rest = keys;
-        while !rest.is_empty() {
-            let (k, n) = if let Some(r) = rest.strip_prefix("<esc>") {
-                (VimKey::Esc, rest.len() - r.len())
-            } else if let Some(r) = rest.strip_prefix("<cr>") {
-                (VimKey::Enter, rest.len() - r.len())
-            } else if let Some(r) = rest.strip_prefix("<c-r>") {
-                (VimKey::Redo, rest.len() - r.len())
-            } else if let Some(r) = rest.strip_prefix("<bs>") {
-                (VimKey::Backspace, rest.len() - r.len())
-            } else {
-                let ch = rest.chars().next().unwrap();
-                (VimKey::Char(ch), ch.len_utf8())
-            };
-            if v.mode == Mode::Insert {
-                // in insert mode the text box types; only Esc comes back here
-                if k == VimKey::Esc {
-                    let c = v.cursor;
-                    v.leave_insert(&t, c, esc);
-                } else if let VimKey::Char(ch) = k {
-                    replace_chars(&mut t, v.cursor, v.cursor, &ch.to_string());
-                    v.cursor += 1;
-                }
-            } else {
-                v.key(k, &mut t, &mut hist, &mut fx);
-            }
-            rest = &rest[n..];
-        }
-        (v, t, fx)
-    }
-
-    fn at(text: &str, cursor: usize, keys: &str) -> usize {
-        run(text, cursor, keys).0.cursor
-    }
-
-    const T: &str = "one two.three  four\n\n  indented line\nlast";
-
-    // spec: EDIT-011
-    #[test]
-    fn motions_move_like_vim() {
-        assert_eq!(at(T, 0, "l"), 1);
-        assert_eq!(at(T, 0, "h"), 0, "h stops at the line start");
-        assert_eq!(at(T, 0, "$"), 18, "$ goes to the last character, not the break");
-        assert_eq!(at(T, 18, "l"), 18, "l stops at the line end");
-        assert_eq!(at(T, 5, "0"), 0);
-        // words: punctuation is its own word, W only splits at blanks
-        assert_eq!(at(T, 0, "w"), 4);
-        assert_eq!(at(T, 4, "w"), 7, "two|.");
-        assert_eq!(at(T, 7, "w"), 8, ".|three");
-        assert_eq!(at(T, 4, "W"), 15, "two.three is one WORD");
-        assert_eq!(at(T, 15, "w"), 20, "the empty line is a stop");
-        assert_eq!(at(T, 15, "b"), 8);
-        assert_eq!(at(T, 15, "B"), 4);
-        assert_eq!(at(T, 0, "b"), 0);
-        // j / k keep the column, also across the empty line
-        assert_eq!(at(T, 5, "j"), 20, "empty line");
-        assert_eq!(at(T, 5, "jj"), 26, "column 5 again");
-        assert_eq!(at(T, 5, "jjj"), 40, "last line is shorter: its last character");
-        assert_eq!(at(T, 5, "jjjk"), 26);
-        assert_eq!(at(T, 0, "G"), 37);
-        assert_eq!(at(T, 30, "gg"), 0);
-        assert_eq!(at("é ü ß", 0, "ll$"), 4, "characters, not bytes");
-    }
-
-    // spec: EDIT-023
-    #[test]
-    fn gt_asks_to_follow_the_link_and_gg_still_goes_to_the_top() {
-        let (v, _, fx) = run(T, 5, "gt");
-        assert!(fx.follow_link);
-        assert_eq!((v.cursor, v.status().as_str()), (5, "NORMAL"), "gt does not move and leaves no pending g");
-        assert!(!run(T, 5, "t").2.follow_link, "t alone does nothing");
-        assert!(!run(T, 5, "g<esc>t").2.follow_link, "a cancelled g does not make a gt");
-        assert!(!run(T, 5, "gvt").2.follow_link);
-        assert!(!run(T, 5, "vgt").2.follow_link, "not in visual mode");
-        assert!(!run(T, 5, "gg").2.follow_link);
-        assert_eq!(at(T, 30, "gg"), 0);
-        assert_eq!(at(T, 30, "gtgg"), 0, "gt then gg");
-    }
-
-    // spec: EDIT-078
-    #[test]
-    fn z_commands_ask_for_folds_and_leave_the_text_and_the_cursor_alone() {
-        use crate::fold::FoldCmd;
-        for (keys, cmd) in [("za", FoldCmd::Toggle), ("zc", FoldCmd::Fold), ("zo", FoldCmd::Unfold), ("zM", FoldCmd::FoldAll), ("zR", FoldCmd::UnfoldAll)] {
-            let (v, t, fx) = run(T, 5, keys);
-            assert_eq!(fx.fold, Some(cmd), "{keys}");
-            assert_eq!((v.cursor, t.as_str(), v.status().as_str()), (5, T, "NORMAL"), "{keys} changes nothing else and leaves no pending z");
-        }
-        assert_eq!(run(T, 5, "z").0.status(), "NORMAL  z", "a z waits for its command");
-        // another key cancels the z with itself: not an append (a) or a delete (x)
-        let (v, t, fx) = run(T, 5, "zx");
-        assert_eq!((fx.fold, t.as_str(), v.status().as_str()), (None, T, "NORMAL"));
-        assert_eq!(run(T, 5, "z<esc>a").0.mode, Mode::Insert, "after Esc the a appends again");
-        assert_eq!(run(T, 5, "a").2.fold, None);
-        assert_eq!(run(T, 5, "vza").2.fold, None, "not in visual mode");
-    }
-
-    // spec: EDIT-012, EDIT-134
-    #[test]
-    fn colon_line_numbers_and_slash_search() {
-        assert_eq!(at(T, 0, ":3<cr>"), 21);
-        assert_eq!(at(T, 0, ":99<cr>"), 37, "clamped to the last line");
-        assert_eq!(at(T, 0, ":4<bs>3<cr>"), 21, "backspace edits the command");
-        assert_eq!(at(T, 0, ":3<esc>"), 0, "Esc cancels");
-        let (v, _, _) = run(T, 0, ":3");
-        assert_eq!(v.status(), ":3");
-        // search ignores case, n / N go on and wrap around
-        let text = "Apple pie\napple tree\nno APPLE";
-        assert_eq!(at(text, 0, "/apple<cr>"), 10);
-        assert_eq!(at(text, 0, "/apple<cr>n"), 24);
-        let (v, _, _) = run(text, 0, "/apple<cr>nn");
-        assert_eq!((v.cursor, v.message.as_deref()), (0, Some("search hit BOTTOM, continuing at TOP")));
-        assert_eq!(at(text, 0, "/apple<cr>N"), 0);
-        let (v, _, _) = run(text, 0, "/pear<cr>");
-        assert_eq!((v.cursor, v.message.as_deref()), (0, Some("Pattern not found: pear")));
-        assert_eq!(at("Straße STRAẞE", 0, "/straße<cr>"), 7);
-    }
-
-    // spec: EDIT-134
-    #[test]
-    fn edit_134_slash_n_and_capital_n_give_what_they_gave_before_on_the_engine() {
-        let text = "Apple pie\napple tree\nno APPLE";
-        assert_eq!(at(text, 0, "/apple<cr>"), 10);
-        assert_eq!(at(text, 0, "/apple<cr>n"), 24);
-        assert_eq!(at(text, 0, "/apple<cr>nN"), 10);
-        assert_eq!(at("äpfel äpfel", 0, "/ÄPFEL<cr>"), 6, "multibyte text: a character cursor, not bytes");
-        assert_eq!(at("abc a.c", 0, "/a.c<cr>"), 4, "the search is literal: the dot is a dot");
-    }
-
-    // spec: EDIT-134
-    #[test]
-    fn edit_134_the_search_ignores_case_wraps_and_reports_no_match() {
-        let text = "x Foo\nfoo";
-        let (v, _, _) = run(text, 0, "/foo<cr>");
-        assert_eq!((v.cursor, v.message.as_deref()), (2, None));
-        let (v, _, _) = run(text, 0, "/foo<cr>nn");
-        assert_eq!((v.cursor, v.message.as_deref()), (2, Some("search hit BOTTOM, continuing at TOP")));
-        let (v, _, _) = run(text, 0, "/foo<cr>N");
-        assert_eq!((v.cursor, v.message.as_deref()), (6, Some("search hit TOP, continuing at BOTTOM")));
-        let (v, _, _) = run(text, 0, "/bar<cr>");
-        assert_eq!((v.cursor, v.message.as_deref()), (0, Some("Pattern not found: bar")));
-        let (v, _, _) = run(text, 0, "n");
-        assert_eq!(v.message.as_deref(), Some("No previous search"));
-    }
-
-    // spec: EDIT-043
-    #[test]
-    fn esc_leaves_the_cursor_on_the_character_after_the_typing_or_steps_back() {
-        // mid-line: "a" + "XY" typed at 1 leaves the insert cursor at 3, before "b"
-        let (v, _, _) = run("abc", 1, "iXY<esc>");
-        assert_eq!((v.mode, v.cursor), (Mode::Normal, 3), "stay is the default: on the b");
-        let (v, t, _) = run_esc("abc", 1, "iXY<esc>", EscCursor::StepBack);
-        assert_eq!((v.cursor, t.as_str()), (2, "aXYbc"), "step back: on the Y");
-        // end of line: the cursor is clamped onto the last character either way
-        let (v, _, _) = run_esc("abc\nd", 0, "AX<esc>", EscCursor::Stay);
-        assert_eq!(v.cursor, 3);
-        let (v, _, _) = run_esc("abc\nd", 0, "AX<esc>", EscCursor::StepBack);
-        assert_eq!(v.cursor, 3);
-        // nothing typed at the line start: it cannot step back over the line break
-        assert_eq!(run_esc("ab\ncd", 3, "i<esc>", EscCursor::StepBack).0.cursor, 3);
-        assert_eq!(run_esc("ab\ncd", 3, "i<esc>", EscCursor::Stay).0.cursor, 3);
-        // an empty line
-        assert_eq!(run_esc("a\n\nb", 2, "i<esc>", EscCursor::Stay).0.cursor, 2);
-        // the default is stay
-        assert_eq!(EscCursor::default(), EscCursor::Stay);
-    }
-
-    // spec: EDIT-013
-    #[test]
-    fn entering_and_leaving_insert_mode() {
-        assert_eq!(run("abc", 1, "iX<esc>").1, "aXbc");
-        assert_eq!(run("abc", 1, "aX<esc>").1, "abXc");
-        assert_eq!(run("  abc", 4, "IX<esc>").1, "  Xabc");
-        assert_eq!(run("abc\nd", 0, "AX<esc>").1, "abcX\nd");
-        assert_eq!(run("abc\nd", 0, "oX<esc>").1, "abc\nX\nd");
-        assert_eq!(run("abc\nd", 4, "OX<esc>").1, "abc\nX\nd");
-        let (v, _, _) = run("abc", 0, "AX<esc>");
-        assert_eq!((v.mode, v.cursor), (Mode::Normal, 3), "at the line end the cursor is on the typed X");
-        assert_eq!(run("abc", 1, "x").1, "ac");
-        assert_eq!(run("abc", 2, "x").0.cursor, 1, "x at the line end keeps the cursor on the line");
-        assert_eq!(run("\nabc", 0, "x").1, "\nabc", "x on an empty line does nothing");
-        assert_eq!(run("abc", 0, "jkd").1, "abc", "keys without meaning change nothing");
-    }
-
-    // spec: EDIT-014
-    #[test]
-    fn visual_mode_deletes_and_copies() {
-        // v + motion + d: the selection goes to the clipboard
-        let (v, t, fx) = run("one two three", 4, "vwd");
-        assert_eq!(t, "one hree");
-        assert_eq!(fx.copy.as_deref(), Some("two t"));
-        assert_eq!((v.mode, v.cursor), (Mode::Normal, 4));
-        let (_, t, fx) = run("one two three", 8, "v$y");
-        assert_eq!((t.as_str(), fx.copy.as_deref()), ("one two three", Some("three")), "y copies and changes nothing");
-        // backwards selection
-        let (_, t, fx) = run("one two three", 8, "vbd");
-        assert_eq!((t.as_str(), fx.copy.as_deref()), ("one hree", Some("two t")));
-        // V: whole lines, with their line break
-        let (v, t, fx) = run("a\nb\nc\nd", 2, "Vjd");
-        assert_eq!((t.as_str(), fx.copy.as_deref()), ("a\nd", Some("b\nc\n")));
-        assert_eq!(v.cursor, 2);
-        let (_, t, fx) = run("a\nb\nc", 4, "Vd");
-        assert_eq!((t.as_str(), fx.copy.as_deref()), ("a\nb", Some("c\n")), "the last line takes the break before it");
-        let (v, _, _) = run("a\nb", 0, "vj");
-        assert_eq!((v.mode, v.selection("a\nb")), (Mode::Visual, (0, 3)));
-        let (v, _, _) = run("a\nb", 0, "v<esc>");
-        assert_eq!(v.mode, Mode::Normal);
-        assert_eq!(run("a\nb", 0, "Vv").0.mode, Mode::Visual, "V then v switches to character-wise");
-    }
-
-    // spec: EDIT-014
-    #[test]
-    fn p_pastes_the_clipboard() {
-        let mut v = Vim::default();
-        let mut t = "abc\ndef".to_string();
-        v.reset(&t, 1);
-        let mut fx = Effects::default();
-        v.key(VimKey::Char('p'), &mut t, &mut History::default(), &mut fx);
-        assert!(fx.request_paste && v.paste_pending, "p asks the window for the clipboard");
-        v.paste("XY", &mut t, &mut fx);
-        assert_eq!((t.as_str(), v.cursor), ("abXYc\ndef", 3), "after the cursor, on the last pasted character");
-        assert!(!v.paste_pending);
-        // whole lines go below the current line
-        v.paste("new line\n", &mut t, &mut fx);
-        assert_eq!(t, "abXYc\nnew line\ndef");
-        assert_eq!(v.cursor, 6);
-        let mut t = "last".to_string();
-        v.reset(&t, 0);
-        v.paste("below\n", &mut t, &mut fx);
-        assert_eq!(t, "last\nbelow");
-        let mut t = String::new();
-        v.reset(&t, 0);
-        v.paste("x", &mut t, &mut fx);
-        assert_eq!(t, "x");
-    }
-
-    // spec: EDIT-020
-    #[test]
-    fn dd_deletes_the_line_and_copies_it() {
-        // middle line: the cursor goes to the first non-blank of the line that took its place
-        let (v, t, fx) = run("a\nb\n  c\nd", 2, "dd");
-        assert_eq!((t.as_str(), fx.copy.as_deref(), v.cursor), ("a\n  c\nd", Some("b\n"), 4));
-        assert!(fx.changed);
-        // first line
-        let (v, t, fx) = run("one\ntwo", 1, "dd");
-        assert_eq!((t.as_str(), fx.copy.as_deref(), v.cursor), ("two", Some("one\n"), 0));
-        // last line takes the break before it; the cursor stands on the line before
-        let (v, t, fx) = run("a\n  b\nc", 6, "dd");
-        assert_eq!((t.as_str(), fx.copy.as_deref(), v.cursor), ("a\n  b", Some("c\n"), 4));
-        // the only line is emptied; an empty line is a line
-        let (v, t, fx) = run("only", 2, "dd");
-        assert_eq!((t.as_str(), fx.copy.as_deref(), v.cursor), ("", Some("only\n"), 0));
-        let (_, t, fx) = run("a\n\nb", 2, "dd");
-        assert_eq!((t.as_str(), fx.copy.as_deref()), ("a\nb", Some("\n")));
-        // multibyte text
-        let (v, t, _) = run("é\nüß\nx", 2, "dd");
-        assert_eq!((t.as_str(), v.cursor), ("é\nx", 2));
-        assert_eq!(run("a\nb", 0, "d").0.status(), "NORMAL  d", "a d waits");
-    }
-
-    // spec: EDIT-020
-    #[test]
-    fn a_d_waits_for_the_second_d_and_other_keys_cancel_it() {
-        let (v, t, fx) = run("ab\ncd", 0, "dl");
-        assert_eq!((t.as_str(), v.cursor, v.status().as_str(), fx.copy.as_deref()), ("ab\ncd", 1, "NORMAL", None), "d then l: l moves as usual");
-        let (_, t, _) = run("ab\ncd", 0, "dxd");
-        assert_eq!(t, "b\ncd", "d then x: x deletes; the last d starts a new wait");
-        let (_, t, _) = run("ab\ncd", 0, "d<esc>d");
-        assert_eq!(t, "ab\ncd", "Esc cancels; the next d starts again");
-        let (_, t, _) = run("ab\ncd", 0, "d<esc>dd");
-        assert_eq!(t, "cd");
-        let (_, t, _) = run("ab\ncd", 0, "gdd");
-        assert_eq!(t, "cd", "g is cancelled by d, which then waits");
-    }
-
-    // spec: EDIT-020
-    #[test]
-    fn dd_then_p_puts_the_line_back_below() {
-        let mut v = Vim::default();
-        let mut t = "a\nb\nc".to_string();
-        v.reset(&t, 0);
-        let mut fx = Effects::default();
-        let mut hist = History::default();
-        v.key(VimKey::Char('d'), &mut t, &mut hist, &mut fx);
-        v.key(VimKey::Char('d'), &mut t, &mut hist, &mut fx);
-        let clip = fx.copy.take().unwrap();
-        v.paste(&clip, &mut t, &mut fx);
-        assert_eq!(t, "b\na\nc");
-    }
-
-    // spec: EDIT-021
-    #[test]
-    fn u_and_ctrl_r_undo_and_redo_commands() {
-        let (v, t, _) = run("abc", 1, "xu");
-        assert_eq!((t.as_str(), v.cursor), ("abc", 1), "x undone");
-        let (v, t, _) = run("abc", 1, "xu<c-r>");
-        assert_eq!((t.as_str(), v.cursor), ("ac", 1));
-        let (_, t, _) = run("a\nb\nc", 2, "ddu");
-        assert_eq!(t, "a\nb\nc", "dd undone");
-        let (v, t, _) = run("a\nb\nc", 4, "ddu");
-        assert_eq!((t.as_str(), v.cursor), ("a\nb\nc", 4), "the last line comes back with the cursor on it");
-        let (_, t, _) = run("a\nb\nc", 2, "ddu<c-r>");
-        assert_eq!(t, "a\nc");
-        let (_, t, _) = run("one two three", 4, "vwdu");
-        assert_eq!(t, "one two three", "visual d undone");
-        let (_, t, _) = run("abc", 0, "xxu");
-        assert_eq!(t, "bc", "each x is a step");
-        let (_, t, _) = run("ab", 0, "xu<c-r>u");
-        assert_eq!(t, "ab", "undo, redo, undo");
-        let (_, t, _) = run("é ü", 0, "xuu");
-        assert_eq!(t, "é ü", "multibyte");
-    }
-
-    // spec: EDIT-021
-    #[test]
-    fn an_insert_session_is_one_step() {
-        let (v, t, _) = run("abc\nd", 0, "oHi<esc>ju");
-        assert_eq!(t, "abc\nd", "o, the typing and Esc undone together");
-        assert_eq!(v.cursor, 2, "on the line above, where the o was typed");
-        let (_, t, _) = run("abc", 0, "iXY<esc>AZ<esc>u");
-        assert_eq!(t, "XYabc", "only the second session");
-        let (_, t, _) = run("abc", 0, "iXY<esc>AZ<esc>uu");
-        assert_eq!(t, "abc");
-        let (_, t, _) = run("abc", 0, "iXY<esc>AZ<esc>uu<c-r><c-r>");
-        assert_eq!(t, "XYabcZ");
-    }
-
-    // spec: EDIT-021
-    #[test]
-    fn a_new_change_after_undo_drops_redo_and_nothing_to_do_says_so() {
-        let (v, t, _) = run("abc", 0, "xux<c-r>");
-        assert_eq!((t.as_str(), v.message.as_deref()), ("bc", Some("Already at newest change")));
-        let (v, _, _) = run("abc", 0, "u");
-        assert_eq!(v.message.as_deref(), Some("Already at oldest change"));
-        assert_eq!(v.status(), "Already at oldest change");
-    }
-
-    // spec: EDIT-021
-    #[test]
-    fn paste_and_outside_changes_are_steps() {
-        let mut v = Vim::default();
-        let mut t = "abc".to_string();
-        v.reset(&t, 0);
-        let (mut fx, mut hist) = (Effects::default(), History::default());
-        v.key(VimKey::Char('l'), &mut t, &mut hist, &mut fx);
-        v.paste("XY", &mut t, &mut fx);
-        assert_eq!(t, "abXYc");
-        v.key(VimKey::Char('h'), &mut t, &mut hist, &mut fx);
-        // a change from outside vim-lite (Alt+Up, another tab) comes before the next command
-        t = "ABXYc".to_string();
-        v.key(VimKey::Char('u'), &mut t, &mut hist, &mut fx);
-        assert_eq!(t, "abXYc", "the outside change is undone first");
-        v.key(VimKey::Char('u'), &mut t, &mut hist, &mut fx);
-        assert_eq!(t, "abc", "then the paste");
-        v.key(VimKey::Char('u'), &mut t, &mut hist, &mut fx);
-        assert_eq!(v.message.as_deref(), Some("Already at oldest change"));
-    }
-
-    // spec: EDIT-010
-    #[test]
-    fn status_shows_the_mode() {
-        assert_eq!(run("a", 0, "").0.status(), "NORMAL");
-        assert_eq!(run("a", 0, "v").0.status(), "VISUAL");
-        assert_eq!(run("a", 0, "V").0.status(), "V-LINE");
-        assert_eq!(run("a", 0, "i").0.status(), "INSERT");
-        assert_eq!(run("a", 0, "/ab").0.status(), "/ab");
     }
 }
