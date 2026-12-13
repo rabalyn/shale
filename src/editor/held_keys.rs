@@ -272,6 +272,7 @@ impl NoteEditor {
             all.extend(taken);
         });
         if all.is_empty() {
+            self.held_edge.0 = None;
             self.held.waited = 0;
             self.held.force = false;
             return false;
@@ -292,6 +293,8 @@ impl NoteEditor {
                 self.scroll_to_char(ui, c, top);
             }
             None => {
+                // the key is given to the box now: the cursor is made exact at the edge the jump came to (EDIT-299)
+                self.held_edge = (None, if self.held.waited > 0 { self.held_edge.0 } else { None });
                 self.held.waited = 0;
                 self.held.force = false;
             }
@@ -486,12 +489,17 @@ impl NoteEditor {
     }
 
     /// The view scrolls to the char `c` of the note, to where the table says it is (no animation: the keys wait for it).
-    fn scroll_to_char(&self, ui: &Ui, c: usize, top: f32) {
+    fn scroll_to_char(&mut self, ui: &Ui, c: usize, top: f32) {
         let blocks = self.win.blocks();
         let h = blocks.at_char(c.min(blocks.total_chars()));
         let inside = if h.chars == 0 { 0.0 } else { (c - h.char.min(c)) as f32 / h.chars as f32 };
         let rect = egui::Rect::from_min_size(egui::pos2(ui.clip_rect().min.x, top + h.y + h.height * inside), egui::vec2(1.0, 16.0));
-        // (as little as it takes, as the text box does for the key that follows)
+        // (as little as it takes, as the text box does for the key that follows; the heights are estimates, so the cursor is put at the edge
+        // the view came to, as the text box does, when the key is given to the box, EDIT-299)
+        let clip = ui.clip_rect();
+        if self.held_edge.0.is_none() && (rect.min.y < clip.min.y || rect.max.y > clip.max.y) {
+            self.held_edge.0 = Some(if rect.min.y < clip.min.y { egui::Align::TOP } else { egui::Align::BOTTOM });
+        }
         ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
         ui.ctx().request_repaint();
     }
