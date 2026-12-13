@@ -58,7 +58,9 @@ pub struct SecretField {
 
 /// The secret fields of a manifest's accounts: the credential first, then the `secret` fields of the schema.
 pub fn secret_fields(manifest: &Manifest) -> Vec<SecretField> {
-    let mut out: Vec<SecretField> = manifest.credential.iter().map(|c| SecretField { id: c.field.clone(), label: "Token or password".to_string(), required: true }).collect();
+    // an account that names a login of the registry has its credential from it (EXT-194): there is nothing to type for the manifest's own
+    let by_login = manifest.account_schema.iter().flat_map(|s| &s.fields).any(|f| f.kind == FieldKind::Login);
+    let mut out: Vec<SecretField> = manifest.credential.iter().filter(|_| !by_login).map(|c| SecretField { id: c.field.clone(), label: "Token or password".to_string(), required: true }).collect();
     for f in manifest.account_schema.iter().flat_map(|s| &s.fields).filter(|f| f.kind == FieldKind::Secret) {
         match out.iter_mut().find(|o| o.id == f.id) {
             Some(o) => o.label.clone_from(&f.label),

@@ -118,7 +118,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   - Enter the Application (client) ID in Shale (Accounts…, OAuth2, Microsoft); no secret needed.
   Details in [docs/FEATURES.md](docs/FEATURES.md). A local test mail server with an OAuth2
   provider (podman) is in [tests/mail-env](tests/mail-env/README.md).
-  A local CalDAV server (Radicale, podman) with seeded calendars is in [tests/caldav-env](tests/caldav-env/README.md).
+  A local CalDAV server (Radicale, podman) with seeded calendars is in [tests/caldav-env](tests/caldav-env/README.md); CalDAV itself is an add-on (`crates/shale-addon-caldav`, the program `shale-source-caldav` next to `shale`), on by default.
   - *Your keys from Thunderbird:* Thunderbird keeps OpenPGP keys in its own store, not in GnuPG's. In
     Thunderbird: Account settings, End-to-End Encryption, your key, "Backup secret key to file" (the
     public keys of others: the key manager, Export). Then `gpg --import file.asc`. S/MIME certificates:
@@ -294,7 +294,7 @@ cargo build --release
 ./target/release/shale --vault ~/Notes    # opens a folder as vault
 ```
 
-The Matrix chat is the cargo feature `matrix`, on by default (it adds a minute or two of build time and needs a C compiler); `cargo build --release --no-default-features --features typst` builds without it.
+The Matrix chat is the cargo feature `matrix`, on by default (it adds a minute or two of build time and needs a C compiler); `cargo build --release --no-default-features` builds without it. The Typst compiler is not part of Shale on Linux: the PDF export with Typst is made by the **Typst** add-on (`crates/shale-addon-typst`, the helper `shale-source-typst`, built with the rest of the workspace), which is not installed by default; Windows and macOS run it inside the program for now.
 
 You need a Rust toolchain (1.89 or newer; CI uses the version in `rust-toolchain.toml`). On Linux also
 the usual desktop libraries (Wayland or X11, plus OpenGL/Vulkan drivers, and a C compiler for the
@@ -475,7 +475,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env` / `dms::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md), [tests/xwiki-env](tests/xwiki-env/README.md) and [tests/paperless-env](tests/paperless-env/README.md)).
+(`cargo test -- --ignored addon_caldav::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env` / `dms::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md), [tests/xwiki-env](tests/xwiki-env/README.md) and [tests/paperless-env](tests/paperless-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 

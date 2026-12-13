@@ -21,8 +21,19 @@ pub enum ExportEngine {
     #[default]
     Builtin,
     Latex,
-    /// the Typst compiler in this process (TYP-004, ADR-0053); for a note
+    /// the Typst compiler of the Typst add-on (TYP-004, ADR-0053, ADR-0073); for a note
     Typst,
+}
+
+/// Why the engine Typst cannot be used now (EXT-227): the add-on that has it, with the name the note shows, is not installed or is switched off. The window makes it, because the
+/// add-ons are its business; the dialog only draws the note and its button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineNote {
+    /// the id of the add-on, which the button opens the page of (EXT-235)
+    pub addon: String,
+    pub name: String,
+    /// installed and switched off; else not installed
+    pub off: bool,
 }
 
 /// The Typst templates of the dialog: the id (`ExportOptions::typst`) and the label (TYP-004).
@@ -57,16 +68,17 @@ pub struct ExportDialog {
     /// the box "Include the books of their own as parts" was clicked: the new state, for the window to write into the top folder note (BOOK-026, #781)
     pub include_books_asked: Option<bool>,
     /// the install of a template of the catalogue that runs, and what the last one said (TYP-012)
-    #[cfg(feature = "typst")]
     pub typst_install: Option<TypstInstall>,
-    #[cfg(feature = "typst")]
     pub typst_install_note: Option<String>,
+    /// why the engine Typst cannot be used now: the Typst add-on is not installed or is switched off (EXT-227); the window keeps it up to date
+    pub typst_missing: Option<EngineNote>,
+    /// the button of the note of a missing add-on was pressed: the window opens the page of this add-on (EXT-187, EXT-235)
+    pub open_addon_asked: Option<String>,
     /// screen rect of every control (used by the UI tests)
     pub rects: Vec<(String, Rect)>,
 }
 
 /// The download of the packages of a template of the catalogue, while it runs (TYP-012): the job and the task of the busy registry.
-#[cfg(feature = "typst")]
 pub struct TypstInstall {
     entry: &'static crate::pdf::typst::packages::Entry,
     rx: std::sync::mpsc::Receiver<Result<Result<(), String>, String>>,
@@ -181,10 +193,10 @@ impl ExportDialog {
             fonts_wait: None,
             busy: Busy::default(),
             include_books_asked: None,
-            #[cfg(feature = "typst")]
             typst_install: None,
-            #[cfg(feature = "typst")]
             typst_install_note: None,
+            typst_missing: None,
+            open_addon_asked: None,
             rects: vec![],
         }
     }
@@ -229,10 +241,10 @@ impl ExportDialog {
         (self.font_fields.loaded && !self.drawing).then(|| self.font_fields.values())
     }
 
-    /// Whether the engine Typst can be chosen: this build has it, and the export is a note's or a folder's (TYP-004, TYP-005); the book of a
+    /// Whether the engine Typst can be chosen: the export is a note's or a folder's (TYP-004, TYP-005); the book of a
     /// board is not a folder's.
     pub fn typst_offered(&self) -> bool {
-        cfg!(feature = "typst") && !self.drawing && self.book.as_ref().is_none_or(|b| !b.board)
+        !self.drawing && self.book.as_ref().is_none_or(|b| !b.board)
     }
 
     /// The Typst templates of this export: a folder is a thesis or an article, slides take a single note (TYP-005); then the templates of the
@@ -242,14 +254,8 @@ impl ExportDialog {
         own.chain(self.catalogue_templates())
     }
 
-    #[cfg(feature = "typst")]
     fn catalogue_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
         crate::pdf::typst::packages::catalogue().iter().filter(|e| self.book.is_none() || e.kind != crate::pdf::typst::packages::EntryKind::Beamer).map(|e| (e.id.as_str(), e.title.as_str()))
-    }
-
-    #[cfg(not(feature = "typst"))]
-    fn catalogue_templates(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
-        std::iter::empty()
     }
 
     /// The template that is chosen: a folder that had Slides chosen for a note is a thesis.
@@ -267,21 +273,18 @@ impl ExportDialog {
     }
 
     /// The catalogue entry that is chosen, when the template is one (TYP-012).
-    #[cfg(feature = "typst")]
     pub fn typst_entry(&self) -> Option<&'static crate::pdf::typst::packages::Entry> {
         crate::pdf::typst::packages::find(self.typst_chosen())
     }
 
     /// Start the download of what the chosen template of the catalogue needs into `store`, from `fetch`; false when it has nothing to
     /// install or one install runs already. `notify` is told when it is over (the window repaints).
-    #[cfg(feature = "typst")]
     pub fn start_typst_install(&mut self, store: crate::pdf::typst::packages::Store, fetch: std::sync::Arc<dyn crate::pdf::typst::packages::Fetch>, notify: impl FnOnce() + Send + 'static) -> bool {
         let Some(entry) = self.typst_entry() else { return false };
         self.start_install_of(entry, store, fetch, notify)
     }
 
     /// [`ExportDialog::start_typst_install`] for an entry that is given (the tests have their own).
-    #[cfg(feature = "typst")]
     pub fn start_install_of(
         &mut self,
         entry: &'static crate::pdf::typst::packages::Entry,
@@ -302,7 +305,6 @@ impl ExportDialog {
     }
 
     /// Take in the end of the install, once: what it said stays for the dialog to show. True when it ended now.
-    #[cfg(feature = "typst")]
     pub fn typst_install_tick(&mut self) -> bool {
         let Some(job) = &self.typst_install else { return false };
         let Ok(result) = job.rx.try_recv() else { return false };
@@ -324,6 +326,7 @@ impl ExportDialog {
 
 /// The choices of the engine Typst (TYP-004): the template, the images from the web, where to save, and what Typst does not do.
 fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    engine_note(ui, d, rec);
     egui::Grid::new("export-typst-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
         ui.label(muted("Template"));
         ui.horizontal(|ui| {
@@ -361,9 +364,27 @@ fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui
     rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
 }
 
+/// The note of the add-on that makes the PDF when it is not installed or is switched off, with the button that opens its page (EXT-227, EXT-187): nothing is installed or
+/// switched on without the click, and the export stays off until the add-on is there.
+fn engine_note(ui: &mut Ui, d: &mut ExportDialog, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    let Some(missing) = d.typst_missing.clone() else { return };
+    let args = [("name", missing.name.as_str())];
+    // (the keys are written out where they are asked for: tests/i18n_keys.rs reads them there)
+    let (note, button) = if missing.off {
+        (crate::i18n::tr_args("engine-off-note", &args), crate::i18n::tr_args("engine-off-button", &args))
+    } else {
+        (crate::i18n::tr_args("engine-missing-note", &args), crate::i18n::tr_args("engine-missing-button", &args))
+    };
+    ui.horizontal_wrapped(|ui| {
+        crate::theme::problem(ui, note);
+        if rec("typst-addon", crate::clickable::pointer(ui.button(button))).clicked() {
+            d.open_addon_asked = Some(missing.addon.clone());
+        }
+    });
+}
+
 /// The lines under the template list for a template of the catalogue (TYP-012): what it is, what installing it downloads and the button;
 /// nothing for the three templates of Shale, and so nothing while the catalogue has no entry.
-#[cfg(feature = "typst")]
 fn typst_install_row(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
     d.typst_install_tick();
     let Some(entry) = d.typst_entry() else { return };
@@ -387,11 +408,8 @@ fn typst_install_row(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> 
     }
 }
 
-#[cfg(not(feature = "typst"))]
-fn typst_install_row(_: &mut Ui, _: &mut ExportDialog, _: &dyn Fn(&str) -> egui::RichText, _: &mut impl FnMut(&str, egui::Response) -> egui::Response) {}
-
 /// What the engine Typst does not do, shown in its choices (TYP-004).
-pub const TYPST_LIMITS: &str = "Typst makes the PDF in Shale, without TeX. The three templates are Shale's own plain ones: the paper and look of the built-in export are not used. The fonts of the Fonts row are used; without one the text is Libertinus Serif. The lists of abbreviations and of the glossary are printed where a marker line puts them. A formula that Typst cannot read is a warning.";
+pub const TYPST_LIMITS: &str = "Typst makes the PDF with the Typst add-on, without TeX. The three templates are Shale's own plain ones: the paper and look of the built-in export are not used. The fonts of the Fonts row are used; without one the text is Libertinus Serif. The lists of abbreviations and of the glossary are printed where a marker line puts them. A formula that Typst cannot read is a warning.";
 
 /// Why Slides are not a template of a folder (TYP-005).
 pub const TYPST_SLIDES_ONE_NOTE: &str = "A folder is printed as a thesis or an article: slides take a single note";
@@ -657,7 +675,9 @@ pub fn footer(ui: &mut Ui, d: &mut ExportDialog) -> DialogResult {
     // LaTeX needs a TeX, a kind and no export running (TEX-016)
     // the built-in export of a note: none runs, here or in a dialog that was closed while it stopped (JOB-005)
     let note_free = d.latex() || d.book.is_some() || (d.note.is_none() && !d.busy.is_running(&PDF_EXPORT));
-    let ready = (!d.latex() || d.tex.as_ref().is_some_and(|t| t.can_export(&d.busy))) && d.book.as_ref().is_none_or(|b| b.can_export()) && note_free && d.fonts_wait.is_none();
+    // the engine Typst needs its add-on (EXT-227)
+    let engine_ready = d.typst().is_none() || d.typst_missing.is_none();
+    let ready = engine_ready && (!d.latex() || d.tex.as_ref().is_some_and(|t| t.can_export(&d.busy))) && d.book.as_ref().is_none_or(|b| b.can_export()) && note_free && d.fonts_wait.is_none();
     ui.horizontal(|ui| {
         let mut rec = |k: &str, r: egui::Response| -> egui::Response {
             d.rects.push((k.to_string(), r.rect));
@@ -727,7 +747,6 @@ mod tests {
     }
 
     // spec: TYP-004
-    #[cfg(feature = "typst")]
     #[test]
     fn typ_004_the_engine_typst_is_offered_for_a_note_only_and_shows_its_template_and_its_limits() {
         let (mut h, mut d) = setup(false);
@@ -750,6 +769,35 @@ mod tests {
         // a drawing has the built-in engine only
         let (_, drawing) = setup(true);
         assert!(!drawing.typst_offered() && !drawing.rects.iter().any(|r| r.0 == "engine:typst"));
+    }
+
+    // spec: EXT-227
+    #[test]
+    fn ext_227_the_typst_engine_without_the_add_on_shows_a_note_and_a_button_that_opens_the_install_and_export_stays_off() {
+        let (mut h, mut d) = setup(false);
+        h.click(&mut d, "engine:typst");
+        assert!(d.rects.iter().all(|r| r.0 != "typst-addon"), "no note while the add-on is there");
+        d.typst_missing = Some(EngineNote { addon: "typst".into(), name: "Typst".into(), off: false });
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(d.rects.iter().any(|r| r.0 == "typst-addon"), "the button of the note: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        // Export is off without the add-on, and nothing else of the dialog changed
+        h.last = DialogResult::Open;
+        h.click(&mut d, "export");
+        assert_eq!(h.last, DialogResult::Open, "a click on the disabled Export does nothing");
+        assert!(d.open_addon_asked.is_none() && d.typst() == Some("thesis"), "the choices stay");
+        h.click(&mut d, "typst-addon");
+        assert_eq!(d.open_addon_asked.take().as_deref(), Some("typst"), "the window is told to open the page of the add-on");
+        // an add-on that is installed and switched off: the same button, its page
+        d.typst_missing = Some(EngineNote { addon: "typst".into(), name: "Typst".into(), off: true });
+        h.frame(&mut d, vec![]);
+        h.click(&mut d, "typst-addon");
+        assert_eq!(d.open_addon_asked.take().as_deref(), Some("typst"));
+        // the other engines are not affected
+        h.click(&mut d, "engine:builtin");
+        assert!(d.rects.iter().all(|r| r.0 != "typst-addon"));
+        h.click(&mut d, "export");
+        assert_eq!(h.last, DialogResult::Export, "the built-in export does not need the add-on");
     }
 
     // spec: PDF-001, PDF-008, EDIT-024, PDF-019
@@ -945,7 +993,6 @@ mod tests {
     }
 
     // spec: TYP-005, BOOK-028
-    #[cfg(feature = "typst")]
     #[test]
     fn typ_005_the_dialog_of_a_folder_offers_typst_as_a_thesis_or_an_article_and_shows_its_reading_order() {
         let dir = test_dir::TestDir::new("dialog-typst-folder");
@@ -1051,7 +1098,6 @@ mod tests {
     }
 
     // spec: TYP-012
-    #[cfg(feature = "typst")]
     #[test]
     fn typ_012_the_template_list_has_no_button_without_an_entry_and_an_install_runs_as_a_task_and_says_how_it_ended() {
         use crate::digest::sha256_hex;

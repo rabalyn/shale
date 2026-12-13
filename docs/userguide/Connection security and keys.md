@@ -55,8 +55,8 @@ For you this changes nothing to set up: the same servers, the same questions abo
 
 - **A program that is too old.** This needs curl 7.84.0 (June 2022) or newer and git 2.47.0 or newer (git 2.47.0, October 2024, is the release that fixed the path of a SOCKS proxy on a unix socket, as its release notes say). With an older one Shale does not connect and says which program to update; it never falls back to a connection without the check.
 - **If the helper cannot start** (for example, no temporary folder), the program does not run and the message says why.
-- **Git LFS transfers and `git://` addresses** do not go through the helper yet and are refused with a message (LFS is planned, #1244).
-- **Windows** does not have the helper yet: curl and git keep the network access they had, limited by the kind of address (the internet, your local network or this computer), and *Settings, Help* says that the connection helper is missing. The checks of the list still apply to what Shale itself sends.
+- **Git LFS transfers keep their own network for now** (Linux and macOS). The program that moves LFS files makes its own connections and cannot use the helper yet (planned, #1244). An LFS transfer therefore runs as git did before the helper: with network access to the server and port of its remote, without the list of hosts of the helper. *Settings, Help* names this exception. `git://` addresses are refused with a message.
+- **Windows has no network for these programs yet.** There is no helper on Windows (planned, #1250), and Shale does not let curl or git use the network on their own there. Sandboxed downloads, calendars, feeds and git sync, Git LFS included, fail with a message that says so, and *Settings, Help* says that the connection helper is missing on Windows.
 
 # The log of connections
 

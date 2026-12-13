@@ -195,7 +195,12 @@ impl ShaleApp {
         for decl in &sinks {
             changed |= anchor(ui, &section_anchor(id, &format!("sink.{}", decl.id)), |ui| self.sink_ui(ui, id, decl));
         }
-        if !(addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !importers.is_empty() || !sinks.is_empty()) {
+        // the engines of the add-on, with what `engine/check` says of each (EXT-221)
+        let engines: Vec<_> = self.addons_app.engines(&self.cfg.enabled_addons).into_iter().filter(|e| e.addon == id).collect();
+        for engine in &engines {
+            anchor(ui, &section_anchor(id, &format!("engine.{}", engine.decl.id)), |ui| self.engine_ui(ui, engine));
+        }
+        if !(addon_fields::has_any(&self.addons_app, id) || has_folders || accounts || !importers.is_empty() || !sinks.is_empty() || !engines.is_empty()) {
             theme::hint(ui, tr_args("addon-page-no-settings", &[("name", entry.name.as_str())]));
         }
         changed
@@ -205,7 +210,7 @@ impl ShaleApp {
     fn addon_accounts_ui(&mut self, ui: &mut Ui, id: &str) -> (bool, bool) {
         let (root, me) = (self.vault.as_ref().map(|v| v.root.clone()), crate::git::host_name());
         let views: Vec<_> = self.addons_app.accounts_view(&self.cfg.addons, root.as_deref(), &me).into_iter().filter(|v| v.id == id).collect();
-        let actions = anchor(ui, &section_anchor(id, "accounts"), |ui| addon_accounts::show(ui, &views, self.addons_app.form_mut()));
+        let actions = anchor(ui, &section_anchor(id, "accounts"), |ui| addon_accounts::show(ui, &views, self.addons_app.form_mut(), &self.cfg.logins));
         let ctx = ui.ctx().clone();
         let mut changed = false;
         for a in actions {

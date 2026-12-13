@@ -43,6 +43,7 @@ pub(crate) mod import;
 #[cfg(test)]
 mod importer_search_tests;
 mod latex;
+pub(crate) mod logins;
 mod mail_social;
 #[cfg(test)]
 mod media_folder_ui_tests;

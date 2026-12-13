@@ -1,0 +1,46 @@
+# The manifest of the CalDAV add-on (EXT-009, EXT-094, EXT-104, EXT-192, EXT-194, EXT-197): what the host reads at install and draws.
+# It declares no network capability: the add-on reaches the server only through the host's `http/request`, with the login that the
+# host keeps (its user name in the registry of logins, its password in the keyring) and adds for this account's server (EXT-194).
+id = "caldav"
+# the name the host shows
+name = "CalDAV"
+version = "0.1.0"
+families = ["icalendar"]
+# CalDAV ships with Shale and is on at first (EXT-199)
+default_enabled = true
+
+[protocol]
+min = "1.0"
+max = "1.1"
+
+[capabilities]
+
+# The login of the account is the credential: the host builds the account's server and `Authorization: Basic` from the login of the
+# registry that the field `login` names (EXT-194). The field is no secret: it holds the login's id.
+[credential]
+field = "login"
+scheme = "basic"
+user_field = "login"
+
+# The action of the account form (EXT-059): the check of the account (CAL-019): the server is asked for its calendars and the answer
+# says how many there are, or what is wrong, in words.
+[[actions]]
+id = "check"
+label = "Check the account"
+
+# The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, `sync_on_start`, `sync_hours`, EXT-104). The account's
+# `url` is the login's: the server.
+[account_schema]
+
+[[account_schema.fields]]
+id = "login"
+label = "Server and login"
+kind = "login"
+required = true
+help = "The CalDAV server with the user name and password to sign in with. A login is kept once and other add-ons can use it too; its password is in the system's keyring and never in a file."
+
+[[account_schema.fields]]
+id = "address"
+label = "Address of the calendars"
+kind = "text"
+help = "Only when the server needs it: the address of a calendar, of the calendar home or of the principal on this server. Empty: the server's own address is asked first, then its well-known address."

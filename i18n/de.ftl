@@ -207,6 +207,15 @@ addon-page-publishing-line = Die Einstellungen von { $sink } stehen auf der Seit
 addon-page-links-refused = Nicht angezeigte Links:
 addon-page-link-refused = { $name }: { $reason }
 addon-page-links-refused-more = und { $count } weitere
+# die Engine eines PDF-Exports ist ein Add-on (EXT-227, #1026)
+engine-missing-note = Typst braucht das Add-on { $name }, das nicht installiert ist.
+engine-missing-button = Hier klicken, um die Installation und Einrichtung von { $name } zu öffnen
+engine-off-note = Typst braucht das Add-on { $name }, das ausgeschaltet ist.
+engine-off-button = Hier klicken, um { $name } einzuschalten
+addon-page-engine-line = { $name }: { $version }, Schriften: { $fonts }
+addon-page-engine-checking = { $name }: wird geprüft ...
+addon-page-engine-disabled = { $name } ist ausgeschaltet: { $reason }
+addon-page-engine-check = { $name } prüfen
 importer-page-read-from = Lesen aus
 importer-page-into-folder = In einen neuen Ordner
 importer-page-cancel = Abbrechen
@@ -376,6 +385,39 @@ graph-span-years =
     }
 graph-week-short = KW{ $number }
 
+# graph: die Beschriftungen der Jahresringe (LINK-073 bis LINK-076)
+graph-week-dated = KW { $number } · { $day }. { $month }
+graph-sticky = { $year } · { $month }
+graph-sticky-week = { $year } · { $month } · { $week }
+graph-label-out = − { $label }
+graph-label-zoom = Zoomen auf { $what }
+graph-label-zoom-out = Herauszoomen auf { $what }
+graph-label-day = { $day }. { $month } { $year }
+graph-month-short-1 = Jan.
+graph-month-short-2 = Feb.
+graph-month-short-3 = Mär.
+graph-month-short-4 = Apr.
+graph-month-short-5 = Mai
+graph-month-short-6 = Juni
+graph-month-short-7 = Juli
+graph-month-short-8 = Aug.
+graph-month-short-9 = Sept.
+graph-month-short-10 = Okt.
+graph-month-short-11 = Nov.
+graph-month-short-12 = Dez.
+graph-month-long-1 = Januar
+graph-month-long-2 = Februar
+graph-month-long-3 = März
+graph-month-long-4 = April
+graph-month-long-5 = Mai
+graph-month-long-6 = Juni
+graph-month-long-7 = Juli
+graph-month-long-8 = August
+graph-month-long-9 = September
+graph-month-long-10 = Oktober
+graph-month-long-11 = November
+graph-month-long-12 = Dezember
+
 # graph: die Schritte von Zurück und Vor (LINK-054, LINK-055)
 graph-back = Zurück: { $what }
 graph-back-none = Zurück: nichts rückgängig zu machen
@@ -438,3 +480,66 @@ note-type-clippings = Ausschnitte und Beiträge
 note-type-chats = Chat-Archive
 note-type-missing = Fehlende Notizen
 note-type-other = Sonstige
+
+# das Zugangsregister (EXT-194): Einstellungen → Add-ons → Zugänge, und die Wahl eines Zugangs in einem Konto
+settings-logins-title = Zugänge
+settings-logins-intro = Ein Zugang ist ein Server mit einem Benutzernamen, den mehr als ein Add-on nutzen kann. Das Passwort liegt im System-Schlüsselbund und wird keinem Add-on gezeigt.
+settings-logins-none = Noch kein Zugang.
+settings-logins-new = Neuer Zugang
+settings-logins-edit = Bearbeiten
+settings-logins-remove = Entfernen
+settings-logins-name = Name
+settings-logins-address = Adresse
+settings-logins-user = Benutzername
+settings-logins-password = Passwort
+settings-logins-password-keep = leer: das gespeicherte behalten
+settings-logins-save = Speichern
+settings-logins-cancel = Abbrechen
+settings-logins-form-new = Neuer Zugang
+settings-logins-form-edit = Zugang bearbeiten
+settings-logins-saved = Zugang gespeichert
+settings-logins-removed = Zugang entfernt. Sein Passwort ist aus dem Schlüsselbund gelöscht.
+login-field-none = (kein Zugang)
+login-field-new = Neuer Zugang
+login-field-edit = Bearbeiten
+
+# Kalender eines Add-ons (EXT-195, EXT-187)
+calendar-addon-missing = Dieser Kalender braucht das Add-on { $name }, das nicht installiert ist.
+calendar-addon-off = Dieser Kalender braucht das Add-on { $name }, das ausgeschaltet ist.
+
+# die Kalendereinstellungen und die Kalenderleiste (EXT-199, EXT-195, EXT-187)
+calendar-caldav-not-moved = Dieser Kalender wartet auf das CalDAV-Add-on: Er zieht dorthin um, wenn Shale mit installiertem und eingeschaltetem Add-on startet.
+calendar-pane-unavailable = Kalender, die jetzt nicht geladen werden können
+calendar-account-button = Konto
+calendar-account-hover = Server, Benutzername und Passwort dieses Kalenders sind die seines Kontos: Ändern unter Einstellungen → Add-ons
+calendar-add-heading = CalDAV-Kalender hinzufügen
+calendar-add-no-account = CalDAV ist ein Add-on, das mit Shale kommt. Legen Sie ein Konto dafür an und kommen Sie dann hierher zurück, um seine Kalender zu suchen.
+calendar-add-account = Konto
+calendar-add-account-button = CalDAV-Konto hinzufügen
+calendar-add-account-hover = Öffnet Einstellungen → Add-ons mit dem Formular für ein neues Konto. Was Sie hier geändert haben, bleibt erhalten.
+calendar-find-button = Kalender suchen
+calendar-find-hover = Den Server fragen, welche Kalender dieses Konto hat
+calendar-find-label = Suche die Kalender von { $name }…
+calendar-find-running = Die Suche nach Kalendern läuft noch.
+calendar-find-failed = Kalender konnten nicht gefunden werden: { $why }
+calendar-find-lost = die Suche nach Kalendern wurde unerwartet beendet
+calendar-find-stopped = Die Suche nach Kalendern wurde abgebrochen.
+calendar-find-found =
+    { $count ->
+        [one] { $shown } Kalender gefunden. Haken Sie die an, die hinzukommen sollen.
+       *[other] { $shown } Kalender gefunden. Haken Sie die an, die hinzukommen sollen.
+    }
+calendar-found-added = schon in der Liste
+calendar-found-add-button = Ausgewählte Kalender hinzufügen
+calendar-add-added = Hinzugefügt. Zum Speichern „Done“ drücken.
+calendar-add-note = Neue CalDAV-Kalender werden alle { $minutes } Minuten abgeglichen; ändern Sie das oben pro Kalender. Beim Speichern eines Termins wird sein Kalender sofort abgeglichen.
+
+secrets-kept-in = Passwörter werden in { $store } gespeichert.
+secrets-store-macos = dem macOS-Schlüsselbund
+secrets-store-windows = der Windows-Anmeldeinformationsverwaltung
+secrets-store-linux = dem System-Schlüsselbund
+secrets-no-keyring-linux = Kein System-Schlüsselbund gefunden (zum Nutzen secret-tool / libsecret installieren): Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-macos = Der macOS-Schlüsselbund ist nicht erreichbar: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-windows = Die Windows-Anmeldeinformationsverwaltung kann nicht genutzt werden: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-no-keyring-other = Dieses System hat in Shale keine Schlüsselbund-Unterstützung: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
+secrets-lock-failed = Das System wollte getippte Passwörter nicht im Speicher sperren ({ $limit }); sie könnten daher im Auslagerungsspeicher landen. Verschlüsseln Sie ihn.

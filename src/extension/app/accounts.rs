@@ -10,8 +10,10 @@ use super::target::target_of;
 use super::AddonsApp;
 use crate::chat::Waker;
 use crate::extension::accounts::form::{secret_fields, Form};
+use crate::extension::accounts::login_form::LoginForm;
 use crate::extension::accounts::{self, credential, model, Account};
 use crate::extension::services::propose::{Grant, Outcome as Written};
+use crate::logins::Login;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use serde_json::{json, Map, Value};
@@ -112,21 +114,27 @@ impl AddonsApp {
 
     /// Every frame: tells each started add-on which accounts it has and how a request for one is answered (EXT-005, EXT-062),
     /// when the accounts in `addons` (the settings file's table) are not the ones it was told last.
-    pub fn sync_accounts(&mut self, addons: &Map<String, Value>, settings: &VaultSettings) {
+    pub fn sync_accounts(&mut self, addons: &Map<String, Value>, registry: &[crate::logins::Login], settings: &VaultSettings) {
+        // the logins registry (EXT-194): an account that names a login is told its address and name, and its connection is made from it
+        if self.logins != registry {
+            self.logins = registry.to_vec();
+        }
+        self.runs.lock().unwrap_or_else(|e| e.into_inner()).set_accounts(addons, registry);
         for (id, running) in &mut self.hosts {
             // (the folders of the families are a table of their own, and an address-book family goes to the folder of the vault's book: a rename must
             // reach the services whatever the accounts say, EXT-114)
             running.services.set_family_folders(super::matching::family_folders(addons, id, &running.services.address_books(), settings));
             let table = addons.get(id).and_then(|t| t.get(model::KEY));
-            if running.registered.as_ref().map(Option::as_ref) == Some(table) {
+            if running.registered.as_ref().map(Option::as_ref) == Some(table) && running.registered_logins == registry {
                 continue;
             }
             let manifest = self.env.installer.manifest(id);
-            let reg = accounts::registration(addons, id, manifest.as_ref());
+            let reg = accounts::registration(addons, registry, id, manifest.as_ref());
             running.host.set_accounts(reg.ids);
             running.net.set_built(reg.built);
             running.services.set_account_folders(model::read(addons, id).into_iter().map(|a| (a.id, a.folder)).collect());
             running.registered = Some(table.cloned());
+            running.registered_logins = registry.to_vec();
         }
     }
 
@@ -250,7 +258,7 @@ impl AddonsApp {
         if let (Some(months), Some(object)) = (self.horizons.get(&form.addon), params.as_object_mut()) {
             object.insert("horizon_months".into(), json!(months));
         }
-        let invoke = InvokeParams { account: form.account.id.clone(), action: action.action.clone(), items: vec![], params, record: Some(super::target::record_of(&form.account, Some(&manifest))) };
+        let invoke = InvokeParams { account: form.account.id.clone(), action: action.action.clone(), items: vec![], params, record: Some(super::target::record_of(&accounts::logins::resolve(&form.account, &self.logins), Some(&manifest))) };
         Some((form.addon.clone(), invoke, asked))
     }
 
@@ -286,6 +294,74 @@ impl AddonsApp {
             let _ = self.claim_if_none(root, &addon, me);
         }
         true
+    }
+
+    // ---------------------------------------------------------------- the logins registry (EXT-194)
+
+    pub fn login_form(&self) -> Option<&LoginForm> {
+        self.login_form.as_ref()
+    }
+
+    pub fn login_form_mut(&mut self) -> Option<&mut LoginForm> {
+        self.login_form.as_mut()
+    }
+
+    /// A form for a new login.
+    pub fn new_login(&mut self) {
+        self.login_form = Some(LoginForm::new_login());
+    }
+
+    /// A form to edit the login `id` of `registry`.
+    pub fn edit_login(&mut self, registry: &[Login], id: &str) {
+        if let Some(l) = crate::logins::find(registry, id) {
+            self.login_form = Some(LoginForm::edit(l));
+        }
+    }
+
+    pub fn close_login_form(&mut self) {
+        self.login_form = None;
+    }
+
+    /// Checks the form of the login and starts keeping its password in the keyring; `notify` repaints the window when that has ended.
+    pub fn save_login(&mut self, registry: &[Login], notify: impl FnOnce() + Send + 'static) {
+        if let Some(form) = self.login_form.as_mut() {
+            form.save(registry, notify);
+        }
+    }
+
+    /// Every frame: takes in the end of the login form's keyring step. The login that was saved goes into `registry` (the caller saves the settings),
+    /// and an account form that is open and has no login yet takes a new one. Whether `registry` changed.
+    pub fn poll_login(&mut self, registry: &mut Vec<Login>) -> bool {
+        let Some(saved) = self.login_form.as_mut().and_then(LoginForm::poll) else { return false };
+        let new = !self.login_form.as_ref().is_some_and(|f| f.editing);
+        self.login_form = None;
+        match registry.iter_mut().find(|l| l.id == saved.id) {
+            Some(old) => *old = saved.clone(),
+            None => registry.push(saved.clone()),
+        }
+        if let Some(form) = self.form.as_mut().filter(|_| new) {
+            let blank = form.account.values.get(crate::logins::FIELD).and_then(Value::as_str).is_some_and(str::is_empty);
+            if blank {
+                form.account.values.insert(crate::logins::FIELD.to_string(), json!(saved.id));
+            }
+        }
+        true
+    }
+
+    /// Removes the login `id` from `registry` and its password from the keyring (on a thread of its own: a keyring may ask for a password), unless an
+    /// account uses it: then the reason names the accounts. Whether `registry` changed.
+    pub fn remove_login(&mut self, addons: &Map<String, Value>, registry: &mut Vec<Login>, id: &str) -> Result<bool, String> {
+        if let Some(why) = accounts::logins::removal_blocked(addons, id) {
+            return Err(why);
+        }
+        let before = registry.len();
+        registry.retain(|l| l.id != id);
+        if registry.len() == before {
+            return Ok(false);
+        }
+        let id = id.to_string();
+        crate::jobs::run(move || crate::logins::clear(&id), |_| {});
+        Ok(true)
     }
 
     // ---------------------------------------------------------------- removal
@@ -356,6 +432,8 @@ impl AddonsApp {
 
     fn sync_with(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, (confirmed, manual): (bool, bool), env: &RunEnv) -> Result<(), String> {
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
+        // (an account that names a login is told the login's address and name, EXT-194)
+        let record = accounts::logins::resolve(&record, &self.logins);
         // the matching of the add-on's contacts writes notes the run would write: a run waits for it (EXT-115)
         if self.matching.running(id) {
             return Err("the matching of the contacts with your address book is running: a sync waits for it".to_string());
@@ -443,7 +521,7 @@ impl AddonsApp {
                 action: job.action.clone(),
                 account: Some(account.id.clone()),
                 vault: Some(super::target::vault_id(vault)),
-                record: Some(super::target::record_of(&account, manifest.as_ref())),
+                record: Some(super::target::record_of(&accounts::logins::resolve(&account, &self.logins), manifest.as_ref())),
             };
             let waker = waker.clone();
             let started = self.scheduler.prune(requester, id, params, move || waker());

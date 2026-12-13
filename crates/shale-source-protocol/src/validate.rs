@@ -183,6 +183,7 @@ impl Validate for Manifest {
         }
         crate::v1::check_sinks(&self.sinks)?;
         crate::v1::check_importers(&self.importers)?;
+        crate::v1::check_engines(&self.engines)?;
         if let Some(a) = &self.account_schema {
             a.validate()?;
             // (a row action is an action of this manifest, EXT-104)
@@ -216,6 +217,18 @@ impl Validate for Collection {
         if let Some(t) = &self.sync_token {
             check_text("collection.sync_token", t, MAX_TEXT)?;
         }
+        if let Some(c) = &self.color {
+            let hex = c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit());
+            if !hex {
+                return Err(fail("collection.color", "is not #RRGGBB"));
+            }
+        }
+        if let Some(u) = &self.url {
+            check_text("collection.url", u, MAX_TEXT)?;
+            if u.chars().any(char::is_control) {
+                return Err(fail("collection.url", "has a control character"));
+            }
+        }
         Ok(())
     }
 }
@@ -233,6 +246,9 @@ impl Validate for Item {
         check_texts("item.envelope.tags", &e.tags, MAX_SMALL_LIST)?;
         for key in [&e.thread_key, &e.reply_to].into_iter().flatten() {
             check_id("item.envelope.thread_key", key)?;
+        }
+        if let Some(v) = &e.version {
+            check_id("item.envelope.version", v)?;
         }
         if let Some(b) = &self.body {
             check_id("item.body.id", &b.id)?;
@@ -375,6 +391,7 @@ mod tests {
             account_schema: None,
             sinks: vec![],
             importers: vec![],
+            engines: vec![],
             templates: vec![],
             links: vec![],
             default_enabled: false,
@@ -579,7 +596,30 @@ mod tests {
         assert!(Usage { id: "u".into(), label: "l".repeat(MAX_TEXT + 1), bytes: 1, retention: false }.validate().is_err());
         assert!(Usage { id: "u".into(), label: "l".into(), bytes: 1, retention: false }.validate().is_ok());
         assert!(Account { id: String::new(), display: "x".into(), status: crate::v1::AccountStatus::Ok, login: None }.validate().is_err());
-        let col = Collection { id: "c".into(), account: "a".into(), kind: crate::v1::CollectionKind::Feed, name: "n".into(), parent: Some(String::new()), counts: Default::default(), caps: Default::default(), sync_token: None };
+        let col = Collection {
+            id: "c".into(),
+            account: "a".into(),
+            kind: crate::v1::CollectionKind::Feed,
+            name: "n".into(),
+            parent: Some(String::new()),
+            counts: Default::default(),
+            caps: Default::default(),
+            sync_token: None,
+            color: None,
+            url: None,
+        };
         assert_eq!(col.validate().unwrap_err().field, "collection.parent");
+        // spec: EXT-192: the colour is #RRGGBB, the address has no control character, a version is an id
+        let ok = Collection { parent: None, ..col };
+        assert!(Collection { color: Some("#336699".into()), url: Some("https://dav.example/c/".into()), ..ok.clone() }.validate().is_ok());
+        for c in ["336699", "#33669", "#33669g", "red"] {
+            assert_eq!(Collection { color: Some(c.into()), ..ok.clone() }.validate().unwrap_err().field, "collection.color", "{c}");
+        }
+        assert_eq!(Collection { url: Some("https://x/\n".into()), ..ok }.validate().unwrap_err().field, "collection.url");
+        let mut it = item("i");
+        it.envelope.version = Some(String::new());
+        assert_eq!(it.validate().unwrap_err().field, "item.envelope.version");
+        it.envelope.version = Some("\"e1\"".into());
+        assert!(it.validate().is_ok());
     }
 }

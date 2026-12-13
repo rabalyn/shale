@@ -194,7 +194,7 @@ jobs:
 
       # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
       - name: Clippy without the Matrix client
-        run: cargo clippy --all-targets --locked --no-default-features --features typst -- -D warnings
+        run: cargo clippy --all-targets --locked --no-default-features -- -D warnings
 
       # the seeding tool of the Matrix test stack is a crate of its own, checked by nothing else (CHAT-240)
       - name: Clippy of the Matrix seeding tool
@@ -520,7 +520,7 @@ jobs:
           # and the TeX image built again from the current TeX Live, so upstream breakage shows up within a week (ADR-0020, ADR-0026); only the weekly run:
           SHALE_ENV_TESTS_TEX_REFRESH: ${{ github.event_name == 'schedule' && 'yes' || 'no' }}
           # explicit and narrower than the all_suites default of `run`: the extension (#872), UI-test and XWiki stacks are untried on the runner; scripts/land.sh runs them
-          SHALE_ENV_TESTS_SUITES: calendar::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests
+          SHALE_ENV_TESTS_SUITES: addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests
           # the cargo builds (warm-up, seeding tool, Zammad helper) finish before any server stack starts: rustc was killed (SIGKILL,
           # probably out of memory) while it built next to the running stacks on the arm64 runner (#1087)
           SHALE_ENV_TESTS_BUILD_FIRST: 'yes'

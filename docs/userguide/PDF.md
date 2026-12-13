@@ -650,8 +650,11 @@ A kind that cannot be read is shown in red in the list of sets with the reason.
 # Typst export: a note or a folder without TeX
 
 Open the export dialog of a note (**⋯ → Export to PDF…**) or of a folder and choose **Typst** at the top, next to
-**Built-in** and **LaTeX template**. Typst is a typesetting program that is part of Shale: the PDF is
-made inside the app in a fraction of a second, with no TeX Live to install and no download. A board
+**Built-in** and **LaTeX template**. Typst is a typesetting program that comes as an **add-on**, the **Typst** add-on
+(Settings → Add-ons → Typst): the PDF is made by the add-on, shut in its sandbox, in a few seconds, with no TeX Live to install and
+no download. The add-on is **not installed until you choose to**: while it is missing or switched off, the dialog says so under the
+engine choice with a button (**Click here to open the install and setup of Typst**, or **Click here to enable Typst**) that opens the
+add-on's page, and **Export** stays off for Typst only (the other engines and your note are untouched). A board
 and a drawing have no Typst choice.
 
 - **Template**: **Thesis** (a book: the first `#` heading is the title, `##` a chapter, with a title page and
@@ -687,9 +690,10 @@ and a drawing have no Typst choice.
   so the books of their own share the one at the end (a key that two of their `.bib` files define differently is an error that
   names it), and a link `[[Note]]` to another note of the book jumps to its chapter (a link to a note outside the book prints its text). From the command line:
   `shale export pdf Thesis -o thesis.pdf --engine typst`.
-- **What the Typst export leaves out, with a warning.** Only pictures of the vault itself are printed (a picture outside the vault, or one reached through a link, is left out), and from the web only those Shale fetched itself (and no PDF or SVG file from outside the vault); a picture over 64 MB is left out too. Only links to `http`, `https`, `mailto`, `tel` and places in the document are links in the PDF: any other address (a `file:` address, a path, `javascript:`) prints its link text. A compile that takes more than 60 seconds stops with an error, and Cancel stops the wait.
-- The release is about 33 MB larger because Typst is built in; the decision is in the Typst record
-  (ADR-0053).
+- **What the Typst export leaves out, with a warning.** Only pictures of the vault itself are printed (a picture outside the vault, or one reached through a link, is left out), and from the web only those Shale fetched itself (and no PDF or SVG file from outside the vault); a picture over 64 MB is left out too. Only links to `http`, `https`, `mailto`, `tel` and places in the document are links in the PDF: any other address (a `file:` address, a path, `javascript:`) prints its link text. A compile that takes more than 60 seconds is ended with an error, and Cancel ends it too: the add-on is a program of its own, so nothing is left running.
+- Typst is an add-on because the compiler is large: Shale without it is about 25 MB smaller. Pictures and fonts you chose are handed to the add-on as links to
+  your own files where the system allows it, not as copies; the add-on sees only the files of this one export, no vault, no network and no other program. On Windows and macOS
+  the add-on runs inside Shale for now, without that confinement. The decisions are in the Typst records (ADR-0053, ADR-0073).
 
 # LaTeX export: a note through a template
 

@@ -89,7 +89,7 @@ fn ext_076_the_scanner_finds_files_sockets_processes_environment_and_threads() {
     assert!(io_uses(&code("use std::io::{BufRead, Write};\nuse std::sync::mpsc;\nuse std::collections::HashMap;\n")).is_empty(), "the Read and Write traits and channels are not I/O");
 }
 
-// spec: EXT-076
+// spec: EXT-076, EXT-190
 #[test]
 fn ext_076_the_protocol_crate_does_no_io() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

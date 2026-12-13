@@ -77,6 +77,52 @@ fn sec_060_a_run_never_gets_the_temp_folder_of_the_process_only_its_own_private_
     assert!(policy.write.contains(&own), "{:?}", policy.write);
 }
 
+// spec: SEC-071
+#[test]
+fn sec_071_an_lfs_transfer_keeps_the_policy_of_the_remote_with_its_network_and_the_other_calls_do_not_count_as_lfs() {
+    let git = Git::default();
+    let dir = Path::new("/work/vault");
+    let plan = |args: &[&str]| {
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        plan(&git, dir, &args)
+    };
+    let lfs = plan(&["lfs", "push", "https://git.example.org:8443/a.git", "main"]);
+    assert!(lfs.lfs_transfer && lfs.policy.network, "the exception has the network of the remote");
+    assert!(lfs.policy.ports.contains(&8443), "by the port of the remote: {:?}", lfs.policy.ports);
+    assert_eq!(lfs.server.as_ref().map(|s| (s.host.as_str(), s.port)), Some(("git.example.org", 8443)));
+    for call in [&["fetch", "https://git.example.org/a.git"][..], &["push", "https://git.example.org/a.git", "main"], &["lfs", "ls-files"], &["status"]] {
+        assert!(!plan(call).lfs_transfer, "{call:?} is no LFS transfer");
+    }
+}
+
+// spec: SEC-071
+#[cfg(unix)]
+#[test]
+fn sec_071_an_lfs_transfer_starts_with_its_own_network_and_no_broker_on_linux_and_macos() {
+    let git = Git::default();
+    let args: Vec<&OsStr> = ["lfs", "push", "https://git.example.org/a.git", "main"].iter().map(OsStr::new).collect();
+    let lfs = plan(&git, Path::new("/work/vault"), &args);
+    let (_, broker) = git.start(&lfs).expect("an LFS transfer starts");
+    assert!(broker.is_none(), "no broker endpoint: git-lfs cannot use a proxy on a unix socket (#1244)");
+}
+
+// spec: SEC-067, SEC-071
+#[test]
+fn sec_067_where_there_is_no_broker_a_remote_call_and_an_lfs_transfer_have_no_network() {
+    let git = Git::default();
+    let remote = |args: &[&str]| {
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        plan(&git, Path::new("/work/vault"), &args)
+    };
+    let local = remote(&["status"]);
+    assert!(git.start(&local).is_ok(), "a call with no network is as it is on every system");
+    if !crate::sandbox::BROKERED {
+        for call in [&["fetch", "https://git.example.org/a.git"][..], &["lfs", "pull", "https://git.example.org/a.git"]] {
+            assert_eq!(git.start(&remote(call)).err().as_deref(), Some(crate::program::NO_BROKER), "{call:?}");
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod real {
     use super::*;

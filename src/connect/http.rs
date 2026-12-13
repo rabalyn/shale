@@ -77,13 +77,6 @@ pub struct HttpReply {
     pub x_headers: Vec<(String, String)>,
 }
 
-impl HttpReply {
-    /// The first header called `name` (case does not matter).
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
-    }
-}
-
 /// The name of a header the caller may not send, when `name` is one: a login, or a name that is not a header name.
 fn refused_header(name: &str) -> Option<String> {
     let n = name.trim();

@@ -7240,7 +7240,9 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "shale-addon-caldav",
  "shale-addon-dokuwiki",
+ "shale-addon-typst",
  "shale-addon-xwiki",
  "shale-addon-zammad",
  "shale-source-protocol",
@@ -7255,9 +7257,7 @@ dependencies = [
  "tracing-subscriber",
  "two-face 0.4.5",
  "two-face 0.5.2+bat-0.26.1",
- "typst",
- "typst-layout",
- "typst-pdf",
+ "typst-syntax",
  "unicode-normalization",
  "unicode-segmentation",
  "wayland-backend",
@@ -7267,6 +7267,18 @@ dependencies = [
  "winit",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "shale-addon-caldav"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shale-source-protocol",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
@@ -7280,6 +7292,20 @@ dependencies = [
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
+]
+
+[[package]]
+name = "shale-addon-typst"
+version = "0.1.0"
+dependencies = [
+ "epaint_default_fonts",
+ "serde_json",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
+ "typst",
+ "typst-layout",
+ "typst-pdf",
 ]
 
 [[package]]
@@ -7314,6 +7340,7 @@ dependencies = [
 name = "shale-source-protocol"
 version = "0.1.0"
 dependencies = [
+ "roxmltree 0.20.0",
  "serde",
  "serde_json",
  "toml 1.2.1+spec-1.1.0",

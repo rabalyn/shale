@@ -42,7 +42,7 @@ impl HeadlessBrowser {
 
     /// Whether `curl` is there (the tests need it, like the mail tests).
     pub(super) fn available() -> bool {
-        Command::new("curl").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+        crate::test_net::curl_usable()
     }
 
     /// Do what a person does with `start` until the answer arrives on this computer. Ok(the answer's address

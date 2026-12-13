@@ -208,6 +208,15 @@ addon-page-publishing-line = The settings of { $sink } are on the page of its ad
 addon-page-links-refused = Links not shown:
 addon-page-link-refused = { $name }: { $reason }
 addon-page-links-refused-more = and { $count } more
+# the engine of a PDF export is an add-on (EXT-227, #1026)
+engine-missing-note = Typst needs the { $name } add-on, which is not installed.
+engine-missing-button = Click here to open the install and setup of { $name }
+engine-off-note = Typst needs the { $name } add-on, which is switched off.
+engine-off-button = Click here to enable { $name }
+addon-page-engine-line = { $name }: { $version }, fonts: { $fonts }
+addon-page-engine-checking = { $name }: checking...
+addon-page-engine-disabled = { $name } is disabled: { $reason }
+addon-page-engine-check = Check { $name }
 importer-page-read-from = Read from
 importer-page-into-folder = Into a new folder
 importer-page-cancel = Cancel
@@ -377,6 +386,39 @@ graph-span-years =
     }
 graph-week-short = W{ $number }
 
+# graph: the labels of the year rings (LINK-073 to LINK-076)
+graph-week-dated = W{ $number } · { $day } { $month }
+graph-sticky = { $year } · { $month }
+graph-sticky-week = { $year } · { $month } · { $week }
+graph-label-out = − { $label }
+graph-label-zoom = Zoom to { $what }
+graph-label-zoom-out = Zoom out to { $what }
+graph-label-day = { $day } { $month } { $year }
+graph-month-short-1 = Jan
+graph-month-short-2 = Feb
+graph-month-short-3 = Mar
+graph-month-short-4 = Apr
+graph-month-short-5 = May
+graph-month-short-6 = Jun
+graph-month-short-7 = Jul
+graph-month-short-8 = Aug
+graph-month-short-9 = Sep
+graph-month-short-10 = Oct
+graph-month-short-11 = Nov
+graph-month-short-12 = Dec
+graph-month-long-1 = January
+graph-month-long-2 = February
+graph-month-long-3 = March
+graph-month-long-4 = April
+graph-month-long-5 = May
+graph-month-long-6 = June
+graph-month-long-7 = July
+graph-month-long-8 = August
+graph-month-long-9 = September
+graph-month-long-10 = October
+graph-month-long-11 = November
+graph-month-long-12 = December
+
 # graph: the steps of Back and Forward (LINK-054, LINK-055)
 graph-back = Back: { $what }
 graph-back-none = Back: nothing to undo
@@ -439,3 +481,66 @@ note-type-clippings = Clippings and posts
 note-type-chats = Chat archives
 note-type-missing = Missing notes
 note-type-other = Other
+
+# the logins registry (EXT-194): Settings → Add-ons → Logins, and the choice of a login in an account
+settings-logins-title = Logins
+settings-logins-intro = A login is a server and a user name that more than one add-on can use. The password is kept in the system keyring and is never shown to an add-on.
+settings-logins-none = No login yet.
+settings-logins-new = New login
+settings-logins-edit = Edit
+settings-logins-remove = Remove
+settings-logins-name = Name
+settings-logins-address = Address
+settings-logins-user = User name
+settings-logins-password = Password
+settings-logins-password-keep = empty: keep the stored one
+settings-logins-save = Save
+settings-logins-cancel = Cancel
+settings-logins-form-new = New login
+settings-logins-form-edit = Edit the login
+settings-logins-saved = Saved the login
+settings-logins-removed = Removed the login. Its password is gone from the keyring.
+login-field-none = (no login)
+login-field-new = New login
+login-field-edit = Edit
+
+# calendars of an add-on (EXT-195, EXT-187)
+calendar-addon-missing = This calendar needs the add-on { $name }, which is not installed.
+calendar-addon-off = This calendar needs the add-on { $name }, which is switched off.
+
+# the calendar settings and the calendar pane (EXT-199, EXT-195, EXT-187)
+calendar-caldav-not-moved = This calendar is waiting for the CalDAV add-on: it moves there when Shale starts with the add-on installed and switched on.
+calendar-pane-unavailable = Calendars that cannot be loaded now
+calendar-account-button = Account
+calendar-account-hover = The server, user name and password of this calendar are those of its account: change them in Settings → Add-ons
+calendar-add-heading = Add CalDAV calendars
+calendar-add-no-account = CalDAV is an add-on that ships with Shale. Add an account of it, then come back here to find its calendars.
+calendar-add-account = Account
+calendar-add-account-button = Add a CalDAV account
+calendar-add-account-hover = Opens Settings → Add-ons with the form of a new account. What you changed here is kept.
+calendar-find-button = Find calendars
+calendar-find-hover = Ask the server which calendars this account has
+calendar-find-label = Looking for the calendars of { $name }…
+calendar-find-running = The look for calendars is still running.
+calendar-find-failed = Could not find calendars: { $why }
+calendar-find-lost = the look for calendars stopped unexpectedly
+calendar-find-stopped = The look for calendars was stopped.
+calendar-find-found =
+    { $count ->
+        [one] Found { $shown } calendar. Tick the ones to add.
+       *[other] Found { $shown } calendars. Tick the ones to add.
+    }
+calendar-found-added = in the list
+calendar-found-add-button = Add selected calendars
+calendar-add-added = Added. Press Done to save.
+calendar-add-note = New CalDAV calendars sync every { $minutes } minutes; change it per calendar above. Saving an event syncs its calendar right away.
+
+secrets-kept-in = Passwords are kept in { $store }.
+secrets-store-macos = the macOS Keychain
+secrets-store-windows = the Windows Credential Manager
+secrets-store-linux = the system keyring
+secrets-no-keyring-linux = No system keyring found (install secret-tool / libsecret to use one): passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-macos = The macOS Keychain cannot be reached: passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-windows = The Windows Credential Manager cannot be used: passwords are stored in the settings file, readable only by you.
+secrets-no-keyring-other = This system has no keyring support in Shale: passwords are stored in the settings file, readable only by you.
+secrets-lock-failed = The system would not lock typed passwords into memory ({ $limit }), so they could end up in swap; use encrypted swap.

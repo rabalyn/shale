@@ -139,16 +139,16 @@ impl Git {
     }
 
     /// The command of a call under `plan`: a call with no network as it is, a remote call without a network and with the endpoint of its
-    /// connection broker (SEC-071, fail closed: a git too old to use it, an address that is not understood, a broker that does not
-    /// start, and LFS transfers, which git-lfs makes itself, are errors with the reason and git does not run). Windows keeps the network
-    /// of the policy (ADR-0065 5.11).
+    /// connection broker (SEC-071, fail closed: a git too old to use it, an address that is not understood and a broker that does not
+    /// start are errors with the reason and git does not run). The named exception is an LFS transfer on Linux and macOS: git-lfs makes
+    /// its own connections and cannot use a proxy on a unix socket, so it runs as it did before the broker, with the network by the
+    /// kind of address and the port of the remote (`plan.policy`) and no broker, until #1244. Where there is no broker (Windows,
+    /// #1250) a remote call has no network: the error says so (SEC-067).
     fn start(&self, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
-        if !plan.policy.network || !crate::sandbox::BROKERED {
+        if !plan.policy.network || (plan.lfs_transfer && crate::sandbox::BROKERED) {
             return Ok((crate::program::confined(&self.program, &plan.policy), None));
         }
-        if plan.lfs_transfer {
-            return Err("LFS goes through the connection broker later (#1244), so git does not use the network for LFS transfers".into());
-        }
+        crate::program::need_broker(crate::sandbox::BROKERED)?;
         let server = plan.server.as_ref().ok_or("the address of the remote is not one Shale connects to (a folder, git:// or not understood), so git does not use the network")?;
         self.broker_version_ok()?;
         let mut link = crate::program::Link::new("git", crate::grant::Grant::new().own(&server.host, &[server.port]));
@@ -159,7 +159,7 @@ impl Git {
             policy.read.extend(std::env::current_exe().iter().flat_map(|exe| crate::sandbox::policies::install_dirs(exe)));
         }
         let (c, endpoint) = crate::program::confined_net(&self.program, &policy, &link)?;
-        Ok((c, endpoint.map(|socket| Brokered { socket, ssh: server.ssh })))
+        Ok((c, Some(Brokered { socket: endpoint, ssh: server.ssh })))
     }
 
     /// Whether this git keeps the path of `http.proxy=socks5h://localhost/<socket>` (SEC-071): asked once per program.

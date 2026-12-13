@@ -211,6 +211,12 @@ mod boards;
 mod busy_jobs;
 #[cfg(test)]
 mod calendar_action_tests;
+mod calendar_addon;
+#[cfg(test)]
+mod calendar_addon_tests;
+mod calendar_link;
+#[cfg(test)]
+mod calendar_link_tests;
 pub(crate) mod callout_fold;
 #[cfg(test)]
 mod callout_ui_tests;
@@ -233,6 +239,7 @@ mod docx_export;
 mod drops;
 #[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
+pub(crate) mod engine_check;
 pub(crate) mod export_fonts;
 mod formula_pick;
 mod git_ask;
@@ -273,6 +280,9 @@ mod lfs_convert;
 mod link_preview;
 mod mail;
 mod media_index;
+mod migrate_caldav;
+#[cfg(test)]
+mod migrate_caldav_tests;
 mod outside_copy;
 mod property_edit;
 #[cfg(test)]
@@ -291,6 +301,7 @@ mod shared_edit;
 #[cfg(test)]
 mod shared_edit_tests;
 mod trash_ui;
+mod typst_engine;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod capture;
 mod chat;
@@ -978,9 +989,15 @@ impl ShaleApp {
         // (a screenshot run has no one to wait for the load: it reads the vault here)
         crate::sinks::new_note::register();
         crate::addon_templates::register();
+        // the zones and the clock of this computer for the iCalendar module, before any event is read or made (EXT-190)
+        crate::calendar::ics::register_zones();
         let mut app = Self::build_with(opts, persist, persist.then_some(&cc.egui_ctx));
         // the one place the machine is read for the keyboard layout (KEY-066): `build`, which the tests use, has US
         app.default_layout = crate::keymap_view::default_layout();
+        // the calendars of an add-on are loaded and written through the extension host (EXT-195)
+        app.install_calendar_link();
+        // the CalDAV calendars of an older Shale move to the add-on, once (EXT-196)
+        app.migrate_caldav();
         // a screenshot run keeps the layout it starts with, so the pictures do not depend on what the keyboard is set to
         app.layout_follow = persist.then(|| crate::keymap_view::Follower::new(app.default_layout));
         if scripted {
@@ -1064,6 +1081,8 @@ impl ShaleApp {
     pub fn build(opts: Options, persist: bool) -> Self {
         crate::sinks::new_note::register();
         crate::addon_templates::register();
+        // the zones and the clock of this computer for the iCalendar module, before any event is read or made (EXT-190)
+        crate::calendar::ics::register_zones();
         let app = Self::build_with(opts, persist, None);
         #[cfg(test)]
         let app = app.with_silent_machine();
@@ -1076,6 +1095,8 @@ impl ShaleApp {
     pub(crate) fn build_test_window(opts: Options, persist: bool, window: &egui::Context) -> Self {
         crate::sinks::new_note::register();
         crate::addon_templates::register();
+        // the zones and the clock of this computer for the iCalendar module, before any event is read or made (EXT-190)
+        crate::calendar::ics::register_zones();
         Self::build_with(opts, persist, Some(window)).with_silent_machine()
     }
 
@@ -3172,18 +3193,14 @@ impl ShaleApp {
                 Err(e) => self.toast(e),
             },
             CalAction::Notice(m) => self.toast(m),
-            CalAction::NewEventAt(start) => {
-                let srcs = &self.calendar.sources;
-                let target = self.cal.last_event_calendar.as_ref().and_then(|id| srcs.iter().find(|s| s.id == *id)).or_else(|| srcs.iter().find(|s| s.enabled)).or_else(|| srcs.first()).map(|s| s.id.clone());
-                match target {
-                    Some(id) => {
-                        let mut d = crate::calendar::dialog::EventDialog::new_at(id, start);
-                        d.week_monday = self.cfg.calendar.week_starts_monday;
-                        self.modal = Some(Modal::event(d));
-                    }
-                    None => self.open_calendar_settings(),
+            CalAction::NewEventAt(start) => match self.event_calendar(None) {
+                Some(id) => {
+                    let mut d = crate::calendar::dialog::EventDialog::new_at(id, start);
+                    d.week_monday = self.cfg.calendar.week_starts_monday;
+                    self.modal = Some(Modal::event(d));
                 }
-            }
+                None => self.open_calendar_settings(),
+            },
             CalAction::Edit(occ) => {
                 let found = self.calendar.sources.get(occ.source).map(|s| s.id.clone()).zip(self.calendar.event(&occ).cloned());
                 if let Some((sid, ev)) = found {
@@ -3227,7 +3244,8 @@ impl ShaleApp {
     }
 
     pub fn open_calendar_settings(&mut self) {
-        self.modal = Some(Modal::calendars(crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.calendar.week_starts_monday)));
+        let dialog = crate::calendar::dialog::CalendarDialog::new(self.cfg.calendars.clone(), self.cfg.calendar.week_starts_monday).with_accounts(self.calendar.calendar_accounts());
+        self.modal = Some(Modal::calendars(dialog));
     }
 
     /// Apply a calendar settings dialog action. Returns true when the dialog should close.
@@ -3235,13 +3253,22 @@ impl ShaleApp {
         use crate::calendar::dialog::CalDialogAction;
         match a {
             CalDialogAction::Done => {
-                self.cfg.calendars = d.sources.clone();
-                self.cfg.calendar.week_starts_monday = d.week_monday;
-                self.calendar.set_sources(self.cfg.calendars.clone());
-                self.save_config();
+                self.keep_calendar_dialog(d);
                 true
             }
             CalDialogAction::Cancel => true,
+            // the list of the dialog is kept (saved as with Done), then the page of the add-on opens (EXT-187, EXT-199)
+            CalDialogAction::OpenAddon(id) => {
+                self.keep_calendar_dialog(d);
+                self.open_addon_page(&id, None);
+                true
+            }
+            CalDialogAction::AddAccount(id) => {
+                self.keep_calendar_dialog(d);
+                self.open_addon_page(&id, None);
+                self.addons_app.add_account(&id);
+                true
+            }
             CalDialogAction::Refresh => {
                 self.calendar.set_sources(d.sources.clone());
                 self.calendar.reload_local();
@@ -3360,9 +3387,11 @@ impl ShaleApp {
         let Some(fonts) = self.export_fonts_ask(d, top) else { return Ok(()) };
         let font_note = d.font_values();
         let (typst, opts) = (d.typst(), d.opts.clone());
+        // the Typst add-on compiles it: without it the dialog says so and nothing is lost (EXT-227)
+        let engine = if typst.is_some() { Some(self.typst_ticket(d)?) } else { None };
         let book = d.book.as_mut().ok_or("This is not the export of a folder")?;
         let ctx = ctx.clone();
-        if !book.start(root, crate::pdf::export::ExportOptions { fonts: Some(fonts), font_note, typst, ..opts }, move || ctx.request_repaint()) {
+        if !book.start(root, crate::pdf::export::ExportOptions { fonts: Some(fonts), font_note, typst, engine, ..opts }, move || ctx.request_repaint()) {
             return Err("Another PDF export is still running".into());
         }
         self.remember_export_engine(false, d);
@@ -3396,6 +3425,7 @@ impl ShaleApp {
                 None => return Ok(()),
             }
         };
+        let engine = if d.typst().is_some() { Some(self.typst_ticket(d)?) } else { None };
         let v = self.vault.as_ref().ok_or("No vault is open")?;
         let (what, opts) = if d.drawing {
             let scene = match self.drawings.get(&d.rel) {
@@ -3404,7 +3434,7 @@ impl ShaleApp {
             };
             (What::Drawing(Box::new(scene)), d.opts.clone())
         } else {
-            (What::Note(self.note_text(&d.rel)), crate::pdf::export::ExportOptions { column: self.editor_column(&d.rel), fonts, font_note: d.font_values(), typst: d.typst(), ..d.opts.clone() })
+            (What::Note(self.note_text(&d.rel)), crate::pdf::export::ExportOptions { column: self.editor_column(&d.rel), fonts, font_note: d.font_values(), typst: d.typst(), engine, ..d.opts.clone() })
         };
         let work = Work { root: v.root.clone(), rel: d.rel.clone(), name: d.name.clone(), opts, what };
         let ctx = ctx.clone();

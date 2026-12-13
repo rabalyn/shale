@@ -14,6 +14,7 @@
 //! * [`services`]: the services a started add-on is served (`vault/propose`, `vault/list`, `vault/retire`, `vault/state`, the files of a
 //!   proposal through the spool), bound to the open vault; [`target`]: what a run says about the vault and the account.
 //! * [`links`]: the links the manifests (and the index) ask the host to draw at its places, read, checked and ordered (EXT-238 to EXT-242).
+//! * [`runs`]: a call of an add-on that a job makes on its own thread, with the account's connection and record (EXT-195, the calendars of an add-on).
 //! * [`wired`]: what a running add-on reports (its index, notifications, long tasks and caches) reaches the search, the
 //!   notification bus, the busy list and the data usage, through registries that grow while the app runs (EXT-091).
 //!
@@ -31,6 +32,7 @@ pub mod links;
 pub(crate) mod matching;
 pub mod page;
 pub mod requires;
+pub mod runs;
 pub mod scheduler;
 pub mod services;
 pub mod target;
@@ -200,6 +202,8 @@ struct Running {
     net: Arc<NetService>,
     /// The accounts the add-on was told last: the list as the settings file held it (none: not told yet).
     registered: Option<Option<Value>>,
+    /// The logins registry as the add-on's accounts were made from it last (EXT-194): a login that was edited makes a new registration.
+    registered_logins: Vec<crate::logins::Login>,
     /// The services of this add-on, bound to the open vault (EXT-057, EXT-101 to EXT-103).
     services: Arc<Services>,
 }
@@ -218,6 +222,13 @@ pub struct AddonsApp {
     pub settings: settings::Settings,
     /// The form of the account that is added or edited on Settings → Add-ons (EXT-104).
     form: Option<Form>,
+    /// The logins registry (EXT-194) as the window last told it: the accounts that name a login are told its address and name, and their connections
+    /// are made from its user name and the keyring's password.
+    logins: Vec<crate::logins::Login>,
+    /// What the runner of one-off calls is told: the add-ons that are installed and on, their accounts and the logins (EXT-195).
+    runs: Arc<std::sync::Mutex<runs::Table>>,
+    /// The form of the login that is added or edited on Settings → Add-ons (EXT-194).
+    login_form: Option<super::accounts::login_form::LoginForm>,
     /// The syncs of the accounts (EXT-105).
     scheduler: Scheduler,
     /// The matching of the contacts of the address-book families with the own address books (EXT-115).
@@ -240,6 +251,8 @@ pub struct AddonsApp {
     pending: bool,
     /// The pushes and checks of the sinks and what the page of Settings → Publishing keeps of them (EXT-133, EXT-140).
     pub sinks: super::sink::state::SinksState,
+    /// The checks of the engines of the installed add-ons, which their pages draw (EXT-221).
+    pub engine_checks: super::engine::state::Checks,
     /// The installer's list and manifests, kept (EXT-155): the installer in `env` is this one.
     cached: Rc<Cached>,
     /// Every sink of every installed add-on, with its add-on's name, built from `cached` when its generation changed (EXT-155).
@@ -272,6 +285,9 @@ impl AddonsApp {
             missing_views: BTreeSet::new(),
             settings,
             form: None,
+            logins: Vec::new(),
+            runs: Arc::default(),
+            login_form: None,
             scheduler: Scheduler::default(),
             matching: crate::contacts::service::Matching::default(),
             devices: None,
@@ -283,10 +299,28 @@ impl AddonsApp {
             batch_done: false,
             pending: false,
             sinks: Default::default(),
+            engine_checks: Default::default(),
             cached,
             sink_cache: RefCell::new(None),
             offered: Vec::new(),
         }
+    }
+
+    /// The runner of one-off calls of the add-ons (EXT-195): it is `Send` and `Sync`, and what it knows (which add-ons are installed and on, their accounts, the
+    /// logins) is kept up to date by [`AddonsApp::tick`] and [`AddonsApp::sync_accounts`].
+    pub fn runner(&self) -> runs::Runner {
+        let root = self.env.data_root.clone();
+        let launch_root = root.clone();
+        let launch: runs::Launch = Arc::new(move |id, helper, caps| launchers::system(launch_root.clone()).launcher(id, helper, caps));
+        runs::Runner::new(Arc::clone(&self.runs), launch, root)
+    }
+
+    /// Tells the runner which add-ons are installed (when the installer's list changed) and which are on.
+    fn refresh_runs(&mut self, enabled: &[String]) {
+        let generation = self.cached.generation();
+        let mut table = self.runs.lock().unwrap_or_else(|e| e.into_inner());
+        table.set_installed(generation, || self.installed().into_iter().filter_map(|s| Some((s.id.clone(), (self.env.installer.helper(&s.id)?, self.env.installer.manifest(&s.id)?)))).collect());
+        table.set_enabled(enabled);
     }
 
     /// The add-ons of the index that are not installed, for their pages in Settings (EXT-230).
@@ -317,6 +351,11 @@ impl AddonsApp {
         let installer = system_installer(&data_root);
         // pattern-ok: experimental add-ons are offered by a development build only (EXT-086)
         AddonsApp::new(Env { installer, launchers: launchers::system(data_root.clone()), allow_experimental: cfg!(debug_assertions), timing: Timing::default(), data_root, index_save_every: SAVE_EVERY })
+    }
+
+    /// The data folder (`userdirs::data_dir()`) the add-ons' folders are below; the input folder of an engine's compile is made in it (EXT-223).
+    pub fn data_root(&self) -> &Path {
+        &self.env.data_root
     }
 
     /// How add-ons come to this system (EXT-036, EXT-037).
@@ -455,7 +494,7 @@ impl AddonsApp {
         config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;
         host.ensure_started();
-        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, services });
+        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, registered_logins: Vec::new(), services });
         Ok(())
     }
 
@@ -570,6 +609,7 @@ impl AddonsApp {
     /// Every frame, on the UI thread, without waiting: stops what is no longer switched on (`enabled`), and returns the
     /// words for each add-on that has just fallen into a crash loop, once per crash loop (EXT-002).
     pub fn tick(&mut self, enabled: &[String]) -> Vec<String> {
+        self.refresh_runs(enabled);
         let off: Vec<String> = self.hosts.keys().filter(|id| !enabled.contains(id)).cloned().collect();
         for id in off {
             self.stop(&id);

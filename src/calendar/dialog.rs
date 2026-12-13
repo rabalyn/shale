@@ -1,12 +1,11 @@
-//! Calendar settings dialog (local calendars, CalDAV accounts and their sync intervals) and
+//! Calendar settings dialog (local calendars, the calendars of the accounts of add-ons such as CalDAV, and their sync intervals) and
 //! the event dialog (new events and changes, saved to any configured calendar).
 
 use crate::busy::{Job as BusyJob, Key};
-use crate::calendar::dav::{self, FoundCalendar};
 use crate::calendar::ics::{self, Alarm, Event, Freq, Repeat, RepeatEnd};
-use crate::calendar::store::{job_result, CalendarSource, CalendarStore, Job, SourceKind, CAL_SYNC, DEFAULT_SYNC_MINUTES, PALETTE};
+use crate::calendar::store::{job_result, CalendarAccount, CalendarSource, CalendarStore, Job, Offered, SourceKind, CAL_SYNC, DEFAULT_SYNC_MINUTES, PALETTE, STOPPED};
 use crate::clickable::ComboBoxPointer;
-use crate::http_curl::{self, Account};
+use crate::i18n::{tr, tr_args, tr_count};
 use crate::theme;
 use crate::time as t;
 use eframe::egui::{self, Rect, Sense, Ui, Vec2};
@@ -17,11 +16,15 @@ pub const DISCOVER: Key = Key::new("calendar-discover");
 
 /// The look for the calendars of an account. Dropping it, with the dialog, stops it at the next
 /// request (JOB-010, JOB-034).
-struct Discovery(BusyJob<Result<Vec<FoundCalendar>, String>>);
+struct Discovery {
+    job: BusyJob<Result<Vec<Offered>, String>>,
+    /// the account that was asked
+    account: CalendarAccount,
+}
 
 impl Drop for Discovery {
     fn drop(&mut self) {
-        self.0.cancel();
+        self.job.cancel();
     }
 }
 
@@ -30,25 +33,16 @@ pub struct CalendarDialog {
     pub sources: Vec<CalendarSource>,
     pub week_monday: bool,
     pub new_local_name: String,
-    pub dav_url: String,
-    pub dav_user: String,
-    pub dav_pass: crate::secret::Secret,
-    pub found: Vec<(FoundCalendar, bool)>,
+    /// the accounts of the add-ons that offer calendars (EXT-199); the window lists them when it opens the dialog
+    pub accounts: Vec<CalendarAccount>,
+    /// the account that "Find calendars" asks: an index of `accounts`
+    pub account: usize,
+    /// the calendars the account offers, with a tick each (and the account they are of)
+    pub found: Vec<(Offered, bool)>,
+    found_of: Option<CalendarAccount>,
     discovering: Option<Discovery>,
     pub message: Option<String>,
-    /// the CalDAV calendar being edited (CAL-032)
-    edit: Option<EditForm>,
     pub rects: Vec<(String, Rect)>,
-}
-
-/// The form of "Edit" on a CalDAV calendar (CAL-032).
-struct EditForm {
-    /// the calendar's id
-    id: String,
-    url: String,
-    user: String,
-    /// empty: keep the saved one
-    pass: crate::secret::Secret,
 }
 
 #[derive(Debug, PartialEq)]
@@ -61,213 +55,165 @@ pub enum CalDialogAction {
     FillSample(String),
     /// load this calendar again now
     SyncNow(String),
+    /// open the install and setup of this add-on in Settings → Add-ons (EXT-187); the dialog's list is kept (saved) and the dialog closes
+    OpenAddon(String),
+    /// open the form of a new account of this add-on in Settings → Add-ons (EXT-199); the dialog's list is kept (saved) and the dialog closes
+    AddAccount(String),
 }
 
 impl CalendarDialog {
     pub fn new(sources: Vec<CalendarSource>, week_monday: bool) -> Self {
-        CalendarDialog { sources, week_monday, new_local_name: String::new(), dav_url: String::new(), dav_user: String::new(), dav_pass: Default::default(), found: vec![], discovering: None, message: None, edit: None, rects: vec![] }
+        CalendarDialog { sources, week_monday, new_local_name: String::new(), accounts: vec![], account: 0, found: vec![], found_of: None, discovering: None, message: None, rects: vec![] }
+    }
+
+    /// The accounts of the add-ons that offer calendars, to find calendars of (EXT-199).
+    pub fn with_accounts(mut self, accounts: Vec<CalendarAccount>) -> Self {
+        self.accounts = accounts;
+        self
     }
 
     fn start_discovery(&mut self, store: &CalendarStore) {
-        if let Err(e) = http_curl::check_url(self.dav_url.trim()) {
-            self.message = Some(format!("Can't use this address: {e}"));
-            return;
-        }
-        let acct = Account { url: self.dav_url.trim().to_string(), username: self.dav_user.clone(), password: self.dav_pass.clone() };
-        let label = format!("Looking for the calendars of {}…", http_curl::host_of(&acct.url));
-        match store.busy.spawn_cancellable(DISCOVER, label, move |cancel| dav::discover_until(&acct, cancel).and_then(|found| if cancel.is_cancelled() { Err(dav::STOPPED.into()) } else { Ok(found) }), || {}) {
-            Some(job) => {
-                self.discovering = Some(Discovery(job));
+        let Some(account) = self.accounts.get(self.account).cloned() else { return };
+        let label = tr_args("calendar-find-label", &[("name", account.name.as_str())]);
+        match store.find_calendars(DISCOVER, &account.addon, &account.account, label) {
+            Ok(Some(job)) => {
+                self.discovering = Some(Discovery { job, account });
                 self.message = None;
             }
-            None => self.message = Some("The look for calendars is still running.".into()),
+            Ok(None) => self.message = Some(tr("calendar-find-running")),
+            Err(why) => self.message = Some(tr_args("calendar-find-failed", &[("why", why.as_str())])),
         }
     }
 
     /// Take a finished discovery. True if it finished this time.
     pub fn poll(&mut self) -> bool {
-        let Some(Discovery(job)) = &self.discovering else { return false };
-        let r = match job.try_recv() {
+        let Some(found) = &self.discovering else { return false };
+        let r = match found.job.try_recv() {
             Err(TryRecvError::Empty) => return false,
             Ok(r) => r.and_then(|r| r),
-            Err(TryRecvError::Disconnected) => Err("the look for calendars stopped unexpectedly".into()),
+            Err(TryRecvError::Disconnected) => Err(tr("calendar-find-lost")),
         };
-        self.discovering = None;
+        let Some(done) = self.discovering.take() else { return true };
+        let account = done.account.clone();
         match r {
-            Err(e) if e == dav::STOPPED => self.message = Some("The look for calendars was stopped.".into()),
+            Err(e) if e == STOPPED => self.message = Some(tr("calendar-find-stopped")),
             Ok(list) => {
-                self.message = Some(format!("Found {} calendar{}. Tick the ones to add.", list.len(), if list.len() == 1 { "" } else { "s" }));
+                self.message = Some(tr_count("calendar-find-found", list.len()));
                 self.found = list.into_iter().map(|c| (c, true)).collect();
+                self.found_of = Some(account);
             }
-            Err(e) => self.message = Some(format!("Could not find calendars: {e}")),
+            Err(e) => self.message = Some(tr_args("calendar-find-failed", &[("why", e.as_str())])),
         }
         true
     }
 
-    /// Apply the edit form (CAL-032): the calendar gets the address; a changed user name or
-    /// password also goes to the other CalDAV calendars on the same server with the same old
-    /// user name. Says what happened in `message`; a wrong address leaves the form open.
-    fn save_edit(&mut self) {
-        let Some(f) = &self.edit else { return };
-        let url = f.url.trim().to_string();
-        if let Err(e) = http_curl::check_url(&url) {
-            self.message = Some(format!("Can't use this address: {e}"));
-            return;
-        }
-        let Some((old_url, old_user)) = self.sources.iter().find(|s| s.id == f.id).and_then(|s| match &s.kind {
-            SourceKind::Caldav { url, username, .. } => Some((url.clone(), username.clone())),
-            SourceKind::Local { .. } => None,
-        }) else {
-            self.edit = None;
-            return;
-        };
-        let (new_user, new_pass) = (f.user.clone(), f.pass.clone());
-        let id = f.id.clone();
-        let mut changed = 0;
-        for s in self.sources.iter_mut() {
-            let SourceKind::Caldav { url: u, username, password } = &mut s.kind else { continue };
-            let before = (u.clone(), username.clone(), password.clone());
-            if s.id == id {
-                *u = url.clone();
-                *username = new_user.clone();
-                if !new_pass.is_empty() {
-                    *password = new_pass.clone();
-                }
-            } else if http_curl::same_server(u, &old_url) && *username == old_user {
-                *username = new_user.clone();
-                if !new_pass.is_empty() {
-                    *password = new_pass.clone();
-                }
-            }
-            if before != (u.clone(), username.clone(), password.clone()) {
-                changed += 1;
-            }
-        }
-        self.edit = None;
-        self.message = Some(match changed {
-            0 => "Nothing was changed.".into(),
-            1 => "Changed 1 calendar. Press Done to save.".into(),
-            n => format!("Changed {n} calendars on the same server and user name. Press Done to save."),
-        });
+    /// Whether the calendar is in the list already: the same account and the same calendar of it.
+    fn has(&self, account: &CalendarAccount, c: &Offered) -> bool {
+        self.sources.iter().any(|s| matches!(&s.kind, SourceKind::Addon { addon, account: a, collection } if *addon == account.addon && *a == account.account && collection.trim_end_matches('/') == c.collection.trim_end_matches('/')))
     }
 
-    fn add_caldav(&mut self, url: String, name: String, color: Option<String>) {
-        let id = format!("dav-{}-{}", t::now(), self.sources.len());
-        let color = color.unwrap_or_else(|| PALETTE[self.sources.len() % PALETTE.len()].to_string());
-        self.sources.push(CalendarSource { id, name, color, enabled: true, sync_minutes: DEFAULT_SYNC_MINUTES, kind: SourceKind::Caldav { url, username: self.dav_user.clone(), password: self.dav_pass.clone() } });
+    /// The ticked calendars of the last look go into the list, each of the account that was asked (the others are left as they are).
+    fn add_found(&mut self) {
+        let Some(account) = self.found_of.clone() else { return };
+        let picked: Vec<Offered> = self.found.iter().filter(|(c, on)| *on && !self.has(&account, c)).map(|(c, _)| c.clone()).collect();
+        for c in picked {
+            let id = format!("{}-{}-{}", account.addon, t::now(), self.sources.len());
+            let color = c.color.clone().unwrap_or_else(|| PALETTE[self.sources.len() % PALETTE.len()].to_string());
+            self.sources.push(CalendarSource {
+                id,
+                name: c.name,
+                color,
+                enabled: true,
+                sync_minutes: DEFAULT_SYNC_MINUTES,
+                kind: SourceKind::Addon { addon: account.addon.clone(), account: account.account.clone(), collection: c.collection },
+            });
+        }
+        self.found.clear();
+        self.message = Some(tr("calendar-add-added"));
     }
 }
 
-pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Option<CalDialogAction> {
-    let mut rects: Vec<(String, Rect)> = Vec::new();
-    let mut rec = |k: String, r: egui::Response| -> egui::Response {
-        rects.push((k, r.rect));
-        r
+fn muted(t: &str) -> egui::RichText {
+    egui::RichText::new(t).size(12.0).color(theme::palette().muted)
+}
+
+/// The word after a calendar's name in the "Save to" list.
+fn source_kind_word(kind: &SourceKind, read_only: bool) -> &'static str {
+    match (kind, read_only) {
+        (SourceKind::Local { .. }, _) => "local",
+        (SourceKind::Addon { .. }, true) => "add-on, read-only",
+        (SourceKind::Addon { .. }, false) => "add-on",
+        (SourceKind::Caldav { .. }, true) => "CalDAV, read-only",
+        (SourceKind::Caldav { .. }, false) => "CalDAV",
+    }
+}
+
+/// What a row of the list asked for.
+#[derive(Default)]
+struct RowOut {
+    remove: Option<usize>,
+    sample: Option<String>,
+    sync_now: Option<String>,
+    open_addon: Option<String>,
+}
+
+/// One calendar of the list: colour, shown, name, what it is with its note and button when its add-on is off or not installed (EXT-187), and its buttons.
+fn row(ui: &mut Ui, i: usize, s: &mut CalendarSource, store: &CalendarStore, rec: &mut impl FnMut(String, egui::Response) -> egui::Response, out: &mut RowOut) {
+    let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
+    let resp = crate::clickable::pointer(resp);
+    ui.painter().circle_filled(r.center(), 7.0, crate::drawing::parse_color(&s.color).unwrap_or(theme::palette().accent));
+    if rec(format!("color:{i}"), resp.on_hover_text("Click to change the colour")).clicked() {
+        let pos = PALETTE.iter().position(|c| c.eq_ignore_ascii_case(&s.color)).map(|p| p + 1).unwrap_or(0);
+        s.color = PALETTE[pos % PALETTE.len()].to_string();
+    }
+    rec(format!("enabled:{i}"), crate::clickable::pointer(ui.checkbox(&mut s.enabled, ""))).on_hover_text("Show this calendar");
+    rec(format!("name:{i}"), ui.add_sized([170.0, 20.0], egui::TextEdit::singleline(&mut s.name)));
+    let (kind, detail) = match &s.kind {
+        SourceKind::Local { .. } => ("Local file".to_string(), String::new()),
+        SourceKind::Caldav { url, .. } => ("CalDAV".to_string(), url.clone()),
+        SourceKind::Addon { addon, collection, .. } => (format!("Add-on {addon}"), collection.clone()),
     };
-    if d.poll() {
-        ui.ctx().request_repaint();
-    }
-    if d.discovering.is_some() {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-    }
-    let mut action = None;
-    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
-    // ---- the list
-    if d.sources.is_empty() {
-        crate::theme::prose(ui, muted("No calendars yet. Add a local one to try things out, or connect a CalDAV account."));
-    }
-    let mut remove = None;
-    let mut sample = None;
-    let mut sync_now = None;
-    let mut edit = None;
-    egui::Grid::new("cal-sources").num_columns(5).spacing([8.0, 6.0]).show(ui, |ui| {
-        for (i, s) in d.sources.iter_mut().enumerate() {
-            let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
-            let resp = crate::clickable::pointer(resp);
-            ui.painter().circle_filled(r.center(), 7.0, crate::drawing::parse_color(&s.color).unwrap_or(theme::palette().accent));
-            if rec(format!("color:{i}"), resp.on_hover_text("Click to change the colour")).clicked() {
-                let pos = PALETTE.iter().position(|c| c.eq_ignore_ascii_case(&s.color)).map(|p| p + 1).unwrap_or(0);
-                s.color = PALETTE[pos % PALETTE.len()].to_string();
+    let status = store.status.get(&s.id).cloned().unwrap_or_default();
+    let down = store.unavailable(&s.id);
+    ui.vertical(|ui| {
+        ui.label(muted(&format!("{kind}{}", if status.is_empty() { String::new() } else { format!(" · {status}") }))).on_hover_text(detail);
+        // a calendar of an add-on that is off or not installed stays in the list with the note and the button (EXT-187)
+        if let Some(d) = &down {
+            theme::hint(ui, &d.note);
+            if !d.button.is_empty() && rec(format!("note-button:{i}"), crate::clickable::pointer(ui.small_button(&d.button))).clicked() {
+                out.open_addon = Some(d.addon.clone());
             }
-            rec(format!("enabled:{i}"), crate::clickable::pointer(ui.checkbox(&mut s.enabled, ""))).on_hover_text("Show this calendar");
-            rec(format!("name:{i}"), ui.add_sized([170.0, 20.0], egui::TextEdit::singleline(&mut s.name)));
-            let (kind, detail) = match &s.kind {
-                SourceKind::Local { .. } => ("Local file".to_string(), String::new()),
-                SourceKind::Caldav { url, .. } => ("CalDAV".to_string(), url.clone()),
-            };
-            let status = store.status.get(&s.id).cloned().unwrap_or_default();
-            ui.vertical(|ui| {
-                ui.label(muted(&format!("{kind}{}", if status.is_empty() { String::new() } else { format!(" · {status}") }))).on_hover_text(detail);
-                // a load of this calendar runs: its text and Cancel (JOB-033)
-                crate::busy::ui::status(ui, &store.busy, &CAL_SYNC.with(&s.id));
-            });
-            ui.horizontal(|ui| {
-                if s.is_local() && rec(format!("sample:{i}"), ui.small_button("Add sample events")).on_hover_text("Fill it with test events around today").clicked() {
-                    sample = Some(s.id.clone());
-                }
-                if !s.is_local() {
-                    ui.label(muted("sync every"));
-                    rec(format!("sync:{i}"), ui.add(egui::DragValue::new(&mut s.sync_minutes).range(0..=1440).suffix(" min"))).on_hover_text("Load this calendar again every this many minutes (0 = only when Shale starts, or with Sync now)");
-                    if rec(format!("sync-now:{i}"), ui.small_button("Sync now")).clicked() {
-                        sync_now = Some(s.id.clone());
-                    }
-                }
-                if let SourceKind::Caldav { url, username, .. } = &s.kind {
-                    if rec(format!("edit:{i}"), ui.small_button("Edit")).on_hover_text("Change the address, user name or password").clicked() {
-                        edit = Some(EditForm { id: s.id.clone(), url: url.clone(), user: username.clone(), pass: Default::default() });
-                    }
-                }
-                if rec(format!("remove:{i}"), ui.small_button("Remove")).clicked() {
-                    remove = Some(i);
-                }
-            });
-            ui.end_row();
+        }
+        // a load of this calendar runs: its text and Cancel (JOB-033)
+        crate::busy::ui::status(ui, &store.busy, &CAL_SYNC.with(&s.id));
+    });
+    ui.horizontal(|ui| {
+        if s.is_local() && rec(format!("sample:{i}"), ui.small_button("Add sample events")).on_hover_text("Fill it with test events around today").clicked() {
+            out.sample = Some(s.id.clone());
+        }
+        if !s.is_local() {
+            ui.label(muted("sync every"));
+            rec(format!("sync:{i}"), ui.add(egui::DragValue::new(&mut s.sync_minutes).range(0..=1440).suffix(" min"))).on_hover_text("Load this calendar again every this many minutes (0 = only when Shale starts, or with Sync now)");
+            if rec(format!("sync-now:{i}"), ui.small_button("Sync now")).clicked() {
+                out.sync_now = Some(s.id.clone());
+            }
+        }
+        // the server, the user name and the password of a calendar of an add-on are those of its account (CAL-032)
+        if let SourceKind::Addon { addon, .. } = &s.kind {
+            if rec(format!("account:{i}"), ui.small_button(tr("calendar-account-button"))).on_hover_text(tr("calendar-account-hover")).clicked() {
+                out.open_addon = Some(addon.clone());
+            }
+        }
+        if rec(format!("remove:{i}"), ui.small_button("Remove")).clicked() {
+            out.remove = Some(i);
         }
     });
-    if let Some(i) = remove {
-        if d.edit.as_ref().is_some_and(|f| f.id == d.sources[i].id) {
-            d.edit = None;
-        }
-        d.sources.remove(i);
-    }
-    if edit.is_some() {
-        d.edit = edit;
-    }
-    let mut save_edit = false;
-    if let Some(f) = &mut d.edit {
-        let name = d.sources.iter().find(|s| s.id == f.id).map(|s| s.name.clone()).unwrap_or_default();
-        theme::section(ui, format!("Edit “{name}”"));
-        egui::Grid::new("cal-edit").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-            ui.label(muted("Address"));
-            rec("edit-url".into(), ui.add(egui::TextEdit::singleline(&mut f.url).desired_width(380.0)));
-            ui.end_row();
-            ui.label(muted("User name"));
-            rec("edit-user".into(), ui.add(egui::TextEdit::singleline(&mut f.user).desired_width(220.0)));
-            ui.end_row();
-            ui.label(muted("Password"));
-            rec("edit-pass".into(), crate::secrets::password_edit(ui, &mut f.pass, "leave empty to keep the saved one", 220.0));
-            ui.end_row();
-        });
-        crate::theme::prose(ui, muted("A changed user name or password also goes to the other calendars on the same server with this user name."));
-        ui.horizontal(|ui| {
-            if rec("edit-save".into(), ui.button("Save")).clicked() {
-                save_edit = true;
-            }
-            if rec("edit-cancel".into(), ui.button("Cancel")).clicked() {
-                d.edit = None;
-            }
-        });
-    }
-    if save_edit {
-        d.save_edit();
-    }
-    if let Some(id) = sample {
-        action = Some(CalDialogAction::FillSample(id));
-    }
-    if let Some(id) = sync_now {
-        action = Some(CalDialogAction::SyncNow(id));
-    }
-    // ---- local
+    ui.end_row();
+}
+
+/// "Add a local calendar" (CAL-001, CAL-010).
+fn add_local(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore, rec: &mut impl FnMut(String, egui::Response) -> egui::Response) -> Option<CalDialogAction> {
+    let mut action = None;
     theme::section(ui, "Add a local calendar");
     ui.horizontal(|ui| {
         rec("local-name".into(), ui.add(egui::TextEdit::singleline(&mut d.new_local_name).hint_text("Name, e.g. Test").desired_width(220.0)));
@@ -286,68 +232,95 @@ pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Optio
         }
     });
     crate::theme::prose(ui, muted("Local calendars are .ics files in your settings folder."));
-    // ---- CalDAV
-    theme::section(ui, "Add CalDAV calendars");
-    egui::Grid::new("cal-dav").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-        ui.label(muted("Address"));
-        rec("dav-url".into(), ui.add(egui::TextEdit::singleline(&mut d.dav_url).hint_text("https://cloud.example.com/remote.php/dav/").desired_width(380.0)));
-        ui.end_row();
-        ui.label(muted("User name"));
-        rec("dav-user".into(), ui.add(egui::TextEdit::singleline(&mut d.dav_user).desired_width(220.0)));
-        ui.end_row();
-        ui.label(muted("Password"));
-        rec("dav-pass".into(), crate::secrets::password_edit(ui, &mut d.dav_pass, "", 220.0));
-        ui.end_row();
-    });
-    ui.horizontal(|ui| {
+    action
+}
+
+/// "Add CalDAV calendars" (CAL-010, EXT-199): the calendars an account of an add-on offers, or the way to make that account.
+fn add_caldav(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore, rec: &mut impl FnMut(String, egui::Response) -> egui::Response) -> Option<CalDialogAction> {
+    let mut action = None;
+    theme::section(ui, tr("calendar-add-heading"));
+    if d.accounts.is_empty() {
+        crate::theme::prose(ui, muted(&tr("calendar-add-no-account")));
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(muted(&tr("calendar-add-account")));
+            for (i, a) in d.accounts.iter().enumerate() {
+                let label = format!("{} ({})", a.name, a.addon_name);
+                if rec(format!("account-pick:{i}"), crate::clickable::pointer(ui.selectable_label(d.account == i, label))).clicked() && d.account != i {
+                    d.account = i;
+                    d.found.clear();
+                }
+            }
+        });
         let busy = d.discovering.is_some();
-        if rec("dav-find".into(), ui.add_enabled(!busy && !d.dav_url.trim().is_empty(), egui::Button::new("Find calendars"))).on_hover_text("Ask the server which calendars this account has").clicked() {
+        if rec("find".into(), ui.add_enabled(!busy, egui::Button::new(tr("calendar-find-button")))).on_hover_text(tr("calendar-find-hover")).clicked() {
             d.start_discovery(store);
         }
-        if rec("dav-add-url".into(), ui.add_enabled(!busy && !d.dav_url.trim().is_empty(), egui::Button::new("Add this address as one calendar"))).clicked() {
-            let url = d.dav_url.trim().to_string();
-            match http_curl::check_url(&url) {
-                Ok(_) => {
-                    let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or("Calendar").to_string();
-                    d.add_caldav(url, name, None);
-                    d.dav_pass.clear();
-                    d.message = Some("Added. Press Done to save.".into());
-                }
-                Err(e) => d.message = Some(format!("Can't use this address: {e}")),
-            }
-        }
-    });
+    }
+    if rec("add-account".into(), ui.button(tr("calendar-add-account-button"))).on_hover_text(tr("calendar-add-account-hover")).clicked() {
+        action = Some(CalDialogAction::AddAccount(d.accounts.get(d.account).map_or("caldav".to_string(), |a| a.addon.clone())));
+    }
     crate::busy::ui::status(ui, &store.busy, &DISCOVER);
     if !d.found.is_empty() {
-        let entered = d.dav_url.trim().to_string();
-        for (i, (c, on)) in d.found.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                rec(format!("found:{i}"), crate::clickable::pointer(ui.checkbox(on, &c.name))).on_hover_text(&c.url);
-                // the password goes wherever the calendar is: say so when that's another server
-                if !http_curl::same_server(&c.url, &entered) {
-                    ui.label(egui::RichText::new(format!("on {}", http_curl::host_of(&c.url))).size(12.0).color(theme::palette().link_missing))
-                        .on_hover_text("This calendar is on another server than the address you entered; your user name and password will be sent there.");
-                }
-                if c.read_only {
-                    ui.label(muted("read-only"));
-                }
-            });
-        }
-        if rec("dav-add-found".into(), ui.button("Add selected calendars")).clicked() {
-            let picked: Vec<FoundCalendar> = d.found.iter().filter(|(_, on)| *on).map(|(c, _)| c.clone()).collect();
-            for c in picked {
-                d.add_caldav(c.url, c.name, c.color);
-            }
-            d.found.clear();
-            d.dav_pass.clear();
-            d.message = Some("Added. Press Done to save.".into());
-        }
+        found_list(ui, d, rec);
     }
     if let Some(m) = &d.message {
         crate::theme::prose(ui, muted(m));
     }
-    crate::theme::prose(ui, muted(&format!("New CalDAV calendars sync every {DEFAULT_SYNC_MINUTES} minutes; change it per calendar above. Saving an event syncs its calendar right away.")));
-    crate::theme::prose(ui, muted(&format!("Only https:// addresses are accepted (http:// only for a server on this computer). {}", crate::secrets::where_stored())));
+    crate::theme::prose(ui, muted(&tr_args("calendar-add-note", &[("minutes", DEFAULT_SYNC_MINUTES.to_string().as_str())])));
+    action
+}
+
+/// The calendars the last look found, each with a tick (and "added" for one that is in the list), and the button that adds the ticked ones.
+fn found_list(ui: &mut Ui, d: &mut CalendarDialog, rec: &mut impl FnMut(String, egui::Response) -> egui::Response) {
+    let account = d.found_of.clone();
+    let listed: Vec<bool> = d.found.iter().map(|(c, _)| account.as_ref().is_some_and(|a| d.has(a, c))).collect();
+    for (i, ((c, on), added)) in d.found.iter_mut().zip(listed).enumerate() {
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!added, |ui| {
+                rec(format!("found:{i}"), crate::clickable::pointer(ui.checkbox(on, &c.name))).on_hover_text(&c.collection);
+            });
+            if added {
+                ui.label(muted(&tr("calendar-found-added")));
+            }
+            if c.read_only {
+                ui.label(muted("read-only"));
+            }
+        });
+    }
+    if rec("add-found".into(), ui.button(tr("calendar-found-add-button"))).clicked() {
+        d.add_found();
+    }
+}
+
+pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Option<CalDialogAction> {
+    let mut rects: Vec<(String, Rect)> = Vec::new();
+    let mut rec = |k: String, r: egui::Response| -> egui::Response {
+        rects.push((k, r.rect));
+        r
+    };
+    if d.poll() {
+        ui.ctx().request_repaint();
+    }
+    if d.discovering.is_some() {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    // ---- the list
+    if d.sources.is_empty() {
+        crate::theme::prose(ui, muted("No calendars yet. Add a local one to try things out, or connect a CalDAV account."));
+    }
+    let mut out = RowOut::default();
+    egui::Grid::new("cal-sources").num_columns(5).spacing([8.0, 6.0]).show(ui, |ui| {
+        for (i, s) in d.sources.iter_mut().enumerate() {
+            row(ui, i, s, store, &mut rec, &mut out);
+        }
+    });
+    if let Some(i) = out.remove {
+        d.sources.remove(i);
+    }
+    let mut action = out.sample.map(CalDialogAction::FillSample).or(out.sync_now.map(CalDialogAction::SyncNow)).or(out.open_addon.map(CalDialogAction::OpenAddon));
+    action = add_local(ui, d, store, &mut rec).or(action);
+    action = add_caldav(ui, d, store, &mut rec).or(action);
     theme::section_break(ui);
     rec("week-monday".into(), crate::clickable::pointer(ui.checkbox(&mut d.week_monday, "Weeks start on Monday")));
     d.rects = rects;
@@ -664,6 +637,23 @@ impl EventDialog {
     pub fn new_at(calendar: String, start: i64) -> Self {
         let mut d = Self::blank(calendar);
         d.set_times(start, start + DEFAULT_EVENT_SECS, false);
+        d
+    }
+
+    /// A new event of calendar `calendar` that starts out as `prefill` (EXT-195, #1214: a note shared as a calendar event): its title, place, text, times, kind of
+    /// time, categories and reminders are in the fields, and the person completes and saves it like any new event. It is a new event: it gets a new ID, and the
+    /// address and version of the event it was made from are not kept. A prefill with no end is 30 minutes long.
+    #[cfg(test)] // until the share of a note as a calendar event (#1214) calls it
+    pub fn new_from(calendar: String, prefill: &Event) -> Self {
+        let mut d = Self::blank(calendar);
+        d.title = prefill.summary.clone();
+        d.location = prefill.location.clone();
+        d.description = prefill.description.clone();
+        let end = if prefill.end > prefill.start { prefill.end } else { prefill.start + DEFAULT_EVENT_SECS };
+        d.set_times(prefill.start, end, prefill.all_day);
+        d.reminders = prefill.alarms.iter().enumerate().map(|(i, a)| ReminderRow::of(i, a)).collect();
+        d.categories = prefill.categories.join(", ");
+        d.zone = prefill.tzid.clone().unwrap_or_default();
         d
     }
 
@@ -1023,13 +1013,7 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
             let combo = egui::ComboBox::from_id_salt("event-cal").width(320.0).selected_text(current_name).show_pointer(ui, |ui| {
                 for s in &store.sources {
                     let read_only = store.read_only.contains(&s.id);
-                    let kind = if s.is_local() {
-                        "local"
-                    } else if read_only {
-                        "CalDAV, read-only"
-                    } else {
-                        "CalDAV"
-                    };
+                    let kind = source_kind_word(&s.kind, read_only);
                     let label = egui::RichText::new(format!("● {}   ({kind})", s.name)).color(crate::drawing::parse_color(&s.color).unwrap_or(theme::palette().text));
                     if rec(&format!("cal:{}", s.name), ui.add_enabled((!read_only && !one_date) || d.calendar == s.id, egui::Button::selectable(d.calendar == s.id, label))).clicked() {
                         d.calendar = s.id.clone();
@@ -1338,12 +1322,33 @@ mod tests {
         rects.iter().find(|r| r.0 == key).map(|r| r.1).unwrap_or_else(|| panic!("no {key}: {:?}", rects.iter().map(|r| &r.0).collect::<Vec<_>>()))
     }
 
+    /// The account of the pretend add-on (`store::fake`) as the settings list it.
+    fn work_account() -> CalendarAccount {
+        CalendarAccount { addon: "caldav".into(), addon_name: "CalDAV".into(), account: "acct".into(), name: "Work".into() }
+    }
+
+    /// A store with the pretend add-on behind it, and a dialog that knows its account.
+    fn with_add_on(tag: &str) -> (CalendarStore, std::sync::Arc<crate::calendar::store::fake::FakeLink>, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new(tag);
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+        let link = crate::calendar::store::fake::link();
+        store.set_link(link.clone());
+        (store, link, dir)
+    }
+
+    /// Polls until the look for calendars has ended (a guard against a hang, DEV-130).
+    fn poll_discovery(d: &mut CalendarDialog) {
+        crate::ui_test_support::poll_until("the look for calendars ends", || {
+            d.poll();
+            d.discovering.is_none()
+        });
+    }
+
     // spec: CAL-010
     #[test]
     fn calendar_dialog_controls() {
-        let dir = test_dir::TestDir::new("caldlg");
-        let store = CalendarStore::new(vec![], dir.to_path_buf());
-        let mut d = CalendarDialog::new(vec![], true);
+        let (store, _link, _dir) = with_add_on("caldlg");
+        let mut d = CalendarDialog::new(vec![], true).with_accounts(vec![work_account()]);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
         h.typ(rect(&d.rects, "local-name"), "Home", |ui| show_all(ui, &mut d, &store));
@@ -1364,14 +1369,15 @@ mod tests {
         assert!(!d.sources[0].enabled, "show/hide checkbox");
         h.click(rect(&d.rects, "remove:1"), |ui| show_all(ui, &mut d, &store));
         assert_eq!(d.sources.len(), 1, "remove button");
-        // CalDAV fields and adding an address
-        h.typ(rect(&d.rects, "dav-url"), "https://dav.example.com/cal/work/", |ui| show_all(ui, &mut d, &store));
-        h.typ(rect(&d.rects, "dav-user"), "ada", |ui| show_all(ui, &mut d, &store));
-        h.typ(rect(&d.rects, "dav-pass"), "secret", |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "dav-add-url"), |ui| show_all(ui, &mut d, &store));
+        // the calendars of the account: found by its add-on and added with the ticks
+        h.click(rect(&d.rects, "find"), |ui| show_all(ui, &mut d, &store));
+        poll_discovery(&mut d);
+        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
+        assert_eq!(d.found.len(), 1, "{:?}", d.message);
+        h.click(rect(&d.rects, "add-found"), |ui| show_all(ui, &mut d, &store));
         assert_eq!(d.sources.len(), 2);
-        assert_eq!(d.sources[1].kind, SourceKind::Caldav { url: "https://dav.example.com/cal/work/".into(), username: "ada".into(), password: "secret".into() });
-        assert_eq!(d.sources[1].name, "work");
+        assert_eq!(d.sources[1].kind, SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() });
+        assert_eq!((d.sources[1].name.as_str(), d.sources[1].color.as_str()), ("Work", "#336699"));
         assert_eq!(d.sources[1].sync_minutes, 15, "auto-sync every 15 minutes by default");
         assert!(!d.rects.iter().any(|r| r.0 == "sync:0"), "local calendars have no sync timer");
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
@@ -1391,154 +1397,64 @@ mod tests {
         assert_eq!(h.click(rect(&d.rects, "done"), |ui| show_all(ui, &mut d, &store)), Some(CalDialogAction::Done));
     }
 
-    fn dav_src(id: &str, url: &str, user: &str, pass: &str) -> CalendarSource {
-        CalendarSource { id: id.into(), name: id.into(), color: "#1971c2".into(), enabled: true, sync_minutes: 7, kind: SourceKind::Caldav { url: url.into(), username: user.into(), password: pass.into() } }
-    }
-
-    fn caldav_of(d: &CalendarDialog, i: usize) -> (String, String, String) {
-        match &d.sources[i].kind {
-            SourceKind::Caldav { url, username, password } => (url.clone(), username.clone(), password.expose().to_string()),
-            SourceKind::Local { .. } => panic!("a local calendar"),
-        }
-    }
-
-    /// Replace the text of the field `key` (select all, then type).
-    fn retype(h: &mut H, d: &mut CalendarDialog, store: &CalendarStore, key: &str, text: &str) {
-        h.click(rect(&d.rects, key), |ui| show_all(ui, d, store));
-        h.frame(vec![Ev::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }], |ui| show_all(ui, d, store));
-        h.frame(vec![Ev::Text(text.into())], |ui| show_all(ui, d, store));
-        h.frame(vec![], |ui| show_all(ui, d, store));
-    }
-
-    fn edit_setup(sources: Vec<CalendarSource>) -> (CalendarDialog, CalendarStore, H, test_dir::TestDir) {
-        let dir = test_dir::TestDir::new("caledit");
+    // spec: CAL-032, EXT-199
+    #[test]
+    fn cal_032_a_calendar_of_an_account_has_a_button_for_the_account_and_a_local_calendar_has_none() {
+        let dir = test_dir::TestDir::new("calaccount");
         let store = CalendarStore::new(vec![], dir.to_path_buf());
-        let mut d = CalendarDialog::new(sources, true);
+        let local = store.new_local_source("Home", &[]);
+        let remote = CalendarSource { id: "w".into(), name: "Work".into(), color: "#1971c2".into(), enabled: true, sync_minutes: 7, kind: SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() } };
+        let mut d = CalendarDialog::new(vec![local, remote], true);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        (d, store, h, dir)
+        assert!(!d.rects.iter().any(|r| r.0 == "account:0"), "a local calendar has no account");
+        let a = h.click(rect(&d.rects, "account:1"), |ui| show_all(ui, &mut d, &store));
+        assert_eq!(a, Some(CalDialogAction::OpenAddon("caldav".into())), "the server, the user name and the password are the account's: its page opens");
+        assert_eq!(d.sources.len(), 2, "nothing of the list changed");
+        // without an account of any add-on the dialog says how to get one, and the button opens the form of a new account
+        assert!(d.accounts.is_empty() && !d.rects.iter().any(|r| r.0 == "find"), "nothing to look in");
+        let a = h.click(rect(&d.rects, "add-account"), |ui| show_all(ui, &mut d, &store));
+        assert_eq!(a, Some(CalDialogAction::AddAccount("caldav".into())));
     }
 
-    // spec: CAL-032
+    // spec: CAL-010, EXT-199
     #[test]
-    fn cal_032_the_edit_form_opens_and_cancel_changes_nothing_and_local_calendars_have_no_edit_button() {
-        let dir = test_dir::TestDir::new("caledit0");
-        let store0 = CalendarStore::new(vec![], dir.to_path_buf());
-        let local = store0.new_local_source("Home", &[]);
-        let (mut d, store, mut h, _dir) = edit_setup(vec![local, dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
-        assert!(!d.rects.iter().any(|r| r.0 == "edit:0"), "a local calendar has no Edit button");
-        assert!(!d.rects.iter().any(|r| r.0 == "edit-url"), "no form before Edit");
-        h.click(rect(&d.rects, "edit:1"), |ui| show_all(ui, &mut d, &store));
-        let f = d.edit.as_ref().expect("the form is open");
-        assert_eq!((f.url.as_str(), f.user.as_str(), f.pass.is_empty()), ("https://dav.example.com/cal/w/", "ada", true), "address and user filled in, password empty");
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        for k in ["edit-url", "edit-user", "edit-pass", "edit-save", "edit-cancel"] {
-            rect(&d.rects, k);
-        }
-        retype(&mut h, &mut d, &store, "edit-user", "bob");
-        h.typ(rect(&d.rects, "edit-pass"), "typed", |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "edit-cancel"), |ui| show_all(ui, &mut d, &store));
-        assert!(d.edit.is_none(), "Cancel closes the form");
-        assert_eq!(caldav_of(&d, 1), ("https://dav.example.com/cal/w/".into(), "ada".into(), "old".into()), "unchanged");
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        assert!(!d.rects.iter().any(|r| r.0 == "edit-save"));
-    }
-
-    // spec: CAL-032
-    #[test]
-    fn cal_032_save_changes_address_user_and_password_and_an_empty_password_keeps_the_saved_one() {
-        let (mut d, store, mut h, _dir) = edit_setup(vec![dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
-        // empty password: the saved one stays; the address changes
-        h.click(rect(&d.rects, "edit:0"), |ui| show_all(ui, &mut d, &store));
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        retype(&mut h, &mut d, &store, "edit-url", "https://dav.example.com/cal/other/");
-        h.click(rect(&d.rects, "edit-save"), |ui| show_all(ui, &mut d, &store));
-        assert!(d.edit.is_none());
-        assert_eq!(caldav_of(&d, 0), ("https://dav.example.com/cal/other/".into(), "ada".into(), "old".into()));
-        assert_eq!(d.message.as_deref(), Some("Changed 1 calendar. Press Done to save."));
-        assert_eq!((d.sources[0].name.as_str(), d.sources[0].color.as_str(), d.sources[0].enabled, d.sources[0].sync_minutes), ("w", "#1971c2", true, 7), "name, colour, shown and interval stay");
-        // a new password and user
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "edit:0"), |ui| show_all(ui, &mut d, &store));
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        retype(&mut h, &mut d, &store, "edit-user", "bob");
-        h.typ(rect(&d.rects, "edit-pass"), "new-pass", |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "edit-save"), |ui| show_all(ui, &mut d, &store));
-        assert_eq!(caldav_of(&d, 0), ("https://dav.example.com/cal/other/".into(), "bob".into(), "new-pass".into()));
-        // saving without a change says so
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "edit:0"), |ui| show_all(ui, &mut d, &store));
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "edit-save"), |ui| show_all(ui, &mut d, &store));
-        assert_eq!(d.message.as_deref(), Some("Nothing was changed."));
-        assert_eq!(caldav_of(&d, 0).2, "new-pass");
-    }
-
-    // spec: CAL-032
-    #[test]
-    fn cal_032_a_changed_account_goes_to_the_calendars_of_the_same_server_and_user_only() {
-        let (mut d, store, mut h, _dir) = edit_setup(vec![
-            dav_src("a", "https://dav.example.com/cal/a/", "ada", "old"),
-            dav_src("b", "https://DAV.example.com:443/cal/b/", "ada", "old"),
-            dav_src("other-server", "https://dav.other.org/cal/c/", "ada", "old"),
-            dav_src("other-user", "https://dav.example.com/cal/d/", "eve", "old"),
-        ]);
-        h.click(rect(&d.rects, "edit:0"), |ui| show_all(ui, &mut d, &store));
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        retype(&mut h, &mut d, &store, "edit-user", "ada2");
-        h.typ(rect(&d.rects, "edit-pass"), "new", |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "edit-save"), |ui| show_all(ui, &mut d, &store));
-        assert_eq!(caldav_of(&d, 0).1.as_str(), "ada2");
-        assert_eq!((caldav_of(&d, 1).1, caldav_of(&d, 1).2), ("ada2".into(), "new".into()), "same server, same user");
-        assert_eq!(caldav_of(&d, 1).0, "https://DAV.example.com:443/cal/b/", "its address stays");
-        assert_eq!((caldav_of(&d, 2).1, caldav_of(&d, 2).2), ("ada".into(), "old".into()), "another server");
-        assert_eq!((caldav_of(&d, 3).1, caldav_of(&d, 3).2), ("eve".into(), "old".into()), "another user");
-        assert_eq!(d.message.as_deref(), Some("Changed 2 calendars on the same server and user name. Press Done to save."));
-    }
-
-    // spec: CAL-032
-    #[test]
-    fn cal_032_a_bad_address_is_refused_and_the_form_stays() {
-        let (mut d, store, mut h, _dir) = edit_setup(vec![dav_src("w", "https://dav.example.com/cal/w/", "ada", "old")]);
-        h.click(rect(&d.rects, "edit:0"), |ui| show_all(ui, &mut d, &store));
-        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        retype(&mut h, &mut d, &store, "edit-url", "http://dav.example.com/cal/w/");
-        h.click(rect(&d.rects, "edit-save"), |ui| show_all(ui, &mut d, &store));
-        assert!(d.edit.is_some(), "the form stays open");
-        assert!(d.message.as_deref().unwrap_or("").starts_with("Can't use this address"), "{:?}", d.message);
-        assert_eq!(caldav_of(&d, 0).0, "https://dav.example.com/cal/w/", "nothing changed");
-        // removing the calendar closes its form
-        h.click(rect(&d.rects, "remove:0"), |ui| show_all(ui, &mut d, &store));
-        assert!(d.edit.is_none() && d.sources.is_empty());
-    }
-
-    // spec: CAL-010
-    #[test]
-    fn find_calendars_button_uses_the_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
-            return;
-        }
-        let (base, _h) = crate::calendar::dav::tests::mock_server(String::new());
-        let store = CalendarStore::new(vec![], std::env::temp_dir().join("shale-caldlg-find"));
-        let mut d = CalendarDialog::new(vec![], true);
-        d.dav_url = format!("{base}/");
-        d.dav_user = "ada".into();
+    fn cal_010_find_calendars_asks_the_add_on_of_the_account_and_adds_the_ticked_ones_once() {
+        let (store, link, _dir) = with_add_on("caldlg-find");
+        link.writable.store(false, std::sync::atomic::Ordering::SeqCst);
+        let mut d = CalendarDialog::new(vec![], true).with_accounts(vec![work_account()]);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "dav-find"), |ui| show_all(ui, &mut d, &store));
-        for _ in 0..200 {
-            h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-            if !d.found.is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert_eq!(d.found.len(), 1, "message: {:?}", d.message);
+        h.click(rect(&d.rects, "find"), |ui| show_all(ui, &mut d, &store));
+        poll_discovery(&mut d);
+        assert_eq!(d.message.as_deref(), Some("Found 1 calendar. Tick the ones to add."));
+        assert_eq!((d.found[0].0.name.as_str(), d.found[0].0.read_only), ("Work", true));
         h.frame(vec![], |ui| show_all(ui, &mut d, &store));
-        h.click(rect(&d.rects, "dav-add-found"), |ui| show_all(ui, &mut d, &store));
+        h.click(rect(&d.rects, "add-found"), |ui| show_all(ui, &mut d, &store));
+        assert_eq!((d.sources.len(), d.sources[0].name.as_str(), d.sources[0].color.as_str()), (1, "Work", "#336699"));
+        // the same calendar again is in the list already: it is listed as added and not added twice
+        h.click(rect(&d.rects, "find"), |ui| show_all(ui, &mut d, &store));
+        poll_discovery(&mut d);
+        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
+        h.click(rect(&d.rects, "add-found"), |ui| show_all(ui, &mut d, &store));
         assert_eq!(d.sources.len(), 1);
-        assert_eq!(d.sources[0].name, "Work");
-        assert_eq!(d.sources[0].color, "#1971c2");
+    }
+
+    // spec: CAL-010, EXT-199
+    #[test]
+    fn a_server_that_cannot_be_reached_is_an_error_in_the_dialog_and_adds_nothing() {
+        let (store, link, _dir) = with_add_on("caldlg-unreachable");
+        *link.fail_collections.lock().unwrap() = Some("could not connect to the server".into());
+        let mut d = CalendarDialog::new(vec![], true).with_accounts(vec![work_account()]);
+        d.start_discovery(&store);
+        poll_discovery(&mut d);
+        assert_eq!(d.message.as_deref(), Some("Could not find calendars: could not connect to the server"));
+        assert!(d.found.is_empty() && d.sources.is_empty());
+        // an add-on that is off is told in its own words, and no task starts
+        *link.down.lock().unwrap() = Some(crate::calendar::store::Unavailable { note: "CalDAV is switched off.".into(), addon: "caldav".into(), button: "Enable".into() });
+        d.start_discovery(&store);
+        assert_eq!(d.message.as_deref(), Some("Could not find calendars: CalDAV is switched off."));
+        assert!(!store.busy.is_running(&DISCOVER));
     }
 
     fn wait_saved(h: &mut H, d: &mut EventDialog, store: &mut CalendarStore) -> Option<EventResult> {
@@ -1623,28 +1539,22 @@ mod tests {
     // spec: CAL-004
     #[test]
     fn event_dialog_shows_write_errors_and_saves_elsewhere() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
-            return;
-        }
-        // "Shared" refuses writes, "Work" accepts them
-        let (base, _h) = crate::http_curl::tests::mock_http(40, |method, path, _, _| match (method, path) {
-            ("PUT", p) if p.starts_with("/shared/") => (403, String::new()),
-            ("PUT", _) => (201, String::new()),
-            ("DELETE", _) => (204, String::new()),
-            _ => (404, String::new()),
-        });
+        // "Shared" refuses its first write, "Work" accepts it
         let dir = test_dir::TestDir::new("evdlg-dav");
         let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+        let link = crate::calendar::store::fake::link();
+        store.set_link(link.clone());
         let local = store.new_local_source("Home", &[]);
-        let dav = |id: &str, name: &str| CalendarSource {
+        let remote = |id: &str, name: &str| CalendarSource {
             id: id.into(),
             name: name.into(),
             color: "#1971c2".into(),
             enabled: true,
             sync_minutes: 0,
-            kind: SourceKind::Caldav { url: format!("{base}/{id}/"), username: "ada".into(), password: "x".into() },
+            kind: SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: crate::calendar::store::fake::COLLECTION.into() },
         };
-        store.set_sources(vec![local.clone(), dav("shared", "Shared"), dav("work", "Work")]);
+        store.set_sources(vec![local.clone(), remote("shared", "Shared"), remote("work", "Work")]);
+        link.force(shale_source_protocol::WriteResult::Refused { reason: "you don't have permission to write to this calendar".into() });
         let mut d = EventDialog::new_at("shared".into(), 1_800_000_000);
         d.title = "Kickoff".into();
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
@@ -1914,115 +1824,54 @@ mod tests {
         assert!(d.rects.iter().any(|r| r.0 == "pick-day:2031-03-14"), "the month of the start date, whatever today is");
     }
 
-    /// A pretend server whose first PROPFIND waits for the test: it says it is there and answers
-    /// (one calendar) when `release` is used or dropped.
-    fn held_discovery() -> (String, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-        let (entered_tx, entered) = std::sync::mpsc::channel::<()>();
-        let (release, gate) = std::sync::mpsc::channel::<()>();
-        let first = std::sync::atomic::AtomicBool::new(true);
-        let (base, _h) = crate::http_curl::tests::mock_http(20, move |_, _, _, _| {
-            if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                let _ = entered_tx.send(());
-                let _ = gate.recv_timeout(std::time::Duration::from_secs(20));
-            }
-            (207, r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/dav/work/</d:href><d:propstat><d:prop><d:displayname>Work</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#.to_string())
-        });
-        (base, entered, release)
-    }
-
-    fn poll_discovery(d: &mut CalendarDialog) {
-        let start = std::time::Instant::now();
-        while !d.poll() {
-            assert!(start.elapsed() < std::time::Duration::from_secs(20), "the discovery ends");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-
-    // spec: CAL-010
-    #[test]
-    fn a_server_that_cannot_be_reached_is_an_error_in_the_dialog_and_adds_nothing() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
-            return;
-        }
-        let dir = test_dir::TestDir::new("caldlg-unreachable");
-        let store = CalendarStore::new(vec![], dir.to_path_buf());
-        let mut d = CalendarDialog::new(vec![], true);
-        // nothing listens on port 1 of this computer: the connection is refused
-        d.dav_url = "http://127.0.0.1:1/".into();
-        d.start_discovery(&store);
-        poll_discovery(&mut d);
-        assert!(d.message.as_deref().unwrap_or("").starts_with("Could not find calendars: "), "{:?}", d.message);
-        assert!(d.found.is_empty() && d.sources.is_empty());
-    }
-
     // spec: JOB-034
     #[test]
-    fn job_034_finding_calendars_is_a_task_that_cancel_stops_between_requests_and_the_next_one_completes() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
-            return;
-        }
-        let dir = test_dir::TestDir::new("job034");
-        let store = CalendarStore::new(vec![], dir.to_path_buf());
+    fn job_034_finding_calendars_is_a_task_that_cancel_stops_before_the_answer_is_taken_in_and_the_next_one_completes() {
+        let (store, link, _dir) = with_add_on("job034");
         let busy = store.busy.clone();
-        let (base, entered, release) = held_discovery();
-        let mut d = CalendarDialog::new(vec![], true);
-        d.dav_url = format!("{base}/");
+        link.hold();
+        let mut d = CalendarDialog::new(vec![], true).with_accounts(vec![work_account()]);
         d.start_discovery(&store);
-        entered.recv_timeout(std::time::Duration::from_secs(20)).expect("the first request is on its way");
+        crate::ui_test_support::poll_until("the look is in the add-on", || link.entered() == 1);
         let labels: Vec<String> = busy.list().into_iter().map(|t| t.label).collect();
-        assert_eq!(labels, ["Looking for the calendars of 127.0.0.1…"]);
+        assert_eq!(labels, ["Looking for the calendars of Work…"]);
         // a second start is refused: one task, and the message says so
         d.start_discovery(&store);
         assert_eq!((busy.list().len(), d.message.as_deref()), (1, Some("The look for calendars is still running.")));
         // Cancel: the request that runs is finished, its answer is dropped
         let task = busy.info(&DISCOVER).unwrap();
         assert!(task.cancellable && busy.cancel(task.id));
-        release.send(()).unwrap();
+        link.release();
         poll_discovery(&mut d);
         assert_eq!(d.message.as_deref(), Some("The look for calendars was stopped."));
-        assert!(d.found.is_empty() && busy.list().is_empty());
+        assert!(d.found.is_empty());
+        crate::ui_test_support::poll_until("the task has ended", || busy.list().is_empty());
         // the next look completes
         d.start_discovery(&store);
         poll_discovery(&mut d);
         assert_eq!(d.found.len(), 1, "{:?}", d.message);
-        assert!(busy.list().is_empty());
+        crate::ui_test_support::poll_until("the task has ended", || busy.list().is_empty());
     }
 
     // spec: JOB-034, JOB-010
     #[test]
     fn job_034_closing_the_dialog_stops_the_look_for_calendars() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
-            return;
-        }
-        let dir = test_dir::TestDir::new("job034-close");
-        let store = CalendarStore::new(vec![], dir.to_path_buf());
+        let (store, link, _dir) = with_add_on("job034-close");
         let busy = store.busy.clone();
-        let (base, entered, release) = held_discovery();
-        let mut d = CalendarDialog::new(vec![], true);
-        d.dav_url = format!("{base}/");
+        link.hold();
+        let mut d = CalendarDialog::new(vec![], true).with_accounts(vec![work_account()]);
         d.start_discovery(&store);
-        entered.recv_timeout(std::time::Duration::from_secs(20)).expect("the first request is on its way");
+        crate::ui_test_support::poll_until("the look is in the add-on", || link.entered() == 1);
         drop(d);
         assert!(busy.info(&DISCOVER).is_some_and(|t| t.cancelling), "closing asked it to stop; it stays listed until it has");
-        release.send(()).unwrap();
-        let start = std::time::Instant::now();
-        while busy.is_running(&DISCOVER) {
-            assert!(start.elapsed() < std::time::Duration::from_secs(20), "the task ends");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        link.release();
+        crate::ui_test_support::poll_until("the task ends", || !busy.is_running(&DISCOVER));
     }
 
     // spec: JOB-033, JOB-034
     #[test]
     fn job_033_the_dialog_shows_the_sync_of_a_calendar_and_the_look_for_calendars_with_cancel_where_it_had_a_spinner() {
-        let src = CalendarSource {
-            id: "w".into(),
-            name: "Work".into(),
-            color: "#1971c2".into(),
-            enabled: true,
-            sync_minutes: 15,
-            kind: SourceKind::Caldav { url: "https://dav.example.com/w/".into(), username: "ada".into(), password: Default::default() },
-        };
+        let src = CalendarSource { id: "w".into(), name: "Work".into(), color: "#1971c2".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() } };
         let dir = test_dir::TestDir::new("job033-view");
         let store = CalendarStore::new(vec![src.clone()], dir.to_path_buf());
         let mut d = CalendarDialog::new(vec![src], true);
@@ -2053,11 +1902,27 @@ mod tests {
         assert!(!texts(&mut d).iter().any(|t| t == "Cancel"), "idle: nothing to cancel");
         let mut sync = store.busy.begin(CAL_SYNC.with("w"), "Syncing the calendar “Work”…").unwrap();
         sync.cancellable();
-        let mut find = store.busy.begin(DISCOVER, "Looking for the calendars of dav.example.com…").unwrap();
+        let mut find = store.busy.begin(DISCOVER, "Looking for the calendars of Work…").unwrap();
         find.cancellable();
         let shown = texts(&mut d);
-        assert!(shown.iter().any(|t| t == "Syncing the calendar “Work”…") && shown.iter().any(|t| t == "Looking for the calendars of dav.example.com…"), "{shown:?}");
+        assert!(shown.iter().any(|t| t == "Syncing the calendar “Work”…") && shown.iter().any(|t| t == "Looking for the calendars of Work…"), "{shown:?}");
         assert_eq!(shown.iter().filter(|t| *t == "Cancel").count(), 2, "{shown:?}");
         drop((sync, find));
+    }
+
+    // spec: EXT-187, EXT-199
+    #[test]
+    fn ext_187_a_calendar_of_an_add_on_that_is_off_keeps_its_row_with_the_note_and_the_button_that_opens_the_add_on() {
+        let (mut store, link, _dir) = with_add_on("caldlg-off");
+        let src = CalendarSource { id: "w".into(), name: "Work".into(), color: "#1971c2".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() } };
+        *link.down.lock().unwrap() = Some(crate::calendar::store::Unavailable { note: "This calendar needs the add-on CalDAV, which is switched off.".into(), addon: "caldav".into(), button: "Click here to enable CalDAV".into() });
+        store.sources.push(src.clone());
+        let mut d = CalendarDialog::new(vec![src], true);
+        let mut h = H { ctx: egui::Context::default(), t: 0.0 };
+        h.frame(vec![], |ui| show_all(ui, &mut d, &store));
+        assert_eq!(d.sources.len(), 1, "the row stays");
+        assert!(h.click(rect(&d.rects, "name:0"), |ui| show_all(ui, &mut d, &store)).is_none());
+        let a = h.click(rect(&d.rects, "note-button:0"), |ui| show_all(ui, &mut d, &store));
+        assert_eq!(a, Some(CalDialogAction::OpenAddon("caldav".into())), "the button opens the add-on's page");
     }
 }
