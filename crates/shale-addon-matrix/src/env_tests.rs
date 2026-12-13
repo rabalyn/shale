@@ -16,7 +16,7 @@
 //! The variables are `SHALE_MATRIX_TEST_HOMESERVER`, `_SERVER_NAME`, `_ALICE_USER`, `_ALICE_PASSWORD` and the same
 //! for BOB. Without them (or without `curl`) a test says "SKIPPED" and ends: the suite is for the owner's network.
 //!
-//! No person clicks here: the headless "browser" of `browser_tests.rs` does what a person does in the browser,
+//! No person clicks here: the headless "browser" of `headless.rs` does what a person does in the browser,
 //! through the real pages of MAS and Keycloak. The system keyring of these tests is the pretend one in memory
 //! (`secrets`, as in every test), so they run on a machine without a Secret Service too.
 //!
@@ -26,7 +26,7 @@
 
 use super::accounts::{self, Method};
 use super::browser::Browser as BrowserSeam;
-use super::browser_tests::HeadlessBrowser;
+use super::headless::HeadlessBrowser;
 use super::hub::{Hub, Out};
 use super::net::BoxFuture;
 use super::sessions::{Handover, Sessions};
@@ -82,7 +82,7 @@ fn people() -> &'static Arc<People> {
 }
 
 /// The program's browser of these tests (the crate's [`BrowserSeam`]): it reserves a loopback address, hands the sign-in address to the headless
-/// browser of `browser_tests.rs`, and gives the answer that reaches the loopback address, as the window's browser does.
+/// browser of `headless.rs`, and gives the answer that reaches the loopback address, as the window's browser does.
 struct LiveBrowser {
     listener: Mutex<Option<std::net::TcpListener>>,
 }

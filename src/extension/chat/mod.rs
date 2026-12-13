@@ -33,6 +33,8 @@ pub mod redirects;
 pub mod usage;
 
 mod backend;
+#[cfg(all(test, target_os = "linux"))]
+mod env_tests;
 pub(crate) mod map;
 mod migrate;
 mod source;

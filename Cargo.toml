@@ -121,6 +121,8 @@ shale-addon-typst = { path = "crates/shale-addon-typst" }
 shale-addon-typst = { path = "crates/shale-addon-typst" }
 # the parser of Typst, for the tests that check that no text of a note becomes Typst code (SEC-086); tests only
 typst-syntax = "0.15"
+# the address type of the headless browser of the Matrix env suite, a file of the add-on's crate that the host's tests include (`src/extension/chat/env_tests.rs`); tests only
+url = "2"
 # unique temp folders for tests (DEV-052)
 test-dir = { path = "crates/test-dir" }
 # the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this

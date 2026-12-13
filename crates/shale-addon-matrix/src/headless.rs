@@ -1,5 +1,6 @@
-//! The test-only headless "browser" of the Matrix sign-in tests (CHAT-240): what a person does in a browser, done by
-//! `curl` with a cookie jar and a little HTML reading, for the real servers of the test stack where no human clicks.
+//! The headless "browser" of the Matrix sign-in tests (CHAT-240): what a person does in a browser, done by
+//! `curl` with a cookie jar and a little HTML reading, for the real servers of the test stack where no human clicks. It is test code, built for
+//! the crate's own suite of the real stack and, included by path, for the host's (`src/extension/chat/env_tests.rs`), which gives it its `Url`.
 //!
 //! It is given the address that the sign-in opens (the authorization address of the account service, or the
 //! single sign-on address of the homeserver) and does what a person does with it: follows the redirects, fills the
@@ -12,10 +13,9 @@
 //! It is a test tool for the owner's test stack, not a model of every account service. No test password or code
 //! ever appears in an error text: only the host and the path of a page do.
 
-use matrix_sdk::reqwest::Url;
+use super::Url;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use test_dir::TestDir;
 
 /// How many pages a sign-in may take at most (a wrong password makes the login form come back for ever).
 const MAX_PAGES: usize = 30;
@@ -36,25 +36,29 @@ fn form_body(fields: &[(String, String)]) -> String {
 
 /// The "browser" of one person for one sign-in: its own cookies (a second sign-in of another user must not ride on
 /// the account service's session of the first).
-pub(super) struct HeadlessBrowser {
+pub struct HeadlessBrowser {
     user: String,
     password: String,
-    dir: TestDir,
+    /// the folder of its cookies, removed with it
+    dir: PathBuf,
 }
 
 impl HeadlessBrowser {
-    pub(super) fn new(user: &str, password: &str) -> HeadlessBrowser {
-        HeadlessBrowser { user: user.to_string(), password: password.to_string(), dir: TestDir::new("matrix-browser") }
+    pub fn new(user: &str, password: &str) -> HeadlessBrowser {
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("shale-matrix-browser-{}-{}", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let _ = std::fs::create_dir_all(&dir);
+        HeadlessBrowser { user: user.to_string(), password: password.to_string(), dir }
     }
 
     /// Whether `curl` is there (the tests need it, like the mail tests).
-    pub(super) fn available() -> bool {
+    pub fn available() -> bool {
         Command::new("curl").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     }
 
     /// Do what a person does with `start` until the answer arrives on this computer. Ok(the answer's address
     /// without its query) when the listener there took it, else what went wrong.
-    pub(super) fn visit(&self, start: &str) -> Result<String, String> {
+    pub fn visit(&self, start: &str) -> Result<String, String> {
         let mut url = Url::parse(start).map_err(|_| "the sign-in address is not an address".to_string())?;
         let mut form: Option<Vec<(String, String)>> = None;
         for _ in 0..MAX_PAGES {
@@ -82,8 +86,8 @@ impl HeadlessBrowser {
 
     /// One request, by `curl`: GET, or POST of a form (its text goes in on standard input, so no password is on a command line).
     fn fetch(&self, url: &Url, form: Option<Vec<(String, String)>>) -> Result<Page, String> {
-        let jar: PathBuf = self.dir.path().join("cookies");
-        let (head, body): (PathBuf, PathBuf) = (self.dir.path().join("head"), self.dir.path().join("body"));
+        let jar: PathBuf = self.dir.join("cookies");
+        let (head, body): (PathBuf, PathBuf) = (self.dir.join("head"), self.dir.join("body"));
         let mut curl = Command::new("curl");
         curl.args(["-sS", "--max-time", "60", "-A", "Mozilla/5.0 (X11; Linux x86_64) Shale-test", "-b"]).arg(&jar).arg("-c").arg(&jar).arg("-D").arg(&head).arg("-o").arg(&body);
         let text = form.as_ref().map(|fields| form_body(fields));
@@ -104,6 +108,12 @@ impl HeadlessBrowser {
         let status = head.lines().find(|l| l.starts_with("HTTP/")).and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse().ok()).ok_or("an answer without a status")?;
         let location = head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string()));
         Ok(Page { status, location, body: String::from_utf8_lossy(&std::fs::read(&body).unwrap_or_default()).into_owned() })
+    }
+}
+
+impl Drop for HeadlessBrowser {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

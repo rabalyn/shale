@@ -7256,6 +7256,7 @@ dependencies = [
  "typst-syntax",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
  "wayland-backend",
  "wayland-client",
  "wayland-server",

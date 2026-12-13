@@ -30,8 +30,6 @@
 
 pub mod accounts;
 pub mod browser;
-#[cfg(test)]
-mod browser_tests;
 mod capped_media;
 #[cfg(test)]
 mod capped_media_tests;
@@ -46,6 +44,10 @@ mod env_tests;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 pub mod files;
+#[cfg(test)]
+mod headless;
+#[cfg(test)]
+use matrix_sdk::reqwest::Url;
 #[cfg(unix)]
 pub mod forward;
 #[cfg(test)]
