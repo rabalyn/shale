@@ -598,10 +598,21 @@ fn cursor_places(duo: &Duo) -> [Option<Rect>; 2] {
 fn edit_299_a_key_with_a_far_cursor_and_a_drag_from_there_end_where_the_whole_note_ends() {
     // (the cursor in permille of the note, the wheel away from it, the wheel back toward it: a view below the cursor)
     let scenes = [(5, 5600.0, 0.0), (5, 3000.0, 0.0)];
-    for seed in [8, 3] {
+    for (seed, ppp) in [(8, 1.0), (3, 1.0), (8, 2.0), (3, 2.0)] {
         for (permille, away, back) in scenes {
             for key_event in [key(Key::Enter, Modifiers::NONE), Event::Text("q".into())] {
                 let mut duo = Duo::new(&format!("edge{seed}"), generated_note_with(seed, test_lines(), rich_notes()), 360.0, false);
+                // (the same on a screen of two pixels to the point: the rectangles are rounded to pixels there)
+                for s in [&duo.whole, &duo.part] {
+                    s.0.ctx.set_pixels_per_point(ppp);
+                }
+                for _ in 0..4000 {
+                    if duo.part.1.win.blocks().all_measured() {
+                        break;
+                    }
+                    duo.step(vec![]);
+                }
+                duo.settle();
                 let at = duo.whole.2.chars().count() * permille / 1000;
                 duo.place(at);
                 for dy in [away, back].into_iter().filter(|dy| *dy != 0.0) {
@@ -611,7 +622,7 @@ fn edit_299_a_key_with_a_far_cursor_and_a_drag_from_there_end_where_the_whole_no
                 // a key that acts on a cursor that is far from the view: the view goes to the cursor, to the edge it came to
                 duo.step(vec![key_event]);
                 duo.settle();
-                let what = format!("seed {seed}, cursor at {at}, wheel {away} and {back}");
+                let what = format!("seed {seed}, {ppp} pixels per point, cursor at {at}, wheel {away} and {back}");
                 assert_eq!(difference(&duo), None, "{what}");
                 let [a, b] = cursor_places(&duo);
                 let (a, b) = (a.expect("the whole note shows its cursor"), b.expect("the window shows its cursor"));
