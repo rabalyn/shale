@@ -342,3 +342,123 @@ fn dev_158_the_window_shows_the_lines_as_they_are_copied_and_copy_and_close_work
     w.hl.click(&mut w.app, close, egui::PointerButton::Primary);
     assert!(!w.app.recent.window);
 }
+
+/// A window whose own test log is replaced by the file of a `--dev` run in a folder of the test.
+fn dev_window(tag: &str, content: bool, spans: Option<std::sync::Arc<crate::events::spans::Queue>>) -> (W, std::path::PathBuf) {
+    let mut w = W::new(tag, false);
+    w.app.events.stop();
+    let dir = w.base.join("dev-logs");
+    w.app.start_dev_in(&dir, 1_800_000_000, content, crate::events::dev::MAX_BYTES, spans).unwrap();
+    let path = dir.join(crate::events::dev::file_name(1_800_000_000));
+    (w, path)
+}
+
+fn drawn(w: &mut W, text: &str) -> bool {
+    w.frame(vec![]);
+    w.hl.text.iter().any(|(t, _)| t.contains(text))
+}
+
+// spec: DEV-150, DEV-151
+#[test]
+fn dev_150_a_dev_run_makes_its_file_in_its_folder_prunes_the_old_ones_and_keeps_the_input_log_out() {
+    let mut w = W::new("dev-start", false);
+    w.app.events.stop();
+    let dir = w.base.join("dev-logs");
+    std::fs::create_dir_all(&dir).unwrap();
+    for d in 1..=12 {
+        std::fs::write(dir.join(format!("202012{d:02}-101500.jsonl")), "old").unwrap();
+    }
+    std::fs::write(dir.join("keep.txt"), "x").unwrap();
+    w.app.start_dev_in(&dir, 1_800_000_000, false, crate::events::dev::MAX_BYTES, None).unwrap();
+    let path = dir.join("20270115-080000.jsonl");
+    let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names.len(), 11, "ten logs and the file that is no log: {names:?}");
+    assert!(path.exists() && !dir.join("20201201-101500.jsonl").exists() && !dir.join("20201203-101500.jsonl").exists() && dir.join("20201204-101500.jsonl").exists() && dir.join("keep.txt").exists());
+    // the setting input_log does not take the log over, and a frame writes the header and what the window shows
+    crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = Some(w.base.join("cache").join("input-events.jsonl")));
+    w.app.cfg.input_log = true;
+    w.app.open(std::path::Path::new("Welcome.md"), false);
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    assert_eq!(w.app.events.owner(), Some(Owner::Dev));
+    assert!(!w.base.join("cache").join("input-events.jsonl").exists());
+    crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = None);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("{\"format\":\"shale-events\"") && text.contains("\"kind\":\"state\""), "{text}");
+    assert!(!text.contains("Welcome"), "no content without =content: {text}");
+}
+
+// spec: DEV-150
+#[test]
+fn dev_150_dev_content_has_the_note_path_of_this_run_and_a_plain_dev_run_has_none() {
+    let (mut with, path) = dev_window("dev-content", true, None);
+    with.app.open(std::path::Path::new("Private Clients/Quarterly layoffs plan.md"), false);
+    for _ in 0..3 {
+        with.frame(vec![]);
+    }
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("\"content\":true") && text.contains("Private Clients/Quarterly layoffs plan.md"), "{text}");
+    let (mut plain, path) = dev_window("dev-plain", false, None);
+    plain.app.open(std::path::Path::new("Private Clients/Quarterly layoffs plan.md"), false);
+    for _ in 0..3 {
+        plain.frame(vec![]);
+    }
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("\"content\":false") && !text.contains("layoffs") && !text.contains("Private"), "{text}");
+}
+
+// spec: DEV-152
+#[test]
+fn dev_152_flow_spans_of_the_run_reach_the_file_as_names_and_phases() {
+    let (subscriber, queue) = crate::events::spans::FlowSpans::new();
+    let (mut w, path) = dev_window("dev-spans", false, Some(queue));
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::info_span!("flow.mail_sync.fetch", peer = "imap", folder = "Private Clients").in_scope(|| {
+            tracing::info_span!("flow.mail_sync.store", peer = "store").in_scope(|| {});
+        });
+    });
+    for _ in 0..2 {
+        w.frame(vec![]);
+    }
+    let spans: Vec<String> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter(|l| l.contains("\"kind\":\"span\""))
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .map(|v| format!("{} {}", v["name"].as_str().unwrap(), v["phase"].as_str().unwrap()))
+        .collect();
+    assert_eq!(spans, ["flow.mail_sync.fetch enter", "flow.mail_sync.store enter", "flow.mail_sync.store exit", "flow.mail_sync.fetch exit"]);
+}
+
+// spec: DEV-153
+#[test]
+fn dev_153_the_banner_is_drawn_in_a_dev_run_only_and_says_with_content_when_it_is() {
+    let mut plain = W::new("banner-none", false);
+    assert!(!drawn(&mut plain, "Dev logging"));
+    let (mut dev, _) = dev_window("banner-dev", false, None);
+    assert!(drawn(&mut dev, "Dev logging on"));
+    let line = dev.hl.text.iter().find(|(t, _)| t.starts_with("Dev logging on")).unwrap().0.clone();
+    assert!(line.contains("dev-logs/20270115-080000.jsonl") && !line.contains("content"), "{line}");
+    let (mut with, _) = dev_window("banner-content", true, None);
+    assert!(drawn(&mut with, "Dev logging on, with content"));
+}
+
+// spec: DEV-154
+#[test]
+fn dev_154_closing_the_window_writes_the_report_as_the_last_line() {
+    let (mut w, path) = dev_window("dev-report", false, None);
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    w.app.finish_dev_log();
+    let last = std::fs::read_to_string(path).unwrap().lines().last().unwrap().to_string();
+    let v: serde_json::Value = serde_json::from_str(&last).unwrap();
+    assert_eq!(v["kind"], "coverage");
+    assert!(v["never"].as_array().unwrap().iter().any(|n| n == "span"), "{last}");
+    // a run that is no dev run writes nothing
+    let mut plain = W::new("dev-report-none", false);
+    plain.app.finish_dev_log();
+    assert!(!plain.log.text().contains("coverage"));
+}
