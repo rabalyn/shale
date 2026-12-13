@@ -621,7 +621,7 @@ mod tests {
     // spec: JOB-036
     #[test]
     fn job_036_saving_asks_to_stop_before_the_thread_and_before_each_file_and_gives_nothing_when_it_does() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));

@@ -367,6 +367,7 @@ fn write_output(output: &str, script: &Script) {
     }
 }
 
+#[cfg(unix)]
 /// A plan of one note and one big file `key` of `bytes` (the upload of a 50 MB attachment is counted, not timed).
 pub(crate) fn plan_with_file(dir: &Path, note: (&str, &str), key: &str, bytes: &[u8]) -> Plan {
     let path = dir.join("big-file");

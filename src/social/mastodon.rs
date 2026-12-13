@@ -566,7 +566,7 @@ mod tests {
     // spec: SOC-056
     #[test]
     fn sign_in_feeds_paging_thread_and_media_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let page1: Vec<Value> = (0..6).rev().map(|i| status(&format!("{}", 100 + i), "1", "ada", "2024-05-17T10:00:00Z", None, &format!("<p>post {i}</p>"))).collect();
@@ -624,7 +624,7 @@ mod tests {
     // spec: SOC-001
     #[test]
     fn errors_are_readable() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, h) = mock_http(1, |_, _, _, _| (401, json!({"error": "The access token is invalid"}).to_string()));
@@ -654,7 +654,7 @@ mod tests {
     // spec: SOC-060
     #[test]
     fn a_quoted_status_keeps_its_id_state_counts_and_address_and_can_be_reacted_to_by_them() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let mut inner = status("200", "2", "bob", "2024-05-16T10:00:00Z", Some("150"), "<p>quoted</p>");
@@ -688,7 +688,7 @@ mod tests {
     // spec: SOC-050, SOC-056
     #[test]
     fn favourite_and_boost_post_to_the_status_and_read_the_counts_the_server_names() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(6, |method, path, headers, body| {
@@ -761,7 +761,7 @@ mod tests {
     // spec: SOC-051, SOC-052, SOC-054
     #[test]
     fn a_status_is_posted_with_its_visibility_warning_and_the_post_it_answers_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(2, |method, path, headers, body| {
@@ -797,7 +797,7 @@ mod tests {
     // spec: SOC-057
     #[test]
     fn a_status_carries_the_key_of_its_draft_so_a_retry_cannot_post_twice() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(3, |_, _, headers, _| {
@@ -819,7 +819,7 @@ mod tests {
         let old = instance_from(&json!({"api_versions": {"mastodon": 6}, "configuration": {"statuses": {"max_media_attachments": 2}}}));
         assert_eq!((old.max_chars, old.max_pictures, old.image_bytes, old.quotes), (500, 2, 16 * 1024 * 1024, false));
         assert_eq!(instance_from(&json!({})), InstanceInfo::defaults(Network::Mastodon));
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(1, move |method, path, headers, _| {
@@ -833,7 +833,7 @@ mod tests {
     // spec: SOC-053
     #[test]
     fn pictures_are_uploaded_with_their_description_and_waited_for_before_the_status_names_them() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let png = crate::social::actions::tests::file("up.png", &crate::social::actions::tests::png(30, 20, false));
@@ -901,7 +901,7 @@ mod tests {
     // spec: SOC-062
     #[test]
     fn a_vote_posts_the_choices_to_the_poll_and_the_answer_is_the_new_poll() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let poll = Poll::parse(&poll_json(false)).unwrap();
@@ -928,7 +928,7 @@ mod tests {
             json!({"status": "Which?", "visibility": "public", "poll": {"options": ["Tea", "Coffee"], "expires_in": 3600, "multiple": true, "hide_totals": true}, "scheduled_at": "2030-01-01T10:00:00.000Z", "language": "de"})
         );
         assert_eq!(status_body(&draft("x"), &[]), json!({"status": "x", "visibility": "public"}), "no language, no time, no poll: none sent");
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(2, |_, path, _, body| {
@@ -966,7 +966,7 @@ mod tests {
     // spec: SOC-064
     #[test]
     fn scheduled_posts_are_listed_and_deleted_by_their_id() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(2, |method, path, headers, _| {
@@ -988,7 +988,7 @@ mod tests {
     // spec: SOC-066, SEC-026, SEC-027
     #[test]
     fn a_video_goes_up_like_a_picture_with_a_longer_wait_and_a_big_one_is_refused_before_any_request() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let mut mp4 = vec![0, 0, 0, 24, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0, 0, 2, 0, b'i', b's', b'o', b'm', b'm', b'p', b'4', b'1'];
@@ -1074,7 +1074,7 @@ mod tests {
     // spec: SOC-026
     #[test]
     fn the_request_for_newer_posts_carries_min_id_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let page = entries(&[12, 11]);
@@ -1121,7 +1121,7 @@ mod tests {
     // spec: SOC-045, SOC-046
     #[test]
     fn the_conversation_of_a_post_is_asked_from_the_servers_context() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let ctx = json!({"ancestors": [counted(status("2", "1", "ada", "2024-05-17T10:01:00Z", None, "<p>above</p>"), 1)], "descendants": [counted(status("4", "3", "cy", "2024-05-17T10:03:00Z", Some("3"), "<p>below</p>"), 0)]});

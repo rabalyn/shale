@@ -79,7 +79,7 @@ fn soc_069_mastodon_notifications_become_entries_with_their_kind_unread_state_an
 // spec: SOC-068, SOC-069, SOC-079, SOC-074
 #[test]
 fn soc_069_mastodon_notifications_page_check_and_mark_read_and_your_posts_ask_for_the_account_against_a_mock_server() {
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     let items = mastodon_items();
@@ -166,7 +166,7 @@ fn bsky_note(uri: &str, reason: &str, who: &str, subject: Option<&str>, at: &str
 // spec: SOC-068, SOC-077, SOC-078, SOC-079, SOC-074
 #[test]
 fn soc_077_bluesky_notifications_fetch_their_posts_in_batches_stop_a_check_at_a_known_notification_and_mark_seen_against_a_mock_server() {
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     let mine = "at://did:plc:ada/app.bsky.feed.post/p1";

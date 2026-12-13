@@ -272,15 +272,13 @@ pub fn unbrokered_exit(code: i32, stderr: &str) -> i32 {
     }
 }
 
-/// A confined `curl` for one request (SEC-067, SEC-071): where there is a broker the program has no network and no resolver and
-/// is given the socket of the broker (the caller adds [`proxy_args`]; the broker resolves the name, checks it against the hop's
-/// link and connects) and adds no `--resolve`. Where there is none (Windows) it is [`curl`]'s
-/// policy as before and the answer is `None`: the caller pins the address. `who` is named in the connection log; `target` is the
-/// kind of address the core found for this hop. Keep the command until curl has ended.
-pub fn confined_curl(f: &Fetch, target: Target, who: &str) -> Result<(std::process::Command, Option<PathBuf>), String> {
-    if super::BROKERED {
-        installed_version_ok()?;
-    }
+/// A confined `curl` for one request (SEC-067, SEC-071): the program has no network and no resolver and is given the socket of the
+/// broker (the caller adds [`proxy_args`]; the broker resolves the name, checks it against the hop's link and connects). Where there is
+/// no broker (Windows, #1250) there is no network: the error says so and curl does not run. `who` is named in the connection log;
+/// `target` is the kind of address the core found for this hop. Keep the command until curl has ended.
+pub fn confined_curl(f: &Fetch, target: Target, who: &str) -> Result<(std::process::Command, PathBuf), String> {
+    crate::program::need_broker(super::BROKERED)?;
+    installed_version_ok()?;
     let mut policy = curl(f);
     policy.target = target;
     crate::program::confined_net("curl", &policy, &link_for(f.url, who, target))

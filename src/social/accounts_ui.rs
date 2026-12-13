@@ -569,7 +569,7 @@ mod tests {
     }
 
     fn has_curl() -> bool {
-        std::process::Command::new("curl").arg("--version").output().is_ok()
+        crate::test_net::curl_usable()
     }
 
     // spec: SOC-001, SOC-004, SOC-010, SOC-056

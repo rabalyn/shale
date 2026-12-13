@@ -1020,6 +1020,7 @@ mod tests {
     }
 
     // spec: DEV-031
+    #[cfg(unix)]
     #[test]
     fn dataflow_link_preview() {
         use std::io::{Read, Write};
