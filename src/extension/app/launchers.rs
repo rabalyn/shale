@@ -132,7 +132,7 @@ pub(super) fn system(data_root: PathBuf) -> Box<dyn Launchers + Send> {
 mod tests {
     use super::*;
 
-    // spec: EXT-107
+    // spec: EXT-107, EXT-197
     #[test]
     fn ext_107_linux_runs_every_add_on_out_of_process_and_windows_and_macos_run_zammad_in_process() {
         if cfg!(target_os = "linux") {

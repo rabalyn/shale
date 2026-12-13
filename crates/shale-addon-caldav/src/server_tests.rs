@@ -167,7 +167,7 @@ fn ext_197_a_sync_over_the_wire_sends_the_items_as_changes_and_the_token_spares_
     assert_eq!(e.code, INVALID_PARAMS);
 }
 
-// spec: EXT-105, EXT-197
+// spec: EXT-105, EXT-197, EXT-199
 #[test]
 fn ext_197_the_sync_of_all_calendars_is_a_quick_empty_answer_that_asks_nothing_of_the_server() {
     let mut w = Wire::new();

@@ -135,6 +135,7 @@ pub(super) fn seed(rig: &Shared, name: &str, parts: &[Event]) -> (String, Option
     done(with(rig, |r| create(r, name, &to_ics("", parts))))
 }
 
+// spec: CALENV-001, CALENV-002, DEV-028, EXT-195
 fn the_store_shows_the_seeded_calendars_with_the_repeat_expanded(mode: Mode) {
     let _env = Env::start();
     let (_dir, mut store, _rig) = store("load", mode);
@@ -160,6 +161,7 @@ fn the_store_shows_the_seeded_calendars_with_the_repeat_expanded(mode: Mode) {
 }
 both!(the_store_shows_the_seeded_calendars_with_the_repeat_expanded);
 
+// spec: CALENV-002, DEV-028, EXT-195
 fn saving_and_deleting_through_the_store_write_with_the_version_that_was_read(mode: Mode) {
     let _env = Env::start();
     let (_dir, mut store, rig) = store("crud", mode);
@@ -194,6 +196,7 @@ fn saving_and_deleting_through_the_store_write_with_the_version_that_was_read(mo
 }
 both!(saving_and_deleting_through_the_store_write_with_the_version_that_was_read);
 
+// spec: CALENV-002, CAL-007, EXT-195
 fn edits_and_removes_one_date_of_a_repeating_event_through_the_store(mode: Mode) {
     let _env = Env::start();
     let (_dir, mut store, rig) = store("dates", mode);
@@ -226,6 +229,7 @@ fn edits_and_removes_one_date_of_a_repeating_event_through_the_store(mode: Mode)
 }
 both!(edits_and_removes_one_date_of_a_repeating_event_through_the_store);
 
+// spec: CALENV-002, CAL-003, DEV-028, EXT-195
 fn moving_an_event_to_another_calendar_writes_first_removes_after_and_keeps_a_copy(mode: Mode) {
     let _env = Env::start();
     let (_dir, mut store, rig) = store("move", mode);
@@ -253,6 +257,7 @@ fn moving_an_event_to_another_calendar_writes_first_removes_after_and_keeps_a_co
 }
 both!(moving_an_event_to_another_calendar_writes_first_removes_after_and_keeps_a_copy);
 
+// spec: CAL-044, CAL-045, CALENV-002
 fn the_attendees_and_the_stamp_of_an_event_come_back_from_the_server(mode: Mode) {
     let _env = Env::start();
     let (_dir, mut store, rig) = store("meeting", mode);
@@ -294,6 +299,7 @@ fn answer_of<T: Send + 'static>(job: &crate::busy::Job<Result<T, String>>) -> Re
     answer.unwrap_or_else(|| Err("no answer".to_string()))
 }
 
+// spec: CAL-010, JOB-034, EXT-199
 fn the_settings_of_the_calendars_find_the_calendars_of_the_account_through_its_add_on(mode: Mode) {
     let _env = Env::start();
     let (_dir, store, _rig) = store("find", mode);
@@ -307,6 +313,7 @@ fn the_settings_of_the_calendars_find_the_calendars_of_the_account_through_its_a
 }
 both!(the_settings_of_the_calendars_find_the_calendars_of_the_account_through_its_add_on);
 
+// spec: JOB-033, JOB-034, CALENV-002
 fn a_sync_of_the_stack_is_a_task_and_a_stop_leaves_the_calendar_as_it_was_or_fully_loaded(mode: Mode) {
     let _env = Env::start();
     // a stop that is there before the first request: no request, the stop is the answer
@@ -349,6 +356,7 @@ both!(a_sync_of_the_stack_is_a_task_and_a_stop_leaves_the_calendar_as_it_was_or_
 
 // Radicale itself only redirects on its own host (`/.well-known/caldav`), so the other host is a tiny local server that answers every request with a redirect
 // to the real Radicale: `127.0.0.1:<port>` is the account's server, `localhost:15232` the host it is sent on to.
+// spec: SEC-066, CALENV-002
 fn a_redirect_to_another_host_asks_first_and_then_goes_on_without_the_login(mode: Mode) {
     let _env = Env::start();
     let (base, helper) = crate::http_curl::tests::mock_http_with(2, |_, _, _, _| (302, format!("Location: {SERVER}{USER}/work/\r\n"), String::new()));

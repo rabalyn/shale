@@ -38,6 +38,7 @@ fn theirs(rig: &Shared, name: &str, id: &str, text: String, read: &Event) -> Opt
     done(with(rig, |r| change(r, name, id, &text, read.etag.as_deref(), Some(&before)))).1
 }
 
+// spec: CALENV-002, CAL-036, CAL-037, CAL-039, CAL-040
 fn a_dragged_event_is_written_with_its_version_and_undone(mode: Mode) {
     let _env = Env::start();
     let (_dir, mut store, rig) = store("drag", mode);
@@ -75,6 +76,7 @@ fn a_dragged_event_is_written_with_its_version_and_undone(mode: Mode) {
 }
 both!(a_dragged_event_is_written_with_its_version_and_undone);
 
+// spec: CALENV-002, CAL-039, CAL-040
 fn a_change_on_the_server_meanwhile_refuses_a_drag_and_an_undo(mode: Mode) {
     let _env = Env::start();
     let (_dir, mut store, rig) = store("drag-conflict", mode);
@@ -112,6 +114,7 @@ fn a_change_on_the_server_meanwhile_refuses_a_drag_and_an_undo(mode: Mode) {
 }
 both!(a_change_on_the_server_meanwhile_refuses_a_drag_and_an_undo);
 
+// spec: CALENV-002, CAL-038
 fn a_dragged_date_of_a_repeating_event_is_its_own_copy_or_moves_the_series(mode: Mode) {
     let _env = Env::start();
     let (_dir, mut store, rig) = store("drag-series", mode);

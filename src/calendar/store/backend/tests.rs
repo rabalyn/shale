@@ -54,7 +54,7 @@ fn titles(store: &CalendarStore, id: &str) -> Vec<String> {
     v
 }
 
-// spec: EXT-195, EXT-192, CAL-001, CAL-004
+// spec: EXT-195, EXT-192, CAL-001, CAL-004, JOB-001, CAL-002
 #[test]
 fn ext_195_a_calendar_of_an_add_on_is_loaded_by_a_sync_and_saved_and_deleted_with_the_version_of_the_event() {
     let link = fake::link();

@@ -84,7 +84,7 @@ fn ext_194_the_own_addresses_of_a_calendar_of_an_add_on_are_those_of_the_account
     assert_eq!(own, ["ada@example.com"], "the user name that is an address is the person's own (CAL-047)");
 }
 
-// spec: EXT-199, EXT-187
+// spec: EXT-199, EXT-187, CAL-032
 #[test]
 fn ext_199_leaving_the_calendar_settings_for_an_add_on_keeps_what_the_dialog_held() {
     use crate::calendar::dialog::{CalDialogAction, CalendarDialog};

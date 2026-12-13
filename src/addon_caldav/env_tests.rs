@@ -1,5 +1,5 @@
 //! The CalDAV add-on against the real server of the local container environment (`tests/caldav-env/`, CALENV-001, CALENV-002, EXT-198,
-//! DEV-005, #1023): Radicale behind TLS with a seeded user and calendars. Every case runs twice, each time through the host's own
+//! DEV-005, DEV-011, #1023): Radicale behind TLS with a seeded user and calendars. Every case runs twice, each time through the host's own
 //! connection service (the grant of the server, the login added there, the redirects and the retries of EXT-084) against the same seeded
 //! stack: first **in process** over the in-process transport, then, on Linux, through the **real helper `shale-source-caldav` as a child
 //! process in the sandbox** (Landlock and seccomp, the launch path of the app: `ProcessLauncher`), which has no network at all. The tests are
@@ -178,6 +178,7 @@ macro_rules! both {
 mod drag;
 mod store;
 
+// spec: CALENV-001, CALENV-002, EXT-198
 fn discovers_and_loads_the_seeded_calendars(mode: Mode) {
     let _env = Env::start();
     let mut rig = Rig::new(mode, "discover", SERVER, USER, PASSWORD);
@@ -225,6 +226,7 @@ fn discovers_and_loads_the_seeded_calendars(mode: Mode) {
 }
 both!(discovers_and_loads_the_seeded_calendars);
 
+// spec: CALENV-002, EXT-198
 fn creates_edits_and_deletes_an_event(mode: Mode) {
     let _env = Env::start();
     let mut rig = Rig::new(mode, "crud", SERVER, USER, PASSWORD);
@@ -249,6 +251,7 @@ fn creates_edits_and_deletes_an_event(mode: Mode) {
 }
 both!(creates_edits_and_deletes_an_event);
 
+// spec: CALENV-002, EXT-198
 fn edits_and_removes_one_date_of_a_repeating_event(mode: Mode) {
     let _env = Env::start();
     let mut rig = Rig::new(mode, "repeat", SERVER, USER, PASSWORD);
@@ -270,6 +273,7 @@ fn edits_and_removes_one_date_of_a_repeating_event(mode: Mode) {
 }
 both!(edits_and_removes_one_date_of_a_repeating_event);
 
+// spec: CALENV-002, EXT-198
 fn a_change_on_the_server_meanwhile_is_not_overwritten(mode: Mode) {
     let _env = Env::start();
     let mut rig = Rig::new(mode, "conflict", SERVER, USER, PASSWORD);
@@ -333,6 +337,7 @@ fn what_changed_since_the_token_comes_as_changes_and_a_removed_event_is_named(mo
 }
 both!(what_changed_since_the_token_comes_as_changes_and_a_removed_event_is_named);
 
+// spec: CALENV-002, EXT-198
 fn a_wrong_login_is_an_error_and_changes_nothing(mode: Mode) {
     let _env = Env::start();
     let mut bad = Rig::new(mode, "badpw", SERVER, USER, "not-the-password");
@@ -351,6 +356,7 @@ fn a_wrong_login_is_an_error_and_changes_nothing(mode: Mode) {
 }
 both!(a_wrong_login_is_an_error_and_changes_nothing);
 
+// spec: CALENV-002, CALENV-003, EXT-198
 fn the_certificate_and_the_address_are_checked(mode: Mode) {
     let _env = Env::start();
     let mut rig = Rig::new(mode, "tls", SERVER, USER, PASSWORD);

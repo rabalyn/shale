@@ -1577,7 +1577,7 @@ fn lay_036_the_pane_says_so_while_the_calendars_load() {
     assert!(w.right_has("Nothing in the next"), "{:?}", w.right_text());
 }
 
-// spec: LAY-033, EXT-187, EXT-195
+// spec: LAY-033, EXT-187, EXT-195, EXT-199
 #[test]
 fn lay_033_a_calendar_whose_add_on_is_off_stays_in_the_pane_dimmed_with_its_note_and_the_button_that_opens_the_add_on() {
     let link = crate::calendar::store::fake::link();

@@ -1063,6 +1063,132 @@ pub(crate) mod tests {
         assert!(request("PROPFIND", "http://127.0.0.1:1/", "0", "", &bad_user).is_err());
     }
 
+    fn acct(url: &str) -> Account {
+        Account { url: url.into(), username: "ada".into(), password: "pw".into() }
+    }
+
+    /// A server that sends `bytes` to the first connection, whatever it asks, and hangs up.
+    fn raw_server(bytes: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = crate::test_net::accept(&l).unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            s.write_all(&bytes).unwrap();
+        });
+        (base, h)
+    }
+
+    // spec: CAL-019
+    #[test]
+    fn an_answer_that_is_not_http_is_an_error() {
+        if !has_curl() {
+            return;
+        }
+        for bytes in [&b"this is not http\r\n"[..], &b""[..], &b"HTTP/1.1 2"[..]] {
+            let (base, h) = raw_server(bytes.to_vec());
+            let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+            assert!(!err.is_empty(), "{bytes:?}");
+            h.join().unwrap();
+        }
+        // nobody listens at all
+        let down = closed_port();
+        let base = format!("http://127.0.0.1:{}", down.port);
+        assert!(!request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err().is_empty());
+    }
+
+    // spec: SEC-001
+    #[test]
+    fn bad_requests_are_refused_before_anything_is_sent() {
+        let a = acct("http://127.0.0.1:1/");
+        let url = "http://127.0.0.1:1/";
+        assert!(request_bytes("get", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+        assert!(request_bytes("", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+        let colon = Account { username: "a:b".into(), ..a.clone() };
+        assert!(request_bytes("GET", url, &[], "", &colon, 10).unwrap_err().contains("user name"));
+        let nul = Account { password: "a\0b".into(), ..a.clone() };
+        assert!(request_bytes("GET", url, &[], "", &nul, 10).unwrap_err().contains("NUL"));
+        assert!(request_bytes("PUT", url, &[], "a\0b", &a, 10).unwrap_err().contains("NUL"));
+    }
+
+    // spec: SEC-001
+    #[test]
+    fn an_answer_bigger_than_allowed_is_an_error_and_a_small_one_keeps_its_headers() {
+        if !has_curl() {
+            return;
+        }
+        let (base, h) = mock_http_with(2, |_, _, _, _| (200, "ETag: \"abc\"\r\n".into(), "x".repeat(5000)));
+        let err = request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 1000);
+        assert!(err.unwrap_err().contains("bigger than 1000 bytes"));
+        let ok = request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 10_000).unwrap();
+        assert_eq!((ok.status, ok.body.len(), ok.etag.as_deref(), ok.content_type.as_deref()), (200, 5000, Some("\"abc\""), Some("application/xml")));
+        h.join().unwrap();
+    }
+
+    // spec: CAL-030
+    #[test]
+    fn a_redirect_loop_is_named_and_not_shown_as_its_last_status() {
+        if !has_curl() {
+            return;
+        }
+        // ten redirects are followed and the eleventh answer ends it
+        let (base, h) = mock_http_with(11, |_, _, _, _| (302, "Location: /again\r\n".into(), String::new()));
+        let err = request_bytes("GET", &format!("{base}/loop"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("redirect loop") && !err.contains("302"), "{err}");
+        h.join().unwrap();
+    }
+
+    // spec: CAL-030
+    #[test]
+    fn an_empty_reply_a_refused_connection_and_a_cut_short_answer_are_named() {
+        if !has_curl() {
+            return;
+        }
+        // a server that hangs up on every connection without an answer: a read is asked twice (EXT-084), then the person is told
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut s, _) = crate::test_net::accept(&l).unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+            }
+        });
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("closed the connection without an answer"), "{err}");
+        h.join().unwrap();
+        // nobody listens at this port
+        let down = closed_port();
+        let base = format!("http://127.0.0.1:{}", down.port);
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("could not connect"), "{err}");
+        // a 200 with a body that stops before its announced length is not a success
+        let (base, h) = raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc".to_vec());
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("cut short"), "{err}");
+        h.join().unwrap();
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_confined_curl_reaches_a_public_host_by_its_name() {
+        use std::net::ToSocketAddrs;
+        if !has_curl() {
+            eprintln!("SKIPPED: curl is not installed");
+            return;
+        }
+        // unconfined, in this process: when the name does not resolve here, there is nothing to compare with
+        if ("api.github.com", 443).to_socket_addrs().map_or(true, |mut a| a.next().is_none()) {
+            eprintln!("SKIPPED: api.github.com does not resolve without the sandbox either (no network)");
+            return;
+        }
+        let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
+        // any answer counts as reached; a name that is not found (curl 6), no connection (7) or a timeout (28) is the failure
+        let got = request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
+        assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}", got.err());
+    }
+
     // spec: SEC-007, SEC-016
     #[test]
     fn passwords_stay_out_of_debug_output() {
