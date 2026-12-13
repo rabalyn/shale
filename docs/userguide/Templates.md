@@ -35,7 +35,10 @@ folder) or a folder (the note goes into that folder), and choose **New note from
 
 Shale asks the questions of the template one after the other (the name of the note first, when the template uses
 `{{title}}`), then makes the note, named by the template's file name pattern, and opens it with the cursor where the
-template put it. A name that is taken gets a number: a note is never replaced. Esc makes nothing. In a question that
+template put it. A name that is taken gets a number: a note is never replaced. When the template has a `filename`, that
+is the whole name of the note: the date prefix that Shale puts before new notes (`260116_`, **Settings → Editor**) is
+not added, so the weekly note is `2026-W47` and the capture "Todo this week" finds it. A template without `filename`
+gets the prefix like any new note. Esc makes nothing. In a question that
 asks for text, typing `[[` lists the notes of the vault as in a note (also by alias, and after `#` the headings of a
 note, and `#` starts the tags); Enter or Tab takes the entry, the first Esc closes only the list, and the answer is put
 into the template as you typed it.
