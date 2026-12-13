@@ -134,8 +134,8 @@ fn link_073_the_dated_label_needs_its_own_width_and_the_short_one_stays_where_it
         still_px(&mut f, px, march);
         assert!(has(&f, "W11") && !dated_text(&f), "{px}: {:?}", f.text);
     }
-    // wide enough for the date, though the days do not show yet
-    still_px(&mut f, 450.0, march);
+    // wide enough for the date, though the days do not show yet (February, 28 days, has them from 28 * DAYS_FROM = 448 points)
+    still_px(&mut f, 440.0, march);
     assert!(has(&f, "W11 · 10 Mar") && !has(&f, "15"), "{:?}", f.text);
     // the narrow graph of the side panel and the graph tab agree: the width on the screen decides
     for compact in [true, false] {
@@ -485,11 +485,15 @@ fn link_076_a_marked_label_zooms_out_and_loses_its_marker_when_the_move_ends() {
     let mut f = rings_frames("lbl-marker-out", two_years());
     still(&mut f, 2.5, Vec2::ZERO);
     let target = Target::Year(2024);
+    // the plate of 2024 is above the screen with the middle of the rings in the middle of the view: bring it to the middle, a click needs it on the screen
+    let (plate, _) = f.g.year_labels.iter().find(|(_, y)| *y == 2024).copied().unwrap();
+    still(&mut f, 2.5, (plate.center() - Pos2::new(200.0, 200.0)) / 2.5);
     assert!(f.g.labels.out.contains(&target));
     assert_eq!(f.g.label_hint(target), "Zoom out to 2024");
     assert_eq!(f.g.label_hint(Target::Month(2025, 5)), "Show only June 2025", "a month that is not focused on says what the click does");
     let at = f.at("− 2024");
     assert!(f.click_at(at).is_none());
+    assert_eq!(f.g.fit_to, Some(target), "the click on the marked label starts the move");
     rest(&mut f);
     assert!(f.g.zoom < 2.5 && (f.g.zoom - fit_zoom(&f, target)).abs() < 0.01);
     assert!(!f.g.labels.out.contains(&target), "the view is there: no marker");
