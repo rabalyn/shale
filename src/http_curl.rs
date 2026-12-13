@@ -413,7 +413,7 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     // the file of an upload is read by curl itself (named in the configuration on standard input)
     let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(upload).collect();
     // curl has no network and no resolver and goes through the connection broker's endpoint, which resolves, checks and pins the name
-    // itself (SEC-067, SEC-071); where there is no broker (Windows) there is no network and the error says so
+    // itself (SEC-067, SEC-071)
     let fetch = crate::sandbox::curl::Fetch { url, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads };
     let (mut curl, endpoint) = crate::sandbox::curl::confined_curl(&fetch, target, "curl")?;
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
@@ -509,7 +509,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     let mut again = repeatable(method);
     let out = loop {
         let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.target, upload_file)?;
-        let child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+        let child = crate::program::spawn(curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
         let out = feed_and_finish(child, cfg.as_bytes(), max_bytes)?;
         if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
             again = false;
@@ -886,17 +886,13 @@ pub(crate) mod tests {
 
     // spec: SEC-060, SEC-066, SEC-067
     #[test]
-    fn sec_067_curl_is_given_the_broker_socket_never_an_address_and_on_windows_no_network() {
+    fn sec_067_curl_is_given_the_broker_socket_never_an_address() {
         use crate::sandbox::Target;
         let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         for (url, target) in [("https://nas.lan:5232/", Target::Private), ("http://127.0.0.1:1/", Target::Loopback)] {
-            match curl_command("=https", "30", 1000, "PROPFIND", url, target, None) {
-                Ok(cmd) => {
-                    assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
-                    assert!(args(&cmd).iter().any(|a| a.starts_with("socks5h://localhost/")), "{:?}", args(&cmd));
-                }
-                Err(why) => assert_eq!(why, crate::program::NO_BROKER, "only where there is no broker"),
-            }
+            let cmd = curl_command("=https", "30", 1000, "PROPFIND", url, target, None).unwrap();
+            assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
+            assert!(args(&cmd).iter().any(|a| a.starts_with("socks5h://localhost/")), "{:?}", args(&cmd));
         }
     }
 

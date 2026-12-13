@@ -1,9 +1,9 @@
 //! What the broker reads from and writes to: a stream whose reads can be limited in time, and a reader that keeps one
 //! deadline over many reads, so a peer that sends a byte at a time cannot hold a connection for ever (SEC-072).
 
+use super::UnixStream;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
-use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 /// A stream that is read and written and whose reads can be made to give up.

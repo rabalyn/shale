@@ -40,11 +40,10 @@ pub fn accept_within(listener: &TcpListener, limit: Duration) -> io::Result<(Tcp
     }
 }
 
-/// Whether a test that needs a confined `curl` to a pretend server can run here: `curl` is installed and there is a connection broker.
-/// **False where there is no broker (Windows, #1250)**: curl has no network there by design (SEC-067), so a test that asks `curl_usable()`
-/// returns early on Windows, as it does without `curl`. A whole module or test that needs a server answer is `#[cfg(unix)]` instead.
+/// Whether a test that needs a confined `curl` to a pretend server can run here: `curl` is installed (every system has the connection
+/// broker, Windows since #1250).
 pub fn curl_usable() -> bool {
-    crate::sandbox::BROKERED && std::process::Command::new("curl").arg("--version").output().is_ok()
+    std::process::Command::new("curl").arg("--version").output().is_ok()
 }
 
 #[cfg(test)]
