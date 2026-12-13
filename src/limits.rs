@@ -180,12 +180,9 @@ pub fn load_texture(ctx: &egui::Context, name: impl Into<String>, image: egui::C
 
 /// Most bytes of one Word file that is looked at or imported.
 pub const MAX_DOCX_FILE_BYTES: u64 = 256 << 20;
-/// Most bytes of one iCalendar file or answer that is parsed.
-pub const MAX_ICS_FILE_BYTES: usize = 32 << 20;
-/// Most events one iCalendar text gives.
-pub const MAX_ICS_EVENTS: usize = 100_000;
-/// Most `RDATE` values, and most `EXDATE` values, one event keeps; the rest are dropped with a log (SEC-059).
-pub const MAX_ICS_DATES_PER_EVENT: usize = 10_000;
+/// Most bytes of one iCalendar file or answer that is parsed: the cap of the reader in the protocol crate (`ical`, EXT-190), which
+/// also caps the events of a text and the `RDATE` and `EXDATE` values of one event (the rest are dropped, SEC-059).
+pub use shale_source_protocol::ical::MAX_ICS_FILE_BYTES;
 /// Most bytes of one `.canvas` file that is opened.
 pub const MAX_CANVAS_FILE_BYTES: usize = 32 << 20;
 /// Most elements (a canvas's nodes and edges, a drawing's elements) one drawing file has.
