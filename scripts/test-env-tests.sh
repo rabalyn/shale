@@ -518,6 +518,8 @@ cat > "$TMP/pbin/cargo" <<'CARGO'
 # cargo test --locked -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
 # cargo build (the seeding tool of the Matrix suite): logged, FAKE_FAIL_SEED makes it fail
 if [ "$1" = build ]; then
+  # the Matrix helper (EXT-183) is its own event, so that the builds of the seeding tool and the add-on helpers are counted as before
+  case "$*" in *shale-addon-matrix*) echo "matrix helper build" >> "$SCENARIO/events"; exit 0 ;; esac
   echo "seed build" >> "$SCENARIO/events"
   if [ -n "${FAKE_FAIL_SEED:-}" ]; then echo "seed broke" >&2; exit 101; fi
   exit 0
