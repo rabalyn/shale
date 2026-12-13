@@ -48,8 +48,8 @@ fn sources() -> Vec<(String, String)> {
         .flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            // `tests.rs`, `hostile.rs` and `testkit.rs` are compiled for tests only; `env_tests.rs` and `browser_tests.rs` wait for lane L5 and are not compiled
-            name.ends_with(".rs") && !name.ends_with("_tests.rs") && !["tests.rs", "hostile.rs", "testkit.rs"].contains(&name.as_str())
+            // `tests.rs`, `hostile.rs`, `testkit.rs` and `fake.rs` are compiled for tests (and the host's tests) only; `env_tests.rs` and `browser_tests.rs` wait for lane L5 and are not compiled
+            name.ends_with(".rs") && !name.ends_with("_tests.rs") && !["tests.rs", "hostile.rs", "testkit.rs", "fake.rs"].contains(&name.as_str())
         })
         .map(|e| (e.file_name().to_string_lossy().into_owned(), strip(&fs::read_to_string(e.path()).unwrap())))
         .collect();
