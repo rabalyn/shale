@@ -1,6 +1,6 @@
 [package]
 name = "shale-addon-typst"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "The Typst add-on of Shale: the Typst compiler as an engine, a compile service that turns a prepared folder into one PDF, through the Shale Source Protocol (#1026, ADR-0073, EXT-220 to EXT-229)"

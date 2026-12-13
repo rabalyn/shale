@@ -1,6 +1,6 @@
 [package]
 name = "shale-addon-xwiki"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "The XWiki add-on of Shale: the push of the notes to a stock XWiki as a sink, through the Shale Source Protocol (#1146, EXT-141)"

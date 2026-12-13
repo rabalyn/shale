@@ -2,7 +2,7 @@
 # reads the one folder the host prepared (EXT-223) and writes `out.pdf` into the output folder; it has no network, no vault, no
 # credential and no program (EXT-224). The host fetches and checks Typst Universe packages and mounts them in the folder.
 id = "typst"
-version = "0.1.0"
+version = "0.9.0"
 # the add-on is not installed by default (EXT-227); once it is installed it works without a visit to Settings
 default_enabled = true
 # the name the host shows

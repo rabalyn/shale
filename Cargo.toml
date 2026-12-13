@@ -1,6 +1,6 @@
 [package]
 name = "shale"
-version = "0.9.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "A native Rust notes vault with wiki links, drawings, tasks and a graph"
@@ -16,6 +16,11 @@ default-run = "shale"
 members = ["crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
 default-members = [".", "crates/shale-source-protocol", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/serde_yaml"]
+
+# The one version of Shale and of every first-class add-on (FORGE-038, #1270): `version.workspace = true` in each shipped crate,
+# the same `version` in each `crates/*/manifest.toml`; `scripts/make-tag.sh` and `scripts/make-release.sh` bump it.
+[workspace.package]
+version = "0.9.0"
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
