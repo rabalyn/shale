@@ -13,7 +13,7 @@
 //! know and all), and only a changed field is written anew. A time keeps its form: a time in a
 //! named zone stays in that zone, so a repeating event keeps its clock time over summer time.
 
-use crate::tzrule::{civil_from_days, days_from_civil, days_in_month, weekday};
+use shale_tzrule::{civil_from_days, days_from_civil, days_in_month, weekday};
 use std::sync::OnceLock;
 
 /// Most bytes of one iCalendar file or answer that is parsed (SEC-059).
@@ -1131,3 +1131,6 @@ pub fn to_ics_with(name: &str, events: &[Event], other: &[String]) -> String {
     }
     s
 }
+
+#[cfg(test)]
+mod ical_tests;

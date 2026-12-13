@@ -7241,7 +7241,10 @@ dependencies = [
  "shale-addon-typst",
  "shale-addon-xwiki",
  "shale-addon-zammad",
+ "shale-ical",
+ "shale-people",
  "shale-source-protocol",
+ "shale-tzrule",
  "skrifa 0.49.0",
  "symphonia",
  "syntect",
@@ -7274,6 +7277,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shale-dav",
+ "shale-ical",
  "shale-source-protocol",
  "toml 1.2.1+spec-1.1.0",
 ]
@@ -7286,6 +7291,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shale-source-protocol",
+ "shale-tzrule",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
@@ -7349,20 +7355,46 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shale-people",
  "shale-source-protocol",
+ "shale-tzrule",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
-name = "shale-source-protocol"
+name = "shale-dav"
 version = "0.9.0"
 dependencies = [
  "roxmltree 0.20.0",
+ "shale-ical",
+]
+
+[[package]]
+name = "shale-ical"
+version = "0.9.0"
+dependencies = [
+ "shale-tzrule",
+]
+
+[[package]]
+name = "shale-people"
+version = "0.9.0"
+
+[[package]]
+name = "shale-source-protocol"
+version = "0.9.0"
+dependencies = [
  "serde",
  "serde_json",
+ "shale-tzrule",
  "toml 1.2.1+spec-1.1.0",
+ "zeroize",
 ]
+
+[[package]]
+name = "shale-tzrule"
+version = "0.9.0"
 
 [[package]]
 name = "sharded-slab"

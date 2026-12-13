@@ -2,10 +2,10 @@
 
 use super::model::Item;
 use super::schema::AccountRecord;
-use crate::tzrule::Rule;
 use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ID, MAX_SMALL_LIST, MAX_TEXT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use shale_tzrule::Rule;
 
 open_enum! {
     /// How an ordered list (a timeline) changes.

@@ -10,8 +10,8 @@
 
 use crate::host::Host;
 use crate::http::{write_words, Dav, Failure, Reply, OTHER_SERVER};
-use shale_source_protocol::dav::{clean_etag, propfind_body, resolve, resource_name, Multistatus};
-use shale_source_protocol::ical::{parse_ics, Event};
+use shale_dav::{clean_etag, propfind_body, resolve, resource_name, Multistatus};
+use shale_ical::{parse_ics, Event};
 use shale_source_protocol::{ConflictKind, DeleteParams, Payload, PutParams, WriteResult};
 
 /// Why a write stopped before it had a result of the protocol: an answer to give as it is, or a failure of the connection.

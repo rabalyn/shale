@@ -9,7 +9,7 @@
 use crate::host::Host;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
-use shale_source_protocol::dav::clean_etag;
+use shale_dav::clean_etag;
 use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
 
 /// The biggest answer of a server, in bytes (EXT-084).

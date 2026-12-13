@@ -1,7 +1,7 @@
 //! Tests of the DAV wire helper (EXT-191), on sample answers written out as text. They are the cases of today's `calendar/dav.rs`
 //! (the listing of calendars, the task lists, the read-only calendars, the addresses, the nesting limit) and the cases CardDAV adds.
 
-use crate::dav::*;
+use crate::*;
 
 const CALENDARS: &str = r##"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/" xmlns:cs="http://calendarserver.org/ns/">
   <d:response><d:href>/cal/tasks/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>

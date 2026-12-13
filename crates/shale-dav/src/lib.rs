@@ -11,9 +11,9 @@
 //! An answer from outside is untrusted input: [`Multistatus::parse`] refuses a document type declaration and a nesting beyond the
 //! limit of DEV-038 (see `dav_xml`).
 
-use crate::dav_xml;
-use crate::ical::utc_stamp;
+mod dav_xml;
 use roxmltree::Node;
+use shale_ical::utc_stamp;
 
 /// The namespace of WebDAV.
 pub const DAV: &str = "DAV:";
@@ -372,3 +372,6 @@ pub fn resource_name(uid: &str, ext: &str) -> String {
     let clean: String = uid.chars().take(60).map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     format!("{clean}-{:016x}.{ext}", fnv64(uid))
 }
+
+#[cfg(test)]
+mod dav_tests;

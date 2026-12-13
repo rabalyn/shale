@@ -10,6 +10,7 @@ use super::hello::{feature, Negotiated, ProtocolVersion};
 use crate::validate::{check_id, check_text, fail, Validate, ValidationError, MAX_ID, MAX_TEXT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 /// Host to add-on: an account is opened with its session, if there is one ([`AccountOpen`], answered with [`ChatAck`](super::ChatAck)).
 pub const ACCOUNT_OPEN: &str = "account/open";
@@ -24,13 +25,27 @@ pub const NET_ALLOW_REFUSED: i64 = -32010;
 
 /// A secret on the wire: a token, a store key, a recovery key or an OAuth code. It is plain text in the JSON, and `Debug` prints only how long it is.
 /// The host never logs it, never writes it to a note and never sends it to another add-on (EXT-171).
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ChatSecret(String);
+/// The text is kept in a `zeroize::Zeroizing<String>`, so it is wiped from memory when the value is dropped (EXT-253). On the wire it is still the plain string: it
+/// serializes as a JSON string and reads from one, as it did before (no `serde` feature of `zeroize` is needed for that).
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub struct ChatSecret(Zeroizing<String>);
+
+impl From<String> for ChatSecret {
+    fn from(text: String) -> ChatSecret {
+        ChatSecret(Zeroizing::new(text))
+    }
+}
+
+impl Serialize for ChatSecret {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
 
 impl ChatSecret {
     pub fn new(text: &str) -> ChatSecret {
-        ChatSecret(text.to_string())
+        ChatSecret(Zeroizing::new(text.to_string()))
     }
 
     /// The text, for the one place that uses it.

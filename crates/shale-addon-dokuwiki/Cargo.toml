@@ -16,13 +16,14 @@ path = "src/lib.rs"
 name = "shale-source-dokuwiki"
 path = "src/main.rs"
 
-# Only `shale-source-protocol` and external crates (BUILD-056), all of them already in Cargo.lock:
+# Only `shale-source-protocol`, the domain helper crates (EXT-253) and external crates (BUILD-056), all of them already in Cargo.lock:
 #  - serde_json: the messages (the protocol crate uses it too)
 #  - regex: the syntax converter (linear time, no backtracking: IMP-089)
 #  - unicode-normalization: the cleaning of a typed link target as DokuWiki does it (IMP-090)
 #  - sha2: the SHA-256 of each media file the helper proposes (EXT-146)
 [dependencies]
 shale-source-protocol = { path = "../shale-source-protocol" }
+shale-tzrule = { path = "../shale-tzrule" }
 serde_json = "1"
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 unicode-normalization = { version = "0.1", default-features = false }

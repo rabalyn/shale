@@ -1,0 +1,7 @@
+[package]
+name = "shale-tzrule"
+version.workspace = true
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The POSIX TZ rule and the calendar arithmetic it needs: a pure helper, no I/O (EXT-099, EXT-253)"
+publish = false

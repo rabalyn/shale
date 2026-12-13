@@ -1,6 +1,7 @@
 //! The crate rules of the add-ons (BUILD-054, BUILD-056, EXT-072, EXT-074, ADR-0056): an add-on is the crate
-//! `crates/shale-addon-<id>/` and depends only on `shale-source-protocol` and external crates, never on `shale` or on
-//! another add-on; `shale-source-protocol` depends on no Shale crate. The checks read the manifests (the `toml` crate);
+//! `crates/shale-addon-<id>/` and depends only on `shale-source-protocol`, the pure domain helper crates (EXT-253) and external
+//! crates, never on `shale` or on another add-on; `shale-source-protocol` depends on no Shale crate but the leaf `shale-tzrule`,
+//! and a helper crate depends on no Shale crate but another helper. The checks read the manifests (the `toml` crate);
 //! they run on fixture manifests first, then on the real workspace.
 
 use std::collections::BTreeMap;
@@ -9,6 +10,10 @@ use std::path::{Path, PathBuf};
 
 const PROTOCOL: &str = "shale-source-protocol";
 const ADDON_PREFIX: &str = "shale-addon-";
+/// The pure domain helper crates that left the protocol crate (EXT-253): no I/O, no state; an add-on may use them.
+const HELPERS: [&str; 4] = ["shale-tzrule", "shale-ical", "shale-dav", "shale-people"];
+/// The one Shale crate the protocol crate may depend on: a leaf without dependencies (EXT-253).
+const PROTOCOL_MAY_USE: &str = "shale-tzrule";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -55,9 +60,15 @@ fn is_shale_crate(name: &str) -> bool {
 fn violations(crates: &[(String, Manifest)], members: &[String], default_members: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for (folder, m) in crates {
+        if HELPERS.contains(&m.name.as_str()) {
+            for dep in m.deps.iter().filter(|d| is_shale_crate(d) && !HELPERS.contains(&d.as_str())) {
+                out.push(format!("{} depends on the Shale crate {dep}: a helper crate depends only on other helper crates (BUILD-056, EXT-253)", m.name));
+            }
+            continue;
+        }
         if m.name == PROTOCOL {
-            for dep in m.deps.iter().filter(|d| is_shale_crate(d)) {
-                out.push(format!("{PROTOCOL} depends on the Shale crate {dep}: the protocol crate depends on no Shale crate (BUILD-056)"));
+            for dep in m.deps.iter().filter(|d| is_shale_crate(d) && *d != PROTOCOL_MAY_USE) {
+                out.push(format!("{PROTOCOL} depends on the Shale crate {dep}: the protocol crate depends on no Shale crate but {PROTOCOL_MAY_USE} (BUILD-056)"));
             }
             continue;
         }
@@ -77,11 +88,11 @@ fn violations(crates: &[(String, Manifest)], members: &[String], default_members
         }
         for dep in &m.deps {
             if dep == "shale" {
-                out.push(format!("the add-on {} depends on the core crate shale: an add-on depends only on {PROTOCOL} and external crates (BUILD-056)", m.name));
+                out.push(format!("the add-on {} depends on the core crate shale: an add-on depends only on {PROTOCOL}, the helper crates and external crates (BUILD-056)", m.name));
             } else if dep.starts_with(ADDON_PREFIX) {
                 out.push(format!("the add-on {} depends on the add-on {dep}: no add-on depends on another (BUILD-056, EXT-072)", m.name));
-            } else if dep.starts_with("shale-") && dep != PROTOCOL {
-                out.push(format!("the add-on {} depends on the Shale crate {dep}: only {PROTOCOL} is allowed (BUILD-056)", m.name));
+            } else if dep.starts_with("shale-") && dep != PROTOCOL && !HELPERS.contains(&dep.as_str()) {
+                out.push(format!("the add-on {} depends on the Shale crate {dep}: only {PROTOCOL} and the helper crates are allowed (BUILD-056)", m.name));
             }
         }
     }
@@ -164,7 +175,7 @@ fn build_056_an_addon_may_not_use_another_shale_crate_than_the_protocol() {
     let m = members(&["a"]);
     let found = violations(&crates, &m, &m);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains("only shale-source-protocol is allowed"), "{found:?}");
+    assert!(found[0].contains("only shale-source-protocol and the helper crates are allowed"), "{found:?}");
 }
 
 // spec: BUILD-056
@@ -175,8 +186,27 @@ fn build_056_the_protocol_crate_depending_on_a_shale_crate_is_a_violation() {
         let m = members(&["a"]);
         let found = violations(&crates, &m, &m);
         assert_eq!(found.len(), 1, "{dep}: {found:?}");
-        assert!(found[0].contains("the protocol crate depends on no Shale crate"), "{found:?}");
+        assert!(found[0].contains("the protocol crate depends on no Shale crate but shale-tzrule"), "{found:?}");
     }
+}
+
+// spec: BUILD-056, EXT-253
+#[test]
+fn build_056_ext_253_the_helper_crates_are_allowed_to_an_addon_and_the_leaf_to_the_protocol_crate() {
+    let helper = |name: &str, deps: &str| (name.to_string(), parse(&format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}")));
+    let crates = [
+        protocol("shale-tzrule = { path = \"../shale-tzrule\" }\n"),
+        helper("shale-tzrule", ""),
+        helper("shale-ical", "shale-tzrule = { path = \"../shale-tzrule\" }\nroxmltree = \"0.20\"\n"),
+        helper("shale-dav", "shale-ical = { path = \"../shale-ical\" }\n"),
+        addon("a", "shale-source-protocol = { path = \"../shale-source-protocol\" }\nshale-ical = { path = \"../shale-ical\" }\nshale-dav = { path = \"../shale-dav\" }\n"),
+    ];
+    let m = members(&["a"]);
+    assert_eq!(violations(&crates, &m, &m), Vec::<String>::new());
+    // the protocol crate may not use a bigger helper, a helper may not use the protocol crate or the core
+    let bad = [protocol("shale-ical = { path = \"../shale-ical\" }\n"), helper("shale-people", "shale-source-protocol = { path = \"../shale-source-protocol\" }\n"), helper("shale-ical", "shale = { path = \"../..\" }\n")];
+    let found = violations(&bad, &[], &[]);
+    assert_eq!(found.len(), 3, "{found:?}");
 }
 
 // spec: EXT-074

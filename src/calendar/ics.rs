@@ -1,13 +1,14 @@
 //! iCalendar (RFC 5545) events for the host: the reader, the writer and the expansion of repeats are the pure module
-//! `shale_source_protocol::ical` (EXT-190), re-exported here so the code of the host keeps its paths. What stays here is what
+//! `shale_ical` (EXT-190), re-exported here so the code of the host keeps its paths. What stays here is what
 //! touches the computer: the capped read of a calendar file, and the zone service ([`register_zones`]) that gives the module the
 //! system's time zones and the clock from `time.rs`.
 //!
 //! **Nothing that was read is lost when an event is written back (CAL-012)**: see the module for how.
 
-use shale_source_protocol::ical::{self, Zones};
+use shale_ical as ical;
+use shale_ical::Zones;
 
-pub use shale_source_protocol::ical::*;
+pub use shale_ical::*;
 
 /// The text of a calendar file: a file over [`crate::limits::MAX_ICS_FILE_BYTES`] is refused before it is read (SEC-059).
 pub fn read_file(file: &std::path::Path) -> std::io::Result<String> {

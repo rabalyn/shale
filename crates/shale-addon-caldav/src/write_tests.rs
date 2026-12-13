@@ -6,7 +6,7 @@ use super::*;
 use crate::fake_host::FakeHost;
 use crate::fake_server::{ics, Reply, SERVER};
 use crate::http::Dav;
-use shale_source_protocol::dav::resource_name;
+use shale_dav::resource_name;
 
 const CAL: &str = "/calendars/ada/work/";
 const DAY: &str = "20261113";

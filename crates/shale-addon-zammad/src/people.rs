@@ -13,7 +13,7 @@ use crate::clock::{parse_iso_utc, Zone};
 use crate::host::{request, Host};
 use crate::names::portable_name;
 use serde_json::Value;
-use shale_source_protocol::people::is_robot;
+use shale_people::is_robot;
 use shale_source_protocol::{methods, KeyValue, LayoutKey, LayoutProposal, NoteLink, VaultPropose, VaultProposed};
 use std::collections::HashMap;
 
@@ -49,7 +49,7 @@ pub struct Contact {
 
 impl Contact {
     /// The contact of a user record with the name the tickets show; None for no contact: the system user (id 1), a record without
-    /// an id or a name, and a robot (ZAM-062, `shale_source_protocol::people::is_robot`). A field the token cannot read is not in
+    /// an id or a name, and a robot (ZAM-062, `shale_people::is_robot`). A field the token cannot read is not in
     /// the record, so it stays empty and is left out of the note (ZAM-061). `id_attribute` names the attribute that holds the
     /// organisation's user ID (empty: none).
     pub fn from_user(v: &Value, name: &str, id_attribute: &str) -> Option<Contact> {

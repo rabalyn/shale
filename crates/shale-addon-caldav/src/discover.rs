@@ -5,7 +5,7 @@
 
 use crate::host::Host;
 use crate::http::{check_url, host_of, read_words, same_server, Dav, Reply};
-use shale_source_protocol::dav::{collection_props, home_props, propfind_body, resolve, Kind, Multistatus, Response, STATE_PROPS};
+use shale_dav::{collection_props, home_props, propfind_body, resolve, Kind, Multistatus, Response, STATE_PROPS};
 
 /// What a discovery that was cancelled reports instead of a result.
 pub const STOPPED: &str = "stopped";

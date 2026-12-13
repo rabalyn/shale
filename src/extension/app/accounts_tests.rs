@@ -53,7 +53,7 @@ fn ext_105_only_the_computer_that_syncs_the_vault_starts_the_due_syncs_and_one_a
     assert_eq!((sent["account"].as_str(), sent["collection"].as_str()), (Some("a1"), Some("*")));
     // the run says which vault and which zone it is for and carries the account's record, never its path or a secret (EXT-099, EXT-103, EXT-104)
     assert_eq!(sent["vault"], json!(crate::extension::app::target::vault_id(&root)));
-    assert!(shale_source_protocol::tzrule::Rule::parse(sent["time_zone"].as_str().unwrap()).is_some(), "{sent}");
+    assert!(shale_tzrule::Rule::parse(sent["time_zone"].as_str().unwrap()).is_some(), "{sent}");
     assert_eq!(sent["record"], json!({"name": "Account a1", "url": "https://helpdesk.example.com", "folder": ""}));
     assert!(!sent.to_string().contains(root.to_str().unwrap()), "the vault is named by an opaque id: {sent}");
     // not again at once: it ran at the start, and the interval is an hour

@@ -30,7 +30,9 @@ fn ext_143_the_crate_depends_on_the_protocol_crate_and_external_crates_only() {
     }
     assert!(doc.get("target").is_none(), "no target-specific dependency has been looked at: add the check when there is one");
     let shale: Vec<&String> = deps.iter().filter(|d| d.as_str() == "shale" || d.starts_with("shale-")).collect();
-    assert_eq!(shale, ["shale-source-protocol"], "an add-on depends on no Shale crate but the protocol: {deps:?}");
+    // the protocol crate and the pure domain helper crates of EXT-253 (BUILD-056), no other Shale crate
+    let allowed = ["shale-source-protocol", "shale-tzrule", "shale-ical", "shale-dav", "shale-people"];
+    assert!(shale.iter().all(|d| allowed.contains(&d.as_str())), "an add-on depends on no Shale crate but the protocol and the helper crates: {deps:?}");
     let bins: Vec<&str> = doc["bin"].as_array().unwrap().iter().filter_map(|b| b["name"].as_str()).collect();
     assert_eq!(bins, ["shale-source-dokuwiki"]);
 }
