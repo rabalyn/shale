@@ -310,7 +310,8 @@ fn edit_135_empty_find_and_replace_fields_keep_their_full_width_and_clear_the_bu
     // the bar sits above the note's own text box: its two fields are the first two text boxes
     let empty = fx.hl.text_boxes(&mut fx.app);
     let (find, replace) = (empty[0], empty[1]);
-    let aa = fx.hl.find_label(&mut fx.app, "Aa");
+    // the "Aa" of the bar is the one on the row of the Find field (other things on screen may carry the same label)
+    let aa = fx.hl.labels(&mut fx.app, "Aa").into_iter().find(|r| (r.center().y - find.center().y).abs() < find.height()).unwrap_or_else(|| panic!("no Aa button on the row of the Find field {find:?}"));
     assert!(find.max.x <= aa.min.x, "the empty Find field {find:?} does not reach under the Aa button {aa:?}");
     assert!(find.width() >= 200.0, "the empty Find field has its full width, not {}", find.width());
     assert!(replace.width() >= 200.0, "the empty Replace field has its full width, not {}", replace.width());
@@ -886,5 +887,6 @@ fn edit_140_replace_keys_do_not_reach_the_note_or_the_sidebar_from_the_bar() {
     assert_eq!(fx.text(), "one two\n");
     assert!(fx.replace_has_focus());
     // Tab goes to the next control of the bar
+    fx.press(Key::Tab, Modifiers::NONE);
     assert!(!fx.replace_has_focus());
 }
