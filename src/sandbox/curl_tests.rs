@@ -318,7 +318,7 @@ fn sec_071_the_link_of_a_run_names_the_hop_and_the_proxy_of_the_system() {
 fn sec_075_a_curl_that_goes_through_the_broker_has_no_network_no_port_and_no_resolver() {
     let socket = Path::new("/run/shale-broker/1-0/s.sock");
     let direct = curl_with(&fetch("https://dav.example.org/cal/", None), &no_env);
-    assert!(direct.network && direct.ports == [443], "the policy that Windows keeps: the port of the address");
+    assert!(direct.network && direct.ports == [443], "the policy before the broker: the port of the address");
     let p = crate::sandbox::policies::broker::through(&direct, socket);
     assert!(!p.network && p.ports.is_empty(), "no network: {p:?}");
     assert_eq!(p.unix_sockets, [socket], "the endpoint is the one socket");
@@ -367,7 +367,7 @@ fn sec_071_a_confined_curl_reaches_a_listed_host_through_the_broker_and_nothing_
         let mut policy = curl(&fetch);
         policy.target = Target::Loopback;
         let (mut cmd, endpoint) = crate::program::confined_net("curl", &policy, &link).unwrap();
-        cmd.args(["-q", "-sS", "-f"]).args(proxy_args(&endpoint.expect("a broker on Linux"))).arg(&url);
+        cmd.args(["-q", "-sS", "-f"]).args(proxy_args(&endpoint)).arg(&url);
         let out = cmd.output().unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
     };
@@ -387,4 +387,16 @@ fn sec_071_a_connection_the_broker_did_not_make_is_read_back_to_the_exit_code_of
     assert_eq!(unbrokered_exit(97, "curl: (97) something else"), 97, "no reply code to read");
     assert_eq!(unbrokered_exit(56, &said(5)), 56, "only exit 97 is read");
     assert_eq!(unbrokered_exit(7, ""), 7);
+}
+
+// spec: SEC-067
+#[test]
+fn sec_067_where_there_is_no_broker_curl_does_not_run_and_the_words_say_why() {
+    let words = crate::program::need_broker(false).unwrap_err();
+    assert!(words.contains("no connection broker on Windows") && words.contains("cannot use the network") && words.contains("#1250"), "{words}");
+    assert_eq!(crate::program::need_broker(true), Ok(()));
+    // on Windows the real call gives the same words, before any program is looked for
+    if !crate::sandbox::BROKERED {
+        assert_eq!(confined_curl(&fetch("https://example.org/", None), Target::Public, "curl").unwrap_err(), words);
+    }
 }

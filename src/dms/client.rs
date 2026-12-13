@@ -195,7 +195,7 @@ impl Client {
     }
 
     /// Tests: a client that records its waits instead of sleeping.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_pause(mut self, pause: impl Fn(Duration) + Send + Sync + 'static) -> Client {
         self.pause = Arc::new(pause);
         self

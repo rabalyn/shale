@@ -1589,7 +1589,7 @@ fn an_oauth2_account_signs_in_through_the_dialog_syncs_renews_its_token_and_asks
     use crate::http_test_client::{http_get, try_http_get};
     use crate::mail::oauth_fake_tests::FakeOAuth;
     use std::sync::atomic::{AtomicBool, Ordering};
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     let provider = FakeOAuth::start();
@@ -4420,7 +4420,7 @@ fn alt_keys_do_nothing_while_the_search_field_has_the_keyboard() {
 fn job_032_the_browser_sign_in_is_a_listed_task_that_cancel_and_closing_the_dialog_stop_and_success_ends() {
     use crate::mail::oauth_fake_tests::{pretend_browser, FakeOAuth, Visit};
     use crate::mail::ui::{SignInState, MAIL_SIGNIN};
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     let provider = FakeOAuth::start();

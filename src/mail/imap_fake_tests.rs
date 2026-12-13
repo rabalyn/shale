@@ -1329,7 +1329,7 @@ mod tests {
         use crate::mail::imap_sync::{connect_with_retry, AuthFactory};
         use crate::mail::oauth::{OAuthConfig, OAuthFactory, TokenSource};
         use crate::mail::oauth_fake_tests::FakeOAuth;
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let provider = FakeOAuth::start();
