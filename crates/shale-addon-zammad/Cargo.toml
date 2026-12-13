@@ -1,6 +1,6 @@
 [package]
 name = "shale-addon-zammad"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "The Zammad add-on of Shale: tickets as notes, through the Shale Source Protocol (#1020, EXT-106)"

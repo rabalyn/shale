@@ -1,6 +1,6 @@
 [package]
 name = "shale-addon-matrix"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "The Matrix add-on of Shale: accounts, rooms, timelines, trust and media of a Matrix server, through the Shale Source Protocol (#1021, ADR-0072, EXT-179)"

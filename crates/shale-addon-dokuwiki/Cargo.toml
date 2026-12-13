@@ -1,6 +1,6 @@
 [package]
 name = "shale-addon-dokuwiki"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "The DokuWiki add-on of Shale: the one-time import of a DokuWiki as an importer, through the Shale Source Protocol (#1147, EXT-143)"
