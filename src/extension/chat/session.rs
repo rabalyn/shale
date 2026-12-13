@@ -93,7 +93,7 @@ mod tests {
         }
     }
 
-    // spec: EXT-171
+    // spec: EXT-171, CHAT-230
     #[test]
     fn ext_171_a_session_goes_into_the_keyring_of_its_add_on_and_comes_back_for_account_open() {
         let s = session("sess-1", Some("REFRESH-SECRET"));

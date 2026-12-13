@@ -117,7 +117,7 @@ fn ext_172_a_redirect_to_a_server_that_is_not_listed_is_refused_with_the_reason_
     assert!(!h.permits(&origin("https://evil.example.net")));
 }
 
-// spec: EXT-172, SEC-065
+// spec: EXT-172, SEC-065, SEC-066
 #[test]
 fn ext_172_the_first_try_fails_and_asks_after_a_yes_the_second_try_follows_and_after_a_no_it_fails_with_the_reason() {
     let grants = Recording::new(vec![]);
@@ -273,7 +273,7 @@ fn serve_with(replies: impl FnOnce(u16) -> Vec<String>) -> (u16, std::thread::Jo
     (port, thread)
 }
 
-// spec: EXT-172, SEC-066
+// spec: EXT-172, SEC-066, SEC-065
 #[test]
 fn ext_172_the_client_refuses_a_redirect_to_an_unlisted_server_and_says_so() {
     let (port, server) = serve(vec![redirect("https://elsewhere.example/x")]);
@@ -356,7 +356,7 @@ fn sec_065_the_servers_kept_from_an_earlier_start_are_allowed_with_no_lookup_and
     assert_eq!(guarded.service_urls(), vec!["https://other.example.org".to_string()]);
 }
 
-// spec: EXT-173
+// spec: EXT-173, SEC-065
 #[test]
 fn ext_173_the_name_of_a_server_not_on_the_list_is_not_resolved_by_the_direct_route() {
     let h = hosts("matrix.example.org");

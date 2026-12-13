@@ -485,7 +485,7 @@ fn ext_170_a_helper_that_dies_gives_the_message_back_shows_the_account_as_not_co
     assert!(all.iter().any(|u| matches!(u, ChatUpdate::Account(a) if matches!(&a.sync, SyncState::Error(m) if m.contains("not running")))), "the account says it has no connection");
 }
 
-// spec: EXT-170
+// spec: EXT-170, CHAT-156
 #[test]
 fn ext_170_a_message_typed_before_the_account_is_open_waits_for_it_and_goes_first() {
     let rig = Rig::new("held");

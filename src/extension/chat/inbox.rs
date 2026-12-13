@@ -114,7 +114,7 @@ mod tests {
         Inbound::Notice(ChatNotification { account: account.into(), notice: ChatNotice::Queued { room: "!r:x".into() } })
     }
 
-    // spec: EXT-170
+    // spec: EXT-170, CHAT-156
     #[test]
     fn ext_170_the_notifications_wait_by_account_in_order_and_wake_the_window() {
         let inbox = ChatInbox::default();
