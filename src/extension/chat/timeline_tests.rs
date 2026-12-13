@@ -1,4 +1,4 @@
-//! Tests of the timeline the host builds from the batches (EXT-164, EXT-161, EXT-184): the batches are made by the protocol's own `TimelineBuilder`, as an
+//! Tests of the timeline the host builds from the batches (EXT-164, EXT-161, EXT-170, EXT-184): the batches are made by the protocol's own `TimelineBuilder`, as an
 //! add-on makes them, and what the window's list holds after the diffs must be exactly the events in the order of the add-on's list with a divider before
 //! each new day. The work is counted (items, diffs), never timed.
 

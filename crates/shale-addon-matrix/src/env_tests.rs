@@ -333,7 +333,7 @@ fn assert_gone(layout: &accounts::Layout, sessions: &Handover, id: &str) {
     assert!(!layout.store_dir(id).exists(), "the store folder is gone");
     assert_eq!(layout.find(id).unwrap(), None, "the account is off the list");
 }
-
+// spec: CHAT-210, CHAT-212, CHAT-222, CHAT-230, CHAT-005, EXT-183
 // spec: CHAT-210, CHAT-212, CHAT-222, CHAT-230, CHAT-005
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]

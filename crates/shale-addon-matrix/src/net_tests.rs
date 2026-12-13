@@ -142,7 +142,7 @@ fn ext_172_the_first_try_fails_and_asks_after_a_yes_the_second_try_follows_and_a
     assert!(!h.permits(&origin("https://no.example.net")));
 }
 
-// spec: SEC-066
+// spec: SEC-066, EXT-172
 #[test]
 fn sec_066_a_307_or_308_of_a_request_with_a_body_goes_to_another_host_only_when_it_is_the_new_address_of_the_server() {
     let grants = Recording::new(vec![]);

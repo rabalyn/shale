@@ -99,7 +99,7 @@ mod tests {
         std::fs::write(dir.join(FILE), json!({"accounts": records}).to_string()).unwrap();
     }
 
-    // spec: EXT-181
+    // spec: EXT-181, EXT-170
     #[test]
     fn ext_181_the_accounts_are_read_from_the_list_of_the_add_on_and_a_damaged_list_is_told() {
         let dir = TestDir::new("accounts-file-read");
