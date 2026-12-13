@@ -685,6 +685,7 @@ impl EventDialog {
     /// A new event of calendar `calendar` that starts out as `prefill` (EXT-195, #1214: a note shared as a calendar event): its title, place, text, times, kind of
     /// time, categories and reminders are in the fields, and the person completes and saves it like any new event. It is a new event: it gets a new ID, and the
     /// address and version of the event it was made from are not kept. A prefill with no end is 30 minutes long.
+    #[cfg(test)] // until the share of a note as a calendar event (#1214) calls it
     pub fn new_from(calendar: String, prefill: &Event) -> Self {
         let mut d = Self::blank(calendar);
         d.title = prefill.summary.clone();
@@ -1435,7 +1436,7 @@ mod tests {
     fn caldav_of(d: &CalendarDialog, i: usize) -> (String, String, String) {
         match &d.sources[i].kind {
             SourceKind::Caldav { url, username, password } => (url.clone(), username.clone(), password.expose().to_string()),
-            SourceKind::Local { .. } => panic!("a local calendar"),
+            SourceKind::Local { .. } | SourceKind::Addon { .. } => panic!("not a CalDAV calendar"),
         }
     }
 

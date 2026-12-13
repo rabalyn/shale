@@ -154,7 +154,7 @@ fn a_server_with_only_a_ctag_loads_the_window_when_it_changes_and_one_with_no_ta
     host.dav.calendar(CAL).no_sync = true;
     run(&mut host, None, false).unwrap();
     let token = Token::decode(&last_token(&host)).unwrap();
-    assert_eq!((token.ctag.is_some(), token.sync), (true, None));
+    assert_eq!((token.ctag.is_some(), token.sync.as_deref()), (true, None));
     host.dav.write(CAL, "b.ics", &ics("b", "B", DAY));
     host.changes.clear();
     let done = run(&mut host, Some(&token.encode()), false).unwrap();

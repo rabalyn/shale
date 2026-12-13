@@ -71,7 +71,7 @@ impl W {
     fn calendar_url(&self) -> String {
         match &self.app.cfg.calendars[0].kind {
             SourceKind::Caldav { url, .. } => url.clone(),
-            SourceKind::Local { .. } => String::new(),
+            SourceKind::Local { .. } | SourceKind::Addon { .. } => String::new(),
         }
     }
 }

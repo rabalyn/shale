@@ -121,7 +121,9 @@ fn ext_191_the_data_of_an_event_and_its_version_come_with_the_response_and_a_bad
 // spec: EXT-191
 #[test]
 fn ext_191_the_request_bodies_are_xml_and_carry_what_was_asked() {
-    let ok = |body: &str| roxmltree::Document::parse(body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    fn ok(body: &str) -> roxmltree::Document<'_> {
+        roxmltree::Document::parse(body).unwrap_or_else(|e| panic!("{e}: {body}"))
+    }
     ok(&propfind_body(collection_props(Kind::Calendar)));
     ok(&propfind_body(&format!("{}{}", home_props(Kind::AddressBook), STATE_PROPS)));
     let q = calendar_query_body(1_767_225_600, 1_798_761_600);

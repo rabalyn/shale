@@ -60,11 +60,6 @@ impl Inner {
         s.token += 1;
     }
 
-    /// The text of a resource, if it is there.
-    pub(crate) fn text(&self, id: &str) -> Option<String> {
-        self.state().items.get(id).map(|(t, _)| t.clone())
-    }
-
     pub(crate) fn ids(&self) -> Vec<String> {
         self.state().items.keys().cloned().collect()
     }

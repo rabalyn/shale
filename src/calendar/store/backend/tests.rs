@@ -162,7 +162,7 @@ fn ext_195_a_conflict_an_unsure_and_a_refused_answer_give_the_words_of_the_dialo
 fn ext_195_a_save_whose_version_is_not_the_one_read_is_refused_in_the_dialogs_words_and_the_event_stays() {
     let link = fake::link();
     link.add("a.ics", &ics_of("a", "Planning", 1_800_000_000));
-    let (mut store, _dir) = store_with("conflict", &link);
+    let (store, _dir) = store_with("conflict", &link);
     let loaded = store.events[ADDON_ID][0].clone();
     // somebody else changed it on the server meanwhile: the add-on answers `changed`
     let edited = Event { summary: "Mine".into(), ..loaded.clone() };

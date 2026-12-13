@@ -2,8 +2,7 @@
 //! (`HostLink`, in `calendar_link.rs`), the logins the calendars are reached with, and the entry that opens the event editor on an event to prefill
 //! with a calendar chosen (`open_new_event`, for the share of a note as a calendar event, #1214).
 
-use super::{Modal, ShaleApp};
-use crate::calendar::ics::Event;
+use super::ShaleApp;
 use std::collections::HashMap;
 
 impl ShaleApp {
@@ -19,14 +18,15 @@ impl ShaleApp {
     /// Opens the event editor on a new event that starts out as `prefill`, in the calendar `calendar_hint` names when it can be written (EXT-195, #1214). It uses
     /// only the calendar list of the store, so it works while the add-on of a calendar is off: saving then says why it cannot. False: there is no calendar, and the
     /// calendar settings are opened instead.
-    pub(crate) fn open_new_event(&mut self, prefill: &Event, calendar_hint: Option<&str>) -> bool {
+    #[cfg(test)] // until the share of a note as a calendar event (#1214) calls it
+    pub(crate) fn open_new_event(&mut self, prefill: &crate::calendar::ics::Event, calendar_hint: Option<&str>) -> bool {
         let Some(id) = self.event_calendar(calendar_hint) else {
             self.open_calendar_settings();
             return false;
         };
         let mut d = crate::calendar::dialog::EventDialog::new_from(id, prefill);
         d.week_monday = self.cfg.calendar.week_starts_monday;
-        self.modal = Some(Modal::event(d));
+        self.modal = Some(super::Modal::event(d));
         true
     }
 
