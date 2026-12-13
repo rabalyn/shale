@@ -642,7 +642,7 @@ fn ext_176_the_sign_in_is_the_flow_of_the_add_on_with_the_redirect_handed_over_o
     assert!(events.iter().any(|e| matches!(e, AccountEvent::Progress(SignInStep::WaitingForBrowser { url }) if url.contains(&told[0].replace(':', "%3A").replace('/', "%2F")))));
     // the session the add-on reported is in the keyring of the host
     let kept = session::read("chatfake", &account.id).unwrap().expect("the session was kept");
-    assert_eq!((kept.access_token.expose(), kept.refresh_token.as_ref().map(ChatSecret::expose), kept.store_key.expose()), ("ACCESS-1", Some("REFRESH-1"), "STORE-1"));
+    assert_eq!((kept.access_token.expose(), kept.refresh_token.as_ref().map(Secret::expose), kept.store_key.expose()), ("ACCESS-1", Some("REFRESH-1"), "STORE-1"));
     session::clear("chatfake", &account.id);
 }
 
@@ -773,4 +773,35 @@ fn ext_170_the_end_of_the_session_that_the_add_on_tells_as_an_account_state_is_t
         updates.iter().filter(|u| matches!(u, ChatUpdate::Account(_))).count() >= 2
     });
     assert_eq!(events, [AccountEvent::SessionEnded { account: "e1".into(), message: "The server ended this session. Sign in again.".into() }], "only the second state is the end of a session");
+}
+
+// spec: EXT-172
+#[test]
+fn ext_172_a_sign_in_is_never_cut_off_by_a_new_grant_and_one_that_needs_a_new_server_restarts_the_helper_before_its_flow() {
+    let rig = Rig::new("flows");
+    let hosts = super::hosts::hosts_for("chatfake");
+    rig.host.request(methods::PING, Value::Null).wait(std::time::Duration::from_secs(60)).expect("an answer").expect("no error");
+    hosts.mark_started();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (noted, answer) = (Arc::clone(&seen), browser_that_answers("CODE-2"));
+    let during: super::backend::OpenUrl = Arc::new(move |url: &str| {
+        // while the browser step waits a host appears at run time: that is a new grant, and the flow is open
+        let h = super::hosts::hosts_for("chatfake");
+        h.allow("flow-late", "late.example.org", 443).unwrap();
+        noted.lock().unwrap().push((h.grant_changed(), h.restart_due()));
+        answer(url)
+    });
+    let (b, _book) = backend(&rig, vec![], during);
+    b.account(AccountCmd::SignIn { target: "@ada:new-server.example".into(), legacy: false });
+    events_until(&b, "the sign-in", |e| e.iter().any(|e| matches!(e, AccountEvent::SignedIn { .. } | AccountEvent::Failed { .. })));
+    assert_eq!(rig.restarts.load(std::sync::atomic::Ordering::SeqCst), 1, "the server the person typed was new: the helper started again before the flow");
+    assert_eq!(*seen.lock().unwrap(), [(true, false)], "a new grant while the flow is open does not stop the helper");
+    assert!(hosts.restart_due(), "at the next safe point after the sign-in it does");
+    // a sign-in for a server that is on the list asks for no restart
+    hosts.mark_started();
+    b.account(AccountCmd::SignIn { target: "@bob:new-server.example".into(), legacy: false });
+    events_until(&b, "the second sign-in", |e| e.iter().any(|e| matches!(e, AccountEvent::SignedIn { .. } | AccountEvent::Failed { .. })));
+    assert_eq!(rig.restarts.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert_eq!(seen.lock().unwrap()[1], (false, false), "the host was on the list already");
 }

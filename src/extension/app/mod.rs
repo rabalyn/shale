@@ -627,8 +627,8 @@ impl AddonsApp {
             self.stop(&id);
         }
         // a host that a chat add-on asked for at run time is a new grant, which its broker has only when the helper starts: the helper that runs is stopped at a
-        // safe point (no long task of its own) and starts again with the whole list (EXT-172, EXT-173)
-        let stale: Vec<String> = self.hosts.iter().filter(|(id, r)| r.host.status() == Status::Running && super::chat::hosts::grant_changed(id) && self.wired.get(*id).is_none_or(Wired::idle)).map(|(id, _)| id.clone()).collect();
+        // safe point (no long task of its own and no flow of the host open, such as a sign-in) and starts again with the whole list (EXT-172, EXT-173)
+        let stale: Vec<String> = self.hosts.iter().filter(|(id, r)| r.host.status() == Status::Running && super::chat::hosts::restart_due(id) && self.wired.get(*id).is_none_or(Wired::idle)).map(|(id, _)| id.clone()).collect();
         for id in stale {
             self.stop(&id);
         }

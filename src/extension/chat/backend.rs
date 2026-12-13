@@ -13,11 +13,13 @@
 //!
 //! The list of accounts is the window's (`AccountBook`, the accounts of the add-on once per app for all vaults, #1142); the host never keeps a secret in it.
 
+use super::hosts::{hosts_for, RunHosts};
 use super::inbox::ChatInbox;
 use super::session;
 use super::source::{ChatLink, ProtocolChatSource, SourceEnv};
 use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow, RealBackend, SignInStep};
 use crate::chat::{ChatAccountEntry, ChatSource, SendPolicy, Waker};
+use crate::extension::host::Status;
 use crate::extension::services::sign_in::{Reserved, SignIn, View};
 use crate::extension::services::spool::Spool;
 use serde_json::{json, Value};
@@ -80,6 +82,8 @@ pub struct BackendEnv {
 
 struct Inner {
     env: BackendEnv,
+    /// The hosts of the add-on's accounts; its flows are counted here (EXT-172).
+    hosts: Arc<RunHosts>,
     events: Mutex<VecDeque<AccountEvent>>,
     policy: Arc<Mutex<Option<SendPolicy>>>,
     connected: Mutex<HashSet<String>>,
@@ -111,6 +115,8 @@ impl Inner {
     }
 
     fn invoke(&self, account: &str, action: &str, params: Value) -> Result<Value, String> {
+        // the helper is not stopped for a new grant while an `invoke` is open (EXT-172)
+        let _flow = self.hosts.begin_flow();
         self.ask(methods::INVOKE, InvokeParams { account: account.to_string(), action: action.to_string(), items: vec![], params, record: None })
     }
 
@@ -125,7 +131,7 @@ pub struct ProtocolChatBackend {
 
 impl ProtocolChatBackend {
     pub fn new(env: BackendEnv) -> ProtocolChatBackend {
-        ProtocolChatBackend { inner: Arc::new(Inner { env, events: Mutex::new(VecDeque::new()), policy: Arc::default(), connected: Mutex::new(HashSet::new()), cancel: Mutex::new(None) }) }
+        ProtocolChatBackend { inner: Arc::new(Inner { hosts: hosts_for(&env.addon), env, events: Mutex::new(VecDeque::new()), policy: Arc::default(), connected: Mutex::new(HashSet::new()), cancel: Mutex::new(None) }) }
     }
 
     /// Runs `work` on a thread of its own; the window never waits for an add-on.
@@ -151,10 +157,16 @@ fn target_host(target: &str) -> Option<String> {
 
 /// The sign-in of `target` as a flow of the add-on; the row of the account that signed in.
 fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Result<AccountRow, String> {
+    // no restart for a new grant cuts this sign-in off: the flow is open until it ends, and the helper stops at the next safe point after it
+    let _flow = inner.hosts.begin_flow();
     let account = format!("{}-{}", inner.env.addon, crate::random::random_hex(6));
     inner.env.link.allow_account(&account);
     if let Some(host) = target_host(target) {
-        super::hosts::hosts_for(&inner.env.addon).set_own(&account, vec![(host, 443)]);
+        inner.hosts.set_own(&account, vec![(host, 443)]);
+    }
+    // a sign-in that needs the server the person typed first starts the helper again **before** the flow, with the grant that has it
+    if inner.hosts.grant_changed() && inner.env.link.status() == Status::Running {
+        inner.env.link.restart();
     }
     inner.push(AccountEvent::Progress(SignInStep::Discovering));
     // the address the person comes back to is told in the first request: the add-on's client needs it to build the address of the sign-in (EXT-168)
@@ -200,7 +212,7 @@ fn remove_account(inner: &Inner, account: &str, server: bool) -> Result<AccountR
     // the server first (a failure keeps the account); then what the add-on kept of it goes (the notes stay, ZAM-010)
     inner.invoke(account, if server { ACTION_SIGN_OUT } else { ACTION_FORGET }, Value::Null)?;
     session::clear(&inner.env.addon, account);
-    super::hosts::hosts_for(&inner.env.addon).forget(account);
+    inner.hosts.forget(account);
     inner.env.book.remove(account);
     lock(&inner.connected).remove(account);
     Ok(row)

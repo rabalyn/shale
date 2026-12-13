@@ -375,31 +375,41 @@ pub fn quick() -> Timing {
 }
 
 /// The link of a [`Host`] for a source.
-pub struct HostLink(pub Arc<Host>);
+pub struct HostLink {
+    pub host: Arc<Host>,
+    /// How many times a restart for a new grant was asked for.
+    pub restarts: Arc<AtomicUsize>,
+}
 
 impl ChatLink for HostLink {
     fn request(&self, method: &str, params: Value) -> Pending {
-        self.0.request(method, params)
+        self.host.request(method, params)
+    }
+
+    fn restart(&self) {
+        // (the launcher takes the grant when it starts the helper: the test has none, so it says so)
+        self.restarts.fetch_add(1, Ordering::SeqCst);
+        super::hosts::hosts_for("chatfake").mark_started();
     }
 
     fn start(&self) {
-        self.0.ensure_started();
+        self.host.ensure_started();
     }
 
     fn status(&self) -> Status {
-        self.0.status()
+        self.host.status()
     }
 
     fn generation(&self) -> u64 {
-        self.0.starts()
+        self.host.starts()
     }
 
     fn support(&self) -> ChatSupport {
-        self.0.negotiated().map(|n| ChatSupport::of(&n)).unwrap_or_default()
+        self.host.negotiated().map(|n| ChatSupport::of(&n)).unwrap_or_default()
     }
 
     fn allow_account(&self, id: &str) {
-        self.0.allow_account(id);
+        self.host.allow_account(id);
     }
 }
 
@@ -409,6 +419,8 @@ pub struct Rig {
     pub fake: FakeChat,
     pub inbox: Arc<ChatInbox>,
     pub spool: Arc<Spool>,
+    /// How many restarts for a new grant the link was asked for.
+    pub restarts: Arc<AtomicUsize>,
     /// The folder of the rig, kept until the rig is dropped.
     pub _dir: TestDir,
 }
@@ -429,7 +441,7 @@ impl Rig {
         config.features = feature::V1_2.iter().map(|f| (*f).to_string()).collect();
         config.services = Some(super::services::ChatServices::new("chatfake") as Arc<dyn crate::extension::services::ServiceHandler>);
         let host = Arc::new(Host::new(config, fake.launcher()).expect("a host"));
-        Rig { host, fake, inbox: Arc::default(), spool, _dir: dir }
+        Rig { host, fake, inbox: Arc::default(), spool, restarts: Arc::default(), _dir: dir }
     }
 
     /// What every source of the rig's add-on shares.
@@ -449,7 +461,7 @@ impl Rig {
     }
 
     pub fn link(&self) -> Arc<dyn ChatLink> {
-        Arc::new(HostLink(Arc::clone(&self.host)))
+        Arc::new(HostLink { host: Arc::clone(&self.host), restarts: Arc::clone(&self.restarts) })
     }
 
     /// What `app::wired` does every frame: what the host drained that is for the chat goes to the inbox.

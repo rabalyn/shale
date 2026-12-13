@@ -38,6 +38,8 @@ pub trait ChatLink: Send + Sync {
     /// Starts the add-on when it is not running.
     fn start(&self);
     fn status(&self) -> Status;
+    /// Stops the add-on that runs, so that it starts again with a new grant of the connection broker (EXT-172); the next request starts it.
+    fn restart(&self);
     /// How many times the add-on was started: a restart is a new number, however quick it was.
     fn generation(&self) -> u64;
     /// The chat features the add-on and the host agreed on; none while it does not run.
@@ -216,7 +218,7 @@ impl ProtocolChatSource {
         let support = self.link.support();
         let session = if support.session_secret {
             match session::read(&self.addon, self.account()) {
-                Ok(s) => s,
+                Ok(s) => s.map(|h| h.to_wire()),
                 Err(why) => {
                     self.out.push(ChatUpdate::Error(why));
                     None

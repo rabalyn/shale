@@ -29,6 +29,26 @@ pub const FORWARD_SOCKET: &str = "f.sock";
 /// The variable that gives the helper the broker's endpoint.
 pub const BROKER_VARIABLE: &str = "SHALE_BROKER_SOCKET";
 
+/// The accounts of the add-on's own `accounts.json` (`<data>/shale/addons/<id>/`, the list the helper opens its accounts from) with the hosts each has from the start:
+/// its homeserver and the servers of the account service that it recorded (EXT-173). A file that is not there or cannot be read is no accounts: the helper then
+/// starts with what the person typed at the next sign-in. Only the host reads this file, on the supervisor's thread.
+pub fn accounts_hosts(dir: &std::path::Path) -> Vec<(String, Vec<(String, u16)>)> {
+    let Ok(text) = crate::fsutil::read_to_string(dir.join("accounts.json")) else { return Vec::new() };
+    let Ok(file) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
+    let origin = |url: &str| crate::http_curl::Origin::parse(url).ok().map(|o| (o.host, o.port));
+    let mut out = Vec::new();
+    for record in file["accounts"].as_array().into_iter().flatten() {
+        let Some(id) = record["id"].as_str().filter(|i| !i.is_empty()) else { continue };
+        let mut hosts: Vec<(String, u16)> = record["homeserver"].as_str().and_then(origin).into_iter().collect();
+        // the account service's servers are `host` or `host:port`
+        hosts.extend(record["hosts"].as_array().into_iter().flatten().filter_map(|h| h.as_str()).filter_map(|h| crate::grant::Grant::entry(h).ok()).filter(|(h, _)| !h.starts_with("*.")));
+        hosts.sort();
+        hosts.dedup();
+        out.push((id.to_string(), hosts));
+    }
+    out
+}
+
 /// The grant of a run: each host at its port as an own server of the accounts.
 pub fn grant_for(hosts: &[(String, u16)]) -> Grant {
     hosts.iter().fold(Grant::new().named("the chat add-on"), |grant, (host, port)| grant.own(host, &[*port]))
@@ -58,6 +78,10 @@ impl Launcher for BrokeredLauncher {
         std::fs::create_dir_all(&dir)?;
         let mut policy = crate::extension::sandbox::policy(&self.exe, &dir, &Capabilities::default());
         policy.unix_sockets.push(std::path::absolute(dir.join(FORWARD_SOCKET))?);
+        // the accounts that are there already have their hosts from the start, not only after a sign-in of this run (EXT-173)
+        for (account, own) in accounts_hosts(&dir) {
+            self.hosts.set_own(&account, own);
+        }
         let hosts = self.hosts.union();
         let link = crate::program::Link::new(format!("addon/{}/helper", self.id), grant_for(&hosts));
         let (mut cmd, endpoint) = crate::program::confined_net(&self.exe, &policy, &link).map_err(io::Error::other)?;
@@ -78,6 +102,7 @@ impl Launcher for BrokeredLauncher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     // spec: EXT-173, EXT-178
     #[test]
@@ -93,6 +118,44 @@ mod tests {
         assert!(!grant.permits("auth.example.org", 443), "the port that was granted only");
         assert!(!grant.permits("example.org", 443) && !grant.permits("1.1.1.1", 443), "every other host is refused");
         assert!(grant_for(&[]).check("hs.example.org", 443).is_err(), "no account, no host");
+    }
+
+    // spec: EXT-173
+    #[test]
+    fn ext_173_the_hosts_of_the_accounts_that_are_there_come_from_the_list_of_the_add_on_when_the_helper_starts() {
+        let dir = test_dir::TestDir::new("brokered-accounts");
+        assert!(accounts_hosts(&dir).is_empty(), "no list, no accounts");
+        let list = json!({"accounts": [
+            {"id": "a1", "homeserver": "https://matrix.example.org", "hosts": ["auth.example.org", "media.example.org:8443", "*.cdn.example.org"]},
+            {"id": "a2", "homeserver": "https://other.example.net:8448/"},
+            {"id": "", "homeserver": "https://nobody.example.org"},
+            {"id": "a3", "homeserver": "not an address"}
+        ]});
+        std::fs::write(dir.join("accounts.json"), list.to_string()).unwrap();
+        assert_eq!(
+            accounts_hosts(&dir),
+            [
+                ("a1".to_string(), vec![("auth.example.org".to_string(), 443), ("matrix.example.org".to_string(), 443), ("media.example.org".to_string(), 8443)]),
+                ("a2".to_string(), vec![("other.example.net".to_string(), 8448)]),
+                ("a3".to_string(), vec![])
+            ],
+            "the homeserver and the account service's servers, a pattern left out"
+        );
+        std::fs::write(dir.join("accounts.json"), b"damaged").unwrap();
+        assert!(accounts_hosts(&dir).is_empty());
+    }
+
+    // spec: EXT-173
+    #[test]
+    fn ext_173_a_start_of_the_launcher_fills_the_own_hosts_of_the_existing_accounts_before_it_makes_the_grant() {
+        let data = test_dir::TestDir::new("brokered-own");
+        let work = work_dir(&data, "brokered-own-test");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("accounts.json"), json!({"accounts": [{"id": "x1", "homeserver": "https://hs.example.org", "hosts": ["mas.example.org"]}]}).to_string()).unwrap();
+        let mut launcher = BrokeredLauncher::new("brokered-own-test", data.join("no-such-helper"), data.to_path_buf());
+        assert!(launcher.launch().is_err(), "there is no helper");
+        // (the grant was made from the accounts before the helper was asked for)
+        assert_eq!(launcher.hosts.union(), [("hs.example.org".to_string(), 443), ("mas.example.org".to_string(), 443)]);
     }
 
     // spec: EXT-173, EXT-031

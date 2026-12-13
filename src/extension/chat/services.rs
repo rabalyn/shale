@@ -7,10 +7,10 @@ use super::hosts::{hosts_for, Ask, Decision, RunHosts};
 use super::session;
 use crate::extension::services::ServiceHandler;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{json, Value};
 use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, AccountSession, ChatAck, Family, Manifest, NetAllow, ACCOUNT_SESSION, NET_ALLOW, NET_ALLOW_REFUSED};
+use shale_source_protocol::{feature, AccountSession, ChatAck, Family, Manifest, NetAllow, NetAllowAnswer, NetAllowReason, ACCOUNT_SESSION, NET_ALLOW, NET_ALLOW_REFUSED};
 #[cfg(test)]
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -115,11 +115,11 @@ impl ChatServices {
         account_of(&ask.account, accounts)?;
         let key = crate::extension::accounts::credential::redirect_key(&self.addon, &ask.account);
         let connector = format!("{} ({})", crate::extension::app::page::name_of(&self.addon), ask.account);
-        // `reason` and `from` of protocol 1.2's `net/allow` (the default reason is a grant): a redirect that the helper did not follow
-        let reason = request.params.get("reason").and_then(Value::as_str).unwrap_or("grant");
-        let wanted = Ask { account: ask.account.clone(), host: ask.host.clone(), port: ask.port, redirect: reason == "redirect", from: request.params.get("from").and_then(Value::as_str).map(str::to_string) };
+        let wanted = Ask { account: ask.account.clone(), host: ask.host.clone(), port: ask.port, redirect: ask.reason == NetAllowReason::Redirect, from: ask.from.clone(), with_body: ask.with_body };
         match self.hosts.decide(&wanted, &crate::connector_hosts::approved(&key), &connector).map_err(|why| RpcError::new(NET_ALLOW_REFUSED, why))? {
-            Decision::Allowed => Ok(ack()),
+            // the person approved it before: a plain yes, and for a redirect of a request with a body the one answer the window offers for it, "the new address of my server"
+            Decision::Allowed if wanted.redirect && wanted.with_body => serde_json::to_value(NetAllowAnswer { as_address: true }).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string())),
+            Decision::Allowed => Ok(json!({})),
             // the person is asked the question of redirects (SEC-066); the answer extends the list of the account, and the add-on asks again when it needs the host
             Decision::NeedsApproval(error) => {
                 crate::connector_hosts::post(Some(&key), &error);
@@ -146,7 +146,6 @@ impl ServiceHandler for ChatServices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use shale_source_protocol::framing::Id;
 
     fn manifest(families: &str) -> Manifest {
@@ -225,7 +224,7 @@ mod tests {
         assert_eq!(ask("other", "x.example.org", json!({})).unwrap_err().code, INVALID_PARAMS, "an account the host never saw");
         assert_eq!(s.hosts().entries("m1").len(), 2);
         // a redirect to a host that is not on the list is the question of redirects, and the request is refused until the person answered
-        let e = ask("m1", "cdn.elsewhere.net", json!({"reason": "redirect", "from": "https://auth.example.org"})).unwrap_err();
+        let e = ask("m1", "cdn.elsewhere.net", json!({"reason": "redirect", "from": "auth.example.org:443"})).unwrap_err();
         assert_eq!(e.code, NET_ALLOW_REFUSED, "{}", e.message);
         assert!(e.message.contains("approve"), "{}", e.message);
         let asked = crate::connector_hosts::pending().expect("the window asks the person");

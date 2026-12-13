@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// The most hosts one account has on its list at run time.
@@ -31,13 +31,25 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// An open flow of the host with the add-on; the helper is not stopped for a new grant while one is.
+pub struct FlowGuard(Arc<RunHosts>);
+
+impl Drop for FlowGuard {
+    fn drop(&mut self) {
+        self.0.flows.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// What a `net/allow` asks for: the host and port, whether it is a redirect the helper did not follow (and where from), and the account.
 pub struct Ask {
     pub account: String,
     pub host: String,
     pub port: u16,
     pub redirect: bool,
+    /// `host:port` the request was sent on from.
     pub from: Option<String>,
+    /// The redirect was of a request that has a body (a 307 or 308).
+    pub with_body: bool,
 }
 
 /// What [`RunHosts::decide`] came to.
@@ -57,6 +69,8 @@ pub struct RunHosts {
     own: Mutex<BTreeMap<String, Vec<(String, u16)>>>,
     /// A host was put on a list since the helper started: its broker has the old grant.
     changed: AtomicBool,
+    /// How many flows (a sign-in, any `invoke` of the host) are open: the helper is not stopped for a new grant while one is (EXT-172).
+    flows: AtomicUsize,
 }
 
 impl RunHosts {
@@ -111,12 +125,12 @@ impl RunHosts {
         }
         let origin = |text: &str| crate::http_curl::Origin::parse(text).map_err(|e| refusal(&name, &e.to_string()));
         let to = origin(&format!("https://{}", if ask.port == 443 { name.clone() } else { format!("{name}:{}", ask.port) }))?;
-        let from = match ask.from.as_deref().map(origin) {
+        let from = match ask.from.as_deref().map(|f| origin(&format!("https://{f}"))) {
             Some(Ok(from)) => from,
             // no address of where it came from: the question names the new host twice
             _ => to.clone(),
         };
-        Ok(Decision::NeedsApproval(crate::http_redirect::HttpError::NeedsApproval { connector: connector.to_string(), from: Box::new(from), to: Box::new(to), with_body: false }))
+        Ok(Decision::NeedsApproval(crate::http_redirect::HttpError::NeedsApproval { connector: connector.to_string(), from: Box::new(from), to: Box::new(to), with_body: ask.with_body }))
     }
 
     /// Every host of every account, its own and the ones asked for at run time, once each, in a fixed order: the grant of the broker of the helper that starts now
@@ -138,11 +152,25 @@ impl RunHosts {
         self.changed.load(Ordering::SeqCst)
     }
 
-    /// The hosts of an account from the start (its homeserver and account service), as the window knows them; a change of them is a new grant like any.
-    /// Built for tests only until the window opens the accounts of an add-on (EXT-170, L4).
-    #[cfg(test)]
+    /// The helper may be stopped for the new grant now: a host was added and **no flow is open** (EXT-172). A sign-in or any other `invoke` flow that is open
+    /// makes the helper wait for the next safe point after it, so no flow is cut off in the middle.
+    pub fn restart_due(&self) -> bool {
+        self.grant_changed() && self.flows.load(Ordering::SeqCst) == 0
+    }
+
+    /// A flow is open until the guard is dropped.
+    pub fn begin_flow(self: &Arc<Self>) -> FlowGuard {
+        self.flows.fetch_add(1, Ordering::SeqCst);
+        FlowGuard(Arc::clone(self))
+    }
+
+    /// The hosts of an account from the start (its homeserver and account service): what the launcher reads from the add-on's `accounts.json` when the helper
+    /// starts and what a sign-in adds for the server the person typed; a change of them is a new grant like any.
     pub fn set_own(&self, account: &str, hosts: Vec<(String, u16)>) {
-        if lock(&self.own).insert(account.to_string(), hosts.clone()) != Some(hosts) {
+        let before = self.union();
+        lock(&self.own).insert(account.to_string(), hosts);
+        // a list that adds no host the broker lacks is no new grant
+        if self.union().iter().any(|h| !before.contains(h)) {
             self.changed.store(true, Ordering::SeqCst);
         }
     }
@@ -182,9 +210,10 @@ pub fn hosts_for(addon: &str) -> Arc<RunHosts> {
     Arc::clone(lock(registry()).entry(addon.to_string()).or_default())
 }
 
-/// Whether add-on `addon` has a host on its list that its running helper's broker does not have. An add-on that never had a list has none (nothing is made).
-pub fn grant_changed(addon: &str) -> bool {
-    lock(registry()).get(addon).is_some_and(|h| h.grant_changed())
+/// Whether the helper of add-on `addon` is to be stopped now for a new grant: a host was added that its broker does not have, and no flow is open. An add-on
+/// that never had a list has none (nothing is made).
+pub fn restart_due(addon: &str) -> bool {
+    lock(registry()).get(addon).is_some_and(|h| h.restart_due())
 }
 
 fn registry() -> &'static Mutex<HashMap<String, Arc<RunHosts>>> {
@@ -244,20 +273,21 @@ mod tests {
         hosts.allow("m1", "hs.example.org", 443).unwrap();
         assert!(!hosts.grant_changed(), "the same host on the list again is not a change");
         hosts.set_own("m1", vec![("hs.example.org".into(), 443), ("mas.example.org".into(), 443)]);
-        assert!(!hosts.grant_changed(), "nor is the same list of the account");
+        hosts.set_own("m2", vec![("hs.example.org".into(), 443)]);
+        assert!(!hosts.grant_changed(), "nor is the same list of the account, or a host of it that another account has");
         hosts.allow("m1", "media.example.org", 443).unwrap();
         assert!(hosts.grant_changed(), "a host that appeared at run time: the broker has the old grant, so the helper has to start again");
         hosts.allow("m2", "media.example.org", 443).unwrap();
         assert_eq!(hosts.union().len(), 3, "one helper serves all accounts, so the grant holds a host once");
         hosts.mark_started();
         assert!(!hosts.grant_changed());
-        assert!(!grant_changed("hosts-test-never-asked"), "an add-on with no list has no change");
+        assert!(!restart_due("hosts-test-never-asked"), "an add-on with no list has no change");
         hosts_for("hosts-test-a").allow("x", "a.example.org", 443).unwrap();
-        assert!(grant_changed("hosts-test-a") && Arc::ptr_eq(&hosts_for("hosts-test-a"), &hosts_for("hosts-test-a")));
+        assert!(restart_due("hosts-test-a") && Arc::ptr_eq(&hosts_for("hosts-test-a"), &hosts_for("hosts-test-a")));
     }
 
     fn ask(host: &str, redirect: bool, from: Option<&str>) -> Ask {
-        Ask { account: "m1".into(), host: host.into(), port: 443, redirect, from: from.map(str::to_string) }
+        Ask { account: "m1".into(), host: host.into(), port: 443, redirect, from: from.map(str::to_string), with_body: false }
     }
 
     // spec: EXT-172
@@ -266,7 +296,7 @@ mod tests {
         let hosts = RunHosts::default();
         assert!(matches!(hosts.decide(&ask("hs.example.org", false, None), &[], "Matrix (m1)").unwrap(), Decision::Allowed), "a grant: the broker checks every connection");
         assert!(matches!(hosts.decide(&ask("auth.elsewhere.net", false, None), &[], "Matrix (m1)").unwrap(), Decision::Allowed));
-        let Decision::NeedsApproval(crate::http_redirect::HttpError::NeedsApproval { connector, from, to, with_body }) = hosts.decide(&ask("cdn.cdn.example", true, Some("https://hs.example.org")), &[], "Matrix (m1)").unwrap() else {
+        let Decision::NeedsApproval(crate::http_redirect::HttpError::NeedsApproval { connector, from, to, with_body }) = hosts.decide(&ask("cdn.cdn.example", true, Some("hs.example.org:443")), &[], "Matrix (m1)").unwrap() else {
             panic!("a question")
         };
         assert_eq!((connector.as_str(), from.host.as_str(), to.host.as_str(), with_body), ("Matrix (m1)", "hs.example.org", "cdn.cdn.example", false));
@@ -277,6 +307,33 @@ mod tests {
         assert!(matches!(hosts.decide(&ask("93.184.216.34", true, None), &[], "c").unwrap(), Decision::NeedsApproval(_)), "a redirect without where it came from still asks");
         assert!(hosts.decide(&ask("10.1.1.1", true, None), &["10.1.1.1".to_string()], "c").is_err(), "no approval makes an address inside a network a host of a chat server");
         assert!(hosts.decide(&ask("10.1.1.1", false, None), &[], "c").is_err());
+    }
+
+    // spec: EXT-172
+    #[test]
+    fn ext_172_a_redirect_that_carried_a_body_is_a_question_that_says_so() {
+        let hosts = RunHosts::default();
+        let mut with_body = ask("new.example.org", true, Some("hs.example.org:443"));
+        with_body.with_body = true;
+        let Decision::NeedsApproval(crate::http_redirect::HttpError::NeedsApproval { with_body, .. }) = hosts.decide(&with_body, &[], "c").unwrap() else { panic!("a question") };
+        assert!(with_body, "the window offers only \"this is the new address of my server\"");
+    }
+
+    // spec: EXT-172
+    #[test]
+    fn ext_172_no_open_flow_is_cut_off_by_a_new_grant_and_the_helper_is_stopped_at_the_next_safe_point() {
+        let hosts = Arc::new(RunHosts::default());
+        hosts.mark_started();
+        let flow = hosts.begin_flow();
+        let second = hosts.begin_flow();
+        hosts.allow("m1", "new.example.org", 443).unwrap();
+        assert!(hosts.grant_changed() && !hosts.restart_due(), "a flow is open: the helper keeps running");
+        drop(flow);
+        assert!(!hosts.restart_due(), "one flow is still open");
+        drop(second);
+        assert!(hosts.restart_due(), "the next safe point after the last flow");
+        hosts.mark_started();
+        assert!(!hosts.restart_due(), "the new grant is taken");
     }
 
     // spec: EXT-172
