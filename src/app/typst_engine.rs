@@ -15,6 +15,10 @@ impl ShaleApp {
             // the button of the note was pressed: Settings opens at the page of the add-on (EXT-235)
             self.open_addon_page(&id, None);
         }
+        if let Some(id) = d.open_setting_asked.take() {
+            // the link of the line about unnumbered headings (BOOK-033)
+            self.open_setting(id);
+        }
         d.typst_missing = self.addons_app.engine_for(&EngineAccepts::Typst, &self.cfg.enabled_addons).err().map(|m| crate::typst_engine::note_of(&m));
     }
 

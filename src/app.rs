@@ -4152,6 +4152,15 @@ impl ShaleApp {
         self.modal = Some(Modal::Settings { vault_path, tab, keys: Box::default(), find: Box::default() });
     }
 
+    /// Open the Settings dialog at the setting `id` of the table (`settings::registry`): its tab, scrolled to the row, which pulses (BOOK-033).
+    pub fn open_setting(&mut self, id: &str) {
+        let Some(entry) = crate::settings::registry::entry(id) else { return };
+        self.open_settings(entry.tab);
+        if let Some(Modal::Settings { find, .. }) = &mut self.modal {
+            find.go_to(entry.id.to_string());
+        }
+    }
+
     fn screenshot_tick(&mut self, ui: &Ui) {
         self.frames += 1;
         let Some(path) = self.shot.path.clone() else { return };

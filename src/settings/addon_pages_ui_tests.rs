@@ -344,3 +344,13 @@ fn ext_221_the_page_of_an_add_on_with_an_engine_shows_the_engine_disabled_with_t
     let mut off = W::new("engine-off", with_manifest("pages-engine-off", "paper", "name = \"Paper\"", ENGINE), &[], SettingsTab::addon("paper"));
     assert!(off.shows("Paper is switched off") && !off.shows("Typst is disabled") && !off.shows("Check Typst"), "{:?}", off.hl.text);
 }
+
+// spec: BOOK-033
+#[test]
+fn book_033_open_setting_lands_on_the_tab_of_the_entry_and_pulses_its_row() {
+    let mut w = W::new("open-setting", with_settings("pages-book-033", &everything()), &["paper"], SettingsTab::Vault);
+    w.app.open_setting(crate::pdf::export_dialog::NUMBER_HEADINGS_SETTING);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.current(), Some(SettingsTab::Editor));
+    assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("editor.numbered_headings"), "the row pulses");
+}
