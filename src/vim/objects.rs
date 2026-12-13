@@ -74,7 +74,7 @@ fn word(c: &[char], pos: usize, inner: bool, big: bool) -> Option<(usize, usize)
 fn quote(c: &[char], pos: usize, inner: bool, q: char) -> Option<(usize, usize)> {
     let (s, e) = (line_start(c, pos), line_end(c, pos));
     let marks: Vec<usize> = (s..e).filter(|&i| c[i] == q && (i == s || c[i - 1] != '\\')).collect();
-    let pairs: Vec<(usize, usize)> = marks.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+    let pairs: Vec<(usize, usize)> = marks.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
     let (a, b) = pairs.iter().copied().find(|&(a, b)| a <= pos && pos <= b).or_else(|| pairs.iter().copied().find(|&(a, _)| a > pos))?;
     Some(if inner { (a + 1, b) } else { with_blanks(c, a, b + 1) })
 }

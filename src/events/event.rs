@@ -103,7 +103,7 @@ impl Input {
                     egui::Event::Key { key, pressed, repeat, modifiers, .. } => Input::Key { key: key_label(*key, *modifiers, content), mods: mods_name(*modifiers), pressed: *pressed, repeat: *repeat },
                     egui::Event::Text(t) => Input::Text { len: t.chars().count(), text: only_in_content(t, content) },
                     egui::Event::Paste(t) => Input::Paste { len: t.chars().count(), text: only_in_content(t, content) },
-                    egui::Event::Ime(egui::ImeEvent::Commit(t) | egui::ImeEvent::Preedit(t)) => Input::Ime { len: t.chars().count(), text: only_in_content(t, content) },
+                    egui::Event::Ime(egui::ImeEvent::Commit(t) | egui::ImeEvent::Preedit { text: t, .. }) => Input::Ime { len: t.chars().count(), text: only_in_content(t, content) },
                     egui::Event::PointerMoved(p) => Input::Move { x: at(*p).0, y: at(*p).1 },
                     egui::Event::PointerButton { pos, button, pressed, .. } => {
                         let button = match button {

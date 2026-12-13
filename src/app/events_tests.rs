@@ -64,10 +64,10 @@ fn dev_131_the_facts_of_a_window_with_personal_data_hold_none_of_it() {
     w.frame(vec![]);
     w.app.cfg = hostile_config();
     let meta = w.app.run_facts(w.hl.ctx());
-    let (json, text) = (meta.to_json(), meta.to_text());
+    let json = serde_json::to_string(&meta).unwrap();
     let vault_root = w.base.join("vault").to_string_lossy().into_owned();
     for needle in PERSONAL.into_iter().chain(["Private Clients", "salary of Ada", "123456", "Ada", vault_root.as_str(), "Welcome"]) {
-        assert!(!json.contains(needle) && !text.contains(needle), "{needle} in the facts: {json}");
+        assert!(!json.contains(needle), "{needle} in the facts: {json}");
     }
     // the vault is a size class, the open view a kind, and the differing settings are named
     assert_eq!((meta.vault, meta.view.as_str()), ("under 100 notes", "note"));

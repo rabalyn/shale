@@ -2190,8 +2190,8 @@ mod tests {
             assert_eq!(a.def().scope, Scope::EditorNormal);
         }
         // vim's jump list (EDIT-303): Ctrl+O shadows the quick switcher's second key in normal mode, Ctrl+I shadows nothing
-        assert_eq!(texts(&k, Action::NormalJumpBack), v!["Ctrl+O"]);
-        assert_eq!(texts(&k, Action::NormalJumpForward), v!["Ctrl+I"]);
+        assert_eq!(texts(&k, Action::NormalJumpBack), vec!["Ctrl+O".to_string()]);
+        assert_eq!(texts(&k, Action::NormalJumpForward), vec!["Ctrl+I".to_string()]);
         assert_eq!(k.shadows_of(Action::NormalJumpBack, &b("Ctrl+O")), vec![Action::QuickSwitcher]);
         assert_eq!(k.shadows_of(Action::QuickSwitcher, &b("Ctrl+O")), vec![Action::NormalJumpBack]);
         assert!(k.shadows_of(Action::NormalJumpForward, &b("Ctrl+I")).is_empty());

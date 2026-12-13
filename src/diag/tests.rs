@@ -41,9 +41,9 @@ fn dev_131_the_facts_hold_no_personal_data_and_name_the_settings_that_differ() {
     let cfg = hostile_config();
     let addons = vec![("caldav".to_string(), "1.2.3".to_string()), ("Ada's Private Add-on/ada.example.org".to_string(), "v9 Quarterly layoffs plan".to_string())];
     let meta = Meta::build(&inputs(&cfg, addons));
-    let (json, text) = (meta.to_json(), meta.to_text());
+    let json = serde_json::to_string(&meta).unwrap();
     for needle in PERSONAL {
-        assert!(!json.contains(needle) && !text.contains(needle), "{needle} reached the facts: {json}");
+        assert!(!json.contains(needle), "{needle} reached the facts: {json}");
     }
     // not vacuous: the switches, numbers and choices that differ are there, and the plain facts
     for (key, value) in [("mail_sync_minutes", "7"), ("vim_mode", "true"), ("file_sort", "\"ModifiedDesc\"")] {
@@ -52,7 +52,7 @@ fn dev_131_the_facts_hold_no_personal_data_and_name_the_settings_that_differ() {
     assert!(!meta.settings.contains_key("vault") && !meta.settings.contains_key("pandoc_path") && !meta.settings.contains_key("ghp_SECRETTOKEN"), "{json}");
     assert_eq!(meta.addons, [Addon { id: "caldav".into(), version: "1.2.3".into() }, Addon { id: "other".into(), version: "?".into() }]);
     assert_eq!((meta.session, meta.scale, meta.vault, meta.view.as_str()), (Session::Wayland, 1.25, "1 000 to 5 000 notes", "note"));
-    assert!(json.contains("\"shale\":") && text.contains("Vault: 1 000 to 5 000 notes") && text.contains("mail_sync_minutes=7"), "{text}");
+    assert!(json.contains("\"shale\":") && json.contains("\"mail_sync_minutes\":7"), "{json}");
 }
 
 // spec: DEV-131

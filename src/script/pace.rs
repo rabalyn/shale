@@ -165,7 +165,7 @@ fn smooth(t: f32) -> f32 {
 /// Draw what a recording shows besides the window: the caption in the lower third and the pointer, above everything.
 pub fn paint(ctx: &egui::Context, pace: &PaceState) {
     let screen = ctx.content_rect();
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::new("shale-recording")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("shale-recording")));
     if let Some(caption) = &pace.caption {
         // readable at 1080p, and the same in every theme: white on black
         let size = (screen.height() * 0.032).max(20.0);

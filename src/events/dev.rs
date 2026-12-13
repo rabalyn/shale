@@ -82,7 +82,10 @@ impl<W: Write> CappedWriter<W> {
         // the marker must fit under the cap too
         if self.written + line.len() as u64 + TRUNCATED_LINE.len() as u64 > self.cap {
             self.stopped = true;
-            return self.inner.write_all(TRUNCATED_LINE);
+            // the event itself, so the marker is always a line of the format (a test holds it to TRUNCATED_LINE, whose length is counted above)
+            let mut marker = serde_json::to_vec(&super::Event::Truncated)?;
+            marker.push(b'\n');
+            return self.inner.write_all(&marker);
         }
         self.written += line.len() as u64;
         self.inner.write_all(line)

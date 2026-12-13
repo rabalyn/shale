@@ -227,7 +227,8 @@ impl ShaleApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_png, failed_picture};
+    use super::{encode_png, failed_picture, ScreenshotRun};
+    use crate::recorder;
     use std::path::Path;
 
     // spec: DEV-082

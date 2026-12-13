@@ -135,9 +135,6 @@ impl Meta {
     /// The facts of this run.
     pub fn build(i: &Inputs<'_>) -> Meta {
         let mut features = Vec::new();
-        if cfg!(feature = "matrix") {
-            features.push("matrix");
-        }
         if cfg!(feature = "bench") {
             features.push("bench");
         }
@@ -155,32 +152,6 @@ impl Meta {
             vault: size_class(i.notes),
             settings: settings_that_differ(i.cfg),
         }
-    }
-
-    /// The JSON on one line.
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
-    }
-
-    /// A short text block, one fact per line.
-    pub fn to_text(&self) -> String {
-        let addons = if self.addons.is_empty() { "none".to_string() } else { self.addons.iter().map(|a| format!("{} {}", a.id, a.version)).collect::<Vec<_>>().join(", ") };
-        let settings = if self.settings.is_empty() { "all default".to_string() } else { self.settings.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ") };
-        let mut out = format!("Shale {} (build {})\n", self.shale, self.build);
-        if let Some(kind) = self.install {
-            out.push_str(&format!("Installed as: {kind}\n"));
-        }
-        out.push_str(&format!(
-            "System: {} {}, {} session, screen scale {}\nView: {}\nFeatures: {}\nAdd-ons: {addons}\nVault: {}\nSettings that differ: {settings}\n",
-            self.os,
-            self.arch,
-            serde_json::to_value(self.session).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
-            self.scale,
-            self.view,
-            self.features.join(", "),
-            self.vault,
-        ));
-        out
     }
 }
 

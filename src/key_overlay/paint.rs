@@ -14,7 +14,7 @@ fn alpha(a: u8, opacity: f32) -> u8 {
 }
 
 pub fn paint(ctx: &Context, view: &View) {
-    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("key-overlay")));
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("key-overlay")));
     let screen = ctx.content_rect();
     let mut bottom = screen.bottom() - MARGIN;
     let right = screen.right() - MARGIN;

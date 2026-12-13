@@ -350,7 +350,8 @@ impl Vim {
         match step {
             Step::Pending => {}
             Step::Done => {
-                self.finish(std::mem::take(&mut self.pend.keys));
+                let keys = std::mem::take(&mut self.pend.keys);
+                self.finish(keys);
                 self.pend = Pending::default();
             }
             Step::Cancel | Step::Restart => self.pend = Pending::default(),
