@@ -132,3 +132,21 @@ fn dev_054_the_sweep_does_not_fail_when_the_parent_cannot_be_read() {
     fs::write(&file, "x").unwrap();
     assert_eq!(sweep_in(&file, STALE_AGE, KEPT_AGE), 0);
 }
+
+// spec: DEV-049
+#[cfg(unix)]
+#[test]
+fn dev_049_a_socket_folder_stays_short_below_a_long_temp_folder() {
+    let long = (0..8).fold(std::env::temp_dir(), |p, i| p.join(format!("a-long-folder-name-{i}")));
+    assert!(long.as_os_str().len() > 100, "{}", long.display());
+    let dir = TestDir::for_sockets_in(&long, "socks");
+    assert!(dir.starts_with("/tmp") && dir.is_dir(), "{}", dir.display());
+    // the longest socket a test makes below it still fits the 104 bytes of `sun_path` (NUL included)
+    assert!(dir.as_os_str().len() + "/run/agent/s.sock".len() < 104, "{}", dir.display());
+    let short = TestDir::new_in(Path::new("/tmp"), "socks-short");
+    let kept = TestDir::for_sockets_in(&short, "socks");
+    assert!(kept.starts_with(&*short), "a short temp folder is kept: {}", kept.display());
+    let path = dir.path().to_path_buf();
+    drop(dir);
+    assert!(!path.exists(), "removed on drop");
+}
