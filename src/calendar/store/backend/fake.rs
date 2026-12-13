@@ -1,16 +1,18 @@
 //! A pretend add-on for the tests of the calendar store (EXT-195): the server of an add-on of the family `icalendar` as the store sees it through
 //! [`AddonLink`]. It keeps resources (an id, the iCalendar text, a version), answers `sync` with the whole collection when the token is not its own and with
 //! nothing when it is, answers `put` and `delete` with the typed answers of EXT-192 (a version that is not the one read is a `changed` conflict, an item that is
-//! not there a `gone` one) and `collections` with the permission it was told. A test can force the answer of the next write and read the log of every call.
+//! not there a `gone` one) and `collections` with the permission it was told. A test can force the answer of the next write, make a sync wait for it or fail,
+//! change an item as another program would, and read the log of every call.
 #![cfg(test)]
 
-use super::{AddonCall, AddonLink, Synced, Unavailable};
+use super::{AddonCall, AddonLink, CalendarAccount, Synced, Unavailable, STOPPED};
 use crate::busy::Cancel;
 use serde_json::{json, Value};
 use shale_source_protocol::{Collection, CollectionCaps, CollectionKind, CollectionsResult, ConflictKind, DeleteParams, Envelope, Family, Item, Payload, PutParams, WriteResult, ACTION_COLLECTIONS, ACTION_DELETE, ACTION_PUT};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 /// The id of the collection the pretend server has.
 pub(crate) const COLLECTION: &str = "work";
@@ -35,6 +37,15 @@ pub(crate) struct Inner {
     pub writable: AtomicBool,
     /// Why the add-on cannot be used now (it is off or not installed): the link then makes no call.
     pub down: Mutex<Option<Unavailable>>,
+    /// The accounts the link lists (the settings of the calendars).
+    pub accounts: Mutex<Vec<CalendarAccount>>,
+    /// The sync fails with this text (the server is down, the login is refused).
+    pub fail_sync: Mutex<Option<String>>,
+    /// The list of the account's calendars fails with this text.
+    pub fail_collections: Mutex<Option<String>>,
+    /// While true, every sync and every list of calendars waits (a hang guard of 20 seconds ends the wait); `entered` counts the syncs that got in.
+    held: (Mutex<bool>, Condvar),
+    entered: AtomicUsize,
 }
 
 /// The pretend server and the link to it.
@@ -77,6 +88,53 @@ impl Inner {
     pub(crate) fn log(&self) -> Vec<String> {
         self.state().log.clone()
     }
+
+    /// How many syncs the log holds.
+    pub(crate) fn syncs(&self) -> usize {
+        self.state().log.iter().filter(|l| l.starts_with("sync ")).count()
+    }
+
+    /// Another program changes an item: the text and a new version, and the collection's token moves on.
+    pub(crate) fn change(&self, id: &str, ics: &str) {
+        let mut s = self.state();
+        let v = s.items.get(id).map_or(1, |(_, v)| v + 1);
+        s.items.insert(id.to_string(), (ics.to_string(), v));
+        s.token += 1;
+    }
+
+    /// Another program removes an item.
+    pub(crate) fn remove(&self, id: &str) {
+        let mut s = self.state();
+        s.items.remove(id);
+        s.token += 1;
+    }
+
+    /// The syncs from now on wait until [`Inner::release`].
+    pub(crate) fn hold(&self) {
+        *self.held.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    }
+
+    pub(crate) fn release(&self) {
+        *self.held.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        self.held.1.notify_all();
+    }
+
+    /// How many syncs have started (also those that wait).
+    pub(crate) fn entered(&self) -> usize {
+        self.entered.load(Ordering::SeqCst)
+    }
+
+    fn wait_while_held(&self) {
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        let mut held = self.held.0.lock().unwrap_or_else(|e| e.into_inner());
+        while *held {
+            let (g, timeout) = self.held.1.wait_timeout(held, Duration::from_secs(20)).unwrap_or_else(|e| e.into_inner());
+            held = g;
+            if timeout.timed_out() {
+                break;
+            }
+        }
+    }
 }
 
 /// The version of a resource as the server writes it.
@@ -91,18 +149,31 @@ impl AddonLink for FakeLink {
         if let Some(down) = self.down.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             return Err(down.note);
         }
-        assert_eq!((addon, account), ("caldav", "acct"), "the store asks for the account of the calendar");
+        assert!(addon == "caldav" && account.starts_with("acct"), "the store asks for the account of the calendar: {addon} {account}");
         Ok(Box::new(Call(Arc::clone(&self.0))))
     }
 
     fn unavailable(&self, _addon: &str) -> Option<Unavailable> {
         self.down.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    fn accounts(&self) -> Vec<CalendarAccount> {
+        self.accounts.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 /// A pretend server and the link the store is given; the calls it makes work on the same state.
 pub(crate) fn link() -> Arc<FakeLink> {
-    Arc::new(FakeLink(Arc::new(Inner { state: Mutex::new(State::default()), writable: AtomicBool::new(true), down: Mutex::new(None) })))
+    Arc::new(FakeLink(Arc::new(Inner {
+        state: Mutex::new(State::default()),
+        writable: AtomicBool::new(true),
+        down: Mutex::new(None),
+        accounts: Mutex::new(Vec::new()),
+        fail_sync: Mutex::new(None),
+        fail_collections: Mutex::new(None),
+        held: (Mutex::new(false), Condvar::new()),
+        entered: AtomicUsize::new(0),
+    })))
 }
 
 fn item(id: &str, text: &str, version: u64) -> Item {
@@ -121,7 +192,15 @@ impl AddonCall for Call {
     fn sync(&mut self, collection: &str, token: Option<&str>, cancel: &Cancel) -> Result<Synced, String> {
         assert_eq!(collection, COLLECTION);
         if cancel.is_cancelled() {
-            return Err(crate::calendar::dav::STOPPED.into());
+            return Err(STOPPED.into());
+        }
+        self.0.wait_while_held();
+        if let Some(why) = self.0.fail_sync.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return Err(why);
+        }
+        // a stop that came while the sync waited drops its answer
+        if cancel.is_cancelled() {
+            return Err(STOPPED.into());
         }
         let mut s = self.0.state();
         s.log.push(format!("sync token={token:?}"));
@@ -133,6 +212,12 @@ impl AddonCall for Call {
     }
 
     fn invoke(&mut self, action: &str, params: Value) -> Result<Value, String> {
+        if action == ACTION_COLLECTIONS {
+            self.0.wait_while_held();
+            if let Some(why) = self.0.fail_collections.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                return Err(why);
+            }
+        }
         let mut s = self.0.state();
         match action {
             ACTION_COLLECTIONS => {

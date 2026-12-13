@@ -1550,25 +1550,19 @@ fn lay_036_the_pane_says_why_it_is_empty() {
 // spec: LAY-036
 #[test]
 fn lay_036_the_pane_says_so_while_the_calendars_load() {
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
-        return;
-    }
-    // a server that answers when the test lets it
-    let (open, gate) = std::sync::mpsc::channel::<()>();
-    let gate = std::sync::Mutex::new(gate);
-    let (base, _h) = crate::http_curl::tests::mock_http(10, move |_, _, _, _| {
-        let _ = gate.lock().unwrap().recv();
-        (207, r#"<d:multistatus xmlns:d="DAV:"/>"#.to_string())
-    });
+    // an add-on that answers when the test lets it
+    let link = crate::calendar::store::fake::link();
+    link.hold();
     let mut w = W::new("cal-loading");
     w.copy_right(Item::CALENDAR);
+    w.app.calendar.set_link(link.clone());
     let src = crate::calendar::store::CalendarSource {
         id: "dav".into(),
         name: "Server".into(),
         color: "#1971c2".into(),
         enabled: true,
         sync_minutes: 0,
-        kind: crate::calendar::store::SourceKind::Caldav { url: format!("{base}/a/"), username: "ada".into(), password: "x".into() },
+        kind: crate::calendar::store::SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() },
     };
     w.app.cfg.calendars = vec![src];
     w.app.calendar.set_sources(w.app.cfg.calendars.clone());
@@ -1576,11 +1570,46 @@ fn lay_036_the_pane_says_so_while_the_calendars_load() {
     assert!(w.app.calendar.is_loading());
     assert!(w.right_has("Loading the calendars"), "{:?}", w.right_text());
     assert!(w.cal_pane_has("calpane:next"), "the month is there meanwhile");
-    // the server answers: nothing in the range
-    drop(open);
+    // the add-on answers: nothing in the range
+    link.release();
     w.hl.settle(&mut w.app);
     w.frames(3);
     assert!(w.right_has("Nothing in the next"), "{:?}", w.right_text());
+}
+
+// spec: LAY-033, EXT-187, EXT-195
+#[test]
+fn lay_033_a_calendar_whose_add_on_is_off_stays_in_the_pane_dimmed_with_its_note_and_the_button_that_opens_the_add_on() {
+    let link = crate::calendar::store::fake::link();
+    let note = "This calendar needs the add-on CalDAV, which is switched off.";
+    *link.down.lock().unwrap() = Some(crate::calendar::store::Unavailable { note: note.into(), addon: "caldav".into(), button: "Click here to enable CalDAV".into() });
+    let mut w = W::new("cal-off");
+    w.copy_right(Item::CALENDAR);
+    w.app.calendar.set_link(link.clone());
+    let local = w.app.calendar.new_local_source("Home", &[]);
+    let remote = crate::calendar::store::CalendarSource {
+        id: "dav".into(),
+        name: "Server".into(),
+        color: "#1971c2".into(),
+        enabled: true,
+        sync_minutes: 0,
+        kind: crate::calendar::store::SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() },
+    };
+    w.app.cfg.calendars = vec![local.clone(), remote];
+    w.app.calendar.set_sources(w.app.cfg.calendars.clone());
+    w.frames(3);
+    assert!(w.cal_pane_has("calpane:unavailable:dav"), "the row of the calendar is in the list");
+    assert!(!w.cal_pane_has(&format!("calpane:unavailable:{}", local.id)), "a local calendar is never unavailable");
+    assert!(w.right_has(note), "{:?}", w.right_text());
+    // the button opens the page of the add-on in the settings
+    w.click_at(w.cal_pane("calpane:unavailable-button:dav").center());
+    w.frames(3);
+    assert!(matches!(w.app.modal, Some(crate::app::Modal::Settings { .. })), "the settings of the add-ons are open");
+    // the add-on is on again: the row is gone
+    w.app.modal = None;
+    *link.down.lock().unwrap() = None;
+    w.frames(3);
+    assert!(!w.cal_pane_has("calpane:unavailable:dav") && !w.right_has(note));
 }
 
 impl W {

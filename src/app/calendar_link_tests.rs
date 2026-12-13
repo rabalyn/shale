@@ -97,7 +97,7 @@ fn ext_195_an_add_on_that_does_not_list_the_item_features_is_refused_in_words_an
     let cancel = Cancel::default();
     cancel.cancel();
     let mut stopped = HostLink(runner(&s, true)).call("caldav", "acct").unwrap();
-    assert_eq!(stopped.sync(CAL, None, &cancel).unwrap_err(), crate::calendar::dav::STOPPED);
+    assert_eq!(stopped.sync(CAL, None, &cancel).unwrap_err(), crate::calendar::store::STOPPED);
 }
 
 // spec: EXT-195, EXT-187
@@ -116,4 +116,15 @@ fn ext_195_an_add_on_that_is_off_or_not_installed_gives_a_note_and_a_button_and_
     assert!(on.call("nobody", "acct").err().unwrap().contains("not installed"));
     assert!(on.call("caldav", "gone").err().unwrap().contains("not there any more"));
     assert!(s.seen(methods::SYNC).is_empty() && s.seen(methods::INVOKE).is_empty(), "nothing was started or asked");
+}
+
+// spec: EXT-199, EXT-195
+#[test]
+fn ext_199_the_accounts_the_settings_of_the_calendars_list_are_those_of_the_add_ons_that_offer_calendars_and_are_on() {
+    let s = script(&FEATURES);
+    let on = HostLink(runner(&s, true)).accounts();
+    assert_eq!(on.len(), 1, "{on:?}");
+    assert_eq!((on[0].addon.as_str(), on[0].account.as_str(), on[0].name.as_str()), ("caldav", "acct", "Work"));
+    assert!(!on[0].addon_name.is_empty());
+    assert!(HostLink(runner(&s, false)).accounts().is_empty(), "an add-on that is off offers nothing to look in");
 }

@@ -3,11 +3,11 @@
 //! does not use the feature `extension`: this file, the shell's, joins them.
 
 use super::ShaleApp;
-use crate::calendar::store::{AddonCall, AddonLink, Synced, Unavailable};
+use crate::calendar::store::{AddonCall, AddonLink, CalendarAccount, Synced, Unavailable, STOPPED as LOAD_STOPPED};
 use crate::extension::app::runs::{Collected, Down, RunCall, Runner, STOPPED};
 use crate::i18n::tr_args;
 use serde_json::Value;
-use shale_source_protocol::feature;
+use shale_source_protocol::{feature, Family};
 use std::sync::Arc;
 
 /// What a calendar of an add-on needs the add-on to speak (EXT-192).
@@ -22,6 +22,10 @@ impl AddonLink for HostLink {
         Ok(Box::new(Call(self.0.call(addon, account, &NEEDS)?)))
     }
 
+    fn accounts(&self) -> Vec<CalendarAccount> {
+        self.0.accounts_of(Family::Icalendar).into_iter().map(|(addon, account)| CalendarAccount { addon_name: crate::extension::app::page::name_of(&addon), addon, account: account.id, name: account.name }).collect()
+    }
+
     fn unavailable(&self, addon: &str) -> Option<Unavailable> {
         let name = crate::extension::app::page::name_of(addon);
         let args = [("name", name.as_str())];
@@ -32,10 +36,10 @@ impl AddonLink for HostLink {
     }
 }
 
-/// The store says STOPPED in its own word (`dav::STOPPED`): the one the poll of a load knows.
+/// The store says STOPPED in its own word: the one the poll of a load knows.
 fn stopped(e: String) -> String {
     if e == STOPPED {
-        crate::calendar::dav::STOPPED.to_string()
+        LOAD_STOPPED.to_string()
     } else {
         e
     }

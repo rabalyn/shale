@@ -13,7 +13,8 @@
 
 use crate::app::muted;
 use crate::calendar::drag::{self, Grid, Kind};
-use crate::calendar::store::{CalendarStore, Occ};
+use crate::calendar::store::{CalendarStore, Occ, Unavailable};
+use crate::i18n::tr;
 use crate::calendar::ui::{parse_hex, week_start_of, CalAction, CalDrag};
 use crate::theme;
 use crate::time::{self as t, civil_from_days, days_from_civil, MONTHS, WEEKDAYS};
@@ -51,6 +52,39 @@ pub(crate) struct PaneOut {
     pub clicked: Option<Occ>,
     /// a move or an undo (CAL-041, CAL-040), done as the calendar views' are
     pub action: Option<CalAction>,
+    /// the add-on whose button was clicked under a calendar that cannot be loaded now: the window opens its page (EXT-187, EXT-195)
+    pub open_addon: Option<String>,
+}
+
+/// The calendars that cannot be loaded now (EXT-187, EXT-195): a calendar of an add-on that is off or not installed is never silently absent, so its row
+/// stays in the list, dimmed, with the note and the button that opens the add-on's page. The add-on whose button was clicked.
+fn unavailable_calendars(ui: &mut Ui, store: &CalendarStore, rects: &mut Vec<(String, Rect)>) -> Option<String> {
+    let rows: Vec<(usize, Unavailable)> = store.sources.iter().enumerate().filter(|(_, s)| s.enabled).filter_map(|(i, s)| store.unavailable(&s.id).map(|u| (i, u))).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    ui.add_space(6.0);
+    ui.separator();
+    ui.label(muted(tr("calendar-pane-unavailable")));
+    let mut open = None;
+    for (i, note) in rows {
+        let s = &store.sources[i];
+        let row = ui.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, parse_hex(&s.color).gamma_multiply(0.4));
+            ui.label(RichText::new(&s.name).color(theme::palette().faint));
+        });
+        rects.push((format!("calpane:unavailable:{}", s.id), row.response.rect));
+        theme::hint(ui, &note.note);
+        if !note.button.is_empty() {
+            let b = crate::clickable::pointer(ui.small_button(&note.button));
+            rects.push((format!("calpane:unavailable-button:{}", s.id), b.rect));
+            if b.clicked() {
+                open = Some(note.addon.clone());
+            }
+        }
+    }
+    open
 }
 
 impl CalendarPane {
@@ -83,16 +117,18 @@ impl CalendarPane {
         }
         let mut rects = std::mem::take(&mut self.rects);
         let mut clicked = None;
+        let mut open_addon = None;
         let out = egui::ScrollArea::vertical().id_salt("calendar-pane").auto_shrink([false, false]).show(ui, |ui| {
             self.month_grid(ui, store, monday, &mut rects);
             ui.add_space(6.0);
             ui.separator();
             clicked = self.agenda(ui, store, &mut rects);
+            open_addon = unavailable_calendars(ui, store, &mut rects);
         });
         self.scroll = out.state.clamped_offset().y;
         let action = self.drag.frame(ui, store, &mut rects);
         self.rects = rects;
-        PaneOut { clicked, action }
+        PaneOut { clicked, action, open_addon }
     }
 
     /// The title line with ‹ › and Today, the weekdays and the days of the shown month.

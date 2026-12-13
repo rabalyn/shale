@@ -83,3 +83,21 @@ fn ext_194_the_own_addresses_of_a_calendar_of_an_add_on_are_those_of_the_account
     let own = crate::calendar::meeting::own_addresses(&app.calendar, &remote);
     assert_eq!(own, ["ada@example.com"], "the user name that is an address is the person's own (CAL-047)");
 }
+
+// spec: EXT-199, EXT-187
+#[test]
+fn ext_199_leaving_the_calendar_settings_for_an_add_on_keeps_what_the_dialog_held() {
+    use crate::calendar::dialog::{CalDialogAction, CalendarDialog};
+    for action in [CalDialogAction::OpenAddon("caldav".into()), CalDialogAction::AddAccount("caldav".into())] {
+        let (mut app, _vault) = test_app("keep199");
+        let kept = app.calendar.new_local_source("Added in the dialog", &[]);
+        let mut d = CalendarDialog::new(vec![kept.clone()], true);
+        d.week_monday = false;
+        assert!(app.cfg.calendars.is_empty());
+        assert!(app.calendar_dialog_action(&mut d, action), "the dialog closes");
+        assert_eq!(app.cfg.calendars, vec![kept.clone()], "the list of the dialog is kept, as with Done");
+        assert!(!app.cfg.calendar.week_starts_monday);
+        assert_eq!(app.calendar.sources, vec![kept]);
+        assert!(matches!(app.modal, Some(Modal::Settings { .. })), "the settings of the add-ons are open");
+    }
+}

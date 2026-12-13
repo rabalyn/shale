@@ -70,11 +70,13 @@ impl ShaleApp {
         }
     }
 
-    /// Some setting of the window holds this server: a CalDAV calendar, a feed account or the Paperless server of the vault.
+    /// Some setting of the window holds this server: a CalDAV calendar (of the old settings, or a login of the registry that the accounts of the CalDAV add-on
+    /// name, EXT-194), a feed account or the Paperless server of the vault.
     fn holds_server(&self, key: &str, server: &Origin) -> bool {
         let on = |url: &str| connector_hosts::on_server(url, server);
         redirect_ask_matrix::holds_server(key, server)
             || self.cfg.calendars.iter().any(|s| matches!(&s.kind, SourceKind::Caldav { url, .. } if on(url)))
+            || self.cfg.logins.iter().any(|l| on(&l.url))
             || self.cfg.social_accounts.iter().any(|e| on(&e.account.server))
             || (self.vdata.settings.paperless.is_configured() && on(&self.vdata.settings.paperless.url))
     }
@@ -102,6 +104,13 @@ impl ShaleApp {
         }
         if moved > 0 {
             self.calendar.set_sources(self.cfg.calendars.clone());
+        }
+        // a login of the registry (EXT-194): the server of the accounts that name it; its password is kept under the login's id, so it goes along
+        for l in &mut self.cfg.logins {
+            if let Some(new) = connector_hosts::rehost(&l.url, from, to) {
+                l.url = new;
+                moved += 1;
+            }
         }
         for e in &mut self.cfg.social_accounts {
             if let Some(new) = connector_hosts::rehost(&e.account.server, from, to) {

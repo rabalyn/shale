@@ -58,7 +58,7 @@ fn ext_196_two_sources_of_one_server_become_one_login_two_accounts_and_the_file_
 fn ext_196_without_the_add_on_nothing_moves_and_a_keyring_that_refuses_keeps_the_calendar_until_the_next_start() {
     let url = "https://dav.mig196b.example/cal/";
     let mut cfg = config(vec![dav("c1", "Work", url, "bob", "pw-b")]);
-    assert!(!run_config(&mut cfg, false).changed, "the add-on is not installed: the calendars work as they did");
+    assert!(!run_config(&mut cfg, false).changed, "the add-on is not installed: the calendars stay as they were and wait for it (the row says so)");
     assert!(matches!(cfg.calendars[0].kind, SourceKind::Caldav { .. }) && cfg.logins.is_empty());
     // the keyring refuses: the calendar, its password and its settings stay, the problem is told, no marker
     pretend_no_keyring(true);

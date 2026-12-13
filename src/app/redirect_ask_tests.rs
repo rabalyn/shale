@@ -113,6 +113,20 @@ fn sec_066_this_is_the_new_address_changes_the_server_setting_and_forgets_the_ol
     w.click(REFUSE);
 }
 
+// spec: SEC-066, EXT-194
+#[test]
+fn sec_066_a_login_of_the_registry_is_a_setting_that_holds_a_server_and_moves_with_it() {
+    let mut w = W::new("redirect-login");
+    let key = "login995.example";
+    w.app.cfg.logins = vec![crate::logins::Login { id: "work".into(), name: "Work".into(), url: "https://login995.example/dav".into(), user: "ada".into() }];
+    w.ask(key, "https://login995.example/dav/", "https://moved995.example/dav/", false);
+    assert!(w.shown(NEW_ADDRESS), "the login holds the server: the answer is possible");
+    w.click(NEW_ADDRESS);
+    assert_eq!(w.app.cfg.logins[0].url, "https://moved995.example/dav", "the login's server is the new host, the path stays");
+    assert_eq!(w.app.cfg.logins[0].id, "work", "the accounts that name the login need no change");
+    assert!(connector_hosts::pending().is_none());
+}
+
 // spec: SEC-066
 #[test]
 fn sec_066_refuse_and_esc_change_nothing_and_a_request_with_data_offers_no_allow() {

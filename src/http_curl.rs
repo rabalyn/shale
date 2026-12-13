@@ -10,7 +10,8 @@
 //!   never sends the password along a redirect to another server;
 //! - header values with line breaks or control characters are refused (no header injection).
 //!
-//! It lived in `calendar/dav.rs` until #868 and moved here unchanged.
+//! It lived in `calendar/dav.rs` until #868 and moved here unchanged (the CalDAV client left the host in #1023: the CalDAV add-on reaches its server through the
+//! host's connection service, which sends through [`request_hop`]).
 
 use crate::grant::Grant;
 use crate::http_redirect::{self, HttpError};
@@ -149,11 +150,6 @@ pub fn check_url(url: &str) -> Result<Origin, String> {
         return Err("only https:// addresses are allowed: http:// would send your password unencrypted (it is only accepted for a server on this computer)".into());
     }
     Ok(o)
-}
-
-/// Both addresses are on the same server (scheme, host and port).
-pub fn same_server(a: &str, b: &str) -> bool {
-    matches!((Origin::parse(a), Origin::parse(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// The host of an address, for messages.
@@ -647,7 +643,7 @@ const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 /// `PROPFIND`, `REPORT`) and a `DELETE` (a second one finds the resource gone, and that counts as removed). A write is not:
 /// even one that names the version it expects (`If-Match`, `If-None-Match`) is refused (`412`) the second time when the
 /// first one was done and only its answer was lost, which would be told as a change on the server. Its caller reads the
-/// resource first and decides (`is_lost_answer`, `calendar/dav.rs`).
+/// resource first and decides (the CalDAV add-on's `settle_lost_put`, EXT-084).
 fn repeatable(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "REPORT" | "DELETE")
 }
@@ -727,14 +723,6 @@ fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::
 const LOST_52: &str = "the server closed the connection without an answer";
 const LOST_55: &str = "the connection broke while the request was going out";
 const LOST_56: &str = "the connection broke while the answer was coming in";
-
-/// Whether `error` is the report of a request whose connection was lost before any answer (curl exit 52, 55 or 56): the
-/// server may have done what was asked or not. A write that names the version it expects is never sent again by this
-/// file for that (EXT-084): its caller reads the resource and decides, because sending it twice can be refused (`412`) after
-/// the first one was done.
-pub(crate) fn is_lost_answer(error: &str) -> bool {
-    [LOST_52, LOST_55, LOST_56].contains(&error)
-}
 
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
 fn curl_failure(code: i32, max_bytes: u64) -> String {
@@ -841,6 +829,13 @@ fn last_header(headers: &str, name: &str) -> Option<String> {
 pub(crate) mod tests {
     use super::*;
 
+    /// Whether `error` is the report of a request whose connection was lost before any answer (curl exit 52, 55 or 56): the server may have done what was
+    /// asked or not. A write that names the version it expects is never sent again by this file for that (EXT-084): its caller reads the resource and decides,
+    /// because sending it twice can be refused (`412`) after the first one was done (the CalDAV add-on does, `settle_lost_put`).
+    fn is_lost_answer(error: &str) -> bool {
+        [LOST_52, LOST_55, LOST_56].contains(&error)
+    }
+
     /// A request the way CalDAV makes it (a `Depth` header and an XML body).
     fn request(method: &str, url: &str, depth: &str, body: &str, acct: &Account) -> Result<Response, String> {
         request_with(method, url, &[&format!("Depth: {depth}"), "Content-Type: application/xml; charset=utf-8"], body, acct)
@@ -934,7 +929,6 @@ pub(crate) mod tests {
         let o = Origin::parse("HTTPS://B\u{fc}cher.Example.:443/x").unwrap();
         assert_eq!((o.host.as_str(), o.port), ("xn--bcher-kva.example", 443));
         assert_eq!(Origin::parse("http://[0:0:0:0:0:0:0:1]:80/").unwrap().host, "[::1]");
-        assert!(same_server("https://H.example./a", "https://h.example:443/b"));
         assert_eq!(Origin::parse("https://h.example:8443/").unwrap().label(), "h.example:8443");
         assert_eq!(Origin::parse("https://h.example/").unwrap().label(), "h.example");
     }
@@ -1051,10 +1045,6 @@ pub(crate) mod tests {
         ] {
             assert!(check_url(bad).is_err(), "{bad}");
         }
-        assert!(same_server("https://H.example/a", "https://h.example:443/b"));
-        assert!(!same_server("https://h.example/a", "http://h.example/a"));
-        assert!(!same_server("https://h.example/a", "https://h.example:8443/a"));
-        assert!(!same_server("https://h.example/a", "https://other.example/a"));
         // refused before curl even runs
         let acct = Account { url: String::new(), username: "ada".into(), password: "pw".into() };
         let err = request("PROPFIND", "http://dav.example.com/", "0", "", &acct).unwrap_err();
