@@ -226,7 +226,7 @@ pub fn mailbox_text(name: &str, addr: &str) -> String {
 /// The best candidates for what is typed: names and addresses that contain every word, those that start with it first.
 pub fn suggestions(contacts: &[(String, String)], typed: &str, already: &str, limit: usize) -> Vec<(String, String)> {
     let have: Vec<String> = crate::mail::compose::split_list(already).iter().filter_map(|p| crate::mail::compose::bare_address(p)).collect();
-    shale_source_protocol::people::suggest(contacts, typed, limit, |c| have.contains(&c.1.to_lowercase()))
+    shale_people::suggest(contacts, typed, limit, |c| have.contains(&c.1.to_lowercase()))
 }
 
 fn rec(rects: &mut Vec<(String, Rect)>, key: impl Into<String>, r: &egui::Response) {

@@ -4,7 +4,7 @@
 
 use crate::markdown;
 use crate::vault::{rel_to_string, Vault};
-use shale_source_protocol::people::name_from_email;
+use shale_people::name_from_email;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

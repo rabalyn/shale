@@ -7,7 +7,7 @@ use super::ics::Event;
 use super::meeting::split_person;
 use crate::theme;
 use eframe::egui::{self, Rect, Ui};
-use shale_source_protocol::people::{name_from_email, suggest};
+use shale_people::{name_from_email, suggest};
 
 /// How many people the list under the field shows at most.
 pub const SUGGESTIONS: usize = 6;
@@ -233,7 +233,7 @@ pub fn show(ui: &mut Ui, row: &mut AttendeeRow, rects: &mut Vec<(String, Rect)>)
 
 /// The field and its list: ↑ and ↓ move in the list, Enter or Tab take the highlighted row, or what is typed when the list is empty.
 fn input(ui: &mut Ui, row: &mut AttendeeRow, rects: &mut Vec<(String, Rect)>) {
-    let id = egui::Id::new("event-attendee-input");
+    let id = egui::Id::unique("event-attendee-input");
     let typing = !row.typed.trim().is_empty();
     if typing && ui.memory(|m| m.has_focus(id)) {
         let last = row.suggestions().len().saturating_sub(1);

@@ -99,7 +99,7 @@ fn key_085_a_run_of_typed_text_is_one_growing_chip_with_spaces() {
 // spec: KEY-085
 #[test]
 fn key_085_text_and_ime_events_make_inputs_and_a_paste_is_a_chord_not_text() {
-    let events = [Event::Text("a".into()), Event::Ime(ImeEvent::Commit("é".into())), Event::Ime(ImeEvent::Enabled), Event::Paste("secret words".into()), Event::Copy, Event::Cut];
+    let events = [Event::Text("a".into()), Event::Ime(ImeEvent::Commit("é".into())), Event::Ime(ImeEvent::Preedit { text: "é".into(), active_range_chars: None }), Event::Paste("secret words".into()), Event::Copy, Event::Cut];
     assert_eq!(Input::of_events(&events), [text("a"), text("é"), Input::Key(press(Key::V, Modifiers::COMMAND)), Input::Key(press(Key::C, Modifiers::COMMAND)), Input::Key(press(Key::X, Modifiers::COMMAND))]);
     let mut s = OverlayState::default();
     typed(&mut s, "ab", 0.0);
