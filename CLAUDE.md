@@ -106,6 +106,7 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   local `dev/<name>`, checked with fmt, clippy and targeted tests (never `land.sh`, #974); when the batch is done,
   merge `origin/main` in, resolve conflicts yourself, re-check, then send the main orchestrator `ready: dev/<name> at <sha>, issues #…` and idle. No landing per lane, and only
   the main orchestrator lands (`dev/integration`, FORGE-033).
+- **Windows VM work** comes back as a lane over the Forgejo branch `vm/windows`, based on `dev/integration`, fast-forward pushes only, and ends with `ready: vm/windows at <sha>, issues #…, Windows tests: …` (FORGE-037).
 
 ## Specs first (ADR-0001)
 
