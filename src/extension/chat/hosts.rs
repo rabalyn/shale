@@ -5,13 +5,19 @@
 //! limit, and nothing else. The broker, which resolves, classifies and pins every address of a name again for **every connection** (SEC-065, SEC-066),
 //! is the check that cannot be got round: a name that points inside the network is refused there, whatever this list says.
 //!
+//! **The broker's grant is fixed when the helper starts** (ADR-0065: the broker of a run is made with the grant of that run). A host that is put on the list
+//! while the helper runs is therefore a **new grant**: [`RunHosts::allow`] notes that the list changed, the window stops the helper at a safe point (no
+//! long task of the add-on is going, `AddonsApp::tick`) and the next start makes the broker again with the whole list ([`RunHosts::union`]); the helper
+//! opens its accounts again with `account/open`. A host that is on the list already changes nothing and costs no restart.
+//!
 //! The list feeds the grant of the account's broker endpoint ([`RunHosts::grant`]: the account's grant, the hosts of this list and the hosts the person
 //! approved when a redirect asked, `connector_hosts`). A redirect to a host that is not on the list is not followed and adds nothing: only this
 //! request adds a host, never a redirect.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// The most hosts one account has on its list at run time.
 pub const MAX_RUN_HOSTS: usize = 64;
@@ -25,15 +31,37 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What a `net/allow` asks for: the host and port, whether it is a redirect the helper did not follow (and where from), and the account.
+pub struct Ask {
+    pub account: String,
+    pub host: String,
+    pub port: u16,
+    pub redirect: bool,
+    pub from: Option<String>,
+}
+
+/// What [`RunHosts::decide`] came to.
+#[derive(Debug)]
+pub enum Decision {
+    /// The host is on the list now.
+    Allowed,
+    /// The person is asked (`connector_hosts::post`); until they answer the request is refused.
+    NeedsApproval(crate::http_redirect::HttpError),
+}
+
 /// The hosts the add-on asked for, by account.
 #[derive(Default)]
 pub struct RunHosts {
     by_account: Mutex<BTreeMap<String, Vec<(String, u16)>>>,
+    /// The hosts an account has from the start: its homeserver and the account service the homeserver names (granted as the account's own, EXT-173).
+    own: Mutex<BTreeMap<String, Vec<(String, u16)>>>,
+    /// A host was put on a list since the helper started: its broker has the old grant.
+    changed: AtomicBool,
 }
 
 impl RunHosts {
-    /// Puts `host` and `port` on the list of `account`, or says why not. Asking again for a host that is on it is no error.
-    pub fn allow(&self, account: &str, host: &str, port: u16) -> Result<(), String> {
+    /// The host in its usual form when it passes the checks that need no waiting: a server name or an address (SEC-073), a public address (SEC-065), a port.
+    fn checked(host: &str, port: u16) -> Result<String, String> {
         if port == 0 {
             return Err(refusal(host, "port 0 is no port"));
         }
@@ -44,6 +72,10 @@ impl RunHosts {
                 return Err(refusal(&name, "it is an address inside a network, and a chat server is reached on the public internet only"));
             }
         }
+        Ok(name)
+    }
+
+    fn insert(&self, account: &str, name: String, port: u16) -> Result<(), String> {
         let mut all = lock(&self.by_account);
         let list = all.entry(account.to_string()).or_default();
         if list.iter().any(|(h, p)| *h == name && *p == port) {
@@ -53,7 +85,66 @@ impl RunHosts {
             return Err(refusal(&name, &format!("the account has {MAX_RUN_HOSTS} hosts on its list already")));
         }
         list.push((name, port));
+        self.changed.store(true, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Puts `host` and `port` on the list of `account`, or says why not. Asking again for a host that is on it is no error.
+    /// Built for tests only: the add-on's request goes through [`RunHosts::decide`].
+    #[cfg(test)]
+    pub fn allow(&self, account: &str, host: &str, port: u16) -> Result<(), String> {
+        let name = RunHosts::checked(host, port)?;
+        self.insert(account, name, port)
+    }
+
+    /// The answer to `net/allow` (EXT-172). A host that fails the checks that need no waiting is refused. For a **grant** (`redirect` false: the homeserver the
+    /// person typed, the account service it names, a media host) the host goes on the list: the broker resolves, classifies and pins every address again for
+    /// every connection. For a **redirect** to a host that is not on the list (`redirect` true) the person is asked, with the question of `connector_hosts`
+    /// ("Allow redirects to ... for this connector", SEC-066): the host goes on the list only when `approved` (the entries the person approved) has it, and any
+    /// other is a question and the request is refused for now; the helper has failed its own request already and asks again after a yes.
+    pub fn decide(&self, ask: &Ask, approved: &[String], connector: &str) -> Result<Decision, String> {
+        let name = RunHosts::checked(&ask.host, ask.port)?;
+        let approved_here = approved.iter().filter_map(|e| crate::grant::Grant::entry(e).ok()).any(|(h, p)| h == name && p == ask.port);
+        if !ask.redirect || approved_here {
+            self.insert(&ask.account, name, ask.port)?;
+            return Ok(Decision::Allowed);
+        }
+        let origin = |text: &str| crate::http_curl::Origin::parse(text).map_err(|e| refusal(&name, &e.to_string()));
+        let to = origin(&format!("https://{}", if ask.port == 443 { name.clone() } else { format!("{name}:{}", ask.port) }))?;
+        let from = match ask.from.as_deref().map(origin) {
+            Some(Ok(from)) => from,
+            // no address of where it came from: the question names the new host twice
+            _ => to.clone(),
+        };
+        Ok(Decision::NeedsApproval(crate::http_redirect::HttpError::NeedsApproval { connector: connector.to_string(), from: Box::new(from), to: Box::new(to), with_body: false }))
+    }
+
+    /// Every host of every account, its own and the ones asked for at run time, once each, in a fixed order: the grant of the broker of the helper that starts now
+    /// (one helper serves all accounts, EXT-178).
+    pub fn union(&self) -> Vec<(String, u16)> {
+        let mut all: Vec<(String, u16)> = lock(&self.own).values().chain(lock(&self.by_account).values()).flatten().cloned().collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    /// The helper starts with [`RunHosts::union`] as it is now: nothing is pending.
+    pub fn mark_started(&self) {
+        self.changed.store(false, Ordering::SeqCst);
+    }
+
+    /// A host was put on a list after the helper took its grant, so it has to start again to reach it.
+    pub fn grant_changed(&self) -> bool {
+        self.changed.load(Ordering::SeqCst)
+    }
+
+    /// The hosts of an account from the start (its homeserver and account service), as the window knows them; a change of them is a new grant like any.
+    /// Built for tests only until the window opens the accounts of an add-on (EXT-170, L4).
+    #[cfg(test)]
+    pub fn set_own(&self, account: &str, hosts: Vec<(String, u16)>) {
+        if lock(&self.own).insert(account.to_string(), hosts.clone()) != Some(hosts) {
+            self.changed.store(true, Ordering::SeqCst);
+        }
     }
 
     /// The account was closed or removed: what it asked for is forgotten, so the next run starts from the account's own hosts.
@@ -61,6 +152,7 @@ impl RunHosts {
     #[cfg(test)]
     pub fn forget(&self, account: &str) {
         lock(&self.by_account).remove(account);
+        lock(&self.own).remove(account);
     }
 
     /// The hosts on the list of `account`, in the order they were asked for: what the UI shows next to the account (ADR-0072).
@@ -82,6 +174,22 @@ impl RunHosts {
         }
         grant.approved(&crate::connector_hosts::approved(&redirect_key(addon, account)))
     }
+}
+
+/// The lists of the add-ons, one per add-on id for the whole run: the services that answer `net/allow` and the launcher that makes the grant of the next start
+/// share one.
+pub fn hosts_for(addon: &str) -> Arc<RunHosts> {
+    Arc::clone(lock(registry()).entry(addon.to_string()).or_default())
+}
+
+/// Whether add-on `addon` has a host on its list that its running helper's broker does not have. An add-on that never had a list has none (nothing is made).
+pub fn grant_changed(addon: &str) -> bool {
+    lock(registry()).get(addon).is_some_and(|h| h.grant_changed())
+}
+
+fn registry() -> &'static Mutex<HashMap<String, Arc<RunHosts>>> {
+    static LISTS: OnceLock<Mutex<HashMap<String, Arc<RunHosts>>>> = OnceLock::new();
+    LISTS.get_or_init(Default::default)
 }
 
 #[cfg(test)]
@@ -122,6 +230,53 @@ mod tests {
         assert!(hosts.entries("m1").is_empty(), "nothing was added");
         hosts.allow("m1", "93.184.216.34", 443).unwrap();
         assert_eq!(hosts.entries("m1").len(), 1, "a public address is fine");
+    }
+
+    // spec: EXT-172, EXT-173
+    #[test]
+    fn ext_172_a_new_host_is_a_new_grant_and_the_helper_starts_again_to_have_it_and_a_known_host_costs_no_restart() {
+        let hosts = RunHosts::default();
+        hosts.set_own("m1", vec![("hs.example.org".into(), 443), ("mas.example.org".into(), 443)]);
+        assert!(hosts.grant_changed(), "a first list is new to a helper that is not started yet");
+        assert_eq!(hosts.union(), [("hs.example.org".to_string(), 443), ("mas.example.org".to_string(), 443)]);
+        hosts.mark_started();
+        assert!(!hosts.grant_changed(), "the helper started with this list");
+        hosts.allow("m1", "hs.example.org", 443).unwrap();
+        assert!(!hosts.grant_changed(), "the same host on the list again is not a change");
+        hosts.set_own("m1", vec![("hs.example.org".into(), 443), ("mas.example.org".into(), 443)]);
+        assert!(!hosts.grant_changed(), "nor is the same list of the account");
+        hosts.allow("m1", "media.example.org", 443).unwrap();
+        assert!(hosts.grant_changed(), "a host that appeared at run time: the broker has the old grant, so the helper has to start again");
+        hosts.allow("m2", "media.example.org", 443).unwrap();
+        assert_eq!(hosts.union().len(), 3, "one helper serves all accounts, so the grant holds a host once");
+        hosts.mark_started();
+        assert!(!hosts.grant_changed());
+        assert!(!grant_changed("hosts-test-never-asked"), "an add-on with no list has no change");
+        hosts_for("hosts-test-a").allow("x", "a.example.org", 443).unwrap();
+        assert!(grant_changed("hosts-test-a") && Arc::ptr_eq(&hosts_for("hosts-test-a"), &hosts_for("hosts-test-a")));
+    }
+
+    fn ask(host: &str, redirect: bool, from: Option<&str>) -> Ask {
+        Ask { account: "m1".into(), host: host.into(), port: 443, redirect, from: from.map(str::to_string) }
+    }
+
+    // spec: EXT-172
+    #[test]
+    fn ext_172_a_grant_goes_on_the_list_and_a_redirect_is_a_question_unless_the_person_approved_it() {
+        let hosts = RunHosts::default();
+        assert!(matches!(hosts.decide(&ask("hs.example.org", false, None), &[], "Matrix (m1)").unwrap(), Decision::Allowed), "a grant: the broker checks every connection");
+        assert!(matches!(hosts.decide(&ask("auth.elsewhere.net", false, None), &[], "Matrix (m1)").unwrap(), Decision::Allowed));
+        let Decision::NeedsApproval(crate::http_redirect::HttpError::NeedsApproval { connector, from, to, with_body }) = hosts.decide(&ask("cdn.cdn.example", true, Some("https://hs.example.org")), &[], "Matrix (m1)").unwrap() else {
+            panic!("a question")
+        };
+        assert_eq!((connector.as_str(), from.host.as_str(), to.host.as_str(), with_body), ("Matrix (m1)", "hs.example.org", "cdn.cdn.example", false));
+        assert_eq!(hosts.entries("m1").len(), 2, "a question adds nothing");
+        let approved = ["cdn.cdn.example".to_string()];
+        assert!(matches!(hosts.decide(&ask("cdn.cdn.example", true, None), &approved, "c").unwrap(), Decision::Allowed), "after a yes the host goes on the list");
+        assert_eq!(hosts.entries("m1").len(), 3);
+        assert!(matches!(hosts.decide(&ask("93.184.216.34", true, None), &[], "c").unwrap(), Decision::NeedsApproval(_)), "a redirect without where it came from still asks");
+        assert!(hosts.decide(&ask("10.1.1.1", true, None), &["10.1.1.1".to_string()], "c").is_err(), "no approval makes an address inside a network a host of a chat server");
+        assert!(hosts.decide(&ask("10.1.1.1", false, None), &[], "c").is_err());
     }
 
     // spec: EXT-172

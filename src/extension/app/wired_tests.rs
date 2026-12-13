@@ -266,3 +266,26 @@ fn ext_091_an_add_on_that_is_not_installed_is_not_wired_and_an_id_too_long_for_a
     assert_eq!(Kind::all().count(), kinds);
     f.app.pump(&[]);
 }
+
+// spec: EXT-170, EXT-177
+#[test]
+fn ext_170_what_a_chat_add_on_sends_for_the_chat_goes_to_its_inbox_and_only_the_rooms_without_a_message_go_to_the_index() {
+    use crate::extension::chat::inbox::{inbox_for, Inbound};
+    use crate::extension::chat::map::wire_event;
+    use crate::extension::chat::testkit::text_event;
+    use shale_source_protocol::{ChatNotice, ChatNotification, ChatRoom, ChatRoomSummary, ChatRooms, ChatTimeline, TimelineBuilder, CHAT_ROOMS, CHAT_UPDATE};
+    let mut f = plain("wire-chat");
+    let mut b = TimelineBuilder::new("a", &ChatTimeline::room("!r:x"));
+    b.reset(&[wire_event(&text_event("$1", 1_700_000_000, "the secret plan"))]);
+    let rooms = ChatRooms { account: "a".into(), reset: true, rooms: vec![ChatRoom::new("a", "!r:x", "Garden club", None, 1, ChatRoomSummary { last_message: "the secret plan".into(), ..ChatRoomSummary::default() })] };
+    let note = ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() } };
+    let sends = vec![Message::notification(methods::CHANGES, b.finish()), Message::notification(CHAT_ROOMS, &rooms), Message::notification(CHAT_UPDATE, &note)];
+    let enabled = started(&mut f, "wirechat", sends);
+    invoke(&mut f, "wirechat", &enabled);
+    let waiting = inbox_for("wirechat").take("a");
+    assert!(matches!(&waiting.items[..], [Inbound::Timeline(_), Inbound::Rooms(_), Inbound::Notice(_)]), "in the order they came: {:?}", waiting.items);
+    let vault = TestDir::new("wire-chat-vault");
+    std::fs::write(vault.join("Other.md"), "cherry\n").unwrap();
+    assert_eq!(found_in(&vault, "garden", "Wirechat"), ["Garden club"], "the room is found while the helper is stopped");
+    assert!(found_in(&vault, "secret", "Wirechat").is_empty(), "no message is in the index, neither the timeline's nor the room's last one");
+}

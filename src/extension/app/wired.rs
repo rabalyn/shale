@@ -382,6 +382,11 @@ impl Wired {
         self.tasks.finish_all();
     }
 
+    /// No long task of the add-on is going: a safe point to stop its helper (EXT-172).
+    pub(super) fn idle(&self) -> bool {
+        self.tasks.len() == 0
+    }
+
     /// The run of the task `key` ended: it leaves the busy list at the next frame (EXT-058).
     pub(super) fn end_task(&mut self, key: &str) {
         self.tasks.end(key);

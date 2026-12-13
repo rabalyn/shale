@@ -3,7 +3,7 @@
 //! `session-secret`) and `net/allow` (a host that appeared while the account is open, feature `net-allow`). Both are answered at once and need no vault,
 //! so [`Services`](crate::extension::app::services::Services) hands them to [`ChatServices`] before it asks for a vault.
 
-use super::hosts::RunHosts;
+use super::hosts::{hosts_for, Ask, Decision, RunHosts};
 use super::session;
 use crate::extension::services::ServiceHandler;
 use serde::de::DeserializeOwned;
@@ -39,7 +39,7 @@ pub fn features(id: &str, manifest: Option<&Manifest>) -> Vec<&'static str> {
 /// The chat services of one add-on.
 pub struct ChatServices {
     addon: String,
-    hosts: RunHosts,
+    hosts: Arc<RunHosts>,
     /// The device ids the server gave, by account, as `account/session` told them; the window puts them into the account's record.
     #[cfg(test)]
     devices: Mutex<HashMap<String, String>>,
@@ -68,7 +68,7 @@ impl ChatServices {
     pub fn new(addon: &str) -> Arc<ChatServices> {
         Arc::new(ChatServices {
             addon: addon.to_string(),
-            hosts: RunHosts::default(),
+            hosts: hosts_for(addon),
             #[cfg(test)]
             devices: Mutex::new(HashMap::new()),
         })
@@ -113,8 +113,19 @@ impl ChatServices {
         }
         let ask: NetAllow = parse(&request.params, "a host to allow")?;
         account_of(&ask.account, accounts)?;
-        self.hosts.allow(&ask.account, &ask.host, ask.port).map_err(|why| RpcError::new(NET_ALLOW_REFUSED, why))?;
-        Ok(ack())
+        let key = crate::extension::accounts::credential::redirect_key(&self.addon, &ask.account);
+        let connector = format!("{} ({})", crate::extension::app::page::name_of(&self.addon), ask.account);
+        // `reason` and `from` of protocol 1.2's `net/allow` (the default reason is a grant): a redirect that the helper did not follow
+        let reason = request.params.get("reason").and_then(Value::as_str).unwrap_or("grant");
+        let wanted = Ask { account: ask.account.clone(), host: ask.host.clone(), port: ask.port, redirect: reason == "redirect", from: request.params.get("from").and_then(Value::as_str).map(str::to_string) };
+        match self.hosts.decide(&wanted, &crate::connector_hosts::approved(&key), &connector).map_err(|why| RpcError::new(NET_ALLOW_REFUSED, why))? {
+            Decision::Allowed => Ok(ack()),
+            // the person is asked the question of redirects (SEC-066); the answer extends the list of the account, and the add-on asks again when it needs the host
+            Decision::NeedsApproval(error) => {
+                crate::connector_hosts::post(Some(&key), &error);
+                Err(RpcError::new(NET_ALLOW_REFUSED, format!("{error}")))
+            }
+        }
     }
 }
 
@@ -198,16 +209,28 @@ mod tests {
     // spec: EXT-172
     #[test]
     fn ext_172_net_allow_puts_a_checked_host_on_the_list_of_the_account_and_refuses_the_rest_with_its_own_code() {
-        let s = ChatServices::new("matrix");
+        let s = ChatServices::new("matrix-allow-test");
         let yes = features_of(&[feature::NET_ALLOW]);
-        let ask = |account: &str, host: &str| s.handle(&request(NET_ALLOW, json!({"account": account, "host": host, "port": 443})), &accounts(), &yes);
-        assert_eq!(ask("m1", "auth.example.org").unwrap(), json!({}));
+        let ask = |account: &str, host: &str, extra: Value| {
+            let mut params = json!({"account": account, "host": host, "port": 443});
+            params.as_object_mut().expect("an object").extend(extra.as_object().cloned().unwrap_or_default());
+            s.handle(&request(NET_ALLOW, params), &accounts(), &yes)
+        };
+        assert_eq!(ask("m1", "auth.example.org", json!({})).unwrap(), json!({}));
         assert_eq!(s.hosts().entries("m1"), [("auth.example.org".to_string(), 443)]);
-        let e = ask("m1", "192.168.1.5").unwrap_err();
+        assert_eq!(ask("m1", "media.elsewhere.net", json!({"reason": "grant"})).unwrap(), json!({}), "a grant goes on the list");
+        let e = ask("m1", "192.168.1.5", json!({})).unwrap_err();
         assert_eq!(e.code, NET_ALLOW_REFUSED, "{}", e.message);
         assert!(e.message.contains("inside a network"));
-        assert_eq!(ask("other", "x.example.org").unwrap_err().code, INVALID_PARAMS, "an account the host never saw");
-        assert_eq!(s.hosts().entries("m1").len(), 1);
+        assert_eq!(ask("other", "x.example.org", json!({})).unwrap_err().code, INVALID_PARAMS, "an account the host never saw");
+        assert_eq!(s.hosts().entries("m1").len(), 2);
+        // a redirect to a host that is not on the list is the question of redirects, and the request is refused until the person answered
+        let e = ask("m1", "cdn.elsewhere.net", json!({"reason": "redirect", "from": "https://auth.example.org"})).unwrap_err();
+        assert_eq!(e.code, NET_ALLOW_REFUSED, "{}", e.message);
+        assert!(e.message.contains("approve"), "{}", e.message);
+        let asked = crate::connector_hosts::pending().expect("the window asks the person");
+        assert_eq!((asked.to.host.as_str(), asked.from.host.as_str(), asked.key.as_str()), ("cdn.elsewhere.net", "auth.example.org", "addon/matrix-allow-test/m1"));
+        assert_eq!(s.hosts().entries("m1").len(), 2, "nothing was added");
         let none = s.handle(&request(NET_ALLOW, json!({"account": "m1", "host": "y.example.org", "port": 443})), &accounts(), &features_of(&[])).unwrap_err();
         assert_eq!(none.code, METHOD_NOT_FOUND);
         assert!(ChatServices::handles(ACCOUNT_SESSION) && ChatServices::handles(NET_ALLOW) && !ChatServices::handles("vault/propose"));

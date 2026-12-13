@@ -210,9 +210,7 @@ impl Host {
         self.shared.dropped.load(Ordering::Relaxed)
     }
 
-    /// How many times the extension was started; the restarts are one less.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
+    /// How many times the extension was started; the restarts are one less. A chat source tells a restart by it, however quick (EXT-170).
     pub fn starts(&self) -> u64 {
         self.shared.starts.load(Ordering::Relaxed)
     }
