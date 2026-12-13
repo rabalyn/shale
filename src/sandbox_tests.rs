@@ -271,7 +271,7 @@ fn sec_060_a_confined_program_cannot_connect_to_a_unix_socket_outside_its_policy
         eprintln!("skipping: this kernel has no Landlock");
         return;
     }
-    let dir = test_dir::TestDir::new("sandbox-pathsock");
+    let dir = test_dir::TestDir::for_sockets("sandbox-pathsock");
     let path = dir.join("s.sock");
     let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     let what = format!("unixsock:{}", path.display());

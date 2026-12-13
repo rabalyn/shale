@@ -36,16 +36,19 @@ pub(crate) struct TestAgent {
     pub sock: PathBuf,
     pid: String,
     dir: PathBuf,
+    /// The short folder of the socket (`ssh-agent` binds the path itself, #1249), removed after the agent is stopped.
+    _sock_dir: test_dir::TestDir,
 }
 
 impl TestAgent {
     pub(crate) fn start(dir: &Path) -> TestAgent {
-        let sock = dir.join("agent.sock");
+        let sock_dir = test_dir::TestDir::for_sockets("agent");
+        let sock = sock_dir.join("agent.sock");
         let o = Command::new("ssh-agent").arg("-s").arg("-a").arg(&sock).stdin(Stdio::null()).output().expect("ssh-agent is part of OpenSSH");
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         let text = String::from_utf8_lossy(&o.stdout).into_owned();
         let pid = text.split("SSH_AGENT_PID=").nth(1).and_then(|r| r.split(';').next()).unwrap_or_else(|| panic!("no pid in {text}")).to_string();
-        TestAgent { sock, pid, dir: dir.to_path_buf() }
+        TestAgent { sock, pid, dir: dir.to_path_buf(), _sock_dir: sock_dir }
     }
 
     /// `ssh-add <key>` with its passphrase given by `SSH_ASKPASS` (a script of the test; this is the only place that
