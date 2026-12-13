@@ -281,6 +281,24 @@ mod tests {
         connector_hosts::forget(&key).expect("forgotten");
     }
 
+    // spec: SEC-066, SEC-065
+    #[test]
+    fn sec_066_a_later_answer_of_the_name_is_never_more_internal_than_the_first() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let resolve = |resolver: &CheckedResolver, typed: &str, host: &str| rt.block_on(resolver.resolve(typed, host));
+        // a public server: its address sets the ceiling, and an address inside the network is refused after it
+        let public = CheckedResolver::default();
+        assert_eq!(resolve(&public, "8.8.8.8", "8.8.8.8").unwrap().len(), 1, "the typed address is its own first answer");
+        let why = resolve(&public, "8.8.8.8", "127.0.0.1").unwrap_err();
+        assert!(why.contains("Matrix"), "a name that turns to an address inside is refused: {why}");
+        assert!(resolve(&public, "8.8.8.8", "10.0.0.1").is_err(), "so is any other server of the account that is more internal");
+        // the person's own server in the local network: an address of the same kind is fine, a more internal one is not
+        let own = CheckedResolver::default();
+        assert!(resolve(&own, "192.168.1.5", "192.168.1.5").is_ok());
+        assert!(resolve(&own, "192.168.1.5", "192.168.1.6").is_ok());
+        assert!(resolve(&own, "192.168.1.5", "127.0.0.1").is_err(), "this computer is more internal than the local network");
+    }
+
     fn matrix_sdk_tokens(access: &str, refresh: &str) -> shale_addon_matrix::SessionTokens {
         shale_addon_matrix::SessionTokens { access_token: access.into(), refresh_token: Some(refresh.into()) }
     }
