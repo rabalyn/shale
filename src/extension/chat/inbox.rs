@@ -144,7 +144,7 @@ mod tests {
         inbox.push(notice("other"));
         let a = inbox.take("a");
         assert_eq!((a.items.len(), a.overflowed), (MAX_WAITING, true));
-        assert_eq!(inbox.take("a").overflowed, false, "told once");
+        assert!(!inbox.take("a").overflowed, "told once");
         assert_eq!(inbox.take("other"), Taken { items: vec![notice("other")], overflowed: false }, "another account is not touched");
     }
 

@@ -29,8 +29,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// How long the host waits for the browser's answer.
-pub const BROWSER_WAIT: Duration = Duration::from_secs(300);
 /// How long the host waits for the add-on's answer to one request of a sign-in (a hang guard, not a limit of the work).
 const ANSWER_WAIT: Duration = Duration::from_secs(60);
 /// The most steps one sign-in goes through (a guard against an add-on that never ends it).

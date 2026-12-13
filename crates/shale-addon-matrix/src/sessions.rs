@@ -83,7 +83,8 @@ mod tests {
     // spec: EXT-171
     #[test]
     fn ext_171_a_handed_over_session_is_held_in_memory_every_save_is_told_to_the_host_and_nothing_prints_a_token() {
-        let told: Arc<Mutex<Vec<(String, Option<String>, Session)>>> = Arc::default();
+        type Told = Vec<(String, Option<String>, Session)>;
+        let told: Arc<Mutex<Told>> = Arc::default();
         let sink = told.clone();
         let sessions = Handover::new(Box::new(move |account, device, session| sink.lock().unwrap().push((account.to_string(), device.map(str::to_string), session.clone()))));
         assert!(sessions.load("a1").unwrap_err().contains("no sign-in"));

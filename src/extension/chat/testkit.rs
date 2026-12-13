@@ -16,9 +16,9 @@ use shale_source_protocol::framing::{FrameError, Message as Wire, RpcError, INVA
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{
     feature, methods, AccountSession, BlobHandle, ChatAck, ChatArchiveCatchUp, ChatArchiveEvents, ChatArchiveRefresh, ChatCmd, ChatCommandParams, ChatEvent, ChatFetchMedia, ChatMediaBlob, ChatNotice, ChatNotification, ChatOpen,
-    ChatPaginate, ChatPagination, ChatRecover, ChatRooms, ChatSecret, ChatSupport, ChatTimeline, ChatTimelineState, ChatTrustCmd, ChatTrustParams, ChatTrustUpdate, ChatVerify, ExtensionInfo, FieldKind, FlowAnswer, FlowField, FlowStep,
-    Hello, InvokeParams, ProtocolVersion, RedirectAnswer, RedirectGive, SessionSecret, TimelineBuilder, ACCOUNT_CLOSE, ACCOUNT_OPEN, ACCOUNT_SESSION, CHAT_ARCHIVE_CATCH_UP, CHAT_ARCHIVE_FILE, CHAT_ARCHIVE_REFRESH, CHAT_CLOSE, CHAT_COMMAND,
-    CHAT_FETCH_MEDIA, CHAT_OPEN, CHAT_PAGINATE, CHAT_ROOMS, CHAT_TRUST, CHAT_UPDATE,
+    ChatPaginate, ChatPagination, ChatRecover, ChatRooms, ChatSecret, ChatSupport, ChatTimeline, ChatTimelineState, ChatTrustCmd, ChatTrustParams, ChatTrustUpdate, ChatVerify, ExtensionInfo, FlowAnswer, FlowStep, Hello, InvokeParams,
+    ProtocolVersion, RedirectAnswer, RedirectGive, SessionSecret, TimelineBuilder, ACCOUNT_CLOSE, ACCOUNT_OPEN, ACCOUNT_SESSION, CHAT_ARCHIVE_CATCH_UP, CHAT_ARCHIVE_FILE, CHAT_ARCHIVE_REFRESH, CHAT_CLOSE, CHAT_COMMAND, CHAT_FETCH_MEDIA,
+    CHAT_OPEN, CHAT_PAGINATE, CHAT_ROOMS, CHAT_TRUST, CHAT_UPDATE,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -83,6 +83,11 @@ fn params<T: serde::de::DeserializeOwned>(r: &shale_source_protocol::framing::Re
     serde_json::from_value(r.params.clone()).map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))
 }
 
+/// A file the fake read from the spool: its name and bytes.
+pub type Upload = (String, Vec<u8>);
+/// A code of a redirect with its state.
+pub type RedirectCode = (String, Option<String>);
+
 /// A chat add-on that answers the chat methods of protocol 1.2 from a small script and records every request it gets. It builds its timelines with the
 /// protocol's own `TimelineBuilder`, as the real add-on does, so what the host sees are real batches; it keeps nothing between two runs but what is in its
 /// `Arc`s (a restart of the helper is a new `run` over the same fake).
@@ -97,9 +102,9 @@ pub struct FakeChat {
     /// The recovery keys it was handed.
     pub keys: Arc<Mutex<Vec<String>>>,
     /// The files it read from the spool for an upload: the name and the bytes.
-    pub uploads: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    pub uploads: Arc<Mutex<Vec<Upload>>>,
     /// The codes of a redirect it was handed, with the state.
-    pub codes: Arc<Mutex<Vec<(String, Option<String>)>>>,
+    pub codes: Arc<Mutex<Vec<RedirectCode>>>,
     /// The redirect addresses the host told it in the first request of a sign-in.
     pub redirects: Arc<Mutex<Vec<String>>>,
     spool_dir: PathBuf,

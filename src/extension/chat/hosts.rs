@@ -31,9 +31,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// An open flow of the host with the add-on; the helper is not stopped for a new grant while one is.
+/// An open flow of the host with the add-on; the helper is not stopped for a new grant while one is. (Built for tests until the chat backend is switched
+/// on, see the module head.)
+#[cfg(test)]
 pub struct FlowGuard(Arc<RunHosts>);
 
+#[cfg(test)]
 impl Drop for FlowGuard {
     fn drop(&mut self) {
         self.0.flows.fetch_sub(1, Ordering::SeqCst);
@@ -159,6 +162,7 @@ impl RunHosts {
     }
 
     /// A flow is open until the guard is dropped.
+    #[cfg(test)]
     pub fn begin_flow(self: &Arc<Self>) -> FlowGuard {
         self.flows.fetch_add(1, Ordering::SeqCst);
         FlowGuard(Arc::clone(self))

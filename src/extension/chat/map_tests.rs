@@ -153,9 +153,7 @@ fn ext_165_every_command_of_the_window_that_is_a_chat_command_maps_to_its_typed_
     for (host, wire) in [(ReceiptMode::Off, ChatReceiptMode::Off), (ReceiptMode::Public, ChatReceiptMode::Public)] {
         assert_eq!(wire_receipts(host), wire);
     }
-    for (host, wire) in [(IdentityAction::Withdraw, ChatIdentityAction::Withdraw)] {
-        assert_eq!(wire_identity(host), wire);
-    }
+    assert_eq!(wire_identity(IdentityAction::Withdraw), ChatIdentityAction::Withdraw);
 }
 
 /// The commands that are requests of their own, or need the spool, are not `chat/command`s.

@@ -688,7 +688,8 @@ pub enum ChatUpdate {
     },
     /// the account's client was built again (the key recipient strategy changed, CHAT-516): the window asks for its open
     /// timelines again
-    #[cfg(feature = "matrix")]
+    // built for tests until the lane that removes the cfg sites of the built-in client (EXT-180, L4) makes the chat source say it
+    #[cfg(test)]
     Restarted,
     /// a message was saved in the send queue, which is stored: it goes out even if Shale is closed now (CHAT-509, CHAT-510)
     Queued {
@@ -770,7 +771,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
             ChatUpdate::NotifyModeFailed { room, why } => f.debug_struct("NotifyModeFailed").field("room", room).field("why", why).finish(),
             ChatUpdate::FavouriteFailed { room, why } => f.debug_struct("FavouriteFailed").field("room", room).field("why", why).finish(),
-            #[cfg(feature = "matrix")]
+            #[cfg(test)]
             ChatUpdate::Restarted => f.write_str("Restarted"),
             ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
             ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),

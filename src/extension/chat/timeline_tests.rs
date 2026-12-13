@@ -212,7 +212,7 @@ fn ext_164_the_window_list_is_the_add_on_list_with_dividers_after_any_run_of_bat
         match next(7) {
             0 => {
                 let e = fresh(&mut serial, next(6) as i64, next(1000) as i64);
-                rig.remember(&[e.clone()]);
+                rig.remember(std::slice::from_ref(&e));
                 rig.adds.append(&[wire(&e)]);
             }
             1 => {
@@ -224,7 +224,7 @@ fn ext_164_the_window_list_is_the_add_on_list_with_dividers_after_any_run_of_bat
             2 if len > 0 => {
                 let at = next(len as u64) as usize;
                 let e = fresh(&mut serial, next(6) as i64, next(1000) as i64);
-                rig.remember(&[e.clone()]);
+                rig.remember(std::slice::from_ref(&e));
                 rig.adds.insert(at, &wire(&e));
             }
             3 if len > 0 => {
@@ -238,7 +238,7 @@ fn ext_164_the_window_list_is_the_add_on_list_with_dividers_after_any_run_of_bat
                 } else {
                     e.reactions.clear();
                 }
-                rig.remember(&[e.clone()]);
+                rig.remember(std::slice::from_ref(&e));
                 rig.adds.set(at, &wire(&e)).unwrap();
             }
             4 if len > 1 => {

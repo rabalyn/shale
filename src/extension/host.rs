@@ -211,6 +211,8 @@ impl Host {
     }
 
     /// How many times the extension was started; the restarts are one less. A chat source tells a restart by it, however quick (EXT-170).
+    /// Built for tests until the chat source is switched on (EXT-180).
+    #[cfg(test)]
     pub fn starts(&self) -> u64 {
         self.shared.starts.load(Ordering::Relaxed)
     }

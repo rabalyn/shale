@@ -114,12 +114,15 @@ impl Browser for FlowBrowser {
     }
 }
 
+/// An account, a host and a port: what a question about a redirect is about.
+type RedirectKey = (String, String, u16);
+
 /// `net/allow` as the crate's [`Grants`] (EXT-172): the host checks the host with the broker's rules and extends the grant, or refuses.
 struct HostGrants {
     out: Arc<Outbox>,
     ids: Arc<Mutex<Ids>>,
     /// the questions about redirects: by account, host and port
-    redirects: Arc<Mutex<HashMap<(String, String, u16), Asking>>>,
+    redirects: Arc<Mutex<HashMap<RedirectKey, Asking>>>,
 }
 
 /// What the host said to a question about a redirect, or that none came yet.
@@ -191,12 +194,18 @@ impl Grants for HostGrants {
     }
 }
 
+/// The events of an archive request and the ids that were not found.
+type EventsAnswer = (Vec<crate::model::EventItem>, Vec<String>);
+
+/// The bytes of a file, or why they could not be had.
+type FileAnswer = Result<Vec<u8>, String>;
+
 /// Who waits for what the Matrix thread answers by an event.
 #[derive(Default)]
 struct Waiters {
-    media: HashMap<(String, String), Vec<Sender<Result<Vec<u8>, String>>>>,
-    archive_file: HashMap<(String, String), Vec<Sender<Result<Vec<u8>, String>>>>,
-    events: HashMap<(String, String), Vec<Sender<(Vec<crate::model::EventItem>, Vec<String>)>>>,
+    media: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
+    archive_file: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
+    events: HashMap<(String, String), Vec<Sender<EventsAnswer>>>,
 }
 
 /// The sign-in that is under way (one at a time): the steps it tells and the answers it waits for.
@@ -363,10 +372,22 @@ impl Service {
         let protos = |items: &[crate::model::EventItem]| items.iter().map(wire::event_to_proto).collect::<Vec<_>>();
         for diff in diffs {
             let outcome = match diff {
-                TimelineDiff::Reset(items) => Ok(builder.reset(&protos(&items))),
-                TimelineDiff::Append(items) => Ok(builder.append(&protos(&items))),
-                TimelineDiff::Prepend(items) => Ok(builder.prepend(&protos(&items))),
-                TimelineDiff::Insert { index, item } => Ok(builder.insert(index, &wire::event_to_proto(&item))),
+                TimelineDiff::Reset(items) => {
+                    builder.reset(&protos(&items));
+                    Ok(())
+                }
+                TimelineDiff::Append(items) => {
+                    builder.append(&protos(&items));
+                    Ok(())
+                }
+                TimelineDiff::Prepend(items) => {
+                    builder.prepend(&protos(&items));
+                    Ok(())
+                }
+                TimelineDiff::Insert { index, item } => {
+                    builder.insert(index, &wire::event_to_proto(&item));
+                    Ok(())
+                }
                 TimelineDiff::Set { index, item } => builder.set(index, &wire::event_to_proto(&item)),
                 TimelineDiff::Remove { index } => builder.remove(index),
             };

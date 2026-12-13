@@ -700,7 +700,7 @@ impl ChatState {
                     ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
                     // the client was built again (CHAT-516): its timelines are asked for again, they come as a `Reset`
-                    #[cfg(feature = "matrix")]
+                    #[cfg(test)]
                     ChatUpdate::Restarted => {
                         a.rebuilding = None;
                         let ids: Vec<TimelineId> = a.timelines.keys().cloned().collect();
