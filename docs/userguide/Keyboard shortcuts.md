@@ -158,7 +158,7 @@ Text editing keys and vim keys are fixed.
 
 # Showing your keys in a recording
 
-Start Shale with `--overlay keys` (also with `--record` or `--screenshot`, or in a window you share on screen) and the keys you press show as chips at the bottom right: `Ctrl+S`, `Esc`, `Space f f`. They fade after two seconds, and at most five stay. With vim-style editing on, a line shows the mode (NORMAL, INSERT, VISUAL, V-LINE) and the keys of a command while you type it (`2d3`); a finished command is one chip (`d2w`, `ci"`). Typed text is never shown, and nothing is shown while a password is typed.
+Start Shale with `--overlay keys` (also with `--record` or `--screenshot`, or in a window you share on screen) and the keys you press show as chips at the bottom right: `Ctrl+S`, `Esc`, `Space f f`. They fade after two seconds, and at most five stay. With vim-style editing on, a line shows the mode (NORMAL, INSERT, VISUAL, V-LINE) and the keys of a command while you type it (`2d3`); a finished command is one chip (`d2w`, `ci"`). What you type shows too, as one chip that grows while you type (the last 24 characters, with … in front when it is longer; spaces included) and fades two seconds after your last character. A named key or a chord (Enter, Backspace, `Ctrl+V` for a paste) is a chip of its own and ends the run, so the next typing starts a new chip; pasted text is not shown. With vim-style editing on, only what you type in insert mode shows as text; the keys of normal mode are commands. Nothing is shown while a password is typed.
 
 # Mail view keys
 
