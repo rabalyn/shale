@@ -431,7 +431,7 @@ section of Settings → Keybindings that holds them.
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
   prints it as a part with its own bibliography, front matter and appendix, in the built-in PDF and in the LaTeX export, its labels and keys its own, and the editor and the reading view number its notes as that export does when the folder note says `print-include-books: true`, which the dialog's box writes (BOOK-026); a book with no bibliography named uses the only `.bib` file
-  of its folder (BOOK-027).
+  of its folder (BOOK-027). **Export to PDF…** of such a folder note exports its book (the dialog says "the book … with N chapters", shows the reading order, and has a box **Only this note**, BOOK-030), and a chapter exported alone through a template takes the template and the title page fields of its book note, marked "from the book" (BOOK-031).
 - **A board as one PDF** (BOARD-030, #604): **Export PDF…** in the board view (and **Export to PDF** of a board note)
   opens the dialog of a book. The PDF has the board on landscape pages (lanes as columns; more lanes than fit go on
   the next pages left to right, more cards than fit continue on the next page; a card shows its title and chips, a
@@ -534,7 +534,7 @@ section of Settings → Keybindings that holds them.
   and **Save the .tex** writes the document and its pictures into a folder for debugging with your own
   TeX. The dialog remembers the last engine, set and kind per vault, and a note can name its template
   with `latex-template: tuda/thesis`; a template the vault does not have, or a kind a folder's book cannot use, is said in the dialog (TEX-008 to
-  TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042).
+  TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042). The thesis and doctoral kinds of tuda require the reviewers and the department, which their class needs (TEX-112).
 
   ![The export dialog with the LaTeX template engine](userguide/z_media/screenshots/pdf-export-dialog-latex.webp)
 

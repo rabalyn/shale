@@ -35,11 +35,13 @@ required = true
 key = "reviewer"
 label = "Reviewers (separated by \\and)"
 command = "reviewer"
+required = true
 
 [[fields]]
 key = "department"
 label = "Department (a short name such as ce, or the full name)"
 command = "department"
+required = true
 
 [[fields]]
 key = "institute"

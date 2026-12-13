@@ -307,3 +307,44 @@ fn tex_env_the_doctoral_cover_of_the_imported_tuda_set_is_english_for_an_english
     let german = cover(Language::De);
     assert!(german.contains("Vorgelegte") && german.contains("Erlangung"), "{german}");
 }
+
+// spec: TEX-113, TEX-112
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_every_kind_of_the_imported_tuda_set_compiles_a_small_note_with_only_the_fields_it_marks_as_required() {
+    crate::env_lock::hold();
+    let mut set = the_set();
+    // nothing of the set's settings fills a box, so a field that the class needs and the manifest does not mark as required
+    // is empty and the class says so (`You did not provide reviewer data for the title.`)
+    set.settings.author.clear();
+    set.settings.department.clear();
+    let note = "---\ntitle: Only the required fields\nauthor: Ada Example\n---\n# First chapter\n\nA few words so that the page is not empty.\n\n## A section\n\nSome more words.\n";
+    let (vault, _dir) = super::writer_tests::temp_vault("required-only", &[("Plan.md", note.as_bytes())]);
+    let engine = container_engine(&mounted_root());
+    let opts = crate::pdf::export::ExportOptions::for_note();
+    let mut failed = vec![];
+    for (id, kind) in &set.kinds {
+        // the title and the author are in the note; the other required fields are given as the person types them into the dialog
+        let given = super::catalogue_tests::fill_required_fields(kind);
+        let request = super::writer::Request { vault: &vault, rel: Path::new("Plan.md"), text: note, opts: &opts, set: &set, kind, fields: &given, fonts: None };
+        let doc = match super::writer::write(&request) {
+            Ok(doc) => doc,
+            Err(e) => {
+                failed.push(format!("{id}: the writer stopped: {e}"));
+                continue;
+            }
+        };
+        let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+        match compile_with_set(&engine, &set, "main.tex", &doc.tex, &files, patient()) {
+            Err(e) => failed.push(format!("{id}: LuaLaTeX stopped: {e}\n{}\n--- the required fields of the kind: {:?}\n--- main.tex:\n{}", e.log_tail, given.keys().collect::<Vec<_>>(), doc.tex)),
+            Ok(out) => {
+                let (_, pages) = pdf_title_and_pages(out.output.pdf);
+                if pages == 0 {
+                    failed.push(format!("{id}: the PDF has no page"));
+                }
+                eprintln!("kind {id}: {pages} page(s) from the required fields {:?}", given.keys().collect::<Vec<_>>());
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{} of {} kinds failed with only their required fields (mark what the class needs as `required = true`):\n{}", failed.len(), set.kinds.len(), failed.join("\n=====\n"));
+}

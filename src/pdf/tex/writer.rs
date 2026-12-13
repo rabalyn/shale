@@ -114,6 +114,23 @@ pub fn prefill(title: &str, props: &[(String, Vec<String>)], kind: &KindManifest
     kind.fields.iter().map(|f| (f.key.clone(), front_value(props, f).unwrap_or_else(|| if f.key == "title" { title.to_string() } else { String::new() }))).collect()
 }
 
+/// [`prefill`] for a note that is a chapter of a book and is exported on its own (BOOK-031): the
+/// note's own property first, else the book note's property of the same key, and for `title` the book's
+/// title, so the PDF has the book's title page; the third value is whether it came from the book.
+/// Only keys that are fields of the kind are taken from the book.
+pub fn prefill_in_book(props: &[(String, Vec<String>)], book_title: &str, book_props: &[(String, Vec<String>)], kind: &KindManifest) -> Vec<(String, String, bool)> {
+    kind.fields
+        .iter()
+        .map(|f| match front_value(props, f) {
+            Some(own) => (f.key.clone(), own, false),
+            None => match front_value(book_props, f).or_else(|| (f.key == "title").then(|| book_title.to_string())) {
+                Some(inherited) => (f.key.clone(), inherited, true),
+                None => (f.key.clone(), String::new(), false),
+            },
+        })
+        .collect()
+}
+
 /// How a kind's headings are written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Family {

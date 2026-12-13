@@ -556,6 +556,113 @@ fn a_board_export_waits_for_a_package_the_managed_tex_live_lacks_and_starts_no_c
     assert!(d.tex.as_ref().unwrap().can_export(d.busy()));
 }
 
+/// The book of the owner's thesis sample: the book note `<name>/<name>.md`, named like its folder, with the title page
+/// fields of the tuda thesis (the reviewers too, unless `reviewer` is false) and two chapters (BOOK-030, BOOK-031).
+fn put_thesis_book(t: &mut T, name: &str, reviewer: bool) {
+    let note = format!(
+        "---\nlatex-template: tuda/thesis\ntitle: Die schiefe Ebene\nsubtitle: Ein Versuch\nauthor: Ada Example\n{}department: phys\norder: [01 Einleitung, 02 Versuch]\n---\n",
+        if reviewer { "reviewer: Prof. Babbage\n" } else { "" }
+    );
+    for (file, text) in [(format!("{name}.md"), note.as_str()), ("01 Einleitung.md".to_string(), "# Einleitung\n\nAlpha body text\n"), ("02 Versuch.md".to_string(), "# Versuch\n\nBeta body text\n")] {
+        std::fs::create_dir_all(t.dir.join(name)).unwrap();
+        std::fs::write(t.dir.join(name).join(file), text).unwrap();
+    }
+    t.app.vault.as_mut().unwrap().rescan();
+}
+
+/// The dialog opened on the note `<name>/<file>`.
+fn open_in(t: &mut T, name: &str, file: &str) {
+    t.app.open_export_dialog(&Path::new(name).join(file));
+    t.hl.frames(&mut t.app, 3);
+}
+
+// spec: BOOK-030, BOOK-013
+#[test]
+fn book_030_the_dialog_of_a_note_that_makes_its_folder_a_book_exports_the_book_and_has_a_box_for_only_the_note() {
+    let mut t = T::new("dlg-booknote", usable());
+    put_set(&t);
+    put_thesis_book(&mut t, "Schiefe Ebene", true);
+    open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
+    let d = dialog(&t);
+    // the folder's dialog: the book, its reading order, the template the note names
+    assert!(d.book.as_ref().is_some_and(|b| b.plan.is_ok()) && d.rel == Path::new("Schiefe Ebene"), "the book of the folder");
+    assert_eq!((d.engine, d.tex.as_ref().unwrap().kind.as_str()), (ExportEngine::Latex, "thesis"));
+    let nb = d.note_book.clone().expect("the dialog knows the note makes a book");
+    assert!(!nb.only_note);
+    assert_eq!(nb.says(), "This note makes its folder a book: the export is the book “Die schiefe Ebene” with 2 chapters, in the reading order below. Tick the box to export only this note.");
+    assert!(has(&t, "note-book") && has(&t, "only-note") && has(&t, "order") && has(&t, "folder-kinds"), "{:?}", dialog(&t).rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+    // "Only this note": the note's own dialog, on the same engine, with the box to go back
+    click(&mut t, "only-note");
+    let d = dialog(&t);
+    assert!(d.book.is_none() && d.rel == Path::new("Schiefe Ebene").join("Schiefe Ebene.md"), "the single note");
+    assert_eq!((d.engine, d.tex.as_ref().unwrap().kind.as_str(), d.note_book.as_ref().map(|n| n.only_note)), (ExportEngine::Latex, "thesis", Some(true)));
+    assert!(d.note_book.as_ref().unwrap().says().starts_with("This note is the note of the book “Die schiefe Ebene”, which has 2 chapters. Only this note is exported"));
+    assert!(has(&t, "only-note") && !has(&t, "order") && !has(&t, "folder-kinds"));
+    click(&mut t, "only-note");
+    let d = dialog(&t);
+    assert!(d.book.is_some() && d.note_book.as_ref().is_some_and(|n| !n.only_note), "back to the book");
+    // a chapter of the book and a note of the top folder have no such box
+    open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+    assert!(dialog(&t).note_book.is_none() && dialog(&t).book.is_none() && !has(&t, "only-note"));
+    open_on(&mut t, "Plan.md", "---\nlatex-template: tuda/pub\n---\n# Plan\n");
+    assert!(dialog(&t).note_book.is_none() && dialog(&t).book.is_none() && !has(&t, "only-note"), "a note of the vault's top folder is no book note");
+}
+
+// spec: BOOK-031, TEX-018
+#[test]
+fn book_031_a_chapter_on_its_own_starts_with_the_template_and_the_title_page_of_its_book_and_its_own_properties_win() {
+    let mut t = T::new("dlg-chapter", usable());
+    put_set(&t);
+    put_thesis_book(&mut t, "Schiefe Ebene", true);
+    open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+    assert!(t.shows("from the book “Die schiefe Ebene”"), "{:?}", t.painted());
+    let d = dialog(&t);
+    assert_eq!(d.engine, ExportEngine::Latex, "the book's template makes it a LaTeX export");
+    let tex = d.tex.as_ref().unwrap();
+    assert_eq!((tex.current_set().unwrap().id.as_str(), tex.kind.as_str(), tex.template_warning.as_deref()), ("tuda", "thesis", None));
+    for (key, want) in [("title", "Die schiefe Ebene"), ("subtitle", "Ein Versuch"), ("author", "Ada Example"), ("reviewer", "Prof. Babbage"), ("department", "phys")] {
+        assert_eq!(tex.values[key], want, "{key}");
+        assert_eq!(tex.inherited_from(key), Some("Die schiefe Ebene"), "{key} says where it came from");
+        assert!(has(&t, &format!("from-book:{key}")), "{key}: the dialog shows it");
+    }
+    // a field the book does not give is empty and says nothing
+    assert_eq!(tex.values["institute"], "");
+    assert_eq!(tex.inherited_from("institute"), None);
+    // the chapter's own properties win; the rest still comes from the book
+    std::fs::write(t.dir.join("Schiefe Ebene/01 Einleitung.md"), "---\ntitle: Nur die Einleitung\nauthor: Bob Own\n---\n# Einleitung\n\nAlpha body text\n").unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    assert_eq!((tex.values["title"].as_str(), tex.values["author"].as_str(), tex.values["reviewer"].as_str()), ("Nur die Einleitung", "Bob Own", "Prof. Babbage"));
+    assert_eq!((tex.inherited_from("title"), tex.inherited_from("author"), tex.inherited_from("reviewer")), (None, None, Some("Die schiefe Ebene")));
+    // a value the person types is theirs: it no longer says it comes from the book
+    dialog_mut(&mut t).tex.as_mut().unwrap().values.insert("reviewer".into(), "Prof. Turing".into());
+    assert_eq!(dialog(&t).tex.as_ref().unwrap().inherited_from("reviewer"), None);
+    // the template of the chapter's own property wins over the book's
+    std::fs::write(t.dir.join("Schiefe Ebene/02 Versuch.md"), "---\nlatex-template: tuda/report\n---\n# Versuch\n").unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    open_in(&mut t, "Schiefe Ebene", "02 Versuch.md");
+    assert_eq!(dialog(&t).tex.as_ref().unwrap().kind, "report");
+}
+
+// spec: TEX-112, BOOK-030, BOOK-031
+#[test]
+fn tex_112_a_book_and_a_chapter_without_the_reviewers_stop_in_the_dialog_in_words_and_start_no_tex() {
+    let mut t = T::new("dlg-required-book", usable());
+    put_set(&t);
+    put_thesis_book(&mut t, "Ohne Gutachter", false);
+    for file in ["Ohne Gutachter.md", "01 Einleitung.md"] {
+        open_in(&mut t, "Ohne Gutachter", file);
+        assert!(dialog(&t).tex.as_ref().unwrap().values["reviewer"].is_empty(), "{file}: nobody gave the reviewers");
+        assert!(t.shows("Reviewers (separated by \\and) *"), "the box is marked as required: {:?}", t.painted());
+        click(&mut t, "export");
+        let e = dialog(&t).error.clone().unwrap_or_else(|| panic!("{file}: the dialog says why it did not start"));
+        assert!(e.starts_with("“Reviewers (separated by") && e.contains("is empty") && e.contains("`reviewer:`"), "{file}: {e}");
+        assert!(dialog(&t).tex.as_ref().unwrap().job.is_none() && !dialog(&t).busy().is_running(&super::dialog::TEX_EXPORT) && !dialog(&t).book.as_ref().is_some_and(|b| b.working()), "{file}: no job");
+        assert!(!t.dir.join("exports").join("Ohne Gutachter.pdf").exists());
+    }
+}
+
 /// A LuaLaTeX that keeps the document it was given and makes a PDF.
 #[cfg(unix)]
 fn recording_tex(tag: &str) -> (crate::pdf::tex::compile_tests::fake::Fake, PathBuf) {
@@ -746,6 +853,53 @@ mod fake {
         let on = export(&mut t, "B.md", true);
         assert!(on.contains("\\addTitleBoxLogo*{\\includegraphics[height=\\c_ptxcd_logoheight_dim]{department_logo}}"), "{on}");
         assert!(!export(&mut t, "C.md", false).contains("department_logo"), "the box is off");
+    }
+
+    // spec: BOOK-030, BOOK-013, BOOK-014
+    #[test]
+    fn book_030_the_book_note_exports_all_its_chapters_and_only_this_note_exports_the_title_page_alone() {
+        let mut t = T::new("dlg-booknote-run", usable());
+        put_set(&t);
+        let (f, keep) = recording_tex("booknote-run");
+        t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
+        put_thesis_book(&mut t, "Schiefe Ebene", true);
+        open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
+        click(&mut t, "export");
+        until(&mut t, "the book is exported", |t| t.app.modal.is_none());
+        assert!(std::fs::read(t.dir.join("exports").join("Schiefe Ebene.pdf")).unwrap().starts_with(b"%PDF-1.5 fake"));
+        let tex = std::fs::read_to_string(keep.join("main.tex")).unwrap();
+        for want in ["{tudapub}", "\\title{Die schiefe Ebene}", "\\reviewer{Prof. Babbage}", "Alpha body text", "Beta body text"] {
+            assert!(tex.contains(want), "the book has {want:?}:\n{tex}");
+        }
+        assert_eq!(tex.matches("\\chapter{").count(), 2, "a chapter for each note:\n{tex}");
+        assert!(tex.find("Alpha body text").unwrap() < tex.find("Beta body text").unwrap(), "in the order of the note");
+        // "Only this note": the note's own export, whose body is empty
+        std::fs::remove_file(keep.join("main.tex")).unwrap();
+        open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
+        click(&mut t, "only-note");
+        click(&mut t, "export");
+        until(&mut t, "the note is exported", |t| t.app.modal.is_none());
+        let alone = std::fs::read_to_string(keep.join("main.tex")).unwrap();
+        assert!(alone.contains("\\title{Die schiefe Ebene}") && alone.contains("\\reviewer{Prof. Babbage}"), "the title page:\n{alone}");
+        assert!(!alone.contains("Alpha body text") && !alone.contains("Beta body text") && !alone.contains("\\chapter{"), "no chapter of the book:\n{alone}");
+    }
+
+    // spec: BOOK-031
+    #[test]
+    fn book_031_a_chapter_exported_on_its_own_has_the_title_page_of_its_book_and_the_chapter_alone() {
+        let mut t = T::new("dlg-chapter-run", usable());
+        put_set(&t);
+        let (f, keep) = recording_tex("chapter-run");
+        t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
+        put_thesis_book(&mut t, "Schiefe Ebene", true);
+        open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+        click(&mut t, "export");
+        until(&mut t, "the chapter is exported", |t| t.app.modal.is_none());
+        let tex = std::fs::read_to_string(keep.join("main.tex")).unwrap();
+        for want in ["{tudapub}", "\\title{Die schiefe Ebene}", "\\subtitle{Ein Versuch}", "\\author{Ada Example}", "\\reviewer{Prof. Babbage}", "\\department{phys}", "Alpha body text"] {
+            assert!(tex.contains(want), "{want:?} in\n{tex}");
+        }
+        assert!(!tex.contains("Beta body text"), "the chapter alone:\n{tex}");
     }
 
     // spec: BOOK-013, BOOK-014, BOOK-016

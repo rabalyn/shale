@@ -245,6 +245,17 @@ the ones above.
   book are their text. LaTeX numbers the parts, chapters and headings (under **Number headings**), makes the
   contents, the running heads and the bookmarks.
 - Pictures with the same name in different folders stay two pictures.
+- **The note of a book is the book.** When the folder note of a subfolder makes its folder a book of its own (it has
+  `bibliography:`, `thesis-part:` or `latex-template:`, see "A book inside a book" above), **Export to PDF…** of that
+  note exports the book, the same as **Export to PDF…** of the folder: the dialog says "the book “…” with 3 chapters",
+  shows the **Reading order**, and has a box **Only this note**. Tick it for the note alone, which is only its title page
+  and the text of the note itself; clear it to get the book again. A note in the top folder of the vault is no such note:
+  it is always exported alone. (The command line, `export pdf <note>`, always exports the note it is given.)
+- **A chapter on its own has its book's title page.** Export a single note of a book of its own through a template and the
+  dialog starts from the book's folder note: the template of its `latex-template:` and every field of the kind that the
+  note does not have itself (title, subtitle, author, reviewers, department, …), each marked **from the book “…”**
+  beside the box. The note's own properties win, and a value you type is yours. The PDF is the chapter alone under the
+  book's title page.
 
 This guide is such a book (its thesis sample is a book of its own and is not in it): "Start here" is its folder note, and `scripts/userguide-pdf.sh` makes its PDF
 (every release has it as `shale-userguide-<version>.pdf`).
@@ -856,7 +867,7 @@ properties fill the fields of the kind:
 |---|---|
 | Publication, report | `title`* (the note's name), `subtitle`, `author`*, `date` |
 | Exercise sheet | `title`*, `subtitle`, `author`*, `term`, `sheet`, `date` |
-| Thesis | `title`*, `subtitle`, `author`*, `reviewer`, `department`, `institute`, `group`, `submissiondate`, `examdate` |
+| Thesis | `title`*, `subtitle`, `author`*, `reviewer`*, `department`* (the class stops without them; the department of the set's settings counts), `institute`, `group`, `submissiondate`, `examdate` |
 | Thesis (book), Thesis (report) of the KOMA-Script set | `title`* (the note's name), `subtitle`, `author`*, `supervisor`, `institution`, `date` |
 | Doctoral thesis | as the thesis, and `dedication` |
 | Slides | `title`*, `subtitle`, `author`*, `department`, `institute`, `date` |

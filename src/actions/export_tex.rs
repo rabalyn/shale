@@ -54,8 +54,14 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
     };
     let text = text.unwrap_or(&top);
     let title = plan.as_ref().map(|p| p.title.clone()).unwrap_or(name);
-    let noted = note_choice(&crate::markdown::front_matter_values(text));
-    let mut tex = if plan.is_some() { TexExport::for_folder(root, title, text, noted) } else { TexExport::new(root, title, text, noted) };
+    // a chapter of a book exported on its own takes the book's template and title page, as the dialog does (BOOK-031)
+    let enclosing = plan.is_none().then(|| crate::pdf::book::book_of_chapter(&vault, rel)).flatten();
+    let noted = note_choice(&crate::markdown::front_matter_values(text)).or_else(|| enclosing.as_ref().and_then(|b| note_choice(&b.props)));
+    let mut tex = match (&plan, enclosing) {
+        (Some(_), _) => TexExport::for_folder(root, title, text, noted),
+        (None, Some(book)) => TexExport::in_book(root, title, text, noted, book),
+        (None, None) => TexExport::new(root, title, text, noted),
+    };
     if let Some(t) = template {
         let (set, kind) = choose(&tex, t)?;
         tex.select_set(set, kind.as_deref());

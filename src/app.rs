@@ -3296,8 +3296,9 @@ impl ShaleApp {
     /// Show the export dialog with sensible defaults (saved to `<vault>/exports/<name>.pdf`).
     /// A note's dialog also offers the LaTeX templates of the vault (TEX-016): it starts on the
     /// engine, set and kind of the last export, or on the ones the note's `latex-template:` names.
+    /// The note of a folder that is a book of its own opens the dialog of that book, with a box
+    /// "Only this note" for the note alone (BOOK-030).
     pub fn open_export_dialog(&mut self, rel: &Path) {
-        use crate::pdf::export_dialog::ExportEngine;
         let Some(v) = &self.vault else { return };
         let Some(f) = v.file(rel) else { return };
         let drawing = f.kind == FileKind::Drawing;
@@ -3305,6 +3306,45 @@ impl ShaleApp {
         if !drawing && crate::board::file::is_board(&self.note_text(rel)) {
             return self.open_export_board_dialog(rel);
         }
+        if !drawing {
+            self.flush_all();
+            if let Some(book) = self.vault.as_ref().and_then(|v| crate::pdf::book::book_of_note(v, rel)) {
+                if let Some(d) = self.book_note_dialog(book, false) {
+                    self.modal = Some(Modal::Export(Box::new(d)));
+                    return;
+                }
+            }
+        }
+        if let Some(d) = self.note_export_dialog(rel) {
+            self.modal = Some(Modal::Export(Box::new(d)));
+        }
+    }
+
+    /// The dialog of the book note `book` (BOOK-030): the folder's book as the folder's own dialog
+    /// has it, or, with `only_note`, the note alone; both carry the box that switches.
+    fn book_note_dialog(&mut self, book: crate::pdf::book::BookNote, only_note: bool) -> Option<crate::pdf::export_dialog::ExportDialog> {
+        let mut d = if only_note { self.note_export_dialog(&book.note)? } else { self.folder_export_dialog(&book.dir)? };
+        d.note_book = Some(crate::pdf::export_dialog::NoteBook { book, only_note });
+        Some(d)
+    }
+
+    /// The box "Only this note" of the dialog of a book note was ticked or cleared: the dialog is made
+    /// again as the other kind (BOOK-030), on the same engine.
+    pub fn switch_book_note(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, only_note: bool) {
+        let Some(nb) = d.note_book.clone() else { return };
+        let engine = d.engine;
+        if let Some(mut new) = self.book_note_dialog(nb.book, only_note) {
+            new.engine = engine;
+            *d = new;
+        }
+    }
+
+    /// The dialog of a note or drawing, made and not shown.
+    fn note_export_dialog(&mut self, rel: &Path) -> Option<crate::pdf::export_dialog::ExportDialog> {
+        use crate::pdf::export_dialog::ExportEngine;
+        let v = self.vault.as_ref()?;
+        let f = v.file(rel)?;
+        let drawing = f.kind == FileKind::Drawing;
         let name = f.display_name();
         let opts = if drawing {
             let scene = self.drawings.get(rel).map(|d| d.scene.clone()).or_else(|| crate::drawing::Scene::read_file(&v.abs(rel)).ok()).unwrap_or_default();
@@ -3322,13 +3362,19 @@ impl ShaleApp {
             let text = self.note_text(rel);
             let last = &self.vdata.state.latex_export;
             let props = crate::markdown::front_matter_values(&text);
-            let noted = crate::pdf::tex::dialog::note_choice(&props);
+            // a chapter of a book takes the book's template and title page when it has none of its own (BOOK-031)
+            let enclosing = crate::pdf::book::book_of_chapter(v, rel);
+            let noted = crate::pdf::tex::dialog::note_choice(&props).or_else(|| enclosing.as_ref().and_then(|b| crate::pdf::tex::dialog::note_choice(&b.props)));
             // a note that names its template is exported through it; else the last choice of the vault
             let engine = if noted.is_some() || last.latex { ExportEngine::Latex } else { ExportEngine::Builtin };
             let prefer = noted.or_else(|| (!last.set.is_empty()).then(|| (last.set.clone(), last.kind.clone())));
-            dialog = dialog.with_latex(crate::pdf::tex::dialog::TexExport::new(&root, title, &text, prefer), engine);
+            let tex = match enclosing {
+                Some(book) => crate::pdf::tex::dialog::TexExport::in_book(&root, title, &text, prefer, book),
+                None => crate::pdf::tex::dialog::TexExport::new(&root, title, &text, prefer),
+            };
+            dialog = dialog.with_latex(tex, engine);
         }
-        self.modal = Some(Modal::Export(Box::new(dialog)));
+        Some(dialog)
     }
 
     /// Show the export dialog of the board note `rel` (BOARD-030): the board on landscape pages,
@@ -3357,9 +3403,16 @@ impl ShaleApp {
     /// templates that can hold a folder too (BOOK-013), starting as a note's dialog does: on the
     /// template the top folder note names, else on the last export's engine, set and kind.
     pub fn open_export_folder_dialog(&mut self, dir: &Path) {
-        use crate::pdf::export_dialog::ExportEngine;
         self.flush_all();
-        let Some(v) = &self.vault else { return };
+        if let Some(d) = self.folder_export_dialog(dir) {
+            self.modal = Some(Modal::Export(Box::new(d)));
+        }
+    }
+
+    /// The dialog of a folder's book, made and not shown (BOOK-010).
+    fn folder_export_dialog(&mut self, dir: &Path) -> Option<crate::pdf::export_dialog::ExportDialog> {
+        use crate::pdf::export_dialog::ExportEngine;
+        let v = self.vault.as_ref()?;
         let name = dir.file_name().or_else(|| v.root.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Vault".to_string());
         let path = v.root.join("exports").join(format!("{name}.pdf"));
         let book = crate::pdf::book_dialog::BookExport::new(v, dir, &self.busy);
@@ -3373,7 +3426,7 @@ impl ShaleApp {
         let engine = if noted.is_some() || last.latex { ExportEngine::Latex } else { ExportEngine::Builtin };
         let prefer = noted.or_else(|| (!last.set.is_empty()).then(|| (last.set.clone(), last.kind.clone())));
         let tex = crate::pdf::tex::dialog::TexExport::for_folder(&v.root, title, &text, prefer);
-        self.modal = Some(Modal::Export(Box::new(crate::pdf::export_dialog::ExportDialog::new(dir.to_path_buf(), false, name, opts, path).with_book(book).with_latex(tex, engine).with_busy(&self.busy))));
+        Some(crate::pdf::export_dialog::ExportDialog::new(dir.to_path_buf(), false, name, opts, path).with_book(book).with_latex(tex, engine).with_busy(&self.busy))
     }
 
     /// Lay a folder's book out as a job (BOOK-010).

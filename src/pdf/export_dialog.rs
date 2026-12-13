@@ -39,6 +39,27 @@ pub struct EngineNote {
 /// The Typst templates of the dialog: the id (`ExportOptions::typst`) and the label (TYP-004).
 pub const TYPST_TEMPLATES: [(&str, &str); 3] = [("thesis", "Thesis"), ("pub", "Article"), ("beamer", "Slides")];
 
+/// The dialog of the note of a book (BOOK-030): which book, and whether it exports only the note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteBook {
+    pub book: crate::pdf::book::BookNote,
+    /// The box "Only this note" is ticked: the dialog is a note's dialog, else the folder's.
+    pub only_note: bool,
+}
+
+impl NoteBook {
+    /// What the dialog says the export is (BOOK-030): the book with its chapters, or the note alone.
+    pub fn says(&self) -> String {
+        let (title, n) = (&self.book.title, self.book.chapters);
+        let chapters = if n == 1 { "1 chapter".to_string() } else { format!("{n} chapters") };
+        if self.only_note {
+            format!("This note is the note of the book “{title}”, which has {chapters}. Only this note is exported: clear the box to export the book.")
+        } else {
+            format!("This note makes its folder a book: the export is the book “{title}” with {chapters}, in the reading order below. Tick the box to export only this note.")
+        }
+    }
+}
+
 pub struct ExportDialog {
     pub rel: PathBuf,
     pub drawing: bool,
@@ -65,6 +86,10 @@ pub struct ExportDialog {
     /// Since when the export waits for the font scan to finish (PDF-037, ADR-0040 §8); none when it does not.
     pub fonts_wait: Option<std::time::Instant>,
     busy: Busy,
+    /// the dialog of a note that makes its folder a book (BOOK-030): it exports the book unless the box "Only this note" is ticked
+    pub note_book: Option<NoteBook>,
+    /// the box "Only this note" was clicked: the new state, for the window to make the dialog again as the other kind (BOOK-030)
+    pub only_note_asked: Option<bool>,
     /// the box "Include the books of their own as parts" was clicked: the new state, for the window to write into the top folder note (BOOK-026, #781)
     pub include_books_asked: Option<bool>,
     /// the install of a template of the catalogue that runs, and what the last one said (TYP-012)
@@ -192,6 +217,8 @@ impl ExportDialog {
             font_fields: FontFields::default(),
             fonts_wait: None,
             busy: Busy::default(),
+            note_book: None,
+            only_note_asked: None,
             include_books_asked: None,
             typst_install: None,
             typst_install_note: None,
@@ -325,6 +352,18 @@ impl ExportDialog {
 }
 
 /// The choices of the engine Typst (TYP-004): the template, the images from the web, where to save, and what Typst does not do.
+/// What the dialog of the note of a book says about what it exports, and the box "Only this note" (BOOK-030).
+fn note_book_choice(ui: &mut Ui, d: &mut ExportDialog, nb: &NoteBook, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    rec("note-book", ui.label(muted(&nb.says())));
+    let mut only = nb.only_note;
+    let busy = d.tex.as_ref().is_some_and(|t| t.working()) || d.book.as_ref().is_some_and(|b| b.working()) || d.note_working();
+    ui.add_enabled_ui(!busy, |ui| {
+        if rec("only-note", crate::clickable::pointer(ui.checkbox(&mut only, "Only this note"))).changed() {
+            d.only_note_asked = Some(only);
+        }
+    });
+}
+
 fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
     engine_note(ui, d, rec);
     egui::Grid::new("export-typst-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -484,6 +523,9 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         r
     };
     let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    if let Some(nb) = d.note_book.clone() {
+        note_book_choice(ui, d, &nb, &muted, &mut rec);
+    }
     if d.tex.is_some() || d.typst_offered() {
         let busy = d.tex.as_ref().is_some_and(|t| t.working()) || d.book.as_ref().is_some_and(|b| b.working()) || d.note_working();
         ui.horizontal(|ui| {

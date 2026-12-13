@@ -1511,6 +1511,10 @@ impl ShaleApp {
             if let Some(on) = d.include_books_asked.take() {
                 self.write_include_books(d, on);
             }
+            // the box "Only this note" of the dialog of a book note (BOOK-030)
+            if let Some(only) = d.only_note_asked.take() {
+                self.switch_book_note(d, only);
+            }
             if d.tex.as_ref().is_some_and(|t| t.save_requested) {
                 self.save_failed_tex(d);
             }

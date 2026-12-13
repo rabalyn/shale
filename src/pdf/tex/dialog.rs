@@ -16,6 +16,7 @@ use crate::bibliography::format::Style;
 use crate::busy::{self, Busy, Key};
 use crate::clickable::CollapsingPointer;
 use crate::clickable::ComboBoxPointer;
+use crate::pdf::book::Enclosing;
 use crate::pdf::export::ExportOptions;
 use crate::theme;
 use eframe::egui::{self, Ui};
@@ -137,6 +138,12 @@ pub struct TexExport {
     own_bibliography: bool,
     /// The vault has a default bibliography in Settings (set by the window every frame, TEX-047).
     pub vault_bibliography: bool,
+    /// The note is a chapter of a book and is exported on its own: its book's template and title page
+    /// fields are what the fields start from (BOOK-031).
+    enclosing: Option<Enclosing>,
+    /// The fields that started with a value of the book note, and that value (BOOK-031): the box says
+    /// "from the book" while it still holds it.
+    from_book: BTreeMap<String, String>,
 }
 
 /// The choice a note's properties make: `latex-template: tuda/thesis` (a set and a kind).
@@ -150,18 +157,29 @@ impl TexExport {
     /// The dialog for a note called `title` with this text, in a vault: the sets are read now;
     /// `prefer` is the set and kind to start on (the note's own choice, else the last one).
     pub fn new(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>) -> TexExport {
-        Self::build(vault, title, text, prefer, false)
+        Self::build(vault, title, text, prefer, false, None)
+    }
+
+    /// The dialog for a note that is a chapter of `book` and is exported on its own (BOOK-031): the
+    /// note's own properties win; what it lacks comes from the book note (its `latex-template:` and
+    /// every field of the kind), and `title` is the book's.
+    pub fn in_book(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>, book: Enclosing) -> TexExport {
+        Self::build(vault, title, text, prefer, false, Some(book))
     }
 
     /// The dialog of a folder's book called `title`; `text` is its top folder note, whose
     /// properties fill the fields (BOOK-015). Only kinds that can hold a folder can be chosen.
     pub fn for_folder(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>) -> TexExport {
-        Self::build(vault, title, text, prefer, true)
+        Self::build(vault, title, text, prefer, true, None)
     }
 
-    fn build(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>, folder: bool) -> TexExport {
+    fn build(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>, folder: bool, enclosing: Option<Enclosing>) -> TexExport {
         let sets: Vec<SetInfo> = sets::scan(vault).into_iter().filter_map(|e| e.info.ok()).filter(|s| !s.kinds.is_empty()).collect();
-        let props = crate::markdown::front_matter_values(text);
+        let mut props = crate::markdown::front_matter_values(text);
+        // a chapter without a template of its own uses its book's, so the warning of TEX-033 reads it too
+        let own_template = props.iter().any(|(k, _)| k == "latex-template");
+        let inherited_template = enclosing.as_ref().filter(|_| !own_template).and_then(|b| b.props.iter().find(|(k, _)| k == "latex-template")).cloned();
+        props.extend(inherited_template);
         let mut t = TexExport {
             sets,
             set: 0,
@@ -185,6 +203,8 @@ impl TexExport {
             install_error: None,
             own_bibliography: !crate::bibliography::resolve::property(text).is_empty(),
             vault_bibliography: false,
+            enclosing,
+            from_book: BTreeMap::new(),
         };
         let (set, kind) = prefer.unzip();
         if let Some(i) = set.and_then(|id| t.sets.iter().position(|s| s.id == id)) {
@@ -268,13 +288,29 @@ impl TexExport {
     /// The fields the kind has that nothing has been typed into yet start with the note's properties.
     fn fill_fields(&mut self) {
         let Some(kind) = self.current_kind() else { return };
-        let fill = writer::prefill(&self.title, &self.props, kind);
+        let fill: Vec<(String, String, bool)> = match &self.enclosing {
+            Some(book) => writer::prefill_in_book(&self.props, &book.title, &book.props, kind),
+            None => writer::prefill(&self.title, &self.props, kind).into_iter().map(|(k, v)| (k, v, false)).collect(),
+        };
         let defaults = self.current_set().map(|s| s.settings.clone()).unwrap_or_default();
-        for (k, v) in fill {
+        for (k, v, inherited) in fill {
             // the author and the department of the set's settings start an empty field (TEX-018)
             let v = if v.is_empty() { writer::settings_default(&defaults, &k).unwrap_or(v) } else { v };
-            self.values.entry(k).or_insert(v);
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.values.entry(k.clone()) {
+                if inherited {
+                    self.from_book.insert(k, v.clone());
+                }
+                slot.insert(v);
+            }
         }
+    }
+
+    /// The title of the book a field's value comes from, while the box still holds the value of the
+    /// book note (BOOK-031); none for a value of the note's own or one the person typed.
+    pub fn inherited_from(&self, key: &str) -> Option<&str> {
+        let book = self.enclosing.as_ref()?;
+        let kept = self.from_book.get(key).filter(|v| self.values.get(key) == Some(*v))?;
+        (!kept.is_empty()).then_some(book.title.as_str())
     }
 
     /// Where the setup starts when it opens by itself: the first of TeX and the sets that is
@@ -505,6 +541,12 @@ impl TexExport {
                     let value = self.values.entry(f.key.clone()).or_default();
                     rec(&format!("field:{}", f.key), ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(250.0)));
                     ui.end_row();
+                    // a value of the book note, for a chapter exported on its own (BOOK-031)
+                    if let Some(book) = self.inherited_from(&f.key) {
+                        ui.label("");
+                        rec(&format!("from-book:{}", f.key), ui.label(muted(&format!("from the book “{book}”"))));
+                        ui.end_row();
+                    }
                 }
                 ui.label(muted("Include"));
                 ui.vertical(|ui| {

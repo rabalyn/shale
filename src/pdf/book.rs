@@ -420,6 +420,62 @@ pub fn plan_with(vault: &Vault, dir: &Path, include_books: bool) -> Result<Plan,
     })
 }
 
+/// The book that a note is the note of (BOOK-030): its folder, the book's title and how many chapters it prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BookNote {
+    /// The folder of the book.
+    pub dir: PathBuf,
+    /// The note itself, the folder's note.
+    pub note: PathBuf,
+    /// The book's title (BOOK-004).
+    pub title: String,
+    /// The notes the book prints as chapters, not counting parts and what is left out.
+    pub chapters: usize,
+}
+
+/// The book the note `rel` is the folder note of, when the note makes its folder a book of its own
+/// (BOOK-026: `bibliography:`, `thesis-part:` or `latex-template:`) and the folder has a chapter
+/// (BOOK-030). A note of the vault's top folder is no book note: a single note of the top folder that
+/// names a template is an ordinary note, the vault is exported from the menu of the vault (BOOK-010).
+pub fn book_of_note(vault: &Vault, rel: &Path) -> Option<BookNote> {
+    let dir = rel.parent().filter(|d| !d.as_os_str().is_empty())?;
+    let cx = Ctx { vault, include_books: false };
+    if cx.folder_note(dir).as_deref() != Some(rel) || !is_book_note(cx.text(rel)) {
+        return None;
+    }
+    let plan = plan(vault, dir).ok()?;
+    let chapters = plan.lines().iter().filter(|l| !l.part && !l.left_out).count();
+    Some(BookNote { dir: dir.to_path_buf(), note: rel.to_path_buf(), title: plan.title, chapters })
+}
+
+/// The book note of the folder a chapter is in, what a chapter exported on its own takes its
+/// template and its title page from (BOOK-031).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Enclosing {
+    /// The book's title (BOOK-004).
+    pub title: String,
+    /// The book note.
+    pub note: PathBuf,
+    /// The front matter of the book note.
+    pub props: Vec<(String, Vec<String>)>,
+}
+
+/// The book the note `rel` is a chapter of, for its export on its own (BOOK-031): the nearest folder
+/// above the note, below the vault's top, whose folder note is a book note (BOOK-026) and is not the
+/// note itself.
+pub fn book_of_chapter(vault: &Vault, rel: &Path) -> Option<Enclosing> {
+    let cx = Ctx { vault, include_books: false };
+    let mut dir = rel.parent();
+    while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
+        if let Some(note) = cx.folder_note(d).filter(|n| n.as_path() != rel && is_book_note(cx.text(n))) {
+            let text = cx.text(&note);
+            return Some(Enclosing { title: property(text, "title").unwrap_or_else(|| cx.folder_name(d)), props: markdown::front_matter_values(text), note });
+        }
+        dir = d.parent();
+    }
+    None
+}
+
 /// The `.bib` file the book of `dir` uses because its top note names none and the only one of the folder is picked (BOOK-027).
 pub fn picked_bibliography(vault: &Vault, dir: &Path) -> Option<PathBuf> {
     let cx = Ctx { vault, include_books: false };
