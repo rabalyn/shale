@@ -2,18 +2,25 @@
 
 use super::*;
 use crate::model::{Content, EventItem, Message as ModelMessage, MsgKind, Sender as ModelSender, Shield};
+use shale_addon_sdk::threaded;
 use shale_source_protocol::framing::Message;
-use shale_source_protocol::transport::{pipe, Endpoint, PipeReader};
+use shale_source_protocol::transport::{pipe, Endpoint, PipeReader, PipeWriter};
 use test_dir::TestDir;
 
-type Host = Endpoint<PipeReader, std::io::Sink>;
+/// The host's end of the pipes: what the helper writes, and the answers the host gives to its requests.
+type Host = Endpoint<PipeReader, PipeWriter>;
 
+/// The service with the SDK's reader on the host's pipe, which routes the host's answers to whoever waits for them (the loop of `serve_with`, without a name for a request).
 fn started() -> (TestDir, Arc<Outbox>, Arc<Service>, Host) {
     let dir = TestDir::new("matrix-service");
     let (writer, reader) = pipe();
+    let (to_helper, helper_reads) = pipe();
     let out = Arc::new(Outbox::new(Box::new(writer)));
     let service = Service::start(out.clone(), dir.path().to_path_buf(), Route::Direct).unwrap();
-    (dir, out, service, Endpoint::new(reader, std::io::sink()))
+    let (reading, matrix) = (out.clone(), Arc::new(crate::server::Matrix(service.clone())));
+    // ends when the test drops its end of the pipe
+    std::thread::spawn(move || threaded::serve(helper_reads, &reading, &matrix, &threaded::Options::default()));
+    (dir, out, service, Endpoint::new(reader, to_helper))
 }
 
 fn event(id: &str, ts: i64) -> EventItem {
@@ -197,14 +204,13 @@ fn ext_172_a_host_is_asked_of_the_host_program_with_net_allow_and_its_refusal_co
     let grants = HostGrants { out: out.clone(), ids: service.ids.clone(), redirects: Arc::default() };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     for refuse in [false, true] {
-        let answering = out.clone();
         let asked = std::thread::scope(|scope| {
             let helper = scope.spawn(|| rt.block_on(grants.allow("acct1", "auth.example.org", 8443)));
             let Some(Message::Request(r)) = host.recv().unwrap() else { panic!("a request") };
             assert_eq!(r.method, NET_ALLOW);
             let ask: NetAllow = serde_json::from_value(r.params).unwrap();
             assert_eq!((ask.account.as_str(), ask.host.as_str(), ask.port), ("acct1", "auth.example.org", 8443));
-            answering.answered(&r.id, if refuse { Err(RpcError::new(NET_ALLOW_REFUSED, "it is on the local network")) } else { Ok(json!({})) });
+            host.send(&if refuse { Message::err(r.id, RpcError::new(NET_ALLOW_REFUSED, "it is on the local network")) } else { Message::ok(r.id, json!({})) }).unwrap();
             helper.join().unwrap()
         });
         match (refuse, asked) {
@@ -244,14 +250,17 @@ fn ext_172_a_redirect_to_an_unlisted_host_is_a_net_allow_of_its_own_reason_that_
         (Ok(json!({"as_address": true})), Redirect::AllowedAsAddress),
         (Err(RpcError::new(NET_ALLOW_REFUSED, "the person said no to cdn.example.net")), Redirect::Refused("the person said no to cdn.example.net".into())),
     ] {
-        let answering = out.clone();
         std::thread::scope(|scope| {
             let host_side = scope.spawn(|| {
                 let Some(Message::Request(r)) = host.recv().unwrap() else { panic!("a request") };
                 assert_eq!(r.method, NET_ALLOW);
                 let ask: NetAllow = serde_json::from_value(r.params).unwrap();
                 assert_eq!((ask.account.as_str(), ask.host.as_str(), ask.port, ask.reason.clone(), ask.from.as_deref(), ask.with_body), ("acct1", "cdn.example.net", 443, NetAllowReason::Redirect, Some("hs.example:443"), true));
-                answering.answered(&r.id, answer);
+                host.send(&match answer {
+                    Ok(v) => Message::ok(r.id, v),
+                    Err(e) => Message::err(r.id, e),
+                })
+                .unwrap();
             });
             rt.block_on(async {
                 // the first call asks and fails at once; a second one while the question is open does not ask again

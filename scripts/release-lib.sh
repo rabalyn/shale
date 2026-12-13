@@ -74,12 +74,20 @@ last_release() {
   git tag --list 'v*' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true
 }
 
-# set_version <folder> <version>: Cargo.toml's package version and the `shale` entry of Cargo.lock
+# set_version <folder> <version>: the one version of Shale and of every first-class add-on (FORGE-038, #1270): the first
+# `version = "..."` line of the root Cargo.toml (`[workspace.package]`; a plain `[package]` version in older layouts), the
+# `version` of every crates/*/manifest.toml, and the entries of Cargo.lock of the package `shale` and of every `shale-*` crate
+# (the add-ons and the protocol crate, which say `version.workspace = true`). The internal crates (serde_yaml, test-dir) keep theirs.
 set_version() {
-  local dir=$1 v=$2
+  local dir=$1 v=$2 m
   sed -i "0,/^version = \".*\"/s//version = \"$v\"/" "$dir/Cargo.toml"
+  for m in "$dir"/crates/*/manifest.toml; do
+    [ -f "$m" ] || continue
+    sed -i "0,/^version = \".*\"/s//version = \"$v\"/" "$m"
+  done
   awk -v v="$v" '
-    /^name = "shale"$/ { on = 1; print; next }
+    /^\[\[package\]\]/ { on = 0 }
+    /^name = "shale(-[^"]*)?"$/ { on = 1; print; next }
     on && /^version = / { print "version = \"" v "\""; on = 0; next }
     { print }
   ' "$dir/Cargo.lock" > "$dir/Cargo.lock.new"

@@ -1,6 +1,6 @@
 [package]
 name = "shale-addon-caldav"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "The CalDAV add-on of Shale: calendars and events of a CalDAV server, through the Shale Source Protocol (#1023, EXT-197)"
@@ -17,20 +17,25 @@ name = "shale-source-caldav"
 path = "src/main.rs"
 
 [features]
-# the pretend CalDAV server and the recording host, for the host-side suite (EXT-198); the crate's own tests use them too
-fake = []
+# the pretend CalDAV server and the recording host (the SDK's fake host with CalDAV's server on it), for the host-side suite (EXT-198); the crate's own tests use them too
+fake = ["shale-addon-sdk/testing"]
 
-# Only `shale-source-protocol` and external crates (BUILD-056), all of them already in Cargo.lock:
+# Only `shale-source-protocol`, the add-on SDK (#1269, EXT-254), the domain helper crates (EXT-253) and external crates (BUILD-056), all of them already in Cargo.lock:
 #  - serde, serde_json: the messages (the protocol crate uses them too)
 #  - base64: the body of an `http/request` answer travels as base64 (`HttpResponse::body_base64`)
 #  - sha2: the check of an answer that the host kept for `http/read` (EXT-110)
 [dependencies]
 shale-source-protocol = { path = "../shale-source-protocol" }
+shale-addon-sdk = { path = "../shale-addon-sdk" }
+shale-ical = { path = "../shale-ical" }
+shale-dav = { path = "../shale-dav" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 sha2 = "0.10"
 
 [dev-dependencies]
+# the one fake host and the conformance kit (EXT-252)
+shale-addon-sdk = { path = "../shale-addon-sdk", features = ["testing"] }
 # `toml` reads the manifest and the Cargo.toml files in the guards
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }

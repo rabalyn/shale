@@ -1,0 +1,10 @@
+[package]
+name = "shale-ical"
+version.workspace = true
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "iCalendar (RFC 5545): read, write and expand events; pure, with the zone service handed in (EXT-190, EXT-253)"
+publish = false
+
+[dependencies]
+shale-tzrule = { path = "../shale-tzrule" }

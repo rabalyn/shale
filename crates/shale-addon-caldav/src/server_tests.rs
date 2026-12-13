@@ -5,10 +5,22 @@ use super::*;
 use crate::fake_host::{record, FakeHost};
 use crate::fake_server::{ics, SERVER};
 use serde_json::json;
+use shale_source_protocol::framing::{INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{in_process, PipeEndpoint};
-use shale_source_protocol::{Changes, ConflictKind, WriteResult};
+use shale_source_protocol::{negotiate, Changes, ConflictKind, Negotiated, ProtocolVersion, WriteResult};
 
 const CAL: &str = "/calendars/ada/work/";
+
+// spec: EXT-252, EXT-254
+#[test]
+fn ext_254_caldav_conforms() {
+    use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
+    use shale_addon_sdk::retry::RetryPolicy;
+    let mut manifest: shale_source_protocol::Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    // the packaging names the targets; the file does not
+    manifest.targets.push("x86_64-unknown-linux-gnu".into());
+    assert_conforms(&Subject { id: crate::ID.into(), start: Box::new(|| Helper::serving(CalDav)), manifest, retry: RetryPolicy::DEFAULT });
+}
 
 /// The host's side of a connection to a helper that runs on its own thread.
 struct Wire {
@@ -25,8 +37,8 @@ impl Wire {
             serve(&mut helper_end).unwrap();
         });
         let mut host = FakeHost::with_calendar();
-        host.dav.write(CAL, "a.ics", &ics("a", "Lunch", "20261113"));
-        host.dav.write(CAL, "b.ics", &ics("b", "Dinner", "20261114"));
+        host.dav().write(CAL, "a.ics", &ics("a", "Lunch", "20261113"));
+        host.dav().write(CAL, "b.ics", &ics("b", "Dinner", "20261114"));
         Wire { end, host, next: 0 }
     }
 
@@ -84,7 +96,7 @@ fn ext_197_the_hello_names_the_add_on_speaks_1_0_and_1_1_and_lists_the_features_
     assert_eq!(e.code, INTERNAL_ERROR);
     assert!(e.message.contains("does not speak what the CalDAV add-on needs"), "{e}");
     assert!(w.invoke(ACTION_COLLECTIONS, json!({})).unwrap_err().message.contains("does not speak"));
-    assert!(w.host.sent.is_empty());
+    assert!(w.host.sent().is_empty());
     assert_eq!(w.hello(&Hello::new(vec![ProtocolVersion::new(2, 0)], &[])).unwrap_err().code, NO_COMMON_VERSION);
 }
 
@@ -105,8 +117,8 @@ fn the_helper_answers_a_ping_and_refuses_what_it_does_not_know_with_error_values
 #[test]
 fn ext_197_the_action_collections_answers_the_calendars_with_their_colour_address_and_write_right() {
     let mut w = Wire::new();
-    w.host.dav.calendar(CAL).color = Some("#1971c2".into());
-    w.host.dav.add_calendar("holidays").read_only = true;
+    w.host.dav().calendar(CAL).color = Some("#1971c2".into());
+    w.host.dav().add_calendar("holidays").read_only = true;
     w.full_hello();
     let result: CollectionsResult = serde_json::from_value(w.invoke(ACTION_COLLECTIONS, json!({})).unwrap()).unwrap();
     result.validate().unwrap();
@@ -119,7 +131,7 @@ fn ext_197_the_action_collections_answers_the_calendars_with_their_colour_addres
     let e = w.call("invoke", json!({"account": "Work", "action": ACTION_COLLECTIONS, "params": {}})).unwrap_err();
     assert_eq!(e.code, INVALID_PARAMS);
     // a server that fails is words
-    w.host.dav.script("PROPFIND", "", crate::fake_server::Reply::Status(401, Vec::new(), String::new()));
+    w.host.dav().script("PROPFIND", "", crate::fake_server::Reply::Status(401, Vec::new(), String::new()));
     let e = w.invoke(ACTION_COLLECTIONS, json!({})).unwrap_err();
     assert_eq!(e.message, "the server refused the user name or password");
 }
@@ -128,7 +140,7 @@ fn ext_197_the_action_collections_answers_the_calendars_with_their_colour_addres
 #[test]
 fn the_check_of_the_account_says_how_many_calendars_there_are_and_which() {
     let mut w = Wire::new();
-    w.host.dav.add_calendar("holidays").read_only = true;
+    w.host.dav().add_calendar("holidays").read_only = true;
     let v = w.invoke("check", json!({})).unwrap();
     assert_eq!(v["calendars"], 2);
     assert_eq!(v["lines"], json!(["The server offers 2 calendars.", "work", "holidays (read-only)"]));
@@ -158,10 +170,10 @@ fn ext_197_a_sync_over_the_wire_sends_the_items_as_changes_and_the_token_spares_
     assert_eq!(again.counts.map(|c| c.unchanged), Some(1));
     assert_eq!(w.host.changes.len(), before, "nothing was sent");
     // a sync of a calendar on another server is refused before anything is asked of it
-    let sent = w.host.sent.len();
+    let sent = w.host.sent().len();
     let e = w.sync("https://elsewhere.example/cal/", None).unwrap_err();
     assert_eq!(e.code, INVALID_PARAMS);
-    assert_eq!(w.host.sent.len(), sent);
+    assert_eq!(w.host.sent().len(), sent);
     // no record, no account
     let e = w.call("sync", json!({"account": "Work", "collection": Wire::calendar()})).unwrap_err();
     assert_eq!(e.code, INVALID_PARAMS);
@@ -173,7 +185,7 @@ fn ext_197_the_sync_of_all_calendars_is_a_quick_empty_answer_that_asks_nothing_o
     let mut w = Wire::new();
     let done: SyncResult = serde_json::from_value(w.sync("*", None).unwrap()).unwrap();
     assert_eq!(done.counts, Some(SyncCounts::default()));
-    assert!(w.host.changes.is_empty() && w.host.sent.is_empty(), "no calendar was loaded and no request went out");
+    assert!(w.host.changes.is_empty() && w.host.sent().is_empty(), "no calendar was loaded and no request went out");
 }
 
 // spec: CAL-004, EXT-192, EXT-197
@@ -195,12 +207,12 @@ fn ext_197_put_and_delete_over_the_wire_answer_with_the_typed_result() {
     // delete
     let v = w.invoke(ACTION_DELETE, json!({"collection": Wire::calendar(), "id": id, "expected_version": "\"e1\""})).unwrap();
     assert_eq!(serde_json::from_value::<WriteResult>(v).unwrap(), WriteResult::Done { id: id.clone(), version: None });
-    assert!(w.host.dav.text_of(CAL, "a.ics").is_none());
+    assert!(w.host.dav().text_of(CAL, "a.ics").is_none());
     // a refusal is a result, a failed connection an error
-    w.host.dav.calendar(CAL).read_only = true;
+    w.host.dav().calendar(CAL).read_only = true;
     let v = w.invoke(ACTION_PUT, json!({"collection": Wire::calendar(), "payload": {"type": "icalendar", "data": ics("d", "D", "20261116")}})).unwrap();
     assert!(matches!(serde_json::from_value::<WriteResult>(v).unwrap(), WriteResult::Refused { .. }));
-    w.host.dav.script("PUT", "", crate::fake_server::Reply::Fail("could not connect to the server".into()));
+    w.host.dav().script("PUT", "", crate::fake_server::Reply::Fail("could not connect to the server".into()));
     assert!(w.invoke(ACTION_PUT, json!({"collection": Wire::calendar(), "payload": {"type": "icalendar", "data": ics("e", "E", "20261117")}})).unwrap_err().message.contains("could not connect"));
 }
 
@@ -219,7 +231,7 @@ fn a_write_the_protocol_does_not_allow_is_invalid_params_and_nothing_is_sent() {
         assert_eq!(w.invoke(ACTION_PUT, params).unwrap_err().code, INVALID_PARAMS);
     }
     assert_eq!(w.invoke(ACTION_DELETE, json!({"collection": Wire::calendar(), "id": ""})).unwrap_err().code, INVALID_PARAMS);
-    assert!(w.host.sent.is_empty());
+    assert!(w.host.sent().is_empty());
 }
 
 // spec: EXT-104
@@ -228,7 +240,7 @@ fn the_removal_of_an_account_asks_nothing_of_the_server_and_needs_no_record() {
     let mut w = Wire::new();
     let v = w.call("invoke", json!({"account": "Work", "action": methods::ACCOUNT_REMOVED})).unwrap();
     assert_eq!(v, json!({}));
-    assert!(w.host.sent.is_empty());
+    assert!(w.host.sent().is_empty());
 }
 
 // spec: EXT-194

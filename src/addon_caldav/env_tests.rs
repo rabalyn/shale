@@ -20,7 +20,7 @@
 use super::rig::{Mode, Rig};
 use crate::http_curl::TEST_CA;
 use crate::time as t;
-use shale_source_protocol::ical::{parse_ics, to_ics, Event};
+use shale_ical::{parse_ics, to_ics, Event};
 use shale_source_protocol::{ConflictKind, DeleteParams, Item, Payload, PutParams, WriteResult};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
