@@ -202,3 +202,141 @@ fn dev_137_an_events_file_of_a_script_run_is_started_with_its_content_choice_and
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.lines().next().is_some_and(|l| l.contains("\"clock\":\"fake\"") && l.contains("\"content\":true")), "{text}");
 }
+
+fn files_under(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            files_under(&p, out);
+        } else {
+            out.push(p);
+        }
+    }
+}
+
+fn typed_len(n: usize) -> Vec<egui::Event> {
+    vec![egui::Event::Text("x".repeat(n))]
+}
+
+// spec: DEV-155
+#[test]
+fn dev_155_the_setting_recent_actions_is_off_by_default_and_a_ring_runs_beside_the_file_of_a_run() {
+    assert!(!crate::config::Config::default().recent_actions);
+    let mut w = W::new("recent-default", true);
+    w.frame(typed_len(11));
+    assert!(w.app.recent.log.recent_text().is_none() && !w.app.recent.log.is_on(), "off: nothing is kept");
+    w.app.cfg.recent_actions = true;
+    w.frame(typed_len(12));
+    assert_eq!(w.app.recent.log.owner(), Some(Owner::Recent));
+    // the file of the run (with content) goes on, beside the ring
+    assert_eq!(w.app.events.owner(), Some(Owner::Script));
+    assert!(w.log.text().contains(&"x".repeat(12)));
+}
+
+// spec: DEV-135, DEV-136, DEV-156
+#[test]
+fn dev_156_the_ring_has_no_content_even_when_the_file_of_the_run_has() {
+    let mut w = W::new("recent-content", true);
+    w.app.cfg.recent_actions = true;
+    w.frame(vec![]);
+    w.app.open(std::path::Path::new("Private Clients/Quarterly layoffs plan.md"), false);
+    w.app.toast("Saved the layoffs plan of Ada");
+    w.frame(vec![egui::Event::Text("typed words".into()), egui::Event::Key { key: egui::Key::H, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+    w.frame(vec![]);
+    assert!(w.log.text().contains("typed words") && w.log.text().contains("Quarterly layoffs plan"), "the file has content, so the check below is not vacuous");
+    let ring = w.app.recent_actions_text().expect("events are kept");
+    assert!(ring.contains(r#""content":false"#) && ring.contains(r#""len":11"#) && ring.contains(r#""key":"char""#), "{ring}");
+    for needle in ["typed words", "Quarterly", "layoffs", "Ada", "Private Clients", "Welcome.md"] {
+        assert!(!ring.contains(needle), "{needle} in the recent actions: {ring}");
+    }
+    // a password field leaves markers only
+    let ctx = egui::Context::default();
+    let mut pw = crate::secret::Secret::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            crate::secrets::password_edit(ui, &mut pw, "", 200.0);
+        });
+    });
+    out.textures_delta.clear();
+    w.frame(typed_len(7777));
+    assert!(w.log.text().contains("\"kind\":\"secret\""));
+    let ring = w.app.recent_actions_text().unwrap();
+    assert!(!ring.contains(r#""len":7777"#), "{ring}");
+}
+
+// spec: DEV-156
+#[test]
+fn dev_156_the_ring_is_cleared_when_the_vault_closes_and_when_the_setting_goes_off() {
+    let mut w = W::new("recent-clear", false);
+    w.app.cfg.recent_actions = true;
+    w.frame(typed_len(4711));
+    // the same vault going on keeps the ring
+    w.frame(typed_len(4710));
+    let text = w.app.recent_actions_text().unwrap();
+    assert!(text.contains(r#""len":4711"#) && text.contains(r#""len":4710"#), "{text}");
+    // another vault, or none: what was kept is gone
+    w.app.vault = None;
+    w.frame(typed_len(4712));
+    let text = w.app.recent_actions_text().unwrap();
+    assert!(!text.contains(r#""len":4711"#) && !text.contains(r#""len":4710"#) && text.contains(r#""len":4712"#), "{text}");
+    w.frame(typed_len(4713));
+    // switched off: nothing is kept any more
+    w.app.cfg.recent_actions = false;
+    w.frame(typed_len(4714));
+    assert!(!w.app.recent.log.is_on() && w.app.recent_actions_text().is_none());
+    w.app.cfg.recent_actions = true;
+    w.frame(vec![]);
+    assert!(!w.app.recent_actions_text().unwrap_or_default().contains(r#""len":4713"#), "switching on again starts empty");
+}
+
+// spec: DEV-156
+#[test]
+fn dev_156_nothing_of_the_ring_is_written_to_disk() {
+    let mut w = W::new("recent-disk", false);
+    let cache = test_dir::TestDir::new("events-recent-cache");
+    crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = Some(cache.join("input-events.jsonl")));
+    w.app.cfg.recent_actions = true;
+    for n in [4801, 4802, 4803] {
+        w.frame(typed_len(n));
+    }
+    w.hl.settle(&mut w.app);
+    assert!(w.app.recent_actions_text().unwrap().contains(r#""len":4803"#));
+    let mut files = vec![];
+    files_under(&w.base, &mut files);
+    files_under(&cache, &mut files);
+    assert!(!files.is_empty());
+    for f in files {
+        let bytes = std::fs::read(&f).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("shale-events") && !text.contains(r#""len":4803"#), "the recent actions are in {}", f.display());
+    }
+    assert!(!cache.join("input-events.jsonl").exists());
+    crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = None);
+}
+
+// spec: DEV-157, DEV-158
+#[test]
+fn dev_158_the_window_shows_the_lines_as_they_are_copied_and_copy_and_close_work() {
+    let mut w = W::new("recent-window", false);
+    w.app.cfg.recent_actions = true;
+    w.frame(typed_len(4901));
+    w.app.recent.window = true;
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    let text = w.app.recent_actions_text().unwrap();
+    assert!(text.lines().next().unwrap().contains("shale-events"));
+    assert!(!w.hl.labels(&mut w.app, &text).is_empty(), "the window shows the header and the lines in full");
+    let copy = w.hl.find_label(&mut w.app, "Copy").center();
+    let mut copied = vec![];
+    for events in [vec![egui::Event::PointerMoved(copy)], vec![crate::ui_test_support::Headless::button(copy, egui::PointerButton::Primary, true)], vec![crate::ui_test_support::Headless::button(copy, egui::PointerButton::Primary, false)]] {
+        let ctx = w.hl.ctx().clone();
+        let out = w.hl.frame_with(&mut w.app, events, move |app, raw| app.events_frame(&ctx, raw));
+        copied.extend(out.platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(s) = c { Some(s.clone()) } else { None }));
+    }
+    // what is copied is what the window shows after that frame, line for line
+    assert_eq!(copied, vec![w.app.recent_actions_text().unwrap()]);
+    let close = w.hl.find_label(&mut w.app, "Close").center();
+    w.hl.click(&mut w.app, close, egui::PointerButton::Primary);
+    assert!(!w.app.recent.window);
+}

@@ -276,3 +276,77 @@ fn dev_135_key_names_that_spell_typed_text_are_char_without_content() {
     assert_eq!(hidden[4..], ["S", "Escape", "Down", "F5", "Enter"].map(String::from));
     assert_eq!(names(true)[..4], ["S", "E", "Num1", "Space"].map(String::from));
 }
+
+fn ring_log() -> EventLog {
+    let mut log = EventLog::default();
+    log.start_ring(true);
+    let cfg = crate::config::Config::default();
+    log.write_header(&Meta::build(&inputs(&cfg, vec![])));
+    log
+}
+
+// spec: DEV-155, DEV-156
+#[test]
+fn dev_156_the_ring_keeps_the_header_and_the_last_300_events() {
+    let mut log = ring_log();
+    assert_eq!((log.owner(), log.content(), log.recent_len(), log.recent_text()), (Some(Owner::Recent), false, 0, None));
+    for frame in 0..400 {
+        log.set_frame(frame);
+        log.record(Event::Vim { mode: "insert" });
+    }
+    assert_eq!(log.recent_len(), 300);
+    let text = log.recent_text().expect("events are kept");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 301, "the header and 300 events");
+    assert!(json(lines[0])["format"] == "shale-events" && json(lines[0])["content"] == false);
+    // the oldest 100 are gone: the first kept one is of frame 100
+    assert_eq!(json(lines[1])["f"], 100);
+    assert_eq!(json(lines[300])["f"], 399);
+}
+
+// spec: DEV-156
+#[test]
+fn dev_156_the_ring_keeps_only_the_last_two_minutes_of_app_time() {
+    let mut log = ring_log();
+    // the fake clock runs 30 frames to the second: 3 600 frames are two minutes
+    for frame in [0, 1800, 3700] {
+        log.set_frame(frame);
+        log.record(Event::Vim { mode: "normal" });
+    }
+    let frames = |log: &EventLog| log.recent_text().unwrap().lines().skip(1).map(|l| json(l)["f"].as_u64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(frames(&log), vec![1800, 3700], "the event of 123 s before the newest is dropped");
+    // time goes on without events: what is older than two minutes then goes too
+    log.set_frame(3700 + 1800 + 100);
+    assert_eq!(frames(&log), vec![3700]);
+    log.set_frame(3700 + 3600 + 100);
+    assert_eq!(log.recent_text(), None);
+}
+
+// spec: DEV-135, DEV-136, DEV-156
+#[test]
+fn dev_156_the_ring_has_no_content_and_a_secret_frame_leaves_one_marker() {
+    let mut log = ring_log();
+    log.record(Event::Input(Input::Text { len: 3, text: None }));
+    log.set_secret(true);
+    log.set_frame(1);
+    log.record(Event::Input(Input::Key { key: "S".into(), mods: String::new(), pressed: true, repeat: false }));
+    log.record(Event::Input(Input::Key { key: "E".into(), mods: String::new(), pressed: true, repeat: false }));
+    let text = log.recent_text().unwrap();
+    assert!(text.contains(r#""len":3"#) && !text.contains(r#""key":"S""#) && !text.contains(r#""key":"E""#), "{text}");
+    assert_eq!(text.matches(r#""kind":"secret""#).count(), 1, "{text}");
+    // stopping the log forgets all
+    log.stop();
+    assert_eq!((log.is_on(), log.recent_len(), log.recent_text()), (false, 0, None));
+}
+
+// spec: DEV-156
+#[test]
+fn dev_156_the_ring_writer_takes_lines_in_pieces() {
+    let ring = super::ring::Ring::default();
+    let mut w = ring.writer();
+    w.write_all(b"{\"format\":\"shale-events\"}\n{\"f\":1,\"ms\":5,").unwrap();
+    assert_eq!(ring.text(5), None, "a line that is not complete is not kept");
+    w.write_all(b"\"kind\":\"secret\"}\n").unwrap();
+    assert_eq!(ring.text(5).unwrap(), "{\"format\":\"shale-events\"}\n{\"f\":1,\"ms\":5,\"kind\":\"secret\"}");
+    assert_eq!(ring.count(), 1);
+}

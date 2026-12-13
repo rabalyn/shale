@@ -931,6 +931,8 @@ pub struct ShaleApp {
     script: crate::script::ScriptRun,
     /// the UI event log of this run, off unless `--events` or the setting `input_log` started it (DEV-132)
     pub(crate) events: crate::events::EventLog,
+    /// the recent actions kept in memory for a bug report, off unless the setting `recent_actions` is on (DEV-155)
+    pub(crate) recent: events::Recent,
     /// where unsaved text is rescued to, and the rescues not dismissed yet (DATA-011)
     pub recovery: crate::recovery::RecoveryState,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
@@ -1324,6 +1326,7 @@ impl ShaleApp {
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
             events: Default::default(),
+            recent: Default::default(),
             frames: 0,
             title_applied: "Shale".into(),
             cfg_error: None,
@@ -4483,6 +4486,7 @@ impl ShaleApp {
         self.chat_tick(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
+        self.recent_actions_window(ui.ctx());
         self.formula_menu_tick(ui.ctx());
         self.dms_links_tick(ui.ctx());
         self.pick_tick(ui.ctx());

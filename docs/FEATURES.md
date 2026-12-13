@@ -1180,6 +1180,10 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   the original**, which moves your copy aside as `userguide-<version>.edited-<date>` and unpacks the original
   (DEV-050). Settings → Help also has **Restore user guide…** and **Open user guide in…**, which unpacks the guide
   into an empty folder you choose and opens it there as a known vault (DEV-051, #687).
+  **Recent actions for bug reports** (DEV-155 to DEV-158, #1266): the switch Settings → Help → Troubleshooting → *Keep recent actions for bug reports*
+  (off by default) keeps the last 300 actions of the last two minutes, as event log lines without note text, typed text or note names, in
+  memory only (never on disk, never sent); they are forgotten when the vault closes or changes and when the switch goes off.
+  **Copy recent actions** shows them in a window to copy into a bug report; the feedback dialog of #1096 will attach them.
   **Online** (#831, BUILD-050 to BUILD-053, SITE-088): every release also has the guide as a website,
   `shale-userguide-site-<version>.tar.gz` (the program's own site export of the guide with its publishing settings,
   built by Hugo with Pagefind search), and GitHub Pages serves every version that is not archived at

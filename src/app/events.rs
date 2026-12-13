@@ -2,7 +2,8 @@
 //! header (DEV-131), and the two ways to switch the log on (`--events` of a script run, the setting `input_log`).
 
 use super::{Modal, ShaleApp, View};
-use crate::events::{observe::Snapshot, Event, Input, Owner};
+use crate::events::{observe::Snapshot, Event, EventLog, Input, Owner};
+use crate::script::ScriptEvent;
 use eframe::egui;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -85,6 +86,16 @@ fn toast_identity(text: &str, at: std::time::Instant) -> u64 {
     h.finish()
 }
 
+/// The recent actions of the setting `recent_actions` (DEV-155 to DEV-158): a second event log whose sink is a ring in memory.
+#[derive(Default)]
+pub(crate) struct Recent {
+    pub(crate) log: EventLog,
+    /// the vault the ring belongs to: another vault, or none, empties it
+    vault: Option<PathBuf>,
+    /// the window that shows the lines is open
+    pub(crate) window: bool,
+}
+
 impl ShaleApp {
     /// The facts of this run for the header of the event log and for a report (DEV-131).
     pub(crate) fn run_facts(&self, ctx: &egui::Context) -> crate::diag::Meta {
@@ -95,8 +106,7 @@ impl ShaleApp {
     }
 
     /// What the window shows now, for the event log (DEV-134); text of a person only in a run that keeps content.
-    fn events_snapshot(&self, ctx: &egui::Context) -> Snapshot {
-        let content = self.events.content();
+    fn events_snapshot(&self, ctx: &egui::Context, content: bool) -> Snapshot {
         let tab = self.tabbar.tabs.get(self.tabbar.active);
         let mut dirty: Vec<String> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(p, _)| crate::vault::rel_to_string(p)).collect();
         dirty.sort();
@@ -120,8 +130,8 @@ impl ShaleApp {
         }
     }
 
-    /// One frame of the event log, at the start of the frame: what the last frame left on screen, the steps of the script and the
-    /// input this frame brings (DEV-132 to DEV-136). A script's events are taken in every run so that they never pile up.
+    /// One frame of the event logs, at the start of the frame: the file of a run (`--events`, `input_log`) and the ring of the
+    /// recent actions (DEV-132 to DEV-136, DEV-155). A script's events are taken in every run so that they never pile up.
     pub(crate) fn events_frame(&mut self, ctx: &egui::Context, raw: &egui::RawInput) {
         let script = self.script.report.take_events();
         match (self.cfg.input_log, self.events.owner()) {
@@ -129,34 +139,93 @@ impl ShaleApp {
             (true, None) => self.start_input_log(),
             _ => {}
         }
-        if !self.events.is_on() {
+        self.sync_recent();
+        if !self.events.is_on() && !self.recent.log.is_on() {
             return;
         }
         let secret = self.input_is_secret();
-        self.events.set_secret(secret);
-        if self.events.needs_header() && !self.vault_load.is_loading() {
-            let meta = self.run_facts(ctx);
-            self.events.write_header(&meta);
+        let mut file = std::mem::take(&mut self.events);
+        self.feed_events(&mut file, ctx, raw, &script, secret);
+        self.events = file;
+        let mut ring = std::mem::take(&mut self.recent.log);
+        self.feed_events(&mut ring, ctx, raw, &script, secret);
+        self.recent.log = ring;
+    }
+
+    /// The ring follows the setting and the vault (DEV-156): started when the setting is on, ended when it is off, and emptied
+    /// (started again) when the vault closes or another one opens.
+    fn sync_recent(&mut self) {
+        let vault = self.vault.as_ref().map(|v| v.root.clone());
+        if !self.cfg.recent_actions {
+            if self.recent.log.is_on() {
+                self.recent = Recent::default();
+            }
+        } else if !self.recent.log.is_on() || self.recent.vault != vault {
+            self.recent.log.start_ring(false);
+            self.recent.vault = vault;
         }
-        self.events.set_frame(self.frames);
-        let snapshot = self.events_snapshot(ctx);
-        self.events.observe(snapshot);
+    }
+
+    /// One frame of one log: its header, what the window shows, the steps of the script and the input of this frame.
+    fn feed_events(&self, log: &mut EventLog, ctx: &egui::Context, raw: &egui::RawInput, script: &[ScriptEvent], secret: bool) {
+        if !log.is_on() {
+            return;
+        }
+        log.set_secret(secret);
+        if log.needs_header() && !self.vault_load.is_loading() {
+            log.write_header(&self.run_facts(ctx));
+        }
+        log.set_frame(self.frames);
+        let content = log.content();
+        log.observe(self.events_snapshot(ctx, content));
         // what is taken in now is delivered to the frame that comes
-        self.events.set_frame(self.frames + 1);
-        let content = self.events.content();
+        log.set_frame(self.frames + 1);
         for e in script {
-            self.events.record(match e {
-                crate::script::ScriptEvent::Step { index, step } => Event::step(index, &step, content),
-                crate::script::ScriptEvent::Check { index, ok, message } => Event::check(index, ok, message.as_deref(), content),
+            log.record(match e {
+                ScriptEvent::Step { index, step } => Event::step(*index, step, content),
+                ScriptEvent::Check { index, ok, message } => Event::check(*index, *ok, message.as_deref(), content),
             });
         }
         for input in Input::from_raw(&raw.events, content) {
-            self.events.record(Event::Input(input));
+            log.record(Event::Input(input));
         }
         // a frame with input while a secret is typed leaves its marker even when the input is no key (a click into the field)
         if secret && !raw.events.is_empty() {
-            self.events.record(Event::Secret);
+            log.record(Event::Secret);
         }
+    }
+
+    /// The recent actions as they would be copied or attached to a report (header line, then one line per event), or `None` while
+    /// the setting is off or nothing was kept. The feedback dialog of #1096 attaches this text, shown in full and switchable off.
+    pub(crate) fn recent_actions_text(&self) -> Option<String> {
+        self.recent.log.recent_text()
+    }
+
+    /// The window of "Copy recent actions": the lines exactly as they would be copied, with Copy and Close (DEV-158).
+    pub(crate) fn recent_actions_window(&mut self, ctx: &egui::Context) {
+        if !self.recent.window {
+            return;
+        }
+        let Some(text) = self.recent_actions_text() else {
+            self.recent.window = false;
+            return;
+        };
+        let (mut open, mut close) = (true, false);
+        egui::Window::new("Recent actions").open(&mut open).collapsible(false).default_width(560.0).show(ctx, |ui| {
+            crate::theme::hint(ui, "Key names, clicks and which windows opened. No note text and no typed text. Shale does not send this anywhere.");
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                ui.add(egui::TextEdit::multiline(&mut text.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Copy").clicked() {
+                    ctx.copy_text(text.clone());
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+        });
+        self.recent.window = open && !close;
     }
 
     /// `--events <file>` of a script run (DEV-137): the event log goes to `path`, with typed text and note paths only if `content`.
