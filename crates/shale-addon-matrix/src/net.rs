@@ -537,7 +537,8 @@ impl Guarded {
             let Some(metadata) = get_json(&self.client, url.to_string()).await else { continue };
             // the account-management address is not here: only the browser opens it, Shale never calls it
             let keys = ["issuer", "token_endpoint", "registration_endpoint", "revocation_endpoint", "device_authorization_endpoint"];
-            self.hosts.set_service(keys.iter().filter_map(|k| metadata.get(*k).and_then(|v| v.as_str()))).await;
+            let urls: Vec<&str> = keys.iter().filter_map(|k| metadata.get(*k).and_then(|v| v.as_str())).collect();
+            self.hosts.set_service(urls).await;
             return;
         }
     }

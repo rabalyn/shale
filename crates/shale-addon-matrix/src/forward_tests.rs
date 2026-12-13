@@ -34,7 +34,7 @@ fn hello(host: Option<&str>) -> Vec<u8> {
 }
 
 fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a runtime")
+    tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime")
 }
 
 // spec: EXT-173
@@ -84,7 +84,7 @@ fn ext_173_socks_connect_says_yes_or_the_brokers_refusal() {
 // spec: EXT-173
 #[test]
 fn ext_173_the_forwarder_asks_the_broker_for_the_name_in_the_hello_and_refuses_a_name_off_the_list() {
-    let dir = TestDir::new("matrix-forward");
+    let dir = TestDir::for_sockets("matrix-forward");
     let (broker_socket, forward_socket) = (dir.path().join("b.sock"), dir.path().join("f.sock"));
     let rt = runtime();
     rt.block_on(async {

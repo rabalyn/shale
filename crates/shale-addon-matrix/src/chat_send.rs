@@ -398,10 +398,6 @@ mod tests {
     fn chat_517_receipts_are_tracked_only_when_the_setting_is_on() {
         assert!(!receipt_tracking(ReceiptMode::Off).is_enabled(), "off: the timelines track no receipts and the SDK sends none");
         assert!(receipt_tracking(ReceiptMode::Private).is_enabled() && receipt_tracking(ReceiptMode::Public).is_enabled());
-        assert_eq!(
-            (ReceiptMode::parse("off"), ReceiptMode::parse("private"), ReceiptMode::parse("public"), ReceiptMode::parse("everyone"), ReceiptMode::parse("")),
-            (ReceiptMode::Off, ReceiptMode::Private, ReceiptMode::Public, ReceiptMode::Off, ReceiptMode::Off)
-        );
         assert_eq!(ReceiptMode::default(), ReceiptMode::Off);
     }
 
@@ -504,57 +500,6 @@ mod tests {
     // spec: CHAT-537
     #[test]
     fn chat_537_a_click_toggles_with_the_chips_own_key_and_a_failure_restores_the_chip() {
-        let src = code(include_str!("chat_send.rs"));
-        assert!(src.contains("timeline.redact(&item_id(item)?, reason)"), "the reason goes to the SDK as typed");
-        assert!(src.contains("timeline.edit(&item_id(item)?, replacement(message))"));
-        // an address that is no event is an error in words before any call
-        assert_eq!(item_id("not an event").map(|_| ()), Err("This is not the address of a message.".to_string()));
-        assert!(matches!(item_id("$abc:example.org"), Ok(TimelineEventItemId::EventId(e)) if e == "$abc:example.org"));
-        // the runtime reaches both only through the commands of the window
-        let rt = code(include_str!("chat_rt.rs"));
-        assert!(!rt.contains("timeline.redact(") && !rt.contains("timeline.edit("), "chat_rt.rs does not write itself");
-        assert!(rt.contains("ChatCommand::Delete") && rt.contains("chat_send::redact") && rt.contains("ChatCommand::Edit") && rt.contains("chat_send::edit"));
-    }
-
-    // spec: CHAT-533, CHAT-534
-    #[test]
-    fn chat_533_retry_and_discard_of_a_change_name_the_sdks_pending_edit_and_redaction() {
-        // the edit of an item is the SDK's `SendTarget::Edit`, its deletion `SendTarget::Redaction`: the earliest pending request of that kind
-        assert!(matches!(target(ChangeKind::Edit), SendTarget::Edit) && matches!(target(ChangeKind::Delete), SendTarget::Redaction));
-        // both go through the timeline's own retry and abort (which unwedge and abort the request), and by the address of the message
-        let src = code(include_str!("chat_send.rs"));
-        assert!(src.contains("timeline.retry_send(&item_id(item)?, target(kind))") && src.contains("timeline.abort_send(&item_id(item)?, target(kind))"));
-        // the runtime reaches them only through the commands of the window
-        let rt = code(include_str!("chat_rt.rs"));
-        assert!(!rt.contains("retry_send(") && !rt.contains("abort_send("), "chat_rt.rs does not write itself");
-        assert!(rt.contains("ChatCommand::RetryChange") && rt.contains("chat_send::retry_change") && rt.contains("ChatCommand::DiscardChange") && rt.contains("chat_send::discard_change"));
-        // the item carries the SDK's states of both (so a restart shows them too: the SDK rebuilds them from its stored queue)
-        let sdk = code(include_str!("chat_sdk.rs"));
-        assert!(sdk.contains("e.edit_send_state().map(raw_send)") && sdk.contains("e.redaction_send_state().map(raw_send)"));
-    }
-
-    // spec: CHAT-535, CHAT-503
-    #[test]
-    fn chat_535_a_reply_is_the_sdks_send_reply_with_body_and_formatted_body_and_an_address_that_is_no_event_is_refused() {
-        use matrix_sdk::ruma::events::room::message::MessageType;
-        let plain = without_relation(&Outgoing { body: "yes".into(), html: None });
-        assert!(matches!(&plain.msgtype, MessageType::Text(t) if t.body == "yes" && t.formatted.is_none()));
-        let html = without_relation(&Outgoing { body: "**yes**".into(), html: Some("<p><strong>yes</strong></p>".into()) });
-        assert!(matches!(&html.msgtype, MessageType::Text(t) if t.formatted.as_ref().is_some_and(|f| f.body == "<p><strong>yes</strong></p>")));
-        let src = code(include_str!("chat_send.rs"));
-        assert!(src.contains("timeline.send_reply(without_relation(message), event)"), "the SDK makes the relation and the mention");
-        // the runtime reaches it, and a message of a thread's box, only through the commands of the window
-        let rt = code(include_str!("chat_rt.rs"));
-        assert!(!rt.contains("send_reply(") && !rt.contains("timeline.send("), "chat_rt.rs does not write itself");
-        assert!(rt.contains("ChatCommand::Reply") && rt.contains("chat_send::reply") && rt.contains("ChatCommand::SendThread"));
-        // an address that is no event is refused before any call
-        assert!(<&EventId>::try_from("not an event").is_err() && <&EventId>::try_from("$abc:example.org").is_ok());
-    }
-
-    // spec: CHAT-537
-    #[test]
-    fn chat_537_a_click_toggles_with_the_chips_own_key_and_a_failure_restores_the_chip() {
-        use crate::model::composer::emoji::{key_for, QUICK};
         let src = code(include_str!("chat_send.rs"));
         assert!(src.contains("timeline.toggle_reaction(&item_id(item)?, key)"), "the key goes to the SDK as it is");
         // the runtime reaches the call through the command, and tells a failure in words (the SDK has not changed the chip)

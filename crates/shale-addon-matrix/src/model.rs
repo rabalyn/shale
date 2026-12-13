@@ -509,6 +509,17 @@ pub struct DeviceRow {
     pub this: bool,
 }
 
+impl DeviceRow {
+    /// "Laptop (ABCDEF)" or the ID alone.
+    pub fn label(&self) -> String {
+        if self.name.trim().is_empty() {
+            self.id.clone()
+        } else {
+            format!("{} ({})", self.name.trim(), self.id)
+        }
+    }
+}
+
 /// What the key backup is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BackupStatus {
@@ -544,6 +555,18 @@ pub enum Verify {
     Cancelled {
         reason: String,
     },
+}
+
+impl Verify {
+    /// A verification is going on (the dialog stays until it ends and is closed).
+    pub fn active(&self) -> bool {
+        !matches!(self, Verify::Idle)
+    }
+
+    /// The end of the flow, good or bad: only Close is left.
+    pub fn finished(&self) -> bool {
+        matches!(self, Verify::Done | Verify::Cancelled { .. })
+    }
 }
 
 /// How far entering the recovery key is.
@@ -683,7 +706,9 @@ pub enum ChatUpdate {
 impl std::fmt::Debug for ChatUpdate {
     /// A picture's bytes and the texts of messages are not printed (only how many there are).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let bytes = |r: &Result<Vec<u8>, String>| r.as_ref().map(|b| format!("{} bytes", b.len()));
+        fn bytes(r: &Result<Vec<u8>, String>) -> Result<String, &String> {
+            r.as_ref().map(|b| format!("{} bytes", b.len()))
+        }
         match self {
             ChatUpdate::Account(a) => f.debug_tuple("Account").field(a).finish(),
             ChatUpdate::Rooms(r) => f.debug_tuple("Rooms").field(&r.len()).finish(),

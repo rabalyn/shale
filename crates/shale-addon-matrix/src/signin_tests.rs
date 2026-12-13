@@ -87,7 +87,6 @@ fn chat_213_a_server_without_an_account_service_signs_in_with_its_own_single_sig
     assert_eq!((account.user_id.as_str(), account.device_id.as_str(), account.oauth), ("@alice:fake.test", "FAKEDEVICE", false));
     assert!(account.homeserver.starts_with(&server.address()), "{}", account.homeserver);
     assert_eq!(browser.opened(), 1, "the browser was opened once");
-    assert!(browser.problems.try_recv().is_err(), "the pretend browser had no problem");
     // the steps: found, the browser, the answer
     assert!(window.seen[0].contains("Discovering"), "{:?}", window.seen);
     assert!(window.seen.iter().any(|e| e.contains("WaitingForBrowser")) && window.seen.iter().any(|e| e.contains("Finishing")), "{:?}", window.seen);

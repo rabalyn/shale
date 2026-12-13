@@ -10,7 +10,7 @@ use crate::browser::Browser;
 use crate::model::{ChatCommand, ChatUpdate, MediaKey, TimelineDiff, TimelineId};
 use crate::net::{BoxFuture, Grants, Network, Redirect, Resolver, Route, SystemResolver};
 use crate::server::Outbox;
-use crate::sessions::{Handover, Session};
+use crate::sessions::{Handover, Session, Sessions};
 use crate::wire;
 use crate::{AccountInfo, Command, Config, Event, MatrixHandle, Services};
 use serde_json::{json, Value};
