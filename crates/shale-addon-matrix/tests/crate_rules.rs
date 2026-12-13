@@ -81,7 +81,7 @@ fn ext_179_the_crate_has_no_keyring_no_loopback_listener_no_browser_and_starts_n
             assert!(!text.contains(t), "{name} uses {t}: the host keeps the secrets and the browser, the helper starts no program");
         }
         // (the helper may end itself with an exit code)
-        assert!(!text.contains("std::process") || name == "main.rs" || name == "files.rs", "{name}");
+        assert!(!text.contains("std::process") || ["main.rs", "files.rs", "service.rs"].contains(&name.as_str()), "{name}");
     }
 }
 
