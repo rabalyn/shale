@@ -119,8 +119,9 @@ mod fake {
         }
         let mut probe = std::process::Command::new("true");
         private_font_cache(&mut probe, &v_dir);
-        let set: Vec<_> = probe.get_envs().filter_map(|(k, v)| v.map(|v| (k.to_string_lossy().into_owned(), PathBuf::from(v)))).collect();
-        assert_eq!(set, [("TEXMFVAR".to_string(), v_dir.clone()), ("TEXMFCACHE".to_string(), v_dir)]);
+        let mut set: Vec<_> = probe.get_envs().filter_map(|(k, v)| v.map(|v| (k.to_string_lossy().into_owned(), PathBuf::from(v)))).collect();
+        set.sort();
+        assert_eq!(set, [("TEXMFCACHE".to_string(), v_dir.clone()), ("TEXMFVAR".to_string(), v_dir)]);
         // nothing of it is in the set that was copied into the vault, nor in the source folder
         for l in listing(&v).into_iter().chain(listing(&src)) {
             assert!(!l.split('/').any(|part| matches!(part, "var" | "tmp" | "docstrip" | "luatex-cache")), "{l} is a cache or temporary file");
