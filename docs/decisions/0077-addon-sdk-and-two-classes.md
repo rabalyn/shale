@@ -1,8 +1,8 @@
 # ADR-0077: One SDK for every add-on, two classes of add-ons, a soft version until the extractions settle
 
-- **Status**: Proposed (draft for the owner's review; decisions 1 to 10 are the owner's of 2026-12-13, trust rules 1, 2 and 4 and the open questions are still proposals)
+- **Status**: Accepted (owner, 2026-12-13; macOS third-party install is the one open question)
 - **Date**: 2026-12-13
-- **Specs**: EXT-250 to EXT-265 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE). Rows this ADR will amend when the owner accepts it: EXT-072 and EXT-073 (the "no general shared util crate" wording), EXT-006 (the version is fixed only at the freeze), EXT-027 (no install from a file or a URL: changes for third-party only), EXT-030 (the same-tag rule holds for first-class add-ons only)
+- **Specs**: EXT-250 to EXT-266 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE). Rows this ADR amends (done on acceptance, each row carries a note): EXT-072 and EXT-073 (the "no general shared util crate" wording), EXT-006 (the version is fixed only at the freeze), EXT-027 (no install from a file or a URL: changes for third-party only), EXT-030 (the same-tag rule holds for first-class add-ons only)
 - **Issues**: #1269 (this decision); #1021 (Matrix extraction, done first), #1237, #1254 (CardDAV), #1253 (People), #1255 (LDAP), #1024 (Mail), #1022 (Mastodon, Bluesky), #1026 (sinks), #810 (the add-on epic), #993, #1250, #1019, #1046 (the OS sandboxes)
 - **Builds on**: [ADR-0055](0055-confinement-at-the-program-chokepoint.md) (confinement at the program chokepoint), [ADR-0056](0056-addon-api-source-protocol.md) (the protocol; amended: "First-party only", decision 8), [ADR-0064](0064-network-allowlist-and-socket-relay.md) (network allowlist), [ADR-0065](0065-one-connection-broker.md) (one connection broker)
 - **Related**: ADR-0074 and ADR-0075 are reserved for other work; [ADR-0073](0073-engine-contribution-point.md) and [ADR-0076](0076-people-identities.md) are the two newest add-on decisions
@@ -56,14 +56,17 @@ The boundary that protects the host is the process and its sandbox (ADR-0055), t
 9. **A known add-ons map** (decided by the owner 2026-12-13): a local file per device that records, for each installed add-on, its id, name, source link, author key fingerprint and first-seen date. Shale warns when a known add-on (same source link or name) shows up with a different UUID, or a known UUID shows up with another key or source. An id change is seen only as abuse.
 10. **The downloader is shown on every system** (decided by the owner 2026-12-13). Where the platform's OS sandbox is not built, the install is refused with the reason. The sandboxes of the other platforms are being worked on now.
 
+11. **Key rotation** (decided by the owner 2026-12-13). A third-party author signs with SSHSIG, checked by the same verifier as `update/sshsig.rs` (no new crate). Shale pins the key at first install. A rotation is a statement in the new release, signed by the old key, that names the new key. A lost key means a reinstall, shown with a strong warning in the known add-ons map. No server infrastructure is needed.
+12. **Kinds** (decided by the owner 2026-12-13). After the freeze a third-party add-on may be any of the four kinds: source, importer, engine or sink. An engine or a sink needs an extra consent at install and when it is widened, naming exactly which notes or folders it receives, because those kinds get vault content and a sink sends it away.
+
 ### Third-party trust rules
 
-Each rule rests on what the code and ADRs already enforce. Rules 3, 5 and 6 are decided by the owner (decisions 7 to 10); rules 1, 2 and 4 are proposals, owner to confirm.
+Each rule rests on what the code and ADRs already enforce. All six rules are decided by the owner (2026-12-13).
 
 1. **Always out of process, always in the OS sandbox.** A third-party add-on never runs in process (EXT-178, on the Matrix branch #1021, lets Matrix do that on Windows and macOS, first-class only); where the platform's sandbox is not built yet (#993, #1250, #1019, #1046), the install is refused on that platform with the reason (decision 10). Reason: process isolation alone is not enough (ADR-0056 decision 12).
 2. **A warning and a lasting mark.** The install names it as third-party, untested code and needs a click; the row in Settings → Add-ons and every view it draws carry a "third-party" mark for good. Reason: consent per EXT-020 and EXT-028, and a person should always know whose code is on screen.
 3. **Id namespace** (decision 8, decision 9). A third-party id is a UUIDv7 with the timestamp check; it can never be a first-class id, and the two classes cannot replace each other's package. The known add-ons map warns on a changed id, key or source. Reason: EXT-081 keys the program folder and the state by id, so a clash would let one class overwrite the other.
-4. **Integrity.** The package has a sha256, and the author's signing key is pinned at first install; an update signed by another key is refused. Reason: the same trust-on-first-use check as the SSHSIG of EXT-026, with the author's key in place of the owner's.
+4. **Integrity** (decision 11). The package has a sha256, and the author's SSHSIG key is pinned at first install; an update signed by another key is refused, except a rotation signed by the old key. Reason: the same check as EXT-026, with the author's key in place of the owner's.
 5. **The source** (decision 7). A pasted release link; later possibly a public catalogue repo. Being listed means "found", not "tested", and the catalogue never makes an add-on first-class: only a package that verifies against the owner's key is. EXT-027 ("no install from a file or a URL") changes for third-party add-ons only, when this ADR is accepted.
 6. **No third-party install before the freeze** (decision 7). An outside developer should not build against a protocol that may still break. The downloader is built after the freeze and tested against a test add-on.
 
@@ -76,11 +79,9 @@ What a third-party add-on gets is exactly what a first-class one gets: no secret
 - The protocol crate shrinks to the wire contract; an add-on that needs no calendar code no longer compiles it. A pure helper still lives outside the host's reach (EXT-073's second kind), only in its own crate.
 - The soft version costs nothing for first-class add-ons (same tag as Shale, EXT-030) but means no outside developer can rely on the API yet; that is why the public directory and the developer guide wait for the freeze.
 - Work order: ADR accepted, SDK and the conformance kit, protocol split, the six add-ons moved one by one (each keeps its tests green), the other extractions, the freeze (EXT-006, the guide), and only then the downloader, the install and the third-party rules.
-- Rows to amend on acceptance: EXT-072 and EXT-073 (name the SDK as allowed under its boundary), EXT-006 (applies from the freeze), EXT-027 (a second list for third-party), EXT-030 (same-tag rule for first-class only). Nothing is amended before then.
+- Rows amended on acceptance: EXT-072 and EXT-073 (name the SDK as allowed under its boundary), EXT-006 (applies from the freeze), EXT-027 (a second list for third-party), EXT-030 (same-tag rule for first-class only). Each carries a note naming this ADR.
 - The risk of a shared SDK is one bug in every add-on; that is the price of fixing it in one place, and the fix lands in every add-on at the next release, as all first-class add-ons update with the app.
 
 ## Open questions
 
-1. **Author key rotation.** Recommendation of the main orchestrator: SSHSIG (the same verifier as `update/sshsig.rs`, no new crate), the key pinned at first install; a rotation is a statement in the new release signed by the old key; a lost key means a reinstall, shown with a strong warning in the known add-ons map. No server infrastructure is needed. Owner to confirm.
-2. **Which kinds may a third-party add-on be**: sources, importers, engines, sinks, or only some of them at first?
-3. **macOS.** Third-party install there is decided when the macOS sandbox is done.
+1. **macOS.** Third-party install there is decided when the macOS sandbox is done.
