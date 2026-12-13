@@ -49,6 +49,8 @@ pub struct Template {
     pub folder: Option<String>,
     /// the file name pattern, `{{title}}` when the template has none
     pub filename: String,
+    /// does the template set its own `filename`? Then that is the whole file name, without the vault's date prefix (TPL-090)
+    pub own_filename: bool,
     /// the target of a capture (TPL-032), the keys of its `capture:` block
     pub capture: BTreeMap<String, String>,
     /// `template-origin`: the shipped template this is the person's copy of (TPL-022)
@@ -116,6 +118,7 @@ impl Template {
             kinds: if meta.kinds.is_empty() { vec![Kind::NewNote] } else { meta.kinds },
             key: meta.key,
             folder: meta.folder,
+            own_filename: meta.filename.is_some(),
             filename: meta.filename.unwrap_or_else(|| "{{title}}".into()),
             capture: meta.capture,
             origin,

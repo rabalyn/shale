@@ -12,6 +12,7 @@ use super::page::name_of;
 use crate::addons::layout_note::collide::Claim;
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::Families;
+use crate::extension::chat::services::ChatServices;
 use crate::extension::net::NetService;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::net::NetFetch;
@@ -69,13 +70,30 @@ pub struct Services {
     /// The services of the vault that was closed: when the same vault is opened again they are taken back, with what was not written yet
     /// (EXT-118); another vault drops them.
     parked: Mutex<Option<Bound>>,
+    /// The requests only a chat add-on sends (`account/session`, `net/allow`, EXT-171, EXT-172): they need no vault, so they are answered before one is asked for.
+    chat: Mutex<Option<Arc<ChatServices>>>,
 }
 
 impl Services {
     /// The services of add-on `id`. `net` is its connection service, whose `to_blob` answers go into `spool` (EXT-101).
     pub fn new(id: &str, manifest: Option<&Manifest>, net: Arc<NetService>, spool: Arc<Spool>) -> Arc<Services> {
         net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
-        Arc::new(Services { id: id.to_string(), layout: manifest.and_then(Families::of), folders: AccountFolders::new(&name_of(id)), net, spool, changed: Arc::new(AtomicBool::new(false)), bound: Mutex::new(None), parked: Mutex::new(None) })
+        Arc::new(Services {
+            id: id.to_string(),
+            layout: manifest.and_then(Families::of),
+            folders: AccountFolders::new(&name_of(id)),
+            net,
+            spool,
+            changed: Arc::new(AtomicBool::new(false)),
+            bound: Mutex::new(None),
+            parked: Mutex::new(None),
+            chat: Mutex::new(None),
+        })
+    }
+
+    /// The add-on is a chat add-on: its session and run-time host requests are answered by `chat` (EXT-171, EXT-172).
+    pub fn set_chat(&self, chat: Arc<ChatServices>) {
+        *lock(&self.chat) = Some(chat);
     }
 
     /// The features of protocol 1.1 the host serves this add-on beyond the accounts' (EXT-094, EXT-101 to EXT-103): the add-on's `hello`
@@ -218,6 +236,13 @@ impl Services {
 
 impl ServiceHandler for Services {
     fn handle(&self, request: &Request, accounts: &HashSet<String>, features: &[String]) -> Result<Value, RpcError> {
+        if ChatServices::handles(&request.method) {
+            let chat = lock(&self.chat).clone();
+            return match chat {
+                Some(c) => c.handle(request, accounts, features),
+                None => Err(RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, format!("the host does not offer {} to this add-on", request.method))),
+            };
+        }
         let dispatch = lock(&self.bound).as_ref().map(|b| Arc::clone(&b.dispatch));
         match dispatch {
             Some(d) => d.handle(request, accounts, features),

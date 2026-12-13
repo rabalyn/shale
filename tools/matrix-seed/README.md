@@ -5,7 +5,7 @@ verification tests. A crate of its own (own `Cargo.toml` and `Cargo.lock`, not a
 
 ## The stack
 
-The real-server tests of the Matrix client (`matrix_env`, spec CHAT-240, `src/matrix/env_tests.rs`) run against a
+The real-server tests of the Matrix client (`matrix_env`, spec CHAT-240, `crates/shale-addon-matrix/src/env_tests.rs`) run against a
 persistent stack on the homelab, not a podman stack (owner decision, ADR-0045): Synapse, the Matrix
 Authentication Service (MAS) and Keycloak as the upstream login, behind Caddy, on `matrix-test.`, `auth-test.`
 and `sso-test.home.rabalyn.de`. LAN only, no federation, registration closed, seeded test users. It is deployed

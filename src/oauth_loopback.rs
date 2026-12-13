@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
     }
 
-    // spec: EXT-040, MAIL-081
+    // spec: EXT-040, MAIL-081, CHAT-211
     #[test]
     fn a_callback_needs_the_path_the_state_the_host_and_a_code() {
         let req = |target: &str, host: &str| format!("GET {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: x\r\n\r\n");

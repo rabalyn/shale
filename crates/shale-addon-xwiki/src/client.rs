@@ -7,10 +7,11 @@
 
 use crate::config::{Config, Login};
 use crate::files;
-use crate::host::{request, Host};
 use crate::names::{encode, PageRef};
 use base64::Engine;
 use sha2::{Digest, Sha256};
+use shale_addon_sdk::host::{request, Host};
+use shale_addon_sdk::retry::{Retry, RetryPolicy};
 use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
 use std::time::Duration;
 
@@ -21,9 +22,8 @@ pub const MAX_ATTACHMENT: u64 = 50 << 20;
 const MAX_ANSWER: u64 = 8 << 20;
 /// A request body over this many bytes goes as a file of the output folder, not in the message (a line of the protocol holds less than a megabyte).
 const INLINE_BODY: usize = 300_000;
-/// How often a `429` or `503` is waited out, and the longest wait.
-const RETRIES: usize = 3;
-const MAX_WAIT: u64 = 30;
+/// How a `429` or `503` is waited out (XWIKI-012): three times, the `Retry-After` of the server or else two seconds (no doubling), never more than 30 seconds.
+pub const RETRY: RetryPolicy = RetryPolicy { retries: 3, first: Duration::from_secs(2), backoff_cap: Duration::from_secs(30), retry_after_cap: Duration::from_secs(30), doubling: false };
 
 /// The words of a session that is over (XWIKI-050).
 pub const EXPIRED: &str = "The XWiki session has expired: sign in again in the browser and paste the new cookie";
@@ -136,8 +136,8 @@ pub struct Client {
     token: Option<String>,
     /// the user the server says the session is of, from the last `GET /rest/` (XWIKI-050)
     user: Option<String>,
-    /// the longest wait for a `Retry-After`, in seconds (the tests make it 0)
-    max_wait: u64,
+    /// how a busy server is waited out (the tests make the waits 0)
+    retry: RetryPolicy,
     /// the run's output folder, where a page too big for a message is written (EXT-134)
     output: Option<String>,
     /// the most bytes of one answer to read: [`MAX_ANSWER`], and the size of an attachment while its download is checked (XWIKI-143)
@@ -158,7 +158,7 @@ impl Client {
             login: config.login,
             token: None,
             user: None,
-            max_wait: MAX_WAIT,
+            retry: RETRY,
             output: None,
             max_answer: MAX_ANSWER,
             typed_wiki: config.wiki.clone(),
@@ -180,7 +180,7 @@ impl Client {
 
     #[cfg(test)]
     pub fn without_waiting(mut self) -> Client {
-        self.max_wait = 0;
+        self.retry = RetryPolicy { backoff_cap: Duration::ZERO, retry_after_cap: Duration::ZERO, ..RETRY };
         self
     }
 
@@ -200,7 +200,8 @@ impl Client {
     /// [`Client::send`]; with `check` false the statuses 401, 403 and 412 are answered as they are, for a call that has words of its own for them.
     fn send_as(&mut self, host: &mut dyn Host, method: &str, url: &str, headers: &[(&str, &str)], body: &Body, check: bool) -> Result<Answer, Error> {
         let mut token_retried = false;
-        for attempt in 0..=RETRIES {
+        let mut retry = Retry::new(self.retry);
+        loop {
             let r = self.once(host, method, url, headers, body)?;
             // a form token the server no longer takes (the session was renewed): ask for a new one once
             if self.cookie() && is_write(method) && r.status == 403 && !token_retried {
@@ -208,14 +209,14 @@ impl Client {
                 self.token = None;
                 continue;
             }
-            if matches!(r.status, 429 | 503) && attempt < RETRIES {
-                let wait = r.header("Retry-After").and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(2).min(self.max_wait);
-                host.wait(Duration::from_secs(wait));
-                continue;
+            if matches!(r.status, 429 | 503) {
+                if let Some(wait) = retry.next_delay(r.header("Retry-After")) {
+                    host.wait(wait);
+                    continue;
+                }
             }
             return if check || (r.status == 401 && r.header("XWiki-User").is_none()) { self.checked(r) } else { Ok(r) };
         }
-        Err(err(Kind::Server, "the server is too busy: it answered 429 or 503 again and again"))
     }
 
     /// One request through the host. A cookie login follows no redirect: a stock XWiki answers a REST call of a dead session as a guest, and a

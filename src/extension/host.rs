@@ -13,7 +13,7 @@ use crate::chat::Waker;
 use serde_json::Value;
 use shale_source_protocol::framing::{write_message, FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
-use shale_source_protocol::{methods, negotiate, Hello, Negotiated, ProtocolVersion};
+use shale_source_protocol::{feature, methods, negotiate, Hello, Negotiated, ProtocolVersion};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::process::Child;
@@ -34,6 +34,17 @@ pub(crate) const SLOW_ANSWER: Duration = Duration::from_secs(10);
 /// The log line for a request of `method` that the host answered after `took`; none when that was quick (no account, URL or text in it).
 pub(crate) fn slow_answer(method: &str, took: Duration) -> Option<String> {
     (took >= SLOW_ANSWER).then(|| format!("the host took {} s to answer {method} of an add-on", took.as_secs()))
+}
+
+/// The protocol versions the host lists: 1.0 always, and 1.1 and 1.2 beside it when it offers a feature of the chat additions (EXT-162), which count only
+/// when both sides negotiated 1.2 (`ChatSupport::of`). An add-on that has none of them negotiates exactly what it did before.
+fn versions_for(features: &[String]) -> Vec<ProtocolVersion> {
+    let chat = features.iter().any(|f| feature::V1_2.contains(&f.as_str()));
+    let mut versions = vec![ProtocolVersion::CURRENT];
+    if chat {
+        versions.extend([ProtocolVersion::new(1, 1), ProtocolVersion::V1_2]);
+    }
+    versions
 }
 
 pub struct Config {
@@ -85,6 +96,12 @@ fn stopped() -> RpcError {
 }
 
 impl Pending {
+    /// An answer that comes later: the sender is given to whoever answers (the chat link queues a request for a helper that is not running yet, EXT-170).
+    pub fn channel() -> (Sender<Result<Value, RpcError>>, Pending) {
+        let (reply, answer) = channel();
+        (reply, Pending(answer))
+    }
+
     /// Waits for the answer (for a worker thread or a test, not for the UI).
     pub fn wait(&self, timeout: Duration) -> Option<Result<Value, RpcError>> {
         match self.0.recv_timeout(timeout) {
@@ -124,6 +141,11 @@ impl Requester {
         let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
         Pending(answer)
     }
+
+    /// Sends a request whose answer goes to `reply` (a request that was queued while the extension was not there, see [`Pending::channel`]).
+    pub fn request_into(&self, method: &str, params: Value, reply: Sender<Result<Value, RpcError>>) {
+        let _ = self.tx.send(Input::Request { method: method.to_string(), params, reply });
+    }
 }
 
 /// A handle to one extension. Dropping it stops the extension.
@@ -147,7 +169,7 @@ impl Host {
             wake: config.waker.clone(),
         });
         let (tx, rx) = sync_channel(INBOX);
-        let ours = Hello::new(vec![ProtocolVersion::CURRENT], &[]);
+        let ours = Hello::new(versions_for(&config.features), &[]);
         let ours = Hello { features: admit_features(config.features.clone(), config.allow_experimental), ..ours };
         let supervisor = Supervisor {
             cfg: config,
@@ -199,9 +221,7 @@ impl Host {
         self.shared.dropped.load(Ordering::Relaxed)
     }
 
-    /// How many times the extension was started; the restarts are one less.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
+    /// How many times the extension was started; the restarts are one less. A chat source tells a restart by it, however quick (EXT-170).
     pub fn starts(&self) -> u64 {
         self.shared.starts.load(Ordering::Relaxed)
     }
@@ -213,9 +233,8 @@ impl Host {
     }
 
     /// An account the extension owns, as the host knows it (it listed it, or the person added it): messages that
-    /// name another account are dropped (EXT-005).
-    /// Built for tests only: the app makes the whole set with [`Host::set_accounts`].
-    #[cfg(test)]
+    /// name another account are dropped (EXT-005). The accounts of a chat add-on (the person's Matrix accounts, which are not accounts of Settings → Add-ons)
+    /// are added one by one with this; [`Host::set_accounts`] makes the whole set for the others.
     pub fn allow_account(&self, id: &str) {
         lock(&self.shared.accounts).insert(id.to_string());
     }
@@ -232,8 +251,6 @@ impl Host {
     }
 
     /// An extension that holds a long-lived connection (a chat sync) is not stopped for being idle.
-    /// Built for tests only until a feature of the app needs it (EXT-001).
-    #[cfg(test)]
     pub fn set_long_lived(&self, on: bool) {
         let _ = self.tx.send(Input::LongLived(on));
     }
@@ -260,7 +277,6 @@ enum Input {
         params: Value,
         reply: Sender<Result<Value, RpcError>>,
     },
-    #[cfg(test)]
     LongLived(bool),
     Retry,
     Shutdown,
@@ -386,7 +402,6 @@ impl Supervisor {
                 }
             }
             Input::Request { method, params, reply } => self.on_request(method, params, reply, now),
-            #[cfg(test)]
             Input::LongLived(on) => self.long_lived = on,
             Input::Retry => {
                 if matches!(self.phase, Phase::CrashLoop) {
@@ -600,6 +615,10 @@ impl Supervisor {
             Err(e) => return self.refuse(e.to_string()),
         };
         agreed.features = admit_features(agreed.features, self.cfg.allow_experimental);
+        // the chat features count only when both sides speak 1.2 (EXT-162): a 1.1 peer that lists a name by mistake gets none of them, and no session
+        if agreed.version < ProtocolVersion::V1_2 {
+            agreed.features.retain(|f| !feature::V1_2.contains(&f.as_str()));
+        }
         if let Some(net) = &self.cfg.net {
             net.set_large_answers(agreed.has(shale_source_protocol::feature::HTTP_READ));
         }

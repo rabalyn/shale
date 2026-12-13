@@ -294,7 +294,7 @@ impl ShaleApp {
     fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
         let folder = if folder.as_os_str().is_empty() { t.folder.as_deref().map(PathBuf::from).unwrap_or_default() } else { folder.to_path_buf() };
         // the one place a template makes a note: `note_create::create_path` with the text (PAL-024), so no after-create hook runs on it
-        let Some(rel) = self.create_note_with(&folder, &made.file_name, false, Some(&made.text)) else { return };
+        let Some(rel) = self.create_note_as(&folder, &made.file_name, false, Some(&made.text), !t.own_filename) else { return };
         // counted from the end: the note as written may differ from the text before the cursor (the stamps of VAULT-045)
         let after = made.text[made.cursor..].chars().count();
         if let (Some(doc), Some(tab)) = (self.notes.get(&rel), self.tabbar.tabs.get_mut(self.tabbar.active)) {

@@ -61,6 +61,9 @@ spec  = DEV-080 DEV-081
 | `env` | `NAME=value` words; `_` is a space. `TZ=UTC` and `SHALE_FAKE_NOW=2026-11-15T10:00:00` are always set, a scenario may override them |
 | `config` | a file below `tests/ui/fixtures/` (for example `config/keybinding.toml`) that is the `config.toml` of the fresh profile, and the run keeps its settings file (DEV-101): bad TOML, an edit from outside and keybindings of the file can be tested. Without it a script run keeps no settings file |
 | `remote` | a folder below `tests/ui/fixtures/` that holds a **bare repository** (DEV-110): it is copied fresh for the run and mounted read-write at `/remote`, so the scenario can use the absolute path `/remote` as the remote of git sync (SYNC-004) and test push, pull and conflict copies without a stack. Fixtures: `remote-notes` (two commits, `Alpha.md` "remote text", `Second.md`, `Server note.md`) and `remote-empty`. The vault should have no `.git` of its own (a foreign `.git` is not trusted, SYNC-076); the wizard and Advanced → Connect make one. `env = SHALE_UI_NO_GIT=1` runs the scenario on a computer without git (DEV-108) |
+| `events` | patterns that the **event log** of the run (DEV-132) must hold, **in this order**, other events may lie between them, separated by ` ; `; a pattern is `key=value` words that one log line must all match: `kind=ui what=modal id=settings open=true ; kind=ui what=modal id=settings open=false`. A value is compared as the log writes it (`open=true`, `f=35`) and has no space and no `;`. The run gets `--events /out/<name>.jsonl` and the log stays in the report folder (DEV-138). The log of a run without content has no typed text, no note names and no toast text, so patterns check kinds and ids (`kind=ui what=toast`, `kind=state what=note_saved`, `kind=vim mode=insert`) |
+| `never` | patterns in the same syntax that **no** event may match (a dialog that must not flash open, `kind=ui what=toast`); either key makes the run write the log, and a failure says "event log: ..." with the pattern and the last events |
+| `events-content` | `yes` (needs `events` or `never`): the log also holds typed text, note paths and toast texts (`--events-content`, DEV-135), so patterns can name them; default `no` |
 | `stacks` | the test stacks it talks to: `mail`, `caldav`, `forgejo` (reached by name inside the fence, DEV-085) |
 | `mail-oauth` | `<account id> <user name>` (needs `stacks = mail`): the runner signs the user in at the mail stack's pretend OAuth2 provider just before the run (`mail-env.sh oauth-token`) and seeds the refresh token into that account of the settings file (DEV-112, DEV-115). **A debug binary only**: run with `--shale target/debug/shale`; a release binary never accepts a seeded token. The account itself comes from `config` (`config/mail-oauth.toml`, token address `http://localhost:18080/default/token`, which the fence forwards to the provider, DEV-114) |
 | `mail-oauth-revoked` | `yes` (needs `mail-oauth`): the provider is restarted after the token was made (`mail-env.sh revoke`), so the token is dead when the run starts. No `reset = yes` is needed: the stack's mail is not changed |
@@ -118,3 +121,13 @@ what you meant. A scenario needs no new test of its own: the runner's tests (`te
 
 Every scenario names at least one spec row it covers. Add a scenario when you add a behaviour, and read
 `scripts/ui-tests.sh --coverage` to find rows that have none yet.
+
+## Replaying an event log
+
+`shale --screenshot out.png --replay events.jsonl` (or `--record`; never together with `--keys`) feeds the **input** of a `shale-events`
+log (DEV-132) back into the window, frame by frame (DEV-147): keys, pointer moves and buttons, scroll, focus, and typed text when the
+log was made with `--events-content` (else as many `x`, with a note on stderr). The `ui`, `state`, `step` and other lines of the file
+do nothing, so a log from outside can do no more than input. **A log you did not make yourself is untrusted:** replay it only in the
+fence (`tests/ui-env/ui-env.sh run … -- --screenshot /out/x.png --replay /logs/e.jsonl`, with the file mounted read-only), which has no
+network and a fresh profile. Another format or version is refused before a window opens (exit code 2); the run's own `--events` and
+`--result` work as usual.

@@ -7206,7 +7206,6 @@ dependencies = [
  "epaint_default_fonts",
  "fluent-bundle",
  "fontdb 0.24.0",
- "futures-util",
  "hayagriva",
  "hayro 0.9.0",
  "idna",
@@ -7214,11 +7213,7 @@ dependencies = [
  "jiff-tzdb",
  "lettre",
  "libc",
- "matrix-sdk",
- "matrix-sdk-base",
- "matrix-sdk-ui",
  "mermaid-rs-renderer",
- "mime",
  "miniz_oxide 0.8.9",
  "notify",
  "notify-rust",
@@ -7242,10 +7237,14 @@ dependencies = [
  "serde_yaml",
  "shale-addon-caldav",
  "shale-addon-dokuwiki",
+ "shale-addon-matrix",
  "shale-addon-typst",
  "shale-addon-xwiki",
  "shale-addon-zammad",
+ "shale-ical",
+ "shale-people",
  "shale-source-protocol",
+ "shale-tzrule",
  "skrifa 0.49.0",
  "symphonia",
  "syntect",
@@ -7260,6 +7259,7 @@ dependencies = [
  "typst-syntax",
  "unicode-normalization",
  "unicode-segmentation",
+ "url",
  "wayland-backend",
  "wayland-client",
  "wayland-server",
@@ -7271,35 +7271,72 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-caldav"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shale-addon-sdk",
+ "shale-dav",
+ "shale-ical",
  "shale-source-protocol",
  "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
 name = "shale-addon-dokuwiki"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "regex",
  "serde_json",
  "sha2 0.10.9",
+ "shale-addon-sdk",
  "shale-source-protocol",
+ "shale-tzrule",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
 ]
 
 [[package]]
+name = "shale-addon-matrix"
+version = "0.9.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.3.4",
+ "matrix-sdk",
+ "matrix-sdk-base",
+ "matrix-sdk-ui",
+ "mime",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shale-addon-sdk",
+ "shale-source-protocol",
+ "test-dir",
+ "tokio",
+ "toml 1.2.1+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "shale-addon-sdk"
+version = "0.9.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "shale-source-protocol",
+]
+
+[[package]]
 name = "shale-addon-typst"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "epaint_default_fonts",
  "serde_json",
+ "shale-addon-sdk",
  "shale-source-protocol",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
@@ -7310,13 +7347,14 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-xwiki"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "roxmltree 0.20.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shale-addon-sdk",
  "shale-source-protocol",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
@@ -7324,27 +7362,54 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-zammad"
-version = "0.1.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shale-addon-sdk",
+ "shale-people",
  "shale-source-protocol",
+ "shale-tzrule",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
-name = "shale-source-protocol"
-version = "0.1.0"
+name = "shale-dav"
+version = "0.9.0"
 dependencies = [
  "roxmltree 0.20.0",
+ "shale-ical",
+]
+
+[[package]]
+name = "shale-ical"
+version = "0.9.0"
+dependencies = [
+ "shale-tzrule",
+]
+
+[[package]]
+name = "shale-people"
+version = "0.9.0"
+
+[[package]]
+name = "shale-source-protocol"
+version = "0.9.0"
+dependencies = [
  "serde",
  "serde_json",
+ "shale-tzrule",
  "toml 1.2.1+spec-1.1.0",
+ "zeroize",
 ]
+
+[[package]]
+name = "shale-tzrule"
+version = "0.9.0"
 
 [[package]]
 name = "sharded-slab"

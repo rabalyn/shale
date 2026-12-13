@@ -242,7 +242,8 @@ pub const ENTRIES: &[Entry] = &[
     e("help.guide", Help, "Open user guide", &[], "F1 manual documentation"),
     e("help.guide_restore", Help, "Restore user guide", &[], "original edited copy bring back reset"),
     e("help.guide_in", Help, "Open user guide in", &[], "folder choose unpack sample vault"),
-    e("help.input_log", Help, "Record keyboard input to a file", &["input_log"], "troubleshooting keyboard problems log"),
+    e("help.recent_actions", Help, "Keep recent actions for bug reports", &["recent_actions"], "troubleshooting bug report feedback copy actions"),
+    e("help.input_log", Help, "Record key presses and mouse moves to a file", &["input_log"], "troubleshooting keyboard problems log"),
 ];
 
 /// The keys of the settings file that the web clipper's own page draws (EXT-237): its rows are made at run time (`clipper_page::extras`), as the page is below Add-ons,
