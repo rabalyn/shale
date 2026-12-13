@@ -107,7 +107,7 @@ fn frame_beside_a_pane(h: &mut H, events: Vec<Event>) -> f32 {
     let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(h.width, 4000.0))), time: Some(h.t), events, ..Default::default() };
     let tab = TabCtx { chat: h.chat.clone(), vault: h.vault.as_ref(), account_attachments: h.account_attachments, links: Default::default() };
     let mut pane_left = 0.0;
-    let _ = h.ctx.run_ui(raw, |ui| {
+    let mut out = h.ctx.run_ui(raw, |ui| {
         let pane = egui::Panel::right("test-pane").exact_size(515.0).resizable(false).show(ui, |_| {});
         pane_left = pane.response.rect.min.x;
         egui::CentralPanel::default().show(ui, |ui| {
@@ -117,6 +117,8 @@ fn frame_beside_a_pane(h: &mut H, events: Vec<Event>) -> f32 {
             crate::layout::in_rect(ui, body, |ui| drop(view::show(ui, &mut h.st, &h.entries, &tab)));
         });
     });
+    // (the frame's texture changes are not painted here: they must not be dropped unhandled)
+    out.textures_delta.clear();
     pane_left
 }
 

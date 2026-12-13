@@ -29,7 +29,7 @@ src/calendar/ui.rs | popup_ui | 159
 src/calendar/ui.rs | show | 134
 src/calendar/ui.rs | time_grid | 133
 src/chat/composer/confirm_ui.rs | dialog | 111
-src/chat/composer/ui.rs | field | 147
+src/chat/composer/ui.rs | field | 140
 src/chat/fake.rs | demo | 119
 src/chat/fake.rs | new | 406
 src/chat/state.rs | poll | 101
