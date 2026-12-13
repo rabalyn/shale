@@ -14,6 +14,8 @@ const ADDON_PREFIX: &str = "shale-addon-";
 const HELPERS: [&str; 4] = ["shale-tzrule", "shale-ical", "shale-dav", "shale-people"];
 /// The one Shale crate the protocol crate may depend on: a leaf without dependencies (EXT-253).
 const PROTOCOL_MAY_USE: &str = "shale-tzrule";
+/// The add-on SDK (EXT-250, ADR-0077): a library every add-on may depend on; it is no add-on itself.
+const SDK: &str = "shale-addon-sdk";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -72,6 +74,24 @@ fn violations(crates: &[(String, Manifest)], members: &[String], default_members
             }
             continue;
         }
+        if m.name == SDK {
+            // the SDK is a library crate below crates/, a member and a default member, with no binary; it depends on the protocol crate and external crates only
+            // (EXT-250; the guard test in the SDK checks its exact dependency list)
+            if folder != &m.name {
+                out.push(format!("the SDK {SDK} lives in crates/{folder}/, not crates/{SDK}/ (EXT-250)"));
+            }
+            if let Some(bin) = m.bins.first() {
+                out.push(format!("the SDK {SDK} has a binary {bin}: it is a library (EXT-250)"));
+            }
+            let path = format!("crates/{folder}");
+            if !members.contains(&path) || !default_members.contains(&path) {
+                out.push(format!("the SDK {SDK} is no workspace member or no default member (EXT-250)"));
+            }
+            for dep in m.deps.iter().filter(|d| is_shale_crate(d) && *d != PROTOCOL) {
+                out.push(format!("the SDK {SDK} depends on the Shale crate {dep}: only {PROTOCOL} is allowed (EXT-250)"));
+            }
+            continue;
+        }
         let Some(id) = m.name.strip_prefix(ADDON_PREFIX) else { continue };
         if folder != &m.name {
             out.push(format!("the add-on {} lives in crates/{folder}/, not crates/{}/ (BUILD-054)", m.name, m.name));
@@ -87,12 +107,16 @@ fn violations(crates: &[(String, Manifest)], members: &[String], default_members
             out.push(format!("the add-on {} is no default member of the workspace (BUILD-054)", m.name));
         }
         for dep in &m.deps {
+            if dep == SDK {
+                // an add-on may use the SDK (EXT-250)
+                continue;
+            }
             if dep == "shale" {
                 out.push(format!("the add-on {} depends on the core crate shale: an add-on depends only on {PROTOCOL}, the helper crates and external crates (BUILD-056)", m.name));
             } else if dep.starts_with(ADDON_PREFIX) {
                 out.push(format!("the add-on {} depends on the add-on {dep}: no add-on depends on another (BUILD-056, EXT-072)", m.name));
             } else if dep.starts_with("shale-") && dep != PROTOCOL && !HELPERS.contains(&dep.as_str()) {
-                out.push(format!("the add-on {} depends on the Shale crate {dep}: only {PROTOCOL} and the helper crates are allowed (BUILD-056)", m.name));
+                out.push(format!("the add-on {} depends on the Shale crate {dep}: only {PROTOCOL}, {SDK} and the helper crates are allowed (BUILD-056, EXT-250, EXT-253)", m.name));
             }
         }
     }
@@ -175,7 +199,37 @@ fn build_056_an_addon_may_not_use_another_shale_crate_than_the_protocol() {
     let m = members(&["a"]);
     let found = violations(&crates, &m, &m);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains("only shale-source-protocol and the helper crates are allowed"), "{found:?}");
+    assert!(found[0].contains("only shale-source-protocol, shale-addon-sdk and the helper crates are allowed"), "{found:?}");
+}
+
+fn sdk(deps: &str) -> (String, Manifest) {
+    (SDK.to_string(), parse(&format!("[package]\nname = \"{SDK}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}")))
+}
+
+// spec: EXT-250
+#[test]
+fn ext_250_an_addon_may_use_the_sdk_and_the_sdk_follows_the_boundary() {
+    let m = members(&["a"]).into_iter().chain([format!("crates/{SDK}")]).collect::<Vec<_>>();
+    let good = [protocol(""), sdk("shale-source-protocol = { path = \"../shale-source-protocol\" }\nserde = \"1\"\n"), addon("a", "shale-addon-sdk = { path = \"../shale-addon-sdk\" }\n")];
+    assert_eq!(violations(&good, &m, &m), Vec::<String>::new());
+    // the SDK depends on an add-on, on the core, or on another Shale crate
+    for dep in ["shale-addon-a = { path = \"../shale-addon-a\" }\n", "shale = { path = \"../..\" }\n", "shale-other = \"0.1\"\n"] {
+        let found = violations(&[protocol(""), sdk(dep), addon("a", "")], &m, &m);
+        assert_eq!(found.len(), 1, "{dep}: {found:?}");
+        assert!(found[0].contains("the SDK shale-addon-sdk depends on the Shale crate"), "{found:?}");
+    }
+    // the SDK is a member and a default member, in its own folder, and has no binary
+    let only_addon = members(&["a"]);
+    let found = violations(&good, &only_addon, &only_addon);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("no workspace member or no default member"), "{found:?}");
+    let mut with_bin = sdk("");
+    with_bin.1 = parse("[package]\nname = \"shale-addon-sdk\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"helper\"\npath = \"src/main.rs\"\n");
+    let found = violations(&[protocol(""), with_bin, addon("a", "")], &m, &m);
+    assert!(found.iter().any(|f| f.contains("it is a library")), "{found:?}");
+    // the protocol crate may not depend on the SDK, as on no Shale crate
+    let found = violations(&[protocol("shale-addon-sdk = { path = \"../shale-addon-sdk\" }\n"), sdk(""), addon("a", "")], &m, &m);
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 // spec: BUILD-056
