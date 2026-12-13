@@ -166,3 +166,7 @@ a second computer can offer them. When you open a vault that needs an add-on tha
 not have, Shale says so once, and the section **Needed by this vault** of Settings → Add-ons has the note: **Enable** switches on an add-on
 that is there, and for one that is not, the note says why it cannot be installed. Nothing is installed or switched on without your click,
 and the notes of the vault stay plain Markdown files whatever happens.
+
+# Logins
+
+Settings → Add-ons ends with the section **Logins**. A login is a name, the address of a server and a user name, with its password in the system keyring. An add-on that connects to a server (CalDAV, later CardDAV) can ask for a login in its account: the account form then shows a **choice of your logins** with **New login** and **Edit**. Two add-ons that use the same login do not learn of each other, and neither is ever told the password: Shale adds it to their requests itself. A login that an account uses cannot be removed; the message names the accounts.

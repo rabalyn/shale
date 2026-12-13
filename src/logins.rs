@@ -163,3 +163,28 @@ mod tests {
         assert!(secret(&refused.id).is_none());
     }
 }
+
+#[cfg(test)]
+mod scan_tests {
+    fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                rs_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    // spec: EXT-194, EXT-018
+    #[test]
+    fn ext_194_no_crate_of_an_add_on_or_of_the_protocol_names_the_keyring_entries_of_the_logins() {
+        let mut files = Vec::new();
+        rs_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates"), &mut files);
+        assert!(files.len() > 20, "the crates are found ({})", files.len());
+        let entry = ["shale", "login"].join("/");
+        let named: Vec<_> = files.iter().filter(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains(&entry))).collect();
+        assert!(named.is_empty(), "only the host reads the entries `{entry}/<id>`: {named:?}");
+    }
+}
