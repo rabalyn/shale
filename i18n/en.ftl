@@ -494,7 +494,6 @@ settings-logins-address = Address
 settings-logins-user = User name
 settings-logins-password = Password
 settings-logins-password-keep = empty: keep the stored one
-settings-logins-keyring-note = The password is kept in the system keyring and never written to a file.
 settings-logins-save = Save
 settings-logins-cancel = Cancel
 settings-logins-form-new = New login

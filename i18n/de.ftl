@@ -493,7 +493,6 @@ settings-logins-address = Adresse
 settings-logins-user = Benutzername
 settings-logins-password = Passwort
 settings-logins-password-keep = leer: das gespeicherte behalten
-settings-logins-keyring-note = Das Passwort liegt im System-Schlüsselbund und wird nie in eine Datei geschrieben.
 settings-logins-save = Speichern
 settings-logins-cancel = Abbrechen
 settings-logins-form-new = Neuer Zugang

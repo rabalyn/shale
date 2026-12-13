@@ -97,7 +97,6 @@ unsafe impl Send for Pages {}
 unsafe impl Sync for Pages {}
 
 /// What limits locked memory, for the message of SEC-018.
-#[cfg(test)] // until a form that takes a password says where it is kept (the CalDAV form that did is the add-on's now)
 pub const LOCK_LIMIT: &str = if cfg!(windows) { "the working set limit" } else { "RLIMIT_MEMLOCK" };
 
 /// How many times `mlock` failed in this process (RLIMIT_MEMLOCK too low, or no such call).
@@ -121,7 +120,6 @@ pub fn fail_locks_on_this_thread(on: bool) {
 }
 
 /// How many secret buffers could not be locked into memory so far in this run (SEC-018).
-#[cfg(test)] // until a form that takes a password says where it is kept (the CalDAV form that did is the add-on's now)
 pub fn lock_failures() -> usize {
     LOCK_FAILURES.load(Ordering::Relaxed)
 }

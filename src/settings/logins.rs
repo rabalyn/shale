@@ -38,7 +38,8 @@ fn form_ui(ui: &mut Ui, f: &mut LoginForm, actions: &mut Vec<Action>) {
         let hint = if f.editing { tr("settings-logins-password-keep") } else { String::new() };
         crate::secrets::password_edit(ui, &mut f.password, &hint, 260.0);
     });
-    theme::hint(ui, tr("settings-logins-keyring-note"));
+    // where the password is kept, and the swap warning when it could not be locked into memory (SEC-003, SEC-018, SEC-021)
+    theme::hint(ui, crate::secrets::where_stored());
     if let Some(p) = &f.problem {
         theme::problem(ui, p);
     }
@@ -83,4 +84,35 @@ pub fn show(ui: &mut Ui, registry: &[Login], form: Option<&mut LoginForm>) -> Ve
     }
     ui.add_space(theme::ITEM_GAP);
     actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Pos2, RawInput, Rect, Vec2};
+
+    fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+
+    // spec: SEC-003, SEC-021
+    #[test]
+    fn sec_003_the_form_of_a_login_says_where_the_password_is_kept() {
+        let ctx = egui::Context::default();
+        let mut form = LoginForm::new_login();
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 900.0))), time: Some(0.0), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                show(ui, &[], Some(&mut form));
+            });
+        });
+        out.textures_delta.clear();
+        let mut shown = Vec::new();
+        out.shapes.iter().for_each(|s| texts(&s.shape, &mut shown));
+        assert!(shown.contains(&crate::secrets::where_stored()), "{shown:?}");
+    }
 }
