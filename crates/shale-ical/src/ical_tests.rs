@@ -2,8 +2,8 @@
 //! east of UTC all year, the computer's own clock is UTC). The cases that need the real zoneinfo (summer time) stay in the
 //! host's `calendar/ics.rs` and `ics_tests.rs`, which run on the same code.
 
-use crate::ical::*;
-use crate::tzrule::days_from_civil;
+use crate::*;
+use shale_tzrule::days_from_civil;
 
 struct TestZones;
 

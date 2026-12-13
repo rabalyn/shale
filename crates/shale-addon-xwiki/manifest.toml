@@ -3,7 +3,7 @@
 # keyring and adds (EXT-135). It ships switched on, so the push is there as the export was before it became an add-on; the sink is off for every vault until
 # its switch is turned on.
 id = "xwiki"
-version = "0.1.0"
+version = "0.9.0"
 default_enabled = true
 # the name the host shows
 name = "XWiki"

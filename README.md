@@ -327,7 +327,12 @@ Other options:
   as a short VP9 video (30 frames per second of app time, so the clip does not depend on the speed of the
   machine); it needs `ffmpeg` and says so when it is missing. The clips of the user guide
   (`docs/userguide/z_media/clips/`) are made by `docs/screenshots/regen-clips.sh` (all, or the names given)
-  from `docs/screenshots/clips.conf`.
+  from `docs/screenshots/clips.conf`. For a recording a viewer can follow, the script also has `type:` (a
+  character at a time), `pace:step=N`, `pace:type=N` and `pace:glide=N` (frames between steps, characters and
+  the glide of a pointer), `say:` (a caption) and `pointer:on` (a drawn pointer that glides to its targets);
+  `--record-limit <seconds>` (up to 1800) lifts the one-minute limit. `scripts/guide-video.sh` records the
+  recipes of `docs/screenshots/videos.conf` as review takes outside the repository (`~/Videos/shale-review/`,
+  with the event log and a manifest), and `scripts/promote-video.sh` takes a good one into the guide's clips.
 
 ## Keyboard
 

@@ -7,7 +7,7 @@ analysis**: what was measured before any optimisation, and the weak spots it fou
 for whoever fixes them).
 
 **Typing and resting** (#1104, #1105, #1106): what a key and an idle window cost, what the changes did and what
-is left: [`typing-and-idle.md`](typing-and-idle.md).
+is left: [`typing-and-idle.md`](typing-and-idle.md), with charts of the results (`results-*.svg` in this folder).
 
 ## Running it
 

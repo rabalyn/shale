@@ -4,10 +4,12 @@
 use super::server::{hello, serve};
 use crate::import_tests::{wiki_files, write_tree};
 use serde_json::{json, Value};
+use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
+use shale_addon_sdk::retry::RetryPolicy;
 use shale_source_protocol::framing::{Id, Message, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, ImporterPage, Proposal, ProtocolVersion, PAGE_SIZE};
+use shale_source_protocol::{feature, methods, Hello, ImporterPage, Manifest, Proposal, ProtocolVersion, PAGE_SIZE};
 use test_dir::TestDir;
 
 /// A helper on a thread, and the host's end of its pipes.
@@ -47,7 +49,7 @@ fn ext_143_the_helper_says_hello_with_the_importers_feature_and_answers_a_ping()
     assert!(answer.is_ok());
     let (answer, _) = call(&mut host, 3, "sync", json!({}));
     assert_eq!(answer.unwrap_err().code, METHOD_NOT_FOUND);
-    let (answer, _) = call(&mut host, 4, methods::HELLO, json!({"protocol": ["7.0"]}));
+    let (answer, _) = call(&mut host, 4, methods::HELLO, serde_json::to_value(Hello::new(vec![ProtocolVersion::new(7, 0)], &[])).unwrap());
     assert_eq!(answer.unwrap_err().code, NO_COMMON_VERSION);
     drop(host);
     thread.join().unwrap().unwrap();
@@ -107,4 +109,23 @@ fn ext_146_a_run_that_cannot_read_its_input_answers_with_the_reason() {
     assert!(answer.is_ok());
     drop(host);
     thread.join().unwrap().unwrap();
+}
+
+// spec: EXT-252, EXT-254
+#[test]
+fn ext_254_dokuwiki_conforms() {
+    let mut manifest: Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    // the shipped file names no target: the build adds it for each platform
+    manifest.targets.push("x86_64-unknown-linux-gnu".into());
+    let subject = Subject {
+        id: crate::ID.into(),
+        start: Box::new(|| {
+            Helper::in_process(|reader, writer| {
+                let _ = serve(reader, writer);
+            })
+        }),
+        manifest,
+        retry: RetryPolicy::DEFAULT,
+    };
+    assert_conforms(&subject);
 }

@@ -4,8 +4,8 @@
 //! longer than [`MAX_STATES`] give no key, never a panic.
 
 use crate::client::{Client, Ticket};
-use crate::host::Host;
 use serde_json::Value;
+use shale_addon_sdk::host::Host;
 use std::collections::HashMap;
 
 /// The most states read from the list (a Zammad has about a dozen).

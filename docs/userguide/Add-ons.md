@@ -17,7 +17,7 @@ This is not the **browser extension** of the [[Web clipper]], which is a part of
 
 Each add-on has one entry:
 
-- **The name and version**, with a box that switches it on or off. An add-on is **off** until you turn it on, and an add-on
+- **The name and version** (an add-on that comes with Shale has Shale's own version, so everything is up to date together), with a box that switches it on or off. An add-on is **off** until you turn it on, and an add-on
   that is off never starts.
 - **Its state**: *off*; *on, starts when something needs it*; *starting*; *running*; *stopped, starting again* (it stopped
   and Shale is starting it again); *switched off after it kept stopping*; or *not started*.

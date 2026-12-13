@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 // The POSIX TZ rule and the calendar arithmetic it needs live in the protocol crate (EXT-099): one copy.
-use shale_source_protocol::tzrule::Rule;
-pub use shale_source_protocol::tzrule::{civil_from_days, days_from_civil, days_in_month, weekday};
+use shale_tzrule::Rule;
+pub use shale_tzrule::{civil_from_days, days_from_civil, days_in_month, weekday};
 
 /// The day number of `2026-11-12` (a valid civil date), else none.
 pub fn parse_ymd(s: &str) -> Option<i64> {
