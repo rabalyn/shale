@@ -76,16 +76,16 @@ fn a_request_carries_the_account_the_method_the_headers_and_the_body_and_no_logi
     let mut host = FakeHost::with_calendar();
     let r = Dav::new("acct").xml(&mut host, "PROPFIND", &format!("{SERVER}{CAL}"), "0", "<x/>").unwrap();
     assert_eq!(r.status, 207);
-    let sent = &host.sent[0];
+    let sent = host.sent().remove(0);
     assert_eq!((sent.account.as_str(), sent.method.as_str(), sent.body.as_deref(), sent.follow, sent.to_blob), ("acct", "PROPFIND", Some("<x/>"), true, false));
     let header = |n: &str| sent.headers.iter().find(|h| h.name == n).map(|h| h.value.as_str());
     assert_eq!((header("Depth"), header("Content-Type"), header("User-Agent")), (Some("0"), Some("application/xml; charset=utf-8"), Some("Shale")));
     assert!(sent.headers.iter().all(|h| !h.name.eq_ignore_ascii_case("authorization")), "the host adds the login");
     // a body-less request sends no body
     Dav::new("acct").send(&mut host, "GET", &format!("{SERVER}{CAL}x.ics"), &[], "").unwrap();
-    assert_eq!(host.sent[1].body, None);
+    assert_eq!(host.sent()[1].body, None);
     // the server accepted the login the host added; a wrong one is a 401, an answer like any other
-    host.password = format!("{PASSWORD}x");
+    host.set_password(&format!("{PASSWORD}x"));
     assert_eq!(Dav::new("acct").send(&mut host, "GET", &format!("{SERVER}{CAL}x.ics"), &[], "").unwrap().status, 401);
 }
 
@@ -93,14 +93,14 @@ fn a_request_carries_the_account_the_method_the_headers_and_the_body_and_no_logi
 #[test]
 fn the_version_tag_of_an_answer_is_cleaned_and_a_missing_one_is_none() {
     let mut host = FakeHost::with_calendar();
-    host.dav.write(CAL, "a.ics", &ics("a", "A", "20261113"));
+    host.dav().write(CAL, "a.ics", &ics("a", "A", "20261113"));
     let r = Dav::new("acct").send(&mut host, "GET", &format!("{SERVER}{CAL}a.ics"), &[], "").unwrap();
     assert_eq!((r.status, r.etag.as_deref()), (200, Some("\"e1\"")));
-    host.dav.script("GET", "", Reply::Status(200, vec![("etag".into(), "\"x\"\r\nX-Evil: 1".into())], "t".into()));
+    host.dav().script("GET", "", Reply::Status(200, vec![("etag".into(), "\"x\"\r\nX-Evil: 1".into())], "t".into()));
     let r = Dav::new("acct").send(&mut host, "GET", &format!("{SERVER}{CAL}a.ics"), &[], "").unwrap();
     assert_eq!(r.etag, None, "a tag with a control character is not taken");
-    host.dav.no_etags = true;
-    host.dav.write(CAL, "b.ics", &ics("b", "B", "20261113"));
+    host.dav().no_etags = true;
+    host.dav().write(CAL, "b.ics", &ics("b", "B", "20261113"));
     let r = Dav::new("acct").send(&mut host, "GET", &format!("{SERVER}{CAL}b.ics"), &[], "").unwrap();
     assert_eq!(r.etag, None);
 }
@@ -113,23 +113,23 @@ fn big_event() -> String {
 #[test]
 fn an_answer_of_more_than_one_line_is_read_in_chunks_and_checked() {
     let mut host = FakeHost::with_calendar();
-    host.dav.write(CAL, "big.ics", &big_event());
+    host.dav().write(CAL, "big.ics", &big_event());
     let url = format!("{SERVER}{CAL}big.ics");
     let r = Dav::new("acct").send(&mut host, "GET", &url, &[], "").unwrap();
     assert_eq!(r.body, big_event());
-    assert_eq!(host.reads.len(), 2, "700 000 bytes are two chunks of at most 512 KiB: {:?}", host.reads);
-    assert_eq!(host.reads[1].1, shale_source_protocol::MAX_READ_CHUNK as u64, "the second read starts where the first ended");
+    assert_eq!(host.reads().len(), 2, "700 000 bytes are two chunks of at most 512 KiB: {:?}", host.reads());
+    assert_eq!(host.reads()[1].1, shale_source_protocol::MAX_READ_CHUNK as u64, "the second read starts where the first ended");
     // a body that was changed on the way is an error and never half an answer
-    host.damage = Damage::Flip;
+    host.set_damage(Damage::Flip);
     let err = Dav::new("acct").send(&mut host, "GET", &url, &[], "").unwrap_err();
     assert!(err.message.contains("not what the host announced"), "{err:?}");
     assert!(!err.lost);
     // a host that keeps nothing (no `http-read`) sends it whole
     let mut host = FakeHost::with_calendar();
-    host.large_answers = false;
-    host.dav.write(CAL, "big.ics", &big_event());
+    host.set_large_answers(false);
+    host.dav().write(CAL, "big.ics", &big_event());
     assert_eq!(Dav::new("acct").send(&mut host, "GET", &url, &[], "").unwrap().body, big_event());
-    assert!(host.reads.is_empty());
+    assert!(host.reads().is_empty());
 }
 
 // spec: EXT-084
