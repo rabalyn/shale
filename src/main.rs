@@ -432,7 +432,7 @@ fn window(size: [f32; 2]) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default().with_title("Shale").with_app_id("shale").with_icon(icon()).with_inner_size(size).with_min_inner_size(MIN_WINDOW)
 }
 
-const USAGE: &str = "usage: shale [<folder> | --vault <folder>] [(--screenshot <file.png> | --record <file.webm>) [--view <name>] [--size WIDTHxHEIGHT] [--keys <script>] [--result <file.json>] [--events <file.jsonl> [--events-content]]] [--overlay keys]\n       shale <command> [<arguments>] [<options>]   (shale help lists the commands: export pdf, export site, publish site, vault check, update check, sync status)";
+const USAGE: &str = "usage: shale [<folder> | --vault <folder>] [(--screenshot <file.png> | --record <file.webm>) [--view <name>] [--size WIDTHxHEIGHT] [--keys <script>] [--record-limit <seconds>] [--result <file.json>] [--events <file.jsonl> [--events-content]]] [--overlay keys]\n       shale <command> [<arguments>] [<options>]   (shale help lists the commands: export pdf, export site, publish site, vault check, update check, sync status)";
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq)]
@@ -455,6 +455,8 @@ struct Cli {
     events_content: bool,
     /// `--overlay keys`: show the keys pressed at the bottom right of the window, in any run (KEY-082)
     overlay_keys: bool,
+    /// `--record-limit <seconds>`: how long a recording may be before the run fails (DEV-144)
+    record_limit: Option<u32>,
     /// `--restarted`: started by an update's "Restart now"; waits for the old Shale to end (UPD-019)
     restarted: bool,
 }
@@ -477,7 +479,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Parsed {
 }
 
 fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
-    let mut cli = Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, overlay_keys: false, restarted: false };
+    let mut cli = Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, overlay_keys: false, record_limit: None, restarted: false };
     let mut args = args.into_iter();
     while let Some(opt) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{opt} needs a value"));
@@ -489,6 +491,11 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
                     return Err(format!("--record needs a file name ending in .webm, not {v}"));
                 }
                 cli.record = Some(PathBuf::from(v));
+            }
+            "--record-limit" => {
+                let v = value()?;
+                let secs = v.parse::<u32>().ok().filter(|s| (1..=recorder::MAX_LIMIT_SECS).contains(s));
+                cli.record_limit = Some(secs.ok_or_else(|| format!("--record-limit needs a number of seconds from 1 to {}, not {v}", recorder::MAX_LIMIT_SECS))?);
             }
             "--restarted" => cli.restarted = true,
             "--vault" => cli.vault = Some(PathBuf::from(value()?)),
@@ -519,6 +526,9 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     if cli.result.is_some() && cli.screenshot.is_none() && cli.record.is_none() {
         return Err("--result goes with --screenshot or --record".into());
     }
+    if cli.record_limit.is_some() && cli.record.is_none() {
+        return Err("--record-limit goes with --record".into());
+    }
     if cli.events.is_some() && cli.screenshot.is_none() && cli.record.is_none() {
         return Err("--events goes with --screenshot or --record".into());
     }
@@ -530,12 +540,15 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
 }
 
 /// The app of this run, with the `--result` file (DEV-083) and the `--events` file (DEV-137) if they were asked for.
-fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Option<instance::Handover>, result: Option<PathBuf>, events: Option<(PathBuf, bool)>, overlay_keys: bool) -> app::ShaleApp {
+fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Option<instance::Handover>, result: Option<PathBuf>, events: Option<(PathBuf, bool)>, overlay_keys: bool, record_limit: Option<u32>) -> app::ShaleApp {
     let mut app = app::ShaleApp::new(cc, opts, handover);
     if overlay_keys {
         app.show_key_overlay();
     }
     app.set_script_result(result);
+    if let Some(seconds) = record_limit {
+        app.set_record_limit(seconds);
+    }
     if let Some((path, content)) = events {
         app.start_events_file(&path, content);
     }
@@ -644,7 +657,7 @@ fn main() -> eframe::Result {
             std::process::exit(code);
         }
     }
-    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, overlay_keys, restarted } = match parse_args(std::env::args().skip(1)) {
+    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, overlay_keys, record_limit, restarted } = match parse_args(std::env::args().skip(1)) {
         Parsed::Run(cli) => cli,
         Parsed::Help => {
             println!("{USAGE}");
@@ -728,11 +741,11 @@ fn main() -> eframe::Result {
         // before the clipboard helper starts (see wl_drop).
         let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build().map_err(eframe::Error::WinitEventLoop)?;
         import::wl_drop::attach(&event_loop);
-        let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys)))), &event_loop);
+        let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys, record_limit)))), &event_loop);
         event_loop.run_app(&mut app).map_err(eframe::Error::WinitEventLoop)
     }
     #[cfg(not(target_os = "linux"))]
-    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys)))))
+    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys, record_limit)))))
 }
 
 #[cfg(test)]
@@ -853,10 +866,22 @@ mod tests {
         assert_eq!(bad(&["--overlay"]), "--overlay needs a value");
     }
 
+    // spec: DEV-144
+    #[test]
+    fn dev_144_record_limit_is_seconds_from_1_to_1800_and_goes_with_record() {
+        assert_eq!(cli(parse(&["--record", "c.webm"])).record_limit, None);
+        assert_eq!(cli(parse(&["--record", "c.webm", "--record-limit", "600"])).record_limit, Some(600));
+        assert_eq!(cli(parse(&["--record", "c.webm", "--record-limit", "1800", "--size", "1920x1080"])).size, [1920.0, 1080.0]);
+        for wrong in ["0", "1801", "x", "-5", "1.5"] {
+            assert!(bad(&["--record", "c.webm", "--record-limit", wrong]).contains("--record-limit needs a number of seconds from 1 to 1800"), "{wrong}");
+        }
+        assert_eq!(bad(&["--screenshot", "o.png", "--record-limit", "90"]), "--record-limit goes with --record");
+    }
+
     // spec: BUILD-019
     #[test]
     fn an_option_needs_its_value() {
-        for o in ["--screenshot", "--record", "--vault", "--view", "--keys", "--size", "--result", "--events"] {
+        for o in ["--screenshot", "--record", "--vault", "--view", "--keys", "--size", "--result", "--events", "--record-limit"] {
             assert_eq!(bad(&[o]), format!("{o} needs a value"));
         }
     }
@@ -872,14 +897,14 @@ mod tests {
     // spec: DEV-013
     #[test]
     fn no_arguments_start_with_the_defaults() {
-        assert_eq!(cli(parse(&[])), Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, overlay_keys: false, restarted: false });
+        assert_eq!(cli(parse(&[])), Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, overlay_keys: false, record_limit: None, restarted: false });
     }
 
     // spec: DEV-013
     #[test]
     fn every_option_is_read() {
         let c = cli(parse(&["--vault", "/v", "--screenshot", "out.png", "--view", "tasks", "--keys", "key:Down|key:Tab", "--size", "1400x900"]));
-        assert_eq!(c, Cli { screenshot: Some("out.png".into()), record: None, vault: Some("/v".into()), view: Some("tasks".into()), keys: Some("key:Down|key:Tab".into()), size: [1400.0, 900.0], result: None, events: None, events_content: false, overlay_keys: false, restarted: false });
+        assert_eq!(c, Cli { screenshot: Some("out.png".into()), record: None, vault: Some("/v".into()), view: Some("tasks".into()), keys: Some("key:Down|key:Tab".into()), size: [1400.0, 900.0], result: None, events: None, events_content: false, overlay_keys: false, record_limit: None, restarted: false });
     }
 
     // spec: DEV-013, BUILD-019

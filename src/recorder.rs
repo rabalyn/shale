@@ -10,6 +10,11 @@ use std::thread::JoinHandle;
 /// The frame rate of every clip: one app frame is 1/30 s of clip time.
 pub const FPS: u32 = 30;
 
+/// A clip longer than this many seconds (a minute) is a script that does not end: the run fails, unless `--record-limit` allows more (DEV-144).
+pub const DEFAULT_LIMIT_SECS: u32 = 60;
+/// The most seconds `--record-limit` allows (half an hour).
+pub const MAX_LIMIT_SECS: u32 = 1800;
+
 /// The program that encodes (BUILD-018: reported in words when it is missing).
 pub const FFMPEG: &str = "ffmpeg";
 

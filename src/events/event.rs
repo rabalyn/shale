@@ -218,7 +218,7 @@ pub enum Event {
 }
 
 /// The steps that carry typed text or other data of their own: only their verb and length are logged without content.
-const DATA_STEPS: [&str; 4] = ["text", "dropdata", "write-config", "spawn-mcp"];
+const DATA_STEPS: [&str; 6] = ["text", "type", "say", "dropdata", "write-config", "spawn-mcp"];
 
 impl Event {
     /// The event of a script step as written (DEV-133): a step that types or carries data is its verb and `len` unless `content`.

@@ -342,3 +342,13 @@ fn dev_158_the_window_shows_the_lines_as_they_are_copied_and_copy_and_close_work
     w.hl.click(&mut w.app, close, egui::PointerButton::Primary);
     assert!(!w.app.recent.window);
 }
+
+// spec: DEV-133, DEV-141
+#[test]
+fn dev_141_a_type_or_say_step_is_logged_as_its_verb_and_length_unless_the_run_has_content() {
+    use crate::events::Event;
+    assert_eq!(Event::step(3, "type:secret words", false), Event::Step { index: 3, step: "type:".into(), len: Some(12) });
+    assert_eq!(Event::step(4, "say:Open a link", false), Event::Step { index: 4, step: "say:".into(), len: Some(11) });
+    assert_eq!(Event::step(3, "type:secret words", true), Event::step(3, "type:secret words", true));
+    assert_eq!(Event::step(5, "pace:type=2", false), Event::step(5, "pace:type=2", false));
+}
