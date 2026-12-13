@@ -390,7 +390,7 @@ impl Duo {
 
     /// A press on a char both editors show, the wheel `dy` points with the button down, a release where the pointer is: a drag across the
     /// note. The char pressed on, if there was one.
-    fn drag(&mut self, pick: usize, dy: f32) -> Option<usize> {
+    pub(super) fn drag(&mut self, pick: usize, dy: f32) -> Option<usize> {
         let c = self.part.1.view.as_ref()?.char_at(Pos2::new(100.0, 80.0 + (pick % 200) as f32));
         let at = |s: &(Rig, NoteEditor, String)| s.1.view.as_ref().and_then(|v| v.char_rect(c)).map(|r| r.center()).filter(|p| p.y > 30.0 && p.y < s.0.height - 30.0);
         let (pw, pp) = (at(&self.whole)?, at(&self.part)?);
@@ -582,6 +582,55 @@ fn edit_253_the_window_answers_as_the_whole_note_does_for_seeded_events() {
     }
     // at least 5% of the steps are made while the text box shows a part of the note
     assert!(partial_steps * 20 > seeds as usize * steps, "the text box showed a part of the note in {partial_steps} of {} steps", seeds as usize * steps);
+}
+
+/// The place on the screen of the cursor of the note, in the whole-note editor and in the window.
+fn cursor_places(duo: &Duo) -> [Option<Rect>; 2] {
+    let at = |whole: bool| {
+        let s = if whole { &duo.whole } else { &duo.part };
+        duo.selection(whole).and_then(|(c, _)| s.1.view.as_ref().and_then(|v| v.char_rect(c)))
+    };
+    [at(true), at(false)]
+}
+
+// spec: EDIT-299
+#[test]
+fn edit_299_a_key_with_a_far_cursor_and_a_drag_from_there_end_where_the_whole_note_ends() {
+    // (the cursor in permille of the note, the wheel away from it, the wheel back toward it: a view below the cursor)
+    let scenes = [(5, 5600.0, 0.0), (5, 3000.0, 0.0)];
+    for seed in [8, 3] {
+        for (permille, away, back) in scenes {
+            for key_event in [key(Key::Enter, Modifiers::NONE), Event::Text("q".into())] {
+                let mut duo = Duo::new(&format!("edge{seed}"), generated_note_with(seed, test_lines(), rich_notes()), 360.0, false);
+                let at = duo.whole.2.chars().count() * permille / 1000;
+                duo.place(at);
+                for dy in [away, back].into_iter().filter(|dy| *dy != 0.0) {
+                    duo.wheel(dy);
+                    duo.settle();
+                }
+                // a key that acts on a cursor that is far from the view: the view goes to the cursor, to the edge it came to
+                duo.step(vec![key_event]);
+                duo.settle();
+                let what = format!("seed {seed}, cursor at {at}, wheel {away} and {back}");
+                assert_eq!(difference(&duo), None, "{what}");
+                let [a, b] = cursor_places(&duo);
+                let (a, b) = (a.expect("the whole note shows its cursor"), b.expect("the window shows its cursor"));
+                assert!((a.min - b.min).abs().max_elem() < 0.6, "{what}: the cursor is at {a:?} in the whole note and at {b:?} in the window");
+                // and a click then a drag far below the view ends at the same char in both (once every block is measured again: the wheel
+                // is in points, and the heights of blocks that are not measured yet are estimates, EDIT-250)
+                for _ in 0..4000 {
+                    if duo.part.1.win.blocks().all_measured() {
+                        break;
+                    }
+                    duo.step(vec![]);
+                }
+                duo.settle();
+                let from = duo.drag(41944, 1281.0);
+                duo.settle();
+                assert_eq!(difference(&duo), None, "{what}: a drag from the char {from:?}");
+            }
+        }
+    }
 }
 
 /// A note editor on its own, in a scroll area of `height` points.
