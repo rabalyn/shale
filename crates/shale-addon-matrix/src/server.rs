@@ -1,23 +1,19 @@
-//! The helper's side of the protocol (EXT-003, EXT-004, EXT-162, EXT-178): `ssp/hello`, `ssp/ping`, `tasks/cancel`, and the chat requests, which the
-//! [`Service`](crate::service::Service) answers. The main thread reads the host's lines; a request runs on a thread of its own, so a request
-//! that waits (a media file, a sign-in) never holds up the next one, and its answer is written from there. What the add-on asks of the host
-//! (`net/allow`) is a request of its own whose answer the reader routes back.
+//! The helper's side of the protocol (EXT-003, EXT-004, EXT-162, EXT-178, EXT-254): the request loop is the SDK's ([`shale_addon_sdk::threaded`]: `ssp/hello`,
+//! `ssp/ping`, `tasks/cancel`, a request on a thread of its own so that one that waits, a media file or a sign-in, never holds up the next one), and the
+//! chat requests are answered by the [`Service`](crate::service::Service). What the add-on asks of the host (`net/allow`) is a request of its own whose
+//! answer the SDK's reader routes back ([`request_async`] waits for it in async code).
 
 use crate::net::Route;
 use crate::service::Service;
-use serde_json::{json, Value};
-use shale_source_protocol::framing::{FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND};
-use shale_source_protocol::transport::Endpoint;
-use shale_source_protocol::{feature, methods, ExtensionInfo, Hello, ProtocolVersion};
-use std::collections::HashMap;
+use shale_addon_sdk::hello::{self, V1_2};
+use shale_addon_sdk::threaded::{self, Answer, Call, Handled, Options};
+use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
+use shale_source_protocol::{feature, Hello};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
-}
+pub use shale_addon_sdk::threaded::Outbox;
 
 /// A fingerprint of the manifest the helper is built with: the host sees when it changed (EXT-004).
 fn manifest_hash() -> String {
@@ -29,58 +25,31 @@ fn manifest_hash() -> String {
 pub fn hello() -> Hello {
     let mut features: Vec<&str> = feature::V1_2.to_vec();
     features.push(feature::ACCOUNT_SCHEMA);
-    let mut h = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], &features);
-    h.extension = Some(ExtensionInfo { id: crate::ID.into(), version: env!("CARGO_PKG_VERSION").into(), manifest_hash: manifest_hash() });
-    h
+    hello::hello(crate::ID, env!("CARGO_PKG_VERSION"), &manifest_hash(), &V1_2, &features)
 }
 
-type Answer = Result<Value, RpcError>;
-
-/// What the helper writes to the host: notifications, answers and requests of its own.
-pub struct Outbox {
-    out: Mutex<Endpoint<std::io::Empty, Box<dyn Write + Send>>>,
-    next_id: AtomicI64,
-    pending: Mutex<HashMap<i64, tokio::sync::oneshot::Sender<Answer>>>,
+/// A request to the host from async code: the SDK calls back with the answer once its reader routed it, which wakes the task that waits here.
+pub async fn request_async(out: &Outbox, method: &str, params: impl serde::Serialize) -> Answer {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    out.request_with(method, params, move |answer| {
+        let _ = tx.send(answer);
+    });
+    rx.await.unwrap_or_else(|_| Err(RpcError::new(INTERNAL_ERROR, "the host closed the connection")))
 }
 
-impl Outbox {
-    pub fn new(writer: Box<dyn Write + Send>) -> Outbox {
-        Outbox { out: Mutex::new(Endpoint::new(std::io::empty(), writer)), next_id: AtomicI64::new(1), pending: Mutex::new(HashMap::new()) }
+/// The chat service as the SDK's loop sees it.
+pub(crate) struct Matrix(pub(crate) Arc<Service>);
+
+impl threaded::Service for Matrix {
+    fn hello(&self) -> Hello {
+        hello()
     }
 
-    fn send(&self, message: &Message) {
-        // a host that is gone has nobody to tell
-        let _ = lock(&self.out).send(message);
-    }
-
-    /// A notification to the host.
-    pub fn notify(&self, method: &str, params: impl serde::Serialize) {
-        self.send(&Message::notification(method, params));
-    }
-
-    /// A request to the host; its answer comes when the reader has routed it back ([`Outbox::answered`]).
-    pub async fn request(&self, method: &str, params: impl serde::Serialize) -> Answer {
-        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        lock(&self.pending).insert(id, tx);
-        self.send(&Message::request(id, method, params));
-        rx.await.unwrap_or_else(|_| Err(RpcError::new(INTERNAL_ERROR, "the host closed the connection")))
-    }
-
-    /// The answer of the host to one of our requests: whoever waits for it is told. An id that is not waiting is ignored.
-    pub(crate) fn answered(&self, id: &Id, outcome: Answer) {
-        if let Id::Number(n) = id {
-            if let Some(waiting) = lock(&self.pending).remove(n) {
-                let _ = waiting.send(outcome);
-            }
+    fn handle(&self, call: Call) -> Handled {
+        match self.0.handle(&call.method, &call.params) {
+            Some(outcome) => Handled::Answer(outcome),
+            None => Handled::Unknown,
         }
-    }
-
-    fn reply(&self, id: Id, outcome: Answer) {
-        self.send(&match outcome {
-            Ok(v) => Message::ok(id, v),
-            Err(e) => Message::err(id, e),
-        });
     }
 }
 
@@ -106,41 +75,11 @@ pub fn serve<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, ro
 pub fn serve_with<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, route: Route, resolver: Arc<dyn crate::net::Resolver>) -> Result<(), String> {
     let out = Arc::new(Outbox::new(writer));
     let service = Service::start_with(out.clone(), dir, route, resolver)?;
-    let mut input = Endpoint::new(reader, std::io::sink());
-    loop {
-        let message = match input.recv() {
-            Ok(Some(m)) => m,
-            Ok(None) | Err(FrameError::Io(_)) => break,
-            // a line that cannot be read is skipped
-            Err(_) => continue,
-        };
-        match message {
-            Message::Response(r) => out.answered(&r.id, r.outcome),
-            Message::Notification(_) => {}
-            Message::Request(r) => dispatch(&service, &out, r),
-        }
-    }
+    // a request of its own thread: a media file or a sign-in may wait for minutes
+    let options = Options { thread_name: "shale-matrix-request".into(), stack_size: None };
+    threaded::serve(reader, &out, &Arc::new(Matrix(service.clone())), &options);
     service.shutdown();
     Ok(())
-}
-
-fn dispatch(service: &Arc<Service>, out: &Arc<Outbox>, r: Request) {
-    match r.method.as_str() {
-        methods::HELLO => out.reply(r.id, serde_json::to_value(hello()).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))),
-        methods::PING | methods::TASKS_CANCEL => out.reply(r.id, Ok(json!({}))),
-        method => {
-            let (service, out, method, id) = (service.clone(), out.clone(), method.to_string(), r.id.clone());
-            let (failed_out, failed_id) = (out.clone(), r.id.clone());
-            // a request of its own thread: a media file or a sign-in may wait for minutes
-            let spawned = std::thread::Builder::new().name("shale-matrix-request".into()).spawn(move || {
-                let outcome = service.handle(&method, &r.params).unwrap_or_else(|| Err(RpcError::new(METHOD_NOT_FOUND, format!("no method {method}"))));
-                out.reply(id, outcome);
-            });
-            if let Err(e) = spawned {
-                failed_out.reply(failed_id, Err(RpcError::new(INTERNAL_ERROR, format!("the request could not be started: {e}"))));
-            }
-        }
-    }
 }
 
 #[cfg(test)]
