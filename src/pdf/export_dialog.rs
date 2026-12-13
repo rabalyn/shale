@@ -101,6 +101,9 @@ pub struct ExportDialog {
     pub open_addon_asked: Option<String>,
     /// the link "Number headings…" of the line about unnumbered headings was clicked: the id of the setting (`settings::registry`) for the window to open Settings at (BOOK-033)
     pub open_setting_asked: Option<&'static str>,
+    /// What the note's own `numbered-headings:` says, for the dialog of a single note: it decides the numbering of the note, whatever the setting says
+    /// (a book's is not read, BOOK-006); none for a folder, a board and a note that has no such property (BOOK-033)
+    pub numbering_property: Option<bool>,
     /// screen rect of every control (used by the UI tests)
     pub rects: Vec<(String, Rect)>,
 }
@@ -227,6 +230,7 @@ impl ExportDialog {
             typst_missing: None,
             open_addon_asked: None,
             open_setting_asked: None,
+            numbering_property: None,
             rects: vec![],
         }
     }
@@ -360,23 +364,29 @@ impl ExportDialog {
 pub const NUMBER_HEADINGS_SETTING: &str = "editor.numbered_headings";
 
 /// The line the export shows while its headings are not numbered, and what it comes to in the engine of the dialog (BOOK-033).
-pub fn numbering_line(engine: ExportEngine, book: bool) -> String {
+pub fn numbering_line(engine: ExportEngine, book: bool, own: bool) -> String {
     let what = match engine {
         ExportEngine::Latex | ExportEngine::Typst if book => " References name the chapter, figures are counted on.",
         ExportEngine::Latex | ExportEngine::Typst => " References name the heading.",
         _ => "",
     };
-    format!("Headings are not numbered.{what} This starts from the setting Number headings.")
+    if own {
+        format!("Headings are not numbered: this note's property numbered-headings is false.{what}")
+    } else {
+        format!("Headings are not numbered.{what} This starts from the setting Number headings.")
+    }
 }
 
 /// While the headings are not numbered (the setting of CFG-042 starts every export of a note or a folder), a line says so with a link to the setting (BOOK-033).
 fn numbering_note(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
-    if d.drawing || d.opts.numbered_headings {
+    // a note's own property decides for the note, the setting for everything else
+    let own = d.numbering_property.filter(|_| d.book.is_none());
+    if d.drawing || own.unwrap_or(d.opts.numbered_headings) {
         return;
     }
     ui.horizontal_wrapped(|ui| {
-        rec("numbering-note", ui.label(muted(&numbering_line(d.engine, d.book.is_some()))));
-        if rec("numbering-setting", crate::clickable::pointer(ui.link("Number headings…"))).clicked() {
+        rec("numbering-note", ui.label(muted(&numbering_line(d.engine, d.book.is_some(), own.is_some()))));
+        if own.is_none() && rec("numbering-setting", crate::clickable::pointer(ui.link("Number headings…"))).clicked() {
             d.open_setting_asked = Some(NUMBER_HEADINGS_SETTING);
         }
     });
@@ -859,9 +869,22 @@ mod tests {
         assert_eq!(d.open_setting_asked.take(), Some("editor.numbered_headings"), "the window is told to open Settings at the setting");
         assert!(crate::settings::registry::entry(NUMBER_HEADINGS_SETTING).is_some(), "the id is a row of the table");
         // the words follow the engine
-        assert!(numbering_line(ExportEngine::Latex, true).contains("References name the chapter, figures are counted on."));
-        assert!(!numbering_line(ExportEngine::Builtin, false).contains("References"));
-        assert!(numbering_line(ExportEngine::Builtin, false).contains("starts from the setting Number headings"));
+        assert!(numbering_line(ExportEngine::Latex, true, false).contains("References name the chapter, figures are counted on."));
+        assert!(!numbering_line(ExportEngine::Builtin, false, false).contains("References"));
+        assert!(numbering_line(ExportEngine::Builtin, false, false).contains("starts from the setting Number headings"));
+        // the note's own property is the other source: it says so and has no link to the setting; it also beats a setting that is off
+        let (mut h, mut d) = setup(false);
+        d.numbering_property = Some(false);
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(d.rects.iter().any(|r| r.0 == "numbering-note") && d.rects.iter().all(|r| r.0 != "numbering-setting"), "the line, no link: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        assert!(numbering_line(ExportEngine::Latex, false, true).contains("this note's property numbered-headings is false"));
+        let (mut h, mut d) = setup(false);
+        d.opts.numbered_headings = false;
+        d.numbering_property = Some(true);
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(d.rects.iter().all(|r| r.0 != "numbering-note"), "the note numbers its headings whatever the setting says");
         // a drawing has no headings
         let (_, drawing) = setup(true);
         assert!(drawing.rects.iter().all(|r| r.0 != "numbering-note"));

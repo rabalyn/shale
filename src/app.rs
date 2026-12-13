@@ -3356,6 +3356,10 @@ impl ShaleApp {
         let path = v.root.join("exports").join(format!("{name}.pdf"));
         let mut dialog = crate::pdf::export_dialog::ExportDialog::new(rel.to_path_buf(), drawing, name, opts, path).with_busy(&self.busy);
         if !drawing {
+            // the note's own `numbered-headings:` decides for the note, and the dialog says so (BOOK-033)
+            dialog.numbering_property = crate::markdown::numbered_headings_property(&self.note_text(rel));
+        }
+        if !drawing {
             // the dialog says which fonts the note gets (PDF-019), so the fonts are looked up (JOB-040)
             self.font_scan.request();
             let (title, root) = (f.title(), v.root.clone());

@@ -354,3 +354,20 @@ fn book_033_open_setting_lands_on_the_tab_of_the_entry_and_pulses_its_row() {
     assert_eq!(w.current(), Some(SettingsTab::Editor));
     assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("editor.numbered_headings"), "the row pulses");
 }
+
+// spec: BOOK-033
+#[test]
+fn book_033_the_link_of_the_line_in_the_dialog_of_a_board_opens_settings_at_the_setting() {
+    let mut w = W::new("board-link", with_settings("pages-book-033-board", &everything()), &[], SettingsTab::Vault);
+    w.app.cfg.numbered_headings = false;
+    w.app.modal = None;
+    // the dialog of a board is made at another place than the others (`open_export_board_dialog`) and shown by the same frame
+    w.app.open_export_board_dialog(std::path::Path::new("A.md"));
+    w.hl.frames(&mut w.app, 4);
+    assert!(matches!(w.app.modal, Some(Modal::Export(_))), "the export dialog is open");
+    let link = w.hl.find_label(&mut w.app, "Number headings…");
+    w.hl.click(&mut w.app, link.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 4);
+    assert_eq!(w.current(), Some(SettingsTab::Editor), "Settings at the Editor tab");
+    assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("editor.numbered_headings"));
+}

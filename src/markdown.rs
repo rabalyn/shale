@@ -1523,6 +1523,27 @@ pub fn is_chat_note(text: &str) -> bool {
     front_matter_values(text).into_iter().any(|(k, v)| k == "type" && v.iter().any(|t| t.trim().trim_matches('"').starts_with("chat-")))
 }
 
+/// What the front matter's `numbered-headings:` says (`true`/`false`, `yes`/`no`); none when it has none or says something else.
+pub fn numbered_headings_property(text: &str) -> Option<bool> {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return None;
+    }
+    for l in lines {
+        if l.trim() == "---" {
+            break;
+        }
+        if let Some(v) = l.strip_prefix("numbered-headings:") {
+            match v.trim().trim_matches(|c| c == '"' || c == '\'').to_lowercase().as_str() {
+                "true" | "yes" => return Some(true),
+                "false" | "no" => return Some(false),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// Whether the headings of this note are numbered: the front matter's `numbered-headings:`
 /// (`true`/`false`, `yes`/`no`) when it has one, else no for a note of the chat archive (CHAT-432),
 /// else `vault_default` (CFG-042).
