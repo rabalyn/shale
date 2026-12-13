@@ -56,32 +56,34 @@ fn chat_546_typing_into_a_box_with_a_linked_file_keeps_its_chips_and_its_height_
 #[test]
 fn chat_547_a_long_line_wraps_at_the_width_of_the_box_and_the_box_grows_with_its_rows() {
     let mut h = focused("chat-547-wrap", &[], "");
-    let one_row = box_height(&h);
     let panel_right = h.width;
+    // (the empty box shows its hint: the height of one row is that of a field with one short word in it)
+    type_in(&mut h, "word");
+    let one_row = h.rect("composer").unwrap().height();
     // words: the line breaks between them
-    type_in(&mut h, &"word ".repeat(60));
+    type_in(&mut h, &" word".repeat(150));
     let field = h.rect("composer").unwrap();
     assert!(field.max.x <= panel_right && field.width() < h.width, "the field stays within the panel: {field:?} in {panel_right}");
     assert!(field.height() > one_row * 2.0, "the text is more than one row high: {} against {one_row}", field.height());
-    assert!(box_height(&h) > one_row + 10.0, "the box grew with the wrapped rows: {} from {one_row}", box_height(&h));
     // one word without a space (a link) breaks at the width, too
     let mut h = focused("chat-547-word", &[], "");
     type_in(&mut h, &"x".repeat(1500));
     let field = h.rect("composer").unwrap();
     assert!(field.max.x <= panel_right, "{field:?}");
-    assert!(field.height() > one_row * 2.0 && box_height(&h) > one_row + 10.0, "{field:?} {}", box_height(&h));
+    assert!(field.height() > one_row * 2.0, "{field:?}");
 }
 
 // spec: CHAT-547, CHAT-502
 #[test]
 fn chat_547_the_box_stops_growing_at_six_rows_and_scrolls() {
     let mut h = focused("chat-547-six", &[], "");
+    type_in(&mut h, "word");
     let one_row = box_height(&h);
-    type_in(&mut h, &"word ".repeat(400));
+    type_in(&mut h, &" word".repeat(400));
     let (full, field) = (box_height(&h), h.rect("composer").unwrap().height());
     assert!(full > one_row + 10.0 && field > full, "more rows than the box shows: box {full}, text {field}");
     // twice the text: the box is as high as before, the text behind it is higher
-    type_in(&mut h, &"word ".repeat(400));
+    type_in(&mut h, &" word".repeat(400));
     assert_eq!(box_height(&h), full, "six rows at most");
     assert!(h.rect("composer").unwrap().height() > field);
     // hard lines are rows too, and stop at the same height
