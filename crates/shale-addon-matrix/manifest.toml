@@ -1,0 +1,36 @@
+# The manifest of the Matrix add-on (EXT-009, EXT-104, EXT-163, EXT-176, EXT-179): what the host reads at install and draws.
+# It asks for the network because the helper opens its own connections, and only to the account's hosts (EXT-173): on Linux through the host's
+# connection broker (the sandbox gives it no network of its own), on Windows and macOS in process. It asks for the sign-in with the browser
+# (`oauth`, EXT-168), for the notifications of the chat and for the archive of the chats as notes (EXT-169).
+id = "matrix"
+# the name the host shows
+name = "Matrix"
+version = "0.1.0"
+families = ["chat_event"]
+
+[protocol]
+min = "1.0"
+max = "1.2"
+
+[capabilities]
+network = true
+oauth = true
+notify = true
+archive = true
+
+# The fields of an account besides the host's own (EXT-104, EXT-176): the server or the user ID the person types, and the older single sign-on.
+# No password and no token is here: the browser has the password (CHAT-210) and the host keeps the session in the keyring (EXT-171).
+[account_schema]
+
+[[account_schema.fields]]
+id = "server"
+label = "Server or user ID"
+kind = "text"
+required = true
+help = "A user ID (@alice:example.org), a server name (example.org) or the address of a homeserver. You sign in in your browser: Shale never sees your password."
+
+[[account_schema.fields]]
+id = "legacy"
+label = "Use the older single sign-on"
+kind = "checkbox"
+help = "Only for a server whose account service does not work."

@@ -17,6 +17,11 @@ pub(super) struct Processes {
 
 impl Launchers for Processes {
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
+        // a chat helper has no network of its own: it reaches the account's servers through the connection broker (EXT-173)
+        #[cfg(unix)]
+        if crate::extension::chat::broker::brokered(id) {
+            return Ok(Box::new(crate::extension::chat::broker::BrokeredLauncher::new(id, helper, self.data_root.clone())));
+        }
         Ok(Box::new(ProcessLauncher::new(id, helper, self.data_root.clone())?.capabilities(caps)))
     }
 
@@ -36,13 +41,13 @@ impl Launchers for Processes {
     }
 }
 
-/// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux (EXT-107), the Zammad and CalDAV add-ons
-/// on Windows and macOS (temporary, #1046). The XWiki sink, the DokuWiki importer and the Typst engine run in process there too, each by its own launcher below.
+/// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux (EXT-107), the Zammad, CalDAV and Matrix add-ons
+/// on Windows and macOS (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer and the Typst engine run in process there too, each by its own launcher below.
 #[cfg(any(test, windows, target_os = "macos"))]
 pub fn in_process_ids() -> &'static [&'static str] {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        &[shale_addon_zammad::ID, shale_addon_caldav::ID]
+        &[shale_addon_zammad::ID, shale_addon_caldav::ID, shale_addon_matrix::ID]
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -64,6 +69,18 @@ impl Launchers for Mixed {
             return self.processes.launcher(id, helper, caps);
         }
         let dir = crate::extension::launch::work_dir(&self.processes.data_root, id);
+        // the Matrix add-on serves the protocol on in-process pipes like its helper does on stdio, in its own folder, with the program's checked resolver for the
+        // direct route (EXT-178): its keyring is the host's `account/session` and `account/open`, so no keyring is linked to it
+        if id == shale_addon_matrix::ID {
+            crate::extension::chat::hosts::hosts_for(id).set_in_process();
+            return Ok(Box::new(crate::extension::launch::InProcessPipes::new(move |reader, writer| {
+                let _ = std::fs::create_dir_all(&dir);
+                let resolver = std::sync::Arc::new(crate::extension::chat::inproc::CheckedResolver::default());
+                if let Err(e) = shale_addon_matrix::server::serve_with(reader, Box::new(writer), dir.clone(), shale_addon_matrix::net::Route::Direct, resolver) {
+                    tracing::warn!("the Matrix add-on ended: {e}");
+                }
+            })));
+        }
         if id == shale_addon_caldav::ID {
             return Ok(Box::new(crate::extension::launch::InProcessLauncher::new(move |mut end| {
                 if let Err(e) = shale_addon_caldav::server::serve(&mut end) {
@@ -138,7 +155,7 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert!(in_process_ids().is_empty(), "no fallback to in process on Linux");
         } else if cfg!(any(windows, target_os = "macos")) {
-            assert_eq!(in_process_ids(), ["zammad", "caldav"]);
+            assert_eq!(in_process_ids(), ["zammad", "caldav", "matrix"]);
         }
     }
 

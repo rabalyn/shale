@@ -1,0 +1,49 @@
+[package]
+name = "shale-addon-matrix"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The Matrix add-on of Shale: accounts, rooms, timelines, trust and media of a Matrix server, through the Shale Source Protocol (#1021, ADR-0072, EXT-179)"
+publish = false
+
+# One add-on, one crate (BUILD-054): the library holds everything the helper does, so Windows and macOS run it in process (EXT-178) and the
+# host's tests can too; the binary `shale-source-matrix` only serves the protocol on stdio.
+[lib]
+name = "shale_addon_matrix"
+path = "src/lib.rs"
+
+[[bin]]
+name = "shale-source-matrix"
+path = "src/main.rs"
+
+[features]
+# the pretend homeserver, the pretend browser and `Config::for_test`, for the host-side suite (the shape of caldav's and Zammad's `fake`); the crate's own tests use them too
+fake = []
+
+# Only `shale-source-protocol` and external crates (BUILD-056, EXT-179), every version already in Cargo.lock; the Matrix crates are the same versions
+# and features as `shale` had them (ADR-0045), and the vendored `ruma-*` pin of the workspace's `[patch.crates-io]` applies to them here (#840).
+#  - matrix-sdk, matrix-sdk-ui, matrix-sdk-base: the client, the room list and timelines, the reason a message cannot be decrypted
+#  - tokio: the one runtime of the helper, on one thread with a small pool for blocking work (`net` and `io-util` for the forwarder, EXT-173)
+#  - futures-util: the streams of the room list and of the timelines; mime: the type `Timeline::send_attachment` takes
+#  - getrandom: the ids of accounts and the passphrase of a store; sha2: the check of a blob handle (EXT-167)
+#  - tracing: the debug lines of the runtime loop
+[dependencies]
+shale-source-protocol = { path = "../shale-source-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "bundled-sqlite", "rustls-aws-lc-rs"] }
+matrix-sdk-ui = { version = "0.20", default-features = false, features = ["rustls-aws-lc-rs"] }
+matrix-sdk-base = { version = "0.20", default-features = false, features = ["e2e-encryption"] }
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time", "net", "io-util"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+mime = "0.3"
+getrandom = "0.3"
+sha2 = "0.10"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+test-dir = { path = "../test-dir" }
+# reads the rows of a store in the test of the media cache (CHAT-426); the same version and feature as `shale` (the SDK's store is rusqlite too)
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+# `toml` reads the manifest and the Cargo.toml files in the guards; `sha2` (also a dependency) checks the manifest's hash there
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }

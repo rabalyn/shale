@@ -16,6 +16,14 @@ are off unless you turn them on. Messages can be saved into the vault as notes
 sign-in, the verification and the first archived room (for any server, not only Northfield's).
 Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
 
+# The Matrix add-on
+
+Matrix is an add-on ([[Add-ons]]): a helper program that Shale starts when you sign in or open a chat account, not a part of Shale itself. It is not installed by default. Install it in **Settings → Add-ons** and switch it on, and everything below works.
+
+- **If it is not installed or is switched off**, **Settings → Matrix** says so: "Matrix chat needs the add-on Matrix, which is not installed." (or "… which is switched off."), with a button, **Click here to install Matrix** (or **Click here to enable Matrix**), that opens the add-on's page. Your accounts stay on the list, shown as not connected, and nothing of them is lost; they connect again when the add-on is on. The `shale matrix-versions`, `matrix-signin`, `matrix-signout`, `matrix-whoami` and `matrix-accounts` commands also need it: without it they say so and exit with a failure.
+- **Accounts from an earlier Shale move over by themselves.** The first time the chat starts after the update, your accounts, their local stores (with the device keys and the verification) and their saved sessions are moved into the add-on's own place. Nothing is copied, nothing needs signing in again, and if a step fails the old data stay where they were and Shale tries again at the next start.
+- **It reaches only your servers.** The add-on talks to the server of each account, the account service that server names for the sign-in, and its media server, and to nothing else. When a server sends it on to another address, Shale asks first, as for every connection ([[Connection security and keys]]): **Allow redirects to the new server for this connector**, **This is the new address of my server** (the account then uses the new server) or **Refuse**. After you answer, or after a sign-in, the add-on starts again at the next quiet moment so that it can reach the new server.
+
 # Accounts
 
 **Settings → Matrix** lists the accounts and signs in to new ones.
@@ -34,7 +42,7 @@ Related: [[Feeds]] (Mastodon and Bluesky), [[Mail]].
   removed, and the message points to **Forget locally**, which removes the account here only (the
   device stays on the server, where you can end it in the account service). An account whose session
   the server ended shows why and **Sign in again**.
-- **Add demo account** (under Advanced, or on its own in a build without Matrix support) adds a
+- **Add demo account** (under Advanced, or on its own, next to the note above, while the Matrix add-on is not installed or is switched off) adds a
   made-up account with made-up rooms that talks to no server. **Remove** takes it off.
 
 The first account puts the Chat icon in the ribbon; like Mail and Feeds it can be placed in the

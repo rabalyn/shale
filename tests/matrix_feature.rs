@@ -1,5 +1,5 @@
-//! The build side of the Matrix client (CHAT-001, CHAT-002, CHAT-008, ADR-0045): the cargo feature, the one
-//! crypto implementation, and the checks and release builds that turn the feature on.
+//! The build side of the Matrix client (CHAT-001, CHAT-002, CHAT-008, EXT-180, ADR-0045, ADR-0072): `shale` has no cargo feature for it and links no Matrix crate (the
+//! client is the add-on's crate, `crates/shale-addon-matrix`), the one crypto implementation, and the checks and release builds that cover the add-on with the workspace.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,31 +35,73 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-// spec: CHAT-001, CHAT-150
+// spec: CHAT-001, CHAT-150, EXT-180
 #[test]
-fn chat_001_the_matrix_client_is_a_default_cargo_feature_that_a_build_can_leave_out() {
+fn chat_001_shale_has_no_matrix_feature_and_links_the_add_ons_crate_on_windows_and_macos_only() {
     let cargo = read("Cargo.toml");
-    let features = table(&cargo, "features");
-    assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:matrix-sdk-base\", \"dep:matrix-sdk-ui\", \"dep:futures-util\", \"dep:tokio\", \"dep:mime\"]"), "{features}");
-    assert!(features.contains("default = [\"matrix\"]"), "the Matrix client is on by default (#843); the Typst feature is gone, the compiler is the Typst add-on (ADR-0073)");
-    let deps = table(&cargo, "dependencies");
-    for krate in ["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui", "futures-util", "tokio"] {
-        let line = declaration(&deps, krate);
-        assert!(line.contains("optional = true") && line.contains("default-features = false"), "{line}");
+    let features: Vec<String> = table(&cargo, "features").lines().filter(|l| !l.trim_start().starts_with('#')).map(str::to_string).collect();
+    let features = features.join("\n");
+    assert!(!features.contains("matrix") && !features.contains("default"), "no cargo feature `matrix` and no default feature that stands for it: {features}");
+    // the add-on's crate is a dependency of `shale` on Windows and macOS only, where it is served in process (EXT-178); on Linux the helper is a program of its own
+    // and `shale` links none of it. The SDK is the crate's, never `shale`'s, and so is the runtime of the old in-process route outside that table.
+    let mut header = String::new();
+    let (mut crate_in, mut tokio_in) = (Vec::new(), Vec::new());
+    for line in cargo.lines() {
+        if line.starts_with('[') {
+            header = line.to_string();
+        }
+        let named = |krate: &str| line.starts_with(&format!("{krate} = ")) || line.starts_with(&format!("{krate}."));
+        assert!(!["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui"].iter().any(|k| named(k)), "{line}: the SDK belongs to the add-on's crate");
+        if named("shale-addon-matrix") {
+            crate_in.push(header.clone());
+        }
+        if named("tokio") {
+            tokio_in.push(header.clone());
+        }
     }
-    let sdk = declaration(&deps, "matrix-sdk");
+    let windows_macos = "[target.'cfg(any(windows, target_os = \"macos\"))'.dependencies]";
+    assert_eq!(crate_in, [windows_macos], "the crate is a dependency for Windows and macOS only, not for Linux and not as a dev-dependency");
+    assert_eq!(tokio_in, [windows_macos], "the runtime that resolves a name for the in-process route is in the same table only");
+    // the client is the add-on's crate (EXT-178): the SDK is its dependency, not the program's
+    let addon = read("crates/shale-addon-matrix/Cargo.toml");
+    let sdk = declaration(&addon, "matrix-sdk");
     for wanted in ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] {
         assert!(sdk.contains(&format!("\"{wanted}\"")), "matrix-sdk needs {wanted}: {sdk}");
     }
     // the timelines come from matrix-sdk-ui, with TLS from aws-lc-rs only (CHAT-150)
-    let ui = declaration(&deps, "matrix-sdk-ui");
+    let ui = declaration(&addon, "matrix-sdk-ui");
     assert!(ui.contains("\"rustls-aws-lc-rs\""), "{ui}");
-    // the module exists only with the feature
-    let main = read("src/main.rs");
-    assert!(main.contains("#[cfg(feature = \"matrix\")]\nmod matrix;"));
     // TLS comes from rustls (aws-lc-rs), never from OpenSSL or the system's TLS crate
     for forbidden in ["native-tls", "openssl", "rustls-tls-native"] {
         assert!(!sdk.contains(forbidden), "{forbidden}");
+    }
+    // the sources: no `cfg` on the feature, no module of the old client, none of what only it needed (EXT-180)
+    assert!(!root().join("src").join("matrix").exists(), "the old in-process client is gone");
+    let main = read("src/main.rs");
+    assert!(!main.contains("mod matrix;"), "main.rs declares no module `matrix`");
+    let mut files = Vec::new();
+    rust_files(&root().join("src"), &mut files);
+    let gate = concat!("feature = \"", "matrix", "\"");
+    let (secret, start, no_support, restarted, crate_name) = (concat!("Matrix", "Secret"), concat!("start", "_real"), concat!("NO", "_SUPPORT"), concat!("ChatUpdate::", "Restarted"), concat!("shale_addon", "_matrix"));
+    let mut naming_the_crate = Vec::new();
+    for file in files {
+        let text = fs::read_to_string(&file).unwrap();
+        for forbidden in [gate, secret, start, no_support, restarted] {
+            assert!(!text.contains(forbidden), "{} names {forbidden}", file.display());
+        }
+        if text.contains(crate_name) {
+            naming_the_crate.push(file.strip_prefix(root().join("src")).unwrap().to_string_lossy().replace('\\', "/"));
+        }
+    }
+    naming_the_crate.sort();
+    assert_eq!(naming_the_crate, ["extension/app/launchers.rs", "extension/chat/inproc.rs"], "only the launcher and the resolver of the in-process route name the crate, each behind `cfg(any(windows, target_os = \"macos\"))`");
+    for file in ["src/extension/app/launchers.rs", "src/extension/chat/inproc.rs"] {
+        let text = read(file);
+        for (at, _) in text.match_indices(crate_name) {
+            let before = &text[..at];
+            let gated = before.rfind("#[cfg(").map(|c| &before[c..]).is_some_and(|c| c.starts_with("#[cfg(any(windows, target_os = \"macos\"))]") || c.starts_with("#[cfg(any(test, windows, target_os = \"macos\"))]"));
+            assert!(gated, "{file}: `{crate_name}` outside a cfg for Windows and macOS");
+        }
     }
 }
 
@@ -88,20 +130,19 @@ fn chat_002_aws_lc_rs_is_the_one_crypto_implementation_and_ring_is_gone() {
     }
 }
 
-// spec: CHAT-008, CHAT-242
+// spec: CHAT-008, CHAT-242, EXT-180
 #[test]
-fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check_the_build_without_it() {
+fn chat_008_every_check_and_every_release_build_covers_the_add_on_with_the_workspace_and_none_asks_for_a_feature() {
     let land = read("scripts/land.sh");
-    assert!(land.contains("cargo clippy -q --all-targets --locked --no-default-features -- -D warnings"), "the build without the feature is checked");
-    assert!(land.contains("cargo_test_locked --release --locked ||"), "a release landing tests the release build, which has the feature");
-    assert!(!land.contains("--features matrix"), "the feature is on by default, so no step asks for it");
+    assert!(land.contains("cargo clippy -q --all-targets --locked -- -D warnings"), "clippy of the whole workspace, the Matrix add-on's crate with it");
+    assert!(!land.contains("--no-default-features"), "there is no build without the Matrix client to check any more");
+    assert!(land.contains("cargo_test_locked --release --locked ||"), "a release landing tests the release build");
+    assert!(!land.contains("--features matrix"), "there is no such feature");
     let cross = read("scripts/cross-check.sh");
+    assert!(!cross.contains("--no-default-features") && !cross.contains("no matrix"), "one clippy per target");
     for target in ["x86_64-pc-windows-gnu", "aarch64-apple-darwin"] {
-        for features in ["", "--no-default-features "] {
-            assert!(cross.contains(&format!("cargo clippy --all-targets --locked {features}--target {target} -- -D warnings")), "{target} {features}");
-        }
+        assert!(cross.contains(&format!("cargo clippy --all-targets --locked --target {target} -- -D warnings")), "{target}");
     }
-    // the builds that ship, and the tests of the release profile
     let build = read(".github/workflows/build.yml");
     assert_eq!(build.matches("run: cargo build --profile dist --locked\n").count(), 3, "Linux, macOS and Windows");
     assert_eq!(build.matches("run: cargo test --release --locked\n").count(), 2, "macOS and Windows");
@@ -110,14 +151,13 @@ fn chat_008_every_check_and_every_release_build_covers_the_feature_and_one_check
     assert!(check.contains("run: cargo test --release --locked --no-run\n"));
     assert_eq!(check.matches("run: cargo test --release --locked\n").count(), 2);
     let ci = read(".forgejo/workflows/ci.yml");
-    for step in
-        ["cargo clippy --all-targets --locked -- -D warnings", "cargo clippy --all-targets --locked --no-default-features -- -D warnings", "cargo build --release --locked", "cargo test --release --locked", "bash scripts/coverage-check.sh"]
-    {
+    for step in ["cargo clippy --all-targets --locked -- -D warnings", "cargo build --release --locked", "cargo test --release --locked", "bash scripts/coverage-check.sh"] {
         assert!(ci.contains(step), "{step}");
     }
+    assert!(!ci.contains("--no-default-features"), "no clippy without the Matrix client");
     assert!(read("scripts/coverage-check.sh").contains("cargo llvm-cov --locked --lcov"), "the coverage job measures through the script");
     for file in [&build, &check, &ci] {
-        assert!(!file.contains("--features matrix"), "the feature is on by default, so no step asks for it");
+        assert!(!file.contains("--features matrix"), "there is no such feature");
     }
     // the Matrix suite runs on its own where the job finds no container engine (spec: CHAT-242)
     let step = ci.split("- name: Matrix tests against the homelab stack\n").nth(1).expect("the Matrix step exists").split("\n      - ").next().unwrap();

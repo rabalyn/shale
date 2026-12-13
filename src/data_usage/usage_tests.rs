@@ -759,16 +759,12 @@ fn use_034_the_web_clips_are_their_notes_and_the_files_they_link_counted_once() 
 }
 
 // spec: CHAT-427, CHAT-426
-#[cfg(feature = "matrix")]
 #[test]
 fn chat_427_the_stores_of_the_matrix_accounts_are_lines_outside_the_vault_and_a_clear_is_one_task_per_account() {
-    use crate::matrix::accounts::{Layout, Method, Record};
     let d = temp("matrix-stores");
     let p = Places::in_folder(&d);
-    let layout = Layout::new(p.matrix_root.clone());
-    for (id, user) in [("a1", "@ada:x.org"), ("b2", "@ben:x.org")] {
-        layout.save(&Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()), hosts: Vec::new() }).unwrap();
-    }
+    let accounts = serde_json::json!({"accounts": [{"id": "a1", "user_id": "@ada:x.org"}, {"id": "b2", "user_id": "@ben:x.org"}]});
+    write(&p.matrix_root.join("accounts.json"), accounts.to_string().as_bytes());
     write(&p.matrix_root.join("a1/matrix-sdk-state.sqlite3"), &[0; 400]);
     write(&p.matrix_root.join("a1/matrix-sdk-media.sqlite3"), &[0; 600]);
     let saved = scan::saved(&p);
