@@ -240,6 +240,9 @@ mod drops;
 #[cfg(all(test, target_os = "linux"))]
 mod drops_tests;
 pub(crate) mod engine_check;
+mod events;
+#[cfg(test)]
+mod events_tests;
 pub(crate) mod export_fonts;
 mod formula_pick;
 mod git_ask;
@@ -926,6 +929,8 @@ pub struct ShaleApp {
     pub themes: crate::themes::ThemeState,
     /// the scripted input of tests of the real window (BUILD-007)
     script: crate::script::ScriptRun,
+    /// the UI event log of this run, off unless `--events` or the setting `input_log` started it (DEV-132)
+    pub(crate) events: crate::events::EventLog,
     /// where unsaved text is rescued to, and the rescues not dismissed yet (DATA-011)
     pub recovery: crate::recovery::RecoveryState,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
@@ -1318,6 +1323,7 @@ impl ShaleApp {
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
+            events: Default::default(),
             frames: 0,
             title_applied: "Shale".into(),
             cfg_error: None,
@@ -1425,7 +1431,13 @@ impl ShaleApp {
             app.start_input_log();
             // an old setting must not keep recording unnoticed; the start of the window is slow, so the
             // toast gets a later start time to stay visible long enough (SEC-009)
-            app.toasts.push((format!("Keyboard recording is on: everything typed outside password fields is written to {}. Switch it off in Settings.", crate::config::input_log_path().display()), Instant::now() + Duration::from_secs(8)));
+            app.toasts.push((
+                format!(
+                    "Keyboard recording is on: the keys you press and where the mouse goes are written to {}, not the text you type. Nothing is written in password fields. Switch it off in Settings.",
+                    crate::config::input_log_path().display()
+                ),
+                Instant::now() + Duration::from_secs(8),
+            ));
         }
         cfg = app.cfg.clone();
         let _ = cfg;
@@ -4305,77 +4317,10 @@ impl ShaleApp {
         }
     }
 
-    /// Start a fresh troubleshooting recording (with a header describing the setup).
-    pub fn start_input_log(&self) {
-        let path = crate::config::input_log_path();
-        if let Some(d) = path.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let env = |k: &str| std::env::var(k).unwrap_or_else(|_| "-".into());
-        let header = format!(
-            "Shale key recording\nbuild: {}\nsession: {}  desktop: {}\ninput method: GTK_IM_MODULE={} QT_IM_MODULE={} XMODIFIERS={}\nkeyboard: XKB_DEFAULT_LAYOUT={} LANG={}\n---\n",
-            crate::config::build_stamp(),
-            env("XDG_SESSION_TYPE"),
-            env("XDG_CURRENT_DESKTOP"),
-            env("GTK_IM_MODULE"),
-            env("QT_IM_MODULE"),
-            env("XMODIFIERS"),
-            env("XKB_DEFAULT_LAYOUT"),
-            env("LANG"),
-        );
-        if let Ok(mut f) = crate::fsutil::open_private_log(&path, false) {
-            use std::io::Write;
-            let _ = f.write_all(header.as_bytes());
-        }
-    }
-
     /// Passwords are typed in the calendar and mail account settings and in every other password
     /// field (`secrets::password_edit`): no key of theirs is recorded (MAIL-041, SEC-009).
     pub(crate) fn input_is_secret(&self) -> bool {
         self.modal.as_ref().is_some_and(Modal::is_secret_input) | crate::secrets::secret_field_shown()
-    }
-
-    /// Append the keyboard-related events of this frame, plus the editor's picker state.
-    pub(crate) fn log_input(&mut self, raw: &egui::RawInput) {
-        use std::io::Write;
-        // the calendar settings hold the CalDAV password field: record nothing typed there
-        // (not even key names, they would spell the password)
-        if self.input_is_secret() {
-            if raw.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_))) {
-                if let Ok(mut f) = crate::fsutil::open_private_log(&crate::config::input_log_path(), true) {
-                    let _ = writeln!(f, "frame {} | (input in the account settings is not recorded)", self.frames);
-                }
-            }
-            return;
-        }
-        let lines: Vec<String> = raw
-            .events
-            .iter()
-            .filter_map(|e| match e {
-                egui::Event::Key { key, physical_key, pressed, repeat, modifiers } => Some(format!("key {key:?} physical={physical_key:?} pressed={pressed} repeat={repeat} mods={modifiers:?}")),
-                egui::Event::Text(t) => Some(format!("text {t:?}")),
-                egui::Event::Ime(i) => Some(format!("ime {i:?}")),
-                egui::Event::Paste(t) => Some(format!("paste {t:?}")),
-                egui::Event::WindowFocused(f) => Some(format!("window focused={f}")),
-                _ => None,
-            })
-            .collect();
-        if lines.is_empty() {
-            return;
-        }
-        let state = match (self.tabbar.tabs.get(self.tabbar.active), self.current_path()) {
-            (Some(t), Some(p)) => {
-                let line = self.notes.get(&p).map(|d| d.text.lines().last().unwrap_or("").chars().rev().take(50).collect::<Vec<_>>().into_iter().rev().collect::<String>()).unwrap_or_default();
-                format!("{} | last line: {line:?}", t.editor.debug_state())
-            }
-            _ => "no note open".into(),
-        };
-        if let Ok(mut f) = crate::fsutil::open_private_log(&crate::config::input_log_path(), true) {
-            let _ = writeln!(f, "frame {} | before: {state}", self.frames);
-            for l in lines {
-                let _ = writeln!(f, "    {l}");
-            }
-        }
     }
 }
 
@@ -4391,9 +4336,7 @@ impl eframe::App for ShaleApp {
             raw.focused = true;
         }
         self.feed_script(raw);
-        if self.cfg.input_log {
-            self.log_input(raw);
-        }
+        self.events_frame(ctx, raw);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -5120,49 +5063,6 @@ pub(crate) mod tests {
         app.open_link("Later", None, Some(PathBuf::from("Source.md")), false);
         assert!(d.join("Later.md").exists());
         assert_eq!(app.notes[Path::new("Source.md")].text, "[[Later]]\n");
-    }
-
-    // spec: SEC-009
-    #[test]
-    fn nothing_typed_or_pasted_into_a_password_field_is_recorded() {
-        use eframe::egui::{Event as Ev, Modifiers};
-        let (mut app, d) = test_app("keyrec");
-        let log = d.join("input-debug.log");
-        crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = Some(log.clone()));
-        app.cfg.input_log = true;
-        let typed = |s: &str| egui::RawInput {
-            events: vec![Ev::Key { key: egui::Key::H, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }, Ev::Text(s.into()), Ev::Paste(s.into()), Ev::Ime(egui::ImeEvent::Commit(s.into()))],
-            ..Default::default()
-        };
-        let read = || std::fs::read_to_string(&log).unwrap_or_default();
-        // a normal field is recorded (so the checks below are not vacuous)
-        app.log_input(&typed("visible-text"));
-        assert!(read().contains("visible-text"));
-        // while a password field is on screen, nothing of it is
-        let ctx = egui::Context::default();
-        let mut pw = crate::secret::Secret::default();
-        let mut show = || {
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    crate::secrets::password_edit(ui, &mut pw, "", 200.0);
-                });
-            });
-            // no renderer here: drop the font texture upload on purpose (debug builds assert)
-            out.textures_delta.clear();
-        };
-        show();
-        app.log_input(&typed("hunter2-secret"));
-        show();
-        app.log_input(&typed("pasted-secret"));
-        assert!(!read().contains("secret"), "{}", read());
-        assert!(!read().contains("Key H"), "not even key names: {}", read());
-        // a few frames after the field is gone, recording goes on
-        for _ in 0..4 {
-            app.log_input(&egui::RawInput::default());
-        }
-        app.log_input(&typed("visible-again"));
-        assert!(read().contains("visible-again"));
-        crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = None);
     }
 
     // spec: TASK-003

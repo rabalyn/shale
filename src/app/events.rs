@@ -1,0 +1,187 @@
+//! The UI event log in the window (DEV-132 to DEV-137): what the app tells [`crate::events::EventLog`] each frame, the facts of the
+//! header (DEV-131), and the two ways to switch the log on (`--events` of a script run, the setting `input_log`).
+
+use super::{Modal, ShaleApp, View};
+use crate::events::{observe::Snapshot, Event, Input, Owner};
+use eframe::egui;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+/// The id of the kind of a view: a closed set of words (a source's own key).
+pub(crate) fn view_kind(view: &View) -> String {
+    let kind = match view {
+        View::Empty => "empty",
+        View::Note(_) => "note",
+        View::Drawing(_) => "drawing",
+        View::Base(_) => "base",
+        View::Text(_) => "text",
+        View::Tasks => "tasks",
+        View::Graph(_) => "graph",
+        View::Boards => "boards",
+        View::Keymap => "keymap",
+        View::Unlinked => "unlinked",
+        View::Trash => "trash",
+        View::Source(s) => return s.source.key().to_string(),
+        View::SettingsFile => "settings_file",
+        View::ReleaseNotes => "release_notes",
+    };
+    kind.to_string()
+}
+
+/// The id of the kind of a dialog: a closed set of words (a source's own key).
+pub(crate) fn modal_kind(modal: &Modal) -> String {
+    let kind = match modal {
+        Modal::Picker(_) => "picker",
+        Modal::QuickSwitch { .. } => "quick_switch",
+        Modal::Headings { .. } => "headings",
+        Modal::Palette => "palette",
+        Modal::Rename { .. } => "rename",
+        Modal::NewFolder { .. } => "new_folder",
+        Modal::ConfirmTrash { .. } => "confirm_trash",
+        Modal::OpenUnlisted { .. } => "open_unlisted",
+        Modal::Settings { .. } => "settings",
+        Modal::Source(m) => return m.source.key().to_string(),
+        Modal::DataUsage => "data_usage",
+        Modal::History => "history",
+        Modal::Changes => "changes",
+        Modal::Conflict(_) => "conflict",
+        Modal::Vaults(_) => "vaults",
+        Modal::SyncWizard => "sync_wizard",
+        Modal::Export(_) => "export",
+        Modal::ExportDocx(_) => "export_docx",
+        Modal::UserGuide(_) => "user_guide",
+        Modal::TexSetup => "tex_setup",
+        Modal::NewTexDocument(_) => "new_tex_document",
+        Modal::TemplateChanges(_) => "template_changes",
+        Modal::CaptureMenu(_) => "capture_menu",
+        Modal::Capture(_) => "capture",
+        Modal::Import(_) => "import",
+        Modal::ImportSummary(_) => "import_summary",
+        Modal::LiftPaste { .. } => "lift_paste",
+        Modal::OutsideFiles { .. } => "outside_files",
+        Modal::PaperlessConsent { .. } => "paperless_consent",
+        Modal::AddonConsent(_) => "addon_consent",
+        Modal::PaperlessUpload(_) => "paperless_upload",
+        Modal::ConvertCanvas { .. } => "convert_canvas",
+        Modal::Thesis(_) => "thesis",
+        Modal::Formula(_) => "formula",
+    };
+    kind.to_string()
+}
+
+fn vim_mode_name(mode: crate::vim::Mode) -> &'static str {
+    match mode {
+        crate::vim::Mode::Normal => "normal",
+        crate::vim::Mode::Insert => "insert",
+        crate::vim::Mode::Visual => "visual",
+        crate::vim::Mode::VisualLine => "visual_line",
+    }
+}
+
+/// Something that tells one toast from another, never written.
+fn toast_identity(text: &str, at: std::time::Instant) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (text, at).hash(&mut h);
+    h.finish()
+}
+
+impl ShaleApp {
+    /// The facts of this run for the header of the event log and for a report (DEV-131).
+    pub(crate) fn run_facts(&self, ctx: &egui::Context) -> crate::diag::Meta {
+        let enabled = &self.cfg.enabled_addons;
+        let addons = self.addons_app.installed().into_iter().filter(|s| enabled.contains(&s.id)).map(|s| (s.id, s.version)).collect();
+        let view = self.tabbar.tabs.get(self.tabbar.active).map_or_else(|| "none".to_string(), |t| view_kind(&t.view));
+        crate::diag::Meta::build(&crate::diag::Inputs { cfg: &self.cfg, view: &view, scale: ctx.pixels_per_point(), notes: self.vault.as_ref().map(|v| v.notes.len()), addons, session: std::env::var("XDG_SESSION_TYPE").ok() })
+    }
+
+    /// What the window shows now, for the event log (DEV-134); text of a person only in a run that keeps content.
+    fn events_snapshot(&self, ctx: &egui::Context) -> Snapshot {
+        let content = self.events.content();
+        let tab = self.tabbar.tabs.get(self.tabbar.active);
+        let mut dirty: Vec<String> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(p, _)| crate::vault::rel_to_string(p)).collect();
+        dirty.sort();
+        let mut drawn: Vec<String> = if content { self.script.texts.iter().map(|(t, _)| t.clone()).collect() } else { vec![] };
+        drawn.sort();
+        drawn.dedup();
+        Snapshot {
+            view: tab.map_or_else(|| "none".into(), |t| view_kind(&t.view)),
+            tabs: self.tabbar.tabs.iter().map(|t| (t.id, view_kind(&t.view))).collect(),
+            active_tab: tab.map(|t| t.id),
+            modal: self.modal.as_ref().map(modal_kind),
+            toasts: self.toasts.iter().map(|(text, at)| (toast_identity(text, *at), content.then(|| text.clone()))).collect(),
+            menu_open: egui::Popup::is_any_open(ctx),
+            vim: tab.filter(|t| t.editor.vim_enabled).map(|t| vim_mode_name(t.editor.vim.mode)),
+            wants_keys: ctx.egui_wants_keyboard_input(),
+            focus: ctx.memory(|m| m.focused()).map(|id| id.value()),
+            note: self.current_path().map(|p| crate::vault::rel_to_string(&p)),
+            dirty,
+            jobs: self.busy.kinds(),
+            drawn,
+        }
+    }
+
+    /// One frame of the event log, at the start of the frame: what the last frame left on screen, the steps of the script and the
+    /// input this frame brings (DEV-132 to DEV-136). A script's events are taken in every run so that they never pile up.
+    pub(crate) fn events_frame(&mut self, ctx: &egui::Context, raw: &egui::RawInput) {
+        let script = self.script.report.take_events();
+        match (self.cfg.input_log, self.events.owner()) {
+            (false, Some(Owner::InputLog)) => self.events.stop(),
+            (true, None) => self.start_input_log(),
+            _ => {}
+        }
+        if !self.events.is_on() {
+            return;
+        }
+        let secret = self.input_is_secret();
+        self.events.set_secret(secret);
+        if self.events.needs_header() && !self.vault_load.is_loading() {
+            let meta = self.run_facts(ctx);
+            self.events.write_header(&meta);
+        }
+        self.events.set_frame(self.frames);
+        let snapshot = self.events_snapshot(ctx);
+        self.events.observe(snapshot);
+        // what is taken in now is delivered to the frame that comes
+        self.events.set_frame(self.frames + 1);
+        let content = self.events.content();
+        for e in script {
+            self.events.record(match e {
+                crate::script::ScriptEvent::Step { index, step } => Event::step(index, &step, content),
+                crate::script::ScriptEvent::Check { index, ok, message } => Event::check(index, ok, message.as_deref(), content),
+            });
+        }
+        for input in Input::from_raw(&raw.events, content) {
+            self.events.record(Event::Input(input));
+        }
+        // a frame with input while a secret is typed leaves its marker even when the input is no key (a click into the field)
+        if secret && !raw.events.is_empty() {
+            self.events.record(Event::Secret);
+        }
+    }
+
+    /// `--events <file>` of a script run (DEV-137): the event log goes to `path`, with typed text and note paths only if `content`.
+    pub fn start_events_file(&mut self, path: &Path, content: bool) {
+        if let Err(e) = self.events.start_file(path, Owner::Script, content, true) {
+            eprintln!("shale: could not write the events {}: {e}", path.display());
+            std::process::exit(1);
+        }
+    }
+
+    /// Start the troubleshooting recording of the setting `input_log` (DEV-137): the event log without content, into
+    /// [`crate::config::input_log_path`]. A run that has its own `--events` file keeps it.
+    pub fn start_input_log(&mut self) {
+        if self.events.owner() == Some(Owner::Script) {
+            return;
+        }
+        let path: PathBuf = crate::config::input_log_path();
+        // the recording of the versions before the event log held typed text: it goes
+        if let Err(e) = std::fs::remove_file(path.with_file_name("input-debug.log")) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("shale: could not remove the old key recording: {e}");
+            }
+        }
+        if let Err(e) = self.events.start_file(&path, Owner::InputLog, false, false) {
+            eprintln!("shale: could not start the key recording {}: {e}", path.display());
+        }
+    }
+}

@@ -45,6 +45,10 @@
 //! writes `{"version":1,"ok":bool,"failure":null|"message","total":N,"steps":[{"index":1,"step":"click:@Sync","ok":true,"ms":12}]}`
 //! (`index` from 1; only the steps that ran are listed, so on a failure the last one has `ok`
 //! false; `total` is the number of steps of the script), also after a failure.
+//!
+//! `--events <file.jsonl>` writes the event log of the run (DEV-132 to DEV-137): the input the window got, each step as it was
+//! taken (a step that types is only its length), the outcome of each check, and what the window showed. Typed text and note
+//! paths are in it only with `--events-content`.
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -354,7 +358,10 @@ impl ScriptRun {
         let verdict = judge(step, &self.texts, vault, started.elapsed(), self.timeout);
         match &verdict {
             Some(Verdict::Pending) => self.push_front(step.clone()),
-            Some(Verdict::Pass) => self.waiting_since = None,
+            Some(Verdict::Pass) => {
+                self.waiting_since = None;
+                self.report.passed();
+            }
             Some(Verdict::Fail(message)) => {
                 self.waiting_since = None;
                 self.steps.clear();
@@ -515,6 +522,15 @@ pub struct StepResult {
     pub ms: u64,
 }
 
+/// What happened in a run, for the event log (DEV-133): a step was taken, or a check ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScriptEvent {
+    /// step `index` (from 1) of the script, as written
+    Step { index: usize, step: String },
+    /// the outcome of step `index`: a check that held or failed, or a step that failed
+    Check { index: usize, ok: bool, message: Option<String> },
+}
+
 /// What a run did, for `--result` (DEV-083).
 #[derive(Debug)]
 pub struct Report {
@@ -522,16 +538,19 @@ pub struct Report {
     steps: Vec<StepResult>,
     open_since: Option<std::time::Instant>,
     failure: Option<String>,
+    /// not yet handed to the event log
+    events: Vec<ScriptEvent>,
 }
 
 impl Report {
     pub fn new(total: usize) -> Self {
-        Self { total, steps: vec![], open_since: None, failure: None }
+        Self { total, steps: vec![], open_since: None, failure: None, events: vec![] }
     }
 
     /// Step `index` (from 1) starts; the step before it is over.
     pub fn begin(&mut self, index: usize, step: String) {
         self.close();
+        self.events.push(ScriptEvent::Step { index, step: step.clone() });
         self.steps.push(StepResult { index, step, ok: true, ms: 0 });
         self.open_since = Some(std::time::Instant::now());
     }
@@ -548,8 +567,21 @@ impl Report {
         self.close();
         if let Some(last) = self.steps.last_mut() {
             last.ok = false;
+            self.events.push(ScriptEvent::Check { index: last.index, ok: false, message: Some(message.clone()) });
         }
         self.failure = Some(message);
+    }
+
+    /// The check that runs now held.
+    pub fn passed(&mut self) {
+        if let Some(last) = self.steps.last() {
+            self.events.push(ScriptEvent::Check { index: last.index, ok: true, message: None });
+        }
+    }
+
+    /// The events since the last call, for the event log.
+    pub fn take_events(&mut self) -> Vec<ScriptEvent> {
+        std::mem::take(&mut self.events)
     }
 
     /// The run failed at no step (it did not end).

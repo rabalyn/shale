@@ -158,6 +158,12 @@ impl Busy {
         Some(task.run(move || f(&cancel), notify))
     }
 
+    /// The running tasks as number and kind: the action that runs, as the constant of the module that owns it, without a subject
+    /// (an account or a calendar's name is not in it). What the event log may say of a task (DEV-134).
+    pub fn kinds(&self) -> Vec<(u64, String)> {
+        self.tasks().list.iter().map(|e| (e.id, e.key.0.split('\u{1f}').next().unwrap_or_default().to_string())).collect()
+    }
+
     /// The task of this action, if it runs.
     pub fn info(&self, key: &Key) -> Option<TaskInfo> {
         self.tasks().list.iter().find(|e| e.key == *key).map(Entry::info)

@@ -558,7 +558,7 @@ pub struct Config {
     /// and `calendar_own_addresses`).
     #[serde(flatten)]
     pub calendar: CalendarCfg,
-    /// Troubleshooting: record every key, typed text and input-method event to a file.
+    /// Troubleshooting: record the keys, the mouse and what the window shows to a file, without typed text (the event log, DEV-137).
     pub input_log: bool,
     /// Vim-style editing in notes: normal / insert / visual mode (off by default).
     pub vim_mode: bool,
@@ -835,13 +835,13 @@ thread_local! {
     pub static INPUT_LOG_TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Where the troubleshooting key recording goes (~/.cache/shale/input-debug.log).
+/// Where the troubleshooting key recording goes (~/.cache/shale/input-events.jsonl, the event log of DEV-137).
 pub fn input_log_path() -> PathBuf {
     #[cfg(test)]
     if let Some(p) = INPUT_LOG_TEST_PATH.with(|c| c.borrow().clone()) {
         return p;
     }
-    crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("input-debug.log")
+    crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("input-events.jsonl")
 }
 
 /// When this program was built, as "YYYY-MM-DD HH:MM UTC".

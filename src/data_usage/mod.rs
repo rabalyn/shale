@@ -91,7 +91,7 @@ impl Places {
             web_pictures: root.join("web-pictures"),
             post_index: Some(root.join("social-posts.db")),
             mail_root: root.join("mail"),
-            debug_log: root.join("input-debug.log"),
+            debug_log: root.join("input-events.jsonl"),
             calendars: root.join("calendars"),
             calendar_trash: root.join("calendar-trash"),
             recovery: root.join("recovery"),

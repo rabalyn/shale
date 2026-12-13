@@ -493,7 +493,7 @@ The last lines of Settings → Help say how Shale was built and **whether the ex
 
 | Key | Default | Where |
 |---|---|---|
-| `input_log` | off | Settings → Help → Troubleshooting, "Record keyboard input to a file" |
+| `input_log` | off | Settings → Help → Troubleshooting, "Record key presses and mouse moves to a file". It writes the keys you press, the mouse and what the window shows (views, tabs, dialogs, background tasks) to `input-events.jsonl` in Shale's cache folder, one JSON line each. Typed text, the names of your notes and everything in password fields are left out. |
 | `caches` | the values below; each can be "forever" or "no limit" | Settings → Data → How long caches are kept; Data usage… rows |
 | `caches.picture_days` | 30 (social pictures and videos, days) | same |
 | `caches.picture_mb` | 500 (social pictures and videos, MB) | same |
