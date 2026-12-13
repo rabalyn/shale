@@ -136,7 +136,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("week_starts_monday", "true: calendar weeks start on Monday; false: on Sunday."),
     ("calendar_own_addresses", "Extra addresses of yours for each CalDAV account, as \"user@host\" = [\"shared@example.com\"]. An event counts as declined only when every address of yours that is invited declined."),
     ("calendar_own_addresses.*", "The other addresses of yours at this CalDAV account (\"user@host\"), such as [\"shared@example.com\"]."),
-    ("input_log", "Troubleshooting: true records every key and typed text to a file. It is not recorded in password fields."),
+    ("input_log", "Troubleshooting: true records the keys pressed, the mouse and what the window shows to a file (JSON Lines), not the text you type or the names of your notes. Nothing is recorded in password fields."),
     ("vim_mode", "true: notes are edited the way Vim does (normal, insert and visual mode)."),
     ("cursor_shape", "The text cursor while typing: bar (before the character), bar_after, block or underline."),
     ("normal_cursor_shape", "The text cursor in vim's normal mode: bar, bar_after, block or underline."),

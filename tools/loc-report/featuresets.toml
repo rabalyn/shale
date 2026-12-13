@@ -73,4 +73,4 @@ features = ["extension", "addon_ui", "addon_settings", "addon_templates", "note_
 
 [[set]]
 name = "Developer tooling"
-features = ["bench", "recorder", "script", "script_live", "script_pdf", "env_lock"]
+features = ["bench", "recorder", "script", "script_live", "script_pdf", "env_lock", "diag", "events"]

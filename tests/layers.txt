@@ -54,6 +54,7 @@ contacts feature
 cursor_style shared
 data_usage feature
 device_local base
+diag shared
 dialog shared
 digest base
 dms feature
@@ -67,6 +68,7 @@ editor_preview shared
 embed_size shared
 encoding base
 env_lock base
+events shared
 exe_paths base
 extension feature
 field_select shared
