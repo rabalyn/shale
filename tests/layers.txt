@@ -108,6 +108,7 @@ insert_assist shared
 instance base
 jobs base
 key_badges shared
+key_overlay shared
 keymap_view feature
 keys shared
 keys_ui shell

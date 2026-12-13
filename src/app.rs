@@ -254,6 +254,7 @@ mod importer;
 #[cfg(all(test, target_os = "linux"))]
 mod importer_tests;
 mod key_moves;
+mod key_overlay;
 #[cfg(test)]
 mod sink_cache_tests;
 mod sink_describe;
@@ -933,6 +934,10 @@ pub struct ShaleApp {
     pub(crate) events: crate::events::EventLog,
     /// the recent actions kept in memory for a bug report, off unless the setting `recent_actions` is on (DEV-155)
     pub(crate) recent: events::Recent,
+    /// the keys shown at the bottom right of the window, off unless `--overlay keys` asked for them (KEY-082)
+    pub(crate) key_overlay: crate::key_overlay::KeyOverlay,
+    /// whether a secret was typed at the start of this frame (the overlay shows nothing then)
+    key_overlay_secret: bool,
     /// where unsaved text is rescued to, and the rescues not dismissed yet (DATA-011)
     pub recovery: crate::recovery::RecoveryState,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
@@ -1327,6 +1332,8 @@ impl ShaleApp {
             shot: screenshot::ScreenshotRun::new(screenshot),
             events: Default::default(),
             recent: Default::default(),
+            key_overlay: Default::default(),
+            key_overlay_secret: false,
             frames: 0,
             title_applied: "Shale".into(),
             cfg_error: None,
@@ -4382,6 +4389,7 @@ impl ShaleApp {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
         crate::overlay::begin_frame(ui.ctx());
+        self.key_overlay_begin(ui.ctx());
         self.drag.begin_frame();
         self.screenshot_tick(ui);
         self.cursor_blink_tick(ui.ctx());
@@ -4503,6 +4511,7 @@ impl ShaleApp {
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
         self.paint_update_notice(ui);
+        self.key_overlay_end(ui.ctx());
         if !self.script.steps.is_empty() {
             self.script.note_texts(ui.ctx());
         }

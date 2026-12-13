@@ -62,6 +62,7 @@ base and shared, never another feature.
 - `palette` the command palette (Ctrl+Shift+P): a registry of commands (`set_source`, `Command`, `When`, `Run`) listed with fuzzy match and recent first, and `Palette::ask(Step::Text | Choice | Folder | Person | Event)` for a flow of questions in the same box (`Event` takes its rows as data, `palette::EventRow`, so the palette imports no calendar); use it for a command that should be findable, or for a question that would otherwise be a dialog of its own.
 - `clickable` what a clickable label or row looks like and does (pointing hand, hover, focus, no selection); use `clickable` or `button_like` for anything that is a button but not a button widget.
 - `key_badges` the badges that show the Alt key of a button while Alt is held; use it for buttons that have a key.
+- `key_overlay` the overlay that shows the keys pressed (`--overlay keys`): chips of the last chords and the vim mode and command, for recordings and screen sharing; it needs no feature, the app feeds it.
 - `keys` the key registry: every definable action with id, label, scope and default bindings, and the `Keymap` that finds the action of a key press; use it to add a keyboard action (one line in `actions!`).
 - `virtual_list` a long list of rows of different heights that draws only the rows in view; use it for any list that can have thousands of rows.
 - `file_drag` what a drop of files from the file list does on a note, a mail or a chosen target, and the text of the link it makes; use it for drag and drop of files.

@@ -175,6 +175,9 @@ mod insert_assist;
 mod instance;
 mod jobs;
 mod key_badges;
+mod key_overlay;
+#[cfg(test)]
+mod key_overlay_ui_tests;
 mod keymap_view;
 mod keys;
 #[cfg(test)]
@@ -429,7 +432,7 @@ fn window(size: [f32; 2]) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default().with_title("Shale").with_app_id("shale").with_icon(icon()).with_inner_size(size).with_min_inner_size(MIN_WINDOW)
 }
 
-const USAGE: &str = "usage: shale [<folder> | --vault <folder>] [(--screenshot <file.png> | --record <file.webm>) [--view <name>] [--size WIDTHxHEIGHT] [--keys <script>] [--result <file.json>] [--events <file.jsonl> [--events-content]]]\n       shale <command> [<arguments>] [<options>]   (shale help lists the commands: export pdf, export site, publish site, vault check, update check, sync status)";
+const USAGE: &str = "usage: shale [<folder> | --vault <folder>] [(--screenshot <file.png> | --record <file.webm>) [--view <name>] [--size WIDTHxHEIGHT] [--keys <script>] [--result <file.json>] [--events <file.jsonl> [--events-content]]] [--overlay keys]\n       shale <command> [<arguments>] [<options>]   (shale help lists the commands: export pdf, export site, publish site, vault check, update check, sync status)";
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq)]
@@ -450,6 +453,8 @@ struct Cli {
     events: Option<PathBuf>,
     /// `--events-content`: the event log also holds typed text and note paths (DEV-135)
     events_content: bool,
+    /// `--overlay keys`: show the keys pressed at the bottom right of the window, in any run (KEY-082)
+    overlay_keys: bool,
     /// `--restarted`: started by an update's "Restart now"; waits for the old Shale to end (UPD-019)
     restarted: bool,
 }
@@ -472,7 +477,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Parsed {
 }
 
 fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
-    let mut cli = Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, restarted: false };
+    let mut cli = Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, overlay_keys: false, restarted: false };
     let mut args = args.into_iter();
     while let Some(opt) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{opt} needs a value"));
@@ -492,6 +497,10 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             "--result" => cli.result = Some(PathBuf::from(value()?)),
             "--events" => cli.events = Some(PathBuf::from(value()?)),
             "--events-content" => cli.events_content = true,
+            "--overlay" => match value()?.as_str() {
+                "keys" => cli.overlay_keys = true,
+                other => return Err(format!("--overlay needs keys, not {other}")),
+            },
             "--size" => {
                 let v = value()?;
                 cli.size = parse_size(&v).ok_or_else(|| format!("--size needs WIDTHxHEIGHT (at least 1280x720), e.g. 1360x840, not {v}"))?;
@@ -521,8 +530,11 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
 }
 
 /// The app of this run, with the `--result` file (DEV-083) and the `--events` file (DEV-137) if they were asked for.
-fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Option<instance::Handover>, result: Option<PathBuf>, events: Option<(PathBuf, bool)>) -> app::ShaleApp {
+fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Option<instance::Handover>, result: Option<PathBuf>, events: Option<(PathBuf, bool)>, overlay_keys: bool) -> app::ShaleApp {
     let mut app = app::ShaleApp::new(cc, opts, handover);
+    if overlay_keys {
+        app.show_key_overlay();
+    }
     app.set_script_result(result);
     if let Some((path, content)) = events {
         app.start_events_file(&path, content);
@@ -632,7 +644,7 @@ fn main() -> eframe::Result {
             std::process::exit(code);
         }
     }
-    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, restarted } = match parse_args(std::env::args().skip(1)) {
+    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, overlay_keys, restarted } = match parse_args(std::env::args().skip(1)) {
         Parsed::Run(cli) => cli,
         Parsed::Help => {
             println!("{USAGE}");
@@ -716,11 +728,11 @@ fn main() -> eframe::Result {
         // before the clipboard helper starts (see wl_drop).
         let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build().map_err(eframe::Error::WinitEventLoop)?;
         import::wl_drop::attach(&event_loop);
-        let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)))))), &event_loop);
+        let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys)))), &event_loop);
         event_loop.run_app(&mut app).map_err(eframe::Error::WinitEventLoop)
     }
     #[cfg(not(target_os = "linux"))]
-    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)))))))
+    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys)))))
 }
 
 #[cfg(test)]
@@ -830,6 +842,17 @@ mod tests {
         assert_eq!((c.events, c.events_content), (None, false));
     }
 
+    // spec: KEY-082
+    #[test]
+    fn key_082_overlay_keys_switches_the_key_overlay_on_and_nothing_else_does() {
+        assert!(!cli(parse(&[])).overlay_keys, "off unless asked for");
+        assert!(cli(parse(&["--overlay", "keys"])).overlay_keys);
+        assert!(cli(parse(&["--record", "c.webm", "--overlay", "keys"])).overlay_keys, "in a recording");
+        assert!(cli(parse(&["--screenshot", "o.png", "--overlay", "keys"])).overlay_keys, "in a screenshot run");
+        assert_eq!(bad(&["--overlay", "mouse"]), "--overlay needs keys, not mouse");
+        assert_eq!(bad(&["--overlay"]), "--overlay needs a value");
+    }
+
     // spec: BUILD-019
     #[test]
     fn an_option_needs_its_value() {
@@ -849,14 +872,14 @@ mod tests {
     // spec: DEV-013
     #[test]
     fn no_arguments_start_with_the_defaults() {
-        assert_eq!(cli(parse(&[])), Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, restarted: false });
+        assert_eq!(cli(parse(&[])), Cli { screenshot: None, record: None, vault: None, view: None, keys: None, size: [1360.0, 840.0], result: None, events: None, events_content: false, overlay_keys: false, restarted: false });
     }
 
     // spec: DEV-013
     #[test]
     fn every_option_is_read() {
         let c = cli(parse(&["--vault", "/v", "--screenshot", "out.png", "--view", "tasks", "--keys", "key:Down|key:Tab", "--size", "1400x900"]));
-        assert_eq!(c, Cli { screenshot: Some("out.png".into()), record: None, vault: Some("/v".into()), view: Some("tasks".into()), keys: Some("key:Down|key:Tab".into()), size: [1400.0, 900.0], result: None, events: None, events_content: false, restarted: false });
+        assert_eq!(c, Cli { screenshot: Some("out.png".into()), record: None, vault: Some("/v".into()), view: Some("tasks".into()), keys: Some("key:Down|key:Tab".into()), size: [1400.0, 900.0], result: None, events: None, events_content: false, overlay_keys: false, restarted: false });
     }
 
     // spec: DEV-013, BUILD-019

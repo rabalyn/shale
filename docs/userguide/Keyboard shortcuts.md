@@ -156,6 +156,10 @@ Text editing keys and vim keys are fixed.
 | Tab / Shift+Tab | Indent lists or change heading levels |
 | Shift+arrows | In a table cell edited in the grid: select a block of cells (formatting buttons and Delete / Backspace work on all of them; typing ends it) |
 
+# Showing your keys in a recording
+
+Start Shale with `--overlay keys` (also with `--record` or `--screenshot`, or in a window you share on screen) and the keys you press show as chips at the bottom right: `Ctrl+S`, `Esc`, `Space f f`. They fade after two seconds, and at most five stay. With vim-style editing on, a line shows the mode (NORMAL, INSERT, VISUAL, V-LINE) and the keys of a command while you type it (`2d3`); a finished command is one chip (`d2w`, `ci"`). Typed text is never shown, and nothing is shown while a password is typed.
+
 # Mail view keys
 
 In the mail view (Ctrl+Shift+M) one of the three panes (folders, message list, message) has the
