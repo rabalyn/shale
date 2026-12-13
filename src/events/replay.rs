@@ -59,7 +59,7 @@ pub fn load(path: &Path) -> Result<Replay, String> {
     if meta.len() > MAX_FILE {
         return Err(format!("--replay {name}: the file is bigger than {} MiB", MAX_FILE / (1024 * 1024)));
     }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("--replay {name}: {e}"))?;
+    let text = crate::fsutil::read_to_string(path).map_err(|e| format!("--replay {name}: {e}"))?;
     parse(&text, &name, cfg!(target_os = "macos"))
 }
 
