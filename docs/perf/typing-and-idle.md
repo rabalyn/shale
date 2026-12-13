@@ -41,7 +41,7 @@ that rests (section 4, "The cursor rests") it draws 16. The graph tab and the qu
 
 ![Before and now: idle frames, the graph tab and the quick switcher](results-idle.svg)
 
-**Long notes in the window rig.** Instructions per key by the length of the note, before and after the long notes
+**Long notes, before the rework.** Instructions per key by the length of the note (a headless run of one key), before and after the long notes
 work (section 5). The cost still grows with the lines.
 
 ![Million instructions per key by lines in the note, before and after the long notes work](results-instructions-by-lines.svg)
