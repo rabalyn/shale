@@ -246,3 +246,33 @@ fn dev_132_the_same_events_with_the_fake_clock_give_the_same_bytes() {
     real.record(Event::Vim { mode: "normal" });
     assert!(!buf.text().contains("\"ms\":30000"));
 }
+
+// spec: DEV-135
+#[test]
+fn dev_135_key_names_that_spell_typed_text_are_char_without_content() {
+    let none = egui::Modifiers::NONE;
+    let events = [
+        key(egui::Key::S, true, none),
+        key(egui::Key::E, true, egui::Modifiers { shift: true, ..none }),
+        key(egui::Key::Num1, true, none),
+        key(egui::Key::Space, true, none),
+        key(egui::Key::S, true, egui::Modifiers::CTRL),
+        key(egui::Key::Escape, true, none),
+        key(egui::Key::ArrowDown, true, none),
+        key(egui::Key::F5, true, none),
+        key(egui::Key::Enter, true, none),
+    ];
+    let names = |content: bool| -> Vec<String> {
+        Input::from_raw(&events, content)
+            .into_iter()
+            .map(|i| match i {
+                Input::Key { key, .. } => key,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let hidden = names(false);
+    assert_eq!(hidden[..4], ["char", "char", "char", "char"], "{hidden:?}");
+    assert_eq!(hidden[4..], ["S", "Escape", "Down", "F5", "Enter"].map(String::from));
+    assert_eq!(names(true)[..4], ["S", "E", "Num1", "Space"].map(String::from));
+}

@@ -75,6 +75,23 @@ fn mods_name(m: egui::Modifiers) -> String {
     [(m.ctrl, "ctrl"), (m.alt, "alt"), (m.shift, "shift"), (m.mac_cmd, "cmd")].into_iter().filter(|(on, _)| *on).map(|(_, name)| name).collect::<Vec<_>>().join("+")
 }
 
+/// Keys that type no character: their names are no typed text.
+const NAMED_KEYS: [&str; 18] = ["Enter", "Escape", "Tab", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown", "Down", "Left", "Right", "Up", "Copy", "Cut", "Paste", "Menu"];
+
+/// What a key is called in the log. Egui sends a `Key` event beside every `Text` event, so the name of a key that types a
+/// character would spell the typed text: without content such a key (no ctrl, alt or cmd held; shift alone counts as none) is
+/// `char`. Named keys (Enter, arrows, F-keys, ...) and chords keep their name.
+fn key_label(key: egui::Key, m: egui::Modifiers, content: bool) -> String {
+    let name = key.name();
+    let function_key = name.strip_prefix('F').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let chord = m.ctrl || m.alt || m.mac_cmd || m.command;
+    if content || chord || function_key || NAMED_KEYS.contains(&name) {
+        name.to_string()
+    } else {
+        "char".to_string()
+    }
+}
+
 impl Input {
     /// The events of the log that one frame's input makes, in the order of the input.
     pub fn from_raw(events: &[egui::Event], content: bool) -> Vec<Input> {
@@ -83,7 +100,7 @@ impl Input {
             .iter()
             .filter_map(|e| {
                 Some(match e {
-                    egui::Event::Key { key, pressed, repeat, modifiers, .. } => Input::Key { key: key.name().to_string(), mods: mods_name(*modifiers), pressed: *pressed, repeat: *repeat },
+                    egui::Event::Key { key, pressed, repeat, modifiers, .. } => Input::Key { key: key_label(*key, *modifiers, content), mods: mods_name(*modifiers), pressed: *pressed, repeat: *repeat },
                     egui::Event::Text(t) => Input::Text { len: t.chars().count(), text: only_in_content(t, content) },
                     egui::Event::Paste(t) => Input::Paste { len: t.chars().count(), text: only_in_content(t, content) },
                     egui::Event::Ime(egui::ImeEvent::Commit(t) | egui::ImeEvent::Preedit(t)) => Input::Ime { len: t.chars().count(), text: only_in_content(t, content) },

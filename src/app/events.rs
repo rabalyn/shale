@@ -174,12 +174,6 @@ impl ShaleApp {
             return;
         }
         let path: PathBuf = crate::config::input_log_path();
-        // the recording of the versions before the event log held typed text: it goes
-        if let Err(e) = std::fs::remove_file(path.with_file_name("input-debug.log")) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("shale: could not remove the old key recording: {e}");
-            }
-        }
         if let Err(e) = self.events.start_file(&path, Owner::InputLog, false, false) {
             eprintln!("shale: could not start the key recording {}: {e}", path.display());
         }
