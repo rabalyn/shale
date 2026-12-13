@@ -38,7 +38,7 @@ impl Env {
         // (update-desktop-database, gtk-update-icon-cache) do not write into the test folders
         let tools = base.join("tools");
         fs::create_dir_all(&tools).unwrap();
-        for t in ["sh", "install", "mkdir", "rm", "sed", "chmod", "mv", "dirname", "cat", "ldd"] {
+        for t in ["sh", "install", "mkdir", "rm", "cp", "sed", "chmod", "mv", "dirname", "cat", "ldd"] {
             if let Some(p) = ["/usr/bin", "/bin"].iter().map(|d| Path::new(d).join(t)).find(|p| p.exists()) {
                 std::os::unix::fs::symlink(p, tools.join(t)).unwrap();
             }
@@ -229,4 +229,23 @@ fn build_025_both_workflows_pack_the_installer_and_the_icons() {
     }
     let mode = fs::metadata(Path::new(ROOT).join("scripts/install.sh")).unwrap().permissions().mode();
     assert_ne!(mode & 0o100, 0, "scripts/install.sh is executable");
+}
+
+// spec: EXT-272
+#[test]
+fn ext_272_the_data_folder_of_a_helper_is_installed_beside_it_and_removed_with_it() {
+    let e = Env::new("addon-data");
+    let sets = e.pkg().join("shale-source-latex.sets");
+    fs::create_dir_all(sets.join("tuda")).unwrap();
+    fs::write(e.pkg().join("shale-source-latex"), "helper").unwrap();
+    fs::write(e.pkg().join("shale-source-latex.toml"), "manifest").unwrap();
+    fs::write(sets.join("index.toml"), "index").unwrap();
+    fs::write(sets.join("tuda/upstream.toml"), "up").unwrap();
+    let out = e.run(&[]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let bin = e.home().join(".local/bin");
+    assert_eq!(files(&bin), ["shale", "shale-source-latex", "shale-source-latex.sets/index.toml", "shale-source-latex.sets/tuda/upstream.toml", "shale-source-latex.toml"]);
+    let out = e.run(&["--uninstall"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(files(&bin).is_empty() && !bin.join("shale-source-latex.sets").exists(), "{:?}", files(&bin));
 }

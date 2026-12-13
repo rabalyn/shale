@@ -39,6 +39,8 @@ mod book_env_tests;
 #[cfg(test)]
 mod book_tests;
 #[cfg(test)]
+mod catalogue_addon_tests;
+#[cfg(test)]
 mod catalogue_env_tests;
 #[cfg(test)]
 mod catalogue_tests;

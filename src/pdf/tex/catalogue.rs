@@ -1,4 +1,4 @@
-//! The catalogue of one-click template sets (TEX-080): data, not code. An entry says where a
+//! The catalogue of one-click template sets (TEX-080, EXT-272): data, not code. An entry says where a
 //! template comes from (`upstream.toml`: repository and pinned commit, or a pinned archive, or a
 //! TeX Live package; what to copy into the set, which `.ins` files to run, which TeX Live packages
 //! it needs), what Shale adds (the document kinds, a wrapper `.sty`, the starting settings) and
@@ -6,17 +6,32 @@
 //! setting is called and may be). The import (`import.rs`), the guided setup and Settings → LaTeX
 //! work from these entries and know no template by name.
 //!
-//! The adapters of the real-world templates are the ones of the test ground (`tests/tex-catalogue/`,
-//! TEX-061, TEX-062), compiled into the program, so what Shale offers is what was exported and
+//! **The entries are the LaTeX add-on's package data** (#1239, EXT-272): the add-on's manifest declares
+//! `[catalogue] dir = "sets"`, and the host reads `sets/index.toml` and the files it lists from the
+//! installed add-on's package, **only while the add-on is installed and switched on**. Without it the
+//! catalogue is empty ([`available`] says so) and nothing else changes. The files are untrusted like
+//! any text an add-on gives (EXT-116): plain names, no links, at most 64 entries, 512 files, 256 KB a
+//! file and 4 MB in all, UTF-8 without NUL; an entry that breaks a rule is refused with a message in
+//! the log and the others stay. The text is read when [`refresh`] first sees the add-on on (at that
+//! version) and kept; no frame reads a file.
+//!
+//! The adapters of the real-world templates are the ones of the test ground
+//! (`crates/shale-addon-latex/sets/`, TEX-061, TEX-062), so what Shale offers is what was exported and
 //! compiled there; the upstream files themselves (licences, logos) are never in the repository, the
-//! import fetches them. TU Darmstadt (`assets/tex/sets/tuda/`) is the first entry; it names no
-//! `copy`, so its class files are found in the archive.
+//! import fetches them. TU Darmstadt is the first entry; it names no `copy`, so its class files are
+//! found in the archive.
 
 use super::import::parse_github;
 use super::sets::{AccentChoices, KindManifest, SetSettings, Source};
+use crate::extension::package::installer::{data_dir, Installer};
 use serde::Deserialize;
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{MAX_CATALOGUE_ENTRIES, MAX_CATALOGUE_FILES, MAX_CATALOGUE_FILE_BYTES, MAX_CATALOGUE_TOTAL};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::Arc;
+#[cfg(not(test))]
+use std::sync::Mutex;
 
 /// Whether the export of a fixture must work (the test ground, TEX-062).
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +174,7 @@ pub struct Entry {
     pub readme: Option<&'static str>,
 }
 
-/// The files of an entry as the program carries them.
+/// The files of an entry as the add-on's package has them (the text is kept for as long as the program runs).
 #[derive(Clone, Copy)]
 pub(super) struct Raw {
     pub(super) id: &'static str,
@@ -171,64 +186,6 @@ pub(super) struct Raw {
     pub(super) starters: &'static [(&'static str, &'static str)],
     pub(super) readme: Option<&'static str>,
 }
-
-/// An entry of the test ground's fixtures: `$id` is the folder of `tests/tex-catalogue/`.
-macro_rules! fixture {
-    ($id:literal, kinds: [$($kind:literal),+], wrappers: [$($wrapper:literal),*], starters: [$($starter:literal),*]) => {
-        Raw {
-            id: $id,
-            upstream: include_str!(concat!("../../../tests/tex-catalogue/", $id, "/upstream.toml")),
-            catalogue: include_str!(concat!("../../../tests/tex-catalogue/", $id, "/catalogue.toml")),
-            settings: include_str!(concat!("../../../tests/tex-catalogue/", $id, "/settings.toml")),
-            kinds: &[$(($kind, include_str!(concat!("../../../tests/tex-catalogue/", $id, "/kinds/", $kind, ".toml")))),+],
-            wrappers: &[$(($wrapper, include_str!(concat!("../../../tests/tex-catalogue/", $id, "/tex/", $wrapper)))),*],
-            starters: &[$(($starter, include_str!(concat!("../../../tests/tex-catalogue/", $id, "/starters/", $starter)))),*],
-            readme: None,
-        }
-    };
-}
-
-macro_rules! tuda_kind {
-    ($id:literal) => {
-        ($id, include_str!(concat!("../../../assets/tex/sets/tuda/kinds/", $id, ".toml")))
-    };
-}
-
-/// Every entry, in the order they are offered: TU Darmstadt first, then the others by name.
-const RAW: &[Raw] = &[
-    Raw {
-        id: "tuda",
-        upstream: include_str!("../../../assets/tex/sets/tuda/upstream.toml"),
-        catalogue: include_str!("../../../assets/tex/sets/tuda/catalogue.toml"),
-        settings: include_str!("../../../assets/tex/sets/tuda/settings.toml"),
-        kinds: &[
-            tuda_kind!("pub"),
-            tuda_kind!("report"),
-            tuda_kind!("exercise"),
-            tuda_kind!("thesis"),
-            tuda_kind!("phd"),
-            tuda_kind!("beamer"),
-            tuda_kind!("letter"),
-            tuda_kind!("poster"),
-            tuda_kind!("sciposter"),
-            tuda_kind!("leaflet"),
-            tuda_kind!("announcement"),
-        ],
-        wrappers: &[],
-        starters: &[],
-        readme: Some(include_str!("../../../assets/tex/sets/tuda/README.md")),
-    },
-    fixture!("hagenberg", kinds: ["thesis"], wrappers: ["hgb-shale.sty"], starters: ["refs.bib", "thesis.md"]),
-    fixture!("hsh-slides", kinds: ["beamer"], wrappers: ["hsh-slides.sty"], starters: ["beamer.md"]),
-    fixture!("hsh-thesis", kinds: ["thesis"], wrappers: ["hsh-thesis.sty"], starters: ["thesis.md"]),
-    fixture!("iodhbwm", kinds: ["thesis"], wrappers: ["iodhbwm-shale.sty"], starters: ["refs.bib", "thesis.md"]),
-    fixture!("kaobook", kinds: ["handout", "thesis"], wrappers: ["kaobook-shale.sty"], starters: ["handout.md", "refs.bib", "thesis.md"]),
-    fixture!("mitthesis", kinds: ["thesis"], wrappers: ["mitthesis-shale.sty"], starters: ["refs.bib", "thesis.md"]),
-    fixture!("scientific-thesis", kinds: ["thesis"], wrappers: ["sthesis-shale.sty"], starters: ["refs.bib", "thesis.md"]),
-    fixture!("tudothesis", kinds: ["thesis"], wrappers: [], starters: ["refs.bib", "thesis.md"]),
-    fixture!("tudscr", kinds: ["thesis"], wrappers: ["tudscr-koma-compat.sty"], starters: ["refs.bib", "thesis.md"]),
-    fixture!("uni-stuttgart-dissertation", kinds: ["thesis"], wrappers: [], starters: ["refs.bib", "thesis.md"]),
-];
 
 impl Entry {
     pub(super) fn parse(raw: &Raw) -> Result<Entry, String> {
@@ -336,12 +293,298 @@ impl Entry {
     }
 }
 
-static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
+// ---------------------------------------------------------------- the package of the add-on
 
-/// Every entry of the catalogue, TU Darmstadt first (an entry that does not parse is left out; a
-/// test parses them all).
+/// The most kinds, wrappers or starters one entry of the index may list (EXT-272).
+const MAX_PARTS: usize = 64;
+
+/// `sets/index.toml`: the entries, in the order they are offered. A key an older host does not know is ignored.
+#[derive(Deserialize)]
+struct Index {
+    #[serde(default)]
+    entries: Vec<IndexEntry>,
+}
+
+/// One entry of the index: the folder `<id>/` holds `upstream.toml`, `catalogue.toml` and `settings.toml`, and the files named here.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IndexEntry {
+    id: String,
+    /// `kinds/<kind>.toml`
+    #[serde(default)]
+    kinds: Vec<String>,
+    /// `tex/<name>`
+    #[serde(default)]
+    wrappers: Vec<String>,
+    /// `starters/<name>`
+    #[serde(default)]
+    starters: Vec<String>,
+    /// `README.md`
+    #[serde(default)]
+    readme: bool,
+}
+
+/// A name of a file or folder of the package: plain characters, no `..`, no leading dot, nothing Windows would refuse (EXT-272).
+fn plain_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && !name.starts_with('.') && !name.contains("..") && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) && crate::fsutil::portable_problems(name, 100).is_empty()
+}
+
+/// A real folder, not a link to one (a junction on Windows counts as a link).
+fn real_folder(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && !crate::fsutil::is_link(&m))
+}
+
+/// What was read of one package folder: the entries that passed every check, the texts they were made from (the same order) and the reason
+/// of each entry or file that was refused. `declared` is false for an add-on without a `[catalogue]` table.
+#[derive(Default)]
+struct Loaded {
+    declared: bool,
+    entries: Vec<Entry>,
+    #[cfg(test)]
+    raws: Vec<Raw>,
+    problems: Vec<String>,
+}
+
+/// The files read so far, against the limits of one package.
+struct Reader {
+    files: usize,
+    bytes: usize,
+}
+
+impl Reader {
+    /// One file of the package as text: a plain file (no link), UTF-8 without NUL, at most 256 KB, within the counts of the package.
+    fn read(&mut self, path: &Path, what: &str) -> Result<String, String> {
+        let meta = std::fs::symlink_metadata(path).map_err(|_| format!("{what} is missing"))?;
+        if !meta.is_file() || crate::fsutil::is_link(&meta) {
+            return Err(format!("{what} is not a plain file (a link or a folder)"));
+        }
+        if self.files >= MAX_CATALOGUE_FILES {
+            return Err(format!("{what}: a catalogue has at most {MAX_CATALOGUE_FILES} files"));
+        }
+        let text = crate::fsutil::read_small_to_string(path, MAX_CATALOGUE_FILE_BYTES + 1).ok_or_else(|| format!("{what} is not UTF-8 text or is larger than {} KB", MAX_CATALOGUE_FILE_BYTES / 1024))?;
+        if text.contains('\0') {
+            return Err(format!("{what} has a NUL"));
+        }
+        if self.bytes + text.len() > MAX_CATALOGUE_TOTAL {
+            return Err(format!("{what}: the files of a catalogue are larger than {} MB in all", MAX_CATALOGUE_TOTAL >> 20));
+        }
+        self.files += 1;
+        self.bytes += text.len();
+        Ok(text)
+    }
+
+    /// The files of one entry of the index, as the [`Raw`] that [`Entry::parse`] checks.
+    fn entry(&mut self, root: &Path, e: &IndexEntry) -> Result<Raw, String> {
+        let id = e.id.as_str();
+        let fail = |why: String| format!("{id}: {why}");
+        if !plain_name(id) {
+            return Err(fail("the id is not a plain name".into()));
+        }
+        let dir = root.join(id);
+        if !real_folder(&dir) {
+            return Err(fail("there is no folder of this name (or it is a link)".into()));
+        }
+        for (what, names) in [("kinds", &e.kinds), ("wrappers", &e.wrappers), ("starters", &e.starters)] {
+            if names.len() > MAX_PARTS {
+                return Err(fail(format!("more than {MAX_PARTS} {what}")));
+            }
+            if let Some(bad) = names.iter().find(|n| !plain_name(n)) {
+                return Err(fail(format!("{bad:?} is not a plain name")));
+            }
+            if names.iter().enumerate().any(|(i, n)| names[..i].contains(n)) {
+                return Err(fail(format!("a name is listed twice in {what}")));
+            }
+        }
+        let mut part = |sub: &str, file: &str| -> Result<String, String> {
+            let folder = if sub.is_empty() { dir.clone() } else { dir.join(sub) };
+            if !real_folder(&folder) {
+                return Err(fail(format!("{sub} is not a folder (or it is a link)")));
+            }
+            self.read(&folder.join(file), &format!("{id}/{}{file}", if sub.is_empty() { String::new() } else { format!("{sub}/") })).map_err(|why| if why.starts_with(id) { why } else { fail(why) })
+        };
+        let upstream = part("", "upstream.toml")?;
+        let catalogue = part("", "catalogue.toml")?;
+        let settings = part("", "settings.toml")?;
+        let kinds = e.kinds.iter().map(|k| Ok::<_, String>((leak(k.clone()), leak(part("kinds", &format!("{k}.toml"))?)))).collect::<Result<Vec<_>, String>>()?;
+        let wrappers = e.wrappers.iter().map(|w| Ok::<_, String>((leak(w.clone()), leak(part("tex", w)?)))).collect::<Result<Vec<_>, String>>()?;
+        let starters = e.starters.iter().map(|s| Ok::<_, String>((leak(s.clone()), leak(part("starters", s)?)))).collect::<Result<Vec<_>, String>>()?;
+        let readme = if e.readme { Some(leak(part("", "README.md")?)) } else { None };
+        Ok(Raw { id: leak(id.to_string()), upstream: leak(upstream), catalogue: leak(catalogue), settings: leak(settings), kinds: Vec::leak(kinds), wrappers: Vec::leak(wrappers), starters: Vec::leak(starters), readme })
+    }
+}
+
+/// A text that lives as long as the program: a catalogue is read once for as long as the add-on stays on, and its text is bounded (4 MB).
+fn leak(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+/// Read the catalogue of the package folder `dir` (`sets/` of the add-on): the index, then each entry of it that passes every check
+/// (EXT-272). Nothing here panics or stops on a bad file: the entry is refused and the reason is in `problems`.
+fn read_package(dir: &Path) -> Loaded {
+    let mut out = Loaded { declared: true, ..Loaded::default() };
+    if !real_folder(dir) {
+        out.problems.push(format!("the folder {} of the catalogue is missing (or a link)", dir.display()));
+        return out;
+    }
+    let mut reader = Reader { files: 0, bytes: 0 };
+    let index = match reader.read(&dir.join("index.toml"), "index.toml").and_then(|t| toml::from_str::<Index>(&t).map_err(|e| format!("index.toml: {}", e.message()))) {
+        Ok(i) => i,
+        Err(why) => {
+            out.problems.push(why);
+            return out;
+        }
+    };
+    if index.entries.len() > MAX_CATALOGUE_ENTRIES {
+        out.problems.push(format!("index.toml lists {} entries: only the first {MAX_CATALOGUE_ENTRIES} are read", index.entries.len()));
+    }
+    for e in index.entries.iter().take(MAX_CATALOGUE_ENTRIES) {
+        if out.entries.iter().any(|o| o.id == e.id) {
+            out.problems.push(format!("{}: the id is listed twice", e.id));
+            continue;
+        }
+        match reader.entry(dir, e).and_then(|raw| Entry::parse(&raw).map(|entry| (raw, entry))) {
+            Ok((_raw, entry)) => {
+                #[cfg(test)]
+                out.raws.push(_raw);
+                out.entries.push(entry);
+            }
+            Err(why) => out.problems.push(why),
+        }
+    }
+    out
+}
+
+/// What the catalogue of the installed add-ons is now: one package read for every add-on that is on and declares `[catalogue]`.
+fn load(installer: &dyn Installer, id: &str) -> Loaded {
+    let Some(decl) = installer.manifest(id).and_then(|m| m.catalogue) else { return Loaded::default() };
+    let dir = decl.validate().ok().and_then(|()| data_dir(installer, id, &decl.dir));
+    let loaded = dir.map_or_else(|| Loaded { declared: true, problems: vec!["the catalogue folder is not named or the add-on has no helper".into()], ..Loaded::default() }, |d| read_package(&d));
+    for why in &loaded.problems {
+        tracing::warn!(extension = %id, "the template catalogue: {}", why);
+    }
+    loaded
+}
+
+// ---------------------------------------------------------------- what is on now
+
+/// What the add-ons give now: the entries, and whether an add-on that is on offers a catalogue at all.
+struct State {
+    entries: &'static [Entry],
+    #[cfg(test)]
+    raws: &'static [Raw],
+    available: bool,
+    /// the add-ons that were on at the last [`refresh`]; both are in memory, so asking whether they changed reads no disk
+    seen: Option<Vec<String>>,
+    /// what was read, by add-on id and version: a switched-off or removed add-on, or another version, is forgotten
+    cache: Option<HashMap<(String, String), Arc<Loaded>>>,
+    /// a test that did not call [`refresh`] gets the package of this repository (see [`globals`])
+    #[cfg(test)]
+    touched: bool,
+}
+
+impl State {
+    const NEW: State = State {
+        entries: &[],
+        #[cfg(test)]
+        raws: &[],
+        available: false,
+        seen: None,
+        cache: None,
+        #[cfg(test)]
+        touched: false,
+    };
+
+    /// Make `loaded` what is offered: the entries in the order of the add-ons, the first of an id wins.
+    fn publish(&mut self, loaded: &[Arc<Loaded>]) {
+        let mut entries: Vec<Entry> = Vec::new();
+        #[cfg(test)]
+        let mut raws: Vec<Raw> = Vec::new();
+        for l in loaded {
+            for (i, e) in l.entries.iter().enumerate() {
+                if !entries.iter().any(|o| o.id == e.id) {
+                    entries.push(e.clone());
+                    #[cfg(test)]
+                    raws.push(l.raws[i]);
+                }
+            }
+        }
+        self.available = loaded.iter().any(|l| l.declared);
+        // a refresh that changes nothing keeps the slice it has
+        if entries != self.entries {
+            self.entries = Box::leak(entries.into_boxed_slice());
+            #[cfg(test)]
+            {
+                self.raws = Box::leak(raws.into_boxed_slice());
+            }
+        }
+    }
+}
+
+#[cfg(not(test))]
+static STATE: Mutex<State> = Mutex::new(State::NEW);
+
+#[cfg(test)]
+thread_local! {
+    static STATE: std::cell::RefCell<State> = const { std::cell::RefCell::new(State::NEW) };
+}
+
+/// Work on what is offered: one value for the whole program, or for each thread in a test (a test runs its window on its own thread, so
+/// tests never see each other's add-ons). **A test that never called [`refresh`] sees the package of this repository**
+/// (`crates/shale-addon-latex/sets/`, read by the same reader), so the tests of the import, the setup and the dialogs need no add-on rig.
+fn globals<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        f(&mut STATE.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    #[cfg(test)]
+    {
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if !s.touched {
+                s.touched = true;
+                let loaded = Arc::new(read_package(&Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/shale-addon-latex/sets")));
+                s.publish(&[loaded]);
+            }
+            f(&mut s)
+        })
+    }
+}
+
+/// Tell the catalogue which add-ons are switched on (`enabled`): it reads the package of each one that declares `[catalogue]` (EXT-272).
+/// Called every frame and free when nothing changed (no disk is read); a package is read only the first time an add-on, at that version, is
+/// seen on, and forgotten when it is switched off or removed. Without such an add-on the catalogue is empty.
+pub fn refresh(installer: &dyn Installer, enabled: &[String]) {
+    let changed = globals(|g| {
+        let same = g.seen.as_deref() == Some(enabled);
+        g.seen = Some(enabled.to_vec());
+        !same
+    });
+    if !changed {
+        return;
+    }
+    let installed: Vec<(String, String)> = installer.installed().into_iter().filter(|s| enabled.contains(&s.id)).map(|s| (s.id, s.version)).collect();
+    globals(|g| {
+        let cache = g.cache.get_or_insert_with(HashMap::new);
+        cache.retain(|key, _| installed.contains(key));
+        let loaded: Vec<Arc<Loaded>> = installed.iter().map(|key| cache.entry(key.clone()).or_insert_with(|| Arc::new(load(installer, &key.0))).clone()).collect();
+        g.publish(&loaded);
+    });
+}
+
+/// Whether an add-on that is installed and switched on offers a catalogue. When it does not (the LaTeX add-on is missing or off), the
+/// catalogue is empty and the pages that list it say where it comes from ([`missing_note`], EXT-272).
+pub fn available() -> bool {
+    globals(|g| g.available)
+}
+
+/// The line a page shows in place of the catalogue while no add-on offers one.
+pub fn missing_note() -> Option<&'static str> {
+    (!available()).then_some("The template sets come with the LaTeX add-on. It is not installed or not switched on: install it and switch it on in Settings → Add-ons.")
+}
+
+/// Every entry of the catalogue, TU Darmstadt first (an entry that does not parse is left out); none while no add-on offers one.
 pub fn entries() -> &'static [Entry] {
-    ENTRIES.get_or_init(|| RAW.iter().filter_map(|r| Entry::parse(r).ok()).collect())
+    globals(|g| g.entries)
 }
 
 /// The entry of an id.
@@ -355,7 +598,7 @@ pub fn recognise(tex_dir: &Path) -> Option<&'static Entry> {
 }
 
 /// The TeX Live packages the catalogue's templates need: what `install::install_missing` may be
-/// asked to install besides Shale's own list.
+/// asked to install besides Shale's own list. Empty without the add-on (EXT-272).
 pub fn packages() -> Vec<&'static str> {
     let mut all: Vec<&'static str> = entries().iter().flat_map(|e| e.upstream.packages.iter().map(String::as_str)).collect();
     all.sort_unstable();
@@ -363,7 +606,15 @@ pub fn packages() -> Vec<&'static str> {
     all
 }
 
+/// The texts every entry was made from.
 #[cfg(test)]
 pub(super) fn raw() -> &'static [Raw] {
-    RAW
+    globals(|g| g.raws)
+}
+
+/// Read the package folder `dir` as the host does: for the tests of the reader. The entries and the reasons of the refusals.
+#[cfg(test)]
+pub(super) fn read_for_test(dir: &Path) -> (Vec<Entry>, Vec<String>) {
+    let l = read_package(dir);
+    (l.entries, l.problems)
 }
