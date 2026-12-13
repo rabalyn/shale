@@ -1,4 +1,4 @@
-//! The request layer on the fake host (EXT-084, EXT-110, EXT-197, SEC-051): what the add-on sends, how it reads an answer, and the
+//! The request layer on the fake host (EXT-084, EXT-110, EXT-197, EXT-198, SEC-051): what the add-on sends, how it reads an answer, and the
 //! words of a status.
 
 use super::*;

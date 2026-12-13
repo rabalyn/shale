@@ -142,7 +142,7 @@ pub struct Synced {
     /// The ids of the items that are gone.
     pub deletes: Vec<String>,
     /// The token of the last batch: sent back with the next sync, so an add-on that has nothing new says so with an empty answer.
-    pub token: Option<String>,
+    pub cursor: Option<String>,
 }
 
 /// One job's way to the add-on of one account (EXT-195): made on the window's thread by [`AddonLink::call`] and used on the job's thread. The add-on is
@@ -245,7 +245,7 @@ impl CalendarBackend for Addon {
         let events = changed.then(|| if synced.reset { synced.upserts.iter().flat_map(events_of).collect() } else { merged(current, &synced) });
         // (the permission is asked when the calendar was loaded anew: it is the one request the add-on's sync does not answer)
         let read_only = if changed || known.is_none() { self.read_only(&mut **call) } else { None };
-        Ok(Loaded { events, tag: synced.token, read_only })
+        Ok(Loaded { events, tag: synced.cursor, read_only })
     }
 
     fn write(&self, parts: &[Event], in_place: bool, before: &[Event]) -> Result<Written, String> {

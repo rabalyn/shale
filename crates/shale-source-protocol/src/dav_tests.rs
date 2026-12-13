@@ -113,7 +113,8 @@ fn ext_191_the_data_of_an_event_and_its_version_come_with_the_response_and_a_bad
     let m = Multistatus::parse(x).unwrap();
     let a = find(&m, "/c/a.ics");
     assert_eq!(a.etag().as_deref(), Some("\"x1\""));
-    assert_eq!(a.calendar_data(), Some("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"));
+    // an XML parser reads a line end as a line feed (XML 1.0, 2.11); the parser of the events takes both
+    assert_eq!(a.calendar_data(), Some("BEGIN:VCALENDAR\nEND:VCALENDAR\n"));
     assert_eq!(find(&m, "/c/b.ics").etag(), None);
     assert_eq!(clean_etag("a\u{7}b"), None);
 }

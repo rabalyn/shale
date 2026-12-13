@@ -81,8 +81,8 @@ fn ext_190_an_event_that_was_not_changed_is_written_back_line_for_line() {
     for keep in ["X-KEEP:this property is not known", "UID:a1", "ORGANIZER;CN=Ada:mailto:ada@example.com", "TRIGGER:-PT15M", "EXDATE;TZID=Test/Plus1:20260107T090000", "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6"] {
         assert!(before.iter().any(|l| l == keep) && after.iter().any(|l| l == keep), "{keep} in {out}");
     }
-    let key = |events: &[Event]| events.iter().map(|e| (e.uid.clone(), e.start, e.end, e.summary.clone(), e.src.clone())).collect::<Vec<_>>();
-    assert_eq!(key(&parse_calendar(&out).events), key(&cal.events), "what was written reads back as the same events");
+    let key = |events: &[Event]| events.iter().map(|e| (e.uid.clone(), e.start, e.end, e.summary.clone(), e.src.iter().filter(|l| !l.starts_with("DTSTAMP:")).cloned().collect::<Vec<_>>())).collect::<Vec<_>>();
+    assert_eq!(key(&parse_calendar(&out).events), key(&cal.events), "what was written reads back as the same events (the stamp a writer adds to an event with none aside)");
     // a changed field is written anew and the rest stays
     let mut e = cal.events[0].clone();
     e.summary = "Review".into();

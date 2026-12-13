@@ -997,7 +997,7 @@ mod tests {
         }
     }
 
-    // spec: EXT-114
+    // spec: EXT-114, EXT-193
     #[test]
     fn ext_114_an_address_book_declaration_has_a_kind_and_a_name_and_validate_checks_them() {
         let bad = |f: &dyn Fn(&mut AddressBookDecl)| {

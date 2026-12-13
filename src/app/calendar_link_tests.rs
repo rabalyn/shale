@@ -69,7 +69,7 @@ fn ext_195_a_sync_through_the_host_gives_the_batches_and_the_add_on_is_told_the_
     let link = HostLink(runner(&s, true));
     let mut call = link.call("caldav", "acct").expect("a call");
     let synced = call.sync(CAL, None, &Cancel::default()).expect("a sync");
-    assert!(synced.reset && synced.deletes.is_empty() && synced.token.as_deref() == Some("t1"));
+    assert!(synced.reset && synced.deletes.is_empty() && synced.cursor.as_deref() == Some("t1"));
     assert_eq!(synced.upserts.len(), 1);
     assert_eq!((synced.upserts[0].id.as_str(), synced.upserts[0].envelope.version.as_deref()), (format!("{CAL}a.ics").as_str(), Some("\"e1\"")));
     // the typed answer of a write comes back as it is

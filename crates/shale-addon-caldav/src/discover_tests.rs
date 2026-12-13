@@ -1,4 +1,4 @@
-//! Discovery and the state of a calendar on the fake host (CAL-002, CAL-019, SEC-051, EXT-198): the cases of `dav.rs` and
+//! Discovery and the state of a calendar on the fake host (CAL-002, CAL-019, SEC-051, EXT-197, EXT-198): the cases of `dav.rs` and
 //! `dav_status_tests.rs` that are the add-on's, rewritten on the pretend server.
 
 use super::*;

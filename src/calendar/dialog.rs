@@ -160,6 +160,36 @@ impl CalendarDialog {
     }
 }
 
+/// The kind of a calendar and the detail that goes with it, for its row in the list.
+fn source_kind_detail(kind: &SourceKind) -> (String, String) {
+    match kind {
+        SourceKind::Local { .. } => ("Local file".to_string(), String::new()),
+        SourceKind::Caldav { url, .. } => ("CalDAV".to_string(), url.clone()),
+        SourceKind::Addon { addon, collection, .. } => (format!("Add-on {addon}"), collection.clone()),
+    }
+}
+
+/// The note and the button of a calendar of an add-on that is off or not installed; it stays in the list (EXT-187). `open` is set to the add-on whose
+/// button was clicked.
+fn down_note(ui: &mut Ui, down: Option<&crate::calendar::store::Unavailable>, open: &mut Option<String>) {
+    let Some(d) = down else { return };
+    theme::hint(ui, &d.note);
+    if !d.button.is_empty() && crate::clickable::pointer(ui.small_button(&d.button)).clicked() {
+        *open = Some(d.addon.clone());
+    }
+}
+
+/// The word after a calendar's name in the "Save to" list.
+fn source_kind_word(kind: &SourceKind, read_only: bool) -> &'static str {
+    match (kind, read_only) {
+        (SourceKind::Local { .. }, _) => "local",
+        (SourceKind::Addon { .. }, true) => "add-on, read-only",
+        (SourceKind::Addon { .. }, false) => "add-on",
+        (SourceKind::Caldav { .. }, true) => "CalDAV, read-only",
+        (SourceKind::Caldav { .. }, false) => "CalDAV",
+    }
+}
+
 pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Option<CalDialogAction> {
     let mut rects: Vec<(String, Rect)> = Vec::new();
     let mut rec = |k: String, r: egui::Response| -> egui::Response {
@@ -194,22 +224,11 @@ pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Optio
             }
             rec(format!("enabled:{i}"), crate::clickable::pointer(ui.checkbox(&mut s.enabled, ""))).on_hover_text("Show this calendar");
             rec(format!("name:{i}"), ui.add_sized([170.0, 20.0], egui::TextEdit::singleline(&mut s.name)));
-            let (kind, detail) = match &s.kind {
-                SourceKind::Local { .. } => ("Local file".to_string(), String::new()),
-                SourceKind::Caldav { url, .. } => ("CalDAV".to_string(), url.clone()),
-                SourceKind::Addon { addon, collection, .. } => (format!("Add-on {addon}"), collection.clone()),
-            };
+            let (kind, detail) = source_kind_detail(&s.kind);
             let status = store.status.get(&s.id).cloned().unwrap_or_default();
-            let down = store.unavailable(&s.id);
             ui.vertical(|ui| {
                 ui.label(muted(&format!("{kind}{}", if status.is_empty() { String::new() } else { format!(" · {status}") }))).on_hover_text(detail);
-                // a calendar of an add-on that is off or not installed stays in the list with the note and the button (EXT-187)
-                if let Some(d) = &down {
-                    theme::hint(ui, &d.note);
-                    if !d.button.is_empty() && crate::clickable::pointer(ui.small_button(&d.button)).clicked() {
-                        open_addon = Some(d.addon.clone());
-                    }
-                }
+                down_note(ui, store.unavailable(&s.id).as_ref(), &mut open_addon);
                 // a load of this calendar runs: its text and Cancel (JOB-033)
                 crate::busy::ui::status(ui, &store.busy, &CAL_SYNC.with(&s.id));
             });
@@ -279,9 +298,7 @@ pub fn show(ui: &mut Ui, d: &mut CalendarDialog, store: &CalendarStore) -> Optio
     if let Some(id) = sync_now {
         action = Some(CalDialogAction::SyncNow(id));
     }
-    if let Some(id) = open_addon {
-        action = Some(CalDialogAction::OpenAddon(id));
-    }
+    action = open_addon.map(CalDialogAction::OpenAddon).or(action);
     // ---- local
     theme::section(ui, "Add a local calendar");
     ui.horizontal(|ui| {
@@ -1055,19 +1072,7 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
             let combo = egui::ComboBox::from_id_salt("event-cal").width(320.0).selected_text(current_name).show_pointer(ui, |ui| {
                 for s in &store.sources {
                     let read_only = store.read_only.contains(&s.id);
-                    let kind = if s.is_local() {
-                        "local"
-                    } else if matches!(s.kind, SourceKind::Addon { .. }) {
-                        if read_only {
-                            "add-on, read-only"
-                        } else {
-                            "add-on"
-                        }
-                    } else if read_only {
-                        "CalDAV, read-only"
-                    } else {
-                        "CalDAV"
-                    };
+                    let kind = source_kind_word(&s.kind, read_only);
                     let label = egui::RichText::new(format!("● {}   ({kind})", s.name)).color(crate::drawing::parse_color(&s.color).unwrap_or(theme::palette().text));
                     if rec(&format!("cal:{}", s.name), ui.add_enabled((!read_only && !one_date) || d.calendar == s.id, egui::Button::selectable(d.calendar == s.id, label))).clicked() {
                         d.calendar = s.id.clone();

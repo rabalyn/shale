@@ -43,8 +43,8 @@ fn stopped(e: String) -> String {
 
 impl AddonCall for Call {
     fn sync(&mut self, collection: &str, token: Option<&str>, cancel: &crate::busy::Cancel) -> Result<Synced, String> {
-        let Collected { reset, upserts, deletes, token } = self.0.sync(collection, token, cancel).map_err(stopped)?;
-        Ok(Synced { reset, upserts, deletes, token })
+        let Collected { reset, upserts, deletes, cursor } = self.0.sync(collection, token, cancel).map_err(stopped)?;
+        Ok(Synced { reset, upserts, deletes, cursor })
     }
 
     fn invoke(&mut self, action: &str, params: Value) -> Result<Value, String> {

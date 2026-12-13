@@ -78,7 +78,8 @@ fn one(rig: &mut Rig, name: &str, uid: &str) -> Item {
 
 fn unique_uid(tag: &str) -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    format!("{SCRATCH_PREFIX}{tag}-{}-{nanos}@shale.test", std::process::id())
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    format!("{SCRATCH_PREFIX}{tag}-{}-{nanos}@shale.test", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
 /// The text of a new one-hour event three days from now, as the host serialises it.

@@ -163,7 +163,7 @@ pub struct Collected {
     pub upserts: Vec<Item>,
     pub deletes: Vec<String>,
     /// The token of the last batch, or the one the call started with when the add-on sent none.
-    pub token: Option<String>,
+    pub cursor: Option<String>,
 }
 
 impl Collected {
@@ -182,7 +182,7 @@ impl Collected {
             }
         }
         if let Some(t) = c.new_token {
-            self.token = Some(t);
+            self.cursor = Some(t);
         }
     }
 }
@@ -243,7 +243,7 @@ impl RunCall {
     pub fn sync(&mut self, collection: &str, token: Option<&str>, cancel: &Cancel) -> Result<Collected, String> {
         let (account, record) = (self.account.clone(), self.record.clone());
         let host = self.start(cancel)?;
-        let mut got = Collected { token: token.map(str::to_string), ..Collected::default() };
+        let mut got = Collected { cursor: token.map(str::to_string), ..Collected::default() };
         let mut asked = token.map(str::to_string);
         for _ in 0..MAX_ROUNDS {
             let params = SyncParams { account: account.clone(), collection: collection.to_string(), token: asked.clone(), record: Some(record.clone()), ..SyncParams::default() };
@@ -276,10 +276,10 @@ impl RunCall {
                 return Err(STOPPED.to_string());
             }
             let result: SyncResult = serde_json::from_value(answer.map_err(|e| e.message)?).map_err(|e| format!("the add-on's answer to the sync is not a result: {e}"))?;
-            if !result.more || got.token == asked {
+            if !result.more || got.cursor == asked {
                 return Ok(got);
             }
-            asked.clone_from(&got.token);
+            asked.clone_from(&got.cursor);
         }
         Err("the add-on kept asking for more".to_string())
     }

@@ -1,4 +1,4 @@
-//! `put` and `delete` on the fake host (CAL-004, CAL-016, CAL-020, EXT-084, EXT-192, EXT-198): every answer of the protocol, the check
+//! `put` and `delete` on the fake host (CAL-004, CAL-016, CAL-020, EXT-084, EXT-192, EXT-197, EXT-198): every answer of the protocol, the check
 //! before a write that has no version, and the lost answer of a `PUT` settled both ways. The cases of `dav.rs` and `dav_status_tests.rs`
 //! that are writes, rewritten on the pretend server.
 

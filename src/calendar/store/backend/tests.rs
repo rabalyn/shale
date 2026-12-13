@@ -239,7 +239,7 @@ fn ext_195_a_calendar_the_account_cannot_change_is_read_only_and_a_partial_batch
     };
     let current: Vec<Event> = [item("a.ics", "a", "A", 1), item("b.ics", "b", "B", 1), item("c.ics", "c", "C", 1)].iter().flat_map(events_of).collect();
     assert_eq!(current.iter().map(|e| e.href.clone().unwrap()).collect::<Vec<_>>(), ["a.ics", "b.ics", "c.ics"]);
-    let batch = Synced { reset: false, upserts: vec![item("b.ics", "b", "B changed", 2), item("d.ics", "d", "D", 1)], deletes: vec!["c.ics".into()], token: Some("9".into()) };
+    let batch = Synced { reset: false, upserts: vec![item("b.ics", "b", "B changed", 2), item("d.ics", "d", "D", 1)], deletes: vec!["c.ics".into()], cursor: Some("9".into()) };
     let now = merged(&current, &batch);
     let mut summaries: Vec<(String, String)> = now.iter().map(|e| (e.href.clone().unwrap(), e.summary.clone())).collect();
     summaries.sort();

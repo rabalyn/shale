@@ -122,9 +122,9 @@ impl AddonCall for Call {
         s.log.push(format!("sync token={token:?}"));
         let now = s.token.to_string();
         if token == Some(now.as_str()) {
-            return Ok(Synced { reset: false, upserts: Vec::new(), deletes: Vec::new(), token: Some(now) });
+            return Ok(Synced { reset: false, upserts: Vec::new(), deletes: Vec::new(), cursor: Some(now) });
         }
-        Ok(Synced { reset: true, upserts: s.items.iter().map(|(id, (text, v))| item(id, text, *v)).collect(), deletes: Vec::new(), token: Some(now) })
+        Ok(Synced { reset: true, upserts: s.items.iter().map(|(id, (text, v))| item(id, text, *v)).collect(), deletes: Vec::new(), cursor: Some(now) })
     }
 
     fn invoke(&mut self, action: &str, params: Value) -> Result<Value, String> {

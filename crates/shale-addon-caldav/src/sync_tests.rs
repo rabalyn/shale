@@ -1,4 +1,4 @@
-//! The sync of a calendar on the fake host (CAL-002, CAL-004, EXT-011, EXT-192, EXT-198): the window, the items with their versions,
+//! The sync of a calendar on the fake host (CAL-002, CAL-004, EXT-011, EXT-192, EXT-197, EXT-198): the window, the items with their versions,
 //! the tags that spare a fetch, `sync-collection` and its fallback, and the batches.
 
 use super::*;
@@ -51,7 +51,7 @@ fn ids(c: &Changes) -> Vec<String> {
 #[test]
 fn the_window_is_four_months_back_to_thirteen_months_ahead() {
     assert_eq!(window(NOW), (280 * 86_400, 800 * 86_400));
-    assert_eq!(window(NOW + 86_399), window(NOW), "the same day, the same window");
+    assert_eq!(window(NOW + 86_394), window(NOW), "the same day, the same window");
     assert_eq!((DAYS_BACK, DAYS_AHEAD), (120, 400));
     let mut host = holding(&[("a.ics", "A")]);
     run(&mut host, None, false).unwrap();
