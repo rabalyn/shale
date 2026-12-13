@@ -83,3 +83,4 @@ What a third-party add-on gets is exactly what a first-class one gets: no secret
 6. One new crate for all domain helpers, or one per helper (ical, dav, tzrule, people)?
 7. Is the SDK versioned on its own, or with Shale until the freeze?
 8. May a third-party add-on use every feature (`sinks`, `engines`, `importers`), or only sources at first?
+9. macOS has no Apple Developer ID, so first-class helpers ship only inside the app bundle there (ADR-0056 decision 11). How does a downloaded third-party helper run on macOS (Gatekeeper and the quarantine flag), or is third-party install Linux and Windows only at first?
