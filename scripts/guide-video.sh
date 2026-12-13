@@ -103,8 +103,9 @@ if [ "${SHALE_REGEN_DISPLAY:-}" != host ]; then
 fi
 
 wanted=("$@")
+names=$(read_recipes | cut -d$'\001' -f1)
 for w in "${wanted[@]}"; do
-    read_recipes | cut -d$'\001' -f1 | grep -qx -- "$w" || { echo "guide-video: no recipe named $w (see --list)" >&2; exit 1; }
+    grep -qx -- "$w" <<< "$names" || { echo "guide-video: no recipe named $w (see --list)" >&2; exit 1; }
 done
 
 review=${SHALE_REVIEW_DIR:-$(videos_dir)/shale-review}
@@ -127,7 +128,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 # the fixtures a recipe uses come from a copy: a file dropped on the window shows its path
 fixtures="$tmp/fixtures"
-cp -r "$shots/fixtures" "$fixtures"
+cp -R "$shots/fixtures" "$fixtures"
 
 failed=()
 made=0
@@ -150,7 +151,7 @@ while IFS=$'\001' read -r name size view steps vault env title feature spec limi
     if [ -n "$vault" ]; then
         rm -rf "$tmp/vault-$name"
         mkdir -p "$tmp/vault-$name"
-        cp -r "$shots/$vault" "$tmp/vault-$name/"
+        cp -R "$shots/$vault" "$tmp/vault-$name/"
         if [ -d "$tmp/vault-$name/$(basename "$vault")/dot-git" ]; then mv "$tmp/vault-$name/$(basename "$vault")/dot-git" "$tmp/vault-$name/$(basename "$vault")/.git"; fi
         if [ -f "$tmp/vault-$name/$(basename "$vault")/dot-gitignore" ]; then mv "$tmp/vault-$name/$(basename "$vault")/dot-gitignore" "$tmp/vault-$name/$(basename "$vault")/.gitignore"; fi
         args+=(--vault "$tmp/vault-$name/$(basename "$vault")")
