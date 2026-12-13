@@ -10,9 +10,9 @@
 
 use crate::client::Error;
 use crate::clock::{parse_iso_utc, Zone};
-use crate::host::{request, Host};
 use crate::names::portable_name;
 use serde_json::Value;
+use shale_addon_sdk::host::{request, Host};
 use shale_people::is_robot;
 use shale_source_protocol::{methods, KeyValue, LayoutKey, LayoutProposal, NoteLink, VaultPropose, VaultProposed};
 use std::collections::HashMap;

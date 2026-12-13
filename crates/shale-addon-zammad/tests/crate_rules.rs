@@ -32,9 +32,10 @@ fn ext_106_the_crate_depends_on_the_protocol_crate_and_external_crates_only() {
     assert!(deps.contains(&"shale-source-protocol".to_string()));
     let shale: Vec<&String> = deps.iter().filter(|d| d.as_str() == "shale" || d.starts_with("shale-")).collect();
     // the protocol crate and the pure domain helper crates of EXT-253 (BUILD-056), no other Shale crate
-    let allowed = ["shale-source-protocol", "shale-tzrule", "shale-ical", "shale-dav", "shale-people"];
+    // and the add-on SDK (EXT-250)
+    let allowed = ["shale-source-protocol", "shale-addon-sdk", "shale-tzrule", "shale-ical", "shale-dav", "shale-people"];
     assert!(shale.iter().all(|d| allowed.contains(&d.as_str())), "an add-on depends on no Shale crate but the protocol and the helper crates: {deps:?}");
-    assert!(!deps.iter().any(|d| d.starts_with("shale-addon-")), "{deps:?}");
+    assert!(!deps.iter().any(|d| d.starts_with("shale-addon-") && d != "shale-addon-sdk"), "{deps:?}");
     // the binary is the helper of BUILD-054
     let bins: Vec<&str> = doc["bin"].as_array().unwrap().iter().filter_map(|b| b["name"].as_str()).collect();
     assert_eq!(bins, ["shale-source-zammad"]);

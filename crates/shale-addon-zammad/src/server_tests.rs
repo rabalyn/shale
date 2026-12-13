@@ -5,10 +5,11 @@ use super::*;
 use crate::fake_host::FakeHost;
 use crate::fake_server::TOKEN;
 use crate::state::{path_of, AccountState};
-use serde_json::json;
-use shale_source_protocol::framing::Message;
+use serde_json::{json, Value};
+use shale_addon_sdk::host::Host;
+use shale_source_protocol::framing::{Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{in_process, PipeEndpoint};
-use shale_source_protocol::{Usage, UsagePruned};
+use shale_source_protocol::{feature, methods, negotiate, Hello, NeedsConfirm, Negotiated, ProtocolVersion, SyncCounts, SyncResult, Usage, UsagePruned};
 
 const VAULT: &str = "9f2c4a1b07";
 
@@ -393,4 +394,16 @@ fn ext_094_no_message_between_the_helper_and_the_host_carries_the_token() {
     w.sync(true, Wire::record()).unwrap();
     let all = format!("{:?}", w.host.calls);
     assert!(!all.contains(TOKEN));
+}
+
+// spec: EXT-252, EXT-254
+#[test]
+fn ext_254_zammad_conforms() {
+    use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
+    use shale_addon_sdk::retry::RetryPolicy;
+    let manifest: shale_source_protocol::Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
+    let dir = test_dir::TestDir::new("zammad-conformance");
+    let data_dir = dir.path().to_path_buf();
+    let subject = Subject { id: crate::ID.to_string(), start: Box::new(move || Helper::serving(Zammad { data_dir: data_dir.clone() })), manifest, retry: RetryPolicy::DEFAULT };
+    assert_conforms(&subject);
 }

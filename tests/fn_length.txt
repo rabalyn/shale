@@ -9,7 +9,6 @@
 
 crates/shale-addon-dokuwiki/src/syntax.rs | blocks | 204
 crates/shale-addon-dokuwiki/src/syntax.rs | table | 109
-crates/shale-addon-zammad/src/fake_host.rs | answer | 105
 crates/shale-addon-zammad/src/sync.rs | run | 129
 crates/shale-ical/src/lib.rs | rule_occurrences | 111
 src/actions/import.rs | files | 103

@@ -8,14 +8,14 @@
 //! manifest (`manifest.toml`, shipped next to the helper). The helper binary `shale-source-zammad` only serves the protocol on
 //! stdio (`server::serve`); the host's tests run the same library in process.
 //!
-//! Depends on `shale-source-protocol` and external crates only (BUILD-056), and touches no file but its data folder
+//! Depends on `shale-source-protocol`, the add-on SDK `shale-addon-sdk` (the request loop and the host trait, EXT-250, EXT-254), the
+//! domain helper crates and external crates only (BUILD-056), and touches no file but its data folder
 //! (`state.rs`, EXT-102: a guard in `tests/crate_rules.rs` reads the source).
 
 pub mod account;
 pub mod attachments;
 pub mod client;
 pub mod clock;
-pub mod host;
 pub mod names;
 pub mod note;
 pub mod people;
