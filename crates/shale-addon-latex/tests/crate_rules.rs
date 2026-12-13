@@ -110,3 +110,21 @@ fn ext_277_the_manifest_is_valid_declares_one_latex_engine_and_asks_for_programs
     assert!(m.importers.is_empty() && m.note_layout.is_none() && m.account_schema.is_none() && m.actions.is_empty(), "an engine has no account, no importer and no layout of its own");
     assert_eq!(shale_addon_latex::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());
 }
+
+// spec: EXT-272
+#[test]
+fn ext_272_the_manifest_declares_the_catalogue_folder_and_the_package_has_its_index() {
+    let m = manifest();
+    let decl = m.catalogue.expect("the manifest declares the catalogue of template sets");
+    let index = root().join(&decl.dir).join("index.toml");
+    let text = fs::read_to_string(&index).unwrap_or_else(|e| panic!("{}: {e}", index.display()));
+    let table: toml::Table = text.parse().unwrap();
+    let entries = table["entries"].as_array().expect("the index lists its entries");
+    assert!(!entries.is_empty());
+    for e in entries {
+        let id = e["id"].as_str().unwrap();
+        for file in ["upstream.toml", "catalogue.toml", "settings.toml"] {
+            assert!(root().join(&decl.dir).join(id).join(file).is_file(), "{id}/{file}");
+        }
+    }
+}

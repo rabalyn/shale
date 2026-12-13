@@ -148,10 +148,12 @@ impl ShaleApp {
         c
     }
 
-    /// Tell `addon_templates` what the add-ons that are on offer for this vault: the sinks that are on decide which of their templates are
+    /// Tell `addon_templates` (and the LaTeX template catalogue) what the add-ons that are on offer for this vault: the sinks that are on decide which of their templates are
     /// offered (EXT-153). Cheap when nothing changed, so it runs every frame.
     pub(crate) fn publish_addon_templates(&self) {
         crate::addon_templates::refresh(self.addons_app.installer(), &self.cfg.enabled_addons, &self.vdata.settings);
+        // the LaTeX add-on's template sets come from its package, and only while it is on (EXT-272)
+        crate::pdf::tex::catalogue::refresh(self.addons_app.installer(), &self.cfg.enabled_addons);
     }
 
     /// "Do not show again" on the hint of the template menu: the hint is hidden on this computer (TPL-026, TPL-065).

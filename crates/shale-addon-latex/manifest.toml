@@ -24,3 +24,8 @@ name = "LaTeX"
 output = "pdf"
 accepts = "latex"
 limits = { wall_seconds = 600, max_pages = 2000, max_bytes = 536870912 }
+
+# The built-in template sets of the LaTeX add-on (EXT-272, #1239): the folder `sets/` of the package holds `index.toml` and one folder per
+# set. The host reads it as untrusted and limited, only while this add-on is installed and switched on; the TeX packages the sets need come from it too.
+[catalogue]
+dir = "sets"

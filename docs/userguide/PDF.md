@@ -290,7 +290,8 @@ Settings → LaTeX.
    anything. A bar shows the progress, **Cancel** stops it and removes what was downloaded. On
    Linux and macOS the installer needs `perl`; a computer without it is told so in words before anything is
    downloaded.
-2. **Templates.** Every entry of the template catalogue is a choice, with a line about what it is, where it
+2. **Templates.** Every entry of the template catalogue (it comes with the LaTeX add-on: without that add-on installed and
+   switched on the list is empty and says so) is a choice, with a line about what it is, where it
    comes from and its licence: **TU Darmstadt (tuda-ci)** is the recommended one (the version Shale was
    tested with, its checksum is checked), then the Hochschule Hannover (thesis and slides), the
    FH Hagenberg, DHBW Mannheim, kaobook, the Universität Stuttgart, TU Dortmund, TU Dresden and the MIT thesis.
@@ -447,7 +448,8 @@ templates/tex/tuda/
 source, number of document kinds and the state of the logo (and "department logo: department_logo.png"
 when there is one), and has these buttons:
 
-- The **Template catalogue** has an **Import …** button for every entry, one-click sets whose files
+- The **Template catalogue** comes with the LaTeX add-on (the list is empty and says so while the add-on is not installed or
+  not switched on) and has an **Import …** button for every entry, one-click sets whose files
   Shale fetches at a fixed version (a commit) when you press it, and never ships: the Hochschule
   Hannover (**Abschlussarbeit** and **Folien**, in the colour and with the logo of your faculty), the FH
   Oberösterreich in Hagenberg, DHBW Mannheim (iodhbwm), kaobook, the Universität Stuttgart (cover and

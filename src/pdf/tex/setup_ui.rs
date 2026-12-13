@@ -161,7 +161,10 @@ fn templates_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
     for (id, name) in existing {
         crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Existing(id), format!("Use “{name}” (already in your vault)")));
     }
-    // the catalogue (TEX-082): the first entry, TU Darmstadt, is the recommended one
+    // the catalogue (TEX-082): the first entry, TU Darmstadt, is the recommended one; it comes with the LaTeX add-on (EXT-272)
+    if let Some(note) = catalogue::missing_note() {
+        crate::theme::hint(ui, note);
+    }
     for (i, e) in catalogue::entries().iter().enumerate() {
         let name = if i == 0 { format!("{}  — recommended", e.name()) } else { e.name().to_string() };
         crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Catalogue(e.id.clone()), name));

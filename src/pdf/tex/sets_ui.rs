@@ -364,6 +364,9 @@ fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig
     });
     // the catalogue (TEX-082): TU Darmstadt first, every entry the same way; closed until opened, so the page stays short
     egui::CollapsingHeader::new("Template catalogue").id_salt("tex-catalogue").show_pointer(ui, |ui| {
+        if let Some(note) = catalogue::missing_note() {
+            crate::theme::hint(ui, note);
+        }
         for e in catalogue::entries() {
             ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(idle, egui::Button::new(format!("Import {}", e.name()))).on_hover_text(format!("{} Licence: {}.", e.offer.description, e.offer.licence)).clicked() {

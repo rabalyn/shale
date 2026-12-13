@@ -40,6 +40,7 @@ macro_rules! open_enum {
     };
 }
 
+mod catalogue;
 mod chat;
 mod chat_cmd;
 mod chat_session;
@@ -65,6 +66,7 @@ mod templates;
 mod vault;
 mod write;
 
+pub use catalogue::*;
 pub use chat::*;
 pub use chat_cmd::*;
 pub use chat_session::*;
