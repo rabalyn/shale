@@ -7290,6 +7290,7 @@ dependencies = [
  "regex",
  "serde_json",
  "sha2 0.10.9",
+ "shale-addon-sdk",
  "shale-source-protocol",
  "shale-tzrule",
  "test-dir",
@@ -7333,6 +7334,7 @@ version = "0.9.0"
 dependencies = [
  "epaint_default_fonts",
  "serde_json",
+ "shale-addon-sdk",
  "shale-source-protocol",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
