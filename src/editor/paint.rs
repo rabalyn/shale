@@ -317,6 +317,14 @@ impl NoteEditor {
         } else {
             self.cursor_seen = None;
         }
+        // a key that waited for the view to reach a far cursor was given to the box: the cursor is at the edge the view came to (EDIT-299)
+        if let Some(edge) = self.held_edge.1.take() {
+            // (the rectangle egui's TextEdit scrolls to for its cursor, text_cursor_state::cursor_rect, with the row height of its font)
+            let row_height = ui.fonts_mut(|f| f.row_height(&egui::TextStyle::Body.resolve(ui.style())));
+            if let Some(rect) = self.selection(ui.ctx()).and_then(|r| view.cursor_scroll_rect(r.primary.index.0, row_height)) {
+                ui.scroll_to_rect_animation(rect, Some(edge), egui::style::ScrollAnimation::none());
+            }
+        }
         // a jump to a place outside the slice stays until the slice holds it (the view scrolled there, EDIT-251)
         if let Some(c) = self.pending_cursor.or(self.vim_scroll) {
             if let Some(screen) = view.char_rect(c) {

@@ -979,6 +979,9 @@ pub struct NoteEditor {
     probe: Option<Box<window::Probe>>,
     /// the frames a jump to a place outside the slice has waited for the view to arrive there
     jump_tries: u8,
+    /// the edge of the view that the jump of a held key to a far cursor came to, and, once the key was given to the box, the edge the
+    /// cursor is made exact at (EDIT-299)
+    held_edge: (Option<egui::Align>, Option<egui::Align>),
     /// an input method is composing text in the box: the window stays where it is
     composing: bool,
     /// the keys that wait for the next frame, and how many lines the keys of this frame may move the cursor by (EDIT-260, EDIT-261)
@@ -1128,6 +1131,7 @@ impl NoteEditor {
             base: Base::WHOLE,
             win: Default::default(),
             jump_tries: 0,
+            held_edge: (None, None),
             wrap_seen: 0.0,
             probe: None,
             composing: false,
