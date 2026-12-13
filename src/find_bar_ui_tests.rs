@@ -357,14 +357,16 @@ fn edit_307_left_and_right_move_the_cursor_in_both_fields_in_the_editor_and_the_
             fx.open_bar();
             fx.type_text("abcd");
             assert_eq!(fx.bar().text, "abcd", "{what}");
-            arrows_move(&mut fx, crate::find_bar::field_id(fx.editor_id()), &format!("{what}, Find"));
+            let id = crate::find_bar::field_id(fx.editor_id());
+            arrows_move(&mut fx, id, &format!("{what}, Find"));
             if !reading {
                 // the replace row (EDIT-139) is in the editor only
                 fx.press(Key::H, CTRL);
                 assert!(fx.bar().replace_open && fx.replace_has_focus(), "{what}: the Replace field has the keyboard");
                 fx.type_text("abcd");
                 assert_eq!(fx.bar().replace_text, "abcd", "{what}");
-                arrows_move(&mut fx, crate::find_bar::replace_id(fx.editor_id()), &format!("{what}, Replace"));
+                let id = crate::find_bar::replace_id(fx.editor_id());
+                arrows_move(&mut fx, id, &format!("{what}, Replace"));
             }
         }
     }
