@@ -341,9 +341,9 @@ fn arrows_move(fx: &mut Fx, id: egui::Id, what: &str) {
     assert!(fx.hl.ctx().memory(|m| m.has_focus(id)), "{what}: the field keeps the keyboard");
 }
 
-// spec: EDIT-300
+// spec: EDIT-307
 #[test]
-fn edit_300_left_and_right_move_the_cursor_in_both_fields_in_the_editor_and_the_reading_view_with_and_without_vim() {
+fn edit_307_left_and_right_move_the_cursor_in_both_fields_in_the_editor_and_the_reading_view_with_and_without_vim() {
     for vim in [false, true] {
         for reading in [false, true] {
             let what = format!("vim {vim}, reading view {reading}");

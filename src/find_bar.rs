@@ -382,7 +382,7 @@ fn fixed_field(ui: &mut Ui, field: egui::TextEdit<'_>) -> egui::text_edit::TextE
 }
 
 /// The keys a field of the bar keeps for itself: Esc (the bar closes and gives the keyboard back itself) and the arrows. Naming only Esc would drop the arrows
-/// of the `TextEdit`'s own filter, and egui would then use Left and Right to move the keyboard to the next widget instead of the cursor (EDIT-300).
+/// of the `TextEdit`'s own filter, and egui would then use Left and Right to move the keyboard to the next widget instead of the cursor (EDIT-307).
 fn field_filter() -> egui::EventFilter {
     egui::EventFilter { escape: true, horizontal_arrows: true, vertical_arrows: true, ..Default::default() }
 }
