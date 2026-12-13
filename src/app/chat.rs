@@ -76,6 +76,8 @@ impl ShaleApp {
     /// are shown as toasts.
     pub fn chat_tick(&mut self, ctx: &Context) {
         self.chat.set_ctx(ctx);
+        // the Matrix add-on that is not installed or is switched off is told in the settings, with a button to its page (EXT-186)
+        self.chat.addon_note = matrix_note(self.addons_app.runner().down(crate::extension::chat::MATRIX));
         // the client is told how to send before an account starts, and again when a setting that decides who learns what
         // changes (CHAT-516, CHAT-517)
         let receipts = crate::chat::ReceiptMode::parse(&self.cfg.chat_read_receipts);
@@ -285,5 +287,34 @@ impl ShaleApp {
             self.chat.open_thread(&id, fake::DEV, fake::THREAD_ROOT);
         }
         self.show_view(View::chat(Some(ChatRef { account: id, room: fake::DEV.into() })), false);
+    }
+}
+
+/// The note and the button for the Matrix add-on when it cannot be used (EXT-186, EXT-187): none when it can.
+pub(crate) fn matrix_note(down: Option<crate::extension::app::runs::Down>) -> Option<crate::chat::state::AddonNote> {
+    use crate::extension::app::runs::Down;
+    let name = crate::extension::app::page::name_of(crate::extension::chat::MATRIX);
+    let args = [("name", name.as_str())];
+    let (note, button) = match down? {
+        Down::NotInstalled => ("chat-addon-missing", "addon-page-missing-button"),
+        Down::Off => ("chat-addon-off", "addon-page-off-button"),
+    };
+    Some(crate::chat::state::AddonNote { note: crate::i18n::tr_args(note, &args), button: crate::i18n::tr_args(button, &args), addon: crate::extension::chat::MATRIX.to_string() })
+}
+
+#[cfg(test)]
+mod matrix_note_tests {
+    use super::*;
+    use crate::extension::app::runs::Down;
+
+    // spec: EXT-186
+    #[test]
+    fn ext_186_the_note_names_the_missing_or_switched_off_add_on_and_has_the_button_that_opens_its_page() {
+        assert_eq!(matrix_note(None), None, "nothing is shown while the add-on can be used");
+        let missing = matrix_note(Some(Down::NotInstalled)).unwrap();
+        assert!(missing.note.contains("not installed") && missing.note.contains("Matrix") && missing.button.contains("install"), "{missing:?}");
+        assert_eq!(missing.addon, "matrix");
+        let off = matrix_note(Some(Down::Off)).unwrap();
+        assert!(off.note.contains("switched off") && off.button.contains("enable"), "{off:?}");
     }
 }

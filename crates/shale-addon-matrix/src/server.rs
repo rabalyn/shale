@@ -99,8 +99,13 @@ pub fn run<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf) -> R
 
 /// [`run`] with the route given (a test gives [`Route::Direct`]).
 pub fn serve<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, route: Route) -> Result<(), String> {
+    serve_with(reader, writer, dir, route, Arc::new(crate::net::SystemResolver { local: false }))
+}
+
+/// [`serve`] with the resolver of the direct route given (the program that runs the helper in process gives its checked one, EXT-178).
+pub fn serve_with<R: Read>(reader: R, writer: Box<dyn Write + Send>, dir: PathBuf, route: Route, resolver: Arc<dyn crate::net::Resolver>) -> Result<(), String> {
     let out = Arc::new(Outbox::new(writer));
-    let service = Service::start(out.clone(), dir, route)?;
+    let service = Service::start_with(out.clone(), dir, route, resolver)?;
     let mut input = Endpoint::new(reader, std::io::sink());
     loop {
         let message = match input.recv() {

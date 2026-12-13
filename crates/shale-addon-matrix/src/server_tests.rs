@@ -61,3 +61,17 @@ fn ext_165_a_chat_request_is_answered_on_a_thread_of_its_own_and_a_timeline_can_
     drop(host);
     thread.join().unwrap();
 }
+
+// spec: CHAT-006, EXT-182
+#[test]
+fn chat_006_the_versions_action_needs_a_server_and_a_server_that_is_no_address_is_an_error_in_words() {
+    use shale_source_protocol::{methods, InvokeParams};
+    let dir = TestDir::new("matrix-server-versions");
+    let (mut host, thread) = helper(&dir);
+    let ask = |params: serde_json::Value| InvokeParams { account: "cli".into(), action: "versions".into(), items: vec![], params, record: None };
+    assert_eq!(host.call(methods::INVOKE, ask(serde_json::json!({}))).unwrap_err().code, INVALID_PARAMS, "no server is named");
+    let refused = host.call(methods::INVOKE, ask(serde_json::json!({"server": "http://plain.example"}))).unwrap_err();
+    assert!(!refused.message.is_empty(), "an address that is not https is refused in words (CHAT-201)");
+    drop(host);
+    thread.join().unwrap();
+}

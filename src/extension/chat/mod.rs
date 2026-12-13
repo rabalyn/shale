@@ -13,14 +13,17 @@
 //!   account, the mapping both ways, the timelines the host builds from the batches); [`usage`] and [`redirects`] are what Data usage and the question about a redirect
 //!   know of the add-on's folder, read from its `accounts.json` ([`accounts_file`]).
 //!
-//! **Switched on (EXT-180, L4):** the window starts the Matrix add-on through [`start`] and no client is linked into `shale`. [`migrate`] (the move of an existing
-//! install, EXT-174) is built for tests only until the window runs it.
+//! **Switched on (EXT-180, L4):** the window starts the Matrix add-on through [`start`], which first runs [`migrate`] (the move of an existing install, EXT-174: once, by
+//! rename, safe to repeat) and no client is linked into `shale` on Linux.
 
 #[cfg(unix)]
 pub mod broker;
+pub mod cli;
 pub mod hosts;
 pub mod inbox;
 pub mod index;
+#[cfg(any(test, windows, target_os = "macos"))]
+pub mod inproc;
 pub mod link;
 pub mod services;
 pub mod session;
@@ -31,8 +34,6 @@ pub mod usage;
 
 mod backend;
 pub(crate) mod map;
-// Built for tests only until the window runs the move of an existing install (EXT-174).
-#[cfg(test)]
 mod migrate;
 mod source;
 #[cfg(test)]

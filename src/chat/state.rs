@@ -20,6 +20,15 @@ const NOT_STARTED: &str = "The Matrix client is not started in this window";
 
 pub mod files;
 
+/// The note under the accounts of Settings when the Matrix add-on cannot be used, with the button that opens the add-on's page (EXT-186, EXT-187).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddonNote {
+    pub note: String,
+    pub button: String,
+    /// The id of the add-on whose page the button opens.
+    pub addon: String,
+}
+
 /// A new message that should notify: what the notification center posts (CHAT-176). No text of the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arrival {
@@ -151,6 +160,8 @@ pub struct ChatState {
     /// the Matrix client (CHAT-150), started on first use when `real` allows it
     backend: Option<Arc<dyn RealBackend>>,
     backend_problem: Option<String>,
+    /// The note and the button for the Matrix add-on that is not installed or is switched off (EXT-186): set every frame by the window, shown in the settings of the accounts.
+    pub addon_note: Option<AddonNote>,
     /// this window may start the client: false in tests and screenshots, whose accounts are made up
     real: bool,
     /// `Restore` was sent: the accounts of earlier runs are on their way
@@ -208,6 +219,7 @@ impl ChatState {
             wake,
             backend: None,
             backend_problem: None,
+            addon_note: None,
             real: false,
             restored: false,
             demo_unverified: false,

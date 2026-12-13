@@ -20,6 +20,8 @@ pub enum Action {
     /// take the account off the list (the demo account; a real one that the client does not have)
     Remove(String),
     SignIn,
+    /// the button of the note that the Matrix add-on is not installed or is switched off: open its page in Settings → Add-ons (EXT-186)
+    OpenAddon(String),
     CancelSignIn,
     /// end the device on the server and remove the account (CHAT-226)
     SignOut(String),
@@ -47,6 +49,14 @@ pub enum Action {
 /// Draw the accounts and the sign-in. Returns what was clicked. `folder`: the archive folder, which is edited in place.
 pub fn show(ui: &mut Ui, entries: &[ChatAccountEntry], st: &mut ChatState, archive: &mut ArchiveSettings, rects: &mut Vec<(String, Rect)>) -> Vec<Action> {
     let mut actions = vec![];
+    if let Some(note) = st.addon_note.clone() {
+        theme::hint(ui, &note.note);
+        let button = crate::clickable::pointer(ui.button(&note.button));
+        rects.push(("chat-addon-button".into(), button.rect));
+        if button.clicked() {
+            actions.push(Action::OpenAddon(note.addon));
+        }
+    }
     if entries.is_empty() {
         theme::hint(ui, "No Matrix account yet.");
     }
@@ -399,8 +409,8 @@ pub fn sending_section(ui: &mut Ui, s: &mut SendingSettings, rects: &mut Vec<(St
 /// through `st`; the list changes when the client has answered (`apply_change`).
 pub fn apply(entries: &mut Vec<ChatAccountEntry>, st: &mut ChatState, action: Action) -> bool {
     match action {
-        // the window runs the jobs (CHAT-447): no account changes
-        Action::PurgeNow => false,
+        // the window runs the jobs (CHAT-447) and opens the add-on's page: no account changes
+        Action::PurgeNow | Action::OpenAddon(_) => false,
         Action::AddDemo => {
             let demo = fake::entry();
             if entries.iter().any(|e| e.id == demo.id) {
@@ -487,6 +497,15 @@ mod tests {
 
     fn real(n: &str) -> ChatAccountEntry {
         AccountRow { id: format!("id-{n}"), user_id: format!("@{n}:x.org"), device_id: "D".into(), homeserver: "https://x.org".into(), oauth: true }.entry()
+    }
+
+    // spec: EXT-186
+    #[test]
+    fn ext_186_the_button_of_the_add_on_note_changes_no_account() {
+        let mut entries = vec![real("a")];
+        let mut st = ChatState::new();
+        assert!(!apply(&mut entries, &mut st, Action::OpenAddon("matrix".into())), "the window opens the page, no account changes");
+        assert_eq!(entries.len(), 1);
     }
 
     // spec: CHAT-512

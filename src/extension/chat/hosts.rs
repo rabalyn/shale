@@ -69,6 +69,8 @@ pub struct RunHosts {
     own: Mutex<BTreeMap<String, Vec<(String, u16)>>>,
     /// A host was put on a list since the helper started: its broker has the old grant.
     changed: AtomicBool,
+    /// The helper runs in this process (Windows and macOS, EXT-178): it has no broker and so no grant that a host could be missing from.
+    in_process: AtomicBool,
     /// How many flows (a sign-in, any `invoke` of the host) are open: the helper is not stopped for a new grant while one is (EXT-172).
     flows: AtomicUsize,
 }
@@ -156,7 +158,13 @@ impl RunHosts {
 
     /// A host was put on a list after the helper took its grant, so it has to start again to reach it.
     pub fn grant_changed(&self) -> bool {
-        self.changed.load(Ordering::SeqCst)
+        !self.in_process.load(Ordering::SeqCst) && self.changed.load(Ordering::SeqCst)
+    }
+
+    /// The helper of this list runs in the process (EXT-178): the list is not a grant of a broker, so a new host is no reason to stop it.
+    #[cfg(any(test, windows, target_os = "macos"))]
+    pub fn set_in_process(&self) {
+        self.in_process.store(true, Ordering::SeqCst);
     }
 
     /// The helper may be stopped for the new grant now: a host was added and **no flow is open** (EXT-172). A sign-in or any other `invoke` flow that is open
@@ -398,6 +406,18 @@ mod tests {
         assert!(hosts.restart_due(), "the next safe point after the last flow");
         hosts.mark_started();
         assert!(!hosts.restart_due(), "the new grant is taken");
+    }
+
+    // spec: EXT-178, EXT-172
+    #[test]
+    fn ext_178_a_helper_in_process_has_no_broker_so_no_host_is_a_new_grant() {
+        let hosts = RunHosts::default();
+        hosts.mark_started();
+        hosts.set_in_process();
+        hosts.set_own("m1", vec![("hs.example.org".into(), 443)]);
+        hosts.allow("m1", "media.example.org", 443).unwrap();
+        assert!(!hosts.grant_changed() && !hosts.restart_due(), "nothing stops the helper that has no broker");
+        assert!(hosts.union().contains(&("media.example.org".to_string(), 443)), "the list is kept all the same");
     }
 
     // spec: EXT-172

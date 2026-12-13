@@ -18,6 +18,7 @@
 use super::accounts_file::FileBook;
 use super::backend::{BackendEnv, ProtocolChatBackend, BROWSER_WAIT};
 use super::inbox::inbox_for;
+use super::migrate;
 use super::source::ChatLink;
 use crate::chat::backend::RealBackend;
 use crate::chat::Waker;
@@ -260,9 +261,32 @@ pub fn accounts_root() -> PathBuf {
     crate::extension::launch::work_dir(&crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir), super::MATRIX)
 }
 
+/// Moves an install made before the add-on (EXT-174) to the add-on's folder and keyring layer, **before the helper first starts** (no client is open, the helper
+/// is not running): the stores by rename, the list of accounts, the keyring entries and the answers about redirects. It does nothing when there is nothing to move,
+/// so it is run at every start and a second run changes nothing. What could not be moved is told in the log and tried again at the next start.
+pub fn prepare_install(data: &Path) -> migrate::Report {
+    match migrate::run(data, &|_| false, &migrate::Stored) {
+        Ok(report) => {
+            for (account, why) in &report.left {
+                tracing::warn!("the Matrix account {account} was not moved to the add-on yet: {why}");
+            }
+            for problem in &report.problems {
+                tracing::warn!("an answer about a redirect was not moved: {problem}");
+            }
+            report
+        }
+        Err(why) => {
+            tracing::warn!("the Matrix accounts were not moved to the add-on: {why}");
+            migrate::Report::default()
+        }
+    }
+}
+
 /// The backend of the Matrix add-on for the window: the sign-in, the accounts and the source of each account go through the add-on's helper, which the window starts
 /// (`AddonsApp::serve_chat`) when an account or a request needs it and the add-on is installed and switched on. Nothing is started here.
 pub fn start(wake: Waker) -> Result<Arc<dyn RealBackend>, String> {
+    let data = crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir);
+    prepare_install(&data);
     let dir = accounts_root();
     let spool = spool_for(super::MATRIX, &dir.join("spool")).map_err(|e| format!("The folder for the files of the Matrix add-on cannot be made: {e}"))?;
     let link = link_for(super::MATRIX);
@@ -351,6 +375,24 @@ mod tests {
         let backend = start(Arc::new(|| {})).expect("a backend");
         assert!(backend.poll_accounts().is_empty(), "nothing has happened yet");
         assert!(links().iter().any(|l| l.addon() == super::super::MATRIX), "the window serves the link of the Matrix add-on");
+    }
+
+    // spec: EXT-174, EXT-180
+    #[test]
+    fn ext_174_the_start_moves_an_install_of_before_the_add_on_once_and_a_second_start_changes_nothing() {
+        let data = test_dir::TestDir::new("link-migrate");
+        let old = data.join("shale").join("matrix");
+        std::fs::create_dir_all(old.join("linkmig1")).unwrap();
+        std::fs::write(old.join("linkmig1").join("store.sqlite3"), b"keys").unwrap();
+        std::fs::write(old.join("accounts.json"), serde_json::json!({"accounts": [{"id": "linkmig1", "user_id": "@a:x.org", "device_id": "D", "homeserver": "https://x.org", "method": "oauth"}]}).to_string()).unwrap();
+        let first = prepare_install(&data);
+        assert_eq!(first.moved, ["linkmig1"]);
+        let new = data.join("shale").join("addons").join(super::super::MATRIX);
+        assert_eq!(std::fs::read(new.join("linkmig1").join("store.sqlite3")).unwrap(), b"keys", "the store moved by rename");
+        assert!(!old.join("linkmig1").exists() && !old.join("accounts.json").exists(), "nothing is left to move");
+        assert_eq!(super::super::accounts_file::records(&new).unwrap().iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["linkmig1"], "the add-on's list has the account");
+        assert_eq!(prepare_install(&data), migrate::Report::default(), "a second start moves nothing");
+        assert_eq!(super::super::accounts_file::records(&new).unwrap().len(), 1);
     }
 
     // spec: EXT-170

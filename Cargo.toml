@@ -106,8 +106,9 @@ bench = []
 # The Typst compiler is not in `shale` any more (ADR-0073, #1026, EXT-229): it is the engine of the Typst add-on (`crates/shale-addon-typst`), and the cargo feature `typst`
 # is gone. The writer, the templates and the export stay in Shale. Only Windows and macOS link the add-on's crate (a dependency below), to run it in process until the
 # sandbox is verified there (#1046); `tests/typst_feature.rs` keeps the compiler out of `shale` on Linux.
-# The Matrix client is not in `shale` any more (ADR-0072, #1021, EXT-180): it is the add-on `crates/shale-addon-matrix` (matrix-sdk and its SQLite stores are its dependencies),
-# which the window talks to through the protocol as a helper program; the cargo feature `matrix` is gone and so is every dependency on it (`tests/matrix_feature.rs`).
+# The Matrix client is not in `shale` on Linux (ADR-0072, #1021, EXT-180): it is the add-on `crates/shale-addon-matrix` (matrix-sdk and its SQLite stores are its dependencies),
+# which the window talks to through the protocol as a helper program; the cargo feature `matrix` is gone. Windows and macOS link the crate and serve it in process
+# (EXT-178), in the target table below (`tests/matrix_feature.rs`).
 
 # The Typst add-on's crate, run in process by Windows and macOS until their sandboxes are verified (ADR-0073 decision 8, #1046, EXT-224); on Linux the add-on is
 # a helper program and the Typst crates are not in `shale` at all (EXT-229, tests/typst_feature.rs). This is the only table in which `shale` may name them.
@@ -226,6 +227,11 @@ shale-addon-caldav = { path = "crates/shale-addon-caldav" }
 shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
 # and so does the XWiki add-on's sink (EXT-107, EXT-141)
 shale-addon-xwiki = { path = "crates/shale-addon-xwiki" }
+# and the Matrix add-on (EXT-178, owner 2026-12-12): linked in and served in process on Windows and macOS until #1046, #1019 and #1031; Linux runs the helper
+# `shale-source-matrix` out of process behind the broker and links none of it, so `shale` has no Matrix SDK there (`tests/matrix_feature.rs`)
+shale-addon-matrix = { path = "crates/shale-addon-matrix" }
+# the thread that resolves a name for the in-process route without holding up the add-on's runtime (`extension::chat::inproc`)
+tokio = { version = "1", default-features = false, features = ["rt"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)

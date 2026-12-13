@@ -206,6 +206,8 @@ struct Waiters {
     media: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
     archive_file: HashMap<(String, String), Vec<Sender<FileAnswer>>>,
     events: HashMap<(String, String), Vec<Sender<EventsAnswer>>>,
+    /// The one question about the versions of a server that is under way (the `versions` action, EXT-182).
+    versions: Option<Sender<Result<Vec<String>, String>>>,
 }
 
 /// The sign-in that is under way (one at a time): the steps it tells and the answers it waits for.
@@ -234,6 +236,11 @@ impl Service {
     /// Start the Matrix thread in the data folder `dir` and the pump that turns its events into the host's messages. `route` is how the
     /// helper reaches the servers ([`Route::Broker`] in the sandbox of Linux, EXT-173).
     pub fn start(out: Arc<Outbox>, dir: PathBuf, route: Route) -> Result<Arc<Service>, String> {
+        Service::start_with(out, dir, route, Arc::new(SystemResolver { local: false }))
+    }
+
+    /// [`Service::start`] with the resolver of the direct route given: the program that runs the helper in process (Windows and macOS, EXT-178) gives its own checked one.
+    pub fn start_with(out: Arc<Outbox>, dir: PathBuf, route: Route, resolver: Arc<dyn Resolver>) -> Result<Arc<Service>, String> {
         let ids: Arc<Mutex<Ids>> = Arc::default();
         let (sink_out, sink_ids) = (out.clone(), ids.clone());
         let sessions = Arc::new(Handover::new(Box::new(move |local, device, session| {
@@ -248,7 +255,6 @@ impl Service {
             );
         })));
         let grants = Arc::new(HostGrants { out: out.clone(), ids: ids.clone(), redirects: Arc::default() });
-        let resolver: Arc<dyn Resolver> = Arc::new(SystemResolver { local: false });
         let flow_browser = Arc::new(FlowBrowser::default());
         let services = Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, dir.clone()) };
         let (wake, woken) = channel::<()>();
@@ -320,10 +326,18 @@ impl Service {
             Event::SessionEnded { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account), notice: ChatNotice::Account { info: ended(&message) } }),
             Event::SignedIn { account, restored: false } => self.flow_done(Ok(account_json(&account))),
             Event::Failed { command: "sign in", message } => self.flow_done(Err(message)),
+            Event::ServerVersions { versions, .. } => self.versions_done(Ok(versions)),
+            Event::Failed { command: "server versions", message } => self.versions_done(Err(message)),
             Event::SignInProgress { .. } | Event::SignedIn { .. } => {}
             Event::Failed { command, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: "none".to_string(), notice: ChatNotice::Error { message: format!("{command}: {message}") } }),
             Event::RestoreFailed { account, message } => self.out.notify(CHAT_UPDATE, ChatNotification { account: self.host(&account.id), notice: ChatNotice::Error { message } }),
-            Event::ServerVersions { .. } | Event::Accounts(_) | Event::WhoAmI { .. } | Event::SignedOut { .. } | Event::Forgotten { .. } | Event::MediaCacheCleared { .. } => {}
+            Event::Accounts(_) | Event::WhoAmI { .. } | Event::SignedOut { .. } | Event::Forgotten { .. } | Event::MediaCacheCleared { .. } => {}
+        }
+    }
+
+    fn versions_done(&self, result: Result<Vec<String>, String>) {
+        if let Some(waiting) = lock(&self.waiters).versions.take() {
+            let _ = waiting.send(result);
         }
     }
 
@@ -586,6 +600,18 @@ impl Service {
             "forget" => {
                 self.send(Command::ForgetLocally { account: local });
                 Ok(json!({}))
+            }
+            // the Matrix versions a server speaks (`shale matrix-versions`, CHAT-006, EXT-182): the add-on asks the server and the answer is the list
+            "versions" => {
+                let server = invoke.params.get("server").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).ok_or_else(|| invalid("no server is named"))?.to_string();
+                let (tx, rx) = channel();
+                if lock(&self.waiters).versions.replace(tx).is_some() {
+                    return Err(invalid("another question about the versions of a server is under way"));
+                }
+                self.send(Command::ServerVersions { server });
+                let answer = rx.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| Err("the server did not answer in time".to_string()));
+                lock(&self.waiters).versions = None;
+                answer.map(|versions| json!({"versions": versions})).map_err(|why| RpcError::new(INTERNAL_ERROR, why))
             }
             other => Err(invalid(format!("{other:?} is not an action of this add-on"))),
         }
