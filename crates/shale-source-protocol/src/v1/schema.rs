@@ -164,7 +164,8 @@ fn check_field(path: &str, f: &SchemaField, in_record: bool, seen: &mut Vec<Stri
             Ok(())
         }
         FieldKind::Secret if in_record => Err(fail(&at, "a record cannot hold a secret")),
-        FieldKind::Text | FieldKind::Number | FieldKind::Checkbox | FieldKind::Secret => {
+        FieldKind::Login if in_record => Err(fail(&at, "a record cannot hold a login")),
+        FieldKind::Text | FieldKind::Number | FieldKind::Checkbox | FieldKind::Secret | FieldKind::Login => {
             if !f.fields.is_empty() || f.max_records.is_some() || f.row_action.is_some() {
                 return Err(fail(&at, "only a list has columns, a size and a row action"));
             }
@@ -236,6 +237,20 @@ mod tests {
         let bare: SchemaField = serde_json::from_value(json!({"id": "a", "label": "A", "kind": "text", "future": 1})).unwrap();
         assert!(!bare.required && bare.fields.is_empty() && bare.max_records.is_none());
         assert_eq!(serde_json::from_value::<AccountSchema>(json!({})).unwrap(), AccountSchema::default());
+    }
+
+    // spec: EXT-194
+    #[test]
+    fn ext_194_the_login_field_kind_is_valid_in_an_account_schema_but_not_in_a_record_and_an_unknown_kind_is_still_refused() {
+        let with = |f: SchemaField| AccountSchema { fields: vec![f] };
+        let login = field("server", FieldKind::Login);
+        with(login.clone()).validate().unwrap();
+        assert_eq!(serde_json::to_value(&login).unwrap()["kind"], json!("login"));
+        assert_eq!(serde_json::from_value::<SchemaField>(json!({"id": "s", "label": "S", "kind": "login"})).unwrap().kind, FieldKind::Login);
+        let rows = SchemaField { fields: vec![login], ..field("rows", FieldKind::List) };
+        assert!(with(rows).validate().is_err(), "a row of a list is no account: no login in it");
+        assert!(with(SchemaField { fields: vec![field("x", FieldKind::Text)], ..field("s", FieldKind::Login) }).validate().is_err(), "columns on a login");
+        assert!(with(field("s", FieldKind::Other("server".into()))).validate().is_err());
     }
 
     // spec: EXT-104

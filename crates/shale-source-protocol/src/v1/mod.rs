@@ -58,6 +58,7 @@ mod sink;
 mod sync;
 mod templates;
 mod vault;
+mod write;
 
 pub use engine::*;
 pub use flow::*;
@@ -75,3 +76,4 @@ pub use sink::*;
 pub use sync::*;
 pub use templates::*;
 pub use vault::*;
+pub use write::*;

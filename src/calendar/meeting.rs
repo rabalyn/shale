@@ -3,7 +3,7 @@
 //! the events the store has loaded; nothing makes a request or changes an event.
 
 use super::ics::{self, Event};
-use super::store::{account_key, CalendarSource, CalendarStore, Occ, SourceKind};
+use super::store::{account_key, CalendarSource, CalendarStore, Occ};
 use crate::time as t;
 
 /// What a person answered to the invitation (`PARTSTAT` of RFC 5545, CAL-044).
@@ -110,11 +110,11 @@ pub fn stamp(e: &Event) -> String {
 /// extra addresses of the account from the settings; in lower case, each once.
 pub fn own_addresses(store: &CalendarStore, source: &CalendarSource) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    if let SourceKind::Caldav { url, username, .. } = &source.kind {
+    if let Some((url, username)) = store.server_login(source) {
         if username.contains('@') {
             out.push(username.trim().to_lowercase());
         }
-        for a in store.own_extra.get(&account_key(url, username)).into_iter().flatten() {
+        for a in store.own_extra.get(&account_key(&url, &username)).into_iter().flatten() {
             let a = a.trim().to_lowercase();
             if !a.is_empty() && !out.contains(&a) {
                 out.push(a);

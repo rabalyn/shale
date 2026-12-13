@@ -10,7 +10,8 @@
 //!   never sends the password along a redirect to another server;
 //! - header values with line breaks or control characters are refused (no header injection).
 //!
-//! It lived in `calendar/dav.rs` until #868 and moved here unchanged.
+//! It lived in `calendar/dav.rs` until #868 and moved here unchanged (the CalDAV client left the host in #1023: the CalDAV add-on reaches its server through the
+//! host's connection service, which sends through [`request_hop`]).
 
 use crate::grant::Grant;
 use crate::http_redirect::{self, HttpError};
@@ -149,11 +150,6 @@ pub fn check_url(url: &str) -> Result<Origin, String> {
         return Err("only https:// addresses are allowed: http:// would send your password unencrypted (it is only accepted for a server on this computer)".into());
     }
     Ok(o)
-}
-
-/// Both addresses are on the same server (scheme, host and port).
-pub fn same_server(a: &str, b: &str) -> bool {
-    matches!((Origin::parse(a), Origin::parse(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 /// The host of an address, for messages.
@@ -642,7 +638,7 @@ const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 /// `PROPFIND`, `REPORT`) and a `DELETE` (a second one finds the resource gone, and that counts as removed). A write is not:
 /// even one that names the version it expects (`If-Match`, `If-None-Match`) is refused (`412`) the second time when the
 /// first one was done and only its answer was lost, which would be told as a change on the server. Its caller reads the
-/// resource first and decides (`is_lost_answer`, `calendar/dav.rs`).
+/// resource first and decides (the CalDAV add-on's `settle_lost_put`, EXT-084).
 fn repeatable(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "REPORT" | "DELETE")
 }
@@ -722,14 +718,6 @@ fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::
 const LOST_52: &str = "the server closed the connection without an answer";
 const LOST_55: &str = "the connection broke while the request was going out";
 const LOST_56: &str = "the connection broke while the answer was coming in";
-
-/// Whether `error` is the report of a request whose connection was lost before any answer (curl exit 52, 55 or 56): the
-/// server may have done what was asked or not. A write that names the version it expects is never sent again by this
-/// file for that (EXT-084): its caller reads the resource and decides, because sending it twice can be refused (`412`) after
-/// the first one was done.
-pub(crate) fn is_lost_answer(error: &str) -> bool {
-    [LOST_52, LOST_55, LOST_56].contains(&error)
-}
 
 /// The words for a curl exit code other than 0 (CAL-030). Unknown codes say the number, so a report can name it.
 fn curl_failure(code: i32, max_bytes: u64) -> String {
@@ -836,6 +824,13 @@ fn last_header(headers: &str, name: &str) -> Option<String> {
 pub(crate) mod tests {
     use super::*;
 
+    /// Whether `error` is the report of a request whose connection was lost before any answer (curl exit 52, 55 or 56): the server may have done what was
+    /// asked or not. A write that names the version it expects is never sent again by this file for that (EXT-084): its caller reads the resource and decides,
+    /// because sending it twice can be refused (`412`) after the first one was done (the CalDAV add-on does, `settle_lost_put`).
+    fn is_lost_answer(error: &str) -> bool {
+        [LOST_52, LOST_55, LOST_56].contains(&error)
+    }
+
     /// A request the way CalDAV makes it (a `Depth` header and an XML body).
     fn request(method: &str, url: &str, depth: &str, body: &str, acct: &Account) -> Result<Response, String> {
         request_with(method, url, &[&format!("Depth: {depth}"), "Content-Type: application/xml; charset=utf-8"], body, acct)
@@ -929,7 +924,6 @@ pub(crate) mod tests {
         let o = Origin::parse("HTTPS://B\u{fc}cher.Example.:443/x").unwrap();
         assert_eq!((o.host.as_str(), o.port), ("xn--bcher-kva.example", 443));
         assert_eq!(Origin::parse("http://[0:0:0:0:0:0:0:1]:80/").unwrap().host, "[::1]");
-        assert!(same_server("https://H.example./a", "https://h.example:443/b"));
         assert_eq!(Origin::parse("https://h.example:8443/").unwrap().label(), "h.example:8443");
         assert_eq!(Origin::parse("https://h.example/").unwrap().label(), "h.example");
     }
@@ -1047,10 +1041,6 @@ pub(crate) mod tests {
         ] {
             assert!(check_url(bad).is_err(), "{bad}");
         }
-        assert!(same_server("https://H.example/a", "https://h.example:443/b"));
-        assert!(!same_server("https://h.example/a", "http://h.example/a"));
-        assert!(!same_server("https://h.example/a", "https://h.example:8443/a"));
-        assert!(!same_server("https://h.example/a", "https://other.example/a"));
         // refused before curl even runs
         let acct = Account { url: String::new(), username: "ada".into(), password: "pw".into() };
         let err = request("PROPFIND", "http://dav.example.com/", "0", "", &acct).unwrap_err();
@@ -1067,6 +1057,132 @@ pub(crate) mod tests {
         assert_eq!(clean_etag(" \"a\" "), Some("\"a\"".into()));
         let bad_user = Account { username: "a:b".into(), ..acct };
         assert!(request("PROPFIND", "http://127.0.0.1:1/", "0", "", &bad_user).is_err());
+    }
+
+    fn acct(url: &str) -> Account {
+        Account { url: url.into(), username: "ada".into(), password: "pw".into() }
+    }
+
+    /// A server that sends `bytes` to the first connection, whatever it asks, and hangs up.
+    fn raw_server(bytes: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = crate::test_net::accept(&l).unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            s.write_all(&bytes).unwrap();
+        });
+        (base, h)
+    }
+
+    // spec: CAL-019
+    #[test]
+    fn an_answer_that_is_not_http_is_an_error() {
+        if !has_curl() {
+            return;
+        }
+        for bytes in [&b"this is not http\r\n"[..], &b""[..], &b"HTTP/1.1 2"[..]] {
+            let (base, h) = raw_server(bytes.to_vec());
+            let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+            assert!(!err.is_empty(), "{bytes:?}");
+            h.join().unwrap();
+        }
+        // nobody listens at all
+        let down = closed_port();
+        let base = format!("http://127.0.0.1:{}", down.port);
+        assert!(!request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err().is_empty());
+    }
+
+    // spec: SEC-001
+    #[test]
+    fn bad_requests_are_refused_before_anything_is_sent() {
+        let a = acct("http://127.0.0.1:1/");
+        let url = "http://127.0.0.1:1/";
+        assert!(request_bytes("get", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+        assert!(request_bytes("", url, &[], "", &a, 10).unwrap_err().contains("bad request method"));
+        let colon = Account { username: "a:b".into(), ..a.clone() };
+        assert!(request_bytes("GET", url, &[], "", &colon, 10).unwrap_err().contains("user name"));
+        let nul = Account { password: "a\0b".into(), ..a.clone() };
+        assert!(request_bytes("GET", url, &[], "", &nul, 10).unwrap_err().contains("NUL"));
+        assert!(request_bytes("PUT", url, &[], "a\0b", &a, 10).unwrap_err().contains("NUL"));
+    }
+
+    // spec: SEC-001
+    #[test]
+    fn an_answer_bigger_than_allowed_is_an_error_and_a_small_one_keeps_its_headers() {
+        if !has_curl() {
+            return;
+        }
+        let (base, h) = mock_http_with(2, |_, _, _, _| (200, "ETag: \"abc\"\r\n".into(), "x".repeat(5000)));
+        let err = request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 1000);
+        assert!(err.unwrap_err().contains("bigger than 1000 bytes"));
+        let ok = request_bytes("GET", &format!("{base}/big"), &[], "", &acct(&base), 10_000).unwrap();
+        assert_eq!((ok.status, ok.body.len(), ok.etag.as_deref(), ok.content_type.as_deref()), (200, 5000, Some("\"abc\""), Some("application/xml")));
+        h.join().unwrap();
+    }
+
+    // spec: CAL-030
+    #[test]
+    fn a_redirect_loop_is_named_and_not_shown_as_its_last_status() {
+        if !has_curl() {
+            return;
+        }
+        // ten redirects are followed and the eleventh answer ends it
+        let (base, h) = mock_http_with(11, |_, _, _, _| (302, "Location: /again\r\n".into(), String::new()));
+        let err = request_bytes("GET", &format!("{base}/loop"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("redirect loop") && !err.contains("302"), "{err}");
+        h.join().unwrap();
+    }
+
+    // spec: CAL-030
+    #[test]
+    fn an_empty_reply_a_refused_connection_and_a_cut_short_answer_are_named() {
+        if !has_curl() {
+            return;
+        }
+        // a server that hangs up on every connection without an answer: a read is asked twice (EXT-084), then the person is told
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", l.local_addr().unwrap().port());
+        let h = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut s, _) = crate::test_net::accept(&l).unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+            }
+        });
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("closed the connection without an answer"), "{err}");
+        h.join().unwrap();
+        // nobody listens at this port
+        let down = closed_port();
+        let base = format!("http://127.0.0.1:{}", down.port);
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("could not connect"), "{err}");
+        // a 200 with a body that stops before its announced length is not a success
+        let (base, h) = raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc".to_vec());
+        let err = request_bytes("GET", &format!("{base}/"), &[], "", &acct(&base), 10_000).unwrap_err();
+        assert!(err.contains("cut short"), "{err}");
+        h.join().unwrap();
+    }
+
+    // spec: SEC-060
+    #[test]
+    fn sec_060_a_confined_curl_reaches_a_public_host_by_its_name() {
+        use std::net::ToSocketAddrs;
+        if !has_curl() {
+            eprintln!("SKIPPED: curl is not installed");
+            return;
+        }
+        // unconfined, in this process: when the name does not resolve here, there is nothing to compare with
+        if ("api.github.com", 443).to_socket_addrs().map_or(true, |mut a| a.next().is_none()) {
+            eprintln!("SKIPPED: api.github.com does not resolve without the sandbox either (no network)");
+            return;
+        }
+        let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
+        // any answer counts as reached; a name that is not found (curl 6), no connection (7) or a timeout (28) is the failure
+        let got = request_bytes("GET", "https://api.github.com/", &["Accept: application/json"], "", &none, 1 << 20);
+        assert!(got.is_ok(), "a confined curl reaches the host by its name: {:?}", got.err());
     }
 
     // spec: SEC-007, SEC-016

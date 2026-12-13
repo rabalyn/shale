@@ -7,7 +7,7 @@ use crate::chat::Waker;
 use crate::extension::app::page::Page;
 use crate::extension::app::scheduler::Outcome;
 use crate::extension::app::{grant, requires};
-use crate::i18n::tr_args;
+use crate::i18n::{tr, tr_args};
 use crate::settings::addon_accounts::Action as AccountAction;
 use crate::settings::addons::Action;
 use eframe::egui::Context;
@@ -50,7 +50,16 @@ impl ShaleApp {
             self.save_config();
             self.toast("Saved the account".to_string());
         }
-        self.addons_app.sync_accounts(&self.cfg.addons, &self.vdata.settings);
+        // the logins registry (EXT-194): the end of the keyring step of a login that was saved
+        if self.addons_app.login_form().is_some_and(crate::extension::accounts::login_form::LoginForm::busy) {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
+        if self.addons_app.poll_login(&mut self.cfg.logins) {
+            self.save_config();
+            self.toast(tr("settings-logins-saved"));
+        }
+        self.addons_app.sync_accounts(&self.cfg.addons, &self.cfg.logins, &self.vdata.settings);
+        self.calendar_logins_tick();
         self.addons_serve(ctx, root.as_deref());
         let started = self.addons_app.schedule(&self.cfg.addons, &self.cfg.enabled_addons, root.as_deref(), &me, &waker, Instant::now());
         if started.into_iter().fold(false, |any, id| requires::record(&mut self.vdata.settings, &id) | any) {
@@ -299,6 +308,33 @@ impl ShaleApp {
         ctx.request_repaint();
     }
 
+    /// The logins of Settings → Add-ons (EXT-194): draws the list and the form, and does what was clicked. Whether a setting changed (it is then saved).
+    pub(crate) fn logins_ui(&mut self, ui: &mut eframe::egui::Ui) -> bool {
+        let actions = crate::settings::anchor::anchor(ui, "addons.logins", |ui| crate::settings::logins::show(ui, &self.cfg.logins, self.addons_app.login_form_mut()));
+        let mut changed = false;
+        for action in actions {
+            use crate::settings::logins::Action as Login;
+            match action {
+                Login::New => self.addons_app.new_login(),
+                Login::Edit(id) => self.addons_app.edit_login(&self.cfg.logins, &id),
+                Login::Cancel => self.addons_app.close_login_form(),
+                Login::Save => {
+                    let c = ui.ctx().clone();
+                    self.addons_app.save_login(&self.cfg.logins, move || c.request_repaint());
+                }
+                Login::Remove(id) => match self.addons_app.remove_login(&self.cfg.addons, &mut self.cfg.logins, &id) {
+                    Ok(true) => {
+                        self.toast(tr("settings-logins-removed"));
+                        changed = true;
+                    }
+                    Ok(false) => {}
+                    Err(why) => self.toast(why),
+                },
+            }
+        }
+        changed
+    }
+
     /// What the person did with the accounts on the page of Settings → Add-ons; whether a setting changed (it is then saved).
     pub(crate) fn addon_accounts_apply(&mut self, ctx: &Context, action: AccountAction) -> bool {
         let (waker, root, me) = (waker_of(ctx), self.addons_vault(), crate::git::host_name());
@@ -354,6 +390,14 @@ impl ShaleApp {
             }
             AccountAction::PressRow(list, row) => {
                 self.addon_row_action(ctx, &list, row);
+                false
+            }
+            AccountAction::NewLogin => {
+                self.addons_app.new_login();
+                false
+            }
+            AccountAction::EditLogin(id) => {
+                self.addons_app.edit_login(&self.cfg.logins, &id);
                 false
             }
             AccountAction::SyncHere(id) => {

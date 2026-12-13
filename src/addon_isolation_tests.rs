@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 /// everything below it) that belong to it. Everything else is core.
 ///
 /// - Matrix and the chat code are one add-on: the chat views draw what the Matrix backend gives.
-/// - Of the calendar, only the CalDAV source is an add-on (`dav`, its keyring side, its tests);
+/// - Of the calendar, only CalDAV is an add-on, and it left the host (EXT-199): what is left here is the keyring side of the old settings'
+///   record (`passwords`, until the move of EXT-196 has run everywhere) and the host-side suite of the add-on (`addon_caldav`);
 ///   the `.ics` store and the month, week and day views are core.
 /// - git itself (`git`: running git, file history, ignore rules, LFS, the lock, credentials, trust,
 ///   install and detect, the hosts' API, the history purge) is core (EXT-070); the git sync add-on
@@ -24,7 +25,7 @@ use std::path::{Path, PathBuf};
 const ADDONS: &[(&str, &[&str])] = &[
     ("matrix-chat", &["chat", "matrix"]),
     ("mail", &["mail"]),
-    ("caldav", &["calendar::dav", "calendar::dav_status_tests", "calendar::passwords", "calendar::env_tests"]),
+    ("caldav", &["addon_caldav", "calendar::passwords"]),
     ("social", &["social"]),
     ("zammad", &["addon_zammad"]),
     ("paperless", &["dms"]),
@@ -157,12 +158,12 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 // spec: EXT-075
 #[test]
 fn ext_075_the_scanner_finds_a_use_of_another_add_on_in_every_form() {
-    let fixture = "use crate::mail::ui::full_date;\nuse crate::{social::feed_ui, chat::{archive, view}};\nlet x = crate::calendar::dav::parse(a);\n// crate::addon_zammad::x in a comment\nuse crate::calendar::ics;\nuse crate::time;\nuse crate::chat::state;\n";
+    let fixture = "use crate::mail::ui::full_date;\nuse crate::{social::feed_ui, chat::{archive, view}};\nlet x = crate::addon_caldav::parse(a);\n// crate::addon_zammad::x in a comment\nuse crate::calendar::ics;\nuse crate::time;\nuse crate::chat::state;\n";
     let found = cross_uses("social/note.rs", fixture);
     assert_eq!(
         found,
         [
-            "social/note.rs: the add-on social uses the add-on caldav: crate::calendar::dav::parse",
+            "social/note.rs: the add-on social uses the add-on caldav: crate::addon_caldav::parse",
             "social/note.rs: the add-on social uses the add-on mail: crate::mail::ui::full_date",
             "social/note.rs: the add-on social uses the add-on matrix-chat: crate::chat::archive",
             "social/note.rs: the add-on social uses the add-on matrix-chat: crate::chat::state",

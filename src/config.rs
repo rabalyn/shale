@@ -550,6 +550,10 @@ pub struct Config {
     pub web_images: bool,
     /// Calendars shown in the calendar panel (local .ics files and CalDAV calendars).
     pub calendars: Vec<crate::calendar::store::CalendarSource>,
+    /// The logins registry (EXT-194): the name, server and user name of each login that add-ons' accounts can name; the password is in the keyring
+    /// (`shale/login/<id>`), never here. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<crate::logins::Login>,
     /// The calendar's settings beside its sources: the first day of the week and the person's other addresses (keys `week_starts_monday`
     /// and `calendar_own_addresses`).
     #[serde(flatten)]
@@ -737,6 +741,7 @@ impl Default for Config {
             system_file_dialog: true,
             web_images: false,
             calendars: vec![],
+            logins: vec![],
             calendar: CalendarCfg::default(),
             input_log: false,
             vim_mode: false,

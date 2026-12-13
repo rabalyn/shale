@@ -280,6 +280,8 @@ pub enum BookKind {
     #[default]
     Own,
     Zammad,
+    /// The contacts of the CardDAV add-on (#1237, EXT-193): a closed kind the host knows; nothing writes such a book yet.
+    Carddav,
 }
 
 impl BookKind {
@@ -287,6 +289,7 @@ impl BookKind {
     pub fn of_decl(kind: &str) -> Option<BookKind> {
         match kind {
             "zammad" => Some(BookKind::Zammad),
+            "carddav" => Some(BookKind::Carddav),
             _ => None,
         }
     }
@@ -1353,6 +1356,17 @@ mod tests {
         assert_eq!(other.address_books[1].folder, "Zammad-Kontakte");
         // the kinds a manifest may name: a closed set
         assert_eq!((BookKind::of_decl("zammad"), BookKind::of_decl("own"), BookKind::of_decl("mail")), (Some(BookKind::Zammad), None, None));
+    }
+
+    // spec: EXT-193
+    #[test]
+    fn ext_193_a_carddav_book_is_a_kind_the_host_knows_and_is_stored_by_its_name() {
+        assert_eq!(BookKind::of_decl("carddav"), Some(BookKind::Carddav));
+        assert_eq!(BookKind::of_decl("CardDAV"), None, "the set is closed and exact");
+        let (v, _) = parse::<VaultSettings>(br#"{"version": 1, "address_books": [{"name": "Mine", "folder": "Kontakte"}, {"name": "Server", "folder": "Server-Kontakte", "kind": "carddav"}]}"#).unwrap();
+        assert_eq!(v.books()[1].kind, BookKind::Carddav);
+        assert_eq!(v.new_contact_folder(), "Kontakte", "a book that is not own is never where a new contact goes (PPL-003)");
+        assert!(serde_json::to_string(&v).unwrap().contains(r#""kind":"carddav""#));
     }
 
     // spec: EXT-115, ZAM-063

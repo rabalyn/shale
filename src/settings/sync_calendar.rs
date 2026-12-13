@@ -28,8 +28,8 @@ impl ShaleApp {
 
     /// The other addresses of the person for each CalDAV account (CAL-047): one line of addresses, separated by commas, below the name of the account.
     fn own_addresses_ui(&mut self, ui: &mut Ui) -> bool {
-        use crate::calendar::store::{account_key, SourceKind};
-        let mut accounts: Vec<String> = self.cfg.calendars.iter().filter_map(|c| if let SourceKind::Caldav { url, username, .. } = &c.kind { Some(account_key(url, username)) } else { None }).collect();
+        use crate::calendar::store::account_key;
+        let mut accounts: Vec<String> = self.cfg.calendars.iter().filter_map(|c| self.calendar.server_login(c)).map(|(url, username)| account_key(&url, &username)).collect();
         accounts.sort();
         accounts.dedup();
         if accounts.is_empty() {

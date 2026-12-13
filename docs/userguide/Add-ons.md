@@ -26,7 +26,7 @@ Each add-on has one entry:
   add-ons are part of the app, and in a Flatpak build they come from Flatpak; the page says which.
 - **It may**: what the add-on is allowed to do, such as reach the network, sign in through your browser, start programs or
   notify you. An add-on that comes with Shale has a small file beside its program that says so, and the page reads it before the
-  add-on runs (Zammad needs no network of its own: it reaches your Zammad only through Shale); an add-on without that file shows "not
+  add-on runs (Zammad and CalDAV need no network of their own: they reach your server only through Shale); an add-on without that file shows "not
   known until it runs" and runs with the narrowest sandbox.
 - **In this vault**: whether the add-on may write notes into the open vault, and into which folders. It says "not asked yet" until an add-on
   that writes notes asks you: when it has its first note for the vault, a window names the add-on and **every folder it will write into**
@@ -43,6 +43,8 @@ Each add-on has one entry:
   folder below the addons folder, or that another kind of the add-on already uses, is refused and the old name stays. A note that points to
   a note of another kind of the same add-on (a ticket to its customer) links to it only when exactly one note matches, and shows the name
   as text otherwise.
+
+The **CalDAV** add-on carries the calendars of your CalDAV servers (Nextcloud, Radicale, ...): it ships with Shale and is **on by default**, unlike the others (its manifest says so). Its accounts are a login (Logins, below) and, only when the server needs it, an address; it has one action, **Check the account**, which asks the server for its calendars and says how many there are, or what is wrong. The calendars of its accounts are added in Settings → Calendar → Calendars… ([[Calendar]]). The events stay in the calendar view and in your CalDAV server: it writes no notes into the vault, so its page has no folders. If you switch it off, its calendars stay in the calendar list, dimmed, with a note and a button that opens this page.
 
 The **Typst** add-on is the one that makes a PDF with Typst ([[PDF#Typst export: a note or a folder without TeX]]): it is not installed by default, and the export dialog and
 `shale export pdf --engine typst` tell you so and open or name its page when you choose Typst without it. An add-on that makes something from files you hand it (Typst is the first) has an
@@ -166,3 +168,7 @@ a second computer can offer them. When you open a vault that needs an add-on tha
 not have, Shale says so once, and the section **Needed by this vault** of Settings → Add-ons has the note: **Enable** switches on an add-on
 that is there, and for one that is not, the note says why it cannot be installed. Nothing is installed or switched on without your click,
 and the notes of the vault stay plain Markdown files whatever happens.
+
+# Logins
+
+Settings → Add-ons ends with the section **Logins**. A login is a name, the address of a server and a user name, with its password in the system keyring. An add-on that connects to a server (CalDAV, later CardDAV) can ask for a login in its account: the account form then shows a **choice of your logins** with **New login** and **Edit**. Two add-ons that use the same login do not learn of each other, and neither is ever told the password: Shale adds it to their requests itself. A login that an account uses cannot be removed; the message names the accounts.

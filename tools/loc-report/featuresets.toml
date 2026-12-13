@@ -53,7 +53,7 @@ features = ["matrix", "chat"]
 
 [[set]]
 name = "Import & export"
-features = ["import", "importers", "sinks", "sink_doc", "clip", "addons", "docx_export", "pdf", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits", "unpack", "publish_rules", "push_status"]
+features = ["import", "importers", "sinks", "sink_doc", "clip", "addons", "docx_export", "pdf", "typst_engine", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits", "unpack", "publish_rules", "push_status"]
 
 [[set]]
 name = "Settings, themes & UI shell"
@@ -69,7 +69,7 @@ features = ["main", "busy", "jobs", "scheduler", "program", "sandbox", "instance
 
 [[set]]
 name = "Add-on platform"
-features = ["extension", "addon_ui", "addon_settings", "addon_templates", "note_rules", "connector_hosts", "grant"]
+features = ["extension", "addon_ui", "addon_settings", "addon_templates", "note_rules", "connector_hosts", "grant", "logins"]
 
 [[set]]
 name = "Developer tooling"
