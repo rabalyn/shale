@@ -433,7 +433,8 @@ fn window(size: [f32; 2]) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default().with_title("Shale").with_app_id("shale").with_icon(icon()).with_inner_size(size).with_min_inner_size(MIN_WINDOW)
 }
 
-const USAGE: &str = "usage: shale [<folder> | --vault <folder>] [(--screenshot <file.png> | --record <file.webm>) [--view <name>] [--size WIDTHxHEIGHT] [--keys <script>] [--record-limit <seconds>] [--result <file.json>] [--events <file.jsonl> [--events-content]]] [--overlay keys]\n       shale [<folder> | --vault <folder>] [--dev[=content]]   (a window that also writes an event log for developers)\n       shale <command> [<arguments>] [<options>]   (shale help lists the commands: export pdf, export site, publish site, vault check, update check, sync status)";
+const USAGE: &str = "usage: shale [<folder> | --vault <folder>] [(--screenshot <file.png> | --record <file.webm>) [--view <name>] [--size WIDTHxHEIGHT] [--keys <script>] [--record-limit <seconds>] [--result <file.json>] [--events <file.jsonl> [--events-content]]] [--overlay keys]
+       shale [<folder> | --vault <folder>] (--screenshot <file.png> | --record <file.webm>) --replay <file.jsonl>   (the input of an event log, instead of --keys)\n       shale [<folder> | --vault <folder>] [--dev[=content]]   (a window that also writes an event log for developers)\n       shale <command> [<arguments>] [<options>]   (shale help lists the commands: export pdf, export site, publish site, vault check, update check, sync status)";
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq)]
@@ -454,6 +455,8 @@ struct Cli {
     events: Option<PathBuf>,
     /// `--events-content`: the event log also holds typed text and note paths (DEV-135)
     events_content: bool,
+    /// `--replay <file.jsonl>`: the input of an event log is fed back, with --screenshot or --record and not --keys (DEV-147)
+    replay: Option<PathBuf>,
     /// `--overlay keys`: show the keys pressed at the bottom right of the window, in any run (KEY-082)
     overlay_keys: bool,
     /// `--record-limit <seconds>`: how long a recording may be before the run fails (DEV-144)
@@ -494,6 +497,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
         result: None,
         events: None,
         events_content: false,
+        replay: None,
         overlay_keys: false,
         record_limit: None,
         dev: false,
@@ -524,6 +528,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             "--result" => cli.result = Some(PathBuf::from(value()?)),
             "--events" => cli.events = Some(PathBuf::from(value()?)),
             "--events-content" => cli.events_content = true,
+            "--replay" => cli.replay = Some(PathBuf::from(value()?)),
             "--overlay" => match value()?.as_str() {
                 "keys" => cli.overlay_keys = true,
                 other => return Err(format!("--overlay needs keys, not {other}")),
@@ -561,6 +566,12 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     if cli.events_content && cli.events.is_none() {
         return Err("--events-content goes with --events".into());
     }
+    if cli.replay.is_some() && cli.screenshot.is_none() && cli.record.is_none() {
+        return Err("--replay goes with --screenshot or --record".into());
+    }
+    if cli.replay.is_some() && cli.keys.is_some() {
+        return Err("--replay and --keys are two ways to give input; use one of them".into());
+    }
     if cli.dev && (cli.screenshot.is_some() || cli.record.is_some()) {
         return Err("--dev is for a normal window, not --screenshot or --record (--events writes the log of a script run)".into());
     }
@@ -568,32 +579,67 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     Ok(Parsed::Run(cli))
 }
 
-/// The app of this run, with the `--result` file (DEV-083) and the `--events` file (DEV-137) if they were asked for.
-fn new_app(
-    cc: &eframe::CreationContext<'_>,
-    opts: app::Options,
-    handover: Option<instance::Handover>,
+/// What a run adds to the app besides its options: the files and switches of the testing aids and of `--dev`.
+struct Extras {
+    /// the `--result` file (DEV-083)
     result: Option<PathBuf>,
+    /// the `--events` file and whether it holds content (DEV-137)
     events: Option<(PathBuf, bool)>,
     overlay_keys: bool,
     record_limit: Option<u32>,
+    /// `--dev`, and whether its log holds content (DEV-150)
     dev: Option<bool>,
-) -> app::ShaleApp {
+    /// the input of `--replay`, read before the window opened (DEV-147)
+    replay: Option<events::replay::Replay>,
+}
+
+/// The app of this run, with what `extras` asks for.
+fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Option<instance::Handover>, extras: Extras) -> app::ShaleApp {
     let mut app = app::ShaleApp::new(cc, opts, handover);
-    if overlay_keys {
+    if extras.overlay_keys {
         app.show_key_overlay();
     }
-    app.set_script_result(result);
-    if let Some(seconds) = record_limit {
+    app.set_script_result(extras.result);
+    if let Some(seconds) = extras.record_limit {
         app.set_record_limit(seconds);
     }
-    if let Some((path, content)) = events {
+    if let Some((path, content)) = extras.events {
         app.start_events_file(&path, content);
     }
-    if let Some(content) = dev {
+    if let Some(content) = extras.dev {
         app.start_dev(content);
     }
+    if let Some(replay) = extras.replay {
+        app.set_replay(replay);
+    }
     app
+}
+
+/// A recording needs ffmpeg: without it the run ends with exit code 1 before a window opens (BUILD-018).
+fn probe_ffmpeg(recording: bool) {
+    if recording {
+        if let Err(e) = recorder::probe(recorder::FFMPEG) {
+            eprintln!("shale: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `--replay`: the input of the log at `path` (a refusal ends the run with exit code 2, a note about what cannot be exact goes to
+/// stderr), and the script of the run: a replay run is a script run without steps, so it has the empty script (DEV-147).
+fn read_replay(path: Option<&std::path::Path>, keys: Option<String>) -> (Option<events::replay::Replay>, Option<String>) {
+    let replay = match path.map(events::replay::load).transpose() {
+        Ok(replay) => replay,
+        Err(message) => {
+            eprintln!("shale: {message}");
+            std::process::exit(2);
+        }
+    };
+    if let Some(note) = replay.as_ref().and_then(|r| r.note.as_deref()) {
+        eprintln!("shale: --replay: {note}");
+    }
+    let keys = if replay.is_some() { Some(String::new()) } else { keys };
+    (replay, keys)
 }
 
 /// The modes that run before anything else of the app and end with an exit code, or `None` for any other start: on Linux the image
@@ -698,7 +744,7 @@ fn main() -> eframe::Result {
             std::process::exit(code);
         }
     }
-    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, overlay_keys, record_limit, dev, dev_content, restarted } = match parse_args(std::env::args().skip(1)) {
+    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted } = match parse_args(std::env::args().skip(1)) {
         Parsed::Run(cli) => cli,
         Parsed::Help => {
             println!("{USAGE}");
@@ -710,16 +756,14 @@ fn main() -> eframe::Result {
         }
     };
 
+    // a log to replay is read first: another format or version ends the run before a window opens (DEV-147)
+    let (replay, keys) = read_replay(replay.as_deref(), keys);
+
     // the code grammars compile in the background, so the first block of TypeScript does not stall a frame (EDIT-118)
     syntax::prewarm_in_background();
 
     // a recording is a screenshot run that ends in a clip; ffmpeg must be there before a window opens (BUILD-018)
-    if record.is_some() {
-        if let Err(e) = recorder::probe(recorder::FFMPEG) {
-            eprintln!("shale: {e}");
-            std::process::exit(1);
-        }
-    }
+    probe_ffmpeg(record.is_some());
     let screenshot = screenshot.or(record);
     // a script run of the UI tests may slow its background jobs down, to look at them and cancel them (DEV-117)
     script_live::init_job_delay(screenshot.is_some(), keys.is_some());
@@ -776,18 +820,18 @@ fn main() -> eframe::Result {
         }));
     }
     let opts = app::Options { screenshot, vault, view, keys };
+    let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, dev: dev.then_some(dev_content), replay };
     #[cfg(target_os = "linux")]
     {
         // Our own event loop, so drops from other programs can be listened for on Wayland
         // before the clipboard helper starts (see wl_drop).
         let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event().build().map_err(eframe::Error::WinitEventLoop)?;
         import::wl_drop::attach(&event_loop);
-        let mut app =
-            eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys, record_limit, dev.then_some(dev_content))))), &event_loop);
+        let mut app = eframe::create_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, extras)))), &event_loop);
         event_loop.run_app(&mut app).map_err(eframe::Error::WinitEventLoop)
     }
     #[cfg(not(target_os = "linux"))]
-    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, result, events.map(|path| (path, events_content)), overlay_keys, record_limit, dev.then_some(dev_content))))))
+    eframe::run_native("Shale", options, Box::new(move |cc| Ok(Box::new(new_app(cc, opts, handover, extras)))))
 }
 
 #[cfg(test)]
@@ -897,6 +941,20 @@ mod tests {
         assert_eq!((c.events, c.events_content), (None, false));
     }
 
+    // spec: DEV-147
+    #[test]
+    fn dev_147_replay_names_a_file_needs_a_screenshot_or_a_recording_and_never_goes_with_keys() {
+        let c = cli(parse(&["--screenshot", "o.png", "--replay", "e.jsonl"]));
+        assert_eq!((c.replay, c.keys), (Some(PathBuf::from("e.jsonl")), None));
+        let c = cli(parse(&["--record", "c.webm", "--replay", "e.jsonl", "--events", "n.jsonl", "--result", "r.json"]));
+        assert_eq!((c.replay, c.events), (Some(PathBuf::from("e.jsonl")), Some(PathBuf::from("n.jsonl"))));
+        assert_eq!(cli(parse(&["--screenshot", "o.png"])).replay, None);
+        assert_eq!(bad(&["--replay", "e.jsonl"]), "--replay goes with --screenshot or --record");
+        assert_eq!(bad(&["--screenshot", "o.png", "--replay", "e.jsonl", "--keys", "key:Tab"]), "--replay and --keys are two ways to give input; use one of them");
+        assert_eq!(bad(&["--screenshot", "o.png", "--keys", "", "--replay", "e.jsonl"]), "--replay and --keys are two ways to give input; use one of them");
+        assert_eq!(bad(&["--replay"]), "--replay needs a value");
+    }
+
     // spec: KEY-082
     #[test]
     fn key_082_overlay_keys_switches_the_key_overlay_on_and_nothing_else_does() {
@@ -968,6 +1026,7 @@ mod tests {
                 result: None,
                 events: None,
                 events_content: false,
+                replay: None,
                 overlay_keys: false,
                 record_limit: None,
                 dev: false,
@@ -993,6 +1052,7 @@ mod tests {
                 result: None,
                 events: None,
                 events_content: false,
+                replay: None,
                 overlay_keys: false,
                 record_limit: None,
                 dev: false,

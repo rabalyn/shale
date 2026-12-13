@@ -14,11 +14,14 @@ pub mod coverage;
 pub mod dev;
 pub mod event;
 pub mod observe;
+pub mod replay;
 pub mod ring;
 pub mod spans;
 
 #[cfg(test)]
 mod dev_tests;
+#[cfg(test)]
+mod replay_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
