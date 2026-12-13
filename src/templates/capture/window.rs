@@ -5,6 +5,7 @@ use super::keys::{up, Keys, Press};
 use super::plan::Spot;
 use crate::dialog::Dialog;
 use crate::link_assist::{LinkAssist, Setup};
+use crate::templates::merge::{Decision, Plan};
 use crate::templates::muted;
 use crate::theme;
 use eframe::egui::{self, text::CCursor, text::CCursorRange, Event, Key, Modifiers};
@@ -133,6 +134,8 @@ pub struct Window {
     pub dest: Dest,
     pub text: String,
     pub back: Back,
+    /// the merge of the template's properties into the target note, planned and decided before the window opened (TPL-092); none for a new note
+    pub props: Option<(Plan, Vec<Decision>)>,
     /// why the last Done did not write; the window stays open and the text is kept
     pub error: Option<String>,
     /// the char index the cursor starts at, until the first frame has put it there
@@ -159,7 +162,7 @@ fn text_id() -> egui::Id {
 impl Window {
     /// The window for `text` with the cursor at the char index `cursor`.
     pub fn new(title: String, dest: Dest, text: String, cursor: usize, back: Back) -> Window {
-        Window { title, dest, text, back, error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()) }
+        Window { title, dest, text, back, props: None, error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()) }
     }
 
     /// Is a suggestion list of the completion open (tests)?

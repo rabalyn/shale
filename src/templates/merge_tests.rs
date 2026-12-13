@@ -126,6 +126,7 @@ fn tpl_078_the_summary_line_names_added_same_and_kept_keys() {
 fn tpl_078_the_texts_are_in_the_i18n_tables_in_english_and_german() {
     let keys = [
         "tpl-merge-title",
+        "tpl-merge-title-capture",
         "tpl-merge-header",
         "tpl-merge-field",
         "tpl-merge-keep",

@@ -522,3 +522,186 @@ fn tpl_035_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels() 
     w.key(Key::Escape, Modifiers::NONE);
     assert!(w.app.modal.is_none() && !w.exists("Meetings"), "the second Esc cancels and writes nothing");
 }
+
+// ---- the properties of a capture into a note are merged into it (TPL-092, #1311)
+
+const DECISION: &str =
+    "---\ntemplate:\n  name: Decision\n  kind: capture\n  key: d\n  capture: {target: heading, file: Project, heading: Decisions}\ntags: [decision]\nstatus: decided\ncreated: 2026-12-01\nmodified: 2026-12-02\n---\n- {{prompt:What}}\n";
+const LOG: &str = "---\ntemplate:\n  name: Log line\n  kind: capture\n  key: l\n  capture: {target: journal, file: Log}\ntags: [log]\nmodified: 2026-12-02\n---\n{{prompt:Note}}\n";
+const NEW_WITH_PROPS: &str = "---\ntemplate:\n  name: Meeting\n  kind: capture\n  key: n\n  filename: \"{{prompt:Topic}}\"\n  capture: {target: new-note}\ntags: [meeting]\n---\nNotes\n";
+const PROJECT: &str = "---\nstatus: open\ntags: [a]\n---\n# Decisions\n\nold\n";
+
+impl W {
+    /// Open the menu, press `keys` and answer the template's prompts; the questions about the properties are asked after them.
+    fn capture_asking(&mut self, keys: &str, answers: &[&str]) {
+        self.app.capture_open();
+        self.hl.frames(&mut self.app, 3);
+        for c in keys.chars() {
+            self.type_text(&c.to_string());
+        }
+        for a in answers {
+            assert!(self.asking(), "a question is asked for {a:?}: {:?}", self.hl.text);
+            self.type_text(a);
+            self.key(Key::Enter, Modifiers::NONE);
+        }
+    }
+
+    fn merging(&self) -> bool {
+        self.app.palette.flow.as_ref().is_some_and(|f| f.source == "template-merge")
+    }
+
+    /// Click each choice in turn, then let the window open.
+    fn choose(&mut self, choices: &[&str]) {
+        for c in choices {
+            assert!(self.merging(), "a question is asked for {c:?}: {:?}", self.hl.text);
+            self.click_text(c);
+        }
+        self.settle();
+    }
+
+    /// The front matter of the note on disk, and the rest of it, without the stamps of a save.
+    fn parts(&self, rel: &str) -> (String, String) {
+        let text = unstamped(&self.read(rel));
+        let (front, body) = crate::templates::merge::split(&text);
+        (front.to_string(), body.to_string())
+    }
+}
+
+// spec: TPL-092
+#[test]
+fn tpl_092_a_heading_capture_adds_a_missing_property_and_the_window_shows_only_the_body() {
+    let mut w = W::new("props-added", &[("templates/notes/Decision.md", DECISION), ("Project.md", "---\nowner: Ada\n---\n# Decisions\n\nold\n"), ("Host.md", HOST)]);
+    w.capture("d", &["use rust"]);
+    assert_eq!(w.shown().as_deref(), Some("- use rust\n"), "no `---` block in the window");
+    w.click_text("Done");
+    w.settle();
+    let (front, body) = w.parts("Project.md");
+    assert!(front.contains("owner: Ada") && front.contains("tags: [decision]") && front.contains("status: decided"), "{front:?}");
+    assert!(body.starts_with("# Decisions\n") && body.contains("- use rust\n") && !body.contains("---"), "{body:?}");
+}
+
+// spec: TPL-092
+#[test]
+fn tpl_092_a_differing_value_is_asked_and_each_answer_is_applied() {
+    let cases: [(&str, &[&str], &str); 5] = [
+        ("add", &["Add the new entries of [decision]", "Overwrite with decided"], "status: decided\ntags: [a, decision]"),
+        ("keep", &["Keep [a]", "Keep open"], "status: open\ntags: [a]"),
+        ("overwrite", &["Overwrite with [decision]", "Keep open"], "status: open\ntags: [decision]"),
+        ("overwrite-rest", &["Overwrite all the rest"], "status: decided\ntags: [decision]"),
+        ("keep-rest", &["Keep [a]", "Keep all the rest"], "status: open\ntags: [a]"),
+    ];
+    for (tag, choices, want) in cases {
+        let mut w = W::new(&format!("props-{tag}"), &[("templates/notes/Decision.md", DECISION), ("Project.md", PROJECT), ("Host.md", HOST)]);
+        w.capture_asking("d", &["x"]);
+        assert!(w.merging() && !w.editing(), "the questions come before the window: {:?}", w.hl.text);
+        assert!(w.painted_part_of("Capture \"Decision\" · key 1 of 2 that differ"), "{:?}", w.hl.text);
+        assert_eq!(w.read("Project.md"), PROJECT, "nothing is written before Done");
+        w.choose(choices);
+        assert_eq!(w.shown().as_deref(), Some("- x\n"), "{tag}: the window opens after the last answer");
+        assert_eq!(w.read("Project.md"), PROJECT, "{tag}: nothing is written before Done");
+        w.click_text("Done");
+        w.settle();
+        let (front, body) = w.parts("Project.md");
+        let mut lines: Vec<&str> = front.lines().filter(|l| *l != "---").collect();
+        lines.sort_unstable();
+        let mut wanted: Vec<&str> = want.lines().collect();
+        wanted.sort_unstable();
+        assert_eq!(lines, wanted, "{tag}: {front:?}");
+        assert!(body.contains("- x\n"), "{tag}: {body:?}");
+    }
+}
+
+impl W {
+    fn painted_part_of(&self, part: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.contains(part))
+    }
+}
+
+// spec: TPL-092
+#[test]
+fn tpl_092_esc_in_a_question_writes_nothing_and_opens_no_window() {
+    let mut w = W::new("props-esc", &[("templates/notes/Decision.md", DECISION), ("Project.md", PROJECT), ("Host.md", HOST)]);
+    w.capture_asking("d", &["x"]);
+    w.click_text("Keep [a]");
+    assert!(w.merging());
+    w.key(Key::Escape, Modifiers::NONE);
+    w.settle();
+    assert!(!w.merging() && !w.editing() && w.app.modal.is_none());
+    assert_eq!(w.read("Project.md"), PROJECT);
+}
+
+// spec: TPL-092, TPL-033
+#[test]
+fn tpl_092_a_journal_capture_merges_the_properties_and_adds_todays_entry() {
+    let (_clock, date) = pinned();
+    let mut w = W::new("props-journal", &[("templates/notes/Log.md", LOG), ("Log.md", "---\ntags: [x]\n---\n# Log\n"), ("Host.md", HOST)]);
+    w.capture_asking("l", &["did it"]);
+    w.choose(&["Add the new entries of [log]"]);
+    assert_eq!(w.shown().as_deref(), Some("did it\n"));
+    w.click_text("Done");
+    w.settle();
+    let (front, body) = w.parts("Log.md");
+    assert!(front.contains("tags: [x, log]"), "{front:?}");
+    assert!(body.contains(&format!("## {date}")) && body.contains("did it"), "{body:?}");
+}
+
+// spec: TPL-092, TPL-036
+#[test]
+fn tpl_092_an_open_target_note_gets_the_properties_and_the_text_as_one_undo_step() {
+    let mut w = W::new("props-open", &[("templates/notes/Decision.md", DECISION), ("Project.md", PROJECT), ("Host.md", HOST)]);
+    w.app.open(Path::new("Project.md"), false);
+    w.settle();
+    w.capture_asking("d", &["x"]);
+    w.choose(&["Add the new entries of [decision]", "Overwrite with decided"]);
+    w.click_text("Done");
+    w.settle();
+    let now = unstamped(&w.app.notes[Path::new("Project.md")].text);
+    assert!(now.contains("tags: [a, decision]") && now.contains("status: decided") && now.contains("- x\n"), "{now:?}");
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(unstamped(&w.app.notes[Path::new("Project.md")].text), PROJECT, "one Ctrl+Z takes the properties and the text out");
+}
+
+// spec: TPL-092, TPL-034
+#[test]
+fn tpl_092_a_missing_note_is_made_with_the_properties_and_nothing_is_asked() {
+    let mut w = W::new("props-missing", &[("templates/notes/Decision.md", DECISION), ("Host.md", HOST)]);
+    assert!(!w.exists("Project.md"));
+    w.capture("d", &["x"]);
+    assert_eq!(w.shown().as_deref(), Some("- x\n"));
+    w.click_text("Done");
+    w.settle();
+    let (front, body) = w.parts("Project.md");
+    assert!(front.contains("tags: [decision]") && front.contains("status: decided"), "{front:?}");
+    assert!(body.contains("# Decisions") && body.contains("- x"), "{body:?}");
+}
+
+// spec: TPL-092
+#[test]
+fn tpl_092_the_created_and_modified_of_the_template_are_never_copied() {
+    for open in [false, true] {
+        let mut w = W::new(&format!("props-stamps-{open}"), &[("templates/notes/Decision.md", DECISION), ("Project.md", "---\nstatus: open\n---\n# Decisions\n"), ("Host.md", HOST)]);
+        if open {
+            w.app.open(Path::new("Project.md"), false);
+            w.settle();
+        }
+        w.capture_asking("d", &["x"]);
+        w.choose(&["Keep open"]);
+        w.click_text("Done");
+        w.settle();
+        let text = w.read("Project.md");
+        assert!(!text.contains("2026-12-01") && !text.contains("2026-12-02"), "open {open}: {text:?}");
+        assert!(text.contains("tags: [decision]"), "open {open}: {text:?}");
+    }
+}
+
+// spec: TPL-092, TPL-008
+#[test]
+fn tpl_092_a_capture_into_a_new_note_keeps_its_properties_as_before() {
+    let mut w = W::new("props-new-note", &[("templates/notes/Meeting.md", NEW_WITH_PROPS), ("Host.md", HOST)]);
+    w.capture("n", &["Standup"]);
+    assert!(w.shown().is_some_and(|t| t.starts_with("---\n") && t.contains("tags: [meeting]")), "the new note's text keeps its properties");
+    w.click_text("Done");
+    w.settle();
+    let (front, body) = w.parts("Standup.md");
+    assert!(front.contains("tags: [meeting]") && body.contains("Notes"), "{front:?} {body:?}");
+}

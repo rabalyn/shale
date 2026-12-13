@@ -60,6 +60,7 @@ palette-person-end = Enter bei leerem Feld beendet die Liste
 
 # templates #1211
 tpl-merge-title = „{ $template }“ einfügen
+tpl-merge-title-capture = „{ $template }“ erfassen
 tpl-merge-header = { $title } · Schlüssel { $i } von { $n }, die sich unterscheiden
 tpl-merge-field = { $key }: { $old } behalten oder { $new } nehmen?
 tpl-merge-keep = { $old } behalten
