@@ -378,7 +378,10 @@ fn fixed_field(ui: &mut Ui, field: egui::TextEdit<'_>) -> egui::text_edit::TextE
     let size = egui::vec2(FIELD_WIDTH, ui.spacing().interact_size.y);
     let layout = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
     let (_, rect) = ui.allocate_space(size);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| field.show(ui)).inner
+    // a child of its own, not `scope_builder`: that one allocates the child's rectangle in the wrapped row again, after the place above, and a rectangle that does not
+    // overlap the cursor sends the cursor back to the start of the field, so that the buttons drew over it
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+    field.show(&mut child)
 }
 
 /// The keys a field of the bar keeps for itself: Esc (the bar closes and gives the keyboard back itself) and the arrows. Naming only Esc would drop the arrows
