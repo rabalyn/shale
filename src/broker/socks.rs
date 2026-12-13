@@ -336,7 +336,7 @@ mod tests {
     // spec: SEC-072
     #[test]
     fn sec_072_a_peer_that_goes_quiet_is_given_up_on_after_the_handshake_time() {
-        use std::os::unix::net::UnixStream;
+        use crate::broker::UnixStream;
         let (mut server_end, _quiet) = UnixStream::pair().unwrap();
         let why = handshake(&mut server_end, Duration::from_millis(50)).unwrap_err();
         assert!(why.contains("in time"), "{why}");

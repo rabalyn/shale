@@ -161,7 +161,18 @@ pub fn relay_ssh_command(base: &str, exe: &Path, socket: &Path) -> Option<String
 
 /// The arguments of `-c http.proxy=…` that send git over http through the broker's socket (SEC-071).
 pub fn proxy_setting(socket: &Path) -> String {
-    format!("http.proxy=socks5h://localhost{}", socket.display())
+    format!("http.proxy=socks5h://localhost{}", crate::sandbox::curl::socket_url_path(socket, false))
+}
+
+/// Send `cmd`, a git over http, through the broker's socket ([`proxy_setting`]). On Windows git runs in the AppContainer then, which
+/// may not read the folders above the one it works in: looking for a repository upwards, git asks each of them for its drive (to stop
+/// at another file system) and ends with "failed to stat" (#1250). Told it may cross file systems it does not ask, and a folder it may
+/// not read is one without a repository for it.
+pub fn through_broker(cmd: &mut std::process::Command, socket: &Path) {
+    cmd.arg("-c").arg(proxy_setting(socket));
+    if cfg!(windows) {
+        cmd.env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1");
+    }
 }
 
 /// The folder a program lives in with its libraries and data: for `<root>/bin/git` (or `cmd`) the `<root>` of a

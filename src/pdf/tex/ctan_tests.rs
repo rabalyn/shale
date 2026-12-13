@@ -168,13 +168,3 @@ fn which_failures_another_mirror_can_fix() {
     assert!(!can("cancelled"));
     assert!(!can("could not run curl (x) — is curl installed?"));
 }
-
-// spec: SEC-067
-#[cfg(windows)]
-#[test]
-fn sec_067_a_ctan_download_on_windows_has_no_network_and_says_why() {
-    let d = test_dir::TestDir::new("ctan-nobroker");
-    std::fs::create_dir_all(d.join("src")).unwrap();
-    let e = super::ctan::fetch(&super::install::Handle::default(), "http://127.0.0.1:9", &d.join("archive"), &d.join("src")).unwrap_err();
-    assert!(e.contains(crate::program::NO_BROKER), "{e}");
-}

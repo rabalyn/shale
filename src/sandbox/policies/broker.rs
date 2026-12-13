@@ -44,7 +44,7 @@ pub fn policy(exe: &Path, dir: &Path) -> Policy {
 
 /// `policy` for a program that connects through the broker whose endpoint is the socket `endpoint`: no network (so no port),
 /// no resolver file or socket (the program never looks up a name), and the endpoint as the one unix socket added. Everything
-/// else, the files and the budget, is the program's own.
+/// else, the files and the budget, is the program's own. The endpoint is named as such too, for the Windows AppContainer.
 pub fn through(policy: &Policy, endpoint: &Path) -> Policy {
     let resolver = resolver_sockets_where(&|_| true);
     let mut p = policy.clone();
@@ -53,6 +53,7 @@ pub fn through(policy: &Policy, endpoint: &Path) -> Policy {
     p.read.retain(|r| r != Path::new(RESOLVER_FOLDER));
     p.unix_sockets.retain(|s| !resolver.contains(s));
     p.unix_sockets.push(endpoint.to_path_buf());
+    p.broker_endpoint = Some(endpoint.to_path_buf());
     p
 }
 

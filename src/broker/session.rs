@@ -14,6 +14,7 @@
 //! or closed by a limit. The line names the host and the port the program asked for, never a path.
 
 use super::socks::{self, Request};
+use super::UnixStream;
 use super::{peer, sni, splice, LogLine, ProxySpec};
 use crate::connlog::{Line, Verdict};
 use crate::grant::Grant;
@@ -21,7 +22,6 @@ use crate::http_curl::normalize_host;
 use crate::netguard;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -87,6 +87,8 @@ pub struct Context {
     used: AtomicU64,
     /// the sandbox's process (0 until it is known)
     pub pid: AtomicU32,
+    /// Windows: the name of the sandbox's job object, whose processes are let in ([`super::peer`])
+    pub job: Option<String>,
     /// the endpoint ends: every connection ends with it
     pub stop: AtomicBool,
     /// where the line of each connection goes
@@ -105,6 +107,7 @@ impl Context {
             budget,
             used: AtomicU64::new(0),
             pid: AtomicU32::new(0),
+            job: None,
             stop: AtomicBool::new(false),
             emit: settings.emit,
         }
@@ -151,7 +154,7 @@ pub fn turn_away(ctx: &Context, mut client: UnixStream, why: &str) {
 }
 
 fn handle(ctx: &Context, mut client: UnixStream) -> Done {
-    if let Err(why) = peer::check(&client, ctx.pid.load(Ordering::Relaxed)) {
+    if let Err(why) = peer::check(&client, ctx.pid.load(Ordering::Relaxed), ctx.job.as_deref()) {
         return Done::refused("-", 0, why);
     }
     let request = match socks::handshake(&mut client, ctx.limits.handshake) {

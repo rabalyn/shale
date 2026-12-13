@@ -12,11 +12,13 @@ fn paths(p: &[PathBuf]) -> Vec<&Path> {
 #[test]
 fn sec_072_the_broker_has_the_network_and_the_resolver_and_no_file_but_its_endpoint_folder() {
     let dir = test_dir::TestDir::new("broker-policy");
-    let exe = Path::new("/opt/shale/bin/shale");
+    // an absolute path outside the home folder on every system (a path without a drive is not absolute on Windows, #1250)
+    let exe = Path::new(if cfg!(windows) { r"C:\Program Files\Shale\shale.exe" } else { "/opt/shale/bin/shale" });
     let p = policy(exe, &dir);
     assert!(p.network && p.ports.is_empty(), "the broker makes the connections, to any port the grant names");
     assert_eq!(p.write, [PathBuf::from("/dev/null"), dir.to_path_buf()], "it writes only in its endpoint folder");
-    assert!(p.read.contains(&PathBuf::from("/usr")) && p.read.contains(&PathBuf::from("/opt/shale/bin")), "the system and its own program: {:?}", p.read);
+    let install = exe.parent().unwrap().to_path_buf();
+    assert!(p.read.contains(&PathBuf::from("/usr")) && p.read.contains(&install), "the system and its own program: {:?}", p.read);
     assert!(p.read.contains(&PathBuf::from("/run/systemd/resolve")), "it resolves");
     assert!(p.unix_sockets.contains(&dir.to_path_buf()), "it makes its socket there");
     // nothing of the person's: no home, no key folder, no data folder

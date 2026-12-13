@@ -57,6 +57,10 @@ pub struct Policy {
     /// `/tmp`, the home) are hidden from it, and only what its policy names, and these sockets, are bound back (the
     /// `hide` module); where the system has no namespaces for that, [`support`] says so. A name that is not there is left out
     pub unix_sockets: Vec<PathBuf>,
+    /// the socket of the run's connection broker (SEC-067, SEC-071), which `policies::broker::through` also puts in `unix_sockets`. Only
+    /// the Windows AppContainer reads it: there the program gets the right to connect to this one socket file and runs in the
+    /// container with no network capability, where any other socket keeps it at the low integrity level (#1250)
+    pub broker_endpoint: Option<PathBuf>,
     /// the unix sockets (or the folders below which) it may also make and listen on, besides connecting to them: the agent
     /// that GnuPG starts in the sandbox of one `gpg` run (a throw-away home, or a person's home that has no agent yet) binds
     /// its sockets there and accepts on them. Only the macOS profile needs it named (`network-bind`, `network-inbound`; Linux
@@ -148,27 +152,16 @@ impl Support {
 /// What this system can do (SEC-061). Looked at once per run of Shale.
 pub fn support() -> Support {
     static SUPPORT: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
-    SUPPORT.get_or_init(|| with_broker(imp::support(), BROKERED)).clone()
+    SUPPORT.get_or_init(|| with_lfs_exception(imp::support())).clone()
 }
 
-/// Whether the programs that need the network reach it through Shale's connection broker (SEC-067, SEC-071, ADR-0065): Linux and
-/// macOS. On Windows there is no broker yet (#1250) and so no network for them: curl and git do not run for a request that needs it
-/// (owner decision 2026-12-13), and the support line says so (SEC-061).
-pub const BROKERED: bool = cfg!(unix);
-
-/// What the support line says where there is no broker (SEC-061): `support` with that named as what is missing.
-pub const BROKER_MISSING: &str = "the connection broker is missing on Windows, so sandboxed downloads, calendars, feeds and git sync have no network (#1250)";
-
-/// What the support line says where there is a broker (SEC-061, SEC-071): the one program that keeps a network of its own.
+/// What the support line says (SEC-061, SEC-071): the one program that keeps a network of its own. Every system has the connection
+/// broker (Windows since #1250).
 pub const LFS_EXCEPTION: &str = "git LFS transfers keep their own network until #1244";
 
-/// `support` with the missing broker named when `brokered` is false, and with the exception of git LFS named when it is true.
-pub fn with_broker(mut support: Support, brokered: bool) -> Support {
-    if brokered {
-        support.how = format!("{}; {LFS_EXCEPTION}", support.how);
-    } else {
-        support.missing = Some(support.missing.map_or_else(|| BROKER_MISSING.to_string(), |m| format!("{m}; {BROKER_MISSING}")));
-    }
+/// `support` with the exception of git LFS named.
+pub fn with_lfs_exception(mut support: Support) -> Support {
+    support.how = format!("{}; {LFS_EXCEPTION}", support.how);
     support
 }
 
@@ -899,6 +892,12 @@ pub fn abi() -> i32 {
 #[cfg(all(test, target_os = "linux"))]
 pub fn available() -> bool {
     imp::abi() >= 1
+}
+
+/// Whether there is a sandbox: on Windows the AppContainer is always there (#1250).
+#[cfg(all(test, windows))]
+pub fn available() -> bool {
+    true
 }
 
 /// Whether the kernel can stop a TCP connection (Landlock version 4, Linux 6.7).

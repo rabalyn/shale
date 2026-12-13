@@ -436,9 +436,9 @@ fn os_wide(s: &OsStr) -> Vec<u16> {
 }
 
 /// Run an AppContainer start: add the permissions, start the program in the container, wait, take the permissions off,
-/// return the exit code of the program.
-pub fn run(inv: &Invocation) -> i32 {
-    match contained(inv) {
+/// return the exit code of the program. `job` is the name of the job of a brokered run ([`Job::new`]).
+pub fn run(inv: &Invocation, job: Option<&OsStr>) -> i32 {
+    match contained(inv, job) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("shale: cannot confine {} in the AppContainer: {e}", Path::new(&inv.program).display());
@@ -447,7 +447,7 @@ pub fn run(inv: &Invocation) -> i32 {
     }
 }
 
-fn contained(inv: &Invocation) -> Result<i32, String> {
+fn contained(inv: &Invocation, job: Option<&OsStr>) -> Result<i32, String> {
     let spec = &inv.spec;
     let exe = PathBuf::from(&inv.program);
     if !exe.is_absolute() {
@@ -468,7 +468,7 @@ fn contained(inv: &Invocation) -> Result<i32, String> {
     if spec.private_network {
         caps.push(OwnedSid::of_text(Capability::PrivateNetworkClientServer.sid())?);
     }
-    let job = Job::new(spec, false)?;
+    let job = Job::new(spec, false, job)?;
     let held = Held::acquire(&profile, &spec.grants)?;
     {
         // the kept folders keep their permission after the run, so they are no part of `held`; the lock keeps two starts of one extension from doing it at once

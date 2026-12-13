@@ -5,9 +5,9 @@
 
 use super::session::Context;
 use super::wire::is_timeout;
+use super::UnixStream;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

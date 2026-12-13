@@ -255,7 +255,6 @@ pub(crate) mod testing {
     }
 
     /// The place `scoped` set on this thread, for a thread the test starts (its sessions) to log into the same file.
-    #[cfg(unix)]
     pub(crate) fn current() -> Option<PathBuf> {
         PATH.with(|p| p.borrow().clone())
     }
