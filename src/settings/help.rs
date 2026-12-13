@@ -3,7 +3,7 @@
 use super::anchor::anchor;
 use super::Asks;
 use crate::app::ShaleApp;
-use eframe::egui::Ui;
+use eframe::egui::{self, Ui};
 
 impl ShaleApp {
     pub(super) fn help_tab(&mut self, ui: &mut Ui, asks: &mut Asks) -> bool {
@@ -34,6 +34,16 @@ impl ShaleApp {
                     ui.ctx().copy_text(p.to_string_lossy().into_owned());
                 }
             });
+        }
+        if anchor(ui, "help.recent_actions", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.recent_actions, "Keep recent actions for bug reports")).changed()) {
+            changed = true;
+        }
+        crate::theme::hint(ui, "Kept in memory only, without note text or typed text, and never sent by Shale.");
+        if self.cfg.recent_actions {
+            let ready = self.recent.log.recent_len() > 0;
+            if ui.add_enabled(ready, egui::Button::new("Copy recent actions")).on_hover_text("Shows the actions kept, to copy into a bug report").clicked() {
+                self.recent.window = true;
+            }
         }
         crate::theme::hint(ui, format!("Build {}", crate::config::build_stamp()));
         // whether the programs Shale starts on outside data are confined on this system (SEC-061)

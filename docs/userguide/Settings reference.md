@@ -493,6 +493,7 @@ The last lines of Settings → Help say how Shale was built and **whether the ex
 
 | Key | Default | Where |
 |---|---|---|
+| `recent_actions` | off | Settings → Help → Troubleshooting, "Keep recent actions for bug reports". Shale then keeps the last 300 actions of the last two minutes (keys pressed, clicks, which windows opened) in memory only: never in a file, never sent, and without note text, typed text or note names. They are forgotten when you close the vault, open another one or switch the setting off. **Copy recent actions** shows them in a window to copy into a bug report. |
 | `input_log` | off | Settings → Help → Troubleshooting, "Record key presses and mouse moves to a file". It writes the keys you press, the mouse and what the window shows (views, tabs, dialogs, background tasks) to `input-events.jsonl` in Shale's cache folder, one JSON line each. Typed text, the names of your notes and everything in password fields are left out. |
 | `caches` | the values below; each can be "forever" or "no limit" | Settings → Data → How long caches are kept; Data usage… rows |
 | `caches.picture_days` | 30 (social pictures and videos, days) | same |

@@ -560,6 +560,8 @@ pub struct Config {
     pub calendar: CalendarCfg,
     /// Troubleshooting: record the keys, the mouse and what the window shows to a file, without typed text (the event log, DEV-137).
     pub input_log: bool,
+    /// Keep the last actions in memory for a bug report: no text of notes, none typed, never sent by Shale (DEV-155).
+    pub recent_actions: bool,
     /// Vim-style editing in notes: normal / insert / visual mode (off by default).
     pub vim_mode: bool,
     /// The cursor while typing (EDIT-039); an unknown word in the file is the default.
@@ -744,6 +746,7 @@ impl Default for Config {
             logins: vec![],
             calendar: CalendarCfg::default(),
             input_log: false,
+            recent_actions: false,
             vim_mode: false,
             cursor_shape: crate::cursor_style::CursorShape::Bar,
             normal_cursor_shape: crate::cursor_style::CursorShape::Block,

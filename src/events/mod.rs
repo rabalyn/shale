@@ -7,10 +7,12 @@
 //! What may be written is an allow-list by construction (the types of [`event`]); text of a person has a field only in a run
 //! that opted into content. While a secret is typed (`ShaleApp::input_is_secret`, SEC-009) the log keeps one `secret` marker
 //! per frame and nothing else. The log is one small sub-state of the app: [`EventLog::record`] takes an event, and the sink is
-//! any writer (a file now, a ring in memory later).
+//! any writer: a file, or the ring of [`ring`] that keeps the recent actions in memory (DEV-155, DEV-156). The app runs one log for
+//! the file of a run and one for the ring, because the ring never has content, whatever the file has.
 
 pub mod event;
 pub mod observe;
+pub mod ring;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -37,6 +39,8 @@ pub enum Owner {
     Script,
     /// the setting `input_log`
     InputLog,
+    /// the setting `recent_actions`: the ring in memory
+    Recent,
 }
 
 /// Where the lines go.
@@ -77,6 +81,8 @@ pub struct EventLog {
     queue: Vec<String>,
     header_written: bool,
     observer: observe::Observer,
+    /// the ring when the sink is one (DEV-156)
+    ring: Option<ring::Ring>,
 }
 
 impl EventLog {
@@ -92,6 +98,23 @@ impl EventLog {
         let file = crate::fsutil::open_private_log(path, true)?;
         self.start(Box::new(file), owner, content, fake_clock);
         Ok(())
+    }
+
+    /// Start the log into a ring in memory, without content (DEV-156). `fake_clock` is for tests.
+    pub fn start_ring(&mut self, fake_clock: bool) {
+        let ring = ring::Ring::default();
+        self.start(Box::new(ring.writer()), Owner::Recent, false, fake_clock);
+        self.ring = Some(ring);
+    }
+
+    /// The header and the recent events as JSON Lines, exactly as they are copied; `None` while there is no event or no ring.
+    pub fn recent_text(&self) -> Option<String> {
+        self.ring.as_ref()?.text(self.ms())
+    }
+
+    /// How many events the ring holds now.
+    pub fn recent_len(&self) -> usize {
+        self.ring.as_ref().map_or(0, ring::Ring::count)
     }
 
     pub fn stop(&mut self) {
