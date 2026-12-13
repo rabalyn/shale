@@ -96,6 +96,28 @@ pub(crate) struct Recent {
     pub(crate) window: bool,
 }
 
+/// What the window keeps of the event logs: the log of this run (off unless `--events`, `--dev` or the setting `input_log` started
+/// it, DEV-132), the recent actions (DEV-155) and the `--dev` run (DEV-150). It derefs to the log of the run.
+#[derive(Default)]
+pub(crate) struct EventState {
+    log: EventLog,
+    pub(crate) recent: Recent,
+    pub(crate) dev: Option<Dev>,
+}
+
+impl std::ops::Deref for EventState {
+    type Target = EventLog;
+    fn deref(&self) -> &EventLog {
+        &self.log
+    }
+}
+
+impl std::ops::DerefMut for EventState {
+    fn deref_mut(&mut self) -> &mut EventLog {
+        &mut self.log
+    }
+}
+
 /// A `--dev` run (DEV-150 to DEV-154).
 pub(crate) struct Dev {
     pub(crate) content: bool,
@@ -143,35 +165,35 @@ impl ShaleApp {
     /// recent actions (DEV-132 to DEV-136, DEV-155). A script's events are taken in every run so that they never pile up.
     pub(crate) fn events_frame(&mut self, ctx: &egui::Context, raw: &egui::RawInput) {
         let script = self.script.report.take_events();
-        match (self.cfg.input_log, self.events.owner()) {
+        match (self.cfg.troubleshoot.input_log, self.events.owner()) {
             (false, Some(Owner::InputLog)) => self.events.stop(),
             (true, None) => self.start_input_log(),
             _ => {}
         }
         self.sync_recent();
-        if !self.events.is_on() && !self.recent.log.is_on() {
+        if !self.events.is_on() && !self.events.recent.log.is_on() {
             return;
         }
         let secret = self.input_is_secret();
-        let mut file = std::mem::take(&mut self.events);
+        let mut file = std::mem::take(&mut self.events.log);
         self.feed_events(&mut file, ctx, raw, &script, secret);
-        self.events = file;
-        let mut ring = std::mem::take(&mut self.recent.log);
+        self.events.log = file;
+        let mut ring = std::mem::take(&mut self.events.recent.log);
         self.feed_events(&mut ring, ctx, raw, &script, secret);
-        self.recent.log = ring;
+        self.events.recent.log = ring;
     }
 
     /// The ring follows the setting and the vault (DEV-156): started when the setting is on, ended when it is off, and emptied
     /// (started again) when the vault closes or another one opens.
     fn sync_recent(&mut self) {
         let vault = self.vault.as_ref().map(|v| v.root.clone());
-        if !self.cfg.recent_actions {
-            if self.recent.log.is_on() {
-                self.recent = Recent::default();
+        if !self.cfg.troubleshoot.recent_actions {
+            if self.events.recent.log.is_on() {
+                self.events.recent = Recent::default();
             }
-        } else if !self.recent.log.is_on() || self.recent.vault != vault {
-            self.recent.log.start_ring(false);
-            self.recent.vault = vault;
+        } else if !self.events.recent.log.is_on() || self.events.recent.vault != vault {
+            self.events.recent.log.start_ring(false);
+            self.events.recent.vault = vault;
         }
     }
 
@@ -187,7 +209,7 @@ impl ShaleApp {
         log.set_frame(self.frames);
         let content = log.content();
         log.observe(self.events_snapshot(ctx, content));
-        if let Some(queue) = self.dev.as_ref().and_then(|d| d.spans.as_ref()).filter(|_| log.owner() == Some(Owner::Dev)) {
+        if let Some(queue) = self.events.dev.as_ref().and_then(|d| d.spans.as_ref()).filter(|_| log.owner() == Some(Owner::Dev)) {
             for (name, phase) in queue.drain() {
                 log.record(Event::Span { name: name.to_string(), phase });
             }
@@ -212,16 +234,16 @@ impl ShaleApp {
     /// The recent actions as they would be copied or attached to a report (header line, then one line per event), or `None` while
     /// the setting is off or nothing was kept. The feedback dialog of #1096 attaches this text, shown in full and switchable off.
     pub(crate) fn recent_actions_text(&self) -> Option<String> {
-        self.recent.log.recent_text()
+        self.events.recent.log.recent_text()
     }
 
     /// The window of "Copy recent actions": the lines exactly as they would be copied, with Copy and Close (DEV-158).
     pub(crate) fn recent_actions_window(&mut self, ctx: &egui::Context) {
-        if !self.recent.window {
+        if !self.events.recent.window {
             return;
         }
         let Some(text) = self.recent_actions_text() else {
-            self.recent.window = false;
+            self.events.recent.window = false;
             return;
         };
         let (mut open, mut close) = (true, false);
@@ -239,7 +261,7 @@ impl ShaleApp {
                 }
             });
         });
-        self.recent.window = open && !close;
+        self.events.recent.window = open && !close;
     }
 
     /// `--events <file>` of a script run (DEV-137): the event log goes to `path`, with typed text and note paths only if `content`.
@@ -268,6 +290,17 @@ impl ShaleApp {
         }
     }
 
+    /// The start of a window with the setting `input_log` on: the recording, and a toast that says so, so that an old setting does not
+    /// keep recording unnoticed. The start of the window is slow, so the toast gets a later start time to stay visible long enough (SEC-009).
+    pub(super) fn start_input_log_at_launch(&mut self) {
+        self.start_input_log();
+        let text = format!(
+            "Keyboard recording is on: the keys you press and where the mouse goes are written to {}, not the text you type. Nothing is written in password fields. Switch it off in Settings.",
+            crate::config::input_log_path().display()
+        );
+        self.toasts.push((text, std::time::Instant::now() + std::time::Duration::from_secs(8)));
+    }
+
     /// `--dev` (DEV-150): the event log of this run, with every kind, into a new file of [`crate::events::dev::dir`]; the flow
     /// spans go into it too (DEV-152). A file that cannot be made ends the run with exit code 1, like `--events`.
     pub fn start_dev(&mut self, content: bool) {
@@ -287,7 +320,7 @@ impl ShaleApp {
             eprintln!("shale: could not remove old dev logs: {e}");
         }
         let folder = dir.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-        self.dev = Some(Dev { content, place: format!("{folder}/{name}"), spans });
+        self.events.dev = Some(Dev { content, place: format!("{folder}/{name}"), spans });
         Ok(())
     }
 
@@ -298,9 +331,21 @@ impl ShaleApp {
         }
     }
 
+    /// The start of the frame's drawing: the keys of the overlay are taken (KEY-082) and the banner of a `--dev` run is drawn (DEV-153).
+    pub(super) fn observers_begin(&mut self, ui: &mut egui::Ui) {
+        self.key_overlay_begin(ui.ctx());
+        self.dev_banner(ui);
+    }
+
+    /// The end of the frame's drawing: the window of the recent actions (DEV-158) and the key overlay (KEY-082).
+    pub(super) fn observers_end(&mut self, ctx: &egui::Context) {
+        self.recent_actions_window(ctx);
+        self.key_overlay_end(ctx);
+    }
+
     /// The bar at the top of a `--dev` run (DEV-153); nothing in any other run.
     pub(crate) fn dev_banner(&self, ui: &mut egui::Ui) {
-        let Some(dev) = &self.dev else { return };
+        let Some(dev) = &self.events.dev else { return };
         let text = format!("Dev logging on{} ({})", if dev.content { ", with content" } else { "" }, dev.place);
         let fill = crate::theme::palette().link_missing.gamma_multiply(0.25);
         egui::Panel::top("dev-banner").exact_size(22.0).resizable(false).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(10, 2))).show(ui, |ui| {

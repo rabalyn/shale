@@ -291,7 +291,9 @@ mod tests {
         let shapes = |pace: &PaceState| {
             let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0))), ..Default::default() };
             raw.events.push(egui::Event::PointerMoved(egui::pos2(300.0, 300.0)));
-            let out = ctx.run_ui(raw, |ui| paint(ui.ctx(), pace));
+            let mut out = ctx.run_ui(raw, |ui| paint(ui.ctx(), pace));
+            // no renderer here: drop the font texture upload on purpose (debug builds assert)
+            out.textures_delta.clear();
             out.shapes.len()
         };
         let both = shapes(&pace);

@@ -19,7 +19,6 @@ impl ShaleApp {
         // `secret_field_shown` counts a frame off each time it is asked, and the event log asks it once a frame (when it is on)
         let secret = if self.events.is_on() { self.events.is_secret() } else { self.input_is_secret() };
         self.key_overlay.begin_frame(ctx, secret);
-        self.key_overlay_secret = secret;
     }
 
     /// The end of a frame: the overlay decides and draws.
@@ -28,7 +27,7 @@ impl ShaleApp {
             return;
         }
         // a password field drawn in this frame counts too (KEY-086)
-        let secret = self.key_overlay_secret || self.modal.as_ref().is_some_and(Modal::is_secret_input) || crate::secrets::secret_field_on_screen();
+        let secret = self.key_overlay.secret_at_start() || self.modal.as_ref().is_some_and(Modal::is_secret_input) || crate::secrets::secret_field_on_screen();
         // vim as the focused note editor has it (KEY-084)
         let vim = self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.editor).filter(|e| e.vim_enabled && ctx.memory(|m| m.has_focus(e.id))).map(|e| VimSnap {
             mode: e.vim.mode,

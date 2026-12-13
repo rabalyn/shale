@@ -274,7 +274,7 @@ fn dev_135_key_names_that_spell_typed_text_are_char_without_content() {
     let hidden = names(false);
     assert_eq!(hidden[..4], ["char", "char", "char", "char"], "{hidden:?}");
     assert_eq!(hidden[4..], ["S", "Escape", "Down", "F5", "Enter"].map(String::from));
-    assert_eq!(names(true)[..4], ["S", "E", "Num1", "Space"].map(String::from));
+    assert_eq!(names(true)[..4], ["S", "E", "1", "Space"].map(String::from));
 }
 
 fn ring_log() -> EventLog {

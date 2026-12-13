@@ -934,16 +934,10 @@ pub struct ShaleApp {
     pub themes: crate::themes::ThemeState,
     /// the scripted input of tests of the real window (BUILD-007)
     script: crate::script::ScriptRun,
-    /// the UI event log of this run, off unless `--events` or the setting `input_log` started it (DEV-132)
-    pub(crate) events: crate::events::EventLog,
-    /// the recent actions kept in memory for a bug report, off unless the setting `recent_actions` is on (DEV-155)
-    pub(crate) recent: events::Recent,
+    /// the event log of this run, the recent actions and the `--dev` run (DEV-132, DEV-155, DEV-150)
+    pub(crate) events: events::EventState,
     /// the keys shown at the bottom right of the window, off unless `--overlay keys` asked for them (KEY-082)
     pub(crate) key_overlay: crate::key_overlay::KeyOverlay,
-    /// whether a secret was typed at the start of this frame (the overlay shows nothing then)
-    key_overlay_secret: bool,
-    /// the `--dev` run, if this is one (DEV-150)
-    pub(crate) dev: Option<events::Dev>,
     /// where unsaved text is rescued to, and the rescues not dismissed yet (DATA-011)
     pub recovery: crate::recovery::RecoveryState,
     /// The preview of the link under vim's cursor and the web pages it read (EDIT-033).
@@ -1341,10 +1335,7 @@ impl ShaleApp {
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
             events: Default::default(),
-            recent: Default::default(),
             key_overlay: Default::default(),
-            key_overlay_secret: false,
-            dev: None,
             frames: 0,
             title_applied: "Shale".into(),
             cfg_error: None,
@@ -1446,24 +1437,22 @@ impl ShaleApp {
         }
         // SHALE_INPUT_LOG=1 turns the key recording on from the command line too
         if std::env::var_os("SHALE_INPUT_LOG").is_some() {
-            app.cfg.input_log = true;
+            app.cfg.troubleshoot.input_log = true;
         }
-        if app.cfg.input_log {
-            app.start_input_log();
-            // an old setting must not keep recording unnoticed; the start of the window is slow, so the
-            // toast gets a later start time to stay visible long enough (SEC-009)
-            app.toasts.push((
-                format!(
-                    "Keyboard recording is on: the keys you press and where the mouse goes are written to {}, not the text you type. Nothing is written in password fields. Switch it off in Settings.",
-                    crate::config::input_log_path().display()
-                ),
-                Instant::now() + Duration::from_secs(8),
-            ));
+        if app.cfg.troubleshoot.input_log {
+            app.start_input_log_at_launch();
         }
         cfg = app.cfg.clone();
         let _ = cfg;
         app.settings_file_baseline();
         app
+    }
+
+    /// The first program of the session that should have been confined and was not (SEC-061).
+    fn sandbox_notice_toast(&mut self) {
+        if let Some(text) = crate::sandbox::notice::session().take() {
+            self.toast(text);
+        }
     }
 
     /// What `--view` asked for, shown once the vault is open (NET-019: when it has arrived).
@@ -4351,7 +4340,7 @@ impl ShaleApp {
             v.prop_types.set_own(&self.vdata.settings.property_types);
         }
         crate::overlay::begin_frame(ui.ctx());
-        self.key_overlay_begin(ui.ctx());
+        self.observers_begin(ui);
         self.drag.begin_frame();
         self.screenshot_tick(ui);
         self.cursor_blink_tick(ui.ctx());
@@ -4445,7 +4434,6 @@ impl ShaleApp {
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
         // the query blocks drawn last frame are searched and followed before they are drawn again (QUERY-034)
         self.query_blocks.tick(ui.ctx(), &mut self.search_worker, self.vault.as_ref());
-        self.dev_banner(ui);
         if (self.vault.is_none() || self.vault_load.is_loading()) && self.release_notes.on_start_screen {
             self.release_notes_start_screen(ui);
         } else if self.vault.is_none() || self.vault_load.is_loading() {
@@ -4457,7 +4445,6 @@ impl ShaleApp {
         self.chat_tick(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
-        self.recent_actions_window(ui.ctx());
         self.formula_menu_tick(ui.ctx());
         self.dms_links_tick(ui.ctx());
         self.pick_tick(ui.ctx());
@@ -4467,14 +4454,11 @@ impl ShaleApp {
         self.bib_tick(ui.ctx());
         self.usage_tick();
         self.paint_focus_overlay(ui);
-        // the first program of the session that should have been confined and was not (SEC-061)
-        if let Some(text) = crate::sandbox::notice::session().take() {
-            self.toast(text);
-        }
+        self.sandbox_notice_toast();
         self.paint_toasts(ui);
         self.paint_recovery_notice(ui);
         self.paint_update_notice(ui);
-        self.key_overlay_end(ui.ctx());
+        self.observers_end(ui.ctx());
         if !self.script.steps.is_empty() {
             self.script.note_texts(ui.ctx());
         }

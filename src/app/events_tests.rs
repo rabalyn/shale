@@ -174,7 +174,7 @@ fn dev_137_the_setting_input_log_writes_the_event_log_without_content_and_off_st
     let near = dir.join("input-debug.log.1");
     std::fs::write(&near, "x").unwrap();
     std::fs::write(&old, "text \"old secret\"").unwrap();
-    w.app.cfg.input_log = true;
+    w.app.cfg.troubleshoot.input_log = true;
     w.frame(vec![egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }, egui::Event::Text("typed words".into())]);
     assert_eq!(w.app.events.owner(), Some(Owner::InputLog));
     assert!(!old.exists() && near.exists());
@@ -182,7 +182,7 @@ fn dev_137_the_setting_input_log_writes_the_event_log_without_content_and_off_st
     assert!(text.contains("\"content\":false") && text.contains("\"key\":\"char\"") && !text.contains("\"key\":\"A\"") && text.contains("\"len\":11"), "{text}");
     assert!(!text.contains("typed words"), "{text}");
     // switched off: the log ends and nothing more is written
-    w.app.cfg.input_log = false;
+    w.app.cfg.troubleshoot.input_log = false;
     w.frame(vec![egui::Event::Text("later".into())]);
     assert!(!w.app.events.is_on() && !std::fs::read_to_string(&log).unwrap().contains("later"));
     crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = None);
@@ -198,7 +198,7 @@ fn dev_137_an_events_file_of_a_script_run_is_started_with_its_content_choice_and
     assert_eq!(w.app.events.owner(), Some(Owner::Script));
     assert!(w.app.events.content());
     // the setting must not take the log from the run
-    w.app.cfg.input_log = true;
+    w.app.cfg.troubleshoot.input_log = true;
     w.frame(vec![]);
     assert_eq!(w.app.events.owner(), Some(Owner::Script));
     let text = std::fs::read_to_string(&file).unwrap();
@@ -220,16 +220,16 @@ fn typed_len(n: usize) -> Vec<egui::Event> {
     vec![egui::Event::Text("x".repeat(n))]
 }
 
-// spec: DEV-155
+// spec: DEV-155, DEV-157
 #[test]
 fn dev_155_the_setting_recent_actions_is_off_by_default_and_a_ring_runs_beside_the_file_of_a_run() {
-    assert!(!crate::config::Config::default().recent_actions);
+    assert!(!crate::config::Config::default().troubleshoot.recent_actions);
     let mut w = W::new("recent-default", true);
     w.frame(typed_len(11));
-    assert!(w.app.recent.log.recent_text().is_none() && !w.app.recent.log.is_on(), "off: nothing is kept");
-    w.app.cfg.recent_actions = true;
+    assert!(w.app.events.recent.log.recent_text().is_none() && !w.app.events.recent.log.is_on(), "off: nothing is kept");
+    w.app.cfg.troubleshoot.recent_actions = true;
     w.frame(typed_len(12));
-    assert_eq!(w.app.recent.log.owner(), Some(Owner::Recent));
+    assert_eq!(w.app.events.recent.log.owner(), Some(Owner::Recent));
     // the file of the run (with content) goes on, beside the ring
     assert_eq!(w.app.events.owner(), Some(Owner::Script));
     assert!(w.log.text().contains(&"x".repeat(12)));
@@ -239,7 +239,7 @@ fn dev_155_the_setting_recent_actions_is_off_by_default_and_a_ring_runs_beside_t
 #[test]
 fn dev_156_the_ring_has_no_content_even_when_the_file_of_the_run_has() {
     let mut w = W::new("recent-content", true);
-    w.app.cfg.recent_actions = true;
+    w.app.cfg.troubleshoot.recent_actions = true;
     w.frame(vec![]);
     w.app.open(std::path::Path::new("Private Clients/Quarterly layoffs plan.md"), false);
     w.app.toast("Saved the layoffs plan of Ada");
@@ -266,11 +266,11 @@ fn dev_156_the_ring_has_no_content_even_when_the_file_of_the_run_has() {
     assert!(!ring.contains(r#""len":7777"#), "{ring}");
 }
 
-// spec: DEV-156
+// spec: DEV-156, DEV-157
 #[test]
 fn dev_156_the_ring_is_cleared_when_the_vault_closes_and_when_the_setting_goes_off() {
     let mut w = W::new("recent-clear", false);
-    w.app.cfg.recent_actions = true;
+    w.app.cfg.troubleshoot.recent_actions = true;
     w.frame(typed_len(4711));
     // the same vault going on keeps the ring
     w.frame(typed_len(4710));
@@ -283,10 +283,10 @@ fn dev_156_the_ring_is_cleared_when_the_vault_closes_and_when_the_setting_goes_o
     assert!(!text.contains(r#""len":4711"#) && !text.contains(r#""len":4710"#) && text.contains(r#""len":4712"#), "{text}");
     w.frame(typed_len(4713));
     // switched off: nothing is kept any more
-    w.app.cfg.recent_actions = false;
+    w.app.cfg.troubleshoot.recent_actions = false;
     w.frame(typed_len(4714));
-    assert!(!w.app.recent.log.is_on() && w.app.recent_actions_text().is_none());
-    w.app.cfg.recent_actions = true;
+    assert!(!w.app.events.recent.log.is_on() && w.app.recent_actions_text().is_none());
+    w.app.cfg.troubleshoot.recent_actions = true;
     w.frame(vec![]);
     assert!(!w.app.recent_actions_text().unwrap_or_default().contains(r#""len":4713"#), "switching on again starts empty");
 }
@@ -297,7 +297,7 @@ fn dev_156_nothing_of_the_ring_is_written_to_disk() {
     let mut w = W::new("recent-disk", false);
     let cache = test_dir::TestDir::new("events-recent-cache");
     crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = Some(cache.join("input-events.jsonl")));
-    w.app.cfg.recent_actions = true;
+    w.app.cfg.troubleshoot.recent_actions = true;
     for n in [4801, 4802, 4803] {
         w.frame(typed_len(n));
     }
@@ -320,9 +320,12 @@ fn dev_156_nothing_of_the_ring_is_written_to_disk() {
 #[test]
 fn dev_158_the_window_shows_the_lines_as_they_are_copied_and_copy_and_close_work() {
     let mut w = W::new("recent-window", false);
-    w.app.cfg.recent_actions = true;
-    w.frame(typed_len(4901));
-    w.app.recent.window = true;
+    w.app.cfg.troubleshoot.recent_actions = true;
+    // enough lines that the list in the window is as tall as it gets: the Copy button then stays where it is while the clicks add lines
+    for n in 4901..4941 {
+        w.frame(typed_len(n));
+    }
+    w.app.events.recent.window = true;
     for _ in 0..3 {
         w.frame(vec![]);
     }
@@ -340,7 +343,7 @@ fn dev_158_the_window_shows_the_lines_as_they_are_copied_and_copy_and_close_work
     assert_eq!(copied, vec![w.app.recent_actions_text().unwrap()]);
     let close = w.hl.find_label(&mut w.app, "Close").center();
     w.hl.click(&mut w.app, close, egui::PointerButton::Primary);
-    assert!(!w.app.recent.window);
+    assert!(!w.app.events.recent.window);
 }
 
 // spec: DEV-133, DEV-141
@@ -387,7 +390,7 @@ fn dev_150_a_dev_run_makes_its_file_in_its_folder_prunes_the_old_ones_and_keeps_
     assert!(path.exists() && !dir.join("20201201-101500.jsonl").exists() && !dir.join("20201203-101500.jsonl").exists() && dir.join("20201204-101500.jsonl").exists() && dir.join("keep.txt").exists());
     // the setting input_log does not take the log over, and a frame writes the header and what the window shows
     crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = Some(w.base.join("cache").join("input-events.jsonl")));
-    w.app.cfg.input_log = true;
+    w.app.cfg.troubleshoot.input_log = true;
     w.app.open(std::path::Path::new("Welcome.md"), false);
     for _ in 0..3 {
         w.frame(vec![]);
