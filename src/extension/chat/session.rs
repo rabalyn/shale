@@ -85,7 +85,7 @@ mod tests {
         }
     }
 
-    // spec: EXT-171
+    // spec: EXT-171, CHAT-230
     #[test]
     fn ext_171_a_session_goes_into_the_keyring_of_its_add_on_and_comes_back_for_account_open() {
         let s = session("sess-1", Some("REFRESH-SECRET"));
@@ -105,6 +105,17 @@ mod tests {
         assert!(read("matrix", "sess-1").unwrap().unwrap().refresh_token.is_none());
         clear("matrix", "sess-1");
         assert!(read("matrix", "sess-1").unwrap().is_none(), "signed out");
+    }
+
+    // spec: CHAT-230, EXT-171
+    #[test]
+    fn chat_230_a_keyring_that_refuses_keeps_no_part_of_the_session_and_says_why() {
+        crate::secrets::pretend_no_keyring(true);
+        let why = keep("matrix", &session("sess-7", Some("REFRESH-SECRET"))).unwrap_err();
+        crate::secrets::pretend_no_keyring(false);
+        assert!(why.contains("no system keyring") && why.contains("never written to a file"), "{why}");
+        assert!(read("matrix", "sess-7").unwrap().is_none(), "no tokens and no store key were kept anywhere");
+        assert!(crate::secrets::addon_secret("matrix", "sess-7", STORE_KEY).is_none() && crate::secrets::addon_secret("matrix", "sess-7", TOKENS).is_none());
     }
 
     // spec: EXT-171

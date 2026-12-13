@@ -142,7 +142,7 @@ fn ext_171_an_add_on_that_did_not_agree_on_session_secret_is_handed_no_session()
     }
 }
 
-// spec: EXT-170
+// spec: EXT-170, CHAT-156
 #[test]
 fn ext_170_dropping_the_source_closes_the_account_at_the_add_on() {
     let rig = Rig::new("close");

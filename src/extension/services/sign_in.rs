@@ -131,11 +131,8 @@ fn bind_listener() -> Result<Listener, String> {
 
 /// A loopback listener bound **before** the add-on is asked for its first step (EXT-168): an add-on whose client needs the redirect address to build the address of
 /// the sign-in (matrix-sdk) is told it in its first request ([`Reserved::redirect_uri`]), and the first browser step is waited for on this very listener.
-/// Built for tests only until the window starts the sign-in of a chat add-on (EXT-176, L4).
-#[cfg(test)]
 pub struct Reserved(Listener);
 
-#[cfg(test)]
 impl Reserved {
     pub fn bind() -> Result<Reserved, String> {
         bind_listener().map(Reserved)
@@ -176,8 +173,6 @@ impl SignIn {
         Ok(SignIn { addon: addon.to_string(), stored, account: account.to_string(), step: first, listener, session_secret, spare: None })
     }
 
-    /// Built for tests only until the window starts the sign-in of a chat add-on (EXT-176, L4).
-    #[cfg(test)]
     /// Like [`SignIn::start_with`] for a flow whose redirect address was told to the add-on first (EXT-168): the first browser step uses `reserved`.
     pub fn start_reserved(addon: &str, account: &str, first: FlowStep, stored: bool, session_secret: bool, reserved: Reserved) -> Result<SignIn, String> {
         let mut spare = Some(reserved.0);
@@ -438,7 +433,7 @@ mod tests {
         assert!(form().wait_redirect(&AtomicBool::new(false), Duration::from_millis(10)).is_err());
     }
 
-    // spec: EXT-056
+    // spec: EXT-056, CHAT-211
     #[test]
     fn ext_056_the_redirect_with_the_hosts_state_gives_the_code_and_a_wrong_state_is_ignored() {
         let s = SignIn::start("zammad", "a", FlowStep::OpenUrlAndWait { url: "https://idp.example/auth?s={state}".into() }, true).unwrap();
@@ -540,7 +535,7 @@ mod tests {
         assert!(!logged.contains("code-GIVE-168") && logged.contains("***"), "{logged}");
     }
 
-    // spec: EXT-168
+    // spec: EXT-168, CHAT-211
     #[test]
     fn ext_168_the_single_sign_on_login_token_is_handed_over_and_a_wrong_state_is_refused() {
         let step = FlowStep::OpenUrlAndGive { url: "https://hs.example/sso?redirectUrl={redirect_uri}".into(), give: RedirectGive::LoginToken };

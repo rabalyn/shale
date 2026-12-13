@@ -151,7 +151,8 @@ impl RunHosts {
         all
     }
 
-    /// The helper starts with [`RunHosts::union`] as it is now: nothing is pending.
+    /// The helper starts with [`RunHosts::union`] as it is now: nothing is pending. (The in-process helper has no broker and no grant to take, `set_in_process`.)
+    #[cfg(any(unix, test))]
     pub fn mark_started(&self) {
         self.changed.store(false, Ordering::SeqCst);
     }
@@ -332,7 +333,7 @@ mod tests {
         Ask { account: "m1".into(), host: host.into(), port: 443, redirect, from: from.map(str::to_string), with_body: false }
     }
 
-    // spec: EXT-172
+    // spec: EXT-172, SEC-066
     #[test]
     fn ext_172_a_grant_goes_on_the_list_and_a_redirect_is_a_question_unless_the_person_approved_it() {
         let hosts = RunHosts::default();

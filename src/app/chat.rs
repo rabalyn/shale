@@ -296,10 +296,10 @@ pub(crate) fn matrix_note(down: Option<crate::extension::app::runs::Down>) -> Op
     let name = crate::extension::app::page::name_of(crate::extension::chat::MATRIX);
     let args = [("name", name.as_str())];
     let (note, button) = match down? {
-        Down::NotInstalled => ("chat-addon-missing", "addon-page-missing-button"),
-        Down::Off => ("chat-addon-off", "addon-page-off-button"),
+        Down::NotInstalled => (crate::i18n::tr_args("chat-addon-missing", &args), crate::i18n::tr_args("addon-page-missing-button", &args)),
+        Down::Off => (crate::i18n::tr_args("chat-addon-off", &args), crate::i18n::tr_args("addon-page-off-button", &args)),
     };
-    Some(crate::chat::state::AddonNote { note: crate::i18n::tr_args(note, &args), button: crate::i18n::tr_args(button, &args), addon: crate::extension::chat::MATRIX.to_string() })
+    Some(crate::chat::state::AddonNote { note, button, addon: crate::extension::chat::MATRIX.to_string() })
 }
 
 #[cfg(test)]

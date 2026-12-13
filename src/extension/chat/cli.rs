@@ -282,7 +282,12 @@ pub fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, env
         dir: env.dir.clone(),
     });
     backend.account(cmd);
-    let deadline = Instant::now() + env.patience;
+    wait_for_the_answer(&backend, env.patience, out, err)
+}
+
+/// The events of the command until it is answered (or `patience` is over): what is told to the person, and the exit code.
+fn wait_for_the_answer(backend: &ProtocolChatBackend, patience: Duration, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let deadline = Instant::now() + patience;
     let mut restore_failed = false;
     while Instant::now() < deadline {
         for event in backend.poll_accounts() {

@@ -80,6 +80,16 @@ pub struct AccountRt {
 }
 
 impl AccountRt {
+    /// The account's new state: a client that syncs again ends the window's "Applying the setting…".
+    fn take_info(&mut self, info: AccountInfo) {
+        if info.sync == SyncState::Syncing {
+            self.rebuilding = None;
+        }
+        self.info = info;
+    }
+}
+
+impl AccountRt {
     fn send(&mut self, cmd: ChatCommand) {
         if let Some(s) = self.source.as_mut() {
             s.command(cmd);
@@ -659,12 +669,7 @@ impl ChatState {
                 match u {
                     // the account's client that is built again (the key recipient strategy changed, CHAT-516) syncs again: the add-on opens the open timelines again
                     // itself, and its next state of the account that syncs ends the window's "Applying the setting…" (EXT-180)
-                    ChatUpdate::Account(i) => {
-                        if i.sync == SyncState::Syncing {
-                            a.rebuilding = None;
-                        }
-                        a.info = i;
-                    }
+                    ChatUpdate::Account(i) => a.take_info(i),
                     ChatUpdate::Trust(t) => a.trust.apply(t),
                     ChatUpdate::Rooms(d) => {
                         a.rooms.apply(d);
