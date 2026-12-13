@@ -4,6 +4,7 @@
 
 use crate::markdown;
 use crate::vault::{rel_to_string, Vault};
+use shale_source_protocol::people::name_from_email;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -51,20 +52,6 @@ pub fn clean_name(n: &str) -> String {
         _ => n.to_string(),
     };
     n.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A name from an address when none was given: "hans.mueller@x.de" → "Hans Mueller".
-fn name_from_email(email: &str) -> String {
-    let local = email.split('@').next().unwrap_or("");
-    local
-        .split(['.', '_', '-', '+'])
-        .filter(|p| !p.is_empty() && !p.chars().all(|c| c.is_ascii_digit()))
-        .map(|p| {
-            let mut c = p.chars();
-            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// `"Müller, Hans" <h@x.de>, info@y.de, Team <t@z>` → [(name, email)].
@@ -173,13 +160,20 @@ fn notes_in<'a, S: AsRef<str>>(vault: &'a Vault, dirs: &[S]) -> Vec<(&'a PathBuf
 /// completing addresses when writing a mail (MAIL-128): the note's name with each address found in
 /// its text.
 pub fn addresses<S: AsRef<str>>(vault: &Vault, dirs: &[S]) -> Vec<(String, String)> {
-    let notes = notes_in(vault, dirs);
+    people_list(vault, dirs).into_iter().filter(|(_, e)| !e.is_empty()).collect()
+}
+
+/// [`addresses`] with a person who has no address in it too, with an empty address: every person of the address books `dirs`, for the
+/// attendees of an event (CAL-048).
+pub fn people_list<S: AsRef<str>>(vault: &Vault, dirs: &[S]) -> Vec<(String, String)> {
     let mut out = vec![];
-    for (p, n) in notes {
+    for (p, n) in notes_in(vault, dirs) {
         let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        for e in emails_in(&n.text) {
-            out.push((clean_name(&stem), e));
+        let emails = emails_in(&n.text);
+        if emails.is_empty() {
+            out.push((clean_name(&stem), String::new()));
         }
+        out.extend(emails.into_iter().map(|e| (clean_name(&stem), e)));
     }
     out
 }

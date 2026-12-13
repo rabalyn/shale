@@ -1375,3 +1375,118 @@ fn imp_074_an_item_that_continues_another_item_of_the_import_says_so_and_the_que
     click_control(&mut q, "include:0");
     assert!(q.shows(Show::Modals, "Root (in this import)") && keys(&q, "continues:1"));
 }
+
+/// A calendar of its own and a vault with two people in the address book "Adressbuch" (CAL-048).
+fn with_people(tag: &str) -> (P, CalendarSource, test_dir::TestDir) {
+    let hans = "---\ntype: person\nemail: \"hans@arch.example\"\n---\n\n# Hans Müller\n\n- **E-mail:** hans@arch.example\n";
+    let berta = "---\ntype: person\n---\n\n# Berta Frei\n\n- **E-mail:** berta@amt.example\n";
+    let mut p = P::with_files(tag, &[("Adressbuch/Hans Müller.md", hans), ("Adressbuch/Berta Frei.md", berta)]);
+    let dir = own_calendar_dir(&mut p, tag);
+    let src = p.app.calendar.new_local_source(&format!("Calendar {tag}"), &[]);
+    p.app.cfg.calendars = vec![src.clone()];
+    p.app.calendar.set_sources(vec![src.clone()]);
+    (p, src, dir)
+}
+
+/// The attendee chips of the open event dialog: name, address, and whether the person is new.
+fn chips(p: &P) -> Vec<(String, String, bool)> {
+    let Some(d) = p.app.modal.as_ref().and_then(Modal::as_event) else { panic!("the dialog closed") };
+    d.attendees.chips.iter().map(|c| (c.name.clone(), c.address.clone(), c.origin == crate::calendar::attendees::Origin::New)).collect()
+}
+
+/// Type `text` into the attendees field and press Enter.
+fn invite(p: &mut P, text: &str) {
+    click_control(p, "attendee-input");
+    p.type_text(Show::Modals, text);
+    p.key(Show::Modals, egui::Key::Enter);
+}
+
+// spec: CAL-048, CAL-049, CAL-050, CAL-051
+#[test]
+fn cal_048_a_known_person_is_picked_a_new_one_is_typed_and_save_writes_both_and_makes_the_note_of_the_new_one_only() {
+    let (mut p, src, _dir) = with_people("evt-people");
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    p.type_text(Show::Modals, "Planning");
+    // a part of a known name: the list offers the person (name and address), and Enter takes the highlighted row
+    click_control(&mut p, "attendee-input");
+    p.type_text(Show::Modals, "hans");
+    p.look(Show::Modals);
+    dialog_rect(&p, "attendee-suggest:0");
+    p.key(Show::Modals, egui::Key::Enter);
+    assert_eq!(chips(&p), [("Hans Müller".to_string(), "hans@arch.example".to_string(), false)]);
+    // a name with an address that no book has: a new person
+    invite(&mut p, "Jane Roe <jane@example.org>");
+    assert_eq!(chips(&p)[1], ("Jane Roe".to_string(), "jane@example.org".to_string(), true), "marked as new");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    let evs = stored(&src);
+    assert_eq!(evs[0].attendees, ["Hans Müller <hans@arch.example>", "Jane Roe <jane@example.org>"]);
+    // the person note of Jane is in the own address book, with the address; Hans got none
+    let book = p.dir.join("Adressbuch");
+    let mut files: Vec<String> = std::fs::read_dir(&book).unwrap().map(|f| f.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    files.sort();
+    assert_eq!(files, ["Berta Frei.md", "Hans Müller.md", "Jane Roe.md"]);
+    let note = std::fs::read_to_string(book.join("Jane Roe.md")).unwrap();
+    assert!(note.contains("jane@example.org") && note.contains("type: person"), "{note}");
+    assert!(p.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr_count("event-people-added", 1)), "{:?}", p.app.toasts);
+}
+
+// spec: TPL-082, CAL-051
+#[test]
+fn cal_051_the_meeting_note_links_every_attendee_of_an_event_made_in_the_dialog() {
+    let (mut p, src, _dir) = with_people("evt-people-note");
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    invite(&mut p, "berta@amt.example");
+    invite(&mut p, "Jane Roe <jane@example.org>");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    let uid = stored(&src)[0].uid.clone();
+    let m = p.app.calendar.find_meeting(&uid, None).expect("the event is in the calendar");
+    let none = crate::i18n::tr("tpl-event-reply-none");
+    assert_eq!(p.app.event_values(&m).attendees, [format!("[[Berta Frei]] ({none})"), format!("[[Jane Roe]] ({none})")]);
+}
+
+// spec: CAL-048
+#[test]
+fn cal_048_a_chip_is_removed_with_its_cross_and_what_is_typed_when_saving_is_not_lost() {
+    let (mut p, src, _dir) = with_people("evt-people-del");
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    invite(&mut p, "hans");
+    invite(&mut p, "Max Muster <max@example.org>");
+    assert_eq!(chips(&p).len(), 2);
+    click_control(&mut p, "attendee-del:1");
+    assert_eq!(chips(&p).len(), 1, "Max is out again");
+    // typed, no Enter: Save takes it as an attendee
+    click_control(&mut p, "attendee-input");
+    p.type_text(Show::Modals, "Eva Neu <eva@example.org>");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    assert_eq!(stored(&src)[0].attendees, ["Hans Müller <hans@arch.example>", "Eva Neu <eva@example.org>"]);
+    assert!(p.dir.join("Adressbuch").join("Eva Neu.md").exists() && !p.dir.join("Adressbuch").join("Max Muster.md").exists());
+}
+
+// spec: CAL-052
+#[test]
+fn cal_052_without_an_own_address_book_nobody_is_suggested_no_note_is_made_and_the_toast_says_so() {
+    use crate::vault_state::{AddressBook, BookKind};
+    let (mut p, src, _dir) = with_people("evt-people-nobook");
+    p.app.vdata.settings.address_books = vec![AddressBook { name: "Support".into(), folder: "Support".into(), kind: BookKind::Zammad, ..Default::default() }];
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    click_control(&mut p, "attendee-input");
+    p.type_text(Show::Modals, "hans");
+    p.look(Show::Modals);
+    let d = p.app.modal.as_ref().and_then(Modal::as_event).unwrap();
+    assert!(d.attendees.suggestions().is_empty() && d.attendees.people.as_ref().is_some_and(|x| !x.has_book), "no book, no suggestions");
+    p.key(Show::Modals, egui::Key::Enter);
+    assert_eq!(chips(&p), [("hans".to_string(), String::new(), true)], "a name with nothing known of it is new");
+    invite(&mut p, "Max Muster <max@example.org>");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    assert_eq!(stored(&src)[0].attendees, ["Max Muster <max@example.org>"], "a name with no address is no attendee of the event");
+    assert!(!p.dir.join("Adressbuch").join("Max Muster.md").exists() && !p.dir.join("Support").exists());
+    assert!(p.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr_count("event-people-no-book", 2)), "{:?}", p.app.toasts);
+}
