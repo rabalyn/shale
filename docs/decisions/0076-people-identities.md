@@ -1,8 +1,8 @@
 # ADR-0076: People and identities: one person note per human, sources attach identities
 
-- **Status**: Proposed (owner reviews before code; nothing here is built, and no spec row is added until the owner decides)
+- **Status**: Proposed (owner reviews before code; nothing here is built). Decisions 13 and 14 are decided by the owner (2026-12-13); decisions 1 to 12 wait for the owner's reading of #1253
 - **Date**: 2026-12-13
-- **Specs**: none yet. Touches PPL-001 to PPL-004, PPL-022 ([`docs/spec/features.md`](../spec/features.md)), ZAM-038, ZAM-060 to ZAM-067 ([`docs/spec/zammad.md`](../spec/zammad.md)), EXT-111, EXT-114 to EXT-116 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), LINK-020 to LINK-022 (aliases), VAULT-013, VAULT-016 (rename rewrites links)
+- **Specs**: PPL-028 and EXT-188 (SHOULD BE, for decisions 14 and 13); no other row until the owner decides. Touches PPL-001 to PPL-004, PPL-022 ([`docs/spec/features.md`](../spec/features.md)), ZAM-038, ZAM-060 to ZAM-067 ([`docs/spec/zammad.md`](../spec/zammad.md)), EXT-111, EXT-114 to EXT-116 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), LINK-020 to LINK-022 (aliases), VAULT-013, VAULT-016 (rename rewrites links)
 - **Issues**: #1253 (this decision; its corrected body is the plan followed here), #1237 (CardDAV add-on, whose interfaces follow this record), #1255 (LDAP lookup add-on, read-only), #1215 (calendar attendees), #1211 (`merge_owned`, the owned-keys merge), #1187 and ADR-0070 (person colours), #1204 (person link flow), #1254 (Exchange through DavMail)
 - **Builds on**: [ADR-0056](0056-addon-api-source-protocol.md) (add-ons draw nothing and never read the vault), [ADR-0058](0058-addons-folder.md) (what a source brings lives below the addons folder), [ADR-0070](0070-person-colours.md) (one colour per person, resolved by the core)
 - **Related**: ADR-0074 and ADR-0075 are reserved for other work
@@ -321,7 +321,7 @@ looks at the person's plain keys **and** the addresses of the attached identitie
 - Spec work after the owner decides: PPL rows (identity record, attach, effective value, merge, gone,
   export allow-list), an EXT row for the layout's `identity` table and the LDAP `identities` feature, a
   change of EXT-114's closed kinds, a guide note, the settings (source order, default country code). No
-  row is added now because the first decisions change what the rows say.
+  row beyond PPL-028 and EXT-188 is added now, because decisions 1 to 12 change what the rows say.
 - Later: write back to CardDAV and LDAP, a "split a person" action, a setting that makes person notes for
   every contact, DavMail needs nothing more (#1254).
 
@@ -345,10 +345,13 @@ looks at the person's plain keys **and** the addresses of the attached identitie
 10. **Phone normalisation:** own small E.164 with a default country setting, or a crate. **R: own.**
 11. **Person notes for CardDAV contacts:** on demand, or one per contact at once. **R: on demand.**
 12. **First version of panels:** read-only, or CardDAV write-back from the start. **R: read-only.**
-13. **Interfaces for #1237 and #1255 as in decision 8.** **R: yes; this cannot wait, it shapes #1237's
-    notes.**
-14. **Export allow-list** (guard 2): the person note exports only the person's keys. **R: yes, a rule
-    before any code.**
+13. **Decided by the owner, 2026-12-13: "Yes, as drafted".** Interfaces for #1237 and #1255 as in
+    decision 8 (spec row EXT-188, SHOULD BE).
+14. **Decided by the owner, 2026-12-13: "Allow-list, yes".** The person note exports only the person's
+    own keys (guard 2; spec row PPL-028, SHOULD BE).
+
+Decisions 1 to 12: the owner, 2026-12-13: "I'll read #1253 first". They stay open and the status stays
+Proposed.
 
 ## Rejected
 
