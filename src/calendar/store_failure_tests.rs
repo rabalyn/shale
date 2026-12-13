@@ -21,7 +21,7 @@ fn tmp(tag: &str) -> test_dir::TestDir {
 }
 
 fn has_curl() -> bool {
-    std::process::Command::new("curl").arg("--version").output().is_ok()
+    crate::test_net::curl_usable()
 }
 
 const DAILY: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:daily\r\nDTSTART:20261110T090000Z\r\nDTEND:20261110T093000Z\r\nRRULE:FREQ=DAILY;COUNT=5\r\nSUMMARY:Daily\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";

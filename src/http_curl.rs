@@ -335,7 +335,7 @@ fn is_login_header(line: &str) -> bool {
 
 /// Like [`request_bytes`] for an address that another person supplied (a picture of a post, the host of a `did:web`
 /// account): no login, and only servers on the public internet. The name is resolved here, every address must be
-/// public, and curl is pinned to the one that was checked, also for each redirect (SEC-050).
+/// public, and the connection broker connects to the one that was checked, also for each redirect (SEC-050, SEC-071).
 pub fn request_bytes_public(method: &str, url: &str, headers: &[&str], max_bytes: u64) -> Result<BytesResponse, String> {
     let none = Account { url: String::new(), username: String::new(), password: crate::secret::Secret::default() };
     Ok(request_bytes_opts(method, url, headers, "", &none, max_bytes, How { follow: true, upload: None, grant: &Grant::any() })?)
@@ -407,8 +407,7 @@ fn plain_upload(upload: Upload) -> Result<(), String> {
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
-fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, pin: (Option<&str>, crate::sandbox::Target), upload: Option<&std::path::Path>) -> Result<std::process::Command, String> {
-    let (pin, target) = pin;
+fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, target: crate::sandbox::Target, upload: Option<&std::path::Path>) -> Result<std::process::Command, String> {
     // the sandbox (SEC-060): the system and the certificates to read and no home, nothing to write (the answer goes to
     // standard output), only the port of `url` (and of the proxy) to connect to, no redirect (SEC-051) and a clean environment
     #[cfg(test)]
@@ -417,18 +416,14 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     let test_ca: Vec<std::path::PathBuf> = Vec::new();
     // the file of an upload is read by curl itself (named in the configuration on standard input)
     let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(upload).collect();
-    // where there is a connection broker (SEC-067, SEC-071) curl has no network and no resolver and goes through the broker's endpoint, which
-    // resolves, checks and pins the name itself; elsewhere (Windows) the kind of address chooses the capability and the address is pinned
+    // curl has no network and no resolver and goes through the connection broker's endpoint, which resolves, checks and pins the name
+    // itself (SEC-067, SEC-071); where there is no broker (Windows) there is no network and the error says so
     let fetch = crate::sandbox::curl::Fetch { url, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads };
     let (mut curl, endpoint) = crate::sandbox::curl::confined_curl(&fetch, target, "curl")?;
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
     curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
-    if let Some(socket) = &endpoint {
-        curl.args(crate::sandbox::curl::proxy_args(socket));
-    } else if let Some(p) = pin {
-        curl.args(["--resolve", p]);
-    }
+    curl.args(crate::sandbox::curl::proxy_args(&endpoint));
     // tests only: trust the test environment's certificate authority (tests/caldav-env/, CALENV-002)
     #[cfg(test)]
     if let Some(ca) = TEST_CA.lock().unwrap().as_ref() {
@@ -455,7 +450,7 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
     http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send).map(|(r, _)| r)
 }
 
-/// One request to `url`, no redirect followed, curl pinned to `pin`; the answer and the address its `Location` header names.
+/// One request to `url`, no redirect followed, the kind of address in `pin`; the answer and the address its `Location` header names.
 pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64) -> Result<(BytesResponse, Option<String>), String> {
     let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
     let origin = check_url(url)?;
@@ -517,7 +512,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084)
     let mut again = repeatable(method);
     let out = loop {
-        let mut curl = curl_command(protos, max_time, max_bytes, method, url, (pin.resolve_arg.as_deref(), pin.target), upload_file)?;
+        let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.target, upload_file)?;
         let child = curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
         let out = feed_and_finish(child, cfg.as_bytes(), max_bytes)?;
         if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
@@ -894,20 +889,20 @@ pub(crate) mod tests {
         assert_eq!(hint_target(&at("http://93.184.216.34/"), Target::Private, None), Target::Private);
     }
 
-    // spec: SEC-060, SEC-066
+    // spec: SEC-060, SEC-066, SEC-067
     #[test]
-    fn sec_060_the_pin_and_the_kind_of_address_reach_the_curl_command() {
+    fn sec_067_curl_is_given_the_broker_socket_never_an_address_and_on_windows_no_network() {
         use crate::sandbox::Target;
         let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://nas.lan:5232/", (Some("nas.lan:5232:192.168.1.20,[fd00::5]"), Target::Private), None).unwrap();
-        if crate::sandbox::BROKERED {
-            // the broker pins now (SEC-071): curl is given its socket, never an address
-            assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
-        } else {
-            assert!(args(&cmd).windows(2).any(|w| w == ["--resolve", "nas.lan:5232:192.168.1.20,[fd00::5]"]), "{:?}", args(&cmd));
+        for (url, target) in [("https://nas.lan:5232/", Target::Private), ("http://127.0.0.1:1/", Target::Loopback)] {
+            match curl_command("=https", "30", 1000, "PROPFIND", url, target, None) {
+                Ok(cmd) => {
+                    assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
+                    assert!(args(&cmd).iter().any(|a| a.starts_with("socks5h://localhost/")), "{:?}", args(&cmd));
+                }
+                Err(why) => assert_eq!(why, crate::program::NO_BROKER, "only where there is no broker"),
+            }
         }
-        let cmd = curl_command("=https", "30", 1000, "GET", "http://127.0.0.1:1/", (None, Target::Loopback), None).unwrap();
-        assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "an address in the URL is not pinned: {:?}", args(&cmd));
     }
 
     // spec: SEC-065
@@ -959,9 +954,10 @@ pub(crate) mod tests {
     }
 
     // spec: SEC-002, SEC-051, XWIKI-047
+    #[cfg(unix)]
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", (None, crate::sandbox::Target::Public), None).unwrap();
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", crate::sandbox::Target::Public, None).unwrap();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         // (on macOS and Windows the sandbox's own arguments and the program, curl or curl.exe, come before)
         let q = args.iter().position(|a| a == "-q").expect("-q is there");
@@ -1011,7 +1007,7 @@ pub(crate) mod tests {
     use std::process::Command;
 
     pub(crate) fn has_curl() -> bool {
-        Command::new("curl").arg("--version").output().is_ok()
+        crate::test_net::curl_usable()
     }
 
     // spec: SEC-073
@@ -1224,7 +1220,7 @@ pub(crate) mod tests {
     // spec: SOC-053, SEC-026
     #[test]
     fn an_upload_names_its_file_to_curl_through_its_input_never_the_command_line_and_odd_names_are_refused() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let dir = test_dir::TestDir::new("upload-test");

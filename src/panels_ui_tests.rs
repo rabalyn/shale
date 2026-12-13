@@ -1645,6 +1645,7 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
 }
 
 // spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030
+#[cfg(unix)]
 #[test]
 fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_keyring_tests_the_connection_and_removes_it() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1710,6 +1711,7 @@ fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_
 }
 
 // spec: DMS-037, DMS-039, DMS-040, DMS-041, DMS-042, DMS-043, DMS-044, DMS-045, DMS-046, DMS-047, DMS-024
+#[cfg(unix)]
 #[test]
 fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_person_allowed_it() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1784,6 +1786,7 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
 }
 
 // spec: DMS-040
+#[cfg(unix)]
 #[test]
 fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1817,6 +1820,7 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
 }
 
 // spec: DMS-058, DMS-040, DMS-043, DMS-061
+#[cfg(unix)]
 #[test]
 fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_the_placeholder() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1879,6 +1883,7 @@ fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_th
 }
 
 // spec: DMS-059, DMS-061
+#[cfg(unix)]
 #[test]
 fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no_error_banner() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1922,6 +1927,7 @@ fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no
     assert!(links::recognise_in(&ctx, &format!("{}.evil.test/documents/7/details", fake.address())).is_none());
 }
 
+#[cfg(unix)]
 /// A pretend Paperless for the uploads: `duplicate` makes the checksum lookup find a document; every upload becomes document 77.
 fn upload_fake(duplicate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> crate::dms::fake_server::FakePaperless {
     use crate::dms::fake_server::{FakePaperless, Request, Response};
@@ -1939,6 +1945,7 @@ fn upload_fake(duplicate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> crat
     })
 }
 
+#[cfg(unix)]
 /// Frames of the app until the uploads that run have ended or a question has come up, bounded.
 fn finish_uploads(p: &mut P) {
     let ctx = p.ctx.clone();
@@ -1955,14 +1962,17 @@ fn finish_uploads(p: &mut P) {
     panic!("the upload did not end");
 }
 
+#[cfg(unix)]
 fn said(p: &P, what: &str) -> bool {
     p.app.toasts.iter().any(|(m, _)| m.contains(what))
 }
 
+#[cfg(unix)]
 fn posts(fake: &crate::dms::fake_server::FakePaperless) -> Vec<String> {
     fake.requests().into_iter().filter(|r| r.method == "POST").map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect()
 }
 
+#[cfg(unix)]
 fn details_form(p: &mut P) -> &mut crate::dms::upload_ui::Form {
     let Some(Modal::PaperlessUpload(d)) = &mut p.app.modal else { panic!("the upload dialog is open") };
     let crate::dms::upload_ui::Stage::Details(f) = &mut d.stage else { panic!("the details stage") };
@@ -1970,6 +1980,7 @@ fn details_form(p: &mut P) -> &mut crate::dms::upload_ui::Form {
 }
 
 // spec: DMS-030, DMS-048, DMS-052, DMS-053, DMS-054, DMS-055, DMS-056, DMS-005, DMS-024
+#[cfg(unix)]
 #[test]
 fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paperless_link_comes_next_to_it() {
     use crate::dms::settings::PaperlessVault;
@@ -2026,6 +2037,7 @@ fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paper
 }
 
 // spec: DMS-050, DMS-053
+#[cfg(unix)]
 #[test]
 fn dms_050_a_file_the_server_has_already_is_shown_with_its_document_and_goes_up_only_when_the_person_says_so() {
     use crate::dms::settings::PaperlessVault;
@@ -2059,6 +2071,7 @@ fn dms_050_a_file_the_server_has_already_is_shown_with_its_document_and_goes_up_
 }
 
 // spec: DMS-049, DMS-053
+#[cfg(unix)]
 #[test]
 fn dms_049_the_details_dialog_fills_its_lists_from_the_server_and_sends_what_was_chosen() {
     use crate::dms::settings::PaperlessVault;

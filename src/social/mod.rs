@@ -929,7 +929,7 @@ pub(crate) mod tests {
         use crate::media_download::{download_up_to, MAX_MEDIA_BYTES};
         assert_eq!((MAX_MEDIA_BYTES, MAX_JSON), (64_000_000, 20_000_000), "64 MB for downloads, 20 MB for answers");
         assert!(download("http://example.invalid/x.png").unwrap_err().contains("https"), "plain http to another computer");
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = crate::http_curl::tests::mock_http(2, |_, path, headers, _| {

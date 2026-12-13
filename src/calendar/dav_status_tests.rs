@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 
 fn has_curl() -> bool {
-    std::process::Command::new("curl").arg("--version").output().is_ok()
+    crate::test_net::curl_usable()
 }
 
 fn acct(url: &str) -> Account {

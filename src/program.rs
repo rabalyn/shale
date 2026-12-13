@@ -101,14 +101,27 @@ impl Link {
     }
 }
 
+/// What a program that needs the network is told where Shale has no connection broker (Windows, #1250).
+pub const NO_BROKER: &str = "Shale has no connection broker on Windows yet, so this program cannot use the network there (#1250)";
+
+/// `Ok` where there is a connection broker (`brokered`, [`sandbox::BROKERED`]), else [`NO_BROKER`] (SEC-067): there is no fallback to
+/// a network of the program's own.
+pub fn need_broker(brokered: bool) -> Result<(), String> {
+    if brokered {
+        Ok(())
+    } else {
+        Err(NO_BROKER.to_string())
+    }
+}
+
 /// [`confined`] for a program that needs the network (SEC-067, SEC-071): the program gets **no network and no resolver**; Shale
 /// starts the connection broker of this run (confined itself, `shale --broker`), which resolves, checks every connection against
 /// `link` and splices the bytes. The command is given back with the endpoint of the broker (a socket path) for the caller to put
 /// into the program's proxy setting (`socks5h://localhost/<path>`). Keep the command until the program has ended: the broker ends
 /// with it. If the broker cannot start the error says why and the program does not run: there is no fallback to the network
-/// (ADR-0065 5.6). Where there is no broker (Windows, ADR-0065 5.11) the program is confined by `policy` as it is and the endpoint
-/// is `None`: the caller keeps the pinning it had.
-pub fn confined_net(program: impl AsRef<OsStr>, policy: &Policy, link: &Link) -> Result<(Command, Option<PathBuf>), String> {
+/// (ADR-0065 5.6). Where there is no broker (Windows) the error is [`NO_BROKER`] and the program does not run (#1250).
+pub fn confined_net(program: impl AsRef<OsStr>, policy: &Policy, link: &Link) -> Result<(Command, PathBuf), String> {
+    need_broker(sandbox::BROKERED)?;
     #[cfg(unix)]
     {
         let exe = std::env::current_exe().map_err(|e| format!("the connection broker cannot be started: Shale's own program is not found ({e})"))?;
@@ -116,14 +129,14 @@ pub fn confined_net(program: impl AsRef<OsStr>, policy: &Policy, link: &Link) ->
     }
     #[cfg(not(unix))]
     {
-        let _ = link;
-        Ok((confined(program, policy), None))
+        let _ = (program, policy, link);
+        Err(NO_BROKER.to_string())
     }
 }
 
 /// [`confined_net`] with the program of the broker given (a test points it at a file that is not there).
 #[cfg(unix)]
-pub fn confined_net_with(broker_exe: &Path, program: impl AsRef<OsStr>, policy: &Policy, link: &Link) -> Result<(Command, Option<PathBuf>), String> {
+pub fn confined_net_with(broker_exe: &Path, program: impl AsRef<OsStr>, policy: &Policy, link: &Link) -> Result<(Command, PathBuf), String> {
     let run = brokered::start_with(broker_exe, link)?;
     let mut cmd = confined(program, &sandbox::policies::broker::through(policy, &run.endpoint));
     // the sandbox sees no proxy variable: the system's proxy is the broker's business
@@ -132,7 +145,7 @@ pub fn confined_net_with(broker_exe: &Path, program: impl AsRef<OsStr>, policy: 
     }
     brokered::attach(&mut cmd, &run);
     let endpoint = run.endpoint.clone();
-    Ok((cmd, Some(endpoint)))
+    Ok((cmd, endpoint))
 }
 
 /// A command for `program` that runs with all the rights of the person, for the reason `why` (SEC-060). Like

@@ -468,6 +468,7 @@ mod tests {
     }
 
     // spec: IMP-032
+    #[cfg(unix)]
     #[test]
     fn a_picture_comes_from_a_real_address() {
         // the real downloader against a tiny local server
@@ -485,6 +486,14 @@ mod tests {
         let (items, notes) = items_from_parts_in(&parts, &[], &crate::media_download::download);
         server.join().unwrap();
         assert_eq!(media_of(&items[0]), ("dot.png".into(), b"PNG!".to_vec()), "{notes:?}");
+    }
+
+    // spec: SEC-067
+    #[cfg(windows)]
+    #[test]
+    fn sec_067_a_picture_from_an_address_has_no_network_on_windows_and_the_note_says_why() {
+        let e = crate::media_download::download("http://127.0.0.1:9/pics/dot").unwrap_err();
+        assert!(e.contains(crate::program::NO_BROKER), "{e}");
     }
 }
 

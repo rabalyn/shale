@@ -12,15 +12,17 @@
 //! moment, in turns.
 //!
 //! Limits (SEC-078): a stream with nothing moving either way for [`IDLE_TIMEOUT`] is closed, and so is one that would pass
-//! the byte budget of the run; the last event then is [`Event::Limited`] with the reason. An `imap` stream in `IDLE` (the
-//! extension sent `<tag> IDLE`, [`IdleWatch`]) is exempt from the idle timeout until `DONE`, and closed by the liveness
-//! check of [`IDLE_LIVENESS`] instead. The time comes from a [`Clock`] the tests control.
+//! the byte budget of the run; the last event then is [`Event::Limited`] with the reason. An `imap` stream really in `IDLE`
+//! (the extension sent `<tag> IDLE` and the server answered with its continuation, [`IdleWatch`] reads both directions)
+//! is exempt from the idle timeout until `DONE`, the server's tagged reply, or any other byte of the extension, and is
+//! closed when the one `IDLE` lasts longer than [`IDLE_MAX`] instead. The time comes from a [`Clock`] the tests control.
 //!
 //! Nothing is read from the stream until [`Relay::go`]: the host first sends the answer to `net/connect`, so the
 //! extension knows the stream before its first byte comes.
 
 use super::budget::Budget;
-use super::idle_watch::IdleWatch;
+pub use super::idle_watch::IDLE_MAX;
+use super::idle_watch::{Expired, IdleWatch};
 use super::stream::Stream;
 use shale_source_protocol::{MAX_STREAM_CHUNK, STREAM_WINDOW};
 use std::io::{self, Read, Write};
@@ -35,10 +37,6 @@ const POLL: Duration = Duration::from_millis(20);
 
 /// A stream with no bytes either way for this long is closed (SEC-078, ADR-0065 section 5.5).
 pub use crate::netlimits::IDLE_TIMEOUT;
-/// An `imap` stream in `IDLE` is closed when nothing moved either way for this long (RFC 2177 asks a client to re-issue
-/// `IDLE` at least every 29 minutes).
-pub const IDLE_LIVENESS: Duration = Duration::from_secs(30 * 60);
-
 /// The time the relay measures with: the time passed since some start, which only grows. Tests make their own, so that no
 /// test waits for a real timeout (DEV-130).
 pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
@@ -48,9 +46,9 @@ pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
 pub struct Limits {
     /// How long nothing may move before the stream is closed.
     pub idle: Duration,
-    /// The same for an `imap` stream the extension put in `IDLE`.
-    pub idle_liveness: Duration,
-    /// Whether the stream is an `imap` stream: the commands the extension sends are then read for `IDLE` and `DONE`.
+    /// How long one `IDLE` of an `imap` stream may last, from the server's continuation.
+    pub idle_max: Duration,
+    /// Whether the stream is an `imap` stream: both directions are then read for `IDLE` and `DONE`.
     pub imap: bool,
     /// The bytes of the whole run of the extension that this stream's bytes count against.
     pub budget: Arc<Budget>,
@@ -61,7 +59,7 @@ impl Limits {
     /// The limits as they are, with the real clock.
     pub fn new(imap: bool, budget: Arc<Budget>) -> Limits {
         let start = Instant::now();
-        Limits { idle: IDLE_TIMEOUT, idle_liveness: IDLE_LIVENESS, imap, budget, clock: Arc::new(move || start.elapsed()) }
+        Limits { idle: IDLE_TIMEOUT, idle_max: IDLE_MAX, imap, budget, clock: Arc::new(move || start.elapsed()) }
     }
 }
 
@@ -169,15 +167,17 @@ struct Pump {
     sink: Sink,
     unacked: usize,
     limits: Limits,
-    /// What the extension sent, read for `IDLE` and `DONE` (an `imap` stream only).
+    /// What both sides said, read for `IDLE` and `DONE` (an `imap` stream only).
     watch: Option<IdleWatch>,
     /// The reading of the clock at the last bytes that moved either way.
     last_move: Duration,
 }
 
 impl Pump {
-    fn touch(&mut self) {
+    /// Notes that bytes moved; the reading of the clock.
+    fn touch(&mut self) -> Duration {
         self.last_move = (self.limits.clock)();
+        self.last_move
     }
 
     /// Carries out one command; an ending when the relay is over.
@@ -200,7 +200,7 @@ impl Pump {
     fn write(&mut self, bytes: &[u8]) -> Result<(), Ending> {
         self.limits.budget.spend(bytes.len() as u64).map_err(Ending::Limit)?;
         if let Some(watch) = &mut self.watch {
-            watch.feed(bytes);
+            watch.client(bytes);
         }
         if self.stream.write_all(bytes).and_then(|()| self.stream.flush()).is_err() {
             return Err(Ending::Closed);
@@ -210,17 +210,19 @@ impl Pump {
         Ok(())
     }
 
-    /// The idle limit: 120 s of nothing either way, or, for an `imap` stream in `IDLE`, the liveness limit of 30 minutes.
+    /// The idle limit: 120 s of nothing either way, or, for an `imap` stream really in `IDLE`, one `IDLE` of 30 minutes.
     fn check_idle(&self) -> Result<(), Ending> {
-        let quiet = (self.limits.clock)().saturating_sub(self.last_move);
-        let in_idle = self.watch.as_ref().is_some_and(IdleWatch::idling);
-        if in_idle && quiet >= self.limits.idle_liveness {
-            return Err(Ending::Limit(format!("liveness check: nothing was sent or received for {} s while the stream was in IDLE", self.limits.idle_liveness.as_secs())));
+        let now = (self.limits.clock)();
+        let Limits { idle, idle_max, .. } = self.limits;
+        let expired = match &self.watch {
+            Some(watch) => watch.expired(now, self.last_move, idle, idle_max),
+            None => (now.saturating_sub(self.last_move) >= idle).then_some(Expired::Quiet),
+        };
+        match expired {
+            None => Ok(()),
+            Some(Expired::IdleTooLong) => Err(Ending::Limit(format!("IMAP IDLE ran longer than {} minutes without a new IDLE", idle_max.as_secs() / 60))),
+            Some(Expired::Quiet) => Err(Ending::Limit(format!("idle timeout: nothing was sent or received for {} s", idle.as_secs()))),
         }
-        if !in_idle && quiet >= self.limits.idle {
-            return Err(Ending::Limit(format!("idle timeout: nothing was sent or received for {} s", self.limits.idle.as_secs())));
-        }
-        Ok(())
     }
 
     /// Reads once; an ending when the stream is over.
@@ -230,7 +232,10 @@ impl Pump {
             Ok(n) => {
                 self.limits.budget.spend(n as u64).map_err(Ending::Limit)?;
                 self.unacked += n;
-                self.touch();
+                let now = self.touch();
+                if let Some(watch) = &mut self.watch {
+                    watch.server(&buf[..n], now);
+                }
                 (self.sink)(Event::Data(buf[..n].to_vec()));
                 Ok(())
             }
@@ -545,51 +550,191 @@ mod tests {
         echo.join().unwrap();
     }
 
-    // spec: SEC-078
-    #[test]
-    fn sec_078_an_imap_stream_in_idle_is_exempt_until_done_then_the_idle_timeout_counts_again() {
-        let (port, echo) = server(None, 0);
+    /// A server that says only what the test gives it (until the sender is dropped) and reads what the client writes.
+    fn scripted() -> (u16, Sender<Vec<u8>>, JoinHandle<()>) {
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (say, said) = channel::<Vec<u8>>();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = crate::test_net::accept(&l).unwrap();
+            while let Ok(bytes) = said.recv() {
+                if s.write_all(&bytes).is_err() {
+                    return;
+                }
+            }
+        });
+        (port, say, h)
+    }
+
+    /// The test clock, the relay, its events, the lines the scripted server says, and the server's thread.
+    type Session = (Arc<TestClock>, Relay, Receiver<Event>, Sender<Vec<u8>>, JoinHandle<()>);
+
+    /// An `imap` relay to a scripted server, started.
+    fn imap_session() -> Session {
+        let (port, say, server) = scripted();
         let (clock, limits) = timed(true);
         let (relay, rx) = relay_with(port, limits);
         relay.go();
-        relay.write(b"a1 IDLE\r\n".to_vec()).unwrap();
-        assert_eq!(data(&rx, 9), b"a1 IDLE\r\n");
-        // ten minutes of quiet in IDLE: no timeout of 120 s
-        clock.advance(600 * SEC);
+        (clock, relay, rx, say, server)
+    }
+
+    /// The extension writes `bytes`, and the relay has passed them on (and looked at them).
+    fn write_all(relay: &Relay, rx: &Receiver<Event>, bytes: &[u8]) {
+        relay.write(bytes.to_vec()).unwrap();
+        let mut wrote = 0;
+        while wrote < bytes.len() {
+            if let Event::Wrote(n) = rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+                wrote += n;
+            }
+        }
+    }
+
+    /// The server says `bytes`, and the relay has read them (and looked at them).
+    fn hear(say: &Sender<Vec<u8>>, rx: &Receiver<Event>, bytes: &[u8]) {
+        say.send(bytes.to_vec()).unwrap();
+        assert_eq!(data(rx, bytes.len()), bytes);
+    }
+
+    /// Moves the clock and waits until the relay has seen it.
+    fn pass(clock: &TestClock, by: Duration) {
+        clock.advance(by);
         clock.wait_for_looks();
-        still_open(&rx);
-        relay.write(b"DONE\r\n".to_vec()).unwrap();
-        assert_eq!(data(&rx, 6), b"DONE\r\n");
-        clock.advance(119 * SEC);
-        clock.wait_for_looks();
-        still_open(&rx);
-        clock.advance(SEC);
-        let why = limited(&rx);
-        assert!(why.contains("idle timeout"), "{why}");
+    }
+
+    /// Ends the session: the relay, then the scripted server.
+    fn end(relay: Relay, say: Sender<Vec<u8>>, server: JoinHandle<()>) {
+        drop(say);
         relay.join();
-        echo.join().unwrap();
+        server.join().unwrap();
+    }
+
+    /// The extension asks for IDLE and the server agrees.
+    fn start_idle(relay: &Relay, rx: &Receiver<Event>, say: &Sender<Vec<u8>>, tag: &str) {
+        write_all(relay, rx, format!("{tag} IDLE\r\n").as_bytes());
+        hear(say, rx, b"+ idling\r\n");
     }
 
     // spec: SEC-078
     #[test]
-    fn sec_078_an_imap_stream_in_idle_is_closed_by_the_liveness_check_after_30_minutes_of_quiet() {
-        let (port, echo) = server(None, 0);
-        let (clock, limits) = timed(true);
-        let (relay, rx) = relay_with(port, limits);
-        relay.go();
-        // the command arrives in pieces
+    fn sec_078_an_imap_stream_in_idle_is_exempt_until_done_then_the_idle_timeout_counts_again() {
+        let (clock, relay, rx, say, server) = imap_session();
+        // the command and the continuation arrive in pieces
         for piece in [&b"a1 ID"[..], b"LE\r", b"\n"] {
-            relay.write(piece.to_vec()).unwrap();
+            write_all(&relay, &rx, piece);
         }
-        assert_eq!(data(&rx, 9), b"a1 IDLE\r\n");
-        clock.advance(29 * 60 * SEC);
-        clock.wait_for_looks();
+        for piece in [&b"+ id"[..], b"ling\r", b"\n"] {
+            hear(&say, &rx, piece);
+        }
+        // ten minutes of quiet in IDLE: no timeout of 120 s
+        pass(&clock, 600 * SEC);
+        still_open(&rx);
+        write_all(&relay, &rx, b"DONE\r\n");
+        hear(&say, &rx, b"a1 OK IDLE terminated\r\n");
+        pass(&clock, 119 * SEC);
+        still_open(&rx);
+        clock.advance(SEC);
+        let why = limited(&rx);
+        assert!(why.contains("idle timeout"), "{why}");
+        end(relay, say, server);
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_an_idle_the_server_does_not_answer_with_a_continuation_is_closed_after_120_s() {
+        let (clock, relay, rx, say, server) = imap_session();
+        write_all(&relay, &rx, b"a1 IDLE\r\n");
+        pass(&clock, 119 * SEC);
+        still_open(&rx);
+        clock.advance(SEC);
+        assert!(limited(&rx).contains("idle timeout"));
+        end(relay, say, server);
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_a_refused_idle_or_another_line_than_a_continuation_gives_no_exemption() {
+        for answer in [&b"a1 NO not now\r\n"[..], b"a1 BAD what\r\n", b"* 1 EXISTS\r\n"] {
+            let (clock, relay, rx, say, server) = imap_session();
+            write_all(&relay, &rx, b"a1 IDLE\r\n");
+            hear(&say, &rx, answer);
+            // a continuation after the other line does not count either
+            hear(&say, &rx, b"+ idling\r\n");
+            pass(&clock, 119 * SEC);
+            still_open(&rx);
+            clock.advance(SEC);
+            assert!(limited(&rx).contains("idle timeout"), "{:?}", String::from_utf8_lossy(answer));
+            end(relay, say, server);
+        }
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_a_byte_of_the_extension_other_than_done_in_idle_ends_the_exemption_and_the_120_s_start_again() {
+        let (clock, relay, rx, say, server) = imap_session();
+        start_idle(&relay, &rx, &say, "a1");
+        pass(&clock, 60 * SEC);
+        still_open(&rx);
+        write_all(&relay, &rx, b"NOOP\r\n");
+        pass(&clock, 119 * SEC);
+        still_open(&rx);
+        clock.advance(SEC);
+        assert!(limited(&rx).contains("idle timeout"));
+        end(relay, say, server);
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_one_idle_is_closed_with_the_reason_after_30_minutes_even_with_untagged_traffic() {
+        let (clock, relay, rx, say, server) = imap_session();
+        start_idle(&relay, &rx, &say, "a1");
+        for _ in 0..2 {
+            pass(&clock, 600 * SEC);
+            hear(&say, &rx, b"* 1 EXISTS\r\n");
+        }
+        pass(&clock, 540 * SEC);
+        hear(&say, &rx, b"* 2 EXISTS\r\n");
         still_open(&rx);
         clock.advance(60 * SEC);
         let why = limited(&rx);
-        assert!(why.contains("liveness") && why.contains("1800 s"), "{why}");
-        relay.join();
-        echo.join().unwrap();
+        assert_eq!(why, "IMAP IDLE ran longer than 30 minutes without a new IDLE");
+        end(relay, say, server);
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_a_new_idle_with_its_continuation_before_the_cap_renews_it() {
+        let (clock, relay, rx, say, server) = imap_session();
+        start_idle(&relay, &rx, &say, "a1");
+        pass(&clock, 29 * 60 * SEC);
+        still_open(&rx);
+        write_all(&relay, &rx, b"DONE\r\n");
+        hear(&say, &rx, b"a1 OK done\r\n");
+        start_idle(&relay, &rx, &say, "a2");
+        pass(&clock, 29 * 60 * SEC);
+        still_open(&rx);
+        clock.advance(60 * SEC);
+        assert!(limited(&rx).contains("longer than 30 minutes"));
+        end(relay, say, server);
+    }
+
+    // spec: SEC-078
+    #[test]
+    fn sec_078_a_server_literal_with_continuation_and_untagged_lines_inside_does_not_start_or_end_idle() {
+        let (clock, relay, rx, say, server) = imap_session();
+        write_all(&relay, &rx, b"a1 IDLE\r\n");
+        hear(&say, &rx, b"+ idling\r\n");
+        let lit = b"\r\na1 OK fake\r\n+ x\r\n* 2 EXISTS\r\n";
+        hear(&say, &rx, format!("* 1 FETCH (BODY[] {{{}}}\r\n", lit.len()).as_bytes());
+        hear(&say, &rx, lit);
+        hear(&say, &rx, b")\r\n");
+        pass(&clock, 600 * SEC);
+        still_open(&rx);
+        hear(&say, &rx, b"a1 OK real\r\n");
+        pass(&clock, 119 * SEC);
+        still_open(&rx);
+        clock.advance(SEC);
+        assert!(limited(&rx).contains("idle timeout"));
+        end(relay, say, server);
     }
 
     // spec: SEC-078
