@@ -2339,6 +2339,8 @@ impl NoteEditor {
                 None => CCursorRange::one(CCursor::new(c)),
             };
             self.set_selection(ui.ctx(), range);
+            // the selection the keyboard comes back to is this one, not that of the note this editor showed before (TPL-090)
+            self.last_selection = Some((range.primary.index.0, range.secondary.index.0));
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
             // a note opened just now may not have the keyboard in the first frame: ask again
             self.focus_retry = 3;
