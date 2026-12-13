@@ -324,6 +324,52 @@ fn edit_135_empty_find_and_replace_fields_keep_their_full_width_and_clear_the_bu
     assert_eq!(empty[1].width(), full[1].width(), "the Replace field is the same with and without text");
 }
 
+/// The cursor of a field of the bar, in chars.
+fn field_cursor(fx: &Fx, id: egui::Id) -> usize {
+    egui::text_edit::TextEditState::load(fx.hl.ctx(), id).and_then(|st| st.cursor.char_range()).map_or(0, |r| r.primary.index.0)
+}
+
+/// Left, Left, Right in the field that has the keyboard, which holds "abcd" with the cursor at its end: the cursor goes 3, 2, 3.
+fn arrows_move(fx: &mut Fx, id: egui::Id, what: &str) {
+    assert_eq!(field_cursor(fx, id), 4, "{what}: the cursor is at the end of the text");
+    for want in [3, 2] {
+        fx.press(Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(field_cursor(fx, id), want, "{what}: Left moves the cursor");
+    }
+    fx.press(Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(field_cursor(fx, id), 3, "{what}: Right moves the cursor");
+    assert!(fx.hl.ctx().memory(|m| m.has_focus(id)), "{what}: the field keeps the keyboard");
+}
+
+// spec: EDIT-300
+#[test]
+fn edit_300_left_and_right_move_the_cursor_in_both_fields_in_the_editor_and_the_reading_view_with_and_without_vim() {
+    for vim in [false, true] {
+        for reading in [false, true] {
+            let what = format!("vim {vim}, reading view {reading}");
+            let mut fx = Fx::new(&format!("arrows-{vim}-{reading}"), "one two\n");
+            fx.app.cfg.vim_mode = vim;
+            fx.frames(3);
+            if reading {
+                fx.press(Key::E, CTRL);
+                fx.frames(3);
+            }
+            fx.open_bar();
+            fx.type_text("abcd");
+            assert_eq!(fx.bar().text, "abcd", "{what}");
+            arrows_move(&mut fx, crate::find_bar::field_id(fx.editor_id()), &format!("{what}, Find"));
+            if !reading {
+                // the replace row (EDIT-139) is in the editor only
+                fx.press(Key::H, CTRL);
+                assert!(fx.bar().replace_open && fx.replace_has_focus(), "{what}: the Replace field has the keyboard");
+                fx.type_text("abcd");
+                assert_eq!(fx.bar().replace_text, "abcd", "{what}");
+                arrows_move(&mut fx, crate::find_bar::replace_id(fx.editor_id()), &format!("{what}, Replace"));
+            }
+        }
+    }
+}
+
 // spec: EDIT-136
 #[test]
 fn edit_136_the_count_says_3_of_12_and_no_matches_and_the_pattern_error() {

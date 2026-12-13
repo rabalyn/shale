@@ -381,6 +381,12 @@ fn fixed_field(ui: &mut Ui, field: egui::TextEdit<'_>) -> egui::text_edit::TextE
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| field.show(ui)).inner
 }
 
+/// The keys a field of the bar keeps for itself: Esc (the bar closes and gives the keyboard back itself) and the arrows. Naming only Esc would drop the arrows
+/// of the `TextEdit`'s own filter, and egui would then use Left and Right to move the keyboard to the next widget instead of the cursor (EDIT-300).
+fn field_filter() -> egui::EventFilter {
+    egui::EventFilter { escape: true, horizontal_arrows: true, vertical_arrows: true, ..Default::default() }
+}
+
 /// Draw the bar (one line, wrapping on a narrow pane, and the replace row under it when it is open).
 pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Options, keys: &Keys, mode: Mode) -> Outcome {
     let mut out = Outcome::default();
@@ -417,7 +423,7 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
             let status = bar.status_text();
             let bad = bar.is_bad();
             // Esc stays with the field, so that the bar can close and give the keyboard back itself
-            let mut field = egui::TextEdit::singleline(&mut bar.text).id(id).hint_text("Find").event_filter(egui::EventFilter { escape: true, ..Default::default() });
+            let mut field = egui::TextEdit::singleline(&mut bar.text).id(id).hint_text("Find").event_filter(field_filter());
             if bad {
                 field = field.text_color(p.link_missing);
             }
@@ -467,7 +473,7 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
         if bar.replace_open {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let field = egui::TextEdit::singleline(&mut bar.replace_text).id(rid).hint_text("Replace").event_filter(egui::EventFilter { escape: true, ..Default::default() });
+                let field = egui::TextEdit::singleline(&mut bar.replace_text).id(rid).hint_text("Replace").event_filter(field_filter());
                 let res = fixed_field(ui, field);
                 if bar.focus_replace {
                     bar.focus_replace = false;
