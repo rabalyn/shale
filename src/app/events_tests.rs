@@ -169,13 +169,15 @@ fn dev_137_the_setting_input_log_writes_the_event_log_without_content_and_off_st
     let dir = test_dir::TestDir::new("events-input-log-file");
     let log = dir.join("input-events.jsonl");
     crate::config::INPUT_LOG_TEST_PATH.with(|c| *c.borrow_mut() = Some(log.clone()));
-    // the recording of older versions is left alone
+    // the recording of older versions held typed text: it goes, a neighbour with a similar name stays
     let old = dir.join("input-debug.log");
+    let near = dir.join("input-debug.log.1");
+    std::fs::write(&near, "x").unwrap();
     std::fs::write(&old, "text \"old secret\"").unwrap();
     w.app.cfg.input_log = true;
     w.frame(vec![egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }, egui::Event::Text("typed words".into())]);
     assert_eq!(w.app.events.owner(), Some(Owner::InputLog));
-    assert!(old.exists(), "an old recording is the person's file");
+    assert!(!old.exists() && near.exists());
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(text.contains("\"content\":false") && text.contains("\"key\":\"char\"") && !text.contains("\"key\":\"A\"") && text.contains("\"len\":11"), "{text}");
     assert!(!text.contains("typed words"), "{text}");
