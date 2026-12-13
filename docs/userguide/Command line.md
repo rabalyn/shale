@@ -39,6 +39,16 @@ the help, the usage lines and the error messages always match.
 `shale <folder>` and the window's own options (`--screenshot`, `--size`) work as before. A folder that is named
 like a command is opened as `shale ./export`.
 
+`shale --dev` starts the normal window and also writes a log of the run for developers: which keys and mouse buttons were
+pressed, which views, tabs and dialogs opened, which background tasks ran and which steps of a flow (mail sync, import) began
+and ended. A bar at the top of the window says "Dev logging on" for as long as it runs. The log is a file in the `dev-logs`
+folder of Shale's cache folder (`20261213-101500.jsonl`: the date and time the run started), readable by you alone. It holds no note
+text, no typed text, no note names and nothing from password fields. `shale --dev=content` also writes typed text and note
+paths, for that run only; the bar then says "with content". A log stops growing at 50 MB, and Shale keeps the ten newest.
+When you close the window, Shale prints what the log could not see (kinds of action it never logged, and how often a key press
+or a click had no visible result) as a short text in the terminal. Nothing is ever sent anywhere. `--dev` does not go with
+`--screenshot` or `--record`.
+
 `export pdf`, `export docx` and `export site` take `--web-images`: the images that a note links from the web are then
 downloaded and included (the box "Include images from the web" of the export dialogs). Without it they stay links. An
 image that cannot be downloaded stays a link with its alt text and is one warning; the export still finishes. For

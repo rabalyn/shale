@@ -17,7 +17,7 @@ This is not the **browser extension** of the [[Web clipper]], which is a part of
 
 Each add-on has one entry:
 
-- **The name and version**, with a box that switches it on or off. An add-on is **off** until you turn it on, and an add-on
+- **The name and version** (an add-on that comes with Shale has Shale's own version, so everything is up to date together), with a box that switches it on or off. An add-on is **off** until you turn it on, and an add-on
   that is off never starts.
 - **Its state**: *off*; *on, starts when something needs it*; *starting*; *running*; *stopped, starting again* (it stopped
   and Shale is starting it again); *switched off after it kept stopping*; or *not started*.
@@ -45,6 +45,8 @@ Each add-on has one entry:
   as text otherwise.
 
 The **CalDAV** add-on carries the calendars of your CalDAV servers (Nextcloud, Radicale, ...): it ships with Shale and is **on by default**, unlike the others (its manifest says so). Its accounts are a login (Logins, below) and, only when the server needs it, an address; it has one action, **Check the account**, which asks the server for its calendars and says how many there are, or what is wrong. The calendars of its accounts are added in Settings → Calendar → Calendars… ([[Calendar]]). The events stay in the calendar view and in your CalDAV server: it writes no notes into the vault, so its page has no folders. If you switch it off, its calendars stay in the calendar list, dimmed, with a note and a button that opens this page.
+
+The **Matrix** add-on is the Matrix client of [[Chat]]: it is not installed by default, and Shale does not contain it. Install it and switch it on here like any other add-on, and Settings → Matrix, the Chat view and the `shale matrix-…` commands work. On Linux it runs as a helper program of its own, in the sandbox, and reaches only the servers of your accounts, through Shale's connection broker; on Windows and macOS it runs inside the program for now. Where Matrix would appear and the add-on is missing or switched off, Shale says so (see [[Chat#The Matrix add-on]]). Accounts you had before Matrix became an add-on move over by themselves, see there.
 
 The **Typst** add-on is the one that makes a PDF with Typst ([[PDF#Typst export: a note or a folder without TeX]]): it is not installed by default, and the export dialog and
 `shale export pdf --engine typst` tell you so and open or name its page when you choose Typst without it. An add-on that makes something from files you hand it (Typst is the first) has an

@@ -39,7 +39,8 @@ fn ext_229_the_cargo_feature_typst_is_gone_and_no_compiler_crate_is_a_dependency
     let manifest = read_toml("Cargo.toml");
     let features = manifest.get("features").and_then(toml::Value::as_table).expect("[features]");
     assert!(!features.contains_key("typst"), "the cargo feature `typst` is gone: the compiler is an add-on");
-    let default: Vec<&str> = features["default"].as_array().expect("default").iter().filter_map(toml::Value::as_str).collect();
+    // (there is no default feature any more: the Matrix client was the last one)
+    let default: Vec<&str> = features.get("default").and_then(toml::Value::as_array).map(|d| d.iter().filter_map(toml::Value::as_str).collect()).unwrap_or_default();
     assert!(!default.iter().any(|f| f.contains("typst")), "{default:?}");
     for kind in ["dependencies", "build-dependencies"] {
         let found: Vec<String> = names(&manifest, kind).into_iter().filter(|n| is_typst(n)).collect();

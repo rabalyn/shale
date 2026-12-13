@@ -54,6 +54,7 @@ contacts feature
 cursor_style shared
 data_usage feature
 device_local base
+diag shared
 dialog shared
 digest base
 dms feature
@@ -67,6 +68,7 @@ editor_preview shared
 embed_size shared
 encoding base
 env_lock base
+events shared
 exe_paths base
 extension feature
 field_select shared
@@ -106,6 +108,7 @@ insert_assist shared
 instance base
 jobs base
 key_badges shared
+key_overlay shared
 keymap_view feature
 keys shared
 keys_ui shell
@@ -122,7 +125,6 @@ logins base
 mail feature
 markdown base
 math shared
-matrix feature
 media shared
 media_download base
 mermaid feature
@@ -250,8 +252,8 @@ callout -> layout
 callout -> thesis
 chat -> addons
 chat -> app
+chat -> extension
 chat -> import
-chat -> matrix
 chat -> personal_data
 chat -> thread
 cite_assist -> bibliography
@@ -287,9 +289,9 @@ data_usage -> addons
 data_usage -> app
 data_usage -> calendar
 data_usage -> chat
+data_usage -> extension
 data_usage -> import
 data_usage -> mail
-data_usage -> matrix
 data_usage -> mermaid
 data_usage -> social
 device_local -> git
@@ -392,7 +394,6 @@ markdown -> reader
 markdown -> text_view
 markdown -> theme
 markdown -> vault
-matrix -> chat
 media -> addons
 media -> drawing
 mermaid -> pdf

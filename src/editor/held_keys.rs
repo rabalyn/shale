@@ -245,6 +245,8 @@ impl NoteEditor {
     pub(super) fn order_events(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, top: f32) -> bool {
         if self.held.rel != rel {
             self.held = Held { rel: rel.to_path_buf(), ..Default::default() };
+            // the places of the jump list are of the old note (EDIT-303)
+            self.vim.clear_jumps();
         }
         self.held.need = 0;
         #[cfg(test)]

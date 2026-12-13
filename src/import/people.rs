@@ -109,7 +109,7 @@ pub fn parse_addresses(list: &str) -> Vec<(String, String)> {
 }
 
 /// Addresses that are no person (newsletters, systems): the protocol crate's, which a source of contacts shares (EXT-114).
-pub(crate) use shale_source_protocol::people::is_robot;
+pub(crate) use shale_people::is_robot;
 
 /// The contact notes: by e-mail address (found anywhere in the note) and by name.
 /// What made a contact note match a person (PPL-022).

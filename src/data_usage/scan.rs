@@ -47,8 +47,7 @@ pub struct Saved {
     /// above, shown apart; only the folders that hold files
     pub addons: Vec<Line>,
     /// the stores of the Matrix accounts (CHAT-427)
-    #[cfg(feature = "matrix")]
-    pub matrix: Vec<crate::matrix::usage::StoreUsage>,
+    pub matrix: Vec<crate::extension::chat::usage::StoreUsage>,
 }
 
 /// The kinds of the vault, in the order they are listed.
@@ -388,37 +387,20 @@ pub fn saved(p: &Places) -> Saved {
         Some(v) => count(v, &p.addons),
         None => Counted { lines: vec![], files: vec![], folders: vec![], archive: None, tickets: None, social: None, clips: None, addons: vec![] },
     };
-    // (only a build with the Matrix client adds its stores)
-    #[cfg(feature = "matrix")]
+    // (the stores of the Matrix add-on's accounts are lines outside the vault)
     let (elsewhere, matrix) = {
         let mut lines = outside(p);
         let stores = matrix_stores(p, &mut lines);
         (lines, stores)
     };
-    #[cfg(not(feature = "matrix"))]
-    let elsewhere = outside(p);
-    Saved {
-        vault,
-        largest_files,
-        largest_folders,
-        outside: elsewhere,
-        linked: linked(p),
-        chat_archive,
-        zammad,
-        social,
-        clips,
-        addons,
-        #[cfg(feature = "matrix")]
-        matrix,
-    }
+    Saved { vault, largest_files, largest_folders, outside: elsewhere, linked: linked(p), chat_archive, zammad, social, clips, addons, matrix }
 }
 
 /// The stores of the Matrix accounts (CHAT-427): each is a line outside the vault, with its folder (the SDK's
 /// encrypted SQLite store: room state, the cache of events, the end-to-end keys and the cache of media); the
 /// usage itself is kept for the lines of the caches. A damaged list of accounts is the problem of a line of its own.
-#[cfg(feature = "matrix")]
-fn matrix_stores(p: &Places, lines: &mut Vec<Line>) -> Vec<crate::matrix::usage::StoreUsage> {
-    match crate::matrix::usage::measure(&p.matrix_root) {
+fn matrix_stores(p: &Places, lines: &mut Vec<Line>) -> Vec<crate::extension::chat::usage::StoreUsage> {
+    match crate::extension::chat::usage::measure(&p.matrix_root) {
         Ok(stores) => {
             lines.extend(stores.iter().map(|s| Line { label: format!("Matrix store of {}", s.user_id), path: Some(s.dir.clone()), files: s.files, bytes: s.bytes, problem: s.problem.clone() }));
             stores

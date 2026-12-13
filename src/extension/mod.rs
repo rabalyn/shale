@@ -8,6 +8,8 @@
 //! * [`supervise`]: the pure timing rules of EXT-002 (backoff, crash loop, idle).
 //! * [`host`]: the [`Host`](host::Host), a handle for the UI thread over one supervisor thread; nothing in it blocks
 //!   the caller, and it calls a waker when there is something to read.
+//! * [`chat`]: the host side of a chat add-on (EXT-170 to EXT-177): the mapping of the chat traits to the protocol, the session secret, the run-time hosts, the
+//!   migration and the offline data.
 //! * [`net`]: the host's answer to `net/connect` and `http/request` (EXT-062), for the accounts of [`accounts`].
 //! * [`accounts`]: the accounts an add-on has (EXT-104), their credentials kept by the host (EXT-094) and their form.
 //! * [`engine`]: the engines of the installed add-ons, a compile service (EXT-220 to EXT-229, #1026).
@@ -24,6 +26,7 @@
 
 pub mod accounts;
 pub mod app;
+pub mod chat;
 pub mod check;
 pub mod engine;
 pub mod host;

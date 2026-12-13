@@ -70,7 +70,7 @@
 # its spec row too or a commit says `rule-unchanged: ID why` (DEV-043), no added `.rs` line matches a failing evasion pattern
 # (`.ok();`, `cfg!(test)`, `#[allow(`, `#[coverage(off)]`, a bare `#[ignore]`) without a `pattern-ok: reason` comment or commit line
 # (DEV-060; `let _ =` and `_ =>` are only listed for review), every top-level module in a feature set of `tools/loc-report/featuresets.toml` (DEV-063), `cargo fmt --check` (also of `tools/matrix-seed`, whose clippy runs when the change touches it), clippy with
-# `-D warnings` for Linux (also with `--features bench` and without the default feature `matrix`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or its features, `scripts/bench-tests-wanted.sh` (BUILD-035, #449, #1047), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
+# `-D warnings` for Linux (also with `--features bench`), and for macOS and Windows (`scripts/cross-check.sh`), the Word schemas of the docx tests fetched into their cache (`scripts/validate-docx.sh --fetch`, DEV-036), `cargo nextest run --locked --no-fail-fast` (#451; cargo-nextest is required, a landing without it stops at the start; `--test-threads` from RUST_TEST_THREADS or the cargo config's [env], because nextest does not read it itself; also `cargo test --features bench bench::` when the change touches the harness or its features, `scripts/bench-tests-wanted.sh` (BUILD-035, #449, #1047), or with --release, and also `cargo test --release` with --release, CHAT-008), and the real-server
 # suites of tests/caldav-env, tests/mail-env, tests/forgejo-env, tests/zammad-env and tests/xwiki-env, the LuaLaTeX suite of tests/tex-env, the Playwright suite of the browser extension (tests/ext-env, no network at test time) and the suite `matrix_env` against the
 # Matrix test stack on the homelab (CHAT-240; no podman stack, the LAN and ~/.config/shale-test/matrix-env.env), each only when the
 # change touches its code or environment (`.forgejo/scripts/env-tests.sh suites`, #447); --no-env-tests skips them and
@@ -810,8 +810,6 @@ run_checks_list() {
   s "cargo clippy" lint_cargo cargo clippy -q --all-targets --locked -- -D warnings || return 1
   # the benchmark harness is a cargo feature that no shipped build has: it must not rot (BUILD-035)
   s "cargo clippy --features bench" lint_cargo cargo clippy -q --all-targets --locked --features bench -- -D warnings || return 1
-  # the Matrix client is a default cargo feature: the build without it must keep compiling (CHAT-008)
-  s "cargo clippy --no-default-features" lint_cargo cargo clippy -q --all-targets --locked --no-default-features -- -D warnings || return 1
   # code used only from Linux-only `cfg` code is dead on macOS and Windows (BUILD-004, DEV-015)
   s "macOS and Windows clippy (scripts/cross-check.sh)" lint_cargo sh scripts/cross-check.sh || return 1
   # its tests only when the change touches the harness or its features, and with --release (BUILD-035, #449, #1047)

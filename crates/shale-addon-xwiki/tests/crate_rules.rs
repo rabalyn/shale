@@ -30,8 +30,10 @@ fn ext_141_the_crate_depends_on_the_protocol_crate_and_external_crates_only_and_
         }
     }
     assert!(doc.get("target").is_none(), "no target-specific dependency has been looked at: add the check when there is one");
-    let shale: Vec<&String> = deps.iter().filter(|d| d.as_str() == "shale" || d.starts_with("shale-")).collect();
-    assert_eq!(shale, ["shale-source-protocol"], "an add-on depends on no Shale crate but the protocol: {deps:?}");
+    let mut shale: Vec<&String> = deps.iter().filter(|d| d.as_str() == "shale" || d.starts_with("shale-")).collect();
+    shale.sort();
+    shale.dedup();
+    assert_eq!(shale, ["shale-addon-sdk", "shale-source-protocol"], "an add-on depends on no Shale crate but the protocol and the add-on SDK: {deps:?}");
     for parser in ["pulldown-cmark", "comrak", "markdown", "markdown-it", "cmark", "pulldown", "mdast", "markdown-rs"] {
         assert!(!deps.iter().any(|d| d == parser), "{parser}: the add-on carries no Markdown parser (EXT-149)");
     }

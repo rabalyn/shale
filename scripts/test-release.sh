@@ -122,8 +122,14 @@ cd "$TMP/work" || exit 1
 mkdir -p scripts .github docs/changelog-pending
 cp "$SRC"/scripts/{land.sh,release-lib.sh,make-tag.sh,make-release.sh,bench-release.sh,bench-env.sh,coverage-check.sh} scripts/
 cp "$SRC"/.github/{check-release.sh,release-notes.sh,ai-notice.md} .github/
-printf '[package]\nname = "shale"\nversion = "0.3.0"\nedition = "2021"\n\n[dependencies]\nother = { version = "9.9.9" }\n' > Cargo.toml
-printf '[[package]]\nname = "other"\nversion = "9.9.9"\n\n[[package]]\nname = "shale"\nversion = "0.3.0"\n' > Cargo.lock
+# the layout of FORGE-038: the one version in [workspace.package], an add-on crate and its manifest.toml at it, and an internal
+# crate (serde_yaml) that keeps its own version
+printf '[package]\nname = "shale"\nversion.workspace = true\nedition = "2021"\n\n[workspace.package]\nversion = "0.3.0"\n\n[dependencies]\nother = { version = "9.9.9" }\n' > Cargo.toml
+mkdir -p crates/shale-addon-x crates/serde_yaml
+printf 'id = "x"\nname = "X"\nversion = "0.3.0"\n\n[protocol]\nmin = "1.0"\nmax = "1.1"\n' > crates/shale-addon-x/manifest.toml
+printf '[package]\nname = "shale-addon-x"\nversion.workspace = true\n' > crates/shale-addon-x/Cargo.toml
+printf '[package]\nname = "serde_yaml"\nversion = "0.9.34+shale-adapter"\n' > crates/serde_yaml/Cargo.toml
+printf '[[package]]\nname = "other"\nversion = "9.9.9"\n\n[[package]]\nname = "serde_yaml"\nversion = "0.9.34+shale-adapter"\n\n[[package]]\nname = "shale"\nversion = "0.3.0"\n\n[[package]]\nname = "shale-addon-x"\nversion = "0.3.0"\n' > Cargo.lock
 cat > CHANGELOG.md <<'CL'
 # Changelog
 
@@ -206,6 +212,7 @@ expect "minor makes the first rc of the next minor version" 0 "pushed the tag to
 check "the tag is on the remote and points at the landed bump" 'remote_tag v0.4.0-rc.1 && [ "$(git rev-parse "v0.4.0-rc.1^{commit}")" = "$(git rev-parse origin/main)" ]'
 check "main has the version in Cargo.toml and Cargo.lock" '[ "$(version_on_main)" = 0.4.0-rc.1 ] && git show origin/main:Cargo.lock | grep -A1 "name = \"shale\"" | grep -Fq "0.4.0-rc.1" && git show origin/main:Cargo.lock | grep -Fq "version = \"9.9.9\"" && git show origin/main:Cargo.toml | grep -Fq "other = { version = \"9.9.9\" }"'
 expect "dev_128: the version bump of the tag kept the record valid" 0 "coverage check passed for this code" coverage-check.sh passed origin/main
+check "forge_038: the check tag bumps the workspace version, the manifest of the add-on and the lock entries of shale and shale-addon-x together, and no other version" '[ "$(git show v0.4.0-rc.1:crates/shale-addon-x/manifest.toml | sed -n "s/^version = \"\\(.*\\)\"/\\1/p")" = 0.4.0-rc.1 ] && git show v0.4.0-rc.1:Cargo.toml | grep -Fq "[workspace.package]" && git show v0.4.0-rc.1:Cargo.toml | grep -Fq "version.workspace = true" && git show v0.4.0-rc.1:Cargo.lock | grep -A1 "name = \"shale-addon-x\"" | grep -Fq 0.4.0-rc.1 && git show v0.4.0-rc.1:Cargo.lock | grep -A1 "name = \"serde_yaml\"" | grep -Fq "0.9.34+shale-adapter" && git show v0.4.0-rc.1:crates/serde_yaml/Cargo.toml | grep -Fq "0.9.34+shale-adapter" && git show v0.4.0-rc.1:crates/shale-addon-x/Cargo.toml | grep -Fq "version.workspace = true"'
 check "the tag is annotated" '[ "$(git cat-file -t v0.4.0-rc.1)" = tag ]'
 check "build_045: the size report and its file of the helper programs are in the version commit of a check tag" '[ "$(git show v0.4.0-rc.1:docs/size-report.md)" = "size report of 0.4.0-rc.1 on 2026-11-17" ] && git show --stat --format= "origin/main^2" | grep -Fq docs/size-report.md && git show --stat --format= "origin/main^2" | grep -Fq docs/size-programs.tsv'
 check "the release issue was made and named in the commit" 'grep -Fq "issue create -R rabalyn/shale --title Release 0.4.0" "$GH_LOG" && git log -1 --format=%B "origin/main^2" | grep -Fq "Version 0.4.0-rc.1 (check tag, Refs #77)"'

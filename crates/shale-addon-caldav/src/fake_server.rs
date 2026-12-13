@@ -9,7 +9,7 @@
 //! (`"e<N>"`) changing at every write. A test changes what it holds between two calls of the add-on, scripts one answer
 //! ([`Script`]) for a status, a redirect or a lost connection, and reads `requests` afterwards.
 
-use shale_source_protocol::dav::xml_escape;
+use shale_dav::xml_escape;
 use shale_source_protocol::{Header, HttpRequest, HttpResponse};
 use std::collections::VecDeque;
 

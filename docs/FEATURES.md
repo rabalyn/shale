@@ -816,7 +816,14 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **Vim-style editing** (Settings → Vim, off by default): notes open in normal mode. h j k l, w b,
   W B, 0 $, gg G move; `:12` jumps to line 12; `/text` searches and n / N go on; i a I A o O
   start typing, Esc stops; x deletes a character; `dd` deletes the line (onto the clipboard,
-  `p` puts it back below); v and V select with the same motions, d cuts and y copies to the
+  `p` puts it back below); a number before a motion or command repeats it (`3j`, `5w`, `2dd`,
+  `3x`, `2p`, `d2w`, `2d3w`), and the status bar shows the keys typed so far; `d`, `c` and `y`
+  take any motion (`dw`, `c$`, `y2j`, `dG`; `cw` changes the word only, `cc` the line, `D` and
+  `C` to the line end, `Y` the line) or a text object (`ciw`, `daw`, `ci"`, `di(`, `da[`, `ci{`;
+  also quotes `'` and backtick, `<>`, and in visual mode `viw`); one operator is one undo step;
+  **Ctrl+O** and **Ctrl+I** go back and forward in the jump list that `gg`, `G`, `:12`, `/`, `n`
+  and `N` fill (100 places per editor; Ctrl+O is the quick switcher again outside normal mode);
+  v and V select with the same motions, d cuts, c cuts and types, and y copies to the
   clipboard, p pastes; `gt` follows the link under the cursor like a click (a note link or a web
   address); **Shift+K** (definable, for example as Space P) previews the link under the cursor in a floating frame like neovim's hover: a note as the reading view draws it (from the heading of the link), "Note does not exist yet" for a missing one, a picture, or for a web link the page's title, description and the start of its text, loaded in the background (https only, 30 s, 1.5 MB, kept per address while Shale runs). Moving the cursor, typing or Esc close it; Shift+K again moves the keyboard into it (j / k, ↓ / ↑, Ctrl+D / Ctrl+U, PageDown / PageUp scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc gives the keyboard back to the editor with the cursor where it was). The frame is 640 x 480 points at first; its four edges and corners are dragged to resize it, and the size is a setting (`link_preview_width`, `link_preview_height`, Settings → Editor, with Reset size) that every preview uses (EDIT-037). `u` undoes and Ctrl+R redoes, up to 200 steps per note (an insert session
   from i to Esc is one step; the history is shared by all tabs of the note and kept in the vault
@@ -957,7 +964,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **New note from template ▸** in the file list's menus (below the list: the top of the vault or the template's own folder; on a
   folder: that folder), grouped as **Vault** (with its folders as sub-menus), **LaTeX** (the starters of TEX-071) and one group for each
   source of shipped templates; the questions are asked one after the other (the name of the note first, when the template uses
-  `{{title}}`; Esc makes nothing), the note is named by the file name pattern (a number on a clash, never replaced) and opens with the
+  `{{title}}`; Esc makes nothing), the note is named by the file name pattern (a number on a clash, never replaced; a template's own `filename` is the whole name, without the date prefix of new notes, TPL-090, so the weekly note and its capture meet in one note) and opens with the
   cursor at `{{cursor}}`. **Insert template ▸** in a note's ⋯ menu puts a template at the cursor in place of the selection, as one undo step.
 - **Shipped templates** (TPL-020 to TPL-025): ✎ makes **your copy** in `templates/notes/<group>/` (with `template-origin` and
   `template-base`) and opens it; the copy replaces the original in the menu; ↺ and **Restore original template** put it in the trash;
@@ -1180,6 +1187,15 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   the original**, which moves your copy aside as `userguide-<version>.edited-<date>` and unpacks the original
   (DEV-050). Settings → Help also has **Restore user guide…** and **Open user guide in…**, which unpacks the guide
   into an empty folder you choose and opens it there as a known vault (DEV-051, #687).
+  **Recent actions for bug reports** (DEV-155 to DEV-158, #1266): the switch Settings → Help → Troubleshooting → *Keep recent actions for bug reports*
+  (off by default) keeps the last 300 actions of the last two minutes, as event log lines without note text, typed text or note names, in
+  memory only (never on disk, never sent); they are forgotten when the vault closes or changes and when the switch goes off.
+  **Copy recent actions** shows them in a window to copy into a bug report; the feedback dialog of #1096 will attach them.
+  **`shale --dev`** (DEV-150 to DEV-154, #1265): the normal window that also writes the event log (every kind, no note text, typed text or
+  note names; `--dev=content` adds them for that run) to a private file `<cache>/shale/dev-logs/<UTC date-time>.jsonl`, which stops at 50 MB
+  (last line `{"kind":"truncated"}`); the ten newest logs are kept. The `flow.*` spans (DEV-026) go into it by name and phase. A bar says
+  "Dev logging on" while it runs; at exit a `coverage` line and a short text on stderr count the blind spots (kinds never logged, input
+  frames and clicks with no visible result).
   **Online** (#831, BUILD-050 to BUILD-053, SITE-088): every release also has the guide as a website,
   `shale-userguide-site-<version>.tar.gz` (the program's own site export of the guide with its publishing settings,
   built by Hugo with Pagefind search), and GitHub Pages serves every version that is not archived at
@@ -1796,8 +1812,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
-save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the cargo feature `matrix`
-(on by default, in the release builds and in `cargo build` from source; `--no-default-features` leaves it out, CHAT-001). The guide has a walk-through for
+save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the Matrix add-on
+(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180; on Linux it runs in the sandbox behind the connection broker, on Windows and macOS in process; without it Settings → Matrix shows a note and a button to the add-on's page, EXT-186; accounts and stores of earlier versions are moved over at the start, EXT-174; a redirect to another server asks first, with "This is the new address of my server"). The guide has a walk-through for
 a made-up university, Northfield University (`matrix.northfield.example`, login through `login.northfield.example`): *Matrix at Northfield University*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.webp)
@@ -1858,13 +1874,13 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   (those with Matrix's `m.favourite` tag, not in Unread), above the spaces, direct messages and other rooms. A room is shown
   once; the group headings carry the badges of the rooms they show, so the account's count is unchanged; the search filters
   both groups. **Add to favourites** / **Remove from favourites** in the room's **⋯** menu and the list's context menu (not for
-  a space) write the tag (`Room::set_is_favourite`, `matrix/chat_send.rs`, reached only through `ChatCommand::SetFavourite`,
+  a space) write the tag (`Room::set_is_favourite`, `crates/shale-addon-matrix/src/chat_send.rs`, reached only through `ChatCommand::SetFavourite`,
   CHAT-501); the entry says "Saving…" until the room list reports the tag, and a failure says why. A tag set in another
   client reaches the list by the sync.
 - **Change a room's notification mode** (CHAT-530, CHAT-174, #800): the **⋯** menu of a room's header and the room
   list's context menu have **Notifications** with *All messages*, *Mentions and keywords only* and *Mute*, the current
   one ticked. A pick writes the account's push rule for that room (the one write of the chat so far:
-  `matrix/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
+  `crates/shale-addon-matrix/src/chat_send.rs`, reached only through `ChatCommand::SetNotifyMode`, CHAT-501) and the room says "Saving…"
   until the settings subscription reports the mode; a failure says why and changes nothing. No keyword or global rule
   is touched.
 - The **Chat** view is laid out like a chat app: the rooms of every account on the left (spaces with their
@@ -2139,13 +2155,13 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   calendars, calendar trash, recovered notes and the file history of a vault that has no `.git` (with `.git` it is
   counted in the vault's `.git/`), and, when notes link media from outside the vault, **Outside media linked by this
   vault**: the files that are there, each once, with their size, and how many are not found or not set up (USE-026).
-  In a build with Matrix support, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
+  With the Matrix add-on installed, each Matrix account has **Matrix store of @you:server** (its encrypted store: room
   state, the cache of events, the keys and the cache of media), and a vault with saved chats shows **Chat archive:
   notes and the files they link** (the `type: chat-…` notes and the `z_media/` files they link, part of the vault's
   lines, CHAT-424, CHAT-427). Nothing in this part can be deleted here.
-- With Matrix support, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
+- With the Matrix add-on, each account has a **Matrix media cache** row among the caches (size, **Clear**): Clear empties
   the Matrix client's cache of pictures and files only, never the keys, the rooms or the sign-in (CHAT-426, CHAT-427).
-- With Matrix support, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
+- With the Matrix add-on, each Matrix account also has a **Matrix message cache** row (**Clear message cache**: the
   stored messages load from the server again; keys, notes and sign-in stay, CHAT-456, CHAT-457), and Settings → Data →
   "How long caches are kept" has a block **Matrix @you:server** per account (CHAT-451…CHAT-460): the limits of the media
   cache, **Forget the messages of rooms not opened for N days** (off by default), and **Archive history back to** (the
@@ -2170,6 +2186,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
   `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
   all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
+  `--overlay keys` shows the keys pressed (the last five chords, the vim mode and the command as it builds) at the bottom right of the window, for recordings and screen sharing; never typed text, nothing while a password is typed (KEY-082 to KEY-086).
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and

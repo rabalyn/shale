@@ -507,6 +507,10 @@ login-field-edit = Bearbeiten
 calendar-addon-missing = Dieser Kalender braucht das Add-on { $name }, das nicht installiert ist.
 calendar-addon-off = Dieser Kalender braucht das Add-on { $name }, das ausgeschaltet ist.
 
+# Matrix-Chat ohne sein Add-on (EXT-186, EXT-187)
+chat-addon-missing = Der Matrix-Chat braucht das Add-on { $name }, das nicht installiert ist.
+chat-addon-off = Der Matrix-Chat braucht das Add-on { $name }, das ausgeschaltet ist.
+
 # die Kalendereinstellungen und die Kalenderleiste (EXT-199, EXT-195, EXT-187)
 calendar-caldav-not-moved = Dieser Kalender wartet auf das CalDAV-Add-on: Er zieht dorthin um, wenn Shale mit installiertem und eingeschaltetem Add-on startet.
 calendar-pane-unavailable = Kalender, die jetzt nicht geladen werden können

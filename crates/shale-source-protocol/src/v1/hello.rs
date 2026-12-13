@@ -14,6 +14,9 @@ impl ProtocolVersion {
     /// The version this crate speaks.
     pub const CURRENT: ProtocolVersion = ProtocolVersion { major: 1, minor: 0 };
 
+    /// Protocol 1.2 (#1021, EXT-162): the chat additions. A side that speaks it lists it next to [`ProtocolVersion::CURRENT`] and 1.1 in its `hello`.
+    pub const V1_2: ProtocolVersion = ProtocolVersion { major: 1, minor: 2 };
+
     pub const fn new(major: u32, minor: u32) -> ProtocolVersion {
         ProtocolVersion { major, minor }
     }
@@ -113,6 +116,22 @@ pub mod feature {
     /// The manifest's `[[sinks]]` and the methods `sink/check`, `sink/push`, `sink/entries` and `sink/open` (EXT-132 to EXT-139, #1146).
     /// Used only when both sides list it; within a major it changes only by adding.
     pub const SINKS: &str = "sinks";
+
+    /// The chat timeline: `chat/open`, `chat/close`, `chat/paginate`, the `chat_event` payload, the room list and the notices (EXT-163, EXT-164, #1021).
+    pub const CHAT_TIMELINE: &str = "chat-timeline";
+    /// `chat/command` and its answers (EXT-165, #1021).
+    pub const CHAT_SEND: &str = "chat-send";
+    /// `chat/trust`: devices, verification, key backup and the recovery key (EXT-166, #1021).
+    pub const CHAT_TRUST: &str = "chat-trust";
+    /// Media and archive files by blob handle, and the archive requests (EXT-167, EXT-169, #1021).
+    pub const CHAT_MEDIA: &str = "chat-media";
+    /// `account/open` with the session secret for the add-on of that account only, and the flow step that hands the OAuth redirect back (EXT-168, EXT-171, #1021).
+    pub const SESSION_SECRET: &str = "session-secret";
+    /// `net/allow`: a host that appears at run time asks to be put on the account's list (EXT-172, #1021).
+    pub const NET_ALLOW: &str = "net-allow";
+
+    /// Every feature of 1.2, in the order of the rows. Each is used only when both sides list it (EXT-162).
+    pub const V1_2: [&str; 6] = [CHAT_TIMELINE, CHAT_SEND, CHAT_TRUST, CHAT_MEDIA, SESSION_SECRET, NET_ALLOW];
 
     /// The manifest's `[[engines]]` and the methods `engine/check` and `engine/compile`, answered with `engine/result` (EXT-220 to EXT-222, #1026, ADR-0073).
     /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.

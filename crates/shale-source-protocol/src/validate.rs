@@ -36,6 +36,24 @@ pub(crate) fn fail(field: &str, reason: impl Into<String>) -> ValidationError {
     ValidationError { field: field.to_string(), reason: reason.into() }
 }
 
+/// The most bytes of a media key (EXT-167): the address of a plain file, or the whole description of an encrypted one (its address, key, vector and hashes), which is
+/// several times the size of an id.
+pub const MAX_MEDIA_KEY: usize = 4096;
+
+/// A non-empty media key of at most [`MAX_MEDIA_KEY`] bytes without control characters.
+pub fn check_media_key(field: &str, key: &str) -> Result<(), ValidationError> {
+    if key.is_empty() {
+        return Err(fail(field, "is empty"));
+    }
+    if key.len() > MAX_MEDIA_KEY {
+        return Err(fail(field, format!("is longer than {MAX_MEDIA_KEY} bytes")));
+    }
+    if key.chars().any(char::is_control) {
+        return Err(fail(field, "has a control character"));
+    }
+    Ok(())
+}
+
 /// A non-empty id of at most [`MAX_ID`] bytes without control characters.
 pub fn check_id(field: &str, id: &str) -> Result<(), ValidationError> {
     if id.is_empty() {

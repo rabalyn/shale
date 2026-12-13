@@ -420,13 +420,10 @@ fn chat_529_an_upload_is_a_task_with_cancel_and_the_notify_change_is_a_task() {
     h.st.policy_applied(SendPolicy { exclude_insecure: true, ..Default::default() });
     h.frame(vec![]);
     assert_eq!(tasks(&h), [("Applying the setting…".to_string(), false)]);
-    #[cfg(feature = "matrix")]
-    {
-        s.push(ChatUpdate::Restarted);
-        h.frame(vec![]);
-        h.frame(vec![]);
-        assert!(tasks(&h).is_empty(), "{:?}", tasks(&h));
-    }
+    s.push(ChatUpdate::Account(AccountInfo { sync: SyncState::Syncing, ..AccountInfo::default() }));
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(tasks(&h).is_empty(), "{:?}", tasks(&h));
 }
 
 // spec: CHAT-529

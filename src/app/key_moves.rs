@@ -33,9 +33,27 @@ impl ShaleApp {
                     self.vim_page_key(a);
                 }
             }
+            // vim's jump list (EDIT-303): Ctrl+O shadows the quick switcher's second key, in the editor of a note only
+            for a in [KeyAction::NormalJumpBack, KeyAction::NormalJumpForward] {
+                if self.jump_keys_active(ui.ctx()) && ui.input_mut(|i| self.keymap.take(i, a)) {
+                    self.vim_jump_key(a);
+                }
+            }
             if ui.input_mut(|i| self.keymap.take(i, KeyAction::NormalAlternate)) {
                 self.swap_alternate();
             }
+        }
+    }
+
+    /// The editor of the open note has the keyboard in vim normal mode: the jump keys are its own (EDIT-303).
+    fn jump_keys_active(&self, ctx: &egui::Context) -> bool {
+        self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| matches!(t.view, super::View::Note(_)) && !t.reading && t.editor.vim_normal_keys(ctx))
+    }
+
+    /// A vim jump key (Ctrl+O, Ctrl+I or what they were given): the editor of the open note goes back or forward in its jump list.
+    pub(crate) fn vim_jump_key(&mut self, a: KeyAction) {
+        if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+            tab.editor.request_jump(a == KeyAction::NormalJumpBack);
         }
     }
 
@@ -62,6 +80,7 @@ impl ShaleApp {
                 self.focus_editor();
             }
             KeyAction::NormalPageDown | KeyAction::NormalPageUp | KeyAction::NormalHalfPageDown | KeyAction::NormalHalfPageUp => self.vim_page_key(a),
+            KeyAction::NormalJumpBack | KeyAction::NormalJumpForward => self.vim_jump_key(a),
             KeyAction::NormalFold => self.note_key(ctx, KeyAction::NoteFold),
             KeyAction::NormalUnfold => self.note_key(ctx, KeyAction::NoteUnfold),
             KeyAction::NormalFoldAll => self.note_key(ctx, KeyAction::NoteFoldAll),
@@ -133,8 +152,8 @@ impl ShaleApp {
     }
 }
 
-/// The keys of vim normal mode that [`ShaleApp::vim_view_key`] does: the pages (EDIT-294), the panes and the folds.
+/// The keys of vim normal mode that [`ShaleApp::vim_view_key`] does: the pages (EDIT-294), the jumps (EDIT-303), the panes and the folds.
 pub(crate) fn is_vim_view_key(a: KeyAction) -> bool {
     use KeyAction::*;
-    matches!(a, NormalPageDown | NormalPageUp | NormalHalfPageDown | NormalHalfPageUp | NormalPaneNext | NormalPanePrev | NormalFold | NormalUnfold | NormalFoldAll | NormalUnfoldAll)
+    matches!(a, NormalPageDown | NormalPageUp | NormalHalfPageDown | NormalHalfPageUp | NormalJumpBack | NormalJumpForward | NormalPaneNext | NormalPanePrev | NormalFold | NormalUnfold | NormalFoldAll | NormalUnfoldAll)
 }
