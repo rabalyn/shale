@@ -20,6 +20,38 @@ for the Backlinks panel (the default view).
 **Now:** a key costs the open note, not the vault. What is left is mostly frames (egui asks for about 3.5 per
 key) and the length of the note.
 
+### Results at a glance
+
+The same numbers as the tables below, drawn. Orange is before, blue is now, green dashed is a target. Where a
+table gives the range of two runs ("66 to 69"), the chart shows its middle.
+
+**A key, 0.8.2 against now.** A key is painted in about 9 to 11 ms instead of about 70 ms, and costs the main thread
+6 to 12 ms instead of about 120 ms. The dashed line is one frame at 144 Hz.
+
+![Key to first painted frame and main thread per key, 0.8.2 against now, for a short, a ticket and a long note](results-per-key.svg)
+
+**Where the cost went.** Instructions of the main thread per key after each round of changes (section 4):
+the fix of the vault search took the first and biggest step, the rounds after it took it down further.
+
+![Million instructions per key after each round of changes, for a short, a ticket and a long note, on a log axis](results-by-step.svg)
+
+**A window at rest, and the heavy views.** An unfocused window draws 10 frames in 120 s instead of 200. A focused
+window with the cursor in the note drew 314 frames on 0.8.2 and 278 on the finished branch; with the cursor
+that rests (section 4, "The cursor rests") it draws 16. The graph tab and the quick switcher cost about half or less.
+
+![Before and now: idle frames, the graph tab and the quick switcher](results-idle.svg)
+
+**Long notes in the window rig.** Instructions per key by the length of the note, before and after the long notes
+work (section 5). The cost still grows with the lines.
+
+![Million instructions per key by lines in the note, before and after the long notes work](results-instructions-by-lines.svg)
+
+**The windowed editor.** These are numbers of the `--bench` harness without drawing (sections 6.1 and 6.2); they are
+not comparable with the window rig of the charts above. A key now costs about the same from 1,000 lines up
+(3.2 to 4.5 ms); the key at 100,000 lines misses its target of 4 ms, the other three gates are met.
+
+![A key by lines in the note with the 4 ms target, and before and after against the targets](results-windowed.svg)
+
 Version 0.8.2 against the finished branch (`98f7dcdde`), in turns on one rig: 80 keys at 8 keys a second typed
 at the end of the note, outline, links and backlinks open, software drawing (section 2), two runs each (the
 range of both), load average 0.6 to 9. "First frame" is the time from the key to the first painted frame.
@@ -60,7 +92,7 @@ How to read it:
 - The frames per key of 0.8.2 are low because its main thread could not keep up with 8 keys a second.
 - The short note is at 9.2 ms and not at 6.9 ms because about three quarters of a frame in the rig is software
   drawing. Shale's own part of an unchanged frame is 3 to 10 M instructions. A real GPU was not measured.
-- The rework (section 6) will add its own column.
+- The rework (section 6) is measured with another tool, the `--bench` harness, so it has no column here; its numbers are in sections 6.1 and 6.2.
 
 ## 2. How it was measured
 
@@ -254,8 +286,8 @@ over a slice of the note removes all of them.
 
 ## 6. The rework: a windowed editor
 
-**Status: in progress, on the branch `dev/windowed-editor`. Its results are not in this note yet and will
-follow with it.** The decision is [ADR-0035](../decisions/0035-windowed-editor.md) (step 3; it is being set to Accepted on that branch) and issue
+**Status: in progress, on the branch `dev/windowed-editor`. The results so far are in sections 6.1 and 6.2; the
+rest will follow with it.** The decision is [ADR-0035](../decisions/0035-windowed-editor.md) (step 3; it is being set to Accepted on that branch) and issue
 [#399](https://github.com/rabalyn/shale/issues/399).
 
 **The idea.** Today the text box holds the whole note, and everything that works on the note works on all of it.
