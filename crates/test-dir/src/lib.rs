@@ -20,6 +20,12 @@ use std::time::Duration;
 /// Makes the names of the folders unique within this process (threads of one test binary).
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
+/// The longest path of a folder [`TestDir::for_sockets`] hands out. A unix socket path (`sun_path`) holds 108 bytes on Linux and 104 on
+/// macOS, the terminating NUL included, so at most 103 bytes remain for the whole path of a socket; of these, 60 are for the folder
+/// and 43 for what a test adds (a few folders and a socket name, like `run/agent/s.sock`).
+#[cfg(unix)]
+pub const SOCKET_FOLDER_MAX: usize = 60;
+
 /// The name of the file a process locks in its own folder (see [`TestDir::for_process`]).
 pub const ALIVE_FILE: &str = ".alive";
 
@@ -71,6 +77,27 @@ impl TestDir {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create the test folder");
         TestDir { root: path.clone(), path, keep: false }
+    }
+
+    /// A fresh folder whose path is short enough to bind a unix socket in it, or below it (a test that binds a socket itself, or starts a
+    /// program with `-a <socket>`): [`TestDir::new`] when the temp folder leaves room (at most [`SOCKET_FOLDER_MAX`] bytes), otherwise
+    /// a folder below `/tmp`, because a long `TMPDIR` (macOS: `/var/folders/…/T/`) makes `bind` fail with "path must be shorter than
+    /// SUN_LEN" (#1249). Removed when dropped like any [`TestDir`].
+    #[cfg(unix)]
+    pub fn for_sockets(tag: &str) -> TestDir {
+        TestDir::for_sockets_in(&std::env::temp_dir(), tag)
+    }
+
+    /// [`TestDir::for_sockets`] with the temp folder `temp` given, so that a test can pass a long one.
+    #[cfg(unix)]
+    pub fn for_sockets_in(temp: &Path, tag: &str) -> TestDir {
+        // the longest name `new_in` makes: `shale-<tag>-<pid, 10 digits>-<n, 5 digits>`
+        let name_len = "shale-".len() + tag.len() + 1 + 10 + 1 + 5;
+        if temp.as_os_str().len() + 1 + name_len <= SOCKET_FOLDER_MAX {
+            TestDir::new_in(temp, tag)
+        } else {
+            TestDir::new_in(Path::new("/tmp"), tag)
+        }
     }
 
     /// A folder called `name` inside a unique one (`<temp>/shale-<tag>-<pid>-<n>/<name>`), for a test
