@@ -324,3 +324,48 @@ fn ext_166_the_key_backup_changes_the_account_state_that_was_told_last() {
     let devices = notice_updates(&ChatNotice::Trust { update: ChatTrustUpdate::Devices { devices: vec![] } }, &mut last);
     assert_eq!(devices, vec![ChatUpdate::Trust(TrustUpdate::Devices(vec![]))]);
 }
+
+/// The code of a source file: without its tests (from the first `#[cfg(test)]` on) and without comment lines.
+fn code_of(source: &str) -> String {
+    let end = source.find("#[cfg(test)]").unwrap_or(source.len());
+    source[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+}
+
+/// The `.rs` files below `dir`, except the files that are only tests.
+fn host_sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            host_sources(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let name = path.file_name().unwrap().to_string_lossy();
+            if !(name == "tests.rs" || name == "testkit.rs" || name.ends_with("_tests.rs")) {
+                out.push(path);
+            }
+        }
+    }
+}
+
+// spec: CHAT-501, CHAT-100, CHAT-513
+#[test]
+fn chat_501_the_reading_files_of_the_host_issue_no_send_command() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = vec![];
+    host_sources(&root.join("extension").join("chat"), &mut files);
+    for name in ["backend.rs", "notify.rs", "rooms.rs", "timeline.rs"] {
+        files.push(root.join("chat").join(name));
+    }
+    host_sources(&root.join("chat").join("archive"), &mut files);
+    assert!(files.len() > 15, "the sources of the chat's reading are read ({})", files.len());
+    for path in files {
+        let name = path.strip_prefix(&root).unwrap().display().to_string().replace('\\', "/");
+        // the mapping to the wire is the one place of this folder that names the command: it turns the window's command into the add-on's
+        if name == "extension/chat/map.rs" {
+            continue;
+        }
+        let code = code_of(&std::fs::read_to_string(&path).unwrap());
+        // (`SendFile` and `SendThread` are other commands: only the name itself counts)
+        let names_send = code.match_indices("ChatCommand::Send").any(|(i, m)| !code[i + m.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'));
+        assert!(!names_send, "{name} names ChatCommand::Send: the window issues it, no source or archive file does (CHAT-501, CHAT-513)");
+    }
+}

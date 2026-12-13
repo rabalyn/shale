@@ -485,7 +485,7 @@ fn ext_170_a_helper_that_dies_gives_the_message_back_shows_the_account_as_not_co
     assert!(all.iter().any(|u| matches!(u, ChatUpdate::Account(a) if matches!(&a.sync, SyncState::Error(m) if m.contains("not running")))), "the account says it has no connection");
 }
 
-// spec: EXT-170
+// spec: EXT-170, CHAT-156
 #[test]
 fn ext_170_a_message_typed_before_the_account_is_open_waits_for_it_and_goes_first() {
     let rig = Rig::new("held");
@@ -805,4 +805,69 @@ fn ext_172_a_sign_in_is_never_cut_off_by_a_new_grant_and_one_that_needs_a_new_se
     assert_eq!(rig.restarts.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(seen.lock().unwrap().len(), 2);
     assert_eq!(seen.lock().unwrap()[1], (false, false), "the host was on the list already");
+}
+
+// spec: CHAT-156, EXT-170
+#[test]
+fn chat_156_the_updates_of_an_account_reach_the_source_of_that_account_only_and_its_commands_go_to_its_own_account() {
+    let rig = Rig::new("two-accounts");
+    let (mut one, mut two) = (rig.source("m1"), rig.source("m2"));
+    wait_for("both accounts to be open", || {
+        rig.pump();
+        one.poll();
+        two.poll();
+        one.is_open() && two.is_open()
+    });
+    let names = |updates: &[ChatUpdate]| -> Vec<String> {
+        updates
+            .iter()
+            .filter_map(|u| if let ChatUpdate::Rooms(d) = u { Some(d) } else { None })
+            .flatten()
+            .filter_map(|d| if let RoomDiff::Reset(list) = d { Some(list.iter().map(|r| r.name.clone()).collect::<Vec<_>>()) } else { None })
+            .flatten()
+            .collect()
+    };
+    rig.emit_rooms("m1", true, &[("!a:x", "Garden")]);
+    let got = collect(&rig, &mut one, "the rooms of the first account", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    assert_eq!(names(&got), ["Garden"]);
+    assert!(names(&two.poll()).is_empty(), "the other account's source hears nothing of it");
+    rig.emit_rooms("m2", true, &[("!b:x", "Cooking")]);
+    let got = collect(&rig, &mut two, "the rooms of the second account", |u| u.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
+    assert_eq!(names(&got), ["Cooking"]);
+    assert!(names(&one.poll()).is_empty(), "and the first one hears nothing of the second");
+    // the commands of each go to the add-on under their own account
+    one.command(ChatCommand::Send { room: "!a:x".into(), message: outgoing("for one") });
+    two.command(ChatCommand::Send { room: "!b:x".into(), message: outgoing("for two") });
+    wait_for("both commands", || {
+        rig.pump();
+        one.poll();
+        two.poll();
+        rig.fake.requests(CHAT_COMMAND).len() == 2
+    });
+    let mut sent: Vec<(String, String)> = rig.fake.requests(CHAT_COMMAND).into_iter().map(|p| serde_json::from_value::<shale_source_protocol::ChatCommandParams>(p).unwrap()).map(|p| (p.account, format!("{:?}", p.command))).collect();
+    sent.sort();
+    assert!(sent[0].0 == "m1" && sent[0].1.contains("!a:x") && sent[1].0 == "m2" && sent[1].1.contains("!b:x"), "{sent:?}");
+}
+
+// spec: CHAT-156
+#[test]
+fn chat_156_the_backend_tells_the_settings_of_the_accounts_only_and_the_chats_stay_out_of_them() {
+    let rig = Rig::new("settings-and-chats");
+    kept_session(&rig.addon, "s1");
+    let (b, _book) = backend(&rig, vec![row("s1")], Arc::new(|_| Ok(())));
+    b.account(AccountCmd::Restore);
+    let events = events_until(&b, "the accounts", |e| e.iter().any(|e| matches!(e, AccountEvent::Accounts(_))));
+    assert!(matches!(&events[0], AccountEvent::SignedIn { account, restored: true } if account.id == "s1"));
+    // what the chat of that account says goes to its inbox, and the settings hear none of it
+    rig.host.allow_account("s1");
+    rig.emit_rooms("s1", true, &[("!a:x", "Garden")]);
+    rig.emit(vec![(CHAT_UPDATE, json!({"account": "s1", "notice": serde_json::to_value(ChatNotice::Error { message: "boom".into() }).unwrap()}))]);
+    let mut waiting = 0;
+    wait_for("the chat to reach the inbox", || {
+        rig.pump();
+        waiting += rig.inbox.take("s1").items.len();
+        waiting >= 2
+    });
+    assert!(b.poll_accounts().is_empty(), "no chat update is an event of the settings");
+    session::clear(&rig.addon, "s1");
 }

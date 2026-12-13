@@ -117,7 +117,7 @@ fn ext_172_a_redirect_to_a_server_that_is_not_listed_is_refused_with_the_reason_
     assert!(!h.permits(&origin("https://evil.example.net")));
 }
 
-// spec: EXT-172, SEC-065
+// spec: EXT-172, SEC-065, SEC-066
 #[test]
 fn ext_172_the_first_try_fails_and_asks_after_a_yes_the_second_try_follows_and_after_a_no_it_fails_with_the_reason() {
     let grants = Recording::new(vec![]);
@@ -273,7 +273,7 @@ fn serve_with(replies: impl FnOnce(u16) -> Vec<String>) -> (u16, std::thread::Jo
     (port, thread)
 }
 
-// spec: EXT-172, SEC-066
+// spec: EXT-172, SEC-066, SEC-065
 #[test]
 fn ext_172_the_client_refuses_a_redirect_to_an_unlisted_server_and_says_so() {
     let (port, server) = serve(vec![redirect("https://elsewhere.example/x")]);
@@ -356,10 +356,88 @@ fn sec_065_the_servers_kept_from_an_earlier_start_are_allowed_with_no_lookup_and
     assert_eq!(guarded.service_urls(), vec!["https://other.example.org".to_string()]);
 }
 
-// spec: EXT-173
+// spec: EXT-173, SEC-065
 #[test]
 fn ext_173_the_name_of_a_server_not_on_the_list_is_not_resolved_by_the_direct_route() {
     let h = hosts("matrix.example.org");
     let why = runtime().block_on(resolve_listed(h, "elsewhere.example".to_string())).err().unwrap();
     assert!(why.contains("Matrix") && why.contains("elsewhere.example") && why.contains("not one of this account's servers"), "{why}");
+}
+
+/// The `.well-known` of a typed server that names `base` as the homeserver.
+fn well_known(base: &str) -> String {
+    json(&serde_json::json!({"m.homeserver": {"base_url": base}}))
+}
+
+// spec: SEC-065, EXT-172
+#[test]
+fn sec_065_a_well_known_that_names_another_homeserver_asks_and_allow_lets_the_next_login_use_it() {
+    let (port, server) = serve((0..2).map(|_| well_known("http://localhost:18008")).collect());
+    let typed = format!("http://127.0.0.1:{port}");
+    let rt = runtime();
+    // no: the program refuses the delegated server, so the login stops, in words that name it (the typed server was asked first)
+    let refusing = Recording::new(vec!["localhost"]);
+    let Err(words) = rt.block_on(guarded(&network_with(refusing.clone()), &typed, true, &[], true)) else { panic!("the login must stop") };
+    assert!(words.contains("localhost:18008") && words.contains("was refused"), "{words}");
+    assert_eq!(*refusing.asked.lock().unwrap(), vec![("127.0.0.1".to_string(), port), ("localhost".to_string(), 18008)], "the typed server, then the delegated one");
+    // yes: the next login goes on against the delegated server, which is on the list
+    let allowing = Recording::new(vec![]);
+    let (_, through) = rt.block_on(guarded(&network_with(allowing.clone()), &typed, true, &[], true)).unwrap();
+    assert!(through.hosts.permits(&origin("http://localhost:18008")));
+    assert_eq!(*allowing.asked.lock().unwrap(), vec![("127.0.0.1".to_string(), port), ("localhost".to_string(), 18008)]);
+    assert_eq!(server.join().unwrap().len(), 2);
+}
+
+// spec: SEC-065
+#[test]
+fn sec_065_a_well_known_that_names_the_typed_server_itself_asks_nothing() {
+    let (port, server) = serve_with(|port| vec![well_known(&format!("http://127.0.0.1:{port}"))]);
+    let typed = format!("http://127.0.0.1:{port}");
+    let grants = Recording::new(vec![]);
+    let (_, through) = runtime().block_on(guarded(&network_with(grants.clone()), &typed, true, &[], true)).unwrap();
+    assert!(through.hosts.permits(&origin(&typed)));
+    assert_eq!(*grants.asked.lock().unwrap(), vec![("127.0.0.1".to_string(), port)], "only the typed server was asked, once: the delegation is the same server");
+    assert!(grants.redirects.lock().unwrap().is_empty());
+    assert_eq!(server.join().unwrap().len(), 1);
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_a_307_of_a_request_without_a_body_goes_to_an_allowed_host_and_never_to_another() {
+    let grants = Recording::new(vec![]);
+    let h = Hosts::new("matrix.example.org", &network_with(grants.clone()), true).unwrap();
+    let rt = runtime();
+    rt.block_on(h.add_url("https://cdn.example.net")).unwrap();
+    let cdn = url("https://cdn.example.net/file");
+    for status in [307, 308] {
+        assert_eq!(rt.block_on(bodyless(async { h.judge_redirect(status, &previous(1), &cdn) })), Ok(()), "a download is sent again as it is");
+    }
+    // the same hop of a request that may carry data asks, and the question says so
+    assert!(h.judge_redirect(308, &previous(1), &cdn).unwrap_err().contains("carries data"));
+    assert!(grants.redirects.lock().unwrap().iter().any(|(host, _, _, with_body)| host == "cdn.example.net" && *with_body));
+    // an unlisted host asks even for a download, and nothing goes there meanwhile
+    let why = rt.block_on(bodyless(async { h.judge_redirect(307, &previous(1), &url("https://other.example.net/file")) })).unwrap_err();
+    assert!(why.contains("other.example.net") && why.contains("asks first"), "{why}");
+    assert!(!h.permits(&origin("https://other.example.net")));
+    assert!(grants.redirects.lock().unwrap().iter().any(|(host, _, _, with_body)| host == "other.example.net" && !*with_body), "the question about a download is no question about data");
+}
+
+// spec: SEC-066
+#[test]
+fn sec_066_refuse_is_the_default_and_a_no_is_told_with_its_reason_and_the_next_try_asks_again() {
+    let grants = Recording::new(vec![]);
+    let h = Hosts::new("matrix.example.org", &network_with(grants.clone()), true).unwrap();
+    let elsewhere = url("https://elsewhere.example/x");
+    // nobody answers: the request is refused, and the words say what to approve
+    let why = h.judge_redirect(302, &previous(1), &elsewhere).unwrap_err();
+    assert!(why.contains("elsewhere.example") && why.contains("asks first"), "{why}");
+    // a no: refused with its reason, and nothing is put on the list
+    grants.says("elsewhere.example", Redirect::Refused("the person said no to elsewhere.example".into()));
+    let why = h.judge_redirect(302, &previous(1), &elsewhere).unwrap_err();
+    assert!(why.contains("the person said no to elsewhere.example"), "{why}");
+    assert!(!h.permits(&origin("https://elsewhere.example")));
+    // the next try asks again (EXT-172): the program decides whether the question is posted anew
+    let asked = grants.redirects.lock().unwrap().len();
+    assert!(h.judge_redirect(302, &previous(1), &elsewhere).unwrap_err().contains("asks first"));
+    assert_eq!(grants.redirects.lock().unwrap().len(), asked + 1);
 }

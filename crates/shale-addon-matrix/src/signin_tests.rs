@@ -358,3 +358,82 @@ fn chat_227_a_store_with_an_open_file_is_noted_for_the_next_start_and_removed_th
     assert!(layout.finish_pending_removals().is_empty());
     assert!(!layout.store_dir("a1").exists() && !layout.root().join("a1.remove").exists(), "the next start removes it");
 }
+
+/// Hands over what a [`Handover`] holds and counts how often a session is asked for.
+struct Counting {
+    inner: Arc<Handover>,
+    loads: std::sync::atomic::AtomicUsize,
+}
+
+impl Sessions for Counting {
+    fn load(&self, account: &str) -> Result<Session, String> {
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        self.inner.load(account)
+    }
+
+    fn save(&self, account: &str, device_id: Option<&str>, session: &Session) -> Result<(), String> {
+        self.inner.save(account, device_id, session)
+    }
+
+    fn clear(&self, account: &str) {
+        self.inner.clear(account);
+    }
+}
+
+/// A hub over the folder of `dir`, in the state a restart finds: the account is signed in on the pretend server and the host holds its session.
+fn restarted_hub(dir: &TestDir, browser: &Arc<Browser>, sessions: Arc<dyn Sessions>) -> (hub::Hub, std::sync::mpsc::Receiver<Event>) {
+    let (events, seen) = std::sync::mpsc::channel();
+    let services = Services { sessions, browser: browser.clone(), net: Network::open(dir.path().to_path_buf()) };
+    (hub::Hub::new(root_of(dir), hub::Out { events, notify: Arc::new(|| {}) }, services, WAIT, true), seen)
+}
+
+fn current_thread() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+}
+
+// spec: CHAT-156
+#[test]
+fn chat_156_the_restore_of_an_accounts_client_is_one_at_a_time_and_a_second_ask_finds_the_first_ones_client() {
+    let (dir, _server, browser, window, account) = signed_in_fixture();
+    let handed = window.sessions.clone();
+    drop(window);
+    let counting = Arc::new(Counting { inner: handed, loads: std::sync::atomic::AtomicUsize::new(0) });
+    let (hub, _seen) = restarted_hub(&dir, &browser, counting.clone());
+    let record = root_of(&dir).find(&account.id).unwrap().unwrap();
+    // the chat and `Restore` both ask for the client of the account at start: two clients on one store would fight over it
+    let (a, b) = current_thread().block_on(futures_util::future::join(hub.client_of(&record), hub.client_of(&record)));
+    assert!(a.is_ok() && b.is_ok());
+    assert_eq!(counting.loads.load(Ordering::SeqCst), 1, "the session was read once: the second ask waited and found the client of the first");
+}
+
+// spec: CHAT-156
+#[test]
+fn chat_156_a_command_for_a_chat_that_is_not_running_is_answered_with_an_error() {
+    let dir = TestDir::new("matrix-chat-not-running");
+    let (hub, seen) = restarted_hub(&dir, &Browser::new(Browse::Nothing), Arc::new(Handover::new(Box::new(|_, _, _| {}))));
+    current_thread().block_on(hub.chat_command("nobody", crate::model::ChatCommand::Typing { room: "!r:x".into(), on: true }));
+    assert_eq!(seen.try_recv().unwrap(), Event::Chat { account: "nobody".into(), update: Box::new(crate::model::ChatUpdate::Error("This account's chat is not running.".into())) });
+}
+
+// spec: CHAT-156, CHAT-226, CHAT-227
+#[test]
+fn chat_156_sign_out_and_forget_locally_stop_the_chat_of_the_account_first() {
+    let (dir, server, browser, window, account) = signed_in_fixture();
+    let handed = window.sessions.clone();
+    drop(window);
+    let (hub, _seen) = restarted_hub(&dir, &browser, handed);
+    let record = root_of(&dir).find(&account.id).unwrap().unwrap();
+    let starting = || crate::chat_rt::Slot::Starting(Vec::new());
+    let rt = current_thread();
+    // sign-out: the chat is stopped before the server is asked, so it is gone even when the server cannot end the session and nothing else is removed
+    hub.chats.lock().unwrap().insert(account.id.clone(), starting());
+    server.state.logout_fails.store(true, Ordering::Relaxed);
+    assert!(rt.block_on(hub.sign_out(&record)).unwrap_err().contains("Nothing was removed"));
+    assert!(!hub.chats.lock().unwrap().contains_key(&account.id), "the chat was stopped first");
+    assert_eq!(root_of(&dir).accounts().unwrap().len(), 1, "and the account is still here");
+    // forget locally: the chat first, then the files
+    hub.chats.lock().unwrap().insert(account.id.clone(), starting());
+    rt.block_on(hub.forget_with_chat(&record)).unwrap();
+    assert!(!hub.chats.lock().unwrap().contains_key(&account.id));
+    assert_eq!(root_of(&dir).accounts().unwrap(), vec![]);
+}
