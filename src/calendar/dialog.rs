@@ -93,7 +93,8 @@ impl CalendarDialog {
             Ok(r) => r.and_then(|r| r),
             Err(TryRecvError::Disconnected) => Err(tr("calendar-find-lost")),
         };
-        let Some(Discovery { account, .. }) = self.discovering.take() else { return true };
+        let Some(done) = self.discovering.take() else { return true };
+        let account = done.account.clone();
         match r {
             Err(e) if e == STOPPED => self.message = Some(tr("calendar-find-stopped")),
             Ok(list) => {
