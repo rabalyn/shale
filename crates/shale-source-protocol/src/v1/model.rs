@@ -138,6 +138,9 @@ pub struct Manifest {
     /// The note templates of the add-on (EXT-127, TOML `[[templates]]`); an older host ignores the table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<TemplateDecl>,
+    /// The catalogue of template sets the add-on ships as package data (EXT-272, TOML `[catalogue]`); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalogue: Option<super::catalogue::CatalogueDecl>,
     /// The links the add-on asks the host to draw in its places (EXT-238, TOML `[[links]]`), as the raw entries: they are checked one by one by
     /// [`Manifest::read_links`] and never refuse the manifest (EXT-240); an older host ignores the table.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "super::links::link_entries")]
@@ -431,6 +434,7 @@ pub(crate) mod fixtures {
             importers: vec![],
             engines: vec![],
             templates: vec![],
+            catalogue: None,
             links: vec![],
             default_enabled: false,
             name: None,

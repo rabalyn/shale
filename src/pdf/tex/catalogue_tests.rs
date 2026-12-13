@@ -1,5 +1,5 @@
 //! The template catalogue test ground without a container (TEX-061, TEX-062, #706): what
-//! `tests/tex-catalogue/<id>/upstream.toml` says, the one thesis-shaped sample note every template
+//! `crates/shale-addon-latex/sets/<id>/upstream.toml` says, the one thesis-shaped sample note every template
 //! is exported with, and the filling of the fields of a kind. `catalogue_env_tests.rs` runs the
 //! export against the real LuaLaTeX.
 
@@ -10,14 +10,16 @@ use std::path::{Path, PathBuf};
 
 pub(super) use super::catalogue::{Expect, Upstream};
 
-/// `tests/tex-catalogue/`: the committed adapters.
+/// `crates/shale-addon-latex/sets/`: the committed adapters, which are the package data of the LaTeX add-on (EXT-272).
 pub(super) fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tex-catalogue")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/shale-addon-latex/sets")
 }
 
-/// The ids of the fixture folders under `root` (the ones with an `upstream.toml`), sorted.
+/// The ids of the fixture folders under `root` (the ones with an `upstream.toml` and a `set.toml`: TU Darmstadt's entry is no fixture), sorted.
 pub(super) fn fixture_ids(root: &Path) -> Vec<String> {
-    let mut ids: Vec<String> = std::fs::read_dir(root).map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().join("upstream.toml").is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    let mut ids: Vec<String> = std::fs::read_dir(root)
+        .map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().join("upstream.toml").is_file() && e.path().join("set.toml").is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
     ids.sort();
     ids
 }
@@ -442,7 +444,7 @@ fn tex_108_the_sample_has_a_sharp_s_in_its_last_heading_and_in_the_bibliography_
     }
 }
 
-/// The kind `kind_id` of the fixture `id`, read from `tests/tex-catalogue/`.
+/// The kind `kind_id` of the fixture `id`, read from `crates/shale-addon-latex/sets/`.
 fn fixture_kind(id: &str, kind_id: &str) -> KindManifest {
     let root = fixtures_dir();
     read_set(id, &root.join(id)).unwrap().kinds.into_iter().find(|(k, _)| k == kind_id).unwrap_or_else(|| panic!("{id} has no kind {kind_id}")).1

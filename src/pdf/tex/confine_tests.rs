@@ -5,6 +5,8 @@
 #[cfg(unix)]
 use super::compile::*;
 use super::confine::*;
+#[cfg(unix)]
+use crate::work_dir::WorkDir;
 
 // spec: SEC-037
 #[test]

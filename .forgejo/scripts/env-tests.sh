@@ -48,7 +48,7 @@
 #       repository, minutes, `tex_install`); the weekly run and release tags of the CI job set it too, not check tags (ADR-0021)
 #   env-tests.sh import-wanted <base> <head>
 #       prints "yes" or "no": whether the change touches the template import from the network
-#       (`assets/tex/sets/`, `src/pdf/tex/import*`, `archive*`, `sets*`, `tests/tex-env/`); only then
+#       (`assets/tex/sets/`, `crates/shale-addon-latex/sets/`, `src/pdf/tex/import*`, `archive*`, `sets*`, `tests/tex-env/`); only then
 #       scripts/land.sh sets SHALE_ENV_TESTS_TEX_IMPORT=yes, which makes `run` also download the
 #       pinned tuda-ci from GitHub and the newest from CTAN (`tex_import`, a few MB, seconds); only the
 #       weekly run and release tags of the CI job set it too, not check tags (ADR-0021)
@@ -288,7 +288,7 @@ EOF
 
   import-wanted)
     files=$(git diff --name-only "$2" "$3")
-    if printf '%s\n' "$files" | grep -Eq '^(assets/tex/sets/|src/pdf/tex/(import|archive|sets)|tests/tex-env/|\.forgejo/scripts/env-tests\.sh)'; then
+    if printf '%s\n' "$files" | grep -Eq '^(assets/tex/sets/|crates/shale-addon-latex/sets/|src/pdf/tex/(import|archive|sets)|tests/tex-env/|\.forgejo/scripts/env-tests\.sh)'; then
       echo yes
     else
       echo no

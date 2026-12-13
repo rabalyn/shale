@@ -5,7 +5,8 @@
 use super::confine;
 use super::engine::Engine;
 use super::fonts::{self, FontOverride};
-use super::proc::{self, Ending};
+use crate::proc_run::{self as proc, Ending};
+use crate::work_dir::WorkDir;
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
@@ -22,8 +23,6 @@ pub const RUN_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How many lines of the log a failure carries.
 const TAIL_LINES: usize = 40;
-
-pub use crate::work_dir::WorkDir;
 
 /// How to compile.
 #[derive(Clone, Debug)]

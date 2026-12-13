@@ -9,7 +9,7 @@ pub mod book;
 mod callout;
 pub mod catalogue;
 pub mod compile;
-mod confine;
+pub(crate) mod confine;
 mod ctan;
 pub mod dialog;
 pub mod engine;
@@ -19,7 +19,6 @@ mod inline;
 pub mod install;
 pub mod newdoc;
 pub mod newdoc_ui;
-pub(crate) use crate::proc_run as proc;
 pub mod sets;
 pub mod sets_ui;
 pub mod settings_ui;
@@ -39,6 +38,8 @@ mod board_tests;
 mod book_env_tests;
 #[cfg(test)]
 mod book_tests;
+#[cfg(test)]
+mod catalogue_addon_tests;
 #[cfg(test)]
 mod catalogue_env_tests;
 #[cfg(test)]

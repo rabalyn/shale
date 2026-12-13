@@ -1,0 +1,72 @@
+# The index of the template sets this add-on ships (EXT-272, #1239): which folders below `sets/` are entries of the catalogue, in the order the
+# host offers them (TU Darmstadt first, then the others by name). A folder that is not listed here is not offered (a test-ground fixture with no
+# licence to ship). Per entry: `kinds` are the files `<id>/kinds/<kind>.toml`, `wrappers` the files `<id>/tex/<name>`, `starters` the files
+# `<id>/starters/<name>` and `readme = true` the file `<id>/README.md`; `upstream.toml`, `catalogue.toml` and `settings.toml` are always read.
+# The host reads all of it as untrusted and limited (file names plain, no links, at most 64 entries, 256 KB a file, 4 MB in all).
+
+[[entries]]
+id = "tuda"
+kinds = ["pub", "report", "exercise", "thesis", "phd", "beamer", "letter", "poster", "sciposter", "leaflet", "announcement"]
+wrappers = []
+starters = []
+readme = true
+
+[[entries]]
+id = "hagenberg"
+kinds = ["thesis"]
+wrappers = ["hgb-shale.sty"]
+starters = ["refs.bib", "thesis.md"]
+
+[[entries]]
+id = "hsh-slides"
+kinds = ["beamer"]
+wrappers = ["hsh-slides.sty"]
+starters = ["beamer.md"]
+
+[[entries]]
+id = "hsh-thesis"
+kinds = ["thesis"]
+wrappers = ["hsh-thesis.sty"]
+starters = ["thesis.md"]
+
+[[entries]]
+id = "iodhbwm"
+kinds = ["thesis"]
+wrappers = ["iodhbwm-shale.sty"]
+starters = ["refs.bib", "thesis.md"]
+
+[[entries]]
+id = "kaobook"
+kinds = ["handout", "thesis"]
+wrappers = ["kaobook-shale.sty"]
+starters = ["handout.md", "refs.bib", "thesis.md"]
+
+[[entries]]
+id = "mitthesis"
+kinds = ["thesis"]
+wrappers = ["mitthesis-shale.sty"]
+starters = ["refs.bib", "thesis.md"]
+
+[[entries]]
+id = "scientific-thesis"
+kinds = ["thesis"]
+wrappers = ["sthesis-shale.sty"]
+starters = ["refs.bib", "thesis.md"]
+
+[[entries]]
+id = "tudothesis"
+kinds = ["thesis"]
+wrappers = []
+starters = ["refs.bib", "thesis.md"]
+
+[[entries]]
+id = "tudscr"
+kinds = ["thesis"]
+wrappers = ["tudscr-koma-compat.sty"]
+starters = ["refs.bib", "thesis.md"]
+
+[[entries]]
+id = "uni-stuttgart-dissertation"
+kinds = ["thesis"]
+wrappers = []
+starters = ["refs.bib", "thesis.md"]

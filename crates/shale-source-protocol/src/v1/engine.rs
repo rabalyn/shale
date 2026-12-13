@@ -6,11 +6,14 @@
 //! * [`EngineDecl`] is one `[[engines]]` entry (EXT-220); [`check_engines`] checks the whole table.
 //! * [`EngineCompile`] is the params of `engine/compile` and [`EngineResult`] its answer, the shape named `engine/result` (EXT-222).
 //! * [`EngineChecked`] is the answer of `engine/check` (EXT-221).
+//! * [`LatexOptions`] are what only a compile of a `latex` engine carries, and the result may then say more (EXT-267, EXT-268, #1239).
 
 use super::importers::{plain_part, MAX_LABEL};
+use super::model::Capabilities;
 use crate::validate::{check_id, check_key, check_len, check_text, fail, Validate, ValidationError, MAX_ID};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::path::{Component, Path};
 
 /// `engine/check` (host to helper): the engine's version and the fonts it brings (EXT-221).
 pub const ENGINE_CHECK: &str = "engine/check";
@@ -26,6 +29,13 @@ pub const ENGINE_METHODS: [&str; 3] = [ENGINE_CHECK, ENGINE_COMPILE, ENGINE_RESU
 pub const OUT_FILE: &str = "out.pdf";
 /// The name of the file the host puts the document to compile in, in the input folder (EXT-223).
 pub const MAIN_TYPST: &str = "main.typ";
+
+/// The name of the file the host puts a LaTeX document to compile in, in the input folder (EXT-267).
+pub const MAIN_LATEX: &str = "main.tex";
+/// The log a `latex` engine may leave in its output folder besides `out.pdf`, for the failure view (EXT-268).
+pub const LOG_FILE: &str = "main.log";
+/// The most bytes of [`LOG_FILE`]; the host checks the size of the file against it (EXT-268).
+pub const MAX_LOG_BYTES: u64 = 2 << 20;
 
 /// How many `[[engines]]` a manifest may declare (EXT-220).
 pub const MAX_ENGINES: usize = 4;
@@ -46,6 +56,19 @@ pub const MAX_OPTIONS: usize = 32;
 /// The most bytes of `options` of a compile as JSON (EXT-222).
 pub const MAX_OPTIONS_BYTES: usize = 4096;
 
+/// The most runs of LuaLaTeX one compile may make, and the default (EXT-268).
+pub const MAX_LATEX_RUNS: u8 = 4;
+/// The limit of one run of the TeX programs when `run_seconds` is not given, in seconds (EXT-268).
+pub const DEFAULT_RUN_SECONDS: u64 = 120;
+/// The ceiling of `run_seconds` in seconds (EXT-268).
+pub const MAX_RUN_SECONDS: u64 = 300;
+/// The most lines of `font_overrides` (EXT-268).
+pub const MAX_FONT_OVERRIDES: usize = 16;
+/// The longest line of `font_overrides`, in characters (EXT-268).
+pub const MAX_FONT_OVERRIDE_LINE: usize = 256;
+/// The most entries of `tex_trees` (EXT-268).
+pub const MAX_TEX_TREES: usize = 16;
+
 /// The wall time a run has when nothing more specific is asked: the 60 seconds of SEC-089.
 pub const DEFAULT_WALL_SECONDS: u64 = 60;
 /// The ceiling of `wall_seconds` of a manifest (EXT-220); a larger value makes the manifest invalid.
@@ -63,9 +86,10 @@ open_enum! {
 }
 
 open_enum! {
-    /// What an engine takes (EXT-220): only `typst` is known.
+    /// What an engine takes (EXT-220, EXT-267): `typst` and `latex` are known.
     EngineAccepts {
         Typst = "typst",
+        Latex = "latex",
     }
 }
 
@@ -112,8 +136,8 @@ impl Validate for EngineDecl {
         if self.output != EngineOutput::Pdf {
             return Err(fail("engines.output", format!("{:?} is not an output this Shale knows (only \"pdf\")", self.output.as_str())));
         }
-        if self.accepts != EngineAccepts::Typst {
-            return Err(fail("engines.accepts", format!("{:?} is not an input this Shale knows (only \"typst\")", self.accepts.as_str())));
+        if matches!(self.accepts, EngineAccepts::Other(_)) {
+            return Err(fail("engines.accepts", format!("{:?} is not an input this Shale knows (only \"typst\" and \"latex\")", self.accepts.as_str())));
         }
         self.limits.check("engines.limits")
     }
@@ -131,9 +155,89 @@ pub fn check_engines(list: &[EngineDecl]) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// The capability `programs` of a manifest with engines (EXT-267): it is allowed only when every engine accepts `latex`, and then it means that the TeX bin folder
+/// and the TeX trees are in the helper's read set. A manifest without engines is not the business of this check.
+pub fn check_engine_programs(capabilities: &Capabilities, engines: &[EngineDecl]) -> Result<(), ValidationError> {
+    if capabilities.programs && engines.iter().any(|e| e.accepts != EngineAccepts::Latex) {
+        return Err(fail("capabilities.programs", "is allowed for an engine only when it accepts \"latex\""));
+    }
+    Ok(())
+}
+
 /// The key of the background task of a compile of `addon/engine` (EXT-225), the name `tasks/cancel` carries.
 pub fn compile_task_key(addon: &str, engine: &str) -> String {
     format!("{addon}/{engine}-compile")
+}
+
+/// What only a compile of a `latex` engine carries (EXT-268): how the TeX programs are run and where they are. A field that is not listed here is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LatexOptions {
+    /// The most runs of LuaLaTeX, 1 to [`MAX_LATEX_RUNS`]; none means [`MAX_LATEX_RUNS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_runs: Option<u8>,
+    /// The limit of one run of a TeX program in seconds, 1 to [`MAX_RUN_SECONDS`]; none means [`DEFAULT_RUN_SECONDS`]. The helper enforces it; `wall_seconds` still ends the whole compile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_seconds: Option<u64>,
+    /// Lines of the font setup the host asks for when a compile is repeated with other fonts: at most [`MAX_FONT_OVERRIDES`] lines of at most
+    /// [`MAX_FONT_OVERRIDE_LINE`] characters, each without a control character.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub font_overrides: Vec<String>,
+    /// The folder of the TeX programs: one absolute path without `..`, which the helper puts in front of its PATH.
+    pub tex_bin: String,
+    /// The TeX trees (the folders `kpsewhich` names): at most [`MAX_TEX_TREES`] absolute paths without `..`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tex_trees: Vec<String>,
+}
+
+impl LatexOptions {
+    /// The options with the folder of the TeX programs and every other field at its default.
+    pub fn new(tex_bin: &str) -> LatexOptions {
+        LatexOptions { max_runs: None, run_seconds: None, font_overrides: Vec::new(), tex_bin: tex_bin.to_string(), tex_trees: Vec::new() }
+    }
+
+    /// The most runs of LuaLaTeX of this compile.
+    pub fn runs(&self) -> u8 {
+        self.max_runs.unwrap_or(MAX_LATEX_RUNS)
+    }
+
+    /// The limit of one run in seconds.
+    pub fn run_limit_seconds(&self) -> u64 {
+        self.run_seconds.unwrap_or(DEFAULT_RUN_SECONDS)
+    }
+
+    fn check(&self) -> Result<(), ValidationError> {
+        if let Some(n) = self.max_runs {
+            if n == 0 || n > MAX_LATEX_RUNS {
+                return Err(fail("compile.latex.max_runs", format!("is {n}, which is not between 1 and {MAX_LATEX_RUNS}")));
+            }
+        }
+        if let Some(n) = self.run_seconds {
+            if n == 0 || n > MAX_RUN_SECONDS {
+                return Err(fail("compile.latex.run_seconds", format!("is {n}, which is not between 1 and {MAX_RUN_SECONDS}")));
+            }
+        }
+        check_len("compile.latex.font_overrides", self.font_overrides.len(), MAX_FONT_OVERRIDES)?;
+        if self.font_overrides.iter().any(|l| l.is_empty() || l.chars().count() > MAX_FONT_OVERRIDE_LINE || l.chars().any(char::is_control)) {
+            return Err(fail("compile.latex.font_overrides", format!("has an empty line, a line longer than {MAX_FONT_OVERRIDE_LINE} characters or a control character")));
+        }
+        check_absolute("compile.latex.tex_bin", &self.tex_bin)?;
+        check_len("compile.latex.tex_trees", self.tex_trees.len(), MAX_TEX_TREES)?;
+        self.tex_trees.iter().try_for_each(|t| check_absolute("compile.latex.tex_trees", t))
+    }
+}
+
+/// An absolute path of this system without a `..` part and without a control character.
+fn check_absolute(field: &str, path: &str) -> Result<(), ValidationError> {
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return Err(fail(field, "is empty or has a control character"));
+    }
+    check_text(field, path, MAX_ID * 4)?;
+    let p = Path::new(path);
+    if !p.is_absolute() || p.components().any(|c| c == Component::ParentDir) {
+        return Err(fail(field, "is not an absolute path without \"..\""));
+    }
+    Ok(())
 }
 
 /// The params of `engine/compile` (EXT-222). The folders are the host's: `in_dir` is read-only, `out_dir` is the run's own and the only place the helper writes.
@@ -157,6 +261,13 @@ pub struct EngineCompile {
     /// [`MAX_OPTIONS_BYTES`] bytes as JSON.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub options: Map<String, Value>,
+    /// The options of a `latex` compile (EXT-268); a compile for another engine has none ([`EngineCompile::validate_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latex: Option<LatexOptions>,
+    /// The writable scratch folder of a `latex` compile (EXT-269): next to the output folder, the host's own and removed by it with the run. The helper writes the aux files, the log
+    /// and the reruns there and copies its font cache there, because the input folder stays read-only. A compile for another engine has none ([`EngineCompile::validate_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_dir: Option<String>,
 }
 
 impl EngineCompile {
@@ -172,6 +283,22 @@ impl EngineCompile {
             max_pages: limits.max_pages,
             max_bytes: limits.max_bytes,
             options: Map::new(),
+            latex: None,
+            scratch_dir: None,
+        }
+    }
+
+    /// The checks of [`Validate`] and that the options fit the engine's input: a `typst` compile has no `latex` options, a `latex` compile has them (EXT-268).
+    pub fn validate_for(&self, accepts: &EngineAccepts) -> Result<(), ValidationError> {
+        self.validate()?;
+        if self.scratch_dir.is_some() && *accepts != EngineAccepts::Latex {
+            return Err(fail("compile.scratch_dir", "is only for an engine that accepts \"latex\""));
+        }
+        match (accepts, &self.latex) {
+            (EngineAccepts::Latex, None) => Err(fail("compile.latex", "is missing for an engine that accepts \"latex\"")),
+            (EngineAccepts::Latex, Some(_)) => Ok(()),
+            (_, Some(_)) => Err(fail("compile.latex", "is only for an engine that accepts \"latex\"")),
+            (_, None) => Ok(()),
         }
     }
 }
@@ -190,7 +317,8 @@ impl Validate for EngineCompile {
         check_id("compile.run", &self.run)?;
         plain_part("compile.engine", &self.engine)?;
         check_entry("compile.entry", &self.entry)?;
-        for (field, dir) in [("compile.in_dir", &self.in_dir), ("compile.out_dir", &self.out_dir)] {
+        let scratch = self.scratch_dir.as_ref().map(|d| ("compile.scratch_dir", d));
+        for (field, dir) in [("compile.in_dir", &self.in_dir), ("compile.out_dir", &self.out_dir)].into_iter().chain(scratch) {
             if dir.is_empty() || dir.chars().any(char::is_control) {
                 return Err(fail(field, "is empty or has a control character"));
             }
@@ -203,7 +331,7 @@ impl Validate for EngineCompile {
         if serde_json::to_string(&self.options).is_ok_and(|text| text.len() > MAX_OPTIONS_BYTES) {
             return Err(fail("compile.options", format!("is longer than {MAX_OPTIONS_BYTES} bytes")));
         }
-        Ok(())
+        self.latex.as_ref().map_or(Ok(()), LatexOptions::check)
     }
 }
 
@@ -241,6 +369,9 @@ pub struct Diagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
     pub text: String,
+    /// The file a `latex` engine could not find (`x.sty`): a plain file name, so that the host can offer the package (EXT-268).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
 }
 
 /// The answer of `engine/compile`, the message `engine/result` (EXT-222). The PDF itself does not travel in it: it stays in the output folder as `out.pdf`,
@@ -257,17 +388,30 @@ pub struct EngineResult {
     /// `["out.pdf"]` for `done`, empty for the other outcomes.
     #[serde(default)]
     pub files: Vec<String>,
+    /// How many runs of LuaLaTeX the compile made, 1 to [`MAX_LATEX_RUNS`]; only a `latex` engine says it (EXT-268).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<u8>,
+    /// Whether the compile built the font cache, which takes long the first time; only a `latex` engine says it (EXT-268).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_cache_built: Option<bool>,
 }
 
 impl EngineResult {
     /// A failed compile with one error text and no file.
     pub fn failed(text: &str) -> EngineResult {
-        EngineResult { outcome: EngineOutcome::Failed, pages: None, diagnostics: vec![Diagnostic { level: DiagnosticLevel::Error, file: None, line: None, text: text.to_string() }], files: Vec::new() }
+        EngineResult {
+            outcome: EngineOutcome::Failed,
+            pages: None,
+            diagnostics: vec![Diagnostic { level: DiagnosticLevel::Error, file: None, line: None, text: text.to_string(), missing: None }],
+            files: Vec::new(),
+            runs: None,
+            font_cache_built: None,
+        }
     }
 
     /// A finished compile of `pages` pages with `out.pdf` in the output folder.
     pub fn done(pages: u32, diagnostics: Vec<Diagnostic>) -> EngineResult {
-        EngineResult { outcome: EngineOutcome::Done, pages: Some(pages), diagnostics, files: vec![OUT_FILE.to_string()] }
+        EngineResult { outcome: EngineOutcome::Done, pages: Some(pages), diagnostics, files: vec![OUT_FILE.to_string()], runs: None, font_cache_built: None }
     }
 
     /// The result with `f` applied to every text the helper wrote (each diagnostic's text and file): the host passes `remote_text` here (EXT-017, EXT-222).
@@ -296,25 +440,56 @@ impl Validate for Diagnostic {
         if self.line == Some(0) {
             return Err(fail("diagnostic.line", "counts from 1"));
         }
+        if let Some(missing) = &self.missing {
+            check_entry("diagnostic.missing", missing)?;
+        }
         Ok(())
     }
 }
 
-impl Validate for EngineResult {
-    fn validate(&self) -> Result<(), ValidationError> {
+impl EngineResult {
+    /// The checks of [`Validate`] for the result of an engine that accepts `accepts`: only a `latex` engine may name `main.log` among its files, say `runs` and
+    /// `font_cache_built`, or put `missing` in a diagnostic (EXT-268).
+    pub fn validate_for(&self, accepts: &EngineAccepts) -> Result<(), ValidationError> {
+        self.check(*accepts == EngineAccepts::Latex)
+    }
+
+    fn check(&self, latex: bool) -> Result<(), ValidationError> {
         if let EngineOutcome::Other(o) = &self.outcome {
             return Err(fail("result.outcome", format!("{o:?} is not done, failed, cancelled or limit")));
         }
         check_len("result.diagnostics", self.diagnostics.len(), MAX_DIAGNOSTICS)?;
         self.diagnostics.iter().try_for_each(Validate::validate)?;
-        if let Some(bad) = self.files.iter().find(|f| f.as_str() != OUT_FILE) {
-            return Err(fail("result.files", format!("{bad:?} is not a file an engine may leave (only {OUT_FILE:?})")));
+        if !latex {
+            if self.diagnostics.iter().any(|d| d.missing.is_some()) {
+                return Err(fail("diagnostic.missing", "is only for an engine that accepts \"latex\""));
+            }
+            if self.runs.is_some() || self.font_cache_built.is_some() {
+                return Err(fail("result.runs", "and font_cache_built are only for an engine that accepts \"latex\""));
+            }
         }
-        let wanted = usize::from(self.outcome == EngineOutcome::Done);
-        if self.files.len() != wanted {
-            return Err(fail("result.files", if wanted == 1 { format!("a done compile has exactly one file, {OUT_FILE}") } else { "only a done compile has a file".to_string() }));
+        if self.runs.is_some_and(|n| n == 0 || n > MAX_LATEX_RUNS) {
+            return Err(fail("result.runs", format!("is not between 1 and {MAX_LATEX_RUNS}")));
+        }
+        if let Some(bad) = self.files.iter().find(|f| f.as_str() != OUT_FILE && !(latex && f.as_str() == LOG_FILE)) {
+            return Err(fail("result.files", if latex { format!("{bad:?} is not a file an engine may leave (only {OUT_FILE:?} and {LOG_FILE:?})") } else { format!("{bad:?} is not a file an engine may leave (only {OUT_FILE:?})") }));
+        }
+        let pdfs = self.files.iter().filter(|f| f.as_str() == OUT_FILE).count();
+        let logs = self.files.len() - pdfs;
+        if pdfs != usize::from(self.outcome == EngineOutcome::Done) {
+            return Err(fail("result.files", if self.outcome == EngineOutcome::Done { format!("a done compile has exactly one {OUT_FILE}") } else { "only a done compile has a file".to_string() }));
+        }
+        if logs > 1 {
+            return Err(fail("result.files", format!("names {LOG_FILE} twice")));
         }
         Ok(())
+    }
+}
+
+impl Validate for EngineResult {
+    /// The checks for an engine that accepts `typst`; [`EngineResult::validate_for`] knows the other kinds.
+    fn validate(&self) -> Result<(), ValidationError> {
+        self.check(false)
     }
 }
 
