@@ -170,13 +170,13 @@ fn sec_066_this_is_the_new_address_moves_the_homeserver_of_a_matrix_account() {
     let record = Record { id: "sec066-app".into(), user_id: "@a:x.org".into(), device_id: "D".into(), homeserver: "https://old994m.example/".into(), method: Method::Sso, client_id: None, hosts: Vec::new() };
     layout.save(&record).unwrap();
     // a 307 with a body on the account's homeserver: only the new address lets it go
-    w.ask("matrix/sec066-app", "https://old994m.example/", "https://new994m.example/", true);
+    w.ask("addon/matrix/sec066-app", "https://old994m.example/", "https://new994m.example/", true);
     assert!(w.shown(NEW_ADDRESS) && !w.shown("Allow redirects to new994m.example for this connector"));
     w.click(NEW_ADDRESS);
     assert_eq!(layout.find("sec066-app").unwrap().unwrap().homeserver, "https://new994m.example/", "the account's homeserver moved");
     assert!(connector_hosts::pending().is_none());
     // a server that is no account's homeserver cannot be moved
-    w.ask("matrix/sec066-app", "https://other994m.example/", "https://x994m.example/", true);
+    w.ask("addon/matrix/sec066-app", "https://other994m.example/", "https://x994m.example/", true);
     w.click(NEW_ADDRESS);
     assert!(connector_hosts::pending().is_some(), "the disabled button answered nothing");
     w.click(REFUSE);
