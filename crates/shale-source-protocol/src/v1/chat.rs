@@ -483,6 +483,8 @@ impl ChatRoom {
             counts: Counts { total: summary.members, unread },
             caps: CollectionCaps { read: true, write: true, create: false },
             sync_token: None,
+            color: None,
+            url: None,
         };
         ChatRoom { collection, summary }
     }
