@@ -1,5 +1,5 @@
 //! Which launcher an add-on gets on this system (EXT-107, #1046): a child process in the sandbox of EXT-031 on Linux, and for the
-//! first-party add-on that is linked into the build (`shale-addon-zammad`) the in-process transport on Windows and macOS until their
+//! first-party add-ons that are linked into the build (`shale-addon-zammad`, `shale-addon-caldav`) the in-process transport on Windows and macOS until their
 //! sandboxes are verified for it (temporary, #1046). The behaviour of the add-on is the same in both.
 
 use super::Launchers;
@@ -36,13 +36,13 @@ impl Launchers for Processes {
     }
 }
 
-/// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux (EXT-107), the Zammad add-on
+/// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux (EXT-107), the Zammad and CalDAV add-ons
 /// on Windows and macOS (temporary, #1046). The XWiki sink, the DokuWiki importer and the Typst engine run in process there too, each by its own launcher below.
 #[cfg(any(test, windows, target_os = "macos"))]
 pub fn in_process_ids() -> &'static [&'static str] {
     #[cfg(any(windows, target_os = "macos"))]
     {
-        &[shale_addon_zammad::ID]
+        &[shale_addon_zammad::ID, shale_addon_caldav::ID]
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -64,6 +64,13 @@ impl Launchers for Mixed {
             return self.processes.launcher(id, helper, caps);
         }
         let dir = crate::extension::launch::work_dir(&self.processes.data_root, id);
+        if id == shale_addon_caldav::ID {
+            return Ok(Box::new(crate::extension::launch::InProcessLauncher::new(move |mut end| {
+                if let Err(e) = shale_addon_caldav::server::serve(&mut end) {
+                    tracing::warn!("the CalDAV add-on ended: {e}");
+                }
+            })));
+        }
         Ok(Box::new(crate::extension::launch::InProcessLauncher::new(move |mut end| {
             let _ = std::fs::create_dir_all(&dir);
             if let Err(e) = shale_addon_zammad::server::serve(&mut end, &dir) {
@@ -131,7 +138,7 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert!(in_process_ids().is_empty(), "no fallback to in process on Linux");
         } else if cfg!(any(windows, target_os = "macos")) {
-            assert_eq!(in_process_ids(), ["zammad"]);
+            assert_eq!(in_process_ids(), ["zammad", "caldav"]);
         }
     }
 

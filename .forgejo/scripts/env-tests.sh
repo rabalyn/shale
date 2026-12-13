@@ -360,12 +360,13 @@ EOF
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-$all_suites}
-    need_caldav=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no
+    need_caldav=no; need_caldav_helper=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_ui=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
         extension_env) need_ext=yes ;;
         calendar::env_tests) need_caldav=yes ;;
+        addon_caldav::env_tests) need_caldav=yes; need_caldav_helper=yes ;;
         mail_env) need_mail=yes ;;
         forgejo_env) need_forgejo=yes ;;
         tex_env) need_tex=yes ;;
@@ -595,6 +596,16 @@ EOF
       if ! cargo build --locked -p shale-addon-zammad > "$wd/zammad-helper-build.log" 2>&1; then
         cat "$wd/zammad-helper-build.log"
         echo "the build of the helper shale-source-zammad failed: no suite was started" >&2
+        exit 1
+      fi
+    fi
+
+    # the CalDAV suite does the same with `shale-source-caldav` (EXT-198)
+    if [ "$need_caldav_helper" = yes ]; then
+      echo "Building the CalDAV helper: cargo build --locked -p shale-addon-caldav"
+      if ! cargo build --locked -p shale-addon-caldav > "$wd/caldav-helper-build.log" 2>&1; then
+        cat "$wd/caldav-helper-build.log"
+        echo "the build of the helper shale-source-caldav failed: no suite was started" >&2
         exit 1
       fi
     fi
