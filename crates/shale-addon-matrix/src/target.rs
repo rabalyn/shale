@@ -91,6 +91,6 @@ mod tests {
             assert!(why.contains("https://") && why.contains("never signs in over an unencrypted connection"), "{local}: {why}");
         }
         // the whole sign-in path of the window passes `false`: its configuration has no way to turn this on
-        assert!(!crate::matrix::Config::default().allow_local_http());
+        assert!(!crate::Config::new(std::path::PathBuf::new(), crate::testkit::services(std::path::Path::new(""))).allow_local_http());
     }
 }

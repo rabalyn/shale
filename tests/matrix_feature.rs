@@ -40,19 +40,24 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 fn chat_001_the_matrix_client_is_a_default_cargo_feature_that_a_build_can_leave_out() {
     let cargo = read("Cargo.toml");
     let features = table(&cargo, "features");
-    assert!(features.contains("matrix = [\"dep:matrix-sdk\", \"dep:matrix-sdk-base\", \"dep:matrix-sdk-ui\", \"dep:futures-util\", \"dep:tokio\", \"dep:mime\"]"), "{features}");
+    assert!(features.contains("matrix = [\"dep:shale-addon-matrix\", \"dep:tokio\"]"), "{features}");
     assert!(features.contains("default = [\"matrix\"]"), "the Matrix client is on by default (#843); the Typst feature is gone, the compiler is the Typst add-on (ADR-0073)");
     let deps = table(&cargo, "dependencies");
-    for krate in ["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui", "futures-util", "tokio"] {
+    for krate in ["shale-addon-matrix", "tokio"] {
         let line = declaration(&deps, krate);
-        assert!(line.contains("optional = true") && line.contains("default-features = false"), "{line}");
+        assert!(line.contains("optional = true"), "{line}");
     }
-    let sdk = declaration(&deps, "matrix-sdk");
+    // the client is the add-on's crate (EXT-178): the SDK is its dependency, not the program's
+    for krate in ["matrix-sdk", "matrix-sdk-base", "matrix-sdk-ui"] {
+        assert!(!deps.lines().any(|l| l.starts_with(&format!("{krate} = "))), "{krate} belongs to the add-on's crate");
+    }
+    let addon = read("crates/shale-addon-matrix/Cargo.toml");
+    let sdk = declaration(&addon, "matrix-sdk");
     for wanted in ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] {
         assert!(sdk.contains(&format!("\"{wanted}\"")), "matrix-sdk needs {wanted}: {sdk}");
     }
     // the timelines come from matrix-sdk-ui, with TLS from aws-lc-rs only (CHAT-150)
-    let ui = declaration(&deps, "matrix-sdk-ui");
+    let ui = declaration(&addon, "matrix-sdk-ui");
     assert!(ui.contains("\"rustls-aws-lc-rs\""), "{ui}");
     // the module exists only with the feature
     let main = read("src/main.rs");

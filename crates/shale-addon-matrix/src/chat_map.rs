@@ -1,5 +1,5 @@
 //! What the SDK shows, as the chat model (CHAT-150, #761): the conversion of rooms, timeline items and the diffs of a
-//! timeline onto `chat::{RoomSummary, TimelineItem, TimelineDiff}`.
+//! timeline onto [`RoomSummary`] and [`TimelineDiff`] (the window's day dividers are not made here: the host makes them from the times, EXT-164).
 //!
 //! Nothing here needs a server: `chat_sdk` reads the SDK's types into the small plain "raw" types of this file (the
 //! one place that touches the SDK's item types), and everything that decides something, in the order of things
@@ -7,8 +7,8 @@
 //! not shown, like the read marker) becomes diffs by position of the shown ones, how a reason a message cannot be read
 //! is worded, what a membership line says. So the tests build raw items and SDK diffs by hand.
 
-use crate::chat::notify::NotifyMode;
-use crate::chat::{Attachment, Change, ChangeKind, Content, Encryption, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, SendState, Sender, Shield, ThreadSummary, TimelineDiff, TimelineItem, UtdReason};
+use crate::model::NotifyMode;
+use crate::model::{Attachment, Change, ChangeKind, Content, Encryption, EventItem, MediaKey, Message, MsgKind, Reaction, ReplyTo, RoomKind, RoomSummary, SendState, Sender, Shield, ThreadSummary, TimelineDiff, UtdReason};
 use matrix_sdk_base::crypto::types::events::UtdCause;
 use matrix_sdk_ui::eyeball_im::VectorDiff;
 
@@ -25,7 +25,7 @@ impl RawPerson {
     /// What the window shows: the name, else the part of the user ID before the colon (`@ada:x.org` → `ada`).
     pub fn shown(&self) -> String {
         // no line breaks, zero-width or direction-changing characters in a name (SEC-042)
-        let name = self.name.as_deref().map(crate::remote_text::plain_name).filter(|n| !n.is_empty());
+        let name = self.name.as_deref().map(crate::text::plain_name).filter(|n| !n.is_empty());
         name.unwrap_or_else(|| self.user_id.trim_start_matches('@').split(':').next().unwrap_or_default().to_string())
     }
 }
@@ -296,12 +296,12 @@ fn message(raw: RawMessage) -> Message {
     }
 }
 
-/// The item of an SDK item, or None when the window shows nothing for it.
-pub fn item(raw: RawItem, ctx: &Ctx<'_>) -> Option<TimelineItem> {
+/// The event of an SDK item, or None when the window shows nothing for it. A day divider is none: it is not sent, the host draws its own from the
+/// events' times (EXT-164), so the positions of the diffs count events only.
+pub fn item(raw: RawItem, ctx: &Ctx<'_>) -> Option<EventItem> {
     match raw {
-        RawItem::Hidden => None,
-        RawItem::DayDivider(ms) => Some(TimelineItem::DayDivider(ms.div_euclid(1000))),
-        RawItem::Event(e) => event(*e, ctx).map(|e| TimelineItem::Event(Box::new(e))),
+        RawItem::Hidden | RawItem::DayDivider(_) => None,
+        RawItem::Event(e) => event(*e, ctx),
     }
 }
 
@@ -347,10 +347,10 @@ impl DiffMapper {
     }
 
     /// The diffs of one SDK diff, whose items have been converted already (None: not shown).
-    pub fn apply(&mut self, diff: VectorDiff<Option<TimelineItem>>) -> Vec<TimelineDiff> {
+    pub fn apply(&mut self, diff: VectorDiff<Option<EventItem>>) -> Vec<TimelineDiff> {
         match diff {
             VectorDiff::Reset { values } => {
-                let values: Vec<Option<TimelineItem>> = values.into_iter().collect();
+                let values: Vec<Option<EventItem>> = values.into_iter().collect();
                 self.shown = values.iter().map(Option::is_some).collect();
                 vec![TimelineDiff::Reset(values.into_iter().flatten().collect())]
             }
@@ -359,9 +359,9 @@ impl DiffMapper {
                 vec![TimelineDiff::Reset(vec![])]
             }
             VectorDiff::Append { values } => {
-                let values: Vec<Option<TimelineItem>> = values.into_iter().collect();
+                let values: Vec<Option<EventItem>> = values.into_iter().collect();
                 self.shown.extend(values.iter().map(Option::is_some));
-                let items: Vec<TimelineItem> = values.into_iter().flatten().collect();
+                let items: Vec<EventItem> = values.into_iter().flatten().collect();
                 if items.is_empty() {
                     vec![]
                 } else {
@@ -517,21 +517,18 @@ mod tests {
     #[test]
     fn the_shield_of_an_event_is_kept_on_its_item() {
         for shield in [Shield::Sound, Shield::Unverified, Shield::Suspect, Shield::InTheClear] {
-            let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(RawEvent { shield, ..text("$s", "ada", "x") })), &CTX) else { panic!("an event") };
+            let Some(e) = item(RawItem::Event(Box::new(RawEvent { shield, ..text("$s", "ada", "x") })), &CTX) else { panic!("an event") };
             assert_eq!(e.shield, shield);
         }
     }
 
-    fn shown(id: &str) -> Option<TimelineItem> {
+    fn shown(id: &str) -> Option<EventItem> {
         item(RawItem::Event(Box::new(text(id, "ada", id))), &CTX)
     }
 
     fn ids(diffs: &[TimelineDiff]) -> Vec<String> {
-        fn name(i: &TimelineItem) -> String {
-            match i {
-                TimelineItem::Event(e) => e.event_id.clone(),
-                TimelineItem::DayDivider(d) => format!("day{d}"),
-            }
+        fn name(i: &EventItem) -> String {
+            i.event_id.clone()
         }
         diffs
             .iter()
@@ -546,7 +543,7 @@ mod tests {
             .collect()
     }
 
-    fn vector(items: Vec<Option<TimelineItem>>) -> Vector<Option<TimelineItem>> {
+    fn vector(items: Vec<Option<EventItem>>) -> Vector<Option<EventItem>> {
         items.into_iter().collect()
     }
 
@@ -560,7 +557,7 @@ mod tests {
         e.in_reply_to = Some(RawReply { event_id: "$0".into(), sender: "Ben".into(), preview: Some("first".into()) });
         e.thread_root = Some("$root".into());
         e.thread = Some(RawThread { replies: 4, latest_sender: "Cy".into(), latest_preview: "last".into() });
-        let Some(TimelineItem::Event(got)) = item(RawItem::Event(Box::new(e)), &CTX) else { panic!("an event") };
+        let Some(got) = item(RawItem::Event(Box::new(e)), &CTX) else { panic!("an event") };
         assert_eq!((got.event_id.as_str(), got.room_id.as_str(), got.ts, got.own), ("$1", "!r:x", 1_700_000_123, false));
         assert_eq!((got.sender.name.as_str(), got.sender.avatar.clone()), ("Ada L.", Some(MediaKey("mxc://x/ada".into()))));
         assert_eq!(got.reactions, [Reaction { key: "👍".into(), senders: vec!["me".into(), "ben".into()], own: true }, Reaction { key: "🎉".into(), senders: vec!["Cy".into()], own: false }]);
@@ -582,7 +579,7 @@ mod tests {
             edited: true,
             attachment: Some(RawAttachment { name: "a.png".into(), mime: "image/png".into(), size: 9, source: MediaKey("mxc://x/a".into()), thumbnail: Some(MediaKey("mxc://x/t".into())), width: 3, height: 2 }),
         });
-        let Some(TimelineItem::Event(got)) = item(RawItem::Event(Box::new(m)), &CTX) else { panic!() };
+        let Some(got) = item(RawItem::Event(Box::new(m)), &CTX) else { panic!() };
         let Content::Message(msg) = &got.content else { panic!() };
         assert!(msg.edited && msg.formatted.as_deref() == Some("<b>x</b>") && msg.kind == MsgKind::Image);
         let a = msg.attachment.as_ref().unwrap();
@@ -593,7 +590,7 @@ mod tests {
         assert!(matches!(event(with(RawContent::Membership(person("ben"), RawMembership::Joined)), &CTX).unwrap().content, Content::State(s) if s == "ben joined"));
         assert!(event(with(RawContent::Membership(person("ben"), RawMembership::Other)), &CTX).is_none(), "no line for it");
         assert!(event(with(RawContent::Hidden), &CTX).is_none());
-        assert_eq!(item(RawItem::DayDivider(1_700_000_123_456), &CTX), Some(TimelineItem::DayDivider(1_700_000_123)));
+        assert_eq!(item(RawItem::DayDivider(1_700_000_123_456), &CTX), None, "the host makes its own day dividers (EXT-164)");
         assert_eq!(item(RawItem::Hidden, &CTX), None);
     }
 
@@ -808,10 +805,10 @@ mod tests {
         assert_eq!((why.as_str(), who.is_empty()), ("Something else went wrong: boom", true));
         // a local echo comes through the mapping with its state; the remote echo has none
         let echo = RawEvent { send: Some(RawSend::NotSentYet), ..text("txn1", "ada", "hi") };
-        let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(echo)), &CTX) else { panic!("an event") };
+        let Some(e) = item(RawItem::Event(Box::new(echo)), &CTX) else { panic!("an event") };
         assert_eq!(e.send, Some(SendState::Sending));
         let remote = RawEvent { send: Some(RawSend::Sent), ..text("$e1", "ada", "hi") };
-        let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(remote)), &CTX) else { panic!("an event") };
+        let Some(e) = item(RawItem::Event(Box::new(remote)), &CTX) else { panic!("an event") };
         assert_eq!(e.send, None);
     }
 
@@ -820,7 +817,7 @@ mod tests {
     fn chat_533_the_pending_edit_and_deletion_of_an_item_come_from_the_sdks_states() {
         let of = |edit: Option<RawSend>, redaction: Option<RawSend>| {
             let raw = RawEvent { edit_send: edit, redaction_send: redaction, ..text("$e1", "ada", "hi") };
-            let Some(TimelineItem::Event(e)) = item(RawItem::Event(Box::new(raw)), &CTX) else { panic!("an event") };
+            let Some(e) = item(RawItem::Event(Box::new(raw)), &CTX) else { panic!("an event") };
             e.change
         };
         let failed = |recoverable, failure| Some(RawSend::Failed { recoverable, failure });

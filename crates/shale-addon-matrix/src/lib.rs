@@ -1,13 +1,18 @@
-//! The embedded Matrix client (CHAT, ADR-0045): the one place where an async runtime lives.
+//! The Matrix add-on (CHAT, ADR-0045, #1021, ADR-0072, EXT-178, EXT-179): the Matrix backend as a library that the helper
+//! `shale-source-matrix` serves over the protocol on stdio ([`server`]) and that Windows and macOS run in process.
 //!
 //! Shale has no async code anywhere else (ADR-0006), but `matrix-sdk` is async through and through. So
-//! the whole client runs on **one background thread** with a tokio runtime of its own; the window never
+//! the whole client runs on **one background thread** with a tokio runtime of its own; the program that runs the crate never
 //! touches it. The two sides talk through channels, the way `jobs.rs` hands results to the window:
 //!
-//! - UI to thread: [`MatrixHandle::send`] puts a [`Command`] on an unbounded channel (it never blocks).
-//! - Thread to UI: the thread puts an [`Event`] on a std channel and calls the `notify` function it was
-//!   started with (the window passes one that requests a repaint); the window collects them in its frame
-//!   the way it polls a `jobs::spawn` receiver (a `try_recv` next to `recv_timeout`, with the Chat view, #761).
+//! - program to thread: [`MatrixHandle::send`] puts a [`Command`] on an unbounded channel (it never blocks).
+//! - thread to program: the thread puts an [`Event`] on a std channel and calls the `notify` function it was
+//!   started with; the program collects them.
+//!
+//! The crate has no I/O of its own beyond its data folder and what the program gives it through [`Services`] (EXT-179): the secrets of an
+//! account come from [`Sessions`], the browser of a sign-in is a [`Browser`], and the network is a [`Network`] (EXT-173). [`model`] holds the
+//! plain types of the chat and [`wire`] turns them into the protocol's chat types (EXT-163 to EXT-169); [`service`] answers the protocol's
+//! requests with them.
 //!
 //! **Accounts** (#759, CHAT-200 to CHAT-230): [`Command::SignIn`] signs in with the browser (OAuth 2.0 through the
 //! server's account service, or the older single sign-on), [`Command::Restore`] brings the accounts of an earlier
@@ -16,18 +21,15 @@
 //! the browser flows in [`signin`]. Rooms, sync and the timeline (#760 to #762) join as more variants.
 //!
 //! No command or event carries a secret: a password is never typed into Shale (the browser has it), the tokens
-//! and the store's passphrase stay between the SDK and the keyring (CHAT-005). The events print no address
+//! and the store's passphrase stay between the SDK and [`Sessions`] (CHAT-005). The events print no address
 //! with a query (their `Debug` shows the host only).
 //!
 //! The runtime is a **current-thread** one: the client's work is waiting for the network, and a second
 //! worker thread would break "one thread" (CHAT-003) for nothing; `matrix-sdk` spawns its own tasks onto
-//! whatever runtime it runs on. The one wait that blocks (the loopback listener of a sign-in) runs on the
-//! runtime's blocking pool and is cancelled when the handle is dropped.
+//! whatever runtime it runs on.
 
 pub mod accounts;
-pub mod backend;
-#[cfg(test)]
-mod browser_tests;
+pub mod browser;
 mod capped_media;
 #[cfg(test)]
 mod capped_media_tests;
@@ -37,31 +39,54 @@ mod chat_rt;
 mod chat_sdk;
 mod chat_send;
 mod chat_trust;
-pub mod cli;
+pub mod files;
+#[cfg(unix)]
+pub mod forward;
 #[cfg(test)]
-mod env_tests;
+mod hostile;
 mod hub;
-mod net;
-pub mod redirects;
+pub mod model;
+pub mod net;
+pub mod server;
+pub mod service;
+pub mod sessions;
 mod signin;
 #[cfg(test)]
 mod signin_tests;
 mod target;
 #[cfg(test)]
+mod testkit;
+#[cfg(test)]
 mod tests;
-pub mod usage;
+pub mod text;
 #[cfg(test)]
 mod wakeup_tests;
+pub mod wire;
 
-use crate::chat::{ChatCommand, ChatUpdate, SendPolicy};
+pub use browser::Browser;
+pub use hub::Services;
+pub use matrix_sdk::SessionTokens;
+pub use net::Network;
+pub use sessions::{Session, Sessions};
+
 use accounts::{Layout, Method, Record};
 use hub::{Hub, Out};
+use model::{ChatCommand, ChatUpdate, SendPolicy};
 use std::fmt;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+
+/// The id of the add-on.
+pub const ID: &str = "matrix";
+
+/// The manifest the helper is built with (EXT-179): the file `manifest.toml` of the crate.
+pub const MANIFEST: &str = include_str!("../manifest.toml");
+
+/// The most bytes of a media file that are loaded to show it (SEC-059, SEC-B14): 32 MB.
+pub const MAX_CHAT_MEDIA_BYTES: usize = 32 << 20;
 
 /// What the window asks the Matrix thread to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,8 +97,9 @@ pub enum Command {
     /// Sign in with the browser (CHAT-210). `target` is what the person typed: a user ID (`@alice:example.org`), a
     /// server name or the address of a homeserver. `legacy` asks for the older single sign-on of the homeserver
     /// even when the server has an account service (for a server whose account service does not work). The
-    /// answer is a few [`Event::SignInProgress`] and then [`Event::SignedIn`] or [`Event::Failed`]. One sign-in at a time.
-    SignIn { target: String, legacy: bool },
+    /// answer is a few [`Event::SignInProgress`] and then [`Event::SignedIn`] or [`Event::Failed`]. One sign-in at a time. `account` is the
+    /// id the host gave the account (it names the account's folder, [`accounts::local_id`]); none: the crate makes one.
+    SignIn { account: Option<String>, target: String, legacy: bool },
     /// Give up the sign-in that waits for the browser (the wait ends with a [`Event::Failed`] "cancelled").
     CancelSignIn,
     /// Bring back the accounts of earlier runs from the keyring and the stores, without the browser and without the
@@ -206,36 +232,39 @@ enum Input {
     Shutdown,
 }
 
-/// Where the client keeps its files and how patient it is. The window uses [`Config::default`]; a test gives a
-/// folder of its own and a short patience.
-#[derive(Debug, Clone)]
+/// Where the client keeps its files, what the program gives it and how patient it is. A test gives a folder of its own and a short patience.
+#[derive(Clone)]
 pub struct Config {
-    /// The folder of the accounts' files (CHAT-230); `<data>/shale/matrix` by default.
+    /// The folder of the accounts' files (CHAT-230): the add-on's data folder, `<data>/shale/addons/matrix`.
     pub root: std::path::PathBuf,
     /// How long a sign-in waits for the person in the browser.
     pub signin_timeout: Duration,
+    /// What the program gives the crate (EXT-179).
+    pub services: Services,
     /// Whether `http` to this computer is taken as the address of a server (the pretend servers of the tests);
     /// always false in the window and on the command line (CHAT-201). Only [`Config::for_test`] sets it.
     allow_local_http: bool,
 }
 
+/// How long a sign-in waits for the person in the browser by default.
+pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
+
 impl Config {
+    /// The configuration of a program: the folder, and the services it gives. A sign-in waits [`SIGN_IN_TIMEOUT`].
+    pub fn new(root: std::path::PathBuf, services: Services) -> Config {
+        Config { root, signin_timeout: SIGN_IN_TIMEOUT, services, allow_local_http: false }
+    }
+
     /// Tests: whether `http` to this computer is taken as the address of a server.
     #[cfg(test)]
     pub(crate) fn allow_local_http(&self) -> bool {
         self.allow_local_http
     }
 
-    /// Tests: a folder of their own, a short patience and pretend servers that speak `http` on this computer.
+    /// Tests: a short patience and pretend servers that speak `http` on this computer.
     #[cfg(test)]
-    pub(crate) fn for_test(root: std::path::PathBuf, signin_timeout: Duration) -> Config {
-        Config { root, signin_timeout, allow_local_http: true }
-    }
-}
-
-impl Default for Config {
-    fn default() -> Config {
-        Config { root: Layout::default_root(), signin_timeout: crate::oauth_loopback::SIGN_IN_TIMEOUT, allow_local_http: false }
+    pub(crate) fn for_test(root: std::path::PathBuf, signin_timeout: Duration, services: Services) -> Config {
+        Config { root, signin_timeout, services, allow_local_http: true }
     }
 }
 
@@ -245,7 +274,7 @@ const MAX_BLOCKING_THREADS: usize = 4;
 
 /// The runtime of the Matrix thread: one thread, and a small pool for the SDK's blocking work (PERF-026), which starts its
 /// threads when there is work and ends them again.
-pub(super) fn runtime() -> Result<tokio::runtime::Runtime, String> {
+pub(crate) fn runtime() -> Result<tokio::runtime::Runtime, String> {
     tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(MAX_BLOCKING_THREADS).thread_name("shale-matrix-db").build().map_err(|e| format!("the Matrix runtime did not start: {e}"))
 }
 
@@ -257,18 +286,13 @@ pub struct MatrixHandle {
 }
 
 impl MatrixHandle {
-    /// Start the Matrix thread with the default files. `notify` is called from that thread after each event is queued (the window
-    /// passes a repaint request). An error says why the thread or its runtime could not start.
-    pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Result<MatrixHandle, String> {
-        Self::spawn_with(Config::default(), notify)
-    }
-
-    /// [`spawn`](Self::spawn) with a [`Config`].
-    pub fn spawn_with(config: Config, notify: impl Fn() + Send + Sync + 'static) -> Result<MatrixHandle, String> {
+    /// Start the Matrix thread with a [`Config`]. `notify` is called from that thread after each event is queued (the program
+    /// passes a repaint request or a wake-up). An error says why the thread or its runtime could not start.
+    pub fn spawn(config: Config, notify: impl Fn() + Send + Sync + 'static) -> Result<MatrixHandle, String> {
         let runtime = runtime()?;
         let (input, commands) = unbounded_channel();
         let (events_out, events) = channel();
-        let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.signin_timeout, config.allow_local_http));
+        let hub = Arc::new(Hub::new(Layout::new(config.root), Out { events: events_out, notify: Arc::new(notify) }, config.services, config.signin_timeout, config.allow_local_http));
         let thread = std::thread::Builder::new().name("shale-matrix".into()).spawn(move || runtime.block_on(serve(commands, hub))).map_err(|e| format!("the Matrix thread did not start: {e}"))?;
         Ok(MatrixHandle { input, events, thread: Some(thread) })
     }
@@ -326,11 +350,11 @@ async fn serve(mut commands: UnboundedReceiver<Input>, hub: Arc<Hub>) {
 async fn run(hub: &Hub, command: Command) {
     let name = command.name();
     match command {
-        Command::ServerVersions { server } => match server_versions(&server).await {
+        Command::ServerVersions { server } => match server_versions(&hub.services.net, &server, hub.allow_local_http).await {
             Ok(versions) => hub.out.send(Event::ServerVersions { server, versions }),
             Err(message) => hub.out.failed(name, message),
         },
-        Command::SignIn { target, legacy } => hub.sign_in(&target, legacy).await,
+        Command::SignIn { account, target, legacy } => hub.sign_in(account.as_deref(), &target, legacy).await,
         Command::CancelSignIn => hub.cancel_signin(),
         Command::Restore => hub.restore_all().await,
         Command::ListAccounts => match hub.layout.accounts() {
@@ -376,8 +400,8 @@ async fn run(hub: &Hub, command: Command) {
 }
 
 /// The Matrix versions a server speaks, found with a client that keeps nothing (no store, no account).
-async fn server_versions(server: &str) -> Result<Vec<String>, String> {
-    let (builder, _) = net::guarded(server, true, &[], None).await?;
+async fn server_versions(network: &Network, server: &str, allow_local_http: bool) -> Result<Vec<String>, String> {
+    let (builder, _) = net::guarded(network, server, true, &[], allow_local_http).await?;
     let client = builder.server_name_or_homeserver_url(server).build().await.map_err(|e| e.to_string())?;
     let versions = client.server_versions().await.map_err(|e| e.to_string())?;
     Ok(versions.iter().map(|v| v.as_str().map_or_else(|| format!("{v:?}"), str::to_string)).collect())

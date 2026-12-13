@@ -1,8 +1,8 @@
-//! Where the Matrix accounts live on disk and in the keyring (CHAT-230, ADR-0005).
+//! Where the Matrix accounts live on disk (CHAT-230, ADR-0005, EXT-179).
 //!
-//! One folder for the whole client, `<data>/shale/matrix/` (the data folder of the person, not a vault: an account
-//! belongs to the person, and a store holds keys that must never travel with a synced vault), owner-only
-//! (DATA-014). In it:
+//! One folder for the whole client: the add-on's data folder, `<data>/shale/addons/matrix/` (EXT-174; the data folder of the person, not a vault: an
+//! account belongs to the person, and a store holds keys that must never travel with a synced vault), owner-only
+//! (DATA-014). The helper is started in it and writes nothing outside it. In it:
 //!
 //! - `accounts.json`: the list of the signed-in accounts, **without any secret**: Shale's own id of the account,
 //!   the Matrix user ID, the device ID, the homeserver, how the person signed in and (OAuth) the client ID;
@@ -10,17 +10,13 @@
 //!   register Shale again every time. A client ID is public, not a secret;
 //! - `<id>/`: the SDK's encrypted SQLite store of one account (room state, end-to-end keys, later the archive's cache).
 //!
-//! The secrets are in the system keyring, never in a file (CHAT-005): the random passphrase of the store, and the
-//! access and refresh tokens (`secrets::MatrixSecret`).
+//! The secrets are in no file (CHAT-005): the random passphrase of the store and the access and refresh tokens come from the
+//! host's keyring in `account/open` and go back to it in `account/session` (EXT-171, [`crate::sessions`]).
 //!
-//! The folder and the files are made by name from an account id that Shale makes itself (letters and digits), so
-//! no Matrix user ID or server name ever becomes a file name (`:` and `@` are not portable, DEV-049).
+//! The folder and the files are made by name from an account id that is the host's own (letters, digits, `-` and `_`; any other id is
+//! hashed, [`local_id`]), so no Matrix user ID or server name ever becomes a file name (`:` and `@` are not portable, DEV-049).
 
-use crate::fsutil;
-use crate::random::random_bytes;
-use crate::secret::Secret;
-use crate::secrets::{self, MatrixSecret};
-use matrix_sdk::SessionTokens;
+use crate::files::{self as fsutil, hex, random_bytes};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -78,16 +74,10 @@ pub struct Layout {
 static FILES: Mutex<()> = Mutex::new(());
 
 impl Layout {
-    /// The folder of this person's client: `<data>/shale/matrix`.
-    pub fn default_root() -> PathBuf {
-        crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("matrix")
-    }
-
     pub fn new(root: PathBuf) -> Layout {
         Layout { root }
     }
 
-    #[cfg(test)]
     pub fn root(&self) -> &std::path::Path {
         &self.root
     }
@@ -209,57 +199,25 @@ impl Layout {
 
 /// A new account id: `a` and 16 hex digits.
 pub fn new_account_id() -> Result<String, String> {
-    let bytes = random_bytes(8).map_err(|e| e.to_string())?;
+    let bytes = random_bytes(8)?;
     Ok(format!("a{}", hex(&bytes)))
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// The name of an account's folder and files for the host's id of the account: the id itself when it is made of letters, digits, `-` and `_` only
+/// (and not long), else `a` and 16 hex digits of its hash, so that nothing a person typed ever becomes a file name (DEV-049).
+pub fn local_id(host_id: &str) -> String {
+    let plain = !host_id.is_empty() && host_id.len() <= 48 && host_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if plain {
+        return host_id.to_string();
+    }
+    use sha2::{Digest, Sha256};
+    format!("a{}", &hex(&Sha256::digest(host_id.as_bytes()))[..16])
 }
 
 /// A new random passphrase for a store: 32 random bytes as 64 hex digits.
 pub fn new_store_key() -> Result<String, String> {
-    Ok(hex(&random_bytes(32).map_err(|e| e.to_string())?))
+    Ok(hex(&random_bytes(32)?))
 }
-
-/// The tokens of a session as the keyring holds them. Its `Debug` shows no token (the SDK's type prints none).
-pub fn save_tokens(id: &str, tokens: &SessionTokens) -> Result<(), String> {
-    let text = zeroize::Zeroizing::new(serde_json::to_string(tokens).map_err(|e| e.to_string())?);
-    if secrets::set_matrix_secret(id, MatrixSecret::Tokens, &text) {
-        Ok(())
-    } else {
-        Err(NO_KEYRING.to_string())
-    }
-}
-
-/// The tokens of an account from the keyring.
-pub fn load_tokens(id: &str) -> Result<SessionTokens, String> {
-    let secret = secrets::matrix_secret(id, MatrixSecret::Tokens).ok_or_else(|| "The sign-in of this account is not in the system keyring any more.".to_string())?;
-    serde_json::from_str(secret.expose()).map_err(|_| "The sign-in of this account in the system keyring is damaged.".to_string())
-}
-
-/// The passphrase of an account's store from the keyring.
-pub fn load_store_key(id: &str) -> Result<Secret, String> {
-    secrets::matrix_secret(id, MatrixSecret::StoreKey).ok_or_else(|| "The key of this account's local data is not in the system keyring any more.".to_string())
-}
-
-/// Put the passphrase of a new store into the keyring.
-pub fn save_store_key(id: &str, key: &str) -> Result<(), String> {
-    if secrets::set_matrix_secret(id, MatrixSecret::StoreKey, key) {
-        Ok(())
-    } else {
-        Err(NO_KEYRING.to_string())
-    }
-}
-
-/// Remove an account's secrets from the keyring.
-pub fn clear_secrets(id: &str) {
-    secrets::clear_matrix_secret(id, MatrixSecret::Tokens);
-    secrets::clear_matrix_secret(id, MatrixSecret::StoreKey);
-}
-
-/// Why nothing is signed in without a keyring (CHAT-230): the tokens and the key of the store are never kept in a file.
-pub const NO_KEYRING: &str = "Shale keeps the Matrix sign-in in the system keyring, and the keyring cannot be used (none is running, or it refused). Nothing was saved.";
 
 #[cfg(test)]
 mod tests {
@@ -355,24 +313,16 @@ mod tests {
         assert_ne!(key, new_store_key().unwrap());
     }
 
-    // spec: CHAT-230
+    // spec: EXT-179, CHAT-230
     #[test]
-    fn chat_230_the_secrets_of_an_account_go_to_the_keyring_and_come_back() {
-        let id = new_account_id().unwrap();
-        assert!(load_tokens(&id).unwrap_err().contains("keyring"));
-        assert!(load_store_key(&id).is_err());
-        let tokens = SessionTokens { access_token: "ACCESS-1".into(), refresh_token: Some("REFRESH-1".into()) };
-        save_tokens(&id, &tokens).unwrap();
-        save_store_key(&id, "KEY-1").unwrap();
-        assert_eq!(load_tokens(&id).unwrap(), tokens);
-        assert_eq!(load_store_key(&id).unwrap().expose(), "KEY-1");
-        clear_secrets(&id);
-        assert!(load_tokens(&id).is_err() && load_store_key(&id).is_err());
-        // a keyring that refuses: nothing is kept anywhere, and the error says so
-        crate::secrets::pretend_no_keyring(true);
-        assert_eq!(save_tokens(&id, &tokens).unwrap_err(), NO_KEYRING);
-        assert_eq!(save_store_key(&id, "KEY-1").unwrap_err(), NO_KEYRING);
-        crate::secrets::pretend_no_keyring(false);
+    fn ext_179_the_folder_name_of_an_account_is_the_hosts_id_when_it_is_plain_else_a_hash_that_never_holds_what_was_typed() {
+        assert_eq!(local_id("a1b2-C3_d"), "a1b2-C3_d");
+        let hashed = local_id("@alice:example.org");
+        assert!(hashed.len() == 17 && hashed.starts_with('a') && hashed.bytes().all(|c| c.is_ascii_alphanumeric()), "{hashed}");
+        assert_eq!(hashed, local_id("@alice:example.org"), "the same id gives the same folder");
+        assert_ne!(hashed, local_id("@bob:example.org"));
+        assert_eq!(local_id(&"x".repeat(49)).len(), 17, "a long id is hashed");
+        assert!(local_id("").starts_with('a') && local_id("").len() == 17);
     }
 
     // spec: CHAT-230

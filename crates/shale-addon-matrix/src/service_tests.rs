@@ -1,0 +1,233 @@
+//! The service on the fake host's side of the pipe (EXT-164 to EXT-169, EXT-172): events of the Matrix thread are fed to it directly, so no server is needed.
+
+use super::*;
+use crate::model::{Content, EventItem, Message as ModelMessage, MsgKind, Sender as ModelSender, Shield};
+use shale_source_protocol::framing::Message;
+use shale_source_protocol::transport::{pipe, Endpoint, PipeReader};
+use test_dir::TestDir;
+
+type Host = Endpoint<PipeReader, std::io::Sink>;
+
+fn started() -> (TestDir, Arc<Outbox>, Arc<Service>, Host) {
+    let dir = TestDir::new("matrix-service");
+    let (writer, reader) = pipe();
+    let out = Arc::new(Outbox::new(Box::new(writer)));
+    let service = Service::start(out.clone(), dir.path().to_path_buf(), Route::Direct).unwrap();
+    (dir, out, service, Endpoint::new(reader, std::io::sink()))
+}
+
+fn event(id: &str, ts: i64) -> EventItem {
+    EventItem {
+        event_id: id.into(),
+        room_id: "!r:x".into(),
+        sender: ModelSender { user_id: "@ada:x".into(), name: "Ada".into(), avatar: None },
+        ts,
+        own: false,
+        content: Content::Message(ModelMessage { kind: MsgKind::Text, body: format!("text of {id}"), formatted: None, edited: false, attachment: None }),
+        reactions: vec![],
+        in_reply_to: None,
+        thread_root: None,
+        thread: None,
+        shield: Shield::Sound,
+        send: None,
+        change: None,
+    }
+}
+
+fn changes_of(host: &mut Host) -> Changes {
+    match host.recv().unwrap().expect("a message") {
+        Message::Notification(n) if n.method == methods::CHANGES => serde_json::from_value(n.params).unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+
+// spec: EXT-164
+#[test]
+fn ext_164_the_diffs_of_a_timeline_are_one_checked_batch_and_a_local_echo_that_gets_its_event_id_is_one_delete_and_one_insert() {
+    let (_dir, _out, service, mut host) = started();
+    let id = TimelineId::room("!r:x");
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Timeline { id: id.clone(), diffs: vec![TimelineDiff::Reset(vec![event("$a", 1), event("txn1", 2)])] }) });
+    let first = changes_of(&mut host);
+    check_timeline_changes(&first).unwrap();
+    assert!(first.reset && first.account == "acct1" && first.collection == ChatTimeline::room("!r:x").collection_id());
+    assert_eq!(first.upserts.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["$a", "txn1"]);
+    // the echo is answered by the server: its id changes
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Timeline { id, diffs: vec![TimelineDiff::Set { index: 1, item: event("$b", 2) }] }) });
+    let second = changes_of(&mut host);
+    check_timeline_changes(&second).unwrap();
+    assert!(!second.reset);
+    assert_eq!(second.deletes, vec!["txn1".to_string()]);
+    assert_eq!(second.upserts.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["$b"]);
+    assert!(second.list_diffs.iter().any(|d| d.id == "$b" && d.kind == ListDiffKind::Insert && d.index == 1), "{:?}", second.list_diffs);
+    service.shutdown();
+}
+
+// spec: EXT-164
+#[test]
+fn ext_164_a_diff_that_names_a_place_the_list_does_not_hold_is_told_to_the_host_and_asks_for_the_timeline_again() {
+    let (_dir, _out, service, mut host) = started();
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Timeline { id: TimelineId::room("!r:x"), diffs: vec![TimelineDiff::Remove { index: 5 }] }) });
+    match host.recv().unwrap().expect("a message") {
+        Message::Notification(n) => {
+            assert_eq!(n.method, CHAT_UPDATE);
+            let note: ChatNotification = serde_json::from_value(n.params).unwrap();
+            assert!(matches!(note.notice, ChatNotice::Error { message } if message.contains("out of step")));
+        }
+        other => panic!("{other:?}"),
+    }
+    service.shutdown();
+}
+
+// spec: EXT-163
+#[test]
+fn ext_163_the_room_list_and_the_notices_go_out_as_their_own_notifications_with_the_hosts_account_id() {
+    let (_dir, _out, service, mut host) = started();
+    let room = crate::model::RoomSummary {
+        id: "!r:x".into(),
+        name: "Room".into(),
+        kind: crate::model::RoomKind::Room,
+        topic: String::new(),
+        children: vec![],
+        unread: 2,
+        mentions: 0,
+        notify: crate::model::NotifyMode::All,
+        favourite: false,
+        encryption: crate::model::Encryption::Encrypted,
+        members: 3,
+        last_activity: 5,
+        last_message: "hi".into(),
+        avatar: None,
+    };
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Rooms(vec![crate::model::RoomDiff::Reset(vec![room])])) });
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Queued { room: "!r:x".into() }) });
+    let Some(Message::Notification(rooms)) = host.recv().unwrap() else { panic!("rooms") };
+    assert_eq!(rooms.method, CHAT_ROOMS);
+    let rooms: ChatRooms = serde_json::from_value(rooms.params).unwrap();
+    rooms.validate().unwrap();
+    assert!(rooms.reset && rooms.account == "acct1" && rooms.rooms[0].collection.counts.unread == 2);
+    let Some(Message::Notification(update)) = host.recv().unwrap() else { panic!("update") };
+    assert_eq!(update.method, CHAT_UPDATE);
+    let note: ChatNotification = serde_json::from_value(update.params).unwrap();
+    note.validate().unwrap();
+    assert_eq!(note, ChatNotification { account: "acct1".into(), notice: ChatNotice::Queued { room: "!r:x".into() } });
+    service.shutdown();
+}
+
+// spec: EXT-167
+#[test]
+fn ext_167_media_bytes_go_to_whoever_waits_for_the_key_and_only_to_them_and_travel_as_a_blob_never_in_a_message() {
+    let (dir, _out, service, _host) = started();
+    let (tx, rx) = channel();
+    let (other_tx, other_rx) = channel();
+    {
+        let mut w = lock(&service.waiters);
+        w.media.entry(("acct1".into(), "mxc://x/a".into())).or_default().push(tx);
+        w.media.entry(("acct1".into(), "mxc://x/b".into())).or_default().push(other_tx);
+    }
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::Media { key: MediaKey("mxc://x/a".into()), result: Ok(vec![1, 2, 3]) }) });
+    assert_eq!(rx.try_recv().unwrap(), Ok(vec![1, 2, 3]));
+    assert!(other_rx.try_recv().is_err(), "another key's waiter hears nothing");
+    // the blob: size and hash, in the spool of the data folder
+    let blob = service.write_blob(&[9u8; 1000]).unwrap();
+    assert_eq!((blob.size, blob.sha256.len()), (1000, 64));
+    blob.validate().unwrap();
+    assert!(dir.path().join(SPOOL).join(&blob.path).is_file());
+    assert_eq!(service.read_blob(&blob).unwrap(), vec![9u8; 1000]);
+    let wrong_size = BlobHandle { size: 999, ..blob.clone() };
+    assert!(service.read_blob(&wrong_size).unwrap_err().contains("not the one that was named"));
+    let wrong_hash = BlobHandle { sha256: "0".repeat(64), ..blob.clone() };
+    assert!(service.read_blob(&wrong_hash).is_err());
+    assert!(service.read_blob(&BlobHandle { path: "../x".into(), ..blob }).is_err(), "no way out of the spool");
+    service.shutdown();
+}
+
+// spec: EXT-169
+#[test]
+fn ext_169_the_events_of_an_archive_page_go_to_the_waiter_of_the_room() {
+    let (_dir, _out, service, _host) = started();
+    let (tx, rx) = channel();
+    lock(&service.waiters).events.entry(("acct1".into(), "!r:x".into())).or_default().push(tx);
+    service.on_event(Event::Chat { account: "acct1".into(), update: Box::new(ChatUpdate::ArchiveEvents { room: "!r:x".into(), events: vec![event("$a", 1)], failed: vec!["$gone".into()] }) });
+    let (events, failed) = rx.try_recv().unwrap();
+    assert_eq!((events.len(), failed), (1, vec!["$gone".to_string()]));
+    service.shutdown();
+}
+
+// spec: EXT-165, EXT-171
+#[test]
+fn ext_165_a_request_with_bad_params_a_command_this_version_does_not_know_or_an_account_that_is_not_here_is_refused_in_words() {
+    let (_dir, _out, service, _host) = started();
+    assert!(service.handle("no/such", &json!({})).is_none());
+    let refused = |method: &str, params: Value| service.handle(method, &params).expect("a method of the service").unwrap_err();
+    assert_eq!(refused(CHAT_COMMAND, json!({"account": "a1", "command": {"command": "teleport"}})).code, INVALID_PARAMS);
+    assert_eq!(refused(CHAT_COMMAND, json!({"nonsense": true})).code, INVALID_PARAMS);
+    assert_eq!(refused(CHAT_OPEN, json!({"account": "", "timeline": {"room": "!r"}})).code, INVALID_PARAMS);
+    assert!(refused(ACCOUNT_OPEN, json!({"account": "a1", "user_id": "@a:x", "homeserver": "https://x"})).message.contains("sign in again"), "an account this folder does not hold");
+    assert_eq!(refused(methods::INVOKE, json!({"account": "a1", "action": "dance"})).code, INVALID_PARAMS);
+    assert!(refused(methods::INVOKE, json!({"account": "a1", "action": "sign_in"})).message.contains("no server"), "a sign-in needs the account's server");
+    assert!(refused(methods::INVOKE, json!({"account": "a1", "action": "sign_in", "params": {"answer": {"confirmed": true}}})).message.contains("no sign-in"), "an answer to nothing");
+    // the sending settings and the closing of a timeline are taken
+    let policy = service.handle(CHAT_COMMAND, &json!({"account": "a1", "command": {"command": "policy", "exclude_insecure": true, "receipts": "private"}})).unwrap().unwrap();
+    assert_eq!(policy, json!({}));
+    let state = service.handle(CHAT_OPEN, &json!({"account": "a1", "timeline": {"room": "!r:x"}})).unwrap().unwrap();
+    assert_eq!(state["collection"], ChatTimeline::room("!r:x").collection_id());
+    assert_eq!(service.handle(CHAT_CLOSE, &json!({"account": "a1", "timeline": {"room": "!r:x"}})).unwrap().unwrap(), json!({}));
+    assert!(lock(&service.open).is_empty());
+    service.shutdown();
+}
+
+// spec: EXT-175
+#[test]
+fn ext_175_usage_lists_the_size_of_each_accounts_store() {
+    let (dir, _out, service, _host) = started();
+    let layout = Layout::new(dir.path().to_path_buf());
+    layout.save(&accounts::Record { id: "a1".into(), user_id: "@a:x".into(), device_id: "D".into(), homeserver: "https://x".into(), method: accounts::Method::Sso, client_id: None, hosts: vec![] }).unwrap();
+    std::fs::create_dir_all(layout.store_dir("a1").join("sub")).unwrap();
+    std::fs::write(layout.store_dir("a1").join("a.sqlite3"), vec![0u8; 700]).unwrap();
+    std::fs::write(layout.store_dir("a1").join("sub").join("b"), vec![0u8; 300]).unwrap();
+    let usage: Vec<Usage> = serde_json::from_value(service.handle(methods::USAGE, &Value::Null).unwrap().unwrap()).unwrap();
+    assert_eq!((usage.len(), usage[0].id.as_str(), usage[0].bytes), (1, "a1", 1000));
+    service.shutdown();
+}
+
+// spec: EXT-172
+#[test]
+fn ext_172_a_host_is_asked_of_the_host_program_with_net_allow_and_its_refusal_comes_back_in_words() {
+    let (_dir, out, service, mut host) = started();
+    let grants = HostGrants { out: out.clone(), ids: service.ids.clone() };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    for refuse in [false, true] {
+        let answering = out.clone();
+        let asked = std::thread::scope(|scope| {
+            let helper = scope.spawn(|| rt.block_on(grants.allow("acct1", "auth.example.org", 8443)));
+            let Some(Message::Request(r)) = host.recv().unwrap() else { panic!("a request") };
+            assert_eq!(r.method, NET_ALLOW);
+            let ask: NetAllow = serde_json::from_value(r.params).unwrap();
+            assert_eq!((ask.account.as_str(), ask.host.as_str(), ask.port), ("acct1", "auth.example.org", 8443));
+            answering.answered(&r.id, if refuse { Err(RpcError::new(NET_ALLOW_REFUSED, "it is on the local network")) } else { Ok(json!({})) });
+            helper.join().unwrap()
+        });
+        match (refuse, asked) {
+            (false, Ok(())) => {}
+            (true, Err(why)) => assert_eq!(why, "it is on the local network"),
+            other => panic!("{other:?}"),
+        }
+    }
+    service.shutdown();
+}
+
+// spec: EXT-171, EXT-168
+#[test]
+fn ext_171_a_session_that_is_made_or_renewed_goes_back_to_the_host_as_account_session_and_nothing_prints_it() {
+    let (_dir, _out, service, mut host) = started();
+    service.local("acct1");
+    let session = Session { tokens: matrix_sdk::SessionTokens { access_token: "ACCESS-1".into(), refresh_token: Some("REFRESH-1".into()) }, store_key: "KEY-1".into() };
+    crate::sessions::Sessions::save(service.sessions.as_ref(), "acct1", Some("DEV"), &session).unwrap();
+    let Some(Message::Notification(n)) = host.recv().unwrap() else { panic!("a notification") };
+    assert_eq!(n.method, ACCOUNT_SESSION);
+    let given: AccountSession = serde_json::from_value(n.params).unwrap();
+    given.validate().unwrap();
+    assert_eq!((given.account.as_str(), given.device_id.as_deref(), given.session.access_token.expose(), given.session.store_key.expose()), ("acct1", Some("DEV"), "ACCESS-1", "KEY-1"));
+    assert!(!format!("{given:?}").contains("ACCESS-1"));
+    service.shutdown();
+}

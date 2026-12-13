@@ -7206,7 +7206,6 @@ dependencies = [
  "epaint_default_fonts",
  "fluent-bundle",
  "fontdb 0.24.0",
- "futures-util",
  "hayagriva",
  "hayro 0.9.0",
  "idna",
@@ -7214,11 +7213,7 @@ dependencies = [
  "jiff-tzdb",
  "lettre",
  "libc",
- "matrix-sdk",
- "matrix-sdk-base",
- "matrix-sdk-ui",
  "mermaid-rs-renderer",
- "mime",
  "miniz_oxide 0.8.9",
  "notify",
  "notify-rust",
@@ -7242,6 +7237,7 @@ dependencies = [
  "serde_yaml",
  "shale-addon-caldav",
  "shale-addon-dokuwiki",
+ "shale-addon-matrix",
  "shale-addon-typst",
  "shale-addon-xwiki",
  "shale-addon-zammad",
@@ -7292,6 +7288,27 @@ dependencies = [
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
+]
+
+[[package]]
+name = "shale-addon-matrix"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "getrandom 0.3.4",
+ "matrix-sdk",
+ "matrix-sdk-base",
+ "matrix-sdk-ui",
+ "mime",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "shale-source-protocol",
+ "test-dir",
+ "tokio",
+ "toml 1.2.1+spec-1.1.0",
+ "tracing",
 ]
 
 [[package]]

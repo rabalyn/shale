@@ -2,7 +2,8 @@
 //! through the Matrix thread, without a window. It is the first command that uses the thread end to end, a
 //! quick check of a homeserver and of this build's TLS, and a way to try the client against the test stack.
 
-use super::{Command, Config, Event, MatrixHandle, SignInStep};
+use super::services::host_config;
+use shale_addon_matrix::{Command, Config, Event, MatrixHandle, SignInStep};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -35,7 +36,7 @@ fn run_to(args: impl IntoIterator<Item = String>, out: &mut dyn Write, err: &mut
             return 2;
         }
     };
-    let handle = match MatrixHandle::spawn(|| {}) {
+    let handle = match MatrixHandle::spawn(host_config(), || {}) {
         Ok(handle) => handle,
         Err(message) => {
             let _ = writeln!(err, "shale: {message}");
@@ -110,8 +111,9 @@ pub fn parse_account(command: &str, args: impl IntoIterator<Item = String>) -> R
 
 /// The command: the exit code (0 done, 1 it did not work, 2 wrong arguments).
 pub fn run_account(command: &str, args: impl IntoIterator<Item = String>) -> i32 {
-    let patience = Config::default().signin_timeout + Duration::from_secs(60);
-    run_account_to(command, args, Config::default(), &mut std::io::stdout(), &mut std::io::stderr(), patience)
+    let config = host_config();
+    let patience = config.signin_timeout + Duration::from_secs(60);
+    run_account_to(command, args, config, &mut std::io::stdout(), &mut std::io::stderr(), patience)
 }
 
 /// [`run_account`] with its files, output and patience given.
@@ -123,7 +125,7 @@ fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, config:
             return 2;
         }
     };
-    let handle = match MatrixHandle::spawn_with(config, || {}) {
+    let handle = match MatrixHandle::spawn(config, || {}) {
         Ok(handle) => handle,
         Err(message) => {
             let _ = writeln!(err, "shale: {message}");
@@ -131,7 +133,7 @@ fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, config:
         }
     };
     handle.send(match request {
-        Account::SignIn { target, legacy } => Command::SignIn { target, legacy },
+        Account::SignIn { target, legacy } => Command::SignIn { account: None, target, legacy },
         Account::SignOut { account, forget: false } => Command::SignOut { account },
         Account::SignOut { account, forget: true } => Command::ForgetLocally { account },
         Account::WhoAmI { account } => Command::WhoAmI { account },
@@ -199,9 +201,6 @@ fn run_account_to(command: &str, args: impl IntoIterator<Item = String>, config:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::matrix::signin_tests::{Browse, Browser, FakeHomeserver};
-    use crate::matrix::tests::PretendServer;
-    use test_dir::TestDir;
 
     // spec: CHAT-241
     #[test]
@@ -220,57 +219,8 @@ mod tests {
         assert_eq!(parse_account("matrix-signin", args(&["--forget", "a"])), Err("unknown option --forget".to_string()));
         assert!(parse_account("matrix-other", args(&["a"])).unwrap_err().contains("unknown command"));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        assert_eq!(run_account_to("matrix-signin", args(&[]), Config::default(), &mut out, &mut err, Duration::from_secs(1)), 2);
+        assert_eq!(run_account_to("matrix-signin", args(&[]), host_config(), &mut out, &mut err, Duration::from_secs(1)), 2);
         assert!(String::from_utf8(err).unwrap().contains(ACCOUNT_USAGE) && out.is_empty());
-    }
-
-    // spec: CHAT-241
-    #[test]
-    fn chat_241_sign_in_who_am_i_and_sign_out_run_from_the_command_line() {
-        if !crate::matrix::browser_tests::HeadlessBrowser::available() {
-            return;
-        }
-        let (dir, server, _browser) = (TestDir::new("matrix-cli"), FakeHomeserver::start(), Browser::install(Browse::Approve));
-        let config = || Config::for_test(dir.path().join("matrix"), Duration::from_secs(30));
-        let run = |command: &str, a: &[&str]| {
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            let code = run_account_to(command, args(a), config(), &mut out, &mut err, Duration::from_secs(60));
-            (code, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
-        };
-        let (code, out, err) = run("matrix-signin", &[&server.address()]);
-        assert_eq!(code, 0, "{err}");
-        assert!(out.contains("Looking for the server") && out.contains("Your browser was asked") && out.contains("Signed in as @alice:fake.test (device FAKEDEVICE) on http://127.0.0.1:"), "{out}");
-        let (code, out, err) = run("matrix-whoami", &["@alice:fake.test"]);
-        assert_eq!((code, out.as_str(), err.as_str()), (0, "@alice:fake.test on device FAKEDEVICE\n", ""));
-        let (code, out, err) = run("matrix-whoami", &["@nobody:fake.test"]);
-        assert!(code == 1 && out.is_empty() && err.contains("There is no Matrix account"), "{err}");
-        let (code, out, err) = run("matrix-signout", &["@alice:fake.test"]);
-        assert_eq!(code, 0, "{err}");
-        assert!(out.contains("its device was ended on the server"), "{out}");
-        let (code, _, err) = run("matrix-whoami", &["@alice:fake.test"]);
-        assert!(code == 1 && err.contains("There is no Matrix account"), "{err}");
-        // the list, and the restore as the window does it at its start
-        let (code, out, err) = run("matrix-accounts", &[]);
-        assert!(code == 0 && out == "No Matrix account on this computer.\n", "{out} {err}");
-        // forgetting locally
-        let (code, _, err) = run("matrix-signin", &["--legacy", &server.address()]);
-        assert_eq!(code, 0, "{err}");
-        let (code, out, _) = run("matrix-accounts", &[]);
-        assert!(code == 0 && out.contains("@alice:fake.test (device FAKEDEVICE) on http://127.0.0.1:") && out.contains("signed in with single sign-on"), "{out}");
-        let (code, out, err) = run("matrix-accounts", &["--restore"]);
-        assert!(code == 0 && out.contains("Restored @alice:fake.test (device FAKEDEVICE)") && err.is_empty(), "{out} {err}");
-        let (code, out, _) = run("matrix-signout", &["--forget", "@alice:fake.test"]);
-        assert!(code == 0 && out.contains("device still exists on the server"), "{out}");
-    }
-
-    // spec: CHAT-241
-    #[test]
-    fn chat_241_a_command_that_gets_no_answer_in_time_says_so() {
-        let (dir, server, _browser) = (TestDir::new("matrix-cli-slow"), FakeHomeserver::start(), Browser::install(Browse::Nothing));
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        let config = Config::for_test(dir.path().join("matrix"), Duration::from_secs(30));
-        assert_eq!(run_account_to("matrix-signin", args(&[&server.address()]), config, &mut out, &mut err, Duration::from_millis(1500)), 1);
-        assert!(String::from_utf8(err).unwrap().contains("no answer in time"));
     }
 
     fn args(a: &[&str]) -> Vec<String> {
@@ -288,27 +238,5 @@ mod tests {
         assert_eq!(run_to(args(&[]), &mut out, &mut err, Duration::from_secs(1)), 2);
         assert!(String::from_utf8(err).unwrap().contains(USAGE));
         assert!(out.is_empty());
-    }
-
-    // spec: CHAT-006
-    #[test]
-    fn chat_006_the_versions_of_a_server_are_printed_and_a_dead_server_is_an_error() {
-        let server = PretendServer::start("{\"versions\":[\"v1.1\",\"v1.5\"]}");
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        assert_eq!(run_to(args(&[&server.address()]), &mut out, &mut err, Duration::from_secs(20)), 0, "{}", String::from_utf8_lossy(&err));
-        let said = String::from_utf8(out).unwrap();
-        assert!(said.contains(&server.address()) && said.contains("v1.1, v1.5"), "{said}");
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        assert_eq!(run_to(args(&[&PretendServer::closed_address()]), &mut out, &mut err, Duration::from_secs(20)), 1);
-        assert!(out.is_empty() && String::from_utf8(err).unwrap().starts_with("shale: "));
-    }
-
-    // spec: CHAT-006
-    #[test]
-    fn chat_006_a_server_that_never_answers_ends_with_a_message() {
-        let server = PretendServer::silent();
-        let (mut out, mut err) = (Vec::new(), Vec::new());
-        assert_eq!(run_to(args(&[&server.address()]), &mut out, &mut err, Duration::from_millis(300)), 1);
-        assert!(String::from_utf8(err).unwrap().contains("the server did not answer"));
     }
 }

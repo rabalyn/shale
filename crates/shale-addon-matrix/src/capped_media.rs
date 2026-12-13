@@ -16,7 +16,7 @@
 //! same fetcher, so they have the same cap. A file that the SDK gives from its own cache is checked against the cap
 //! of the current request too (see [`scoped`]).
 
-use crate::limits::MAX_CHAT_MEDIA_BYTES;
+use crate::MAX_CHAT_MEDIA_BYTES;
 use matrix_sdk::media::{MediaFetcher, MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::api::auth_scheme::SendAccessToken;
 use matrix_sdk::ruma::api::client::authenticated_media;
@@ -205,11 +205,11 @@ async fn send(client: &Client, request: &MediaRequestParameters, versions: matri
             (MediaSource::Plain(uri), _) => authenticated_media::get_content::v1::Request::from_uri(uri).map_err(net)?.try_into_http_request::<Vec<u8>>(&homeserver, token, Cow::Owned(versions)).map_err(net)?,
         };
         let built = matrix_sdk::reqwest::Request::try_from(built).map_err(net)?;
-        tokio::time::timeout(idle, super::net::bodyless(client.http_client().raw().execute(built))).await
+        tokio::time::timeout(idle, client.http_client().raw().execute(built)).await
     } else {
-        tokio::time::timeout(idle, super::net::bodyless(legacy_request(client, request)?.send())).await
+        tokio::time::timeout(idle, legacy_request(client, request)?.send()).await
     };
-    sent.map_err(|_| Stop::Timeout)?.map_err(|e| Stop::Net(super::net::explain(&e)))
+    sent.map_err(|_| Stop::Timeout)?.map_err(|e| Stop::Net(crate::net::explain(&e)))
 }
 
 /// The `MediaFetcher` of the chat: the SDK's, with a cap on the bytes read.

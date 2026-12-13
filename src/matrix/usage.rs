@@ -2,7 +2,7 @@
 //! SDK's cache of media in it. Only the files are looked at (their names and sizes): no store is opened, no key is
 //! needed, so Data usage can count while no account is running.
 
-use super::accounts::Layout;
+use shale_addon_matrix::accounts::Layout;
 use std::path::{Path, PathBuf};
 
 /// The file of the SDK's cache of media in an account's store (`matrix-sdk-sqlite`'s `media_store`), with its
@@ -60,8 +60,8 @@ pub fn measure(root: &Path) -> Result<Vec<StoreUsage>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::accounts::{Layout, Method, Record};
     use super::*;
+    use shale_addon_matrix::accounts::{Layout, Method, Record};
 
     pub(crate) fn record(id: &str, user: &str) -> Record {
         Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()), hosts: Vec::new() }

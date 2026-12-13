@@ -3,10 +3,13 @@
 //! it. The real servers (OAuth 2.0 through the account service) are the `matrix_env` suite (`env_tests.rs`).
 
 use super::accounts::{self, Layout};
-use super::browser_tests::HeadlessBrowser;
+use super::browser::Browser as BrowserSeam;
+use super::net::BoxFuture;
+use super::sessions::{Handover, Sessions};
 use super::tests::PretendServer;
 use super::*;
 use serde_json::{json, Value};
+use shale_source_protocol::{ChatSecret, RedirectAnswer, RedirectGive};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -108,7 +111,7 @@ fn answer(mut stream: TcpStream, state: &FakeState) {
         ("GET", "/v3/login") if state.password_only.load(Ordering::Relaxed) => json_reply("200 OK", json!({ "flows": [{ "type": "m.login.password" }] }), ""),
         ("GET", "/v3/login") => json_reply("200 OK", json!({ "flows": [{ "type": "m.login.sso" }, { "type": "m.login.token" }] }), ""),
         ("GET", "/v3/login/sso/redirect") => {
-            let redirect = crate::encoding::parse_query(query).into_iter().find(|(k, _)| k == "redirectUrl").map(|(_, v)| v).unwrap_or_default();
+            let redirect = matrix_sdk::reqwest::Url::parse(&format!("http://x/?{query}")).unwrap().query_pairs().find(|(k, _)| k == "redirectUrl").map(|(_, v)| v.into_owned()).unwrap_or_default();
             let sep = if redirect.contains('?') { '&' } else { '?' };
             format!("HTTP/1.1 302 Found\r\nLocation: {redirect}{sep}loginToken={LOGIN_TOKEN}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         }
@@ -159,8 +162,8 @@ fn get_local(url: &str) -> String {
 
 /// The `redirectUrl` of a single sign-on address.
 fn redirect_of(sso_url: &str) -> String {
-    let query = sso_url.split_once('?').unwrap().1;
-    crate::encoding::parse_query(query).into_iter().find(|(k, _)| k == "redirectUrl").unwrap().1
+    let parsed = matrix_sdk::reqwest::Url::parse(sso_url).unwrap();
+    parsed.query_pairs().find(|(k, _)| k == "redirectUrl").map(|(_, v)| v.into_owned()).unwrap()
 }
 
 /// What the pretend browser does with the address it is given.
@@ -174,42 +177,20 @@ pub(super) enum Browse {
     Nothing,
 }
 
-/// The installed pretend browser: counts the addresses it was given, and reports what its own work ended with.
+/// The pretend browser: it counts the addresses it was given and does what a person does with them, as the program's [`Browser`](BrowserSeam) would.
+/// The state of the answer is the program's own ([`HOST_STATE`]).
 pub(super) struct Browser {
+    how: Browse,
     opened: Arc<AtomicUsize>,
     addresses: Arc<Mutex<Vec<String>>>,
-    problems: std::sync::mpsc::Receiver<String>,
-    _installed: crate::opener::BrowserGuard,
 }
 
+/// The `state` the pretend program puts where the crate's `{state}` stands.
+const HOST_STATE: &str = "HOSTSTATE";
+
 impl Browser {
-    pub(super) fn install(how: Browse) -> Browser {
-        let (opened, addresses) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
-        let (told, seen) = (opened.clone(), addresses.clone());
-        let (problem, problems) = std::sync::mpsc::channel();
-        let installed = crate::opener::install_test_browser(Box::new(move |url| {
-            told.fetch_add(1, Ordering::SeqCst);
-            seen.lock().unwrap().push(url.to_string());
-            let (url, problem) = (url.to_string(), problem.clone());
-            // the listener answers on the Matrix thread's own time: the browser must not wait for it in here
-            std::thread::spawn(move || {
-                let redirect = redirect_of(&url);
-                match how {
-                    Browse::Approve => {
-                        let stray = redirect.replace("state=", "state=WRONG");
-                        let _ = get_local(&format!("{stray}&loginToken=EVIL"));
-                        if let Err(message) = HeadlessBrowser::new("", "").visit(&url) {
-                            let _ = problem.send(message);
-                        }
-                    }
-                    Browse::Deny => {
-                        let _ = get_local(&format!("{redirect}&error=access_denied"));
-                    }
-                    Browse::Nothing => {}
-                }
-            });
-        }));
-        Browser { opened, addresses, problems, _installed: installed }
+    pub(super) fn new(how: Browse) -> Arc<Browser> {
+        Arc::new(Browser { how, opened: Arc::new(AtomicUsize::new(0)), addresses: Arc::new(Mutex::new(Vec::new())) })
     }
 
     fn opened(&self) -> usize {
@@ -217,20 +198,75 @@ impl Browser {
     }
 }
 
+impl BrowserSeam for Browser {
+    fn redirect_uri(&self) -> Result<String, String> {
+        // nobody listens here: the pretend browser never connects to it
+        Ok("http://127.0.0.1:9/".to_string())
+    }
+
+    fn open_and_give<'a>(&'a self, url: String, give: RedirectGive, cancel: Arc<AtomicBool>, timeout: Duration) -> BoxFuture<'a, Result<RedirectAnswer, String>> {
+        Box::pin(async move {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            self.addresses.lock().unwrap().push(url.clone());
+            match self.how {
+                Browse::Deny => Err("The sign-in was cancelled in the browser.".to_string()),
+                Browse::Nothing => {
+                    let started = std::time::Instant::now();
+                    loop {
+                        if cancel.load(Ordering::SeqCst) {
+                            return Err("The sign-in was cancelled.".to_string());
+                        }
+                        if started.elapsed() > timeout {
+                            return Err("The sign-in took too long and was given up. Try again.".to_string());
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+                Browse::Approve => {
+                    let url = url.replace("{state}", HOST_STATE);
+                    let answer = tokio::task::spawn_blocking(move || get_local(&url)).await.map_err(|e| e.to_string())?;
+                    let location = answer.lines().find_map(|l| l.strip_prefix("Location: ")).ok_or_else(|| format!("no redirect from the single sign-on page: {answer}"))?.trim().to_string();
+                    let parsed = matrix_sdk::reqwest::Url::parse(&location).map_err(|e| e.to_string())?;
+                    let get = |name: &str| parsed.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
+                    if get("state").as_deref() != Some(HOST_STATE) {
+                        return Err("the state does not match".to_string());
+                    }
+                    let secret = |v: Option<String>| v.map(|t| ChatSecret::new(&t));
+                    Ok(match give {
+                        RedirectGive::LoginToken => RedirectAnswer { code: None, state: Some(HOST_STATE.into()), login_token: secret(get("loginToken")), redirect_uri: Some(redirect_of_location(&location)) },
+                        _ => RedirectAnswer { code: secret(get("code")), state: Some(HOST_STATE.into()), login_token: None, redirect_uri: Some(redirect_of_location(&location)) },
+                    })
+                }
+            }
+        })
+    }
+}
+
+fn redirect_of_location(location: &str) -> String {
+    location.split('?').next().unwrap_or_default().to_string()
+}
+
 /// The window's side of a test: a handle on a folder of its own, and every event it saw, as text.
 pub(super) struct Window {
     pub(super) handle: MatrixHandle,
     pub(super) seen: Vec<String>,
+    pub(super) sessions: Arc<Handover>,
 }
 
 impl Window {
-    pub(super) fn open(dir: &TestDir) -> Window {
-        Window::open_with(dir, WAIT)
+    pub(super) fn open(dir: &TestDir, browser: &Arc<Browser>) -> Window {
+        Window::open_with(dir, browser, WAIT)
     }
 
-    pub(super) fn open_with(dir: &TestDir, signin_timeout: Duration) -> Window {
-        let handle = MatrixHandle::spawn_with(Config::for_test(dir.path().join("matrix"), signin_timeout), || {}).unwrap();
-        Window { handle, seen: Vec::new() }
+    pub(super) fn open_with(dir: &TestDir, browser: &Arc<Browser>, signin_timeout: Duration) -> Window {
+        Window::open_sharing(dir, browser, signin_timeout, Arc::new(Handover::new(Box::new(|_, _, _| {}))))
+    }
+
+    /// A window whose sessions are the given ones (a second run on the same folder holds what the first one had).
+    pub(super) fn open_sharing(dir: &TestDir, browser: &Arc<Browser>, signin_timeout: Duration, sessions: Arc<Handover>) -> Window {
+        let services = Services { sessions: sessions.clone(), browser: browser.clone(), net: Network::open(dir.path().to_path_buf()) };
+        let handle = MatrixHandle::spawn(Config::for_test(dir.path().join("matrix"), signin_timeout, services), || {}).unwrap();
+        Window { handle, seen: Vec::new(), sessions }
     }
 
     pub(super) fn next(&mut self) -> Event {
@@ -271,10 +307,10 @@ pub(super) fn root_of(dir: &TestDir) -> Layout {
 }
 
 /// A sign-in at the pretend server, with the pretend browser approving.
-fn signed_in_fixture() -> (TestDir, FakeHomeserver, Browser, Window, AccountInfo) {
-    let (dir, server, browser) = (TestDir::new("matrix-signin"), FakeHomeserver::start(), Browser::install(Browse::Approve));
-    let mut window = Window::open(&dir);
-    window.handle.send(Command::SignIn { target: server.address(), legacy: false });
+fn signed_in_fixture() -> (TestDir, FakeHomeserver, Arc<Browser>, Window, AccountInfo) {
+    let (dir, server, browser) = (TestDir::new("matrix-signin"), FakeHomeserver::start(), Browser::new(Browse::Approve));
+    let mut window = Window::open(&dir, &browser);
+    window.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
     let account = window.signed_in();
     (dir, server, browser, window, account)
 }
@@ -282,9 +318,6 @@ fn signed_in_fixture() -> (TestDir, FakeHomeserver, Browser, Window, AccountInfo
 // spec: CHAT-213, CHAT-005
 #[test]
 fn chat_213_a_server_without_an_account_service_signs_in_with_its_own_single_sign_on() {
-    if !HeadlessBrowser::available() {
-        return;
-    }
     let (dir, server, browser, mut window, account) = signed_in_fixture();
     assert_eq!((account.user_id.as_str(), account.device_id.as_str(), account.oauth), ("@alice:fake.test", "FAKEDEVICE", false));
     assert!(account.homeserver.starts_with(&server.address()), "{}", account.homeserver);
@@ -306,14 +339,14 @@ fn chat_213_a_server_without_an_account_service_signs_in_with_its_own_single_sig
     let record = layout.find("@alice:fake.test").unwrap().unwrap();
     assert_eq!((record.id.as_str(), record.method, record.client_id.as_deref()), (account.id.as_str(), accounts::Method::Sso, None));
     assert!(layout.store_dir(&account.id).is_dir());
-    assert_eq!(accounts::load_tokens(&account.id).unwrap().access_token, ACCESS);
-    assert!(!accounts::load_store_key(&account.id).unwrap().expose().is_empty());
+    assert_eq!(window.sessions.load(&account.id).unwrap().tokens.access_token, ACCESS);
+    assert!(!window.sessions.load(&account.id).unwrap().store_key.is_empty());
     let listed = std::fs::read_to_string(layout.root().join("accounts.json")).unwrap();
     assert!(!listed.contains(ACCESS) && !listed.contains(LOGIN_TOKEN), "{listed}");
     // CHAT-005: nothing the window was told holds a token or the passphrase
-    let key = accounts::load_store_key(&account.id).unwrap();
+    let key = window.sessions.load(&account.id).unwrap().store_key;
     for event in &window.seen {
-        assert!(!event.contains(ACCESS) && !event.contains(LOGIN_TOKEN) && !event.contains(key.expose()), "{event}");
+        assert!(!event.contains(ACCESS) && !event.contains(LOGIN_TOKEN) && !event.contains(&key), "{event}");
     }
     window.handle.send(Command::SignOut { account: account.id });
     window.until(|e| matches!(e, Event::SignedOut { .. }).then_some(()));
@@ -322,13 +355,12 @@ fn chat_213_a_server_without_an_account_service_signs_in_with_its_own_single_sig
 // spec: CHAT-224
 #[test]
 fn chat_224_an_account_comes_back_after_a_restart_without_the_browser() {
-    if !HeadlessBrowser::available() {
-        return;
-    }
     let (dir, server, browser, window, account) = signed_in_fixture();
+    // what the host holds stays with it when the thread ends
+    let sessions = window.sessions.clone();
     drop(window);
     // a new run: the thread starts again on the same folder
-    let mut window = Window::open(&dir);
+    let mut window = Window::open_sharing(&dir, &browser, WAIT, sessions);
     window.handle.send(Command::Restore);
     let restored = window.until(|e| match e {
         Event::SignedIn { account, restored: true } => Some(account),
@@ -351,13 +383,12 @@ fn chat_224_an_account_comes_back_after_a_restart_without_the_browser() {
 // spec: CHAT-225
 #[test]
 fn chat_225_an_account_whose_keyring_entry_is_gone_is_reported_and_can_be_forgotten() {
-    if !HeadlessBrowser::available() {
-        return;
-    }
-    let (dir, _server, _browser, window, account) = signed_in_fixture();
+    let (dir, _server, browser, window, account) = signed_in_fixture();
+    let sessions = window.sessions.clone();
     drop(window);
-    accounts::clear_secrets(&account.id);
-    let mut window = Window::open(&dir);
+    // the host's keyring has lost it: it hands over nothing
+    sessions.clear(&account.id);
+    let mut window = Window::open_sharing(&dir, &browser, WAIT, sessions);
     window.handle.send(Command::Restore);
     let failed = window.until(|e| match e {
         Event::RestoreFailed { account, message } => Some((account, message)),
@@ -365,9 +396,9 @@ fn chat_225_an_account_whose_keyring_entry_is_gone_is_reported_and_can_be_forgot
         _ => None,
     });
     assert_eq!(failed.0, account);
-    assert!(failed.1.contains("keyring"), "{}", failed.1);
+    assert!(failed.1.contains("no sign-in"), "{}", failed.1);
     window.handle.send(Command::WhoAmI { account: account.id.clone() });
-    assert!(window.failure().contains("keyring"));
+    assert!(window.failure().contains("no sign-in"));
     window.handle.send(Command::ForgetLocally { account: account.id.clone() });
     assert_eq!(window.until(|e| if let Event::Forgotten { account } = e { Some(account) } else { None }), account);
     assert_eq!(root_of(&dir).accounts().unwrap(), vec![]);
@@ -377,14 +408,11 @@ fn chat_225_an_account_whose_keyring_entry_is_gone_is_reported_and_can_be_forgot
 // spec: CHAT-226
 #[test]
 fn chat_226_sign_out_ends_the_device_on_the_server_and_removes_everything_here() {
-    if !HeadlessBrowser::available() {
-        return;
-    }
     let (dir, server, _browser, mut window, account) = signed_in_fixture();
     window.handle.send(Command::SignOut { account: account.user_id.clone() });
     assert_eq!(window.until(|e| if let Event::SignedOut { account } = e { Some(account) } else { None }), account);
     assert!(server.state.revoked.load(Ordering::SeqCst), "the server ended the session");
-    assert!(accounts::load_tokens(&account.id).is_err() && accounts::load_store_key(&account.id).is_err(), "the keyring is empty again");
+    assert!(window.sessions.load(&account.id).is_err(), "the host holds nothing of it any more");
     assert!(!root_of(&dir).store_dir(&account.id).exists(), "the store is gone");
     assert_eq!(root_of(&dir).accounts().unwrap(), vec![], "the account is off the list");
     window.handle.send(Command::SignOut { account: account.id.clone() });
@@ -394,20 +422,17 @@ fn chat_226_sign_out_ends_the_device_on_the_server_and_removes_everything_here()
 // spec: CHAT-226, CHAT-227
 #[test]
 fn chat_227_when_the_server_cannot_end_the_session_nothing_is_removed_until_the_account_is_forgotten_locally() {
-    if !HeadlessBrowser::available() {
-        return;
-    }
     let (dir, server, _browser, mut window, account) = signed_in_fixture();
     server.state.logout_fails.store(true, Ordering::Relaxed);
     window.handle.send(Command::SignOut { account: account.id.clone() });
     let message = window.failure();
     assert!(message.contains("Forget locally") && message.contains("Nothing was removed"), "{message}");
     assert_eq!(root_of(&dir).accounts().unwrap().len(), 1);
-    assert!(accounts::load_tokens(&account.id).is_ok() && root_of(&dir).store_dir(&account.id).is_dir());
+    assert!(window.sessions.load(&account.id).is_ok() && root_of(&dir).store_dir(&account.id).is_dir());
     // the person gives up on the server
     window.handle.send(Command::ForgetLocally { account: account.id.clone() });
     window.until(|e| matches!(e, Event::Forgotten { .. }).then_some(()));
-    assert!(accounts::load_tokens(&account.id).is_err() && accounts::load_store_key(&account.id).is_err());
+    assert!(window.sessions.load(&account.id).is_err());
     assert!(!root_of(&dir).store_dir(&account.id).exists());
     assert_eq!(root_of(&dir).accounts().unwrap(), vec![]);
     assert!(!server.state.revoked.load(Ordering::SeqCst), "the server was not asked, its session lives on");
@@ -416,9 +441,6 @@ fn chat_227_when_the_server_cannot_end_the_session_nothing_is_removed_until_the_
 // spec: CHAT-226
 #[test]
 fn chat_226_a_session_the_server_has_forgotten_is_signed_out_without_an_error() {
-    if !HeadlessBrowser::available() {
-        return;
-    }
     let (dir, server, _browser, mut window, account) = signed_in_fixture();
     server.state.revoked.store(true, Ordering::SeqCst);
     window.handle.send(Command::SignOut { account: account.id.clone() });
@@ -429,11 +451,11 @@ fn chat_226_a_session_the_server_has_forgotten_is_signed_out_without_an_error() 
 // spec: CHAT-215
 #[test]
 fn chat_215_a_second_sign_in_waits_its_turn_and_the_first_can_be_cancelled() {
-    let (dir, server, browser) = (TestDir::new("matrix-cancel"), FakeHomeserver::start(), Browser::install(Browse::Nothing));
-    let mut window = Window::open(&dir);
-    window.handle.send(Command::SignIn { target: server.address(), legacy: false });
+    let (dir, server, browser) = (TestDir::new("matrix-cancel"), FakeHomeserver::start(), Browser::new(Browse::Nothing));
+    let mut window = Window::open(&dir, &browser);
+    window.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
     window.until(|e| matches!(e, Event::SignInProgress { step: SignInStep::WaitingForBrowser { .. } }).then_some(()));
-    window.handle.send(Command::SignIn { target: server.address(), legacy: false });
+    window.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
     assert!(window.failure().contains("already waiting"));
     window.handle.send(Command::CancelSignIn);
     assert!(window.failure().contains("cancelled"));
@@ -443,7 +465,7 @@ fn chat_215_a_second_sign_in_waits_its_turn_and_the_first_can_be_cancelled() {
     let folders = std::fs::read_dir(root_of(&dir).root()).map(|d| d.filter_map(Result::ok).filter(|e| e.path().is_dir()).count()).unwrap_or(0);
     assert_eq!(folders, 0, "the store of the failed sign-in was removed");
     // and the next sign-in is possible
-    window.handle.send(Command::SignIn { target: server.address(), legacy: false });
+    window.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
     window.until(|e| matches!(e, Event::SignInProgress { step: SignInStep::WaitingForBrowser { .. } }).then_some(()));
     window.handle.send(Command::CancelSignIn);
     assert!(window.failure().contains("cancelled"));
@@ -452,15 +474,14 @@ fn chat_215_a_second_sign_in_waits_its_turn_and_the_first_can_be_cancelled() {
 // spec: CHAT-215
 #[test]
 fn chat_215_a_no_in_the_browser_and_a_browser_that_never_answers_end_with_a_message() {
-    let (dir, server, _browser) = (TestDir::new("matrix-deny"), FakeHomeserver::start(), Browser::install(Browse::Deny));
-    let mut window = Window::open(&dir);
-    window.handle.send(Command::SignIn { target: server.address(), legacy: false });
+    let (dir, server, browser) = (TestDir::new("matrix-deny"), FakeHomeserver::start(), Browser::new(Browse::Deny));
+    let mut window = Window::open(&dir, &browser);
+    window.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
     assert!(window.failure().contains("cancelled in the browser"));
     assert_eq!(root_of(&dir).accounts().unwrap(), vec![]);
-    drop(_browser);
-    let _silent = Browser::install(Browse::Nothing);
-    let mut impatient = Window::open_with(&dir, Duration::from_millis(400));
-    impatient.handle.send(Command::SignIn { target: server.address(), legacy: false });
+    let silent = Browser::new(Browse::Nothing);
+    let mut impatient = Window::open_with(&dir, &silent, Duration::from_millis(400));
+    impatient.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
     assert!(impatient.failure().contains("took too long"));
     assert!(server.state.logins.lock().unwrap().is_empty(), "no login was made");
 }
@@ -470,9 +491,9 @@ fn chat_215_a_no_in_the_browser_and_a_browser_that_never_answers_end_with_a_mess
 fn chat_213_a_server_with_no_browser_sign_in_is_refused_in_words_and_leaves_nothing() {
     let (dir, server) = (TestDir::new("matrix-passwords"), FakeHomeserver::start());
     server.state.password_only.store(true, Ordering::Relaxed);
-    let browser = Browser::install(Browse::Approve);
-    let mut window = Window::open(&dir);
-    window.handle.send(Command::SignIn { target: server.address(), legacy: false });
+    let browser = Browser::new(Browse::Approve);
+    let mut window = Window::open(&dir, &browser);
+    window.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
     let message = window.failure();
     assert!(message.contains("no sign-in with a browser") && message.contains("passwords"), "{message}");
     assert_eq!(browser.opened(), 0);
@@ -484,15 +505,32 @@ fn chat_213_a_server_with_no_browser_sign_in_is_refused_in_words_and_leaves_noth
 #[test]
 fn chat_201_a_wrong_target_is_refused_before_anything_is_made() {
     let dir = TestDir::new("matrix-target");
-    let mut window = Window::open(&dir);
+    let browser = Browser::new(Browse::Nothing);
+    let mut window = Window::open(&dir, &browser);
     for bad in ["", "http://matrix.example.org", "not a server", "https://user:pw@example.org"] {
-        window.handle.send(Command::SignIn { target: bad.into(), legacy: false });
+        window.handle.send(Command::SignIn { account: None, target: bad.into(), legacy: false });
         assert!(!window.failure().is_empty(), "{bad:?}");
     }
     assert!(!root_of(&dir).root().exists(), "nothing was made on disk");
     // a server that does not exist: told in words
-    window.handle.send(Command::SignIn { target: PretendServer::closed_address(), legacy: false });
+    window.handle.send(Command::SignIn { account: None, target: PretendServer::closed_address(), legacy: false });
     assert!(window.failure().starts_with("Could not reach a Matrix server at"));
+}
+
+/// Sessions that cannot be kept: a keyring that refuses.
+struct NoKeyring;
+
+impl Sessions for NoKeyring {
+    fn available(&self) -> bool {
+        false
+    }
+    fn load(&self, _: &str) -> Result<super::sessions::Session, String> {
+        Err("none".into())
+    }
+    fn save(&self, _: &str, _: Option<&str>, _: &super::sessions::Session) -> Result<(), String> {
+        Err("none".into())
+    }
+    fn clear(&self, _: &str) {}
 }
 
 // spec: CHAT-230
@@ -500,12 +538,11 @@ fn chat_201_a_wrong_target_is_refused_before_anything_is_made() {
 fn chat_230_without_a_keyring_nothing_is_signed_in() {
     let dir = TestDir::new("matrix-nokeyring");
     let (events, seen) = std::sync::mpsc::channel();
-    let hub = hub::Hub::new(Layout::new(dir.path().join("matrix")), hub::Out { events, notify: Arc::new(|| {}) }, WAIT, true);
-    crate::secrets::pretend_no_keyring(true);
+    let services = Services { sessions: Arc::new(NoKeyring), browser: Browser::new(Browse::Nothing), net: Network::open(dir.path().to_path_buf()) };
+    let hub = hub::Hub::new(Layout::new(dir.path().join("matrix")), hub::Out { events, notify: Arc::new(|| {}) }, services, WAIT, true);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    runtime.block_on(hub.sign_in("example.org", false));
-    crate::secrets::pretend_no_keyring(false);
-    assert_eq!(seen.try_recv().unwrap(), Event::Failed { command: "sign in", message: accounts::NO_KEYRING.to_string() });
+    runtime.block_on(hub.sign_in(None, "example.org", false));
+    assert_eq!(seen.try_recv().unwrap(), Event::Failed { command: "sign in", message: signin::NO_KEYRING.to_string() });
     assert!(!dir.path().join("matrix").exists());
 }
 
@@ -525,9 +562,9 @@ fn chat_005_what_is_printed_of_a_sign_in_holds_no_secret_and_no_query() {
 // spec: CHAT-004, CHAT-215
 #[test]
 fn chat_215_dropping_the_handle_ends_a_sign_in_that_waits_for_the_browser() {
-    let (dir, server, _browser) = (TestDir::new("matrix-drop"), FakeHomeserver::start(), Browser::install(Browse::Nothing));
-    let mut window = Window::open(&dir);
-    window.handle.send(Command::SignIn { target: server.address(), legacy: false });
+    let (dir, server, browser) = (TestDir::new("matrix-drop"), FakeHomeserver::start(), Browser::new(Browse::Nothing));
+    let mut window = Window::open(&dir, &browser);
+    window.handle.send(Command::SignIn { account: None, target: server.address(), legacy: false });
     window.until(|e| matches!(e, Event::SignInProgress { step: SignInStep::WaitingForBrowser { .. } }).then_some(()));
     let started = std::time::Instant::now();
     drop(window);
@@ -546,7 +583,8 @@ fn chat_227_a_store_with_an_open_file_is_noted_for_the_next_start_and_removed_th
     std::fs::create_dir_all(layout.store_dir("a1")).unwrap();
     // read and write shared, delete not: how SQLite opens its files
     let held = std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(3).open(layout.store_dir("a1").join("x.sqlite3")).unwrap();
-    let hub = hub::Hub::new(layout.clone(), hub::Out { events: std::sync::mpsc::channel().0, notify: Arc::new(|| {}) }, WAIT, false);
+    let services = Services { sessions: Arc::new(NoKeyring), browser: Browser::new(Browse::Nothing), net: Network::open(dir.path().to_path_buf()) };
+    let hub = hub::Hub::new(layout.clone(), hub::Out { events: std::sync::mpsc::channel().0, notify: Arc::new(|| {}) }, services, WAIT, false);
     let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
     let message = runtime.block_on(hub.remove_store("a1")).unwrap_err();
     assert!(message.contains("tries again when it starts next"), "{message}");

@@ -3,8 +3,8 @@
 //! already holds, and what the sync delivered.
 
 use super::chat_map::{RawAttachment, RawContent, RawEvent, RawFailure, RawItem, RawMembership, RawMessage, RawPerson, RawReply, RawRoom, RawSend, RawThread};
-use crate::chat::notify::NotifyMode;
-use crate::chat::{Encryption, MediaKey, MsgKind, Shield, UtdReason};
+use crate::model::NotifyMode;
+use crate::model::{Encryption, MediaKey, MsgKind, Shield, UtdReason};
 use matrix_sdk::deserialized_responses::TimelineEvent;
 use matrix_sdk::notification_settings::{NotificationSettings, RoomNotificationMode};
 use matrix_sdk::ruma::events::room::message::MessageType;
@@ -457,7 +457,7 @@ mod tests {
     // spec: DEV-061
     #[test]
     fn dev_061_an_event_from_a_server_with_hostile_nested_json_is_read_without_overflowing_the_stack() {
-        crate::limits::hostile_json_in_child("matrix::chat_sdk::tests::dev_061_an_event_from_a_server_with_hostile_nested_json_is_read_without_overflowing_the_stack", |payload| {
+        crate::hostile::hostile_json_in_child("chat_sdk::tests::dev_061_an_event_from_a_server_with_hostile_nested_json_is_read_without_overflowing_the_stack", |payload| {
             // The hostile text is the event's `unsigned` field, which `changed_since_sent` reads as a `Value`.
             let raw = format!(r#"{{"type":"m.room.message","event_id":"$e:x.org","sender":"@a:x.org","origin_server_ts":1,"content":{{}},"unsigned":{payload}}}"#);
             // serde_json 1.0.157 already refuses the text here; 1.0.154 took it and overflowed the stack on the way.

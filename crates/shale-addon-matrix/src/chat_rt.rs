@@ -14,7 +14,7 @@ use super::chat_map::{self, Ctx, DiffMapper};
 use super::chat_sdk;
 use super::hub::{Hub, Out};
 use super::Event;
-use crate::chat::{AccountInfo, ChatCommand, ChatUpdate, MediaKey, Outgoing, Pagination, RoomDiff, RoomSummary, SendPolicy, SyncState, TimelineId, TrustState};
+use crate::model::{AccountInfo, ChatCommand, ChatUpdate, MediaKey, Outgoing, Pagination, RoomDiff, RoomSummary, SendPolicy, SyncState, TimelineId, TrustState};
 use futures_util::StreamExt;
 use matrix_sdk::encryption::recovery::RecoveryState;
 use matrix_sdk::encryption::VerificationState;
@@ -481,7 +481,7 @@ impl ChatRt {
             }
             Err(why) => {
                 // an empty timeline that says why, so the window does not wait for it
-                self.tell(ChatUpdate::Timeline { id, diffs: vec![crate::chat::TimelineDiff::Reset(vec![])] });
+                self.tell(ChatUpdate::Timeline { id, diffs: vec![crate::model::TimelineDiff::Reset(vec![])] });
                 self.tell(ChatUpdate::Error(why));
             }
         }
@@ -543,7 +543,7 @@ impl ChatRt {
         let sent = async {
             let room_id = RoomId::parse(&timeline.room).map_err(|_| "This is not the address of a room.".to_string())?;
             let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
-            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+            if super::chat_send::encryption_state(&r).await? == crate::model::Encryption::Unknown {
                 return Err("Whether this room is encrypted cannot be told yet.".to_string());
             }
             let tl = self.timeline_of(&timeline).await?;
@@ -578,7 +578,7 @@ impl ChatRt {
             let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
             let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
             // the state of the moment (CHAT-514): a room whose encryption cannot be told is not written to
-            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+            if super::chat_send::encryption_state(&r).await? == crate::model::Encryption::Unknown {
                 return Err("Whether this room is encrypted cannot be told yet.".to_string());
             }
             let timeline = self.room_timeline(&room).await?;
@@ -615,7 +615,7 @@ impl ChatRt {
         let edited = async {
             let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
             let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
-            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+            if super::chat_send::encryption_state(&r).await? == crate::model::Encryption::Unknown {
                 return Err("Whether this room is encrypted cannot be told yet.".to_string());
             }
             let timeline = self.timeline_holding(&room, &item).await?;
@@ -644,13 +644,13 @@ impl ChatRt {
     /// A file of the box, after the person confirmed it (CHAT-525) and its text went (CHAT-528), is given to the room's send queue.
     /// A file larger than the server takes is refused before it is handed over, naming both sizes (CHAT-524); when that
     /// is not possible the answer says why in words and holds nothing of the file (CHAT-529).
-    async fn send_file(self: Arc<Self>, room: String, file: crate::chat::FileOut) {
-        use crate::chat::composer::attach::size_words;
+    async fn send_file(self: Arc<Self>, room: String, file: crate::model::FileOut) {
+        use crate::text::size_words;
         let name = file.name.clone();
         let sent = async {
             let room_id = RoomId::parse(&room).map_err(|_| "This is not the address of a room.".to_string())?;
             let r = self.client.get_room(&room_id).ok_or_else(|| "This room is not known to the account (any more).".to_string())?;
-            if super::chat_send::encryption_state(&r).await? == crate::chat::Encryption::Unknown {
+            if super::chat_send::encryption_state(&r).await? == crate::model::Encryption::Unknown {
                 return Err("Whether this room is encrypted cannot be told yet.".to_string());
             }
             if let Ok(limit) = self.client.load_or_fetch_max_upload_size().await {
@@ -694,7 +694,7 @@ impl ChatRt {
     /// The edit or the deletion of an own message that the send queue gave up on is tried again or dropped (#863), in the timeline that
     /// shows the message. The item itself tells how it went (the SDK's `edit_send_state` and `redaction_send_state`); a call that cannot be made
     /// is told in words.
-    async fn change(self: Arc<Self>, id: TimelineId, item: String, kind: crate::chat::ChangeKind, discard: bool) {
+    async fn change(self: Arc<Self>, id: TimelineId, item: String, kind: crate::model::ChangeKind, discard: bool) {
         let timeline = lock(&self.timelines).get(&id).map(|o| o.timeline.clone());
         let result = match timeline {
             Some(timeline) if discard => super::chat_send::discard_change(&timeline, &item, kind).await,
@@ -742,7 +742,7 @@ impl ChatRt {
         let result = async {
             let source = chat_sdk::source_of(&key)?;
             // the cap holds while the bytes stream in: the body is read in chunks and dropped at the cap (SEC-059)
-            capped_media::get(&self.client, &MediaRequestParameters { source, format: MediaFormat::File }, crate::limits::MAX_CHAT_MEDIA_BYTES as u64, true).await
+            capped_media::get(&self.client, &MediaRequestParameters { source, format: MediaFormat::File }, crate::MAX_CHAT_MEDIA_BYTES as u64, true).await
         }
         .await;
         self.tell(ChatUpdate::Media { key, result });
