@@ -312,3 +312,62 @@ fn build_054_build_056_the_real_workspace_follows_the_addon_crate_rules() {
         assert!(!suite.is_empty());
     }
 }
+
+/// The text of every `.rs` file below `dir`, with the comment lines dropped (a comment that names the kit runs nothing).
+fn rust_sources(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(rust_sources(&path));
+        } else if path.extension().is_some_and(|x| x == "rs") {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            out.push(text.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n"));
+        }
+    }
+    out
+}
+
+/// Whether an add-on crate runs the conformance kit (EXT-252, EXT-254): one of its sources calls `assert_conforms` in a test.
+fn runs_the_kit(sources: &[String]) -> bool {
+    sources.iter().any(|text| text.contains("#[test]") && text.contains("conformance::") && text.contains("assert_conforms("))
+}
+
+// spec: EXT-252, EXT-254
+#[test]
+fn ext_254_the_decision_finds_a_test_that_calls_the_conformance_kit() {
+    let kit = "use shale_addon_sdk::conformance::{assert_conforms, Helper};\n#[test]\nfn conforms() {\n    assert_conforms(&subject());\n}\n".to_string();
+    assert!(runs_the_kit(&[String::new(), kit.clone()]));
+    assert!(!runs_the_kit(&[]), "a crate without sources runs nothing");
+    assert!(!runs_the_kit(&["fn main() {}\n".to_string()]));
+    // the kit named but never called, or called outside a test
+    assert!(!runs_the_kit(&["use shale_addon_sdk::conformance::Helper;\n#[test]\nfn t() {}\n".to_string()]));
+    assert!(!runs_the_kit(&[kit.replace("#[test]\n", "")]));
+    // a call that is a comment is dropped by the scan before this decision (`rust_sources`), so it never reaches it
+    let dir = test_dir::TestDir::new("addon-crates-kit-scan");
+    fs::create_dir_all(dir.path().join("sub")).unwrap();
+    fs::write(dir.path().join("sub").join("a.rs"), "// conformance::assert_conforms( in a #[test]\nfn f() {}\n").unwrap();
+    assert!(!runs_the_kit(&rust_sources(dir.path())));
+    fs::write(dir.path().join("sub").join("b.rs"), kit).unwrap();
+    assert!(runs_the_kit(&rust_sources(dir.path())));
+}
+
+// spec: EXT-252, EXT-254
+#[test]
+fn ext_254_every_addon_runs_the_conformance_kit() {
+    let mut missing = Vec::new();
+    let mut checked = 0;
+    for entry in fs::read_dir(root().join("crates")).unwrap().flatten() {
+        let folder = entry.file_name().to_string_lossy().into_owned();
+        if !folder.starts_with(ADDON_PREFIX) || folder == SDK {
+            continue;
+        }
+        checked += 1;
+        if !runs_the_kit(&rust_sources(&entry.path().join("src"))) {
+            missing.push(folder);
+        }
+    }
+    assert!(checked > 0, "no add-on crate found below crates/");
+    missing.sort();
+    assert!(missing.is_empty(), "these add-ons have no test that calls `shale_addon_sdk::conformance::assert_conforms` (EXT-252, EXT-254): {}", missing.join(", "));
+}

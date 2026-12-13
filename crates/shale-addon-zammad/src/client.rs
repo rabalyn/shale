@@ -4,10 +4,10 @@
 //! (`docs/zammad-api-findings.md`).
 
 use crate::clock::{iso_utc, parse_http_date};
-use crate::host::Host;
 use base64::Engine as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use shale_addon_sdk::host::Host;
 use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
 use std::collections::HashSet;
 use std::time::Duration;

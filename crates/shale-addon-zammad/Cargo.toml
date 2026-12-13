@@ -17,16 +17,18 @@ name = "shale-source-zammad"
 path = "src/main.rs"
 
 [features]
-# the pretend Zammad server and the recording host, for the host-side suite (EXT-109); the crate's own tests use them too
-fake = []
+# the pretend Zammad server and the recording host, for the host-side suite (EXT-109); the crate's own tests use them too. The recording
+# host wraps the SDK's fake host (EXT-251), so the feature switches the SDK's `testing` feature on.
+fake = ["shale-addon-sdk/testing"]
 
-# Only `shale-source-protocol`, the domain helper crates (EXT-253) and external crates (BUILD-056), all of them already in Cargo.lock:
+# Only `shale-source-protocol`, the add-on SDK (EXT-250), the domain helper crates (EXT-253) and external crates (BUILD-056), all of them already in Cargo.lock:
 #  - serde, serde_json: the messages (the protocol crate uses them too)
 #  - base64: the body of an `http/request` answer travels as base64 (`HttpResponse::body_base64`)
 #  - sha2: the pseudonyms of the anonymized notes (ZAM-048) and the name of a state file (EXT-103) are SHA-256, as before the move
 #  - getrandom: the salt of the pseudonyms (ZAM-048), made once from the system's random numbers
 [dependencies]
 shale-source-protocol = { path = "../shale-source-protocol" }
+shale-addon-sdk = { path = "../shale-addon-sdk" }
 shale-tzrule = { path = "../shale-tzrule" }
 shale-people = { path = "../shale-people" }
 serde = { version = "1", features = ["derive"] }
@@ -36,6 +38,8 @@ sha2 = "0.10"
 getrandom = "0.3"
 
 [dev-dependencies]
+# the SDK's fake host and its conformance kit (EXT-251, EXT-252)
+shale-addon-sdk = { path = "../shale-addon-sdk", features = ["testing"] }
 # unique temporary folders for the tests (DEV-052); `toml` reads the manifest and the Cargo.toml files in the guards
 test-dir = { path = "../test-dir" }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
