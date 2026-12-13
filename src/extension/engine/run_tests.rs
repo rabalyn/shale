@@ -3,12 +3,12 @@
 
 use super::folder::{Confinement, InputFolder};
 use super::run::{check, compile, Compile, EngineError, WallClock};
-use super::testkit::{engine, launcher as fake, Act, Out, Script, Seen, Ticks, ADDON};
+use super::testkit::{engine, latex_engine, launcher as fake, Act, Out, Script, Seen, Ticks, ADDON};
 use crate::busy::Cancel;
 use crate::extension::launch::Launcher;
 use crate::ui_test_support::poll_until;
 use serde_json::{json, Value};
-use shale_source_protocol::{Diagnostic, DiagnosticLevel, EngineCompile, EngineResult, TaskProgress};
+use shale_source_protocol::{Diagnostic, DiagnosticLevel, EngineAccepts, EngineCompile, EngineResult, LatexOptions, TaskProgress, LOG_FILE, MAX_LOG_BYTES, OUT_FILE};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -110,7 +110,7 @@ fn ext_222_a_document_that_did_not_compile_gives_the_first_error_and_all_diagnos
     let (_dir, job, base) = rig("engine-run-failed", (60, 10, 1 << 20));
     let (launcher, _) = fake(answering(value, Out::Nothing));
     match compile(launcher, job, &Cancel::default(), &no_progress) {
-        Err(EngineError::Failed { message, diagnostics }) => {
+        Err(EngineError::Failed { message, diagnostics, .. }) => {
             assert_eq!(message, "unknown variable");
             assert_eq!(diagnostics.len(), 3);
         }
@@ -227,5 +227,119 @@ fn ext_224_the_helper_reads_the_input_folder_and_writes_the_output_folder_with_n
     assert!(policy.read.contains(&read_in), "the input folder is read");
     assert!(!policy.write.contains(&read_in), "and never written");
     assert!(policy.write.contains(&write_out), "the output folder is written");
+    assert!(!policy.network && policy.ports.is_empty());
+}
+
+// ---------------------------------------------------------------- the LaTeX engine (EXT-267, EXT-268, EXT-269)
+
+/// A folder with `main.tex` and a scratch folder, for a `latex` engine with the TeX program folder `tex_bin` named by the compile; the base of its run.
+fn latex_rig(tag: &str, latex: Option<LatexOptions>) -> (TestDir, Compile, PathBuf) {
+    let dir = TestDir::new(tag);
+    let mut input = InputFolder::create(&dir.join("data")).unwrap().with_scratch().unwrap();
+    input.put_text("main.tex", b"\\documentclass{article}").unwrap();
+    let base = input.dirs().base.clone();
+    (dir, Compile::new(latex_engine(600, 100, 1 << 20), input, Default::default()).with_latex(latex), base)
+}
+
+/// An absolute path of this system for the TeX program folder, built the way the code builds it (DEV-049).
+fn bin() -> String {
+    std::env::temp_dir().join("texlive-bin").display().to_string()
+}
+
+fn tex_options(dir: &TestDir) -> LatexOptions {
+    LatexOptions { max_runs: Some(2), tex_trees: vec![dir.join("texmf").display().to_string()], ..LatexOptions::new(&dir.join("tex-bin").display().to_string()) }
+}
+
+fn latex_done() -> Value {
+    serde_json::to_value(EngineResult { runs: Some(2), font_cache_built: Some(true), files: vec![OUT_FILE.into(), LOG_FILE.into()], ..EngineResult::done(3, Vec::new()) }).unwrap()
+}
+
+// spec: EXT-269
+#[test]
+fn ext_269_a_latex_compile_names_main_tex_the_tex_options_and_a_scratch_folder_that_goes_with_the_run() {
+    let dir = TestDir::new("engine-run-latex-wire");
+    let options = tex_options(&dir);
+    let (dir, job, base) = latex_rig("engine-run-latex", Some(options.clone()));
+    let scratch = base.join("scratch");
+    assert!(scratch.is_dir(), "the scratch folder is made with the others");
+    let (launcher, seen) = fake(answering(latex_done(), Out::PdfAndLog(PDF.to_vec(), b"This is LuaTeX\n".to_vec())));
+    let got = compile(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    let params = seen.params.lock().unwrap().clone().unwrap();
+    let scratch_text = scratch.to_string_lossy().into_owned();
+    assert_eq!((params.entry.as_str(), params.latex.as_ref(), params.scratch_dir.as_deref()), ("main.tex", Some(&options), Some(scratch_text.as_str())));
+    assert_eq!(seen.input.lock().unwrap().as_slice(), ["main.tex"]);
+    // the result: the log, the runs and the font cache come through (EXT-268)
+    assert_eq!((got.pages, got.runs, got.font_cache_built, got.log.as_deref()), (Some(3), Some(2), Some(true), Some("This is LuaTeX\n")));
+    assert!(!base.exists() && !scratch.exists(), "the scratch folder goes with the run");
+    drop(dir);
+}
+
+// spec: EXT-268
+#[test]
+fn ext_268_a_failed_latex_compile_brings_its_log_and_a_log_over_the_limit_is_not_read() {
+    let value = serde_json::to_value(EngineResult { files: vec![LOG_FILE.into()], ..EngineResult::failed("Undefined control sequence") }).unwrap();
+    let (dir, job, _) = latex_rig("engine-run-latex-failed", Some(LatexOptions::new(&bin())));
+    let (launcher, _) = fake(answering(value.clone(), Out::LogOnly(b"! Undefined control sequence.\n\x1b[31mred\x07".to_vec())));
+    match compile(launcher, job, &Cancel::default(), &no_progress) {
+        Err(EngineError::Failed { message, log, .. }) => {
+            assert_eq!(message, "Undefined control sequence");
+            assert_eq!(log.as_deref(), Some("! Undefined control sequence.\n[31mred"), "control characters but the line break are gone");
+        }
+        other => panic!("{other:?}"),
+    }
+    // a log over the limit is not read: the failure has none, and a finished compile still gives its PDF
+    let (_, job, _) = latex_rig("engine-run-latex-big", Some(LatexOptions::new(&bin())));
+    let big = vec![b'x'; usize::try_from(MAX_LOG_BYTES).unwrap() + 1];
+    let (launcher, _) = fake(answering(value, Out::LogOnly(big.clone())));
+    assert!(matches!(compile(launcher, job, &Cancel::default(), &no_progress), Err(EngineError::Failed { log: None, .. })));
+    let (_, job, _) = latex_rig("engine-run-latex-big-done", Some(LatexOptions::new(&bin())));
+    let (launcher, _) = fake(answering(latex_done(), Out::PdfAndLog(PDF.to_vec(), big)));
+    let got = compile(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    assert_eq!((got.pdf.as_slice(), got.log), (PDF, None));
+    drop(dir);
+}
+
+// spec: EXT-268
+#[test]
+fn ext_268_the_options_and_the_result_must_fit_the_kind_of_the_engine() {
+    // a latex engine without the options, and a Typst engine with them, are not started
+    let (_dir, job, base) = latex_rig("engine-run-latex-none", None);
+    let (launcher, seen) = fake(answering(latex_done(), Out::Nothing));
+    let err = rejected(compile(launcher, job, &Cancel::default(), &no_progress));
+    assert!(err.contains("compile.latex"), "{err}");
+    assert!(seen.params.lock().unwrap().is_none() && !base.exists());
+    let (_dir, job, _) = rig("engine-run-typst-latex", (60, 10, 1 << 20));
+    let (launcher, seen) = fake(answering(done(1), Out::Bytes(PDF.to_vec())));
+    let err = rejected(compile(launcher, Compile { latex: Some(LatexOptions::new(&bin())), ..job }, &Cancel::default(), &no_progress));
+    assert!(err.contains("compile.latex") && seen.params.lock().unwrap().is_none(), "{err}");
+    // a Typst engine that names `main.log`, or says the runs, is refused, and its log is never read
+    let (_dir, job, _) = rig("engine-run-typst-log", (60, 10, 1 << 20));
+    assert_eq!(job.engine.decl.accepts, EngineAccepts::Typst);
+    let (launcher, _) = fake(answering(latex_done(), Out::PdfAndLog(PDF.to_vec(), b"log".to_vec())));
+    assert!(rejected(compile(launcher, job, &Cancel::default(), &no_progress)).contains("result"));
+}
+
+// spec: EXT-269
+#[test]
+fn ext_269_the_latex_helper_reads_the_tex_folders_read_only_and_writes_the_scratch_folder_with_no_network() {
+    let dir = TestDir::new("engine-run-latex-sandbox");
+    let input = InputFolder::create(&dir.join("data")).unwrap().with_scratch().unwrap();
+    let latex = tex_options(&dir);
+    let c = Confinement::latex(input.dirs(), crate::pdf::tex::confine::engine_read(&latex));
+    assert_eq!((c.capabilities.network, c.capabilities.programs), (false, false), "`programs` of the manifest adds read paths and nothing else");
+    let mut launcher = crate::extension::launch::ProcessLauncher::new(ADDON, PathBuf::from("shale-source-testengine"), dir.join("data")).unwrap().capabilities(c.capabilities);
+    for read in c.read {
+        launcher = launcher.reads(read);
+    }
+    for write in c.write {
+        launcher = launcher.writes(write);
+    }
+    let policy = launcher.policy(&dir.join("data").join("work"));
+    let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
+    let (bin, tree) = (absolute(PathBuf::from(&latex.tex_bin)), absolute(PathBuf::from(&latex.tex_trees[0])));
+    let (read_in, write_out, scratch) = (absolute(input.dirs().input()), absolute(input.dirs().output()), absolute(input.dirs().scratch()));
+    assert!(policy.read.contains(&bin) && policy.read.contains(&tree) && policy.read.contains(&read_in), "the TeX program folder, the TeX trees and the input folder are read");
+    assert!(!policy.write.contains(&bin) && !policy.write.contains(&tree) && !policy.write.contains(&read_in), "and none of them is written");
+    assert!(policy.write.contains(&write_out) && policy.write.contains(&scratch), "the output and the scratch folder are written");
     assert!(!policy.network && policy.ports.is_empty());
 }

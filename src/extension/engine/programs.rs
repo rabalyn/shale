@@ -1,0 +1,60 @@
+//! The confined starter of the TeX programs for a `latex` engine that runs **in the process of Shale** (EXT-271, #1239). On Windows and macOS the add-ons run in process until the
+//! sandboxes are verified there (EXT-107, #1046), so a plain start of `lualatex` by the add-on would run outside every sandbox, where today the host confines LuaLaTeX there
+//! (`sandbox-exec`, the AppContainer) through [`crate::program::confined`]. This is the [`Programs`] the in-process launcher hands the add-on: each program is started through
+//! `confined` with the policy of the host's own confined LuaLaTeX (`pdf::tex::confine`): the system, the TeX program folder and the TeX trees read-only, the folder of the run the
+//! only place written, no network, a clean environment (what the caller names is all the program gets), and ended with everything it started at the limit.
+//!
+//! Built for tests only until the LaTeX export hands it to the in-process launcher (`extension/app/launchers.rs`): the cut-over of #1239.
+
+use crate::pdf::tex::confine::engine_read;
+use crate::sandbox::{Env, Policy};
+use shale_source_protocol::{LatexOptions, Programs, Ran, RanEnding};
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Starts the programs of one TeX Live inside the sandbox of the host.
+pub struct ConfinedPrograms {
+    /// The folder of the TeX programs (`tex_bin` of the compile's options).
+    bin_dir: PathBuf,
+    /// What they may read besides the system: the TeX program folder, the TeX trees and the fonts of the user.
+    read: Vec<PathBuf>,
+}
+
+impl ConfinedPrograms {
+    /// The starter for the TeX that `latex` names, with the read set of EXT-269.
+    pub fn new(latex: &LatexOptions) -> ConfinedPrograms {
+        ConfinedPrograms { bin_dir: PathBuf::from(&latex.tex_bin), read: engine_read(latex) }
+    }
+
+    /// The policy of one run in `dir`: the system and the TeX read set, `dir` and the null device written, no network, nothing of Shale's environment.
+    fn policy(&self, dir: &Path) -> Policy {
+        let mut read = crate::sandbox::policies::system_read();
+        read.extend(self.read.iter().cloned());
+        let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+        Policy { read, write: vec![dir, PathBuf::from("/dev/null")], env: Env::Clean(Vec::new()), ..Policy::default() }
+    }
+}
+
+/// A program name that stays in the TeX program folder: one plain part, no separator, no drive, no `..`.
+fn plain_program(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':']) && !name.chars().any(char::is_control)
+}
+
+impl Programs for ConfinedPrograms {
+    fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration) -> io::Result<Ran> {
+        if !plain_program(program) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{program:?} is not the name of a program of the TeX folder")));
+        }
+        let mut cmd = crate::program::confined(self.bin_dir.join(program), &self.policy(dir));
+        cmd.args(args).env_clear().envs(env.iter().map(|(k, v)| (k, v))).current_dir(dir);
+        let run = crate::proc_run::run(cmd, limit, None, |_| {})?;
+        let ending = match run.ending {
+            crate::proc_run::Ending::Exited(code) => RanEnding::Exited(code),
+            // (no cancel flag is given, so a run is never cancelled: it can only end by itself or at the limit)
+            crate::proc_run::Ending::TimedOut | crate::proc_run::Ending::Cancelled => RanEnding::TimedOut,
+        };
+        Ok(Ran { ending, tail: run.tail_text() })
+    }
+}

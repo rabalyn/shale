@@ -26,12 +26,12 @@ const FONTS_TIMEOUT: Duration = Duration::from_secs(600);
 const CACHE_LIMIT: u64 = 1 << 30;
 
 /// Folders below the home of the user that TeX may read: the fonts of the user (the TeX trees are named by `kpsewhich`).
-pub(super) const HOME_READ: [&str; 4] = [".fonts", ".local/share/fonts", ".config/fontconfig", ".cache/fontconfig"];
+pub(crate) const HOME_READ: [&str; 4] = [".fonts", ".local/share/fonts", ".config/fontconfig", ".cache/fontconfig"];
 
 /// The variables of Shale's environment that the programs of a compile get (SEC-060): where things are (`PATH`, the home, the
 /// temporary folder, the TeX trees the person named), the language and the clock; nothing else, so no token or key in the
 /// environment of Shale reaches a document's Lua.
-pub(super) const KEEP_ENV: [&str; 22] = [
+pub(crate) const KEEP_ENV: [&str; 22] = [
     "PATH",
     "HOME",
     "USER",
@@ -86,7 +86,7 @@ pub fn unsafe_datasource(bcf: &[u8]) -> Option<String> {
 }
 
 /// Where TeX keeps its files, as `kpsewhich` expands the variables (`name`, the folders). Empty when it cannot be asked.
-fn trees(engine: &Engine, work: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
+pub(crate) fn trees(engine: &Engine, work: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
     const NAMES: [&str; 9] = ["TEXMFROOT", "TEXMFHOME", "TEXMFLOCAL", "TEXMFVAR", "TEXMFSYSVAR", "TEXMFCONFIG", "TEXMFSYSCONFIG", "SELFAUTOPARENT", "TEXMFCACHE"];
     let mut cmd = engine.tool("kpsewhich", &Tool { write: &[work.to_path_buf()], ..Tool::default() });
     cmd.arg(format!("-expand-var={}", NAMES.map(|n| format!("${n}")).join("|"))).current_dir(work);
@@ -101,6 +101,39 @@ fn trees(engine: &Engine, work: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
             (*name, folders)
         })
         .collect()
+}
+
+/// The folders of the TeX trees that a confined program reads, from what [`trees`] found: every tree but the two that hold the font cache (a compile has its own copy of
+/// that, below its work folder).
+pub(crate) fn read_trees(known: &[(&'static str, Vec<PathBuf>)]) -> Vec<PathBuf> {
+    known.iter().filter(|(name, _)| !matches!(*name, "TEXMFVAR" | "TEXMFCACHE")).flat_map(|(_, folders)| folders.iter().cloned()).collect()
+}
+
+/// What a confined TeX program reads of TeX itself: the `trees`, the TeX Live the programs are in (the folder above `bin/<platform>`, only where that is a TeX Live tree: for
+/// `/usr/bin` it would be `/`, and nothing would be kept from the programs) and the folder of the programs. Used by [`setup`] and, for the helper of an engine add-on, by
+/// [`engine_read`].
+pub(crate) fn read_set(bin_dir: &Path, trees: &[PathBuf]) -> Vec<PathBuf> {
+    let mut read = trees.to_vec();
+    if let Some(root) = bin_dir.ancestors().nth(2).filter(|r| r.join("texmf-dist").is_dir()) {
+        read.push(root.to_path_buf());
+    }
+    read.push(bin_dir.to_path_buf());
+    read
+}
+
+/// The folders below the home of the user that TeX may read: the fonts of the user ([`HOME_READ`]).
+pub(crate) fn home_read() -> Vec<PathBuf> {
+    crate::userdirs::home_dir().map(|home| HOME_READ.iter().map(|d| home.join(d)).collect()).unwrap_or_default()
+}
+
+/// What the helper of a `latex` engine may read besides its input folder (EXT-269): the TeX program folder and the TeX trees of the compile's options, as the confined LuaLaTeX
+/// of the host reads them ([`read_set`]), and the fonts of the user ([`home_read`]). The programs the helper starts are inside the helper's sandbox and so read no more.
+#[cfg(test)]
+pub(crate) fn engine_read(latex: &shale_source_protocol::LatexOptions) -> Vec<PathBuf> {
+    let trees: Vec<PathBuf> = latex.tex_trees.iter().map(PathBuf::from).collect();
+    let mut read = read_set(Path::new(&latex.tex_bin), &trees);
+    read.extend(home_read());
+    read
 }
 
 /// Copy a folder with its files and sub folders (links are left out) into `to`; stops without an error when more than `left` bytes would be copied.
@@ -173,22 +206,9 @@ pub fn setup(engine: &Engine, work: &Path, tex_inputs: &[PathBuf], cancel: Optio
     let env = vec![("TEXMFVAR", private.clone().into_os_string()), ("TEXMFCACHE", private.into_os_string()), ("TMPDIR", temp.clone().into_os_string()), ("TEMP", temp.clone().into_os_string()), ("TMP", temp.into_os_string())];
     let policy = engine.confine.then(|| {
         let mut read = crate::sandbox::policies::system_read();
-        for (name, folders) in &known {
-            // the private cache stands in for these two
-            if !matches!(*name, "TEXMFVAR" | "TEXMFCACHE") {
-                read.extend(folders.iter().cloned());
-            }
-        }
-        // the folder of the TeX Live that the programs are in: bin/<platform> below it
-        // (only a folder that is a TeX Live tree: for `/usr/bin` it would be `/`, and nothing would be kept from the programs)
-        if let Some(root) = engine.bin_dir.ancestors().nth(2).filter(|r| r.join("texmf-dist").is_dir()) {
-            read.push(root.to_path_buf());
-        }
-        read.push(engine.bin_dir.clone());
+        read.extend(read_set(&engine.bin_dir, &read_trees(&known)));
         read.extend(tex_inputs.iter().cloned());
-        if let Some(home) = crate::userdirs::home_dir() {
-            read.extend(HOME_READ.iter().map(|d| home.join(d)));
-        }
+        read.extend(home_read());
         Policy { read, write: vec![work.to_path_buf(), PathBuf::from("/dev/null")], env: Env::Clean(KEEP_ENV.iter().map(std::ffi::OsString::from).collect()), ..Policy::default() }
     });
     Ok(Setup { env, policy })

@@ -13,7 +13,8 @@ use crate::remote_text::{neutralise, plain_name};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    compile_task_key, feature, methods, Diagnostic, DiagnosticLevel, EngineChecked, EngineCompile, EngineLimits, EngineOutcome, EngineResult, TaskCancel, TaskProgress, ENGINE_CHECK, ENGINE_COMPILE, MAIN_TYPST, OUT_FILE,
+    compile_task_key, feature, methods, Diagnostic, DiagnosticLevel, EngineAccepts, EngineChecked, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, TaskCancel, TaskProgress, ENGINE_CHECK, ENGINE_COMPILE, LOG_FILE,
+    MAIN_LATEX, MAIN_TYPST, MAX_LOG_BYTES, OUT_FILE,
 };
 use std::fmt;
 use std::path::Path;
@@ -52,12 +53,16 @@ impl Clock for WallClock {
     }
 }
 
-/// What a compile gives back: the checked PDF, the pages when the engine said them, and its diagnostics (the warnings of a finished compile).
+/// What a compile gives back: the checked PDF, the pages when the engine said them, and its diagnostics (the warnings of a finished compile). A `latex` engine may also give the
+/// text of its log, how many runs it made and whether it built the font cache (EXT-268); another engine gives none of the three.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompiledPdf {
     pub pdf: Vec<u8>,
     pub pages: Option<u32>,
     pub diagnostics: Vec<Diagnostic>,
+    pub log: Option<String>,
+    pub runs: Option<u8>,
+    pub font_cache_built: Option<bool>,
 }
 
 /// Why no PDF came out, in words a person can read. Every text of the add-on in it has gone through `remote_text` (EXT-017).
@@ -67,8 +72,9 @@ pub enum EngineError {
     Missing(Missing),
     /// The helper did not start or speak the feature `engines` (EXT-221, EXT-224).
     Start(String),
-    /// The document did not compile: `message` is the first error, `diagnostics` all of them.
-    Failed { message: String, diagnostics: Vec<Diagnostic> },
+    /// The document did not compile: `message` is the first error, `diagnostics` all of them, `log` the text of the log of a `latex` engine when it left one that passed the checks
+    /// of EXT-268.
+    Failed { message: String, diagnostics: Vec<Diagnostic>, log: Option<String> },
     /// The person cancelled.
     Cancelled,
     /// The wall limit passed, or the engine said it stopped at one of its limits, and the helper was ended (EXT-225).
@@ -95,6 +101,8 @@ pub struct Compile {
     pub input: InputFolder,
     /// What the engine reads besides the folder (EXT-222).
     pub options: Map<String, Value>,
+    /// What only a compile of a `latex` engine carries (EXT-268); the engine must accept `latex` exactly when this is `Some` ([`EngineCompile::validate_for`]).
+    pub latex: Option<LatexOptions>,
     /// How long the helper has after Cancel (EXT-225): [`CANCEL_GRACE`], less in a test.
     pub cancel_grace: Duration,
     pub clock: Box<dyn Clock>,
@@ -102,7 +110,13 @@ pub struct Compile {
 
 impl Compile {
     pub fn new(engine: Engine, input: InputFolder, options: Map<String, Value>) -> Compile {
-        Compile { engine, input, options, cancel_grace: CANCEL_GRACE, clock: Box::new(WallClock::start()) }
+        Compile { engine, input, options, latex: None, cancel_grace: CANCEL_GRACE, clock: Box::new(WallClock::start()) }
+    }
+
+    /// This compile with the options of a `latex` compile.
+    pub fn with_latex(mut self, latex: Option<LatexOptions>) -> Compile {
+        self.latex = latex;
+        self
     }
 }
 
@@ -201,9 +215,13 @@ fn inert(text: &str) -> String {
 pub fn compile(launcher: Box<dyn Launcher>, job: Compile, cancel: &Cancel, progress: &dyn Fn(&TaskProgress)) -> Result<CompiledPdf, EngineError> {
     let limits = job.engine.decl.limits;
     let dirs = job.input.dirs().clone();
-    let mut params = EngineCompile::new(job.input.run(), &job.engine.decl.id, MAIN_TYPST, &dirs.input().to_string_lossy(), &dirs.output().to_string_lossy(), &limits);
+    let accepts = job.engine.decl.accepts.clone();
+    let entry = if accepts == EngineAccepts::Latex { MAIN_LATEX } else { MAIN_TYPST };
+    let mut params = EngineCompile::new(job.input.run(), &job.engine.decl.id, entry, &dirs.input().to_string_lossy(), &dirs.output().to_string_lossy(), &limits);
     params.options = job.options.clone();
-    params.validate().map_err(|e| EngineError::Rejected(format!("the compile was not started: {e}")))?;
+    params.latex = job.latex.clone();
+    params.scratch_dir = job.input.scratch().map(|d| d.to_string_lossy().into_owned());
+    params.validate_for(&accepts).map_err(|e| EngineError::Rejected(format!("the compile was not started: {e}")))?;
     let watch = Watch { clock: job.clock.as_ref(), wall: Duration::from_secs(limits.wall_seconds), grace: job.cancel_grace, cancel, progress };
     let (waited, asked) = {
         let host = Host::new(config(&job.engine.addon), launcher).map_err(|e| EngineError::Start(format!("the add-on could not be started ({e})")))?;
@@ -215,29 +233,45 @@ pub fn compile(launcher: Box<dyn Launcher>, job: Compile, cancel: &Cancel, progr
     match waited {
         Waited::Limit => Err(limit_error(watch.wall)),
         Waited::GraceOver => Err(EngineError::Cancelled),
-        Waited::Answer(Err(e)) => Err(if asked { EngineError::Cancelled } else { EngineError::Failed { message: inert(&e.message), diagnostics: Vec::new() } }),
-        Waited::Answer(Ok(value)) => take(value, asked, &limits, &dirs.output()),
+        Waited::Answer(Err(e)) => Err(if asked { EngineError::Cancelled } else { EngineError::Failed { message: inert(&e.message), diagnostics: Vec::new(), log: None } }),
+        Waited::Answer(Ok(value)) => take(value, asked, &accepts, &limits, &dirs.output()),
     }
 }
 
 /// The helper's result as the host takes it (EXT-226): decoded, checked, every text through `remote_text`, and for a finished compile the file.
-fn take(value: Value, asked: bool, limits: &EngineLimits, out_dir: &Path) -> Result<CompiledPdf, EngineError> {
+fn take(value: Value, asked: bool, accepts: &EngineAccepts, limits: &EngineLimits, out_dir: &Path) -> Result<CompiledPdf, EngineError> {
     let result: EngineResult = serde_json::from_value(value).map_err(|e| EngineError::Rejected(format!("The add-on's result is not one: {}", inert(&e.to_string()))))?;
-    result.validate().map_err(|e| EngineError::Rejected(format!("The add-on's result is not one: {}", inert(&e.to_string()))))?;
+    result.validate_for(accepts).map_err(|e| EngineError::Rejected(format!("The add-on's result is not one: {}", inert(&e.to_string()))))?;
     let result = result.map_texts(inert);
     if asked {
         return Err(EngineError::Cancelled);
     }
+    // (the log is the failure view's, for every outcome; only an engine that accepts `latex` may name one, and `validate_for` has refused any other)
+    let log = (*accepts == EngineAccepts::Latex && result.files.iter().any(|f| f == LOG_FILE)).then(|| log_text(out_dir)).flatten();
     match result.outcome {
         EngineOutcome::Done => match output(out_dir, limits, result.pages) {
-            Ok(pdf) => Ok(CompiledPdf { pdf, pages: result.pages, diagnostics: result.diagnostics }),
+            Ok(pdf) => Ok(CompiledPdf { pdf, pages: result.pages, diagnostics: result.diagnostics, log, runs: result.runs, font_cache_built: result.font_cache_built }),
             Err(why) => Err(EngineError::Rejected(format!("The file {OUT_FILE} was not taken: {why}."))),
         },
         EngineOutcome::Cancelled => Err(EngineError::Cancelled),
         EngineOutcome::Limit => Err(EngineError::Limit(first_error(&result.diagnostics, "The engine stopped at one of its limits."))),
         // (an outcome that is none of the four was refused by `validate`)
-        _ => Err(EngineError::Failed { message: first_error(&result.diagnostics, "The document did not compile."), diagnostics: result.diagnostics }),
+        _ => Err(EngineError::Failed { message: first_error(&result.diagnostics, "The document did not compile."), diagnostics: result.diagnostics, log }),
     }
+}
+
+/// The text of `main.log` of the output folder, when it passes (EXT-268): a plain file and not a link, at most [`MAX_LOG_BYTES`] (the size is looked at **before** the file is read),
+/// its text neutralised as every text of the add-on (EXT-017) and without control characters but the line break and the tab. A log that does not pass is left out: it only helps to
+/// explain a failure and never decides one.
+fn log_text(out_dir: &Path) -> Option<String> {
+    let path = out_dir.join(LOG_FILE);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_LOG_BYTES {
+        return None;
+    }
+    let bytes = crate::fsutil::read(&path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    Some(neutralise(&text.chars().filter(|c| !c.is_control() || matches!(*c, '\n' | '\t')).collect::<String>()))
 }
 
 /// `out.pdf` of the output folder, when it passes (EXT-226): it exists, is a plain file and not a link, is at most `max_bytes`, starts with `%PDF-` and, when the engine said the
@@ -274,7 +308,7 @@ pub fn check(launcher: Box<dyn Launcher>, engine: &Engine, cancel: &Cancel, cloc
             checked.validate().map_err(|e| EngineError::Rejected(format!("The add-on's answer is not one: {}", inert(&e.to_string()))))?;
             Ok(EngineChecked { version: inert(&checked.version), fonts: checked.fonts.iter().map(|f| inert(f)).collect() })
         }
-        Waited::Answer(Err(e)) => Err(EngineError::Failed { message: inert(&e.message), diagnostics: Vec::new() }),
+        Waited::Answer(Err(e)) => Err(EngineError::Failed { message: inert(&e.message), diagnostics: Vec::new(), log: None }),
         Waited::Limit => Err(limit_error(watch.wall)),
         Waited::GraceOver => Err(EngineError::Cancelled),
     }
