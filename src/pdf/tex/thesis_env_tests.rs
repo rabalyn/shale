@@ -304,7 +304,13 @@ fn compile_referring_book(numbered: bool) -> (String, Vec<String>, String) {
         ("Book/One.md", b"# One {#sec:one}\n\nSee @sec:two.\n\n$$ a = b $$ {#eq:e}\n"),
         ("Book/Two.md", b"# Two {#sec:two}\n\n## Inner {#sec:inner}\n\nBack to @sec:one, @sec:inner and @eq:e.\n"),
     ];
-    let (v, _dir) = temp_vault(if numbered { "refs-env-on" } else { "refs-env-off" }, &files);
+    let (_, dir) = temp_vault(if numbered { "refs-env-on" } else { "refs-env-off" }, &[]);
+    for (name, bytes) in &files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let v = crate::vault::Vault::open(&dir).unwrap();
     let plan = crate::pdf::book::plan(&v, std::path::Path::new("Book")).unwrap();
     let opts = ExportOptions { numbered_headings: numbered, ..ExportOptions::for_note() };
     let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind: &set.kinds[0].1, fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"));

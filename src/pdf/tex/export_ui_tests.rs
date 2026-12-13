@@ -93,7 +93,18 @@ fn until(t: &mut T, what: &str, done: impl Fn(&T) -> bool) {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    panic!("timed out waiting for: {what}");
+    let state = match &t.app.modal {
+        Some(Modal::Export(d)) => format!(
+            "the export dialog: error {:?}, failure {:?}, working {}, toasts {:?}",
+            d.error,
+            d.tex.as_ref().and_then(|x| x.failure.as_ref().map(|f| format!("{} {:?}", f.headline, f.problems))),
+            d.tex.as_ref().is_some_and(|x| x.working()),
+            t.app.toasts
+        ),
+        Some(_) => "another dialog is open instead of the export dialog".to_string(),
+        None => "no dialog".to_string(),
+    };
+    panic!("timed out waiting for: {what}; {state}");
 }
 
 fn usable() -> super::engine::Detection {

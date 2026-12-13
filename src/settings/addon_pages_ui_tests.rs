@@ -367,9 +367,18 @@ fn book_033_the_link_of_the_line_in_the_dialog_of_a_board_opens_settings_at_the_
     w.app.open_export_dialog(std::path::Path::new("Sprint.md"));
     w.hl.frames(&mut w.app, 4);
     assert!(matches!(&w.app.modal, Some(Modal::Export(d)) if d.book.as_ref().is_some_and(|b| b.board)), "the dialog of the board is open");
-    let link = w.hl.find_label(&mut w.app, "Number headings…");
+    w.hl.frames(&mut w.app, 2);
+    let link = match &w.app.modal {
+        Some(Modal::Export(d)) => d.rects.iter().find(|r| r.0 == "numbering-setting").map(|r| r.1).unwrap_or_else(|| panic!("no link in the dialog: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>())),
+        _ => panic!("the export dialog is not open"),
+    };
     w.hl.click(&mut w.app, link.center(), PointerButton::Primary);
     w.hl.frames(&mut w.app, 4);
-    assert_eq!(w.current(), Some(SettingsTab::Editor), "Settings at the Editor tab");
+    let state = match &w.app.modal {
+        Some(Modal::Export(d)) => format!("the export dialog is still open, asked {:?}", d.open_setting_asked),
+        Some(_) => "another dialog".to_string(),
+        None => "no dialog".to_string(),
+    };
+    assert_eq!(w.current(), Some(SettingsTab::Editor), "Settings at the Editor tab: {state}");
     assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("editor.numbered_headings"));
 }

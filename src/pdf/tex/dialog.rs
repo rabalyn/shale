@@ -306,8 +306,20 @@ impl TexExport {
         }
     }
 
+    /// The line that says the vault has no template set, with the button of the guided setup.
+    fn no_sets_note(&mut self, ui: &mut Ui, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+        if self.sets.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                rec("no-sets", crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → LaTeX → Template sets."));
+                if rec("setup:sets", ui.button("Set up…")).on_hover_text("The guided setup imports the templates").clicked() {
+                    self.setup_requested = Some(Step::Templates);
+                }
+            });
+        }
+    }
+
     /// A line under a field that holds a value of the book note, for a chapter exported on its own (BOOK-031).
-    fn from_book_line(&self, ui: &mut Ui, key: &str, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+    fn inherited_line(&self, ui: &mut Ui, key: &str, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
         if let Some(book) = self.inherited_from(key) {
             ui.label("");
             rec(&format!("from-book:{key}"), ui.label(egui::RichText::new(format!("from the book “{book}”")).size(12.0).color(theme::palette().muted)));
@@ -486,14 +498,7 @@ impl TexExport {
     /// Show the choices: set, kind, fields, contents, the state of TeX and of the export.
     pub fn show(&mut self, ui: &mut Ui, opts: &mut ExportOptions, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
         let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
-        if self.sets.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                rec("no-sets", crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → LaTeX → Template sets."));
-                if rec("setup:sets", ui.button("Set up…")).on_hover_text("The guided setup imports the templates").clicked() {
-                    self.setup_requested = Some(Step::Templates);
-                }
-            });
-        }
+        self.no_sets_note(ui, rec);
         if let Some(w) = &self.template_warning {
             rec("template-warning", crate::theme::problem(ui, w));
         }
@@ -551,7 +556,7 @@ impl TexExport {
                     let value = self.values.entry(f.key.clone()).or_default();
                     rec(&format!("field:{}", f.key), ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(250.0)));
                     ui.end_row();
-                    self.from_book_line(ui, &f.key, rec);
+                    self.inherited_line(ui, &f.key, rec);
                 }
                 ui.label(muted("Include"));
                 ui.vertical(|ui| {

@@ -737,19 +737,21 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         book.show(ui, include_books, &mut rec);
     }
     if d.fonts_wait.is_some() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(14.0));
-            rec("waiting-for-fonts", ui.label(muted("Looking up fonts… the export starts then. Cancel stops it.")));
-        });
+        spinner_line(ui, "waiting-for-fonts", muted("Looking up fonts… the export starts then. Cancel stops it."), &mut rec);
     }
     if d.note_working() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(14.0));
-            rec("working", ui.label(muted("Exporting to PDF… Cancel stops it.")));
-        });
+        spinner_line(ui, "working", muted("Exporting to PDF… Cancel stops it."), &mut rec);
     }
     rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
     d.rects = rects;
+}
+
+/// A spinner with a line of text beside it.
+fn spinner_line(ui: &mut Ui, key: &str, text: egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(14.0));
+        rec(key, ui.label(text));
+    });
 }
 
 /// The dialog's footer (NAV-028): the error of the last try, Export and Cancel. Call it after
