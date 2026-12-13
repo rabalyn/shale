@@ -118,6 +118,16 @@ pub fn resolve(vault: &Vault, text: &str) -> Links {
     Links { text: text.to_string(), items }
 }
 
+/// The links of a text as the window resolves them (CHAT-524): against the vault, or, with no vault open, every link refused
+/// ("a link is only text"). The one answer for the frame's start (`refresh_links`) and for the box, which resolves the text
+/// it just changed before its chips are drawn (CHAT-546).
+pub fn resolve_or_refuse(vault: Option<&Vault>, text: &str) -> Links {
+    match vault {
+        Some(v) => resolve(v, text),
+        None => Links::all_refused(text, "No vault is open, so a link is only text."),
+    }
+}
+
 /// What the `[[` list of a box offers (CHAT-540): a box that takes files offers what a chip would accept; a box that takes no
 /// file (a thread's, one with a reply strip or an edit, CHAT-523) offers notes only, to be written as plain links.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

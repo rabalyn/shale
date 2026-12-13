@@ -162,7 +162,7 @@ You can write in any room of a signed-in account, and in the demo account's room
 demo account**) to try it without a server. Everything here is built so that a message does not go out by accident, and so
 that you know who can read it.
 
-- The **input box** is under the room's timeline. It grows to six lines and then scrolls. What you type stays in
+- The **input box** is under the room's timeline. A long line breaks into rows at the width of the box, and the box grows with its rows to six, then it scrolls. What you type stays in
   the box of its room while Shale runs (switching rooms keeps each draft) and is **never written to disk**. A message that
   is empty or only white space is never sent.
 - You write **Markdown**: `**bold**`, `*italic*`, `` `code` ``, fenced code blocks, quotes (`>`), lists, links, `~~struck~~`

@@ -214,14 +214,19 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
     }
     let filter = egui::EventFilter { tab: completing, horizontal_arrows: true, vertical_arrows: true, escape: completing };
+    // the field is as wide as the panel (CHAT-547): its text wraps at that width, and a wrapped row is a row of the box
+    let width = ui.available_width();
     let rows = draft.text.split('\n').count().clamp(1, LINES);
     let row_height = ui.text_style_height(&egui::TextStyle::Body);
-    let out = egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt(("chat-composer-scroll", &chat.account, &chat.room, &b.thread))
+        .max_width(width)
         .max_height(row_height * LINES as f32 + 8.0)
         .auto_shrink([false, true])
-        .show(ui, |ui| egui::TextEdit::multiline(&mut draft.text).id(id).event_filter(filter).desired_rows(rows).desired_width(f32::INFINITY).hint_text("Write a message…").show(ui))
-        .inner;
+        .show(ui, |ui| egui::TextEdit::multiline(&mut draft.text).id(id).event_filter(filter).desired_rows(rows).desired_width(width).hint_text("Write a message…").show(ui));
+    // (the height of the box is the scroll area's: the field inside it is as tall as all its rows, however many)
+    rects.push(("composer-box".into(), scrolled.inner_rect));
+    let out = scrolled.inner;
     rects.push(("composer".into(), out.response.rect));
     // an edit began: the keyboard is the field's
     if std::mem::take(&mut draft.focus) {
@@ -284,7 +289,10 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         let h = ui.label(RichText::new(hint).size(12.0).color(pal.faint));
         rects.push(("composer-hint".into(), h.rect));
     });
-    // the files that the links of the text name, and the links that are not files (CHAT-524)
+    // the files that the links of the text name, and the links that are not files (CHAT-524). The text may have changed in this
+    // frame (a key, the bar, a completion, the emoji picker): its links are resolved now, so the chips never go for a frame
+    // and the panel under the timeline keeps its height (CHAT-546)
+    st.composer.refresh_links(&|text| super::attach::resolve_or_refuse(vault, text));
     super::confirm_ui::chips(ui, st, chat, rects);
     // typing notices (CHAT-518): the focused box and its text; none is issued here when the setting is off
     let text = st.composer.draft(b).text.clone();
