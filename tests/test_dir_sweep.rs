@@ -143,8 +143,9 @@ fn dev_052_a_socket_folder_is_below_tmp_only_when_the_temp_folder_is_too_long() 
     assert!(dir.starts_with("/tmp") && dir.is_dir(), "{}", dir.display());
     // the longest socket a test makes below it still fits the 104 bytes of `sun_path` (NUL included)
     assert!(dir.as_os_str().len() + "/run/agent/s.sock".len() < 104, "{}", dir.display());
-    let short = TestDir::new_in(Path::new("/tmp"), "socks-short");
-    let kept = TestDir::for_sockets_in(&short, "socks");
+    // a short parent (`/tmp/shale-s-<pid>-<n>`, about 25 bytes) leaves room for the longest name of the tag `k`
+    let short = TestDir::new_in(Path::new("/tmp"), "s");
+    let kept = TestDir::for_sockets_in(&short, "k");
     assert!(kept.starts_with(&*short), "a short temp folder is kept: {}", kept.display());
     let path = dir.path().to_path_buf();
     drop(dir);
