@@ -7,8 +7,8 @@ use shale_source_protocol::ForgeItemKind;
 
 #[test]
 fn frg_001_one_backend_trait_is_chosen_by_the_kind_of_account_and_github_is_the_one_that_exists() {
-    assert!(backend_for(ForgeKind::Github).is_ok());
-    for kind in [ForgeKind::Gitea, ForgeKind::Forgejo, ForgeKind::Gitlab] {
+    assert!(backend_for(ForgeKind::Github).is_ok() && backend_for(ForgeKind::Gitlab).is_ok());
+    for kind in [ForgeKind::Gitea, ForgeKind::Forgejo] {
         assert!(matches!(backend_for(kind), Err(ForgeError::NotBuilt(_))), "{kind:?}");
     }
     assert!(matches!(backend_for(ForgeKind::Unknown), Err(ForgeError::Setup(_))));
@@ -21,7 +21,7 @@ fn frg_027_an_account_of_a_kind_without_a_backend_says_so_in_words_and_github_ac
         Ok(_) => String::new(),
     };
     assert!(words(ForgeKind::Gitea).contains("Gitea, Forgejo and Codeberg accounts are not supported yet"));
-    assert!(words(ForgeKind::Forgejo).contains("not supported yet") && words(ForgeKind::Gitlab).contains("GitLab accounts are not supported yet"));
+    assert!(words(ForgeKind::Forgejo).contains("not supported yet"));
     // two GitHub accounts, each with its own settings and its own entries, work before any other backend exists
     let r = rig();
     r.engine.set_account(config("work"));

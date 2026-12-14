@@ -64,7 +64,10 @@ fn frg_004_the_api_base_derives_from_the_address_and_a_path_or_a_slash_does_not_
         (ForgeKind::Forgejo, "https://codeberg.org/", "https://codeberg.org/api/v1"),
         (ForgeKind::Forgejo, "https://git.home.example:8443/some/path/", "https://git.home.example:8443/api/v1"),
         (ForgeKind::Gitlab, "https://gitlab.com", "https://gitlab.com/api/v4"),
-        (ForgeKind::Gitlab, "https://gitlab.example.org/gitlab/", "https://gitlab.example.org/api/v4"),
+        (ForgeKind::Gitlab, "https://gitlab.example.org/gitlab/", "https://gitlab.example.org/gitlab/api/v4"),
+        (ForgeKind::Gitlab, "https://gitlab.example.org/?x=1#y", "https://gitlab.example.org/api/v4"),
+        (ForgeKind::Gitlab, "https://gitlab.example.org/a/../x/", "https://gitlab.example.org/api/v4"),
+        (ForgeKind::Gitlab, "https://gitlab.example.org/x%2F/", "https://gitlab.example.org/api/v4"),
         (ForgeKind::Forgejo, "http://localhost:3000", "http://localhost:3000/api/v1"),
     ] {
         assert_eq!(api_base(kind, url).as_deref(), Ok(api), "{kind:?} {url}");
