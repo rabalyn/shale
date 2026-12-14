@@ -453,6 +453,37 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
     http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send).map(|(r, _)| r)
 }
 
+/// The lines of curl's configuration that name what is sent: the body (in the line itself, or the file `body_file`) and the file or form of an upload.
+fn push_payload(cfg: &mut String, body: &str, body_file: Option<&BodyFile>, upload: Option<Upload>) {
+    if let Some(file) = body_file {
+        cfg.push_str("data-binary = ");
+        quote_into(cfg, &["@", &file.0.to_string_lossy()]);
+        cfg.push('\n');
+    } else if !body.is_empty() {
+        cfg.push_str("data-binary = ");
+        quote_into(cfg, &[body]);
+        cfg.push('\n');
+    }
+    match upload {
+        Some(Upload::Raw { path }) => {
+            cfg.push_str("data-binary = ");
+            quote_into(cfg, &["@", &path.to_string_lossy()]);
+            cfg.push('\n');
+        }
+        Some(Upload::Form { field, path, mime, fields }) => {
+            cfg.push_str("form = ");
+            quote_into(cfg, &[field, "=@", &path.to_string_lossy(), ";type=", mime]);
+            cfg.push('\n');
+            for (k, v) in fields {
+                cfg.push_str("form-string = ");
+                quote_into(cfg, &[k, "=", v]);
+                cfg.push('\n');
+            }
+        }
+        None => {}
+    }
+}
+
 /// One request to `url`, no redirect followed, the kind of address in `pin`; the answer and the address its `Location` header names.
 pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64) -> Result<(BytesResponse, Option<String>), String> {
     let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
@@ -481,33 +512,7 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // a body that is more than a line of curl's configuration can hold (an older curl takes about 100 KB) is read by curl from a private
     // file that is gone when this function ends, however it ends
     let body_file = if body.len() > CONFIG_BODY_MAX { Some(BodyFile::new(body.as_bytes())?) } else { None };
-    if let Some(file) = &body_file {
-        cfg.push_str("data-binary = ");
-        quote_into(&mut cfg, &["@", &file.0.to_string_lossy()]);
-        cfg.push('\n');
-    } else if !body.is_empty() {
-        cfg.push_str("data-binary = ");
-        quote_into(&mut cfg, &[body]);
-        cfg.push('\n');
-    }
-    match upload {
-        Some(Upload::Raw { path }) => {
-            cfg.push_str("data-binary = ");
-            quote_into(&mut cfg, &["@", &path.to_string_lossy()]);
-            cfg.push('\n');
-        }
-        Some(Upload::Form { field, path, mime, fields }) => {
-            cfg.push_str("form = ");
-            quote_into(&mut cfg, &[field, "=@", &path.to_string_lossy(), ";type=", mime]);
-            cfg.push('\n');
-            for (k, v) in fields {
-                cfg.push_str("form-string = ");
-                quote_into(&mut cfg, &[k, "=", v]);
-                cfg.push('\n');
-            }
-        }
-        None => {}
-    }
+    push_payload(&mut cfg, body, body_file.as_ref(), upload);
     for h in headers {
         cfg.push_str("header = ");
         quote_into(&mut cfg, &[h]);
