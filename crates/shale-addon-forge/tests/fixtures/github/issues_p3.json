@@ -1,0 +1,214 @@
+[
+ {
+  "number": 5,
+  "title": "Hostile: bidi \u202eexe.txt\u202c and zero\u200bwidth",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "perf",
+    "color": "fbca04"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 2,
+  "created_at": "2026-12-14T15:30:31Z",
+  "updated_at": "2026-12-14T15:30:35Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/5",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Trojan \u2066source\u2069 \u202e reversed \u202c text^G",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 4,
+  "title": "Hostile: vault link [[secret note]] and ![[embed.png]]",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:30:29Z",
+  "updated_at": "2026-12-14T15:30:29Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/4",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "See [[Private/Diary]] and ![[../../etc/passwd]] and [x](file:///etc/passwd)",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 3,
+  "title": "Hostile: raw HTML <script>alert(1)</script>",
+  "state": "closed",
+  "state_reason": "completed",
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 3,
+  "created_at": "2026-12-14T15:30:20Z",
+  "updated_at": "2026-12-14T15:30:27Z",
+  "closed_at": "2026-12-14T15:30:27Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/3",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n<details><summary>x</summary>y</details>",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 2,
+  "title": "Issue 2: Token layout tree layout comment",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "security",
+    "color": "b60205"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 0,
+  "created_at": "2026-12-14T15:30:18Z",
+  "updated_at": "2026-12-14T15:30:18Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/2",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Keyring index search pane label pane note helper commit sidebar label search issue cache protocol comment keyring render commit sidebar issue issue.\n\nSidebar cache image label link cache token sandbox index sandbox render cache sidebar token token issue comment pane label branch search sync index sync sync graph branch.\n\nKeyring issue comment table render table render search link layout tree index issue note cache note sidebar protocol token sandbox tree layout image markdown.\n\nHelper search note sidebar graph editor table render comment graph render label cache vault editor label issue image ",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ },
+ {
+  "number": 1,
+  "title": "Issue 1: Search keyring branch",
+  "state": "open",
+  "state_reason": null,
+  "labels": [
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "perf",
+    "color": "fbca04"
+   },
+   {
+    "name": "ui",
+    "color": "c5def5"
+   }
+  ],
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "assignees": [],
+  "comments": 2,
+  "created_at": "2026-12-14T15:30:12Z",
+  "updated_at": "2026-12-14T15:30:17Z",
+  "closed_at": null,
+  "html_url": "https://github.com/labowner/forge-lab/issues/1",
+  "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+  "body": "Folder render note issue protocol folder link note folder branch sync tree.\n\nSandbox keyring branch keyring helper render issue branch token keyring helper markdown.\n\nFolder sync tree vault token link tree index keyring comment editor markdown pane protocol index tree markdown table markdown render index protocol table graph render editor render commit note layout cache commit cache table label.\n\nBranch index table label image pane layout sidebar markdown issue graph sidebar editor.\n\nFolder markdown helper label pane folder commit index folder helper token keyring cache vault protocol comment ",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  },
+  "milestone": null
+ }
+]

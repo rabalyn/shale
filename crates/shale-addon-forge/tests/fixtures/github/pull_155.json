@@ -1,0 +1,29 @@
+{
+ "number": 155,
+ "title": "Feature 5: Folder sidebar sync token",
+ "state": "open",
+ "state_reason": null,
+ "labels": [],
+ "user": {
+  "login": "labowner",
+  "avatar_url": "https://avatars.example.invalid/u/1"
+ },
+ "assignees": [],
+ "created_at": "2026-12-14T15:40:17Z",
+ "updated_at": "2026-12-14T15:40:17Z",
+ "closed_at": null,
+ "html_url": "https://github.com/labowner/forge-lab/pull/155",
+ "repository_url": null,
+ "body": "Issue link search table issue commit folder sandbox folder sidebar table graph table layout tree search sync pane table render vault helper table issue index search protocol render.\n\nToken comment folder comment image commit table protocol label vault render vault cache issue.\n\nComment table index cache sync link table index pane label vault sync token index branch issue label branch render graph tree comment index sync token pane render.",
+ "milestone": null,
+ "draft": false,
+ "merged_at": null,
+ "head": {
+  "ref": "feature-5",
+  "sha": "fbda933de800eb2bf58a4e5939da8c9018538ff3"
+ },
+ "base": {
+  "ref": "main"
+ },
+ "comments": 0
+}

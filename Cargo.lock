@@ -7319,6 +7319,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "shale-addon-forge"
+version = "0.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde_json",
+ "shale-addon-sdk",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
+]
+
+[[package]]
 name = "shale-addon-latex"
 version = "0.9.0"
 dependencies = [

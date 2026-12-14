@@ -1,0 +1,44 @@
+{
+ "number": 3,
+ "title": "Hostile: raw HTML <script>alert(1)</script>",
+ "state": "closed",
+ "state_reason": "completed",
+ "labels": [
+  {
+   "name": "question",
+   "color": "d876e3"
+  },
+  {
+   "name": "addons",
+   "color": "0e8a16"
+  },
+  {
+   "name": "docs",
+   "color": "0075ca"
+  }
+ ],
+ "user": {
+  "login": "labowner",
+  "avatar_url": "https://avatars.example.invalid/u/1"
+ },
+ "assignees": [],
+ "comments": 3,
+ "created_at": "2026-12-14T15:30:20Z",
+ "updated_at": "2026-12-14T15:30:27Z",
+ "closed_at": "2026-12-14T15:30:27Z",
+ "html_url": "https://github.com/labowner/forge-lab/issues/3",
+ "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+ "body": "<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n<details><summary>x</summary>y</details>",
+ "reactions": {
+  "total_count": 0,
+  "+1": 0,
+  "-1": 0,
+  "laugh": 0,
+  "hooray": 0,
+  "confused": 0,
+  "heart": 0,
+  "rocket": 0,
+  "eyes": 0
+ },
+ "milestone": null
+}

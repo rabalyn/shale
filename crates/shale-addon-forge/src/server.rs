@@ -1,0 +1,145 @@
+//! The helper's side of the protocol (FRG-100, EXT-300 to EXT-304): `serve` reads the host's requests from a pipe (stdio for the helper binary, an in-process pipe for tests,
+//! EXT-008) on the SDK's threaded loop, so a read that waits for a forge never holds up the next request, and answers `ssp/hello`, `ssp/ping` and `tasks/cancel` (the SDK's),
+//! `invoke` (`account`, `check`, `account_removed`) and the forge requests `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/statuses`,
+//! `forge/search`, `forge/view` and `forge/act`. Every answer is checked with the protocol's own `validate` before it goes out, so a forge's odd data is an error here, not a
+//! refused message at the host.
+//!
+//! The host sends `invoke` with the action `account` and the account's record (EXT-104: the settings, never the token) when it starts and whenever the account changes,
+//! before the first forge request of that account; "Check the account" sends the record of the form with `check`.
+
+use crate::account::AccountConfig;
+use crate::cache::Limits;
+use crate::clock::SystemClock;
+use crate::engine::{Config, Engine};
+use crate::error::ForgeError;
+use crate::exec::{Exec, MAX_IN_FLIGHT};
+use crate::net::{Net, OutboxNet};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
+use shale_addon_sdk::error::{internal, invalid, params as read_params, result};
+use shale_addon_sdk::hello::hello as build_hello;
+use shale_addon_sdk::threaded::{self, Call, Handled, Options, Service};
+use shale_source_protocol::framing::RpcError;
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{
+    feature, methods, ForgeAck, ForgeActAnswer, ForgeActParams, ForgeCommentsParams, ForgeItemParams, ForgeListParams, ForgeReposParams, ForgeRunsParams, ForgeSearchParams, ForgeStatusesParams, ForgeViewParams, Hello, InvokeParams,
+    ProtocolVersion, FORGE_ACT, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUNS, FORGE_SEARCH, FORGE_STATUSES, FORGE_VIEW,
+};
+use std::io::{Read, Write};
+use std::sync::Arc;
+
+/// Our `ssp/hello`: protocol 1.0 to 1.3 and the features the add-on needs of the host: the stored credential, the account's record and the forge itself (EXT-004).
+pub fn hello() -> Hello {
+    let versions = [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3];
+    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), "", &versions, &[feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::FORGE])
+}
+
+/// A request of the host: its params read and checked, the work done, the answer checked and written as JSON.
+fn typed<P: DeserializeOwned + Validate, A: Serialize + Validate>(params: Value, work: impl FnOnce(P) -> Result<A, ForgeError>) -> Result<Value, RpcError> {
+    let p: P = read_params(params)?;
+    p.validate().map_err(invalid)?;
+    let answer = work(p)?;
+    answer.validate().map_err(internal)?;
+    result(&answer)
+}
+
+/// The add-on as the SDK's threaded loop sees it.
+pub struct ForgeService {
+    engine: Arc<Engine>,
+}
+
+impl ForgeService {
+    pub fn new(engine: Arc<Engine>) -> ForgeService {
+        ForgeService { engine }
+    }
+
+    pub fn engine(&self) -> &Arc<Engine> {
+        &self.engine
+    }
+
+    /// The account of an `invoke` that carries a record: its settings are kept for the requests that follow.
+    fn open(&self, p: &InvokeParams) -> Result<(), RpcError> {
+        let record = p.record.as_ref().ok_or_else(|| invalid("the request carries no `record` of the account"))?;
+        self.engine.set_account(AccountConfig::from_record(&p.account, record)?);
+        Ok(())
+    }
+
+    /// `forge/view`: what is on screen now (FRG-106).
+    fn view(&self, params: Value) -> Result<Value, RpcError> {
+        let p: ForgeViewParams = read_params(params)?;
+        p.validate().map_err(invalid)?;
+        self.engine.set_view(p.visible);
+        result(&ForgeAck {})
+    }
+
+    fn invoke(&self, net: &Arc<dyn Net>, params: Value) -> Result<Value, RpcError> {
+        let p: InvokeParams = read_params(params)?;
+        match p.action.as_str() {
+            "account" => {
+                self.open(&p)?;
+                Ok(json!({}))
+            }
+            // the account was removed (FRG-010): what the add-on kept of it goes
+            methods::ACCOUNT_REMOVED => {
+                self.engine.forget_account(&p.account);
+                Ok(json!({}))
+            }
+            "check" => {
+                self.open(&p)?;
+                let checked = self.engine.check(&**net, &p.account)?;
+                Ok(json!({"login": checked.login, "name": checked.name, "lines": checked.lines, "summary": checked.lines.join(" ")}))
+            }
+            other => Err(invalid(format!("no action {other:?}"))),
+        }
+    }
+
+    /// The answer to a request, or `Unknown` when it is none of the add-on's.
+    pub fn dispatch(&self, net: &Arc<dyn Net>, method: &str, params: Value) -> Handled {
+        let e = &self.engine;
+        Handled::Answer(match method {
+            methods::INVOKE => self.invoke(net, params),
+            FORGE_REPOS => typed(params, |p: ForgeReposParams| e.repos(net, p)),
+            FORGE_LIST => typed(params, |p: ForgeListParams| e.list(net, p)),
+            FORGE_ITEM => typed(params, |p: ForgeItemParams| e.item(net, p)),
+            FORGE_COMMENTS => typed(params, |p: ForgeCommentsParams| e.comments(net, p)),
+            FORGE_RUNS => typed(params, |p: ForgeRunsParams| e.runs(net, p)),
+            FORGE_STATUSES => typed(params, |p: ForgeStatusesParams| e.statuses(net, p)),
+            FORGE_SEARCH => typed(params, |p: ForgeSearchParams| e.search(net, p)),
+            FORGE_VIEW => self.view(params),
+            FORGE_ACT => typed(params, |p: ForgeActParams| e.act(net, &p.account, &p.action).map(|result| ForgeActAnswer { result })),
+            _ => return Handled::Unknown,
+        })
+    }
+}
+
+impl Service for ForgeService {
+    fn hello(&self) -> Hello {
+        hello()
+    }
+
+    fn handle(&self, call: Call) -> Handled {
+        let net: Arc<dyn Net> = Arc::new(OutboxNet(Arc::clone(&call.out)));
+        self.dispatch(&net, &call.method, call.params)
+    }
+}
+
+/// Serves the host over `reader` and `writer` with the engine given, until the host closes the connection (tests give a manual executor and a clock of their own).
+pub fn serve_with<R: Read + Send + 'static, W: Write + Send + 'static>(reader: R, writer: W, engine: Arc<Engine>) {
+    let out = Arc::new(threaded::Outbox::new(Box::new(writer)));
+    let service = Arc::new(ForgeService::new(engine));
+    let options = Options { thread_name: "forge-request".into(), stack_size: None };
+    threaded::serve(reader, &out, &service, &options);
+}
+
+/// Serves the host until it closes the connection. `reader` and `writer` are the helper's stdin and stdout, or the ends of an in-process pipe. The helper keeps nothing
+/// on disk: its cache is in memory.
+pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(reader: R, writer: W) -> Result<(), String> {
+    let engine = Engine::new(Config { clock: Arc::new(SystemClock), exec: Exec::threads(MAX_IN_FLIGHT), limits: Limits::default() });
+    serve_with(reader, writer, engine);
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

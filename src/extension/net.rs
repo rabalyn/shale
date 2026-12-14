@@ -440,8 +440,9 @@ impl NetService {
         self.budget.spend(sent + reply.body.len() as u64).map_err(failed)?;
         let passed = lock(&self.passed).get(&p.account).cloned().unwrap_or_default();
         for (name, value) in std::mem::take(&mut reply.x_headers) {
-            // `Link` (paging, RFC 8288) holds no secret and is capped by the client: every add-on gets it, like `ETag` (EXT-305)
-            if name.eq_ignore_ascii_case("link") || passed.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
+            // `Link` (paging, RFC 8288) holds no secret and is capped by the client: every add-on gets it, like `ETag` (EXT-305); so do the rate-limit
+            // counters `X-RateLimit-*`, which are numbers about the account's quota (FRG-113)
+            if name.eq_ignore_ascii_case("link") || name.get(..12).is_some_and(|p| p.eq_ignore_ascii_case("x-ratelimit-")) || passed.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
                 reply.headers.push((name, value));
             }
         }

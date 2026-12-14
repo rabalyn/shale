@@ -228,6 +228,22 @@ fn ext_305_the_link_header_of_an_answer_reaches_the_add_on_and_other_x_headers_d
     assert!(!headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("x-internal")), "an X header not named by the account stays out: {answer}");
 }
 
+// spec: FRG-113
+#[test]
+fn frg_113_the_rate_limit_counters_of_an_answer_reach_the_add_on_and_other_x_headers_do_not() {
+    if !has_curl() {
+        return;
+    }
+    let (base, _server) = mock_http_with(1, |_, _, _, _| (200, "X-RateLimit-Remaining: 4999\r\nX-Ratelimit-Reset: 1797270731\r\nX-Ratelimiter: 1\r\nX-Internal: 1\r\n".into(), "[]".into()));
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::token("tok-secret")));
+    let host = host_with(Some(net));
+    let answer = call(&host, methods::HTTP_REQUEST, json!({"account": "work", "method": "GET", "url": format!("{base}/r")}));
+    let headers: Vec<(String, String)> = answer_headers(&answer["ok"]).into_iter().map(|(n, v)| (n.to_ascii_lowercase(), v)).collect();
+    assert!(headers.contains(&("x-ratelimit-remaining".to_string(), "4999".to_string())) && headers.contains(&("x-ratelimit-reset".to_string(), "1797270731".to_string())), "{answer}");
+    assert!(!headers.iter().any(|(n, _)| n == "x-internal" || n == "x-ratelimiter"), "no other X header: {answer}");
+}
+
 // spec: EXT-306, EXT-307
 #[test]
 fn ext_306_a_conditional_request_gets_a_typed_304_with_its_etag_and_no_body_and_no_error() {
