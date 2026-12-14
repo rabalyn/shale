@@ -7,6 +7,11 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::diagram_canvas::{
+    blocker, box_scale, dist_to_segment, far_corner, marquee_rect, min_scale, paint_grid, panel_frame, point_in_poly, resize_corners, rotate_about, selection_box, with_opacity, zoom_controls, Camera, History, UiRects, CORNER_HIT_PX,
+};
+pub use crate::diagram_canvas::{dark_variant, parse_color, View};
+
 pub(crate) mod canvas;
 pub(crate) mod canvas_rewrite;
 mod connect;
@@ -230,25 +235,6 @@ impl Element {
     }
 }
 
-/// The factor a dragged corner gives one axis of the resize box: how far the pointer is from the
-/// fixed corner, relative to how far the grabbed corner was. Negative past the fixed corner.
-fn box_scale(now: f32, was: f32) -> f32 {
-    if was.abs() <= 0.5 {
-        1.0
-    } else {
-        now / was
-    }
-}
-
-/// `k` such that the box (`size` wide before) is at least `MIN_BOX` wide, keeping its direction.
-fn min_scale(k: f32, size: f32) -> f32 {
-    const MIN_BOX: f32 = 4.0;
-    if size <= 0.5 || k.abs() * size >= MIN_BOX {
-        return k;
-    }
-    MIN_BOX / size * if k < 0.0 { -1.0 } else { 1.0 }
-}
-
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -282,75 +268,12 @@ pub fn new_id(rng: &mut Rng) -> String {
 // ---------------------------------------------------------------------------------------------
 // Colours
 
-pub fn parse_color(s: &str) -> Option<Color32> {
-    let s = s.trim();
-    if s.eq_ignore_ascii_case("transparent") || s.is_empty() {
-        return None;
-    }
-    if let Some(h) = s.strip_prefix('#') {
-        let v = |i: usize, n: usize| h.get(i..i + n).and_then(|x| u8::from_str_radix(x, 16).ok());
-        return match h.len() {
-            3 => Some(Color32::from_rgb(v(0, 1)? * 17, v(1, 1)? * 17, v(2, 1)? * 17)),
-            6 => Some(Color32::from_rgb(v(0, 2)?, v(2, 2)?, v(4, 2)?)),
-            8 => Some(Color32::from_rgba_unmultiplied(v(0, 2)?, v(2, 2)?, v(4, 2)?, v(6, 2)?)),
-            _ => None,
-        };
-    }
-    Some(match s.to_ascii_lowercase().as_str() {
-        "black" => Color32::BLACK,
-        "white" => Color32::WHITE,
-        "red" => Color32::RED,
-        "green" => Color32::GREEN,
-        "blue" => Color32::BLUE,
-        "yellow" => Color32::YELLOW,
-        _ => Color32::GRAY,
-    })
-}
-
-/// Dark canvas: invert lightness but keep the hue (like a dark mode filter).
-pub fn dark_variant(c: Color32) -> Color32 {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
-    let target_l = 1.0 - l * 0.93;
-    let shift = target_l - l;
-    let f = |x: f32| ((x + shift).clamp(0.0, 1.0) * 255.0) as u8;
-    Color32::from_rgba_unmultiplied(f(r), f(g), f(b), a)
-}
-
 pub const STROKE_COLORS: [&str; 6] = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00", "#9c36b5"];
 pub const BG_COLORS: [&str; 6] = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99", "#eebefa"];
 const ACCENT: Color32 = Color32::from_rgb(105, 101, 219);
 
 // ---------------------------------------------------------------------------------------------
 // Rendering
-
-/// World → screen transform.
-#[derive(Clone, Copy)]
-pub struct View {
-    pub origin: Pos2,
-    pub offset: Vec2,
-    pub zoom: f32,
-}
-impl View {
-    pub fn to_screen(self, p: Pos2) -> Pos2 {
-        self.origin + (p.to_vec2() + self.offset) * self.zoom
-    }
-    pub fn to_world(self, p: Pos2) -> Pos2 {
-        ((p - self.origin) / self.zoom - self.offset).to_pos2()
-    }
-}
-
-fn rotate_about(p: Pos2, c: Pos2, angle: f32) -> Pos2 {
-    if angle == 0.0 {
-        return p;
-    }
-    let (s, co) = angle.sin_cos();
-    let d = p - c;
-    c + Vec2::new(d.x * co - d.y * s, d.x * s + d.y * co)
-}
 
 /// Outline of a closed shape in world coordinates.
 fn outline(e: &Element) -> Vec<Pos2> {
@@ -458,10 +381,6 @@ fn hatch_lines(poly: &[Pos2], gap: f32, angle: f32) -> Vec<[Pos2; 2]> {
     out
 }
 
-fn with_opacity(c: Color32, opacity: f64) -> Color32 {
-    c.gamma_multiply((opacity / 100.0).clamp(0.0, 1.0) as f32)
-}
-
 fn stroke_shapes(points: Vec<Pos2>, stroke: Stroke, style: &str, out: &mut Vec<Shape>) {
     match style {
         "dashed" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 4.0 + 4.0, stroke.width * 3.0 + 3.0)),
@@ -470,26 +389,6 @@ fn stroke_shapes(points: Vec<Pos2>, stroke: Stroke, style: &str, out: &mut Vec<S
         "longdash" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 8.0 + 14.0, stroke.width * 3.0 + 6.0)),
         "dashdot" => out.extend(Shape::dashed_line_with_offset(&points, stroke, &[stroke.width * 5.0 + 10.0, stroke.width * 0.6 + 0.8], &[stroke.width * 2.0 + 4.0, stroke.width * 2.0 + 4.0], 0.0)),
         _ => out.push(Shape::line(points, stroke)),
-    }
-}
-
-/// The dotted grid behind a drawing.
-fn paint_grid(painter: &egui::Painter, rect: Rect, view: &View, dark: bool) {
-    let grid = 20.0 * view.zoom;
-    if grid > 7.0 {
-        let dot = if dark { Color32::from_gray(42) } else { Color32::from_gray(222) };
-        let start = view.to_screen(Pos2::ZERO);
-        let ox = (start.x - rect.min.x).rem_euclid(grid);
-        let oy = (start.y - rect.min.y).rem_euclid(grid);
-        let mut y = rect.min.y + oy;
-        while y < rect.max.y {
-            let mut x = rect.min.x + ox;
-            while x < rect.max.x {
-                painter.circle_filled(Pos2::new(x, y), 0.9, dot);
-                x += grid;
-            }
-            y += grid;
-        }
     }
 }
 
@@ -635,29 +534,6 @@ pub fn paint_thumbnail(painter: &egui::Painter, scene: &Scene, rect: Rect, dark:
 
 // ---------------------------------------------------------------------------------------------
 // Hit testing
-
-fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
-    let ab = b - a;
-    let t = if ab.length_sq() > 0.0 { ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
-    (a + ab * t - p).length()
-}
-
-fn point_in_poly(p: Pos2, poly: &[Pos2]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
 
 pub fn hit(e: &Element, p: Pos2, tol: f32) -> bool {
     match e.kind.as_str() {
@@ -825,10 +701,8 @@ pub struct DrawingDoc {
     pub save_error: Option<String>,
     /// How long the next try of the autosave waits after a failed save (PERF-025).
     pub retry: crate::scheduler::Retry,
-    undo: Vec<Vec<Element>>,
-    redo: Vec<Vec<Element>>,
-    pub offset: Vec2,
-    pub zoom: f32,
+    history: History<Vec<Element>>,
+    pub camera: Camera,
     pub tool: Tool,
     pub tool_locked: bool,
     pub selection: Vec<String>,
@@ -840,7 +714,6 @@ pub struct DrawingDoc {
     text_cursor: Option<usize>,
     marquee: Option<Rect>,
     rng: Rng,
-    centered: bool,
     /// result of the last arrange / spread
     layout_msg: Option<String>,
     remeasure_free_text: bool,
@@ -849,7 +722,7 @@ pub struct DrawingDoc {
     /// where the style panel was drawn last frame (clicks there don't reach the canvas)
     props_rect: Option<Rect>,
     /// screen rect of every button / control drawn this frame, by name (used by the UI tests)
-    pub ui_rects: Vec<(String, Rect)>,
+    pub ui_rects: UiRects,
     /// for an Obsidian `.excalidraw.md` drawing: the file as read (its layout is kept on save)
     plugin_file: Option<String>,
     /// the first frame (which tidies bindings without counting as an edit) is done
@@ -886,10 +759,8 @@ impl DrawingDoc {
             seen: None,
             save_error: None,
             retry: Default::default(),
-            undo: vec![],
-            redo: vec![],
-            offset: Vec2::ZERO,
-            zoom: 1.0,
+            history: History::default(),
+            camera: Camera::default(),
             tool: Tool::Select,
             tool_locked: false,
             selection: vec![],
@@ -900,21 +771,16 @@ impl DrawingDoc {
             text_cursor: None,
             marquee: None,
             rng: Rng::new(now_ms()),
-            centered: false,
             layout_msg: None,
             remeasure_free_text: false,
             snap_hint: None,
             props_rect: None,
-            ui_rects: Vec::new(),
+            ui_rects: UiRects::default(),
         }
     }
 
     fn snapshot(&mut self) {
-        self.undo.push(self.scene.elements.clone());
-        if self.undo.len() > 200 {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
+        self.history.snapshot(self.scene.elements.clone());
     }
 
     /// A file that could not be read: shown with the reason, never written.
@@ -955,16 +821,14 @@ impl DrawingDoc {
     }
 
     pub fn undo(&mut self) {
-        if let Some(prev) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.scene.elements, prev));
+        if self.history.undo(&mut self.scene.elements) {
             self.selection.clear();
             self.changed();
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.scene.elements, next));
+        if self.history.redo(&mut self.scene.elements) {
             self.selection.clear();
             self.changed();
         }
@@ -1172,38 +1036,6 @@ impl DrawingDoc {
         self.changed();
     }
 
-    /// The first frame: show the whole drawing.
-    fn fit_once(&mut self, rect: Rect) {
-        if !self.centered {
-            self.centered = true;
-            if let Some(b) = self.scene.bounds() {
-                let z = (rect.width() / (b.width() + 120.0)).min(rect.height() / (b.height() + 200.0)).clamp(0.1, 1.0);
-                self.zoom = z;
-                self.offset = rect.size() / 2.0 / z - b.center().to_vec2();
-            } else {
-                self.offset = Vec2::new(260.0, 120.0);
-            }
-        }
-    }
-
-    /// Wheel: scroll pans, ctrl+wheel / pinch zooms.
-    fn wheel(&mut self, ui: &Ui, rect: Rect, resp: &egui::Response) {
-        if resp.contains_pointer() {
-            let (zoom_delta, scroll, hover) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos()));
-            if zoom_delta != 1.0 {
-                if let Some(hp) = hover {
-                    let v = View { origin: rect.min, offset: self.offset, zoom: self.zoom };
-                    let before = v.to_world(hp);
-                    self.zoom = (self.zoom * zoom_delta).clamp(0.1, 10.0);
-                    let after = View { zoom: self.zoom, ..v }.to_world(hp);
-                    self.offset += after - before;
-                }
-            } else if scroll != Vec2::ZERO {
-                self.offset += scroll / self.zoom;
-            }
-        }
-    }
-
     /// Draw the view into `ui`: the editor, or the read-only view. `dark` = dark canvas; `vault`
     /// is used for link colours and the `[[` / `[!` helpers.
     /// The setting for files from outside the vault (MEDIA-019), for `[!` in the text of a drawing.
@@ -1223,11 +1055,11 @@ impl DrawingDoc {
         let mut action = None;
         self.ui_rects.clear();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        self.ui_rects.push(("canvas".into(), rect));
+        self.ui_rects.push("canvas", rect);
         let bg = if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, bg);
-        self.fit_once(rect);
+        self.camera.fit_once(rect, self.scene.bounds());
 
         // ---- keyboard
         let typing = ui.ctx().egui_wants_keyboard_input();
@@ -1306,8 +1138,8 @@ impl DrawingDoc {
             }
         }
 
-        self.wheel(ui, rect, &resp);
-        let view = View { origin: rect.min, offset: self.offset, zoom: self.zoom };
+        self.camera.wheel(ui, rect, &resp);
+        let view = self.camera.view(rect);
         paint_grid(&painter, rect, &view, dark);
 
         // keep labels centred and connections attached; the first pass after opening only tidies
@@ -1333,7 +1165,7 @@ impl DrawingDoc {
         // ---- pointer
         let space_down = !typing && ui.input(|i| i.key_down(Key::Space));
         let middle = ui.input(|i| i.pointer.middle_down());
-        let tol = 6.0 / self.zoom;
+        let tol = 6.0 / self.camera.zoom;
         let shift = ui.input(|i| i.modifiers.shift);
 
         if resp.drag_started() {
@@ -1375,7 +1207,7 @@ impl DrawingDoc {
         // inline text editor
         if let Some(id) = self.editing_text.clone() {
             if let Some(e) = self.scene.elements.iter().find(|e| e.id == id).cloned() {
-                let size = e.font_size.unwrap_or(20.0) as f32 * self.zoom;
+                let size = e.font_size.unwrap_or(20.0) as f32 * self.camera.zoom;
                 let fid = font_id_for(font_family_of(&e), size);
                 let color = parse_color(&e.stroke_color).map(|c| if dark { dark_variant(c) } else { c }).unwrap_or(Color32::GRAY);
                 let galley = ui.painter().layout_no_wrap(format!("{}WW", self.text_buf), fid.clone(), color);
@@ -1439,7 +1271,7 @@ impl DrawingDoc {
         // selection outline + handles
         if !self.selection.is_empty() && self.editing_text.is_none() {
             for e in self.scene.live().filter(|e| self.selection.contains(&e.id)) {
-                let b = e.bounds().expand(4.0 / self.zoom);
+                let b = selection_box(e.bounds(), self.camera.zoom);
                 let r = Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max));
                 painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
             }
@@ -1453,7 +1285,7 @@ impl DrawingDoc {
                 }
             } else if !self.selection.is_empty() {
                 if let Some(b) = self.selection_bounds() {
-                    let b = b.expand(4.0 / self.zoom);
+                    let b = selection_box(b, self.camera.zoom);
                     if self.selection.len() >= 2 {
                         painter.rect_stroke(Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)), CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
                     }
@@ -1539,12 +1371,10 @@ impl DrawingDoc {
                 let single_linear = self.selection.len() == 1 && self.scene.live().any(|e| e.id == self.selection[0] && e.is_linear() && e.kind != "freedraw");
                 if (self.selection.len() == 1 && !single_linear) || self.selection.len() >= 2 {
                     if let Some(b) = self.selection_bounds() {
-                        let be = b.expand(4.0 / self.zoom);
-                        let corners = [(be.left_top(), b.right_bottom()), (be.right_top(), b.left_bottom()), (be.left_bottom(), b.right_top()), (be.right_bottom(), b.left_top())];
-                        for (corner, anchor) in corners {
-                            if (view.to_screen(corner) - sp).length() < 9.0 {
+                        for (corner, anchor) in resize_corners(b, self.camera.zoom) {
+                            if (view.to_screen(corner) - sp).length() < CORNER_HIT_PX {
                                 if self.selection.len() >= 2 {
-                                    let far = Pos2::new(b.min.x + b.max.x - anchor.x, b.min.y + b.max.y - anchor.y);
+                                    let far = far_corner(b, anchor);
                                     let orig: Vec<Element> = self.scene.live().filter(|e| self.selection.contains(&e.id)).cloned().collect();
                                     self.snapshot();
                                     self.detach_unselected();
@@ -1612,7 +1442,7 @@ impl DrawingDoc {
     }
 
     fn continue_drag(&mut self, ui: &Ui, wp: Pos2, tol: f32, shift: bool) {
-        let zoom = self.zoom;
+        let zoom = self.camera.zoom;
         // where a connection end would snap to (not onto the shape the other end is on)
         let snap = match &self.drag {
             Drag::Create { id, bind_start, .. } if self.scene.elements.iter().any(|e| e.id == *id && matches!(e.kind.as_str(), "line" | "arrow")) => self.find_snap(wp, bind_start.as_ref().map(|b| b.0.as_str())),
@@ -1654,7 +1484,7 @@ impl DrawingDoc {
         }
         match &mut self.drag {
             Drag::Pan => {
-                self.offset += ui.input(|i| i.pointer.delta()) / zoom;
+                self.camera.pan(ui.input(|i| i.pointer.delta()));
             }
             Drag::Create { id, start, .. } => {
                 let (id, start) = (id.clone(), *start);
@@ -1792,7 +1622,7 @@ impl DrawingDoc {
                 self.changed();
             }
             Drag::Marquee { start } => {
-                self.marquee = Some(Rect::from_two_pos(*start, wp));
+                self.marquee = Some(marquee_rect(*start, wp));
             }
             Drag::Erase => {
                 self.erase_at(wp, tol);
@@ -1813,7 +1643,7 @@ impl DrawingDoc {
             Drag::Create { id, bind_start, bind_end, .. } => {
                 let is_line = self.scene.elements.iter().any(|e| e.id == id && matches!(e.kind.as_str(), "line" | "arrow"));
                 if is_line {
-                    let long_enough = self.scene.elements.iter().find(|e| e.id == id).map(|e| e.bounds().size().length() > 3.0 / self.zoom).unwrap_or(false);
+                    let long_enough = self.scene.elements.iter().find(|e| e.id == id).map(|e| e.bounds().size().length() > 3.0 / self.camera.zoom).unwrap_or(false);
                     if long_enough || bind_end.is_some() {
                         if bind_start.is_some() {
                             self.set_binding(&id, true, bind_start);
@@ -1824,7 +1654,7 @@ impl DrawingDoc {
                         self.update_bindings();
                     }
                 }
-                let zoom = self.zoom;
+                let zoom = self.camera.zoom;
                 if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
                     let b = e.bounds();
                     if b.width() < 3.0 / zoom && b.height() < 3.0 / zoom && e.kind != "freedraw" {
@@ -1957,29 +1787,14 @@ impl DrawingDoc {
         }
     }
 
-    fn panel_frame(dark: bool) -> egui::Frame {
-        let (fill, stroke) = if dark { (Color32::from_rgb(35, 35, 41), Color32::from_rgb(60, 60, 70)) } else { (Color32::WHITE, Color32::from_rgb(220, 220, 228)) };
-        egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(6)).shadow(egui::epaint::Shadow {
-            offset: [0, 2],
-            blur: 8,
-            spread: 0,
-            color: Color32::from_black_alpha(if dark { 80 } else { 30 }),
-        })
-    }
-
-    /// Block canvas input behind a floating panel.
-    fn blocker(ui: &mut Ui, r: Rect, salt: &str) {
-        ui.interact(r, ui.scope_id().with(salt), Sense::click_and_drag());
-    }
-
     fn toolbar(&mut self, ui: &mut Ui, canvas: Rect, dark: bool) {
         let w = 10.0 * 38.0 + 64.0;
         let r = Rect::from_min_size(Pos2::new(canvas.center().x - w / 2.0, canvas.min.y + 10.0), Vec2::new(w, 50.0));
-        Self::blocker(ui, r, "toolbar-block");
+        blocker(ui, r, "toolbar-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
         let fg = if dark { Color32::from_gray(225) } else { Color32::from_gray(40) };
         let mut commit = false;
-        Self::panel_frame(dark).show(&mut child, |ui| {
+        panel_frame(dark).show(&mut child, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let (lr, lresp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
@@ -1988,7 +1803,7 @@ impl DrawingDoc {
                     ui.painter().rect_filled(lr, CornerRadius::same(6), ACCENT.gamma_multiply(0.3));
                 }
                 paint_lock_icon(ui.painter(), lr.shrink(10.0), if self.tool_locked { ACCENT } else { fg }, self.tool_locked);
-                self.ui_rects.push(("lock".into(), lr));
+                self.ui_rects.push("lock", lr);
                 if lresp.on_hover_text("Keep the selected tool active after drawing").clicked() {
                     self.tool_locked = !self.tool_locked;
                 }
@@ -1996,7 +1811,7 @@ impl DrawingDoc {
                 for t in Tool::ALL {
                     let (tr, tresp) = ui.allocate_exact_size(Vec2::new(36.0, 34.0), Sense::click());
                     let tresp = crate::clickable::pointer(tresp);
-                    self.ui_rects.push((format!("tool:{t:?}"), tr));
+                    self.ui_rects.push(format!("tool:{t:?}"), tr);
                     let active = self.tool == t;
                     if active {
                         ui.painter().rect_filled(tr, CornerRadius::same(6), if dark { Color32::from_rgb(64, 61, 120) } else { Color32::from_rgb(224, 223, 255) });
@@ -2031,60 +1846,28 @@ impl DrawingDoc {
 
     fn zoom_bar(&mut self, ui: &mut Ui, canvas: Rect, dark: bool) {
         let r = Rect::from_min_size(Pos2::new(canvas.min.x + 10.0, canvas.max.y - 54.0), Vec2::new(360.0, 46.0));
-        Self::blocker(ui, Rect::from_min_size(r.min, Vec2::new(330.0, 40.0)), "zoom-block");
+        blocker(ui, Rect::from_min_size(r.min, Vec2::new(330.0, 40.0)), "zoom-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
         child.horizontal(|ui| {
-            Self::panel_frame(dark).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let b = ui.button(" − ");
-                    self.ui_rects.push(("zoom-out".into(), b.rect));
-                    if b.on_hover_text("Zoom out").clicked() {
-                        self.zoom_about(canvas, 1.0 / 1.2);
-                    }
-                    let b = ui.button(format!("{:.0}%", self.zoom * 100.0));
-                    self.ui_rects.push(("zoom-reset".into(), b.rect));
-                    if b.on_hover_text("Reset zoom to 100%").clicked() {
-                        self.zoom_about(canvas, 1.0 / self.zoom);
-                    }
-                    let b = ui.button(" + ");
-                    self.ui_rects.push(("zoom-in".into(), b.rect));
-                    if b.on_hover_text("Zoom in").clicked() {
-                        self.zoom_about(canvas, 1.2);
-                    }
-                    let b = ui.button("Fit");
-                    self.ui_rects.push(("fit".into(), b.rect));
-                    if b.on_hover_text("Show the whole drawing").clicked() {
-                        self.centered = false;
-                    }
-                });
-            });
+            zoom_controls(ui, canvas, dark, &mut self.camera, &mut self.ui_rects);
             if self.read_only.is_some() {
                 return;
             }
-            Self::panel_frame(dark).show(ui, |ui| {
+            panel_frame(dark).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let b = ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo"));
-                    self.ui_rects.push(("undo".into(), b.rect));
+                    let b = ui.add_enabled(self.history.can_undo(), egui::Button::new("Undo"));
+                    self.ui_rects.push("undo", b.rect);
                     if b.on_hover_text("Ctrl+Z").clicked() {
                         self.undo();
                     }
-                    let b = ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo"));
-                    self.ui_rects.push(("redo".into(), b.rect));
+                    let b = ui.add_enabled(self.history.can_redo(), egui::Button::new("Redo"));
+                    self.ui_rects.push("redo", b.rect);
                     if b.on_hover_text("Ctrl+Shift+Z").clicked() {
                         self.redo();
                     }
                 });
             });
         });
-    }
-
-    fn zoom_about(&mut self, canvas: Rect, factor: f32) {
-        let view = View { origin: canvas.min, offset: self.offset, zoom: self.zoom };
-        let c = canvas.center();
-        let before = view.to_world(c);
-        self.zoom = (self.zoom * factor).clamp(0.1, 10.0);
-        let after = View { zoom: self.zoom, ..view }.to_world(c);
-        self.offset += after - before;
     }
 }
 
@@ -2243,9 +2026,9 @@ mod tests {
             d.snapshot();
             d.scene.elements[0].x = i as f64;
         }
-        assert_eq!(d.undo.len(), 200, "the oldest steps are dropped");
+        assert_eq!(d.history.undo_len(), 200, "the oldest steps are dropped");
         let mut undone = 0;
-        while !d.undo.is_empty() {
+        while d.history.can_undo() {
             d.undo();
             undone += 1;
         }
@@ -2280,14 +2063,6 @@ mod tests {
             other.seed += 1;
             assert_ne!(first, shapes_of(&other), "another seed wobbles another way ({})", e.id);
         }
-    }
-
-    #[test]
-    fn colors() {
-        assert_eq!(parse_color("#ff0000"), Some(Color32::from_rgb(255, 0, 0)));
-        assert_eq!(parse_color("#f00"), Some(Color32::from_rgb(255, 0, 0)));
-        assert_eq!(parse_color("transparent"), None);
-        assert!(dark_variant(Color32::from_rgb(30, 30, 30)).r() > 200);
     }
 
     #[test]

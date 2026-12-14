@@ -96,6 +96,7 @@ mod dataflow;
 mod dataflow_tests;
 mod device_local;
 mod diag;
+mod diagram_canvas;
 mod dialog;
 mod digest;
 mod dms;

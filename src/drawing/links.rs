@@ -268,15 +268,15 @@ impl DrawingDoc {
         }
         self.ui_rects.clear();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        self.ui_rects.push(("canvas".into(), rect));
+        self.ui_rects.push("canvas", rect);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE });
-        self.fit_once(rect);
-        self.wheel(ui, rect, &resp);
+        self.camera.fit_once(rect, self.scene.bounds());
+        self.camera.wheel(ui, rect, &resp);
         if resp.dragged() {
-            self.offset += resp.drag_delta() / self.zoom;
+            self.camera.pan(resp.drag_delta());
         }
-        let view = View { origin: rect.min, offset: self.offset, zoom: self.zoom };
+        let view = self.camera.view(rect);
         paint_grid(&painter, rect, &view, dark);
         // tidy labels and connections in memory only: the file is never written
         self.sync_labels(ui.ctx());
@@ -284,7 +284,7 @@ impl DrawingDoc {
         let pics = crate::drawing::pictures::textures(ui.ctx(), &self.scene, vault, &self.rel);
         paint_scene(&painter, &self.scene, &view, dark, None, &pics);
         let on_mark = self.paint_links(ui, &painter, &view, &resp, vault);
-        let tol = 6.0 / self.zoom;
+        let tol = 6.0 / self.camera.zoom;
         if resp.clicked() {
             if let Some(sp) = resp.interact_pointer_pos() {
                 action = self.follow_click(ui, &view, sp, tol);
@@ -304,14 +304,14 @@ impl DrawingDoc {
         // what this is, and the way to an editable copy
         let w = 520.0_f32.min(rect.width() - 20.0);
         let r = Rect::from_min_size(Pos2::new(rect.center().x - w / 2.0, rect.min.y + 10.0), Vec2::new(w, 44.0));
-        Self::blocker(ui, r, "read-only-block");
+        blocker(ui, r, "read-only-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Center)));
-        Self::panel_frame(dark).show(&mut child, |ui| {
+        panel_frame(dark).show(&mut child, |ui| {
             ui.horizontal(|ui| {
                 let why = self.read_only.clone().unwrap_or_default();
                 ui.label(egui::RichText::new(why).color(if dark { crate::theme::palette().text } else { Color32::from_gray(60) }));
                 let b = ui.button("Convert to drawing…");
-                self.ui_rects.push(("convert".into(), b.rect));
+                self.ui_rects.push("convert", b.rect);
                 if b.on_hover_text("Make an editable Excalidraw drawing next to it (the canvas file is not changed)").clicked() {
                     action = Some(DrawingAction::ConvertCanvas);
                 }
