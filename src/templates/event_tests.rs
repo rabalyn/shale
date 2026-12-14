@@ -71,10 +71,10 @@ fn tpl_081_a_value_is_safe_in_the_front_matter_a_heading_and_a_callout() {
 
 // spec: TPL-081
 #[test]
-fn tpl_081_no_event_leaves_every_event_value_empty_and_the_file_name_falls_back() {
+fn tpl_081_no_event_leaves_every_event_value_but_the_title_empty_and_the_file_name_falls_back() {
     let t = template("---\ntemplate:\n  filename: \"{{event:date}} {{event:title}}\"\n---\nT:{{event:title}}|{{event:start}}|{{event:location}}|\n");
     let none = expand(&t, Mode::NewNote, &[String::new()], &ctx(None));
-    assert_eq!(none.text, "T:|||\n", "{:?}", none.text);
+    assert_eq!(none.text, format!("T:{}|||\n", crate::i18n::tr("tpl-event-fallback-title")), "the title is the word for a meeting, the rest is empty (TPL-094): {:?}", none.text);
     assert_eq!(none.file_name, format!("2026-12-03 {}", crate::i18n::tr("tpl-event-fallback-title")), "today's date and the word for a meeting");
     let some = expand(&t, Mode::NewNote, &["u1@x".to_string()], &ctx(Some(values())));
     assert_eq!(some.file_name, "2026-12-14 Standup");

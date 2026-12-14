@@ -1,6 +1,7 @@
 //! Quote bars in the editor's Markdown preview (ZAM-020): a `>` line is drawn with one bar per level in
 //! the margin at the left of its text (level 1 at the far left), each level in its own colour and width (`quote_levels.rs`). A
-//! callout (EDIT-160) has its own bar and tint, and the lines in code are no quote, so they get none.
+//! callout (EDIT-160) has its own bar and tint, and a quote in its body (`> > text`) gets one bar per level between
+//! that bar and the text (EDIT-308). The lines in code are no quote, so they get none.
 
 use super::callout_ui::Draw;
 use crate::fold_ui::Painted;
@@ -69,9 +70,14 @@ pub(crate) fn bars(ui: &Ui, draw: &Draw) -> Vec<Bar> {
         let row = galley.rows.get(index.row_of_char(if to_end { start + len } else { start })?)?;
         Some(Rect::from_min_size(pos + row.pos.to_vec2(), row.row.size))
     };
-    for (line, (_, text)) in markdown::lines_with_offsets(now).into_iter().enumerate() {
-        let level = split_marks(text).0.min(LEVELS);
-        if level == 0 || doc.skip(line) || frame.view.is_hidden(line) || frame.callouts.iter().any(|c| c.lines.contains(&line)) {
+    // the quote levels past the marks of the innermost callout a line is in (EDIT-308), and the most of them in any line
+    let inner = |line: usize| frame.callouts.iter().filter(|c| c.lines.contains(&line)).map(|c| c.depth).max();
+    let lines = markdown::lines_with_offsets(now);
+    let own = |line: usize, text: &str| split_marks(text).0.saturating_sub(inner(line).map_or(0, |d| d + 1)).min(LEVELS);
+    let most = lines.iter().enumerate().filter(|(i, _)| inner(*i).is_some()).map(|(i, (_, t))| own(i, t)).max().unwrap_or(0);
+    for (line, (_, text)) in lines.into_iter().enumerate() {
+        let level = own(line, text);
+        if level == 0 || doc.skip(line) || frame.view.is_hidden(line) {
             continue;
         }
         let (Some(first), Some(last)) = (row_rect(line, false), row_rect(line, true)) else { continue };
@@ -79,7 +85,14 @@ pub(crate) fn bars(ui: &Ui, draw: &Draw) -> Vec<Bar> {
             continue;
         }
         for k in 1..=level {
-            let left = pos.x - room + PAD / 2.0 + STEP * (k - 1) as f32;
+            let left = match inner(line) {
+                // in a callout: between its bar and its text, as many levels as the callout's deepest quote needs
+                Some(depth) => {
+                    let (from, to) = super::callout_ui::quote_span(pos.x, depth);
+                    from + ((to - from) / most as f32).min(STEP) * (k - 1) as f32
+                }
+                None => pos.x - room + PAD / 2.0 + STEP * (k - 1) as f32,
+            };
             let rect = Rect::from_min_max(Pos2::new(left, first.min.y), Pos2::new(left + bar_width(k), last.max.y.max(first.max.y)));
             out.push(Bar { line, level: k, rect, colour: bar_colour(&p, k) });
         }

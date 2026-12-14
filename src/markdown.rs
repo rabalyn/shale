@@ -44,6 +44,8 @@ pub struct LinkSpan {
     pub embed: bool,
     /// true for `[text](target)` style links.
     pub markdown_style: bool,
+    /// The title of a `[text](target "title")` link or picture, written after the target.
+    pub title: Option<String>,
 }
 
 impl LinkSpan {
@@ -380,6 +382,32 @@ pub fn strip_md_ext(name: &str) -> &str {
     }
 }
 
+/// The alias of an `<img>` tag as a wiki embed writes it: `alt|width`, `alt` or `width` (#740).
+fn img_alias(tag: &str) -> Option<String> {
+    let alt = html_attr(tag, "alt").map(|(_, v)| v).filter(|v| !v.trim().is_empty());
+    let width = html_attr(tag, "width").and_then(|(_, v)| v.trim().trim_end_matches("px").parse::<u32>().ok()).filter(|w| *w > 0);
+    match (alt, width) {
+        (Some(a), Some(w)) => Some(format!("{}|{w}", a.trim())),
+        (Some(a), None) => Some(a.trim().to_string()),
+        (None, Some(w)) => Some(w.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// The target (as written), heading and alias of the inside of a `[[wiki]]` link.
+fn wiki_parts(inner: &str) -> (&str, Option<String>, Option<String>) {
+    let (before_alias, alias) = match inner.find('|') {
+        Some(p) => (&inner[..p], Some(inner[p + 1..].trim().to_string())),
+        None => (inner, None),
+    };
+    // "Receipt #2583.eml" is a file name, not "Receipt" with a heading
+    let (target, heading) = match before_alias.find('#').filter(|_| !is_file_with_hash(before_alias)) {
+        Some(p) => (&before_alias[..p], Some(before_alias[p + 1..].trim().to_string())),
+        None => (before_alias, None),
+    };
+    (target, heading, alias)
+}
+
 /// Find every internal link in `text`, skipping fenced and inline code.
 pub fn find_links(text: &str) -> Vec<LinkSpan> {
     let code = fenced_code_lines(text);
@@ -406,15 +434,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                         let embed = i > 0 && b[i - 1] == b'!';
                         let start = if embed { i - 1 } else { i };
                         let end = inner_start + close + 2;
-                        let (before_alias, alias) = match inner.find('|') {
-                            Some(p) => (&inner[..p], Some(inner[p + 1..].trim().to_string())),
-                            None => (inner, None),
-                        };
-                        // "Receipt #2583.eml" is a file name, not "Receipt" with a heading
-                        let (target, heading) = match before_alias.find('#').filter(|_| !is_file_with_hash(before_alias)) {
-                            Some(p) => (&before_alias[..p], Some(before_alias[p + 1..].trim().to_string())),
-                            None => (before_alias, None),
-                        };
+                        let (target, heading, alias) = wiki_parts(inner);
                         let lead = target.len() - target.trim_start().len();
                         let t_trim = target.trim();
                         let target_range = off + inner_start + lead..off + inner_start + lead + t_trim.len();
@@ -426,6 +446,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                             alias: alias.filter(|a| !a.is_empty()),
                             embed,
                             markdown_style: false,
+                            title: None,
                         });
                         i = end;
                         continue;
@@ -469,6 +490,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                                     alias: Some(label.to_string()).filter(|s| !s.is_empty()),
                                     embed,
                                     markdown_style: true,
+                                    title: link_title(&line[t_end..t_start + close]),
                                 });
                                 i = t_start + close + 1;
                                 continue;
@@ -482,15 +504,17 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                 if let Some(end) = tag_end.find(line, i).map(|e| e + 1) {
                     let tag = &line[i..end];
                     if let Some((src_at, src)) = html_attr(tag, "src").filter(|(_, v)| !v.trim().is_empty() && (!is_external(v.trim()) || crate::media::outside::is_file_link(v.trim()))) {
-                        let alt = html_attr(tag, "alt").map(|(_, v)| v).filter(|v| !v.trim().is_empty());
-                        let width = html_attr(tag, "width").and_then(|(_, v)| v.trim().trim_end_matches("px").parse::<u32>().ok()).filter(|w| *w > 0);
-                        let alias = match (alt, width) {
-                            (Some(a), Some(w)) => Some(format!("{}|{w}", a.trim())),
-                            (Some(a), None) => Some(a.trim().to_string()),
-                            (None, Some(w)) => Some(w.to_string()),
-                            (None, None) => None,
-                        };
-                        out.push(LinkSpan { range: off + i..off + end, target_range: off + i + src_at..off + i + src_at + src.len(), target: percent_decode(src.trim()), heading: None, alias, embed: true, markdown_style: false });
+                        let alias = img_alias(tag);
+                        out.push(LinkSpan {
+                            range: off + i..off + end,
+                            target_range: off + i + src_at..off + i + src_at + src.len(),
+                            target: percent_decode(src.trim()),
+                            heading: None,
+                            alias,
+                            embed: true,
+                            markdown_style: false,
+                            title: None,
+                        });
                         i = end;
                         continue;
                     }
@@ -585,6 +609,26 @@ pub(crate) fn md_destination(rest: &str) -> Option<(usize, usize)> {
 
 /// `s` starts with the blanks before a title: the place (in `s`) of the `)` that closes the link
 /// when blanks, a title and blanks, then the `)` follow, else `None`.
+/// The title of a link from the text between its target and its `)`: `"a title"`, `'a title'` or `(a title)`, without its marks.
+fn link_title(s: &str) -> Option<String> {
+    let s = s.trim();
+    let mut chars = s.chars();
+    let (open, close) = (chars.next()?, chars.next_back()?);
+    if !matches!((open, close), ('"', '"') | ('\'', '\'') | ('(', ')')) {
+        return None;
+    }
+    // a backslash in front of a punctuation mark is an escape
+    let mut out = String::new();
+    let mut inner = s[1..s.len() - 1].chars().peekable();
+    while let Some(c) = inner.next() {
+        match inner.peek() {
+            Some(n) if c == '\\' && n.is_ascii_punctuation() => {}
+            _ => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 fn title_then_close(s: &str) -> Option<usize> {
     let blanks = |t: &str| t.len() - t.trim_start_matches([' ', '\t']).len();
     let at = blanks(s);

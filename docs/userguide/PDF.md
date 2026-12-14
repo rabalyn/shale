@@ -173,7 +173,15 @@ first chapter on. The paper, margins, text size, embeds, plain tables and page n
 to the whole book, **Include images from the web** too (a failed download is a link with its alt text and one warning, as for a note); **Title page**, **Table of contents**, **Page break after the table of contents** (the introduction starts a new page after the
 contents) and **Each note on a new page** are boxes of the
 dialog, and the folded **Reading order** shows the tree as it will be printed (the notes left out are
-greyed), so you can check it before you export. The export runs in the background, with **Cancel**.
+greyed), so you can check it before you export. You can change that order right there: drag a line by its
+handle at its left onto another line of the same folder, or select a line and press **Alt+Up** or **Alt+Down**. A
+part moves with its chapters, a note that is left out can be moved too, and the numbers and the export follow
+at once. **Save as the folder's order** writes the new order into the `order:` property of the folder's
+note (a folder without a folder note gets one, named like the folder, with only `order:`), **Reset** goes back
+to the saved one. The dialog also says when something is wrong with the book's properties: a note that has
+`order:`, `latex-template:`, a title page's `subtitle:` and the like but is not its folder's note (the button **Make
+it the folder's note** adds `folder-note: true`), or a `bibliography:` that names a file the vault does not
+have (it lists the `.bib` files that are there). The export runs in the background, with **Cancel**.
 The dialog can also write the book through a LaTeX template (below). The LaTeX engine is the LaTeX add-on: without it the dialog says so and a button opens its page ([[Add-ons]]).
 The default path is `<vault>/exports/<folder name>.pdf`.
 

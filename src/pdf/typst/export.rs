@@ -35,7 +35,11 @@ pub fn export(text: &str, template: &Template, bib: Option<&str>, dir: &Path, re
     }
     for name in &out.files {
         // only a file inside the vault is opened, and only after that is it looked at (SEC-087)
-        let path = match reads::vault_file(reads.root, &dir.join(name)) {
+        let abs = match reads.vault {
+            Some((vault, rel)) => reads::picture_abs(vault, Some(rel), name).unwrap_or_else(|| dir.join(name)),
+            None => dir.join(name),
+        };
+        let path = match reads::vault_file(reads.root, &abs) {
             Ok(p) => p,
             Err(e) => {
                 warnings.push(format!("The picture {name} could not be read ({e})"));
@@ -94,7 +98,7 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, 
     if let Some(entry) = packages::find(template.id).filter(|e| !store.installed(e)) {
         return Err(packages::not_installed(entry));
     }
-    let reads = Reads { root: &vault.root, web: &web.files, cancel, engine: opts.engine.as_ref() };
+    let reads = Reads { root: &vault.root, web: &web.files, cancel, engine: opts.engine.as_ref(), vault: Some((vault, rel)) };
     let done = export(&flat, template, bib_text.as_deref(), &dir, &reads, &chosen, Some(&store)).map_err(|errors| {
         if cancel.is_some_and(Cancel::is_cancelled) {
             crate::pdf::export::CANCELLED.to_string()
