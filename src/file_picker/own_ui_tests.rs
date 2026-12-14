@@ -37,16 +37,19 @@ impl W {
     /// Frames until the export dialog has stopped changing its layout, as conditions and not as a count of frames: no
     /// background job runs (the scan of the fonts, which the dialog asks for in its first frame and which a frame later
     /// starts, so that a first look at the jobs can see none, PDF-019), the line about the fonts is not waiting for the
-    /// scan, and the Browse button was in the same place in two frames in a row (#1000). A click goes where it was.
+    /// scan, the Browse button was in the same place in two frames in a row and the last frame asked for no next one at once
+    /// (the Word dialog finds its height a frame later and moves once more, with no job and no change before) (#1000). A
+    /// click goes where it was.
     fn export_dialog_stands_still(&mut self, what: &str) {
         let mut before = None;
         poll_until(what, || {
-            self.hl.frame(&mut self.app, vec![]);
+            let out = self.hl.frame(&mut self.app, vec![]);
+            let at_once = out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero());
             let fonts_wait = matches!(&self.app.modal, Some(crate::app::Modal::Export(d)) if d.fonts.as_ref().is_none_or(|f| f.pending) && !d.drawing);
             let at = self.hl.text.iter().find(|(t, _)| t.trim() == "Browse…").map(|(_, p)| *p);
             let still = at.is_some() && at == before;
             before = at;
-            still && !fonts_wait && self.app.busy_jobs().is_empty()
+            still && !at_once && !fonts_wait && self.app.busy_jobs().is_empty()
         });
     }
 
