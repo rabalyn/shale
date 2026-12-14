@@ -605,7 +605,14 @@ impl BodyFile {
     fn new(bytes: &[u8]) -> Result<BodyFile, String> {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = crate::fsutil::private_temp_root(BODY_DIR).map_err(|e| format!("could not prepare the request ({e})"))?;
+        #[cfg(test)]
+        let own = BODY_DIR_OF_TEST.with(|d| d.borrow().clone());
+        #[cfg(not(test))]
+        let own: Option<std::path::PathBuf> = None;
+        let dir = match own {
+            Some(dir) => dir,
+            None => crate::fsutil::private_temp_root(BODY_DIR).map_err(|e| format!("could not prepare the request ({e})"))?,
+        };
         let path = dir.join(format!("{}-{}.body", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         crate::fsutil::create_new_private(&path, bytes).map_err(|e| format!("could not prepare the request ({e})"))?;
         Ok(BodyFile(path))
@@ -620,6 +627,12 @@ impl Drop for BodyFile {
 
 /// The prefix of the private folder of [`BodyFile`]s.
 const BODY_DIR: &str = "shale-body";
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the folder the [`BodyFile`]s of requests made on this thread go to, so that a test counts exactly its own files.
+    static BODY_DIR_OF_TEST: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
 
 /// Give `input` to the standard input of `child` and read its answer. A curl that stops reading before the end (it ended
 /// with an error of its own, which can come before it has read a large configuration) closes the pipe, and the failed write
@@ -1683,17 +1696,28 @@ pub(crate) mod tests {
         let body: String = "BEGIN:VEVENT\r\nSUMMARY:a \"quoted\" \\ text ü\r\n".repeat(8000);
         assert!(body.len() > 300_000);
         let acct = Account { url: String::new(), username: "u".into(), password: crate::secret::Secret::new("p") };
-        let expected = body.clone();
-        let (base, h) = mock_http(1, move |_, _, _, got| (200, if got == expected { "same".into() } else { format!("different, {} bytes", got.len()) }));
+        // the body files of this test go to a folder of its own, so that they are counted exactly
+        let dir = test_dir::TestDir::new("body-file");
+        BODY_DIR_OF_TEST.with(|d| *d.borrow_mut() = Some(dir.to_path_buf()));
+        let (expected, during) = (body.clone(), dir.to_path_buf());
+        let (base, h) = mock_http(1, move |_, _, _, got| {
+            // while the request runs the body is one file that only this user can read
+            let files: Vec<_> = std::fs::read_dir(&during).unwrap().map(|e| e.unwrap().path()).collect();
+            assert_eq!(files.len(), 1, "{files:?}");
+            #[cfg(unix)]
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&files[0]).unwrap().permissions()) & 0o777, 0o600);
+            (200, if got == expected { "same".into() } else { format!("different, {} bytes", got.len()) })
+        });
         let r = request_with("PUT", &format!("{base}/big.ics"), &["Content-Type: text/calendar"], &body, &acct).unwrap();
         h.join().unwrap();
         assert_eq!(String::from_utf8_lossy(&r.body), "same");
-        // the file the body went through is gone, also after a failure (nothing listens at a closed port)
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0, "no body file is left after an answer");
+        // and after a failure (nothing listens at a closed port)
         let closed = closed_port();
         let e = request_with("PUT", &format!("http://127.0.0.1:{}/big.ics", closed.port), &[], &body, &acct).unwrap_err();
         assert!(!e.is_empty());
-        let dir = crate::fsutil::private_temp_root(BODY_DIR).unwrap();
-        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0, "no body file is left");
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0, "no body file is left after a failure");
+        BODY_DIR_OF_TEST.with(|d| *d.borrow_mut() = None);
     }
 
     // spec: EXT-084
