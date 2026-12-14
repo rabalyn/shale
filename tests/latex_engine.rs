@@ -1,14 +1,14 @@
 //! The build side of the LaTeX engine add-on (EXT-279, ADR-0073, #1239; the guard of the LaTeX add-on, as `typst_feature.rs` and `matrix_feature.rs` are the ones of Typst and Matrix):
-//! on Linux the engine is a helper program of its own in the sandbox of EXT-269, so the shipped `shale` links none of the add-on's crate; only Windows and macOS link it, to serve it in
-//! process with the host's confined starter for the TeX programs, until their sandboxes are verified (#1046). The checks read `Cargo.toml` and the sources as text, so they need no
+//! on Linux the engine is a helper program of its own in the sandbox of EXT-269, so the shipped `shale` links none of the add-on's crate, and so is it on macOS (#1046); only Windows links it, to serve it in
+//! process with the host's confined starter for the TeX programs, until its sandbox is verified (#1046). The checks read `Cargo.toml` and the sources as text, so they need no
 //! network and no build.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 const CRATE: &str = "shale-addon-latex";
-/// The one table `shale` names the add-on's crate in (the in-process route of Windows and macOS).
-const WINDOWS_MACOS: &str = "cfg(any(windows, target_os = \"macos\"))";
+/// The one table `shale` names the add-on's crate in (the in-process route of Windows).
+const WINDOWS: &str = "cfg(windows)";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -41,9 +41,9 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 // spec: EXT-279
 #[test]
-fn ext_279_the_shipped_linux_build_does_not_link_the_latex_add_on_and_only_windows_and_macos_do() {
+fn ext_279_the_shipped_linux_and_macos_builds_do_not_link_the_latex_add_on_and_only_windows_does() {
     let manifest = manifest();
-    assert!(!names(&manifest, "dependencies").iter().any(|n| n == CRATE), "`shale` names the add-on's crate among its dependencies on every system, Linux included");
+    assert!(!names(&manifest, "dependencies").iter().any(|n| n == CRATE), "`shale` names the add-on's crate among its dependencies on every system, Linux and macOS included");
     assert!(!names(&manifest, "build-dependencies").iter().any(|n| n == CRATE));
     let targets = manifest.get("target").and_then(toml::Value::as_table).expect("[target.*] tables");
     let mut linked = Vec::new();
@@ -54,7 +54,7 @@ fn ext_279_the_shipped_linux_build_does_not_link_the_latex_add_on_and_only_windo
             }
         }
     }
-    assert_eq!(linked, [format!("{WINDOWS_MACOS} dependencies")], "the crate is linked for Windows and macOS only, and for no other system");
+    assert_eq!(linked, [format!("{WINDOWS} dependencies")], "the crate is linked for Windows only, and for no other system");
     // the tests run the add-on in process (the import of the template sets): it is in the test build and not in `shale`
     assert!(names(&manifest, "dev-dependencies").iter().any(|n| n == CRATE));
     // the add-on is still a workspace member whose helper the packages ship (a member is no dependency of `shale`)
@@ -64,7 +64,7 @@ fn ext_279_the_shipped_linux_build_does_not_link_the_latex_add_on_and_only_windo
 
 // spec: EXT-279
 #[test]
-fn ext_279_only_the_launcher_names_the_add_on_s_crate_outside_the_tests_and_only_behind_the_cfg_of_windows_and_macos() {
+fn ext_279_only_the_launcher_names_the_add_on_s_crate_outside_the_tests_and_only_behind_the_cfg_of_windows() {
     let mut files = Vec::new();
     rust_files(&root().join("src"), &mut files);
     let name = concat!("shale_addon", "_latex");
@@ -89,8 +89,8 @@ fn ext_279_only_the_launcher_names_the_add_on_s_crate_outside_the_tests_and_only
     assert!(code.contains(name));
     for (at, _) in code.match_indices(name) {
         let before = &code[..at];
-        let gated = before.rfind("#[cfg(").map(|c| &before[c..]).is_some_and(|c| c.starts_with("#[cfg(any(windows, target_os = \"macos\"))]"));
-        assert!(gated, "launchers.rs: `{name}` outside a cfg for Windows and macOS");
+        let gated = before.rfind("#[cfg(").map(|c| &before[c..]).is_some_and(|c| c.starts_with("#[cfg(windows)]"));
+        assert!(gated, "launchers.rs: `{name}` outside a cfg for Windows");
     }
     // the add-on gets the host's confined starter, never its own plain one (EXT-271, EXT-279)
     assert!(code.contains("ConfinedPrograms::new"), "the in-process add-on starts LuaLaTeX through the host's confined starter");
