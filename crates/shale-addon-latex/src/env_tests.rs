@@ -13,10 +13,12 @@
 #![cfg(unix)]
 
 use crate::compile::compile;
+use crate::confine;
 use crate::runner::StdPrograms;
-use shale_source_protocol::{EngineAccepts, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, LOG_FILE, OUT_FILE};
+use shale_source_protocol::{EngineAccepts, Programs, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, LOG_FILE, OUT_FILE};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use test_dir::TestDir;
@@ -132,4 +134,37 @@ fn tex_env_write18_stays_disabled_and_output_stays_in_the_scratch_folder() {
     assert_eq!(r.outcome, EngineOutcome::Failed);
     assert!(r.diagnostics.iter().any(|x| x.text.contains("can't write on file")), "{:?}", r.diagnostics);
     assert!(!d.join("escaped.txt").exists());
+}
+
+// spec: TEX-112
+// spec: EXT-277
+#[test]
+#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
+fn tex_env_tex_112_docstrip_runs_in_a_read_only_container_with_a_private_font_cache() {
+    // the folder the container mounts writable: the sources and the scratch folder of docstrip are in it, nothing else is writable
+    let d = TestDir::new("latex-env-docstrip-ro");
+    let (src, scratch, bin) = (d.join("src"), d.join("scratch"), d.join("bin"));
+    for dir in [&src, &scratch, &bin] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for program in ["lualatex", "kpsewhich"] {
+        let script = format!("#!/bin/sh\nXDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\nexport XDG_RUNTIME_DIR\nexec sh '{}' exec-ro '{}' -- {program} \"$@\"\n", tex_env_sh().display(), d.display());
+        let path = bin.join(program);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::fs::write(src.join("t.ins"), "\\input docstrip.tex\n\\keepsilent\n\\generate{\\file{t.sty}{\\from{t.dtx}{package}}}\n\\endbatchfile\n").unwrap();
+    std::fs::write(src.join("t.dtx"), "% \\iffalse\n%<*package>\n\\ProvidesPackage{t}[2026/01/01 test]\n%</package>\n% \\fi\n").unwrap();
+    let bin_text = bin.to_str().unwrap();
+    let programs = StdPrograms::new(bin_text);
+    let cancel = AtomicBool::new(false);
+    let opts = LatexOptions::new(bin_text);
+    let mut env = confine::prepare(&programs, &scratch.join("docstrip"), &opts, OsString::new(), OsString::new(), &cancel).unwrap();
+    env.retain(|(k, _)| k != "TEXINPUTS" && k != "BIBINPUTS");
+    let args: Vec<OsString> = ["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", "t.ins"].map(OsString::from).to_vec();
+    let ran = programs.run("lualatex", &args, &src, &env, std::time::Duration::from_secs(600), &cancel).unwrap();
+    assert!(ran.success(), "docstrip failed in the read-only container: {ran:?}");
+    let sty = std::fs::read_to_string(src.join("t.sty")).expect("docstrip made t.sty");
+    assert!(sty.contains("\\ProvidesPackage{t}"), "{sty}");
+    assert!(scratch.join("docstrip").join("texmf-var").is_dir() && scratch.join("docstrip").join("tmp").is_dir(), "the private folders were made");
 }

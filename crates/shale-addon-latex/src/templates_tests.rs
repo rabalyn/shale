@@ -214,6 +214,14 @@ fn ext_273_the_tuda_templates_are_built_with_docstrip_and_laid_out_as_a_set() {
     assert_eq!(runs[0].var("openout_any").as_deref(), Some("p"));
     assert!(runs[0].var("TEXINPUTS").is_none() && runs[0].var("BIBINPUTS").is_none());
     assert!(runs[0].var("TMPDIR").unwrap().starts_with(&*s.d.join("scratch").to_string_lossy()), "temporary files go to the scratch folder");
+    // TEX-112: docstrip has a private font cache inside the scratch folder; nothing of it ends up in the set
+    let scratch = s.d.join("scratch").to_string_lossy().into_owned();
+    let (var, cache) = (runs[0].var("TEXMFVAR").unwrap(), runs[0].var("TEXMFCACHE").unwrap());
+    assert_eq!(var, cache, "one private cache for both");
+    assert!(var.starts_with(&scratch), "{var} is inside {scratch}");
+    for leftover in ["texmf-var", "tmp", "luatex-cache", "docstrip"] {
+        assert!(!l.iter().any(|n| n.split('/').any(|part| part == leftover)), "{leftover} in {l:?}");
+    }
     assert!(!s.d.join("in").join(INPUT_FOLDER).join("tex/tudapub.cls").exists(), "the input folder is left alone");
     // set.toml
     let meta: toml::Table = toml::from_str(&std::fs::read_to_string(s.set().join("set.toml")).unwrap()).unwrap();
