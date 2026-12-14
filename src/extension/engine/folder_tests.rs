@@ -139,3 +139,16 @@ fn ext_223_packages_and_fonts_go_where_the_typst_helper_reads_them_and_fonts_are
     }
     assert!(folder.put_font("one-too-many.ttf", &fonts.join("f0.ttf")).unwrap_err().contains("512"));
 }
+
+// spec: EXT-223
+#[test]
+fn ext_223_a_file_the_host_writes_is_new_and_a_file_or_a_link_that_is_there_is_refused() {
+    let dir = TestDir::new("engine-folder-text");
+    let mut folder = InputFolder::create(&dir.join("data")).unwrap();
+    folder.put_text("main.tex", b"one").unwrap();
+    assert_eq!(std::fs::read(folder.dirs().input().join("main.tex")).unwrap(), b"one");
+    assert!(folder.put_text("main.tex", b"two").is_err(), "a file that is there is not written over");
+    assert_eq!(std::fs::read(folder.dirs().input().join("main.tex")).unwrap(), b"one");
+    // nothing but the file is left in the folder (no temporary name)
+    assert_eq!(listing(&folder.dirs().input()), ["main.tex"]);
+}

@@ -25,9 +25,9 @@ mod schema_check;
 #[cfg(test)]
 mod thesis_tests;
 
-use crate::pdf::tex::compile::WorkDir;
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self, Ending};
 use crate::vault::{rel_to_string, Vault};
+use crate::work_dir::WorkDir;
 pub use look::PrintLook;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -303,7 +303,7 @@ impl Job {
 }
 
 /// What pandoc's ending says about a run that has not succeeded; `Ok` for one that has.
-fn ended(run: &proc::Run, timeout: Duration) -> Result<(), String> {
+fn ended(run: &proc_run::Run, timeout: Duration) -> Result<(), String> {
     match run.ending {
         Ending::Exited(Some(0)) => Ok(()),
         Ending::TimedOut => Err(format!("pandoc needed more than {} seconds and was stopped", timeout.as_secs_f64())),
@@ -354,7 +354,7 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
             cmd.args(thesis::args(t, work.path()));
         }
     };
-    let run = crate::pandoc_limit::run(&job.pandoc, &policy, setup, |cmd| proc::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
+    let run = crate::pandoc_limit::run(&job.pandoc, &policy, setup, |cmd| proc_run::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
     ended(&run, job.timeout)?;
     let made = crate::fsutil::read(&out).map_err(|e| format!("pandoc made no file: {e}"))?;
     finish::finish(&made, &job.look)

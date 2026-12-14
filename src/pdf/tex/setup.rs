@@ -100,9 +100,10 @@ pub enum Choice {
 }
 
 impl Default for Choice {
-    /// The first entry of the catalogue, the recommended one (TU Darmstadt).
+    /// The first entry of the catalogue, the recommended one (TU Darmstadt); Shale's own thesis set while the catalogue is empty (the LaTeX add-on that brings it is not installed or
+    /// is switched off, EXT-275), which needs nothing downloaded.
     fn default() -> Choice {
-        Choice::Catalogue(catalogue::entries().first().map(|e| e.id.clone()).unwrap_or_default())
+        catalogue::entries().first().map_or(Choice::Thesis, |e| Choice::Catalogue(e.id.clone()))
     }
 }
 

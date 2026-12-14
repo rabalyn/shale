@@ -1,7 +1,7 @@
 //! `export pdf --engine latex [--template <set/kind>]` (CLI-037): the LaTeX export of the PDF dialog, without the dialog. The
 //! set and the kind are chosen as the dialog chooses them (`TexExport`: the note's `latex-template`, else the set's own test kind),
 //! the fields start from the note's properties, the TeX is the one the settings say (`tex.engine`), and the compile is the
-//! dialog's (`sets::compile_with_set`).
+//! dialog's (`sets::compile_with_set`) through the LaTeX add-on (EXT-267); without it the command says what is missing and exits 1 (EXT-275).
 
 use super::{Ctx, Failure};
 use crate::pdf::export::ExportOptions;
@@ -34,9 +34,27 @@ fn choose(tex: &TexExport, template: &str) -> Result<(usize, Option<String>), Fa
     })
 }
 
+/// The LaTeX add-on of the installed ones that is switched on. Without it the command ends with exit 1 and a hint on stderr that says what is missing and where to get it (EXT-275,
+/// EXT-187); no command installs an add-on yet, so the hint names Settings.
+fn latex_addon(ctx: &Ctx) -> Result<crate::pdf::tex::addon::Addon, Failure> {
+    let made = match &ctx.env.latex_addon {
+        Some(make) => make(),
+        None => crate::latex_engine::addon(&crate::extension::app::AddonsApp::real(ctx.env.data_dir.clone()), &ctx.env.config.enabled_addons),
+    };
+    made.map_err(|note| {
+        let name = &note.name;
+        if note.off {
+            Failure::failed(format!("--engine latex needs the {name} add-on, which is switched off: turn it on in Shale (Settings → Add-ons → {name}), or use --engine builtin or typst"))
+        } else {
+            Failure::failed(format!("--engine latex needs the {name} add-on, which is not installed: install it in Shale (Settings → Add-ons → {name}), or use --engine builtin or typst"))
+        }
+    })
+}
+
 /// Export the note or the folder `rel` of the vault at `root` through LaTeX. `text` is the note's text (a folder: none, its top
 /// note is read from the plan).
 pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images: bool, template: Option<&str>) -> Result<Made, Failure> {
+    let addon = latex_addon(ctx)?;
     let detection = engine::detect(ctx.env.tex_data.as_deref(), ctx.env.tex_path.as_deref());
     let engine = detection.selected(ctx.env.config.tex.engine).map_err(|why| Failure::failed(format!("No TeX can be used for --engine latex: {why}")))?.clone();
     let vault = Vault::open(root).map_err(|e| Failure::failed(format!("Could not read the vault: {e}")))?;
@@ -77,8 +95,9 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
         None => writer::write(&writer::Request { vault: &vault, rel, text, opts: &opts, set, kind, fields: &tex.values, fonts: None })?,
     };
     let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let options = Options { cancel: Some(ctx.cancel.flag()), fonts: doc.fonts.clone(), ..Options::default() };
-    let out = compile_with_set(&engine, set, "main.tex", &doc.tex, &files, options).map_err(|e| Failure::failed(format!("LaTeX failed: {e}")))?;
+    let compiler = addon.compiler(&engine).map_err(|why| Failure::failed(format!("the LaTeX add-on could not be started: {why}")))?;
+    let options = Options { cancel: Some(ctx.cancel.flag()), fonts: doc.fonts.clone(), compiler, ..Options::default() };
+    let out = compile_with_set(set, &doc.tex, &files, &options).map_err(|e| Failure::failed(format!("LaTeX failed: {e}")))?;
     warnings.extend(doc.warnings.iter().cloned().chain(out.output.warnings));
     if out.placeholder_logo {
         warnings.push("The logo of the template set is a placeholder, so the PDF is not CI-conformant".to_string());

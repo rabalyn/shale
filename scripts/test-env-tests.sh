@@ -138,6 +138,7 @@ suites_case "mail code (src/mail/)" "mail_env" src/mail/imap.rs
 suites_case "mail environment" "mail_env" tests/mail-env/mail-env.sh
 suites_case "TeX code" "tex_env" src/pdf/tex/build.rs
 suites_case "TeX assets" "tex_env" assets/tex/sets/x.txt
+suites_case "the LaTeX add-on and its host side" "tex_env" crates/shale-addon-latex/src/compile.rs src/latex_engine.rs
 suites_case "TeX environment" "tex_env" tests/tex-env/tex-env.sh
 suites_case "the sync wizard" "forgejo_env" src/gitsync/wizard/ui.rs
 suites_case "the git hosts of the core" "forgejo_env" src/git/host/api.rs

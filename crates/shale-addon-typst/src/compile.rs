@@ -76,7 +76,7 @@ fn diagnostics(world: &FolderWorld, list: &[SourceDiagnostic]) -> Vec<Diagnostic
             let file = id.and_then(FolderWorld::name).filter(|f| f.chars().count() <= MAX_DIAGNOSTIC_FILE);
             let line = id.zip(world.range(d.span)).and_then(|(id, range)| world.source(id).ok()?.lines().byte_to_line(range.start)).and_then(|l| u32::try_from(l + 1).ok());
             let level = if d.severity == Severity::Error { DiagnosticLevel::Error } else { DiagnosticLevel::Warning };
-            Diagnostic { level, file, line, text: clip(&d.message, MAX_DIAGNOSTIC_TEXT) }
+            Diagnostic { level, file, line, text: clip(&d.message, MAX_DIAGNOSTIC_TEXT), missing: None }
         })
         .collect()
 }
@@ -136,7 +136,7 @@ fn run(world: &FolderWorld, req: &EngineCompile, out_dir: &Path, cancel: &Atomic
             let mut all = diagnostics(world, &errors);
             all.extend(warnings);
             all.truncate(MAX_DIAGNOSTICS);
-            return EngineResult { outcome: EngineOutcome::Failed, pages: None, diagnostics: all, files: Vec::new() };
+            return EngineResult { outcome: EngineOutcome::Failed, pages: None, diagnostics: all, files: Vec::new(), runs: None, font_cache_built: None };
         }
     };
     let pages = doc.pages().len();
@@ -148,7 +148,7 @@ fn run(world: &FolderWorld, req: &EngineCompile, out_dir: &Path, cancel: &Atomic
         Err(errors) => {
             let mut all = diagnostics(world, &errors);
             all.truncate(MAX_DIAGNOSTICS);
-            return EngineResult { outcome: EngineOutcome::Failed, pages: None, diagnostics: all, files: Vec::new() };
+            return EngineResult { outcome: EngineOutcome::Failed, pages: None, diagnostics: all, files: Vec::new(), runs: None, font_cache_built: None };
         }
     };
     if pdf.len() as u64 > req.max_bytes {

@@ -12,8 +12,8 @@
 //! templates/tex/<set>/README.md         a note for people browsing the vault
 //! ```
 
-use super::compile::{compile, CompileError, CompileOutput, Options, WorkDir};
-use super::engine::Engine;
+use super::addon::{Job, SetFolders};
+use super::compile::{compile, CompileError, CompileOutput, Options};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -274,10 +274,15 @@ pub fn load_settings(set_dir: &Path) -> Result<SetSettings, String> {
     Ok(s)
 }
 
+/// The text of a `settings.toml`: the comment that explains it and then the settings.
+pub fn settings_text(s: &SetSettings) -> Result<String, String> {
+    let text = toml::to_string_pretty(s).map_err(|e| e.to_string())?;
+    Ok(format!("# The choices for this template set. Shale keeps this file when the set is updated.\n# accent: the accent colour of the templates (tuda-ci: 0a to 9d); language: en, de, fr, es, it or nl; date: the text of a kind's date field when a note gives none;\n# department and author: used when a note does not name one; logo and department_logo: set by\n# \"Choose logo…\" and \"Choose department logo…\"; font, font_sans and font_mono: the fonts of this\n# set (a family name or a path to a font file of the vault), used when a note names none.\n{text}"))
+}
+
 /// Write `settings.toml` (atomically).
 pub fn save_settings(set_dir: &Path, s: &SetSettings) -> Result<(), String> {
-    let text = toml::to_string_pretty(s).map_err(|e| e.to_string())?;
-    let text = format!("# The choices for this template set. Shale keeps this file when the set is updated.\n# accent: the accent colour of the templates (tuda-ci: 0a to 9d); language: en, de, fr, es, it or nl; date: the text of a kind's date field when a note gives none;\n# department and author: used when a note does not name one; logo and department_logo: set by\n# \"Choose logo…\" and \"Choose department logo…\"; font, font_sans and font_mono: the fonts of this\n# set (a family name or a path to a font file of the vault), used when a note names none.\n{text}");
+    let text = settings_text(s)?;
     crate::fsutil::write_atomic(&set_dir.join("settings.toml"), text.as_bytes()).map_err(|e| format!("settings.toml could not be written ({e})"))
 }
 
@@ -813,31 +818,18 @@ pub struct SetOutput {
     pub placeholder_logo: bool,
 }
 
-/// Compile `main_tex` (with its text and the files it needs) against a set: `TEXINPUTS` is the
-/// set's `tex/`, its `logo/` and TeX's own. Without a logo in the slot a placeholder is put into
-/// the compile's work folder (never into the vault) so the class does not fail on the missing file.
-/// `opts` carry the timeout and the cancel flag (TEX-004); its `tex_inputs` are replaced by the set's.
-pub fn compile_with_set(engine: &Engine, set: &SetInfo, main_tex: &str, source: &str, files: &[(&str, &[u8])], opts: Options) -> Result<SetOutput, CompileError> {
-    let fail = |m: String| CompileError { headline: m, problems: vec![], log_tail: String::new() };
-    let _stage = tracing::info_span!("flow.tex_export.stage", peer = "disk").entered();
-    let work = WorkDir::new().map_err(|e| fail(format!("no temporary folder ({e})")))?;
-    work.write(main_tex, source.as_bytes()).map_err(|e| fail(format!("{main_tex} could not be written ({e})")))?;
-    for (name, bytes) in files {
-        work.write(name, bytes).map_err(|e| fail(format!("{name} could not be written ({e})")))?;
-    }
-    let placeholder_logo = match (&set.logo, &set.meta.logo_file) {
-        (LogoStatus::Missing, Some(stem)) => {
-            work.write(&format!("{stem}.pdf"), &placeholder_logo_pdf()).map_err(|e| fail(format!("the placeholder logo could not be written ({e})")))?;
-            true
-        }
-        _ => false,
+/// Compile `main.tex` (with its text and the files it needs) against a set (EXT-276): the set's `tex/` and `logo/` are searched before TeX's own folders. Without a logo in the slot a
+/// placeholder is put next to `main.tex` (never into the vault) so the class does not fail on the missing file. `opts` carry the compiler (the LaTeX add-on, EXT-267), the limit of
+/// a run and the cancel flag (TEX-004). The folders of the set are read by the add-on's helper, which cannot write them.
+pub fn compile_with_set(set: &SetInfo, source: &str, files: &[(&str, &[u8])], opts: &Options) -> Result<SetOutput, CompileError> {
+    let placeholder = match (&set.logo, &set.meta.logo_file) {
+        (LogoStatus::Missing, Some(stem)) => Some((format!("{stem}.pdf"), placeholder_logo_pdf())),
+        _ => None,
     };
-    let mut tex_inputs = vec![set.dir.join("tex")];
-    if set.dir.join("logo").is_dir() {
-        tex_inputs.push(set.dir.join("logo"));
-    }
-    drop(_stage);
-    let output = tracing::info_span!("flow.tex_export.compile", peer = "tex").in_scope(|| compile(engine, work, main_tex, &Options { tex_inputs, ..opts }))?;
+    let placeholder_logo = placeholder.is_some();
+    let logo = set.dir.join("logo");
+    let folders = SetFolders { tex: set.dir.join("tex"), logo: logo.is_dir().then_some(logo) };
+    let output = tracing::info_span!("flow.tex_export.compile", peer = "tex").in_scope(|| compile(&Job { source, files, set: Some(folders), placeholder_logo: placeholder, opts }))?;
     Ok(SetOutput { output, placeholder_logo })
 }
 

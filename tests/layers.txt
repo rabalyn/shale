@@ -113,6 +113,7 @@ keymap_view feature
 keys shared
 keys_ui shell
 known_vaults shared
+latex_engine shell
 layout shell
 limits base
 link_assist shared
@@ -303,7 +304,6 @@ docx_export -> import
 docx_export -> mermaid
 docx_export -> pdf
 docx_export -> thesis
-download -> pdf
 editor -> bibliography
 editor -> clip
 editor -> dms
@@ -326,6 +326,7 @@ extension -> data_usage
 extension -> import
 extension -> notify
 extension -> open_sources
+extension -> pdf
 extension -> update
 file_drag -> app
 file_drag -> board
@@ -364,7 +365,6 @@ import -> app
 import -> calendar
 import -> clip
 import -> mail
-import -> pdf
 import -> social
 import -> thread
 instance -> actions
@@ -410,7 +410,6 @@ notify -> sidebar_sources
 notify -> social
 opener -> media
 opener -> recovery
-pandoc_limit -> pdf
 pdf -> app
 pdf -> bibliography
 pdf -> board
@@ -473,7 +472,6 @@ undo -> data_usage
 unlinked -> app
 unlinked -> layout
 update -> app
-update -> pdf
 update -> settings
 vault -> bases
 vault -> drawing

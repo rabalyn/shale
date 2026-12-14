@@ -48,6 +48,7 @@ section of Settings → Keybindings that holds them.
   colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
   folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
   for a callout with a fold mark.
+- **The LaTeX export is an add-on** (#1239, ADR-0078, EXT-267 to EXT-280): the compile and the template sets are made by the LaTeX add-on in a sandbox (no network, no vault access); without it the LaTeX places show a note with a button to its page, and the command line exits 1 with a hint.
 - **Callouts in the LaTeX export** (#730, TEX-068): a box of the style of its type in every set (`tcolorbox`, the print palette, the icon as a
   TikZ path in the title), a nested callout a box in the box, a folded callout printed open.
 ![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.webp)
@@ -462,7 +463,7 @@ section of Settings → Keybindings that holds them.
 - **Template sets** (Settings → LaTeX) are the templates a LaTeX export is made with, kept in your vault
   (`templates/tex/<set>/`: the class files, one small manifest per document kind, your settings and the
   logo), so they are synced and backed up with your notes and a TeX Live update cannot change a document.
-  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data (the
+  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data that comes with the LaTeX add-on (its package carries the sets and Shale reads them only while the add-on is installed and switched on, EXT-272; without it the list is empty) (the
   pinned commit of the upstream repository and its checksum when it has one, what to copy, the TeX Live packages it
   needs, the document kinds and the wrapper Shale adds, the licence): **Import TU Darmstadt (tuda-ci)**
   downloads the tested tuda-ci (checked by its checksum) and builds the

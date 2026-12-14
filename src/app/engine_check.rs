@@ -10,6 +10,7 @@ use crate::extension::engine::state::Check;
 use crate::i18n::tr_args;
 use crate::theme;
 use eframe::egui::Ui;
+use shale_source_protocol::EngineAccepts;
 
 /// The task of the check of the engine `key`.
 const CHECK: Key = Key::new("engine-check");
@@ -45,7 +46,15 @@ impl ShaleApp {
 
     /// Starts the check of the engine `key` as a quiet background job; when the helper cannot be started the answer is the reason.
     fn start_engine_check(&mut self, key: &str) {
-        let job = match check_job(&self.addons_app, &self.cfg.enabled_addons, key) {
+        // an engine that accepts `latex` is asked about the TeX the person chose (Settings → LaTeX): its programs' folder goes into the question (EXT-268)
+        let latex = self.addons_app.engines(&self.cfg.enabled_addons).iter().any(|e| e.key() == key && e.decl.accepts == EngineAccepts::Latex);
+        let tex = match (latex, self.tex.detection.as_ref().map(|d| d.selected(self.cfg.tex.engine))) {
+            (false, _) => None,
+            (true, Some(Ok(engine))) => Some(engine.clone()),
+            (true, Some(Err(why))) => return self.addons_app.engine_checks.failed(key, format!("No TeX can be used: {why}")),
+            (true, None) => return self.addons_app.engine_checks.failed(key, "Shale is still looking for a TeX: press Check again in a moment.".to_string()),
+        };
+        let job = match check_job(&self.addons_app, &self.cfg.enabled_addons, key, tex.as_ref()) {
             Ok(job) => job,
             Err(e) => return self.addons_app.engine_checks.failed(key, e.to_string()),
         };

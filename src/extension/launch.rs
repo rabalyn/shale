@@ -148,6 +148,14 @@ impl ProcessLauncher {
             return Err(io::Error::new(io::ErrorKind::Unsupported, why));
         }
         let mut cmd = crate::program::confined(&self.exe, &policy);
+        // #1308, EXT-270: the helper leads a process group of its own, so that ending it ends what it started too (a TeX program of an engine): the host kills the group, not
+        // only the pid ([`crate::proc_run::kill_tree`]). On Windows the helper's tree is ended by `taskkill /T`, and a confined helper also runs in the job object of the sandbox's
+        // trampoline, which ends with it (`sandbox::container`); an add-on that runs in process there (#1046) has no process of its own to end.
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
         cmd.args(&self.args).env_clear().current_dir(dir);
         for name in KEEP_ENV {
             if let Some(value) = std::env::var_os(name) {
@@ -166,7 +174,7 @@ impl Launcher for ProcessLauncher {
     fn launch(&mut self) -> io::Result<Link> {
         let mut child = crate::program::spawn(&mut self.command()?)?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            let _ = child.kill();
+            crate::proc_run::kill_tree(&mut child);
             let _ = child.wait();
             return Err(io::Error::other("the helper has no stdio pipes"));
         };
