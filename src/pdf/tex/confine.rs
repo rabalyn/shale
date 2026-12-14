@@ -11,8 +11,9 @@ use super::engine::Engine;
 use super::tool_policy::Tool;
 use crate::proc_run as proc;
 use crate::sandbox::{Env, Policy};
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use shale_source_protocol::{LatexOptions, MAX_TEX_TREES};
+use std::ffi::{OsStr, OsString};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 /// How long finding out where TeX keeps its files may take.
@@ -128,12 +129,32 @@ pub(crate) fn home_read() -> Vec<PathBuf> {
 
 /// What the helper of a `latex` engine may read besides its input folder (EXT-269): the TeX program folder and the TeX trees of the compile's options, as the confined LuaLaTeX
 /// of the host reads them ([`read_set`]), and the fonts of the user ([`home_read`]). The programs the helper starts are inside the helper's sandbox and so read no more.
-#[cfg(test)]
-pub(crate) fn engine_read(latex: &shale_source_protocol::LatexOptions) -> Vec<PathBuf> {
+pub(crate) fn engine_read(latex: &LatexOptions) -> Vec<PathBuf> {
     let trees: Vec<PathBuf> = latex.tex_trees.iter().map(PathBuf::from).collect();
     let mut read = read_set(Path::new(&latex.tex_bin), &trees);
     read.extend(home_read());
     read
+}
+
+/// The absolute folder of the programs of the TeX `engine`: its own, or, for a TeX that has none, the folder of the `lualatex` that `path_var` finds. It runs nothing.
+pub(crate) fn tex_bin(engine: &Engine, path_var: Option<&OsStr>) -> Result<String, String> {
+    let bin = if engine.bin_dir.as_os_str().is_empty() { crate::exe_paths::find_in_path("lualatex", path_var).ok_or_else(|| "no lualatex in PATH".to_string())? } else { engine.bin_dir.clone() };
+    bin.to_str().filter(|b| bin.is_absolute() && !b.contains(char::is_control)).map(String::from).ok_or_else(|| format!("the folder of the TeX programs, {}, is not an absolute path", bin.display()))
+}
+
+/// The options a `latex` engine is given for the TeX `engine` (EXT-268, EXT-280): the absolute folder of its programs (the folder of the managed TeX Live, or, for the TeX of the
+/// computer, the folder of the `lualatex` that `path_var` finds) and the TeX trees `kpsewhich` names, which the confined programs read ([`read_trees`]). Runs `kpsewhich` in `work`
+/// (a folder it may write), so call it from a job. `Err` says in words why the TeX cannot be named: no `lualatex` in `path_var`, or a folder that is not an absolute path.
+pub(crate) fn latex_options(engine: &Engine, work: &Path, path_var: Option<&OsStr>) -> Result<LatexOptions, String> {
+    let mut latex = LatexOptions::new(&tex_bin(engine, path_var)?);
+    for tree in read_trees(&trees(engine, work)) {
+        let plain = tree.is_absolute() && !tree.components().any(|c| c == Component::ParentDir);
+        let Some(text) = tree.to_str().filter(|t| plain && !t.contains(char::is_control)) else { continue };
+        if latex.tex_trees.len() < MAX_TEX_TREES && !latex.tex_trees.iter().any(|t| t == text) {
+            latex.tex_trees.push(text.to_string());
+        }
+    }
+    Ok(latex)
 }
 
 /// Copy a folder with its files and sub folders (links are left out) into `to`; stops without an error when more than `left` bytes would be copied.
@@ -163,6 +184,44 @@ fn shared_cache(sources: &[PathBuf]) -> Option<PathBuf> {
     sources.iter().map(|d| d.join("luatex-cache")).find(|d| has_names(d))
 }
 
+/// The folders that hold the font cache of a TeX, from what [`trees`] found.
+fn cache_folders(known: &[(&'static str, Vec<PathBuf>)]) -> Vec<PathBuf> {
+    let folders_of = |name: &str| known.iter().find(|(n, _)| *n == name).map(|(_, f)| f.clone()).unwrap_or_default();
+    [folders_of("TEXMFCACHE"), folders_of("TEXMFSYSVAR"), folders_of("TEXMFVAR")].concat()
+}
+
+/// The cache folder of the TeX that holds a font names database, built first when there is none (a TeX that never built it): `luaotfload-tool --update` runs with no document at
+/// all, confined as every program of TeX is ([`Tool`]: the system and the TeX trees read, `work` and the cache folders `sources` written, no network). It writes the cache of this
+/// TeX, which it makes where it is not there yet, so the next compile finds it, and a private copy of it is not built again by every compile. None: there is no cache folder to
+/// keep it in, or the build made none.
+fn font_names_cache(engine: &Engine, work: &Path, sources: &[PathBuf], cancel: Option<&std::sync::atomic::AtomicBool>) -> Option<PathBuf> {
+    let shared = shared_cache(sources);
+    if shared.is_some() || sources.is_empty() {
+        return shared;
+    }
+    for d in sources {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let write: Vec<PathBuf> = std::iter::once(work.to_path_buf()).chain(sources.iter().cloned()).collect();
+    let mut update = engine.tool("luaotfload-tool", &Tool { write: &write, timeout: Some(FONTS_TIMEOUT), ..Tool::default() });
+    update.arg("--update").current_dir(work);
+    let _ = proc::run(update, FONTS_TIMEOUT, cancel, |_| {});
+    shared_cache(sources)
+}
+
+/// Make sure that the TeX `engine` has its font names database (EXT-280): the compile of the LaTeX add-on's helper cannot write the shared TeX tree (its sandbox keeps it read-only,
+/// EXT-269), so the host builds the database where it can, before the first compile and after an install or an update of the managed TeX Live, and the helper copies what is there
+/// (`confine::prepare` of the add-on). Cheap when the database is there (`kpsewhich` and a look at the cache folders); builds it otherwise, which takes minutes, so call it from a job.
+/// `work` is a folder the programs may write. Whether the database is there afterwards: a TeX with no cache folder to name, or a failed build, leaves the compile to build a private
+/// one (slower, and the same result).
+///
+/// *Gated for tests until the LaTeX export calls it before the first compile of a session (lane L4b of #1239 removes the gate with its call, so that the build has no dead code before).*
+#[cfg(test)]
+pub(crate) fn ensure_font_names(engine: &Engine, work: &Path, cancel: Option<&std::sync::atomic::AtomicBool>) -> bool {
+    let sources = cache_folders(&trees(engine, work));
+    font_names_cache(engine, work, &sources, cancel).is_some()
+}
+
 /// What a compile is started with besides the engine's own folder.
 #[derive(Debug, Default)]
 pub struct Setup {
@@ -177,26 +236,12 @@ pub struct Setup {
 /// folders, which are read.
 pub fn setup(engine: &Engine, work: &Path, tex_inputs: &[PathBuf], cancel: Option<&std::sync::atomic::AtomicBool>) -> std::io::Result<Setup> {
     let known = trees(engine, work);
-    let folders_of = |name: &str| known.iter().find(|(n, _)| *n == name).map(|(_, f)| f.clone()).unwrap_or_default();
     // the private cache: what luaotfload built in this TeX (the font names and the fonts it read before), copied
     let private = work.join("texmf-var");
     std::fs::create_dir_all(&private)?;
-    let sources = [folders_of("TEXMFCACHE"), folders_of("TEXMFSYSVAR"), folders_of("TEXMFVAR")].concat();
-    let mut shared = shared_cache(&sources);
-    if shared.is_none() && !sources.is_empty() {
-        // a TeX that never built its font names database: it is built once here, by the program itself with no document at all
-        // (a private copy would be built again by every compile), and what it made is then copied like any other cache
-        // it writes the cache of this TeX (what the next compile copies), which it makes where it is not there yet
-        let caches: Vec<PathBuf> = sources.clone();
-        for d in &caches {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let write: Vec<PathBuf> = std::iter::once(work.to_path_buf()).chain(caches).collect();
-        let mut update = engine.tool("luaotfload-tool", &Tool { write: &write, timeout: Some(FONTS_TIMEOUT), ..Tool::default() });
-        update.arg("--update").current_dir(work);
-        let _ = proc::run(update, FONTS_TIMEOUT, cancel, |_| {});
-        shared = shared_cache(&sources);
-    }
+    let sources = cache_folders(&known);
+    // a TeX that never built its font names database gets it built once here (a private copy would be built again by every compile), and what it made is then copied like any other cache
+    let shared = font_names_cache(engine, work, &sources, cancel);
     if let Some(shared) = shared.or_else(|| sources.iter().map(|d| d.join("luatex-cache")).find(|d| d.is_dir())) {
         let mut left = CACHE_LIMIT;
         copy_tree(&shared, &private.join("luatex-cache"), &mut left)?;

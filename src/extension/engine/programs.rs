@@ -4,7 +4,7 @@
 //! `confined` with the policy of the host's own confined LuaLaTeX (`pdf::tex::confine`): the system, the TeX program folder and the TeX trees read-only, the folder of the run the
 //! only place written, no network, a clean environment (what the caller names is all the program gets), and ended with everything it started at the limit.
 //!
-//! Built for tests only until the LaTeX export hands it to the in-process launcher (`extension/app/launchers.rs`): the cut-over of #1239.
+//! Built where the in-process launcher (`extension/app/launchers.rs`) hands it to the LaTeX add-on, on Windows and macOS (EXT-279), and for the tests on Unix.
 
 use crate::pdf::tex::confine::engine_read;
 use crate::sandbox::{Env, Policy};

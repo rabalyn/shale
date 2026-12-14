@@ -95,7 +95,7 @@ impl InputFolder {
     }
 
     /// This folder with the writable scratch folder of a `latex` compile (EXT-269) made next to the input and output folders; it is removed with them. When it cannot be made the
-    /// whole run folder is removed.
+    /// whole run folder is removed. (Gated for tests until `ticket_latex` is called by the LaTeX export, lane L4b of #1239.)
     #[cfg(test)]
     pub fn with_scratch(mut self) -> io::Result<InputFolder> {
         let dir = self.dirs.scratch();
@@ -246,7 +246,7 @@ impl Confinement {
 
     /// The sandbox of a `latex` engine (EXT-269): as [`Confinement::of`], and the helper also writes the scratch folder and reads `tex` (the TeX program folder and the TeX trees,
     /// read-only, from [`crate::pdf::tex::confine::engine_read`]). The capabilities stay empty: `programs` of the manifest means these read paths and nothing else (EXT-267), and the
-    /// network stays off.
+    /// network stays off. (Gated for tests until `ticket_latex` is called by the LaTeX export, lane L4b of #1239.)
     #[cfg(test)]
     pub fn latex(dirs: &RunDirs, tex: Vec<PathBuf>) -> Confinement {
         let mut c = Confinement::of(dirs);

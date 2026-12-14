@@ -42,7 +42,7 @@ impl Launchers for Processes {
 }
 
 /// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux (EXT-107), the Zammad, CalDAV and Matrix add-ons
-/// on Windows and macOS (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer and the Typst engine run in process there too, each by its own launcher below.
+/// on Windows and macOS (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer and the Typst and LaTeX engines run in process there too, each by its own launcher below.
 #[cfg(any(test, windows, target_os = "macos"))]
 pub fn in_process_ids() -> &'static [&'static str] {
     #[cfg(any(windows, target_os = "macos"))]
@@ -107,6 +107,17 @@ impl Launchers for Mixed {
         }
         // the engine of the Typst add-on runs in process too until the sandboxes are verified (EXT-224, ADR-0073 decision 8, #1046): a run of an engine is started
         // like a sink's, with the folders it may read and write, and the in-process engine reads them from the request it gets
+        // the engine of the LaTeX add-on runs in process there as well, and its TeX programs are started by the host's confined starter (EXT-279, EXT-271, owner 2026-12-13,
+        // "keep the sandbox"): a plain start by the add-on would run `lualatex` outside every sandbox, which the host's own export does not
+        if id == shale_addon_latex::ID {
+            return Ok(Box::new(crate::extension::launch::InProcessPipes::new(|reader, writer| {
+                let starter: shale_addon_latex::server::Starter =
+                    std::sync::Arc::new(|latex: &shale_source_protocol::LatexOptions| Box::new(crate::extension::engine::programs::ConfinedPrograms::new(latex)) as Box<dyn shale_source_protocol::Programs>);
+                if let Err(e) = shale_addon_latex::server::serve_with(reader, writer, starter) {
+                    tracing::warn!("the LaTeX add-on ended: {e}");
+                }
+            })));
+        }
         if id == shale_addon_typst::ID {
             return Ok(Box::new(crate::extension::launch::InProcessPipes::new(|reader, writer| {
                 if let Err(e) = shale_addon_typst::server::serve(reader, writer) {
@@ -171,6 +182,22 @@ mod tests {
             assert!(link.process.is_none(), "the add-on runs on a thread of this process");
         } else {
             // a program of its own, in the sandbox: the helper that is not there is not started, and nothing falls back to running the compiler in Shale (EXT-107)
+            assert!(launched.is_err());
+        }
+    }
+
+    // spec: EXT-279
+    #[test]
+    fn ext_279_the_engine_of_the_latex_add_on_runs_in_process_on_windows_and_macos_and_as_its_own_program_on_linux() {
+        let dir = test_dir::TestDir::new("launchers-latex-engine");
+        let launchers = system(dir.to_path_buf());
+        let mut launcher = launchers.sink_launcher(shale_addon_latex::ID, PathBuf::from("no-such-helper"), Capabilities::default(), Vec::new(), Vec::new()).expect("a launcher is made");
+        let launched = launcher.launch();
+        if cfg!(any(windows, target_os = "macos")) {
+            let link = launched.unwrap_or_else(|e| panic!("in process no program is needed: {e}"));
+            assert!(link.process.is_none(), "the add-on runs on a thread of this process");
+        } else {
+            // a program of its own, in the sandbox: nothing falls back to running LuaLaTeX in Shale's process (EXT-107)
             assert!(launched.is_err());
         }
     }

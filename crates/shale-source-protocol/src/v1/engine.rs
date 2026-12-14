@@ -241,6 +241,46 @@ fn check_absolute(field: &str, path: &str) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// The params of `engine/check` (EXT-221, EXT-268): the engine asked, and for an engine that accepts `latex` the absolute folder of the TeX programs, which the helper runs
+/// `lualatex --version` from (it has no other way to know where the person's TeX is). A field that is not listed here is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EngineCheck {
+    pub engine: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tex_bin: Option<String>,
+}
+
+impl EngineCheck {
+    /// The params of a check of the engine `engine` with no TeX folder (a `typst` engine).
+    pub fn new(engine: &str) -> EngineCheck {
+        EngineCheck { engine: engine.to_string(), tex_bin: None }
+    }
+
+    /// The params of a check of a `latex` engine that runs the TeX programs of the folder `tex_bin`.
+    pub fn latex(engine: &str, tex_bin: &str) -> EngineCheck {
+        EngineCheck { engine: engine.to_string(), tex_bin: Some(tex_bin.to_string()) }
+    }
+
+    /// The checks of [`Validate`] and that the params fit the engine's input: a `latex` engine is given its TeX folder, any other is not.
+    pub fn validate_for(&self, accepts: &EngineAccepts) -> Result<(), ValidationError> {
+        self.validate()?;
+        match (accepts, &self.tex_bin) {
+            (EngineAccepts::Latex, None) => Err(fail("check.tex_bin", "is missing for an engine that accepts \"latex\"")),
+            (EngineAccepts::Latex, Some(_)) => Ok(()),
+            (_, Some(_)) => Err(fail("check.tex_bin", "is only for an engine that accepts \"latex\"")),
+            (_, None) => Ok(()),
+        }
+    }
+}
+
+impl Validate for EngineCheck {
+    fn validate(&self) -> Result<(), ValidationError> {
+        plain_part("check.engine", &self.engine)?;
+        self.tex_bin.as_deref().map_or(Ok(()), |bin| check_absolute("check.tex_bin", bin))
+    }
+}
+
 /// The params of `engine/compile` (EXT-222). The folders are the host's: `in_dir` is read-only, `out_dir` is the run's own and the only place the helper writes.
 /// A field that is not listed here is refused (EXT-222).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

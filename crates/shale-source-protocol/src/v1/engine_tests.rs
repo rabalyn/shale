@@ -131,6 +131,26 @@ fn ext_221_the_answer_of_engine_check_has_the_version_and_the_fonts_and_is_bound
     assert!(EngineChecked { version: "1".into(), fonts: vec!["F".repeat(MAX_FONT_NAME + 1)] }.validate().is_err());
 }
 
+// spec: EXT-268
+#[test]
+fn ext_268_the_params_of_engine_check_name_the_tex_folder_for_a_latex_engine_only() {
+    let bin = abs("texlive-bin");
+    let latex = EngineCheck::latex("latex", &bin);
+    latex.validate_for(&EngineAccepts::Latex).unwrap();
+    assert_eq!(serde_json::to_value(&latex).unwrap(), json!({"engine": "latex", "tex_bin": bin}));
+    // a typst engine is asked with the engine alone, and the wire form has no `tex_bin` then
+    let typst = EngineCheck::new("typst");
+    typst.validate_for(&EngineAccepts::Typst).unwrap();
+    assert_eq!(serde_json::to_value(&typst).unwrap(), json!({"engine": "typst"}));
+    assert_eq!(typst.validate_for(&EngineAccepts::Latex).unwrap_err().field, "check.tex_bin");
+    assert_eq!(latex.validate_for(&EngineAccepts::Typst).unwrap_err().field, "check.tex_bin");
+    for path in [String::new(), "texlive/bin".to_string(), format!("{}{}..{}x", abs("a"), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR), format!("{}\nx", abs("a"))] {
+        assert_eq!(EngineCheck::latex("latex", &path).validate().unwrap_err().field, "check.tex_bin", "{path:?}");
+    }
+    assert!(EngineCheck::new("a/b").validate().is_err(), "the engine is one plain part");
+    assert!(serde_json::from_value::<EngineCheck>(json!({"engine": "latex", "tex_bin": bin, "extra": 1})).is_err(), "a field that is not listed is refused");
+}
+
 fn compile() -> EngineCompile {
     let mut c = EngineCompile::new("run-1", "typst", MAIN_TYPST, "in", "out", &EngineLimits { wall_seconds: 60, max_pages: 100, max_bytes: 1 << 20 });
     c.options.insert("pdf_standard".into(), json!("a-2b"));

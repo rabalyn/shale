@@ -9,10 +9,11 @@ use crate::extension::engine::folder::{Confinement, InputFolder};
 use crate::extension::engine::run::{self, Compile, CompiledPdf, EngineError, WallClock};
 use crate::extension::engine::templates::{self, Proposed, TemplatesJob, TemplatesRun};
 use crate::extension::launch::Launcher;
-#[cfg(test)]
-use crate::pdf::tex::confine::engine_read;
+use crate::pdf::tex::confine::{engine_read, latex_options, tex_bin};
+use crate::pdf::tex::engine::Engine as TexEngine;
+use crate::work_dir::WorkDir;
 use serde_json::{Map, Value};
-use shale_source_protocol::{Capabilities, EngineAccepts, EngineChecked, LatexOptions, TaskProgress};
+use shale_source_protocol::{Capabilities, EngineAccepts, EngineCheck, EngineChecked, LatexOptions, TaskProgress};
 
 /// What a compile is told besides its folder.
 pub struct Run<'a> {
@@ -39,7 +40,7 @@ impl Ticket {
         Ticket { engine, folder, launcher, latex: None }
     }
 
-    /// This ticket with the options of a `latex` compile: what `ticket_latex` makes, for a test that has its own engine and launcher.
+    /// This ticket with the options of a `latex` compile: what `ticket_latex` makes, for a test that has its own engine and launcher. (Gated for tests: lane L4b of #1239 removes the gate if it needs it.)
     #[cfg(test)]
     pub fn with_latex(mut self, latex: LatexOptions) -> Ticket {
         self.latex = Some(latex);
@@ -83,7 +84,7 @@ pub fn ticket(addons: &AddonsApp, enabled: &[String], accepts: &EngineAccepts) -
 
 /// Like [`ticket`] for the engine that accepts `latex` (EXT-269): `latex` names the TeX program folder and the TeX trees, which go into the helper's sandbox as **read-only** paths (the
 /// manifest's capability `programs` means exactly that and nothing else, EXT-267), and the run gets a writable scratch folder next to its output folder. The network stays off.
-/// *Built for tests only until the LaTeX export calls it (the cut-over of #1239).*
+/// *Gated for tests until the LaTeX export calls it (lane L4b of #1239 removes the gate with its call, so that the build has no dead code before).*
 #[cfg(test)]
 pub fn ticket_latex(addons: &AddonsApp, enabled: &[String], latex: LatexOptions) -> Result<Ticket, EngineError> {
     let engine = addons.engine_for(&EngineAccepts::Latex, enabled).map_err(EngineError::Missing)?;
@@ -100,26 +101,41 @@ pub fn ticket_latex(addons: &AddonsApp, enabled: &[String], latex: LatexOptions)
 pub struct CheckJob {
     engine: Engine,
     launcher: Box<dyn Launcher>,
+    /// The TeX a `latex` engine is asked about: the helper is told where its programs are (EXT-268).
+    tex: Option<TexEngine>,
 }
 
 impl CheckJob {
     /// `engine/check`: the engine's version and the fonts it brings, every text through `remote_text` (EXT-017). A helper that does not speak the feature `engines` is an error
     /// with the reason of EXT-030.
     pub fn run(self, cancel: &Cancel) -> Result<EngineChecked, EngineError> {
-        run::check(self.launcher, &self.engine, cancel, &WallClock::start())
+        let Some(tex) = &self.tex else { return run::check(self.launcher, &self.engine, cancel, &WallClock::start()) };
+        // `latex_options` asks `kpsewhich` where the TeX trees are, so this is a job for a worker
+        let work = WorkDir::new().map_err(|e| EngineError::Start(format!("No temporary folder for the check ({e})")))?;
+        let latex = latex_options(tex, work.path(), std::env::var_os("PATH").as_deref()).map_err(EngineError::Start)?;
+        run::check_with(self.launcher, &self.engine, &EngineCheck::latex(&self.engine.decl.id, &latex.tex_bin), cancel, &WallClock::start())
     }
 }
 
-/// The `engine/check` of the engine with the key `<addon-id>/<id>` (EXT-221). An engine of an add-on that is off is not asked: `Missing` says so.
-pub fn check_job(addons: &AddonsApp, enabled: &[String], key: &str) -> Result<CheckJob, EngineError> {
+/// The `engine/check` of the engine with the key `<addon-id>/<id>` (EXT-221). An engine of an add-on that is off is not asked: `Missing` says so. An engine that accepts `latex` is
+/// asked about `tex`, the TeX in use (its programs' folder goes into the question, EXT-268, and into the helper's read set, EXT-269); any other engine is asked with `None`.
+pub fn check_job(addons: &AddonsApp, enabled: &[String], key: &str, tex: Option<&TexEngine>) -> Result<CheckJob, EngineError> {
     let engines = addons.engines(enabled);
     let engine = find(&engines, key).ok_or(EngineError::Missing(Missing::NotInstalled))?;
     if !engine.on {
         return Err(EngineError::Missing(Missing::Off { addon: engine.addon.clone(), addon_name: engine.addon_name.clone() }));
     }
-    let confinement = Confinement { capabilities: Capabilities::default(), read: Vec::new(), write: Vec::new() };
+    let (read, tex) = match (&engine.decl.accepts, tex) {
+        (EngineAccepts::Latex, Some(tex)) => {
+            let bin = tex_bin(tex, std::env::var_os("PATH").as_deref()).map_err(|why| EngineError::Start(format!("The TeX cannot be asked: {why}")))?;
+            (engine_read(&LatexOptions::new(&bin)), Some(tex.clone()))
+        }
+        (EngineAccepts::Latex, None) => return Err(EngineError::Start("A LaTeX engine is asked about the TeX that is in use, and none is.".to_string())),
+        _ => (Vec::new(), None),
+    };
+    let confinement = Confinement { capabilities: Capabilities::default(), read, write: Vec::new() };
     let launcher = launcher(addons, &engine.addon, engine.helper.clone(), confinement)?;
-    Ok(CheckJob { engine: engine.clone(), launcher })
+    Ok(CheckJob { engine: engine.clone(), launcher, tex })
 }
 
 fn launcher(addons: &AddonsApp, addon: &str, helper: std::path::PathBuf, c: Confinement) -> Result<Box<dyn Launcher>, EngineError> {

@@ -243,6 +243,9 @@ shale-addon-xwiki = { path = "crates/shale-addon-xwiki" }
 # and the Matrix add-on (EXT-178, owner 2026-12-12): linked in and served in process on Windows and macOS until #1046, #1019 and #1031; Linux runs the helper
 # `shale-source-matrix` out of process behind the broker and links none of it, so `shale` has no Matrix SDK there (`tests/matrix_feature.rs`)
 shale-addon-matrix = { path = "crates/shale-addon-matrix" }
+# and the LaTeX add-on's engine (EXT-279, owner 2026-12-13, "keep the sandbox"): served in process on Windows and macOS with the host's confined starter for LuaLaTeX and biber
+# (`extension/engine/programs.rs`); Linux runs the helper `shale-source-latex` out of process in its sandbox and links none of it (`tests/latex_engine.rs`)
+shale-addon-latex = { path = "crates/shale-addon-latex" }
 # the thread that resolves a name for the in-process route without holding up the add-on's runtime (`extension::chat::inproc`)
 tokio = { version = "1", default-features = false, features = ["rt"] }
 

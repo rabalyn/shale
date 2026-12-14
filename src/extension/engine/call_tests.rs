@@ -39,9 +39,9 @@ fn ext_223_a_ticket_makes_the_folder_below_the_data_folder_and_removes_it_when_i
 #[test]
 fn ext_221_an_engine_that_is_not_there_or_is_off_is_not_asked_for_its_version() {
     let f = with_manifest("engine-call-check", "paper", "name = \"Paper\"", ENGINE);
-    assert!(matches!(check_job(&f.app, &strings(&["paper"]), "paper/other"), Err(EngineError::Missing(Missing::NotInstalled))));
-    assert!(matches!(check_job(&f.app, &[], "paper/typst"), Err(EngineError::Missing(Missing::Off { .. }))));
-    assert!(check_job(&f.app, &strings(&["paper"]), "paper/typst").is_ok());
+    assert!(matches!(check_job(&f.app, &strings(&["paper"]), "paper/other", None), Err(EngineError::Missing(Missing::NotInstalled))));
+    assert!(matches!(check_job(&f.app, &[], "paper/typst", None), Err(EngineError::Missing(Missing::Off { .. }))));
+    assert!(check_job(&f.app, &strings(&["paper"]), "paper/typst", None).is_ok());
 }
 
 // spec: EXT-222
@@ -71,4 +71,22 @@ fn ext_269_a_latex_ticket_has_a_scratch_folder_that_goes_with_it_and_a_typst_tic
     assert!(matches!(ticket_latex(&typst.app, &strings(&["paper"]), LatexOptions::new(&tex_bin)), Err(EngineError::Missing(Missing::NotInstalled))));
     let mut plain = ticket(&typst.app, &strings(&["paper"]), &EngineAccepts::Typst).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(plain.folder().scratch(), None);
+}
+
+// spec: EXT-268
+#[test]
+fn ext_268_a_latex_engine_is_checked_against_the_tex_in_use_and_is_not_asked_without_one() {
+    use crate::pdf::tex::engine::{Engine, Kind};
+    let f = with_manifest("engine-call-latex-check", "paper", "name = \"Paper\"", LATEX_ENGINE);
+    let enabled = strings(&["paper"]);
+    let none = check_job(&f.app, &enabled, "paper/latex", None).err().map(|e| e.to_string());
+    assert!(none.is_some_and(|e| e.contains("none is")), "a LaTeX engine needs a TeX to ask about");
+    let tex = Engine::new(Kind::Managed, std::env::temp_dir().join("texlive-bin"));
+    assert!(check_job(&f.app, &enabled, "paper/latex", Some(&tex)).is_ok());
+    // a TeX with a folder that is not absolute cannot be named to the helper
+    let relative = Engine::new(Kind::Managed, std::path::PathBuf::from("texlive/bin"));
+    assert!(check_job(&f.app, &enabled, "paper/latex", Some(&relative)).is_err());
+    // another engine is asked with no TeX, and the TeX it is given is not looked at
+    let typst = with_manifest("engine-call-typst-check", "paper", "name = \"Paper\"", ENGINE);
+    assert!(check_job(&typst.app, &enabled, "paper/typst", Some(&tex)).is_ok());
 }

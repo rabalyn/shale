@@ -13,8 +13,8 @@ use crate::remote_text::{neutralise, plain_name};
 use serde_json::{json, Map, Value};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    compile_task_key, feature, methods, Diagnostic, DiagnosticLevel, EngineAccepts, EngineChecked, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, TaskCancel, TaskProgress, ENGINE_CHECK, ENGINE_COMPILE, LOG_FILE,
-    MAIN_LATEX, MAIN_TYPST, MAX_LOG_BYTES, OUT_FILE,
+    compile_task_key, feature, methods, Diagnostic, DiagnosticLevel, EngineAccepts, EngineCheck, EngineChecked, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, TaskCancel, TaskProgress, ENGINE_CHECK, ENGINE_COMPILE,
+    LOG_FILE, MAIN_LATEX, MAIN_TYPST, MAX_LOG_BYTES, OUT_FILE,
 };
 use std::fmt;
 use std::path::Path;
@@ -300,10 +300,17 @@ fn output(out_dir: &Path, limits: &EngineLimits, pages: Option<u32>) -> Result<V
 /// `engine/check` (EXT-221): the engine's version and the fonts it brings. The helper has no folder to read or write; its texts go through `remote_text`. `clock` and `grace` are
 /// as in [`Compile`]; the wall limit is 30 seconds.
 pub fn check(launcher: Box<dyn Launcher>, engine: &Engine, cancel: &Cancel, clock: &dyn Clock) -> Result<EngineChecked, EngineError> {
+    check_with(launcher, engine, &EngineCheck::new(&engine.decl.id), cancel, clock)
+}
+
+/// [`check`] with the params of the question given: a `latex` engine is told the folder of the TeX programs (EXT-268), and params that do not fit the engine's input are refused
+/// before the helper is started.
+pub fn check_with(launcher: Box<dyn Launcher>, engine: &Engine, params: &EngineCheck, cancel: &Cancel, clock: &dyn Clock) -> Result<EngineChecked, EngineError> {
+    params.validate_for(&engine.decl.accepts).map_err(|e| EngineError::Start(format!("The question to the engine is not valid: {e}")))?;
     let watch = Watch { clock, wall: Duration::from_secs(CHECK_SECONDS), grace: Duration::from_secs(2), cancel, progress: &|_| {} };
     let host = Host::new(config(&engine.addon), launcher).map_err(|e| EngineError::Start(format!("the add-on could not be started ({e})")))?;
     watch.started(&host)?;
-    let pending = host.request(ENGINE_CHECK, json!({ "engine": engine.decl.id }));
+    let pending = host.request(ENGINE_CHECK, json!(params));
     match watch.answer(&host, &pending, &compile_task_key(&engine.addon, &engine.decl.id)).0 {
         Waited::Answer(Ok(value)) => {
             let checked: EngineChecked = serde_json::from_value(value).map_err(|e| EngineError::Rejected(format!("The add-on's answer is not one: {}", inert(&e.to_string()))))?;

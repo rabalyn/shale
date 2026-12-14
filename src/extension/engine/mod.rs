@@ -5,7 +5,7 @@
 //!   (EXT-227) and the check that a started helper speaks the feature `engines` (EXT-221).
 //! * [`folder`]: the read-only input folder of one compile, made of hard links of the host's own files, in the layout the Typst helper reads, and the sandbox of the helper
 //!   (EXT-223, EXT-224);
-//! * [`programs`]: the confined starter of the TeX programs for an engine that runs in process (EXT-271), built for tests only until the LaTeX export uses it;
+//! * [`programs`]: the confined starter of the TeX programs for an engine that runs in process (EXT-271), which the in-process launcher gives the LaTeX add-on on Windows and macOS (EXT-279);
 //! * [`run`]: the run of one `engine/check` or `engine/compile`: the helper started, waited for with a clock a test controls, ended at its wall limit, and its result checked
 //!   before it is taken (EXT-221, EXT-225, EXT-226);
 //! * [`call`]: the calls the rest of Shale makes: [`call::ticket`] picks an installed add-on's engine and makes the folder and the launcher, [`call::Ticket::compile`] turns the filled
@@ -19,7 +19,8 @@
 pub mod call;
 pub mod catalog;
 pub mod folder;
-#[cfg(all(test, unix))]
+// (live where the in-process launcher hands it to the LaTeX add-on: Windows and macOS, EXT-279; elsewhere only for its tests)
+#[cfg(any(windows, target_os = "macos", all(test, unix)))]
 pub mod programs;
 pub mod run;
 pub mod state;

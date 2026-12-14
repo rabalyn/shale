@@ -150,7 +150,7 @@ fn enabled_typst() -> Vec<String> {
 fn typst_engine_check(_: &mut Fixtures) -> Prep {
     let addons = typst_addons()?;
     Ok(Box::new(move || {
-        let job = crate::extension::engine::call::check_job(&addons, &enabled_typst(), "typst/typst").expect("the engine of the Typst add-on");
+        let job = crate::extension::engine::call::check_job(&addons, &enabled_typst(), "typst/typst", None).expect("the engine of the Typst add-on");
         black_box(job.run(&crate::busy::Cancel::default()).expect("the engine answers"));
     }))
 }

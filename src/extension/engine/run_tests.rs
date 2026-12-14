@@ -2,13 +2,13 @@
 //! with a counted clock, and its result is checked before it is taken.
 
 use super::folder::{Confinement, InputFolder};
-use super::run::{check, compile, Compile, EngineError, WallClock};
+use super::run::{check, check_with, compile, Compile, EngineError, WallClock};
 use super::testkit::{engine, latex_engine, launcher as fake, Act, Out, Script, Seen, Ticks, ADDON};
 use crate::busy::Cancel;
 use crate::extension::launch::Launcher;
 use crate::ui_test_support::poll_until;
 use serde_json::{json, Value};
-use shale_source_protocol::{Diagnostic, DiagnosticLevel, EngineAccepts, EngineCompile, EngineResult, LatexOptions, TaskProgress, LOG_FILE, MAX_LOG_BYTES, OUT_FILE};
+use shale_source_protocol::{Diagnostic, DiagnosticLevel, EngineAccepts, EngineCheck, EngineCompile, EngineResult, LatexOptions, TaskProgress, LOG_FILE, MAX_LOG_BYTES, OUT_FILE};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -145,6 +145,26 @@ fn ext_221_engine_check_asks_for_the_version_and_the_fonts_and_cleans_their_text
     assert_eq!(seen.checks.load(Ordering::SeqCst), 1);
     assert_eq!(got.version, "Test 1.0");
     assert_eq!(got.fonts, ["Sans \\[[x]]", "Serif"]);
+}
+
+// spec: EXT-268
+#[test]
+fn ext_268_engine_check_of_a_latex_engine_is_told_the_tex_folder_and_one_of_another_engine_is_not() {
+    let bin = std::env::temp_dir().join("texlive-bin").display().to_string();
+    let (launcher, seen) = fake(Script::default());
+    let latex = latex_engine(60, 10, 1 << 20);
+    check_with(launcher, &latex, &EngineCheck::latex(&latex.decl.id, &bin), &Cancel::default(), &WallClock::start()).unwrap();
+    assert_eq!(seen.check_params.lock().unwrap().clone(), Some(json!({"engine": "latex", "tex_bin": bin})));
+    // the plain check of another engine sends the engine alone
+    let (launcher, seen) = fake(Script::default());
+    check(launcher, &engine(60, 10, 1 << 20), &Cancel::default(), &WallClock::start()).unwrap();
+    assert_eq!(seen.check_params.lock().unwrap().clone(), Some(json!({"engine": "typst"})));
+    // params that do not fit the engine's input are refused before the helper is started
+    for (engine, params) in [(latex_engine(60, 10, 1 << 20), EngineCheck::new("latex")), (engine(60, 10, 1 << 20), EngineCheck::latex("typst", &bin)), (latex_engine(60, 10, 1 << 20), EngineCheck::latex("latex", "relative/bin"))] {
+        let (launcher, seen) = fake(Script::default());
+        assert!(matches!(check_with(launcher, &engine, &params, &Cancel::default(), &WallClock::start()), Err(EngineError::Start(_))), "{params:?}");
+        assert_eq!(seen.checks.load(Ordering::SeqCst), 0);
+    }
 }
 
 /// A run that ends by the counted clock: the wall limit `wall` and the grace after Cancel `grace`, both in counted seconds.

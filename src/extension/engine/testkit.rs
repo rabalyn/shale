@@ -91,6 +91,8 @@ pub(crate) struct Seen {
     pub input: Mutex<Vec<String>>,
     pub got_cancel: AtomicUsize,
     pub checks: AtomicUsize,
+    /// The params of the last `engine/check`.
+    pub check_params: Mutex<Option<Value>>,
     /// `engine/compile` has come: the helper is working.
     pub compiling: AtomicBool,
     /// The host is gone: the helper's connection ended.
@@ -273,6 +275,7 @@ fn serve(end: PipeEndpoint, script: &Script, seen: &Arc<Seen>) {
             }
             ENGINE_CHECK => {
                 seen.checks.fetch_add(1, Ordering::SeqCst);
+                *seen.check_params.lock().unwrap() = Some(r.params.clone());
                 peer.send(&Message::ok(r.id, &script.checked));
             }
             ENGINE_COMPILE => {
