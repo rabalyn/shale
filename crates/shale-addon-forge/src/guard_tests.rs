@@ -24,7 +24,7 @@ fn sources() -> Vec<(String, String)> {
             let name = e.file_name().to_string_lossy().into_owned();
             if path.is_dir() {
                 folders.push(path);
-            } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "tests.rs" && !["testkit.rs", "fake_net.rs", "fake_server.rs"].contains(&name.as_str()) {
+            } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "tests.rs" && !["testkit.rs", "fake_net.rs", "fake_server.rs", "fake_gitea.rs"].contains(&name.as_str()) {
                 out.push((name, strip_comments(&fs::read_to_string(&path).unwrap())));
             }
         }

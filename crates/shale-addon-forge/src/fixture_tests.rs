@@ -11,7 +11,7 @@ fn dir() -> PathBuf {
 }
 
 /// Whether a text looks like a token of a forge: a known prefix, or a long run of token characters that is no sha.
-fn token_shaped(key: &str, text: &str) -> bool {
+pub(crate) fn token_shaped(key: &str, text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let prefixed = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "glptt-", "bearer ", "authorization", "cookie", "password", "begin private key", "eyj"].iter().any(|p| lower.contains(p));
     let long_run = key != "sha" && key != "body" && text.len() >= 30 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
@@ -19,7 +19,7 @@ fn token_shaped(key: &str, text: &str) -> bool {
 }
 
 /// Every string of a JSON value with the key it sits under.
-fn strings<'a>(v: &'a Value, key: &'a str, out: &mut Vec<(&'a str, &'a str)>) {
+pub(crate) fn strings<'a>(v: &'a Value, key: &'a str, out: &mut Vec<(&'a str, &'a str)>) {
     match v {
         Value::String(s) => out.push((key, s)),
         Value::Array(a) => a.iter().for_each(|x| strings(x, key, out)),

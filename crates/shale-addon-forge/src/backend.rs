@@ -1,5 +1,5 @@
 //! One `Backend` per kind of forge (FRG-001, FRG-027): it turns the forge's REST answers into the plain types of the protocol. The engine (cache, prefetch, protocol) is
-//! the same for every kind; only the wire mapping differs. GitHub is built (`github`); the Gitea family (Gitea, Forgejo, Codeberg) and GitLab are later lanes, and an account
+//! the same for every kind; only the wire mapping differs. GitHub (`github`) and the Gitea family (`gitea`: Gitea, Forgejo, Codeberg) are built; GitLab is a later lane, and an account
 //! of a kind without a backend says so in words (FRG-027): there is no backend that pretends to work.
 //!
 //! A read gets the `ETag` the add-on has of the answer and returns [`Fetch::NotModified`] when the forge says 304 (FRG-107). A list also hands back the details of the items
@@ -62,8 +62,8 @@ pub trait Backend: Send + Sync {
 pub fn backend_for(kind: ForgeKind) -> Result<Arc<dyn Backend>, ForgeError> {
     match kind {
         ForgeKind::Github => Ok(Arc::new(crate::github::Github)),
-        ForgeKind::Gitea | ForgeKind::Forgejo => Err(ForgeError::NotBuilt("Gitea, Forgejo and Codeberg accounts are not supported yet: this version of the add-on reads GitHub only.".into())),
-        ForgeKind::Gitlab => Err(ForgeError::NotBuilt("GitLab accounts are not supported yet: this version of the add-on reads GitHub only.".into())),
+        ForgeKind::Gitea | ForgeKind::Forgejo => Ok(Arc::new(crate::gitea::Gitea)),
+        ForgeKind::Gitlab => Err(ForgeError::NotBuilt("GitLab accounts are not supported yet: this version of the add-on reads GitHub, Gitea, Forgejo and Codeberg only.".into())),
         ForgeKind::Unknown => Err(ForgeError::Setup("Say which kind of forge this is: github, gitea, forgejo or gitlab.".into())),
     }
 }
