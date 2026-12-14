@@ -47,7 +47,6 @@ src/drawing/layout.rs | layered | 189
 src/editor.rs | show_text | 426
 src/editor/format.rs | format_chunk | 328
 src/editor/format.rs | highlight_marked | 122
-src/find_bar.rs | show | 104
 src/fold_ui.rs | paint | 131
 src/gitsync/wizard/ui.rs | body | 210
 src/history/compare_ui.rs | body | 206
