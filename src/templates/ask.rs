@@ -41,6 +41,10 @@ pub struct Flow {
     answers: Vec<String>,
     /// the people picked so far for the question that is asked now, when it is one for people (TPL-089)
     picked: Vec<String>,
+    /// the group picked among them whose answer, the link or all its people, is asked now (PPL-041)
+    group_asked: Option<String>,
+    /// the groups picked so far: the entry of the list and whether all its people are inserted, not the link (PPL-041)
+    groups: Vec<(String, bool)>,
 }
 
 impl Flow {
@@ -48,7 +52,7 @@ impl Flow {
         let mode = target.mode();
         let name = (mode == Mode::NewNote && expand::uses_title(&template, mode)).then(|| Prompt { label: "Name".into(), choices: vec![], people: false, event: false });
         let asks = expand::prompts(&template, mode);
-        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new() }
+        Flow { template, target, ctx, asks, name, answers: Vec::new(), picked: Vec::new(), group_asked: None, groups: Vec::new() }
     }
 
     /// The question to ask now: the name of a new note first, then the prompts of the template in the order of their first
@@ -96,9 +100,36 @@ impl Flow {
         self.picked.push(name);
     }
 
+    /// The entry `entry` of the list is a group (PPL-041): what to insert for it, the link or its people, is asked now.
+    pub fn ask_group(&mut self, entry: String) {
+        self.group_asked = Some(entry);
+    }
+
+    /// The group whose answer is asked now, taken: the question is answered.
+    pub fn take_group_asked(&mut self) -> Option<String> {
+        self.group_asked.take()
+    }
+
+    /// Is the answer for a group asked now?
+    pub fn group_asked(&self) -> bool {
+        self.group_asked.is_some()
+    }
+
+    /// The group `entry` is picked with its answer: `people` is all its people, else the link (PPL-041).
+    pub fn answer_group(&mut self, entry: String, people: bool) {
+        self.groups.push((entry.clone(), people));
+        self.picked.push(entry);
+    }
+
+    /// What was answered for the picked group `entry`: Some(all its people) or Some(false) for the link; None for a name that is no group.
+    pub fn group_answer(&self, entry: &str) -> Option<bool> {
+        self.groups.iter().find(|(e, _)| e == entry).map(|(_, people)| *people)
+    }
+
     /// Answer the question for people with `lines` (one per person, written for the note) and go on to the next question.
     pub fn answer_people(&mut self, lines: &[String]) {
         self.picked.clear();
+        self.groups.clear();
         self.answer(lines.join("\n"));
     }
 

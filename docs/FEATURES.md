@@ -979,6 +979,14 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **A question for people** (TPL-089, TPL-067 to TPL-069, PAL-041, #1203): `{{people:Label}}` asks "Who?" with a fuzzy list of the person
   notes of every address book (or a typed name), again and again until Enter on an empty field; a person picked once is not offered again,
   and the answer is one line per person, the template line's prefix (`- `) repeated, each a link to the person note.
+- **Contact groups** (PPL-039 to PPL-046, #1314, #1183): a note in an address book with `type: group` or a `members` list of links to person notes
+  is a group, not a person. A person's card lists their groups as links (PPL-040). **Insert group…** (command palette) and the question for
+  people of a template (groups are listed marked "(group)") ask whether to insert the link or all its people, which is a **group block**
+  `> [!group] [[Team A]]` with a `> - [[Person]]` line for each member (PPL-041, PPL-042). When the members of a group change, or a member's
+  note really changes (not a `created`, `modified`, `updated` or `synced` stamp), the blocks in the notes that link to the group are marked:
+  `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
+  latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
+  job, only notes the vault's backlinks name (PPL-046).
 - **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
   `{{event:start:HH:mm}}`, `{{event:attendees}}`, `{{event:description}}` and their kin ask once for an event of today (on now or next
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has

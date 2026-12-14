@@ -248,7 +248,7 @@ fn sec_030_an_address_from_the_vault_s_settings_is_asked_about_once_before_anyth
     assert!(!t.shows("Publish to this address?"));
 }
 
-// spec: SITE-092, SITE-093
+// spec: SITE-092, SITE-093, SITE-102
 #[test]
 fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_not_asked_again() {
     let mut t = T::new("personal", ON, &[("Plan.md", "Mail Ada at ada@example.org\n"), ("Clean.md", "fine\n")]);
