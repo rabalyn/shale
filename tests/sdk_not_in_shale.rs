@@ -83,22 +83,33 @@ fn ext_250_the_walker_finds_a_chain_over_normal_and_build_dependencies_and_skips
     assert_eq!(chain(&meta, "shale", SDK), Some(vec!["shale".to_string(), "c".to_string(), SDK.to_string()]));
 }
 
-/// The shipped Linux build (the program a person runs): no chain from `shale` to the SDK; the add-ons are helper programs there.
-#[test]
-fn ext_250_the_shale_program_on_linux_does_not_depend_on_the_add_on_sdk_directly_or_through_any_crate() {
-    let meta = metadata("x86_64-unknown-linux-gnu");
-    let found = chain(&meta, HOST, SDK);
-    assert_eq!(found, None, "the host links the add-on SDK through {found:?}; the owner rules this out (ADR-0078, 2026-12-14)");
+/// The triple of the running build, which no build script hands to a test: the architecture, the system and, on Linux and Windows, the environment.
+fn host_triple() -> String {
+    let arch = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
+    let rest = if cfg!(target_os = "macos") {
+        "apple-darwin"
+    } else if cfg!(windows) {
+        if cfg!(target_env = "gnu") {
+            "pc-windows-gnu"
+        } else {
+            "pc-windows-msvc"
+        }
+    } else if cfg!(target_env = "musl") {
+        "unknown-linux-musl"
+    } else {
+        "unknown-linux-gnu"
+    };
+    format!("{arch}-{rest}")
 }
 
-/// Windows and macOS link the add-on crates in process until #1046 (EXT-107), and the add-ons are built on the SDK, so this
-/// is the case the owner rules out and it does fail today (the chain names the add-on). It is not silenced by a weaker check:
-/// it is ignored until #1046 removes the in-process launchers, and `cargo test -- --ignored` shows the chain.
+/// The program of this system links no add-on SDK, directly or through any crate (the dependency graph of the triple this test is built for).
+///
+/// On **macOS and Windows this test fails on purpose** until #1046 moves the in-process add-ons out of Shale: there the add-on crates are dependencies of `shale` and are built on the
+/// SDK, which is exactly what the owner rules out (decision of 2026-12-14: "let it fail. we are working on fixing this already."). Its passing there is a done-criterion of #1046.
+/// On Linux the add-ons are helper programs, `shale` links none of them, and it passes.
 #[test]
-#[ignore = "fails by design until #1046: Windows and macOS link the add-on crates, which use the SDK (EXT-250 Today); needs the metadata of the Windows crates (network)"]
-fn ext_250_the_shale_program_on_windows_and_macos_does_not_depend_on_the_add_on_sdk() {
-    for platform in ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"] {
-        let found = chain(&metadata(platform), HOST, SDK);
-        assert_eq!(found, None, "on {platform} the host links the add-on SDK through {found:?}");
-    }
+fn ext_250_the_shale_program_does_not_depend_on_the_add_on_sdk_directly_or_through_any_crate() {
+    let triple = host_triple();
+    let found = chain(&metadata(&triple), HOST, SDK);
+    assert_eq!(found, None, "on {triple} the host links the add-on SDK through {found:?}; the owner rules this out (ADR-0078, 2026-12-14); on macOS and Windows it fails until #1046");
 }
