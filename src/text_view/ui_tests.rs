@@ -319,7 +319,7 @@ fn edit_308_utf16_and_windows_1252_files_are_edited_and_saved_in_their_own_encod
     assert!(w.painted("UTF-16 LE"), "{:?}", w.hl.text);
     w.append("utf16.txt", "x");
     w.app.save_text(Path::new("utf16.txt"));
-    assert_eq!(w.on_disk("utf16.txt"), crate::charsets::Charset::encode_utf16("hi\nx", true));
+    assert_eq!(w.on_disk("utf16.txt"), crate::encoding::Charset::encode_utf16("hi\nx", true));
     w.open_text("latin.txt");
     w.shows("café");
     assert!(w.painted("Windows-1252"), "{:?}", w.hl.text);
@@ -335,7 +335,7 @@ fn edit_308_reopening_in_another_encoding_and_a_character_the_set_cannot_hold_wi
     w.open_text("latin.txt");
     let abs = w.dir.join("latin.txt");
     w.app.vdata.state.text_charsets.insert("latin.txt".into(), "ISO-8859-1".into());
-    w.app.text_tabs.get_mut(Path::new("latin.txt")).unwrap().reopen(&abs, Some(crate::charsets::Charset::Latin1));
+    w.app.text_tabs.get_mut(Path::new("latin.txt")).unwrap().reopen(&abs, Some(crate::encoding::Charset::Latin1));
     w.hl.frames(&mut w.app, 2);
     assert!(w.painted("ISO-8859-1"), "{:?}", w.hl.text);
     assert_eq!(w.doc("latin.txt").text, "café\n");
@@ -392,6 +392,6 @@ fn edit_308_the_status_line_says_detected_and_a_choice_stored_for_the_file_wins_
     w.app.vdata.state.text_charsets.insert("conf.yml".into(), "ISO-8859-2".into());
     w.open_text("conf.yml");
     let doc = w.doc("conf.yml");
-    assert_eq!((doc.charset, doc.detected), (crate::charsets::Charset::Latin2, false));
+    assert_eq!((doc.charset, doc.detected), (crate::encoding::Charset::Latin2, false));
     assert!(w.painted("ISO-8859-2") && !w.painted("ISO-8859-2 (detected)"), "{:?}", w.hl.text);
 }

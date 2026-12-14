@@ -2,7 +2,7 @@
 //! the text made inert. One read for the tab, the reading view, the editor and the exports; the reads are kept
 //! for a moment ([`cached`]), so a frame does not go to the disk.
 
-use crate::charsets::Charset;
+use crate::encoding::Charset;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};

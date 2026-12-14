@@ -8,7 +8,7 @@ use crate::bibliography::resolve;
 use crate::bibliography::state::BIB_READ;
 use crate::bibliography::Bibliographies;
 use crate::busy::Busy;
-use crate::charsets::Charset;
+use crate::encoding::Charset;
 use crate::vault::{Saved, Stamp, Vault};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -228,7 +228,7 @@ fn edit_308_after_a_bib_is_saved_its_index_is_read_again_and_a_new_entry_can_be_
 // spec: EDIT-308, VAULT-062
 #[test]
 fn edit_308_a_file_of_each_encoding_is_detected_and_written_back_byte_for_byte_and_a_choice_wins_over_detection() {
-    use crate::charsets::tests::bytes;
+    use crate::encoding::charset_tests::bytes;
     let polish = "Zażółć gęślą jaźń.\r\nWielkie żółwie łączą się w ósemki.\r\n";
     let czech = "Příliš žluťoučký kůň úpěl ďábelské ódy.\n";
     let russian = "Съешь ещё этих мягких французских булок,\nда выпей чаю.\n";

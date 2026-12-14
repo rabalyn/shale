@@ -5,7 +5,7 @@
 use super::edit::{Eol, TextDoc};
 use super::file::{self, Loaded, TextFile};
 use super::paint;
-use crate::charsets::Charset;
+use crate::encoding::Charset;
 use crate::syntax::Spans;
 use crate::theme;
 use eframe::egui::{self, FontFamily, FontId, RichText, Ui};
@@ -136,7 +136,7 @@ fn charset_menu(ui: &mut Ui, tab: &TextTab) -> Option<Act> {
     };
     let mut act = None;
     ui.menu_button(RichText::new(label).small(), |ui| {
-        let choices = std::iter::once((None, "Detect the encoding".to_string())).chain(crate::charsets::ALL.into_iter().map(|set| (Some(set), format!("Reopen as {}", set.name()))));
+        let choices = std::iter::once((None, "Detect the encoding".to_string())).chain(crate::encoding::ALL.into_iter().map(|set| (Some(set), format!("Reopen as {}", set.name()))));
         for (set, label) in choices {
             if ui.add_enabled(!dirty, egui::Button::new(label)).on_disabled_hover_text("Save or undo the edits first").clicked() {
                 act = Some(Act::Reopen(set));

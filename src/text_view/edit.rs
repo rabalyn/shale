@@ -3,7 +3,7 @@
 //! are remembered and put back when it is written, so a save writes the file as it was found plus what was typed, and nothing else.
 
 use super::file;
-use crate::charsets::Charset;
+use crate::encoding::Charset;
 use crate::scheduler::Retry;
 use crate::vault::Stamp;
 use std::io::Read;
