@@ -7,9 +7,9 @@ use crate::extension::engine::catalog::Engine;
 use crate::extension::engine::run::Clock;
 use crate::extension::launch::{InProcessLauncher, Launcher};
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{Message, Request, RpcError, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{Id, Message, Request, RpcError, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::PipeEndpoint;
-use shale_source_protocol::{feature, methods, Capabilities, EngineChecked, EngineCompile, EngineDecl, ExtensionInfo, Hello, ProtocolVersion, TaskProgress, ENGINE_CHECK, ENGINE_COMPILE};
+use shale_source_protocol::{feature, methods, Capabilities, EngineChecked, EngineCompile, EngineDecl, ExtensionInfo, Hello, ProtocolVersion, TaskProgress, TemplatesBuild, ENGINE_CHECK, ENGINE_COMPILE, TEMPLATES_BUILD};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -71,11 +71,13 @@ pub(crate) struct Script {
     /// It sends one `progress` notification when it gets `engine/compile`.
     pub progress: bool,
     pub checked: EngineChecked,
+    /// The files it leaves in `set/` of its output folder before it answers `templates/build` (EXT-273): `(relative path with /, bytes)`.
+    pub set: Vec<(String, Vec<u8>)>,
 }
 
 impl Default for Script {
     fn default() -> Script {
-        Script { features: vec![feature::ENGINES], act: Act::Hang, out: Out::Nothing, progress: false, checked: EngineChecked { version: "Test 1.0".into(), fonts: vec!["Test Sans".into()] } }
+        Script { features: vec![feature::ENGINES], act: Act::Hang, out: Out::Nothing, progress: false, checked: EngineChecked { version: "Test 1.0".into(), fonts: vec!["Test Sans".into()] }, set: Vec::new() }
     }
 }
 
@@ -83,6 +85,8 @@ impl Default for Script {
 #[derive(Default)]
 pub(crate) struct Seen {
     pub params: Mutex<Option<EngineCompile>>,
+    /// The params of `templates/build` when one came.
+    pub templates: Mutex<Option<TemplatesBuild>>,
     /// The names of the files below the input folder when the compile came, sorted, with `/`.
     pub input: Mutex<Vec<String>>,
     pub got_cancel: AtomicUsize,
@@ -209,25 +213,51 @@ impl Peer<'_> {
         };
         *self.seen.input.lock().unwrap() = input_names(&p.in_dir);
         *self.seen.params.lock().unwrap() = Some(p.clone());
+        self.job(r.id, script, &p.out_dir, format!("{ADDON}/{}-compile", p.engine))
+    }
+
+    /// `templates/build` (EXT-273): the params are kept, and the files of the script's `set` are left in `set/` of the output folder.
+    fn templates(&mut self, r: Request, script: &Script) -> bool {
+        let Ok(p) = serde_json::from_value::<TemplatesBuild>(r.params.clone()) else {
+            self.send(&Message::err(r.id, RpcError::new(shale_source_protocol::framing::INVALID_PARAMS, "bad params")));
+            return true;
+        };
+        *self.seen.input.lock().unwrap() = input_names(&p.in_dir);
+        *self.seen.templates.lock().unwrap() = Some(p.clone());
+        self.job(r.id, script, &p.out_dir, format!("{ADDON}/{}-templates", p.engine))
+    }
+
+    /// What a helper does with a job it was given: the script's `act`, with `progress` under `key`.
+    fn job(&mut self, id: Id, script: &Script, out_dir: &str, key: String) -> bool {
         self.seen.compiling.store(true, Ordering::SeqCst);
         if script.progress {
-            self.send(&Message::notification(methods::PROGRESS, TaskProgress { key: format!("{ADDON}/{}-compile", p.engine), label: "Compiling".into(), step: None, cancellable: true }));
+            self.send(&Message::notification(methods::PROGRESS, TaskProgress { key, label: "Working".into(), step: None, cancellable: true }));
         }
         match &script.act {
             Act::Answer(value) => {
-                leave(&script.out, &p.out_dir);
-                self.send(&Message::ok(r.id, value));
+                leave(&script.out, out_dir);
+                leave_set(&script.set, out_dir);
+                self.send(&Message::ok(id, value));
                 true
             }
             Act::AnswerAfterCancel(value) => {
                 if !self.read_until(|s| s.got_cancel.load(Ordering::SeqCst) > 0) {
                     return false;
                 }
-                self.send(&Message::ok(r.id, value));
+                self.send(&Message::ok(id, value));
                 true
             }
             Act::Hang => self.read_until(|_| false),
         }
+    }
+}
+
+/// The files of a proposed set, below `set/` of the output folder.
+fn leave_set(files: &[(String, Vec<u8>)], out_dir: &str) {
+    for (rel, bytes) in files {
+        let path = rel.split('/').fold(Path::new(out_dir).join("set"), |p, part| p.join(part));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
     }
 }
 
@@ -247,6 +277,11 @@ fn serve(end: PipeEndpoint, script: &Script, seen: &Arc<Seen>) {
             }
             ENGINE_COMPILE => {
                 if !peer.compile(r, script) {
+                    break;
+                }
+            }
+            TEMPLATES_BUILD => {
+                if !peer.templates(r, script) {
                     break;
                 }
             }

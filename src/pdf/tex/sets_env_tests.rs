@@ -34,8 +34,9 @@ pub(super) fn cached_archive() -> PathBuf {
     path
 }
 
+/// The import of `what` into `vault`, built by the real helper of the LaTeX add-on in process with the TeX of the container (`import_tests::real_helper`, EXT-273).
 pub(super) fn request(vault: &Path, what: What, engine: Engine) -> Request {
-    Request { vault: vault.to_path_buf(), what, engine: Some(engine), tree: TreeLock::default(), tree_wait: Duration::from_secs(5) }
+    Request { vault: vault.to_path_buf(), what, helper: Some(super::import_tests::real_helper(&mounted_root(), &engine)), tree: TreeLock::default(), tree_wait: Duration::from_secs(5) }
 }
 
 /// The vault with the imported set, made once for all tests of the run.
@@ -45,7 +46,7 @@ pub(super) fn imported_vault() -> &'static (PathBuf, Imported) {
         let root = mounted_root();
         let vault = test_dir::TestDir::new_in(&root, "vault");
         let archive = cached_archive();
-        let got = import(&request(&vault, What::Local(archive), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
+        let got = import(request(&vault, What::Local(archive), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
         (vault.keep(), got)
     })
 }
@@ -233,13 +234,13 @@ fn tex_env_a_re_import_of_the_cached_archive_keeps_the_logo_and_the_settings() {
     crate::env_lock::hold();
     let root = mounted_root();
     let vault = test_dir::TestDir::new_in(&root, "vault-again");
-    let req = request(&vault, What::Local(cached_archive()), container_engine(&root));
-    import(&req, &Handle::default(), &|| {}).unwrap();
+    let req = || request(&vault, What::Local(cached_archive()), container_engine(&root));
+    import(req(), &Handle::default(), &|| {}).unwrap();
     let dir = vault.join("templates/tex/tuda");
     std::fs::write(dir.join("settings.toml"), "accent = \"4c\"\nlanguage = \"de\"\n").unwrap();
     std::fs::create_dir_all(dir.join("logo")).unwrap();
     std::fs::write(dir.join("logo/tuda_logo.pdf"), a_real_logo()).unwrap();
-    let again = import(&req, &Handle::default(), &|| {}).unwrap();
+    let again = import(req(), &Handle::default(), &|| {}).unwrap();
     assert!(again.replaced && again.kinds == 11);
     assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = \"4c\"\nlanguage = \"de\"\n");
     assert_eq!(std::fs::read(dir.join("logo/tuda_logo.pdf")).unwrap(), a_real_logo());
@@ -253,7 +254,7 @@ fn tex_import_the_pinned_preset_is_downloaded_from_github_checked_by_its_sha_and
     crate::env_lock::hold();
     let root = mounted_root();
     let vault = test_dir::TestDir::new_in(&root, "vault-github");
-    let got = import(&request(&vault, What::Catalogue(tuda()), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the preset import failed: {e}"));
+    let got = import(request(&vault, What::Catalogue(tuda()), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the preset import failed: {e}"));
     assert_eq!((got.id.as_str(), got.kinds, got.version.as_deref()), ("tuda", 11, Some("4.06")));
     let set = scan(&vault).remove(0).info.unwrap();
     assert_eq!(set.meta.source, tuda().source());
@@ -273,7 +274,7 @@ fn tex_import_the_newest_tuda_ci_from_ctan_is_imported_and_its_test_page_compile
     let root = mounted_root();
     let vault = test_dir::TestDir::new_in(&root, "vault-ctan");
     let engine = container_engine(&root);
-    let got = import(&request(&vault, What::Ctan, engine.clone()), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the CTAN import failed: {e}"));
+    let got = import(request(&vault, What::Ctan, engine.clone()), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the CTAN import failed: {e}"));
     assert_eq!((got.id.as_str(), got.kinds), ("tuda", 11));
     eprintln!("CTAN has tuda-ci {:?}", got.version);
     let set = scan(&vault).remove(0).info.unwrap();

@@ -1,13 +1,15 @@
 //! The helper's side of the protocol (EXT-220 to EXT-222, EXT-225, EXT-277): `serve` reads the host's requests (stdio for the helper binary, an
-//! in-process pipe for the host's tests, EXT-008) and answers `ssp/hello`, `ssp/ping`, `engine/check`, `engine/compile` and `tasks/cancel`.
+//! in-process pipe for the host's tests, EXT-008) and answers `ssp/hello`, `ssp/ping`, `engine/check`, `engine/compile`, `templates/build` (EXT-273) and `tasks/cancel`.
 //!
 //! The request loop is the SDK's (`shale_addon_sdk::threaded`, EXT-251): the compile runs on a thread of its own, so a ping or a `tasks/cancel` that arrives
 //! meanwhile is answered at once. A cancel answers the compile with the outcome `cancelled` at once and sets the flag the runner ends the TeX program
 //! with; the host ends the process after the grace of EXT-137 (EXT-225). The programs are started through the [`Programs`] the starter makes from the
-//! options of the request, so a test serves with programs that replay logs.
+//! options of the request, so a test serves with programs that replay logs. A set build (`templates/build`) is a job of the same kind: one job at a time, a second one is busy, and
+//! the cancel of its key ends it with the outcome `cancelled`.
 
 use crate::compile::compile;
 use crate::runner::StdPrograms;
+use crate::templates::{self, Job};
 use crate::{ENGINE, ID};
 use shale_addon_sdk::error::{internal, invalid, params, result};
 use shale_addon_sdk::hello::{hello as build_hello, V1_1};
@@ -15,29 +17,56 @@ use shale_addon_sdk::threaded::{self, Call, Handled, Options, Outbox, Service};
 use shale_source_protocol::framing::{Id, RpcError};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::Programs;
-use shale_source_protocol::{compile_task_key, feature, EngineAccepts, EngineChecked, EngineCompile, EngineOutcome, EngineResult, Hello, LatexOptions};
-use shale_source_protocol::{ENGINE_CHECK, ENGINE_COMPILE};
+use shale_source_protocol::{compile_task_key, feature, methods, templates_task_key, EngineAccepts, EngineChecked, EngineCompile, EngineOutcome, EngineResult, Hello, LatexOptions, TaskProgress, TemplatesBuild, TemplatesResult};
+use shale_source_protocol::{ENGINE_CHECK, ENGINE_COMPILE, TEMPLATES_BUILD};
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long `lualatex --version` may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Makes the programs of a request from its options (`tex_bin`) and its cancel flag: the real ones, or those of a test.
-pub(crate) type Starter = Arc<dyn Fn(&LatexOptions, Arc<AtomicBool>) -> Box<dyn Programs> + Send + Sync>;
+pub type Starter = Arc<dyn Fn(&LatexOptions, Arc<AtomicBool>) -> Box<dyn Programs> + Send + Sync>;
 
 /// Our `ssp/hello`: protocol 1.0 and 1.1 and the feature `engines` (EXT-004, EXT-221).
 pub fn hello() -> Hello {
     build_hello(ID, env!("CARGO_PKG_VERSION"), "", &V1_1, &[feature::ENGINES])
 }
 
-/// A compile that is going on: the request it answers and its cancel flag.
+/// What the job that is going on is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Compile,
+    Templates,
+}
+
+impl Kind {
+    /// The method whose request this kind answers.
+    fn of(method: &str) -> Option<Kind> {
+        match method {
+            ENGINE_COMPILE => Some(Kind::Compile),
+            TEMPLATES_BUILD => Some(Kind::Templates),
+            _ => None,
+        }
+    }
+
+    /// The key of the background task `tasks/cancel` names for this kind (EXT-225, EXT-273).
+    fn key(self) -> String {
+        match self {
+            Kind::Compile => compile_task_key(ID, ENGINE),
+            Kind::Templates => templates_task_key(ID, ENGINE),
+        }
+    }
+}
+
+/// A job that is going on: the request it answers, its kind and its cancel flag.
 struct Active {
     id: Id,
+    kind: Kind,
     cancel: Arc<AtomicBool>,
 }
 
@@ -105,12 +134,12 @@ impl Compiler {
 
     /// Registers a compile on the reader thread, before its thread starts (EXT-225): a `tasks/cancel` that follows on the wire finds it, so
     /// no cancel is lost, and a second compile while one runs is marked busy.
-    fn register(&self, id: &Id) {
+    fn register(&self, id: &Id, kind: Kind) {
         let mut state = self.state();
         if state.active.is_some() {
             state.busy.push(id.clone());
         } else {
-            state.active = Some(Active { id: id.clone(), cancel: Arc::new(AtomicBool::new(false)) });
+            state.active = Some(Active { id: id.clone(), kind, cancel: Arc::new(AtomicBool::new(false)) });
         }
     }
 
@@ -180,7 +209,39 @@ impl Compiler {
         Handled::Answer(result(&done))
     }
 
-    /// The host ended the connection: what still compiles is told to stop.
+    /// `templates/build` (EXT-273): the request is checked, the set is built on this thread and its progress is reported as `progress` notifications; the answer is sent when it is
+    /// done, unless a cancel answered it already.
+    fn templates(&self, call: &Call) -> Handled {
+        let req: TemplatesBuild = match params(call.params.clone()) {
+            Ok(r) => r,
+            Err(e) => return self.refuse(&call.id, e),
+        };
+        if let Err(e) = req.validate() {
+            return self.refuse(&call.id, invalid(e));
+        }
+        if req.engine != ENGINE {
+            return self.refuse(&call.id, invalid(format!("this add-on has no engine {:?}", req.engine)));
+        }
+        let cancel = match self.claim(&call.id) {
+            Claim::Busy => return Handled::Answer(Err(internal("busy: a job is going on"))),
+            Claim::Gone => return Handled::Replied,
+            Claim::Mine(cancel) => cancel,
+        };
+        let programs = (self.starter)(&req.latex, Arc::clone(&cancel));
+        let key = templates_task_key(ID, ENGINE);
+        let progress = |step: &str| self.out.notify(methods::PROGRESS, TaskProgress { key: key.clone(), label: "Building the template set".into(), step: Some(step.to_string()), cancellable: true });
+        let job = Job { req: &req, programs: &*programs, catalogue: templates::catalogue(), cancel: &cancel, deadline: Instant::now() + Duration::from_secs(req.wall_seconds), progress: &progress };
+        let mut done = catch_unwind(AssertUnwindSafe(|| templates::build(&job))).unwrap_or_else(|_| TemplatesResult::failed("the build of the template set stopped unexpectedly"));
+        if !self.release(&call.id) {
+            return Handled::Replied;
+        }
+        if let Err(e) = done.validate() {
+            done = TemplatesResult::failed(&format!("the answer of the build is not valid: {e}"));
+        }
+        Handled::Answer(result(&done))
+    }
+
+    /// The host ended the connection: what still runs is told to stop.
     fn stop_all(&self) {
         if let Some(a) = &self.state().active {
             a.cancel.store(true, Ordering::Relaxed);
@@ -194,8 +255,8 @@ impl Service for Compiler {
     }
 
     fn accept(&self, call: &Call) {
-        if call.method == ENGINE_COMPILE {
-            self.register(&call.id);
+        if let Some(kind) = Kind::of(&call.method) {
+            self.register(&call.id, kind);
         }
     }
 
@@ -203,19 +264,26 @@ impl Service for Compiler {
         match call.method.as_str() {
             ENGINE_CHECK => self.check(&call),
             ENGINE_COMPILE => self.compile(&call),
+            TEMPLATES_BUILD => self.templates(&call),
             _ => Handled::Unknown,
         }
     }
 
-    /// `tasks/cancel`: the key of the compile task ends the compile with the outcome `cancelled`, answered at once; any other key is not ours.
+    /// `tasks/cancel`: the key of the task of the job that goes on ends it with the outcome `cancelled`, answered at once; any other key is not ours.
     fn cancel(&self, key: &str) {
-        if key != compile_task_key(ID, ENGINE) {
-            return;
-        }
-        let taken = self.state().active.take();
+        let taken = {
+            let mut state = self.state();
+            match state.active.as_ref().map(|a| a.kind) {
+                Some(kind) if kind.key() == key => state.active.take(),
+                _ => None,
+            }
+        };
         if let Some(active) = taken {
             active.cancel.store(true, Ordering::Relaxed);
-            self.out.reply(active.id, result(&cancelled_result()));
+            match active.kind {
+                Kind::Compile => self.out.reply(active.id, result(&cancelled_result())),
+                Kind::Templates => self.out.reply(active.id, result(&TemplatesResult::ended(EngineOutcome::Cancelled, "the build of the template set was cancelled"))),
+            }
         }
     }
 }
@@ -227,7 +295,7 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(reader: R, wri
 }
 
 /// [`serve`] with the starter of the programs given (a test serves programs that replay logs).
-pub(crate) fn serve_with<R: Read + Send + 'static, W: Write + Send + 'static>(reader: R, writer: W, starter: Starter) -> Result<(), String> {
+pub fn serve_with<R: Read + Send + 'static, W: Write + Send + 'static>(reader: R, writer: W, starter: Starter) -> Result<(), String> {
     let out = Arc::new(Outbox::new(Box::new(writer)));
     let service = Arc::new(Compiler::new(Arc::clone(&out), starter));
     let options = Options { thread_name: "latex-compile".into(), stack_size: None };

@@ -11,6 +11,7 @@ use shale_source_protocol::framing::{read_message, Id, Message, RpcError, INTERN
 use shale_source_protocol::transport::{pipe, Endpoint, PipeEndpoint};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{compile_task_key, feature, methods, EngineAccepts, EngineChecked, EngineOutcome, EngineResult, Hello, Manifest, Programs, ProtocolVersion, Ran, RanEnding, ENGINE_CHECK, ENGINE_COMPILE, OUT_FILE};
+use shale_source_protocol::{templates_task_key, TemplatesResult, TEMPLATES_BUILD};
 use std::io::BufReader;
 use std::sync::Arc;
 use test_dir::TestDir;
@@ -226,5 +227,114 @@ fn ext_225_a_cancel_that_follows_the_request_answers_it_cancelled_once_though_it
     let Message::Response(r) = &sent[0] else { panic!("an answer") };
     assert_eq!(r.id, Id::Number(7));
     let cancelled: EngineResult = serde_json::from_value(r.outcome.clone().unwrap()).unwrap();
+    assert_eq!(cancelled.outcome, EngineOutcome::Cancelled);
+}
+
+/// The folders of a build of the templates in `name` of `d`: a folder of two class files as the input, and the params that ask for it.
+fn templates_params(d: &TestDir, name: &str) -> Value {
+    let base = d.join(name);
+    std::fs::create_dir_all(base.join("in").join("folder")).unwrap();
+    std::fs::create_dir_all(base.join("out")).unwrap();
+    std::fs::write(base.join("in").join("folder").join("fancy.cls"), "\\ProvidesClass{fancy}").unwrap();
+    std::fs::write(base.join("in").join("folder").join("fancy-extra.sty"), "x").unwrap();
+    json!({"run": format!("run-{name}"), "engine": "latex", "in_dir": base.join("in").to_str().unwrap(), "out_dir": base.join("out").to_str().unwrap(),
+        "scratch_dir": base.join("scratch").to_str().unwrap(), "input": {"kind": "folder"}, "source": {"kind": "local", "path": "/x/fancy"}, "name": "fancy",
+        "imported_at": "2026-12-13", "single_root": true, "wall_seconds": 600, "latex": {"tex_bin": d.join("bin").to_str().unwrap()}})
+}
+
+// spec: EXT-273, EXT-277
+#[test]
+fn ext_273_templates_build_answers_done_with_the_set_in_the_output_folder_and_reports_progress() {
+    let d = TestDir::new("latex-server-templates");
+    let (mut host, thread) = helper(Fake::scripted(vec![]));
+    host.send(&Message::request(1, TEMPLATES_BUILD, templates_params(&d, "one"))).unwrap();
+    let mut progress = Vec::new();
+    let answer = loop {
+        match host.recv().unwrap().expect("the helper answers") {
+            Message::Response(r) if r.id == Id::Number(1) => break r.outcome,
+            Message::Notification(n) if n.method == methods::PROGRESS => progress.push(n.params),
+            _ => {}
+        }
+    };
+    let done: TemplatesResult = serde_json::from_value(answer.unwrap()).unwrap();
+    done.validate().unwrap();
+    assert_eq!(done.outcome, EngineOutcome::Done, "{:?}", done.diagnostics);
+    let set = done.set.unwrap();
+    assert_eq!((set.id.as_str(), set.name.as_str(), set.files), ("fancy", "fancy", 4));
+    assert!(d.join("one").join("out").join("set").join("tex").join("fancy.cls").is_file());
+    assert!(!progress.is_empty(), "the build said what it did");
+    assert!(progress.iter().all(|p| p["key"] == json!(templates_task_key("latex", "latex")) && p["cancellable"] == json!(true)), "{progress:?}");
+    // a failed build answers failed, with no set
+    std::fs::remove_dir_all(d.join("one")).unwrap();
+    let mut empty = templates_params(&d, "two");
+    std::fs::remove_file(d.join("two").join("in").join("folder").join("fancy.cls")).unwrap();
+    std::fs::remove_file(d.join("two").join("in").join("folder").join("fancy-extra.sty")).unwrap();
+    empty["name"] = json!("empty");
+    let failed: TemplatesResult = serde_json::from_value(call(&mut host, 2, TEMPLATES_BUILD, empty).unwrap()).unwrap();
+    assert_eq!((failed.outcome, failed.set), (EngineOutcome::Failed, None));
+    drop(host);
+    thread.join().unwrap().unwrap();
+}
+
+// spec: EXT-273, EXT-277
+#[test]
+fn ext_273_a_templates_request_that_makes_no_sense_is_an_error_not_a_build() {
+    let d = TestDir::new("latex-server-templates-bad");
+    let (mut host, thread) = helper(Fake::scripted(vec![]));
+    let good_params = templates_params(&d, "x");
+    let mut other = good_params.clone();
+    other["engine"] = json!("typst");
+    let mut extra = good_params.clone();
+    extra["shell"] = json!("rm -rf /");
+    let mut climbing = good_params.clone();
+    climbing["input"] = json!({"kind": "archive", "file": "../x.zip"});
+    let mut relative = good_params.clone();
+    relative["latex"]["tex_bin"] = json!("bin");
+    let mut no_day = good_params;
+    no_day["imported_at"] = json!("today");
+    for (n, params) in [other, extra, climbing, relative, no_day, json!({})].into_iter().enumerate() {
+        assert_eq!(call(&mut host, n as i64 + 1, TEMPLATES_BUILD, params).unwrap_err().code, INVALID_PARAMS, "request {n}");
+    }
+    assert!(!d.join("x").join("out").join("set").exists());
+    drop(host);
+    thread.join().unwrap().unwrap();
+}
+
+// spec: EXT-225, EXT-273
+#[test]
+fn ext_273_a_cancel_answers_a_build_cancelled_once_and_one_job_at_a_time_is_busy() {
+    let d = TestDir::new("latex-server-templates-cancel");
+    let (writes, reads) = pipe();
+    let out = Arc::new(Outbox::new(Box::new(writes)));
+    let starter: Starter = Arc::new(move |_, _| Box::new(Fake::scripted(vec![])) as Box<dyn Programs>);
+    let compiler = Compiler::new(Arc::clone(&out), starter);
+    let call = |id: i64, method: &str, params: Value| Call { id: Id::Number(id), method: method.into(), params, out: Arc::clone(&out) };
+    let first = call(7, TEMPLATES_BUILD, templates_params(&d, "one"));
+    compiler.accept(&first);
+    // the key of a compile does not end a build, the key of the build does
+    compiler.cancel(&compile_task_key("latex", "latex"));
+    compiler.cancel(&templates_task_key("latex", "latex"));
+    assert!(matches!(compiler.handle(first), Handled::Replied), "the build does not answer, the cancel did");
+    assert!(!d.join("one").join("out").join("set").exists(), "the build did not run");
+    // a compile accepted while a build goes on is busy
+    let (build, compile) = (call(8, TEMPLATES_BUILD, templates_params(&d, "two")), call(9, ENGINE_COMPILE, compile_params(&d, "three")));
+    compiler.accept(&build);
+    compiler.accept(&compile);
+    let Handled::Answer(Err(busy)) = compiler.handle(compile) else { panic!("the compile is busy") };
+    assert!(busy.message.contains("busy"), "{busy:?}");
+    let Handled::Answer(Ok(next)) = compiler.handle(build) else { panic!("the build answers") };
+    assert_eq!(serde_json::from_value::<TemplatesResult>(next).unwrap().outcome, EngineOutcome::Done);
+    drop(compiler);
+    drop(out);
+    let mut reader = BufReader::new(reads);
+    let mut responses = Vec::new();
+    while let Some(m) = read_message(&mut reader).unwrap() {
+        if let Message::Response(r) = m {
+            responses.push(r);
+        }
+    }
+    assert_eq!(responses.len(), 1, "exactly one answer: {responses:?}");
+    assert_eq!(responses[0].id, Id::Number(7));
+    let cancelled: TemplatesResult = serde_json::from_value(responses[0].outcome.clone().unwrap()).unwrap();
     assert_eq!(cancelled.outcome, EngineOutcome::Cancelled);
 }

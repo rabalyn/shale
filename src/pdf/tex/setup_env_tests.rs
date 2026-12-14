@@ -32,7 +32,7 @@ fn tex_env_the_setup_imports_the_cached_archive_takes_a_logo_and_the_details_and
         let dir = test_dir::TestDir::new_in(&root, "vault-setup");
         let engine = container_engine(&root);
         // the templates step: the cached archive, as a file
-        let got = import(&request(&dir, What::Local(cached_archive()), engine.clone()), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
+        let got = import(request(&dir, What::Local(cached_archive()), engine.clone()), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
         assert_eq!((got.id.as_str(), got.kinds), ("tuda", 11));
         // the state of the window, as the setup sees it
         let mut st = TexState::new(false, "setup-env");
