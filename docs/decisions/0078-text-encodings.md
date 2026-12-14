@@ -20,6 +20,11 @@ The mail reader already had hand-written tables for Latin-1, Latin-9 and Windows
 
 ## Decision
 
+**UTF-8 is and stays the default.** The other encodings exist only to cover the likely cases of non-UTF-8 files (vendor and Microsoft
+files in Windows-1252, Latin-1 and the like), so that Shale can read and keep them as they are. A file that Shale creates is always
+written as UTF-8 (no code of this decision creates a file in another encoding); valid UTF-8 always wins the detection (the score
+below is tried only for bytes that are not valid UTF-8); and a `.md` note in another encoding stays read-only (DATA-008, unchanged).
+
 ### What is read, in what order
 
 `encoding::Charset::detect` looks at the bytes of a file in this order and stops at the first answer:
