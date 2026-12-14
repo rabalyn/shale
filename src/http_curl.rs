@@ -1717,7 +1717,7 @@ pub(crate) mod tests {
         });
         let r = request_with("PUT", &format!("{base}/big.ics"), &["Content-Type: text/calendar"], &body, &acct).unwrap();
         h.join().unwrap();
-        assert_eq!(String::from_utf8_lossy(&r.body), "same");
+        assert_eq!(r.body, "same");
         assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0, "no body file is left after an answer");
         // and after a failure (nothing listens at a closed port)
         let closed = closed_port();

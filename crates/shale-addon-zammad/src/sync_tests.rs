@@ -890,14 +890,14 @@ fn zam_062_a_run_that_finds_no_changed_user_reads_no_list_of_the_contacts() {
     let mark = rig.host.calls.len();
     let r = rig.run_later(1);
     assert!(!r.failed_run(), "{r:?}");
-    let contact_lists = |from: usize| rig.host.calls[from..].iter().filter(|(m, p)| m == "vault/list" && p["family"] == "contact").count();
-    assert_eq!(contact_lists(mark), 0, "nothing changed: no scan of the contacts folder");
+    let contact_lists = |rig: &Rig, from: usize| rig.host.calls[from..].iter().filter(|(m, p)| m == "vault/list" && p["family"] == "contact").count();
+    assert_eq!(contact_lists(&rig, mark), 0, "nothing changed: no scan of the contacts folder");
     assert_eq!(AccountState::load(&rig.state()).contacts_ok, rig.now, "the pass still has its point");
     // a changed user: the list is read once, to learn which users have a note
     rig.host.zammad.users.get_mut(&7).unwrap()["updated_at"] = json!("2026-11-28T17:30:00.000Z");
     let mark = rig.host.calls.len();
     rig.run_later(1);
-    assert_eq!(contact_lists(mark), 1, "one list for the whole pass");
+    assert_eq!(contact_lists(&rig, mark), 1, "one list for the whole pass");
 }
 
 // spec: ZAM-062
