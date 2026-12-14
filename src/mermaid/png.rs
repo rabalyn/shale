@@ -42,11 +42,10 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
     Arc::new(db)
 }
 
-/// The options of the SVG reader: the fonts of Shale, and a picture reference (a file name, a data address) that resolves to
-/// nothing, so no file of the computer is ever read for a diagram (SEC-059).
+/// The options of the SVG reader: the fonts of Shale, and no folder, so a picture reference reads a data address and nothing
+/// else, no file of the computer and no address (SEC-059, SEC-097).
 fn options() -> usvg::Options<'static> {
-    let image_href_resolver = usvg::ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
-    usvg::Options { fontdb: fonts(), image_href_resolver, ..usvg::Options::default() }
+    crate::svg_safe::options(None, fonts())
 }
 
 /// The PNG of `list`, [`size`] pixels, on a transparent ground; or why it could not be made.
@@ -67,7 +66,7 @@ fn render(list: &PaintList, white: bool) -> Result<Vec<u8>, String> {
         return Err(format!("the picture of the diagram would be {w} x {h} pixels, more than {MAX_SIDE}"));
     }
     let options = options();
-    let tree = usvg::Tree::from_str(&super::svg::write(list), &options).map_err(|e| format!("the picture of the diagram could not be read: {e}"))?;
+    let tree = crate::svg_safe::parse(&super::svg::write(list), &options).map_err(|e| format!("the picture of the diagram could not be read: {e}"))?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or_else(|| "the picture of the diagram has no size".to_string())?;
     if white {
         pixmap.fill(tiny_skia::Color::WHITE);
