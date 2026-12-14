@@ -1971,11 +1971,10 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     ui.add_space(6.0);
                     return;
                 }
-                match crate::pdf::view::pdf_pages(ui.ctx(), abs, ask.page.unwrap_or(50)) {
-                    crate::pdf::view::PdfState::Ready { pages, total } => {
-                        // `#page=3` shows that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
-                        let only = ask.page.map(|p| p.min(pages.len()).saturating_sub(1));
-                        for (i, tex) in pages.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
+                match crate::pdf::view::pdf_pages(ui.ctx(), abs, crate::pdf::view::Which::of(ask.page, 50)) {
+                    crate::pdf::view::PdfState::Ready { pages, first, total } => {
+                        // `#page=3` renders that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
+                        for (i, tex) in pages.iter().enumerate().map(|(i, t)| (first + i, t)) {
                             let [tw, th] = tex.size_vec2().into();
                             let k = (w / tw).min(ask.height.unwrap_or(f32::INFINITY) / th).min(1.0);
                             let resp = ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), egui::vec2(tw * k, th * k))).sense(Sense::click()));
@@ -1984,7 +1983,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                             }
                             ui.add_space(4.0);
                         }
-                        if total > pages.len() && only.is_none() {
+                        if total > pages.len() && ask.page.is_none() {
                             ui.label(egui::RichText::new(format!("{} more pages — open the PDF to see them all", total - pages.len())).color(theme::palette().muted));
                         }
                     }

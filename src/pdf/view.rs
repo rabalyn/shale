@@ -12,21 +12,29 @@ pub struct Rendered {
     pub images: Vec<ColorImage>,
     /// Page count of the whole document (may be more than rendered).
     pub total: usize,
+    /// The 0-based number of the first page in `images` (a request past the end gives the last page).
+    pub first: usize,
 }
 
 /// Render up to `max_pages` pages of a PDF at `scale` (1.0 = 72 dpi).
 pub fn render_pages(data: Vec<u8>, max_pages: usize, scale: f32) -> Result<Rendered, String> {
-    render_pages_within(data, max_pages, scale, crate::limits::PDF_RENDER_BUDGET)
+    render_window(data, 0, max_pages, scale, crate::limits::PDF_RENDER_BUDGET)
 }
 
 /// [`render_pages`] with the time each page may take.
+#[cfg(test)]
 fn render_pages_within(data: Vec<u8>, max_pages: usize, scale: f32, budget: std::time::Duration) -> Result<Rendered, String> {
+    render_window(data, 0, max_pages, scale, budget)
+}
+
+/// Render `take` pages from page `skip` on (PDF-045: a `#page=N` embed is `skip` N-1 and `take` 1, so no page before it is drawn).
+fn render_window(data: Vec<u8>, skip: usize, take: usize, scale: f32, budget: std::time::Duration) -> Result<Rendered, String> {
     let mut images = Vec::new();
-    let total = render_each(data, 0, max_pages, scale, budget, |_, _, img| {
+    let total = render_each(data, skip, take, scale, budget, |_, _, img| {
         images.push(img);
         true
     })?;
-    Ok(Rendered { images, total })
+    Ok(Rendered { images, total, first: skip.min(total.saturating_sub(1)) })
 }
 
 /// The bytes of a PDF file: a file over [`crate::limits::MAX_PDF_FILE_BYTES`] is refused before it is read (SEC-059).
@@ -79,7 +87,8 @@ pub fn page_scale(size: (f32, f32), wanted: f32) -> Option<f32> {
 
 pub enum PdfState {
     Loading,
-    Ready { pages: Vec<TextureHandle>, total: usize },
+    /// The textures of the pages asked for; `first` is the 0-based number of the first of them.
+    Ready { pages: Vec<TextureHandle>, first: usize, total: usize },
     Failed(String),
 }
 
@@ -88,22 +97,47 @@ enum Job {
     Done(Result<Rendered, String>),
 }
 
-type Key = (PathBuf, Option<SystemTime>, usize);
+/// Which pages of a PDF are wanted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Which {
+    /// The first `n` pages.
+    First(usize),
+    /// Page `n` (1-based) alone, the last page when the file has fewer (PDF-045).
+    Page(usize),
+}
+
+impl Which {
+    /// The page of `#page=N` if the link asks for one, else the first `n` pages.
+    pub fn of(page: Option<usize>, n: usize) -> Which {
+        page.map_or(Which::First(n), Which::Page)
+    }
+
+    /// The first page to draw (0-based) and how many.
+    fn window(self) -> (usize, usize) {
+        match self {
+            Which::First(n) => (0, n),
+            Which::Page(p) => (p.saturating_sub(1), 1),
+        }
+    }
+}
+
+type Key = (PathBuf, Option<SystemTime>, Which);
+type Stored = Result<(Vec<TextureHandle>, usize, usize), String>;
 
 fn jobs() -> &'static Mutex<HashMap<Key, Arc<Mutex<Job>>>> {
     static JOBS: OnceLock<Mutex<HashMap<Key, Arc<Mutex<Job>>>>> = OnceLock::new();
     JOBS.get_or_init(Default::default)
 }
 
-/// The first `max_pages` pages of a PDF as textures. Starts rendering in the background on
+/// The pages `which` of a PDF as textures: only those are rendered. Starts rendering in the background on
 /// the first call and returns `Loading` until it is done (the UI is asked to repaint then).
-pub fn pdf_pages(ctx: &egui::Context, abs: &Path, max_pages: usize) -> PdfState {
+pub fn pdf_pages(ctx: &egui::Context, abs: &Path, which: Which) -> PdfState {
     let mtime = std::fs::metadata(abs).and_then(|m| m.modified()).ok();
-    let key: Key = (abs.to_path_buf(), mtime, max_pages);
+    let key: Key = (abs.to_path_buf(), mtime, which);
     let tex_id = egui::Id::unique(("shale-pdf", key.clone()));
-    if let Some(done) = ctx.data(|d| d.get_temp::<Arc<Result<(Vec<TextureHandle>, usize), String>>>(tex_id)) {
+    if let Some(done) = ctx.data(|d| d.get_temp::<Arc<Stored>>(tex_id)) {
         return match &*done {
-            Ok((pages, total)) => PdfState::Ready { pages: pages.clone(), total: *total },
+            Ok((pages, first, total)) => PdfState::Ready { pages: pages.clone(), first: *first, total: *total },
             Err(e) => PdfState::Failed(e.clone()),
         };
     }
@@ -117,7 +151,10 @@ pub fn pdf_pages(ctx: &egui::Context, abs: &Path, max_pages: usize) -> PdfState 
             let (path, jc, ctx2) = (abs.to_path_buf(), j.clone(), ctx.clone());
             // a panic in the renderer (a malformed PDF) ends as an error, not an endless spinner
             crate::jobs::run(
-                move || read_pdf(&path).and_then(|d| render_pages(d, max_pages, 1.5)),
+                move || {
+                    let (skip, take) = which.window();
+                    read_pdf(&path).and_then(|d| render_window(d, skip, take, 1.5, crate::limits::PDF_RENDER_BUDGET))
+                },
                 move |result| {
                     *jc.lock().unwrap() = Job::Done(result.and_then(|r| r));
                     ctx2.request_repaint();
@@ -130,14 +167,15 @@ pub fn pdf_pages(ctx: &egui::Context, abs: &Path, max_pages: usize) -> PdfState 
     match std::mem::replace(&mut *guard, Job::Running) {
         Job::Running => PdfState::Loading,
         Job::Done(result) => {
-            let stored: Result<(Vec<TextureHandle>, usize), String> = result.map(|r| {
-                let pages = r.images.into_iter().enumerate().map(|(i, img)| crate::limits::load_texture(ctx, format!("{}#{i}", abs.display()), img, TextureOptions::LINEAR)).collect();
-                (pages, r.total)
+            let stored: Stored = result.map(|r| {
+                let first = r.first;
+                let pages = r.images.into_iter().enumerate().map(|(i, img)| crate::limits::load_texture(ctx, format!("{}#{}", abs.display(), first + i), img, TextureOptions::LINEAR)).collect();
+                (pages, r.first, r.total)
             });
             ctx.data_mut(|d| d.insert_temp(tex_id, Arc::new(stored.clone_ok())));
             jobs().lock().unwrap().remove(&key);
             match stored {
-                Ok((pages, total)) => PdfState::Ready { pages, total },
+                Ok((pages, first, total)) => PdfState::Ready { pages, first, total },
                 Err(e) => PdfState::Failed(e),
             }
         }
@@ -147,10 +185,10 @@ pub fn pdf_pages(ctx: &egui::Context, abs: &Path, max_pages: usize) -> PdfState 
 trait CloneOk {
     fn clone_ok(&self) -> Self;
 }
-impl CloneOk for Result<(Vec<TextureHandle>, usize), String> {
+impl CloneOk for Stored {
     fn clone_ok(&self) -> Self {
         match self {
-            Ok((p, t)) => Ok((p.clone(), *t)),
+            Ok((p, f, t)) => Ok((p.clone(), *f, *t)),
             Err(e) => Err(e.clone()),
         }
     }
@@ -256,19 +294,60 @@ mod tests {
         let f = dir.join("s.pdf");
         std::fs::write(&f, sample_pdf()).unwrap();
         let ctx = egui::Context::default();
-        let mut state = pdf_pages(&ctx, &f, 5);
+        let mut state = pdf_pages(&ctx, &f, Which::First(5));
         for _ in 0..200 {
             if !matches!(state, PdfState::Loading) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
-            state = pdf_pages(&ctx, &f, 5);
+            state = pdf_pages(&ctx, &f, Which::First(5));
         }
         match state {
-            PdfState::Ready { pages, total } => {
-                assert_eq!(total, 3);
+            PdfState::Ready { pages, first, total } => {
+                assert_eq!((first, total), (0, 3));
                 assert_eq!(pages.len(), 3);
             }
+            _ => panic!("PDF should render"),
+        }
+    }
+
+    // spec: PDF-045
+    #[test]
+    fn pdf_045_an_embed_with_a_page_renders_that_page_alone() {
+        // the pages drawn are counted by the callback of the renderer, not timed (DEV-130)
+        let mut drawn = Vec::new();
+        let total = render_each(sample_pdf(), 2, 1, 1.0, crate::limits::PDF_RENDER_BUDGET, |n, count, _| {
+            drawn.push((n, count));
+            true
+        })
+        .unwrap();
+        assert_eq!((total, drawn), (3, vec![(0, 1)]), "page 3 of 3 is the only page drawn");
+        // a page past the end is the last page, still one page
+        let r = render_window(sample_pdf(), 199, 1, 1.0, crate::limits::PDF_RENDER_BUDGET).unwrap();
+        assert_eq!((r.images.len(), r.first, r.total), (1, 2, 3));
+        let r = render_window(sample_pdf(), 1, 1, 1.0, crate::limits::PDF_RENDER_BUDGET).unwrap();
+        assert_eq!((r.images.len(), r.first), (1, 1));
+        assert_eq!(Which::of(Some(3), 50).window(), (2, 1));
+        assert_eq!(Which::of(None, 50).window(), (0, 50));
+    }
+
+    // spec: PDF-045
+    #[test]
+    fn pdf_045_the_background_job_of_a_page_embed_keeps_one_texture() {
+        let dir = test_dir::TestDir::new("pdfview-page");
+        let f = dir.join("s.pdf");
+        std::fs::write(&f, sample_pdf()).unwrap();
+        let ctx = egui::Context::default();
+        let mut state = pdf_pages(&ctx, &f, Which::Page(2));
+        for _ in 0..200 {
+            if !matches!(state, PdfState::Loading) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            state = pdf_pages(&ctx, &f, Which::Page(2));
+        }
+        match state {
+            PdfState::Ready { pages, first, total } => assert_eq!((pages.len(), first, total), (1, 1, 3)),
             _ => panic!("PDF should render"),
         }
     }
