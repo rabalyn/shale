@@ -159,17 +159,16 @@ matrix_lock_drop() {
 # ~/.config/shale-test. Sourced into the environment of the tests; their values are never printed here. Without them the tests
 # say SKIPPED. The file that was sourced is left in $sourced_file: the seeding tool the tests start must read the same files,
 # not its default under ~/.config (#975).
-# THE CI TENANT (#1103): accounts of its own (alice-ci, bob-ci, carol-ci: the runner's `<etc>/matrix-env.env` names them once the
-# runner is set up for it), so no device is shared with a machine that seeded the stack for itself. Its saved sessions are in
-# `<etc>/ci/state` (SHALE_MATRIX_TEST_STATE_DIR, the tool's --state-dir) and its manifest and recovery key in `<etc>/ci/seed`: two
-# kept read-write volumes that ci.yml mounts, at paths that clash with nothing of the runner's own mounts, so the job starts with
-# the runner as it is and as it will be, in either order. The tenant is used only when it is seeded (a session of bob and a
-# manifest are there); with the runner as it was, the two folders are empty and the settings are the old ones (`<etc>/seed`, or
-# HOME). The paths inside the tenant's matrix-seed.env are those of the machine that seeded, so they are not sourced: the manifest and
-# the recovery key are taken from the folder. The Matrix lock is then the file `<etc>/ci/state/matrix-env.lock` on that same volume,
-# so a run in the container and a seeding on the host exclude each other (tenants of different accounts need no common lock: the
-# room-creation limit and the accounts of #897 are per user). `matrix_settings tenant` (the `matrix-seed` command) takes the tenant
-# whether it is seeded or not.
+# THE CI TENANT (#1103): accounts of its own (alice-ci, bob-ci, carol-ci), so no device is shared with a machine that seeded the
+# stack for itself. Everything of it is in one kept read-write folder that ci.yml mounts as `<etc>/ci`, at a path that clashes with
+# nothing of the runner's own mounts, so the job starts with the runner as it was and as it will be, in either order: its accounts
+# file `<etc>/ci/matrix-env.env`, its saved sessions `<etc>/ci/state` (SHALE_MATRIX_TEST_STATE_DIR, the tool's --state-dir), its
+# manifest and recovery key `<etc>/ci/seed`. The tenant is used only when it is seeded (the three are there); with the runner as it
+# was the folder is empty and the settings are the old ones (`<etc>/matrix-env.env` and `<etc>/seed`, or HOME). The paths inside a
+# matrix-seed.env are those of the machine that seeded, so the tenant's are not sourced: the manifest and the recovery key are taken
+# from the folder. The Matrix lock is then the file `<etc>/ci/state/matrix-env.lock` on that same volume, so a run in the container
+# and a seeding on the host exclude each other (tenants of different accounts need no common lock: the room-creation limit and the
+# accounts of #897 are per user). `matrix_settings tenant` (the `matrix-seed` command) takes the tenant whether it is seeded or not.
 etc_dir=${SHALE_TEST_ETC_DIR:-/etc/shale-test}
 source_first() {
   sourced_file=
@@ -189,11 +188,11 @@ source_first() {
 # set when the settings are the CI tenant's
 matrix_tenant=no
 matrix_settings() {
-  source_first "$etc_dir/matrix-env.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
-  if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
-  if [ "${1:-}" = tenant ] || { [ -f "$etc_dir/ci/state/bob/session.json" ] && [ -f "$etc_dir/ci/seed/matrix-seed.json" ]; }; then
+  if [ "${1:-}" = tenant ] || { [ -f "$etc_dir/ci/matrix-env.env" ] && [ -f "$etc_dir/ci/state/bob/session.json" ] && [ -f "$etc_dir/ci/seed/matrix-seed.json" ]; }; then
     matrix_tenant=yes
     echo "Matrix: the CI tenant ($etc_dir/ci)"
+    source_first "$etc_dir/ci/matrix-env.env"
+    if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
     SHALE_MATRIX_TEST_CONFIG_DIR=$etc_dir/ci/seed
     : "${SHALE_MATRIX_TEST_STATE_DIR:=$etc_dir/ci/state}"
     export SHALE_MATRIX_TEST_CONFIG_DIR SHALE_MATRIX_TEST_STATE_DIR
@@ -201,6 +200,8 @@ matrix_settings() {
     if [ -f "$etc_dir/ci/seed/matrix-recovery-alice.key" ]; then SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE=$etc_dir/ci/seed/matrix-recovery-alice.key; export SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE; fi
     if [ -z "${SHALE_MATRIX_ENV_LOCK_FILE:-}" ]; then matrix_lock_file=$SHALE_MATRIX_TEST_STATE_DIR/matrix-env.lock; fi
   else
+    source_first "$etc_dir/matrix-env.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
+    if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
     source_first "$etc_dir/seed/matrix-seed.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-seed.env"
     if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_CONFIG_DIR=$(dirname "$sourced_file"); export SHALE_MATRIX_TEST_CONFIG_DIR; fi
   fi

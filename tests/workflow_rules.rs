@@ -337,16 +337,14 @@ fn build_076_the_env_tests_job_limits_the_memory_of_its_build() {
     assert_eq!(get(env, "CARGO_PROFILE_DEV_DEBUG").and_then(Value::as_str), Some("0"));
 }
 
-// spec: CHAT-560: the env-tests job keeps the CI tenant's Matrix sessions and seed on read-write volumes of the runner, at paths of their own, clashing with no mount of the runner (#1103)
+// spec: CHAT-560: the env-tests job keeps the CI tenant's Matrix files on a read-write volume of the runner, at paths of their own, clashing with no mount of the runner (#1103)
 #[test]
-fn chat_560_the_env_tests_job_keeps_the_matrix_tenants_state_and_seed() {
+fn chat_560_the_env_tests_job_keeps_the_matrix_tenants_folder() {
     let (_, text) = workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "ci.yml").expect("ci.yml");
     let wf: Value = serde_yaml::from_str(&text).unwrap();
     let job = jobs(&wf).into_iter().find(|(n, _)| n == "env-tests").expect("job env-tests").1;
     let volumes: Vec<&str> = get(get(job, "container").expect("container"), "volumes").and_then(Value::as_sequence).expect("volumes").iter().filter_map(Value::as_str).collect();
-    for target in ["/etc/shale-test/ci/state", "/etc/shale-test/ci/seed"] {
-        let mount = volumes.iter().find(|v| v.ends_with(&format!(":{target}"))).unwrap_or_else(|| panic!("no volume at {target}"));
-        assert!(mount.starts_with("/srv/data/deployments/forgejo-runner/cache/shale/"), "{mount}: the runner allows only its cache folder");
-        assert!(!mount.ends_with(":ro"), "{mount} must be writable: the seeding writes there");
-    }
+    let mount = volumes.iter().find(|v| v.ends_with(":/etc/shale-test/ci")).expect("no volume at /etc/shale-test/ci");
+    assert!(mount.starts_with("/srv/data/deployments/forgejo-runner/cache/shale/"), "{mount}: the runner allows only its cache folder");
+    assert!(!mount.ends_with(":ro"), "{mount} must be writable: the seeding writes there");
 }

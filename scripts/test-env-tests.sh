@@ -397,10 +397,11 @@ mkdir -p "$ETC/ci/state/bob"
 echo '{}' > "$ETC/ci/state/bob/session.json"
 echo '{}' > "$ETC/ci/seed/matrix-seed.json"
 echo 'key' > "$ETC/ci/seed/matrix-recovery-alice.key"
+echo "SHALE_MATRIX_TEST_HOMESERVER=https://ci.example" > "$ETC/ci/matrix-env.env"
 run_case "a Matrix run uses the CI tenant once it is seeded (#1103)" \
   "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC" "SHALE_MATRIX_ENV_LOCK_FILE="
 if [ "$(cat "$SCENARIO/matrix-tenant")" = "state=$ETC/ci/state manifest=$ETC/ci/seed/matrix-seed.json recovery=$ETC/ci/seed/matrix-recovery-alice.key" ] \
-  && [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/ci/seed" ] && [ -f "$ETC/ci/state/matrix-env.lock" ]; then
+  && [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/ci/matrix-env.env config_dir=$ETC/ci/seed" ] && [ -f "$ETC/ci/state/matrix-env.lock" ]; then
   echo "ok - dev_011: run gives the CI tenant's state folder, manifest and recovery key to the tests and takes the lock on the state volume (#1103)"
 else
   echo "not ok - dev_011: run gives the CI tenant's state folder, manifest and recovery key to the tests and takes the lock on the state volume (#1103): $(cat "$SCENARIO/matrix-tenant")"
