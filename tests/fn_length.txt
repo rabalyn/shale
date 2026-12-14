@@ -87,10 +87,10 @@ src/pdf/blocks.rs | parse_anchored | 175
 src/pdf/book_export.rs | lay_out | 228
 src/pdf/export.rs | export_note_in_shale | 104
 src/pdf/export.rs | note_body | 376
-src/pdf/export_dialog.rs | show | 179
+src/pdf/export_dialog.rs | show | 174
 src/pdf/tex/book.rs | write_book_in_shale | 140
 src/pdf/tex/compile.rs | compile_in | 139
-src/pdf/tex/dialog.rs | show | 160
+src/pdf/tex/dialog.rs | show | 154
 src/pdf/tex/inline.rs | write_line | 105
 src/pdf/tex/settings_ui.rs | show | 110
 src/pdf/tex/writer.rs | write_in_shale | 135

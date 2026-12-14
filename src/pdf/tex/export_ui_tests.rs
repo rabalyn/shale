@@ -43,8 +43,27 @@ fn has(t: &T, key: &str) -> bool {
     dialog(t).rects.iter().any(|(k, _)| k == key)
 }
 
+/// Frames until the dialog holds still: the book it lays out is read (Export is off until then), the TeX can export, and no control moved
+/// between two frames. The dialog is centred, so a line or the reading order that appears moves every control: a click at a place taken
+/// from the frame before would miss (BOOK-030, BOOK-033).
+fn settle(t: &mut T) {
+    let mut last = None;
+    for _ in 0..400 {
+        t.hl.frames(&mut t.app, 1);
+        let now = match &t.app.modal {
+            Some(Modal::Export(d)) if d.book.as_ref().is_none_or(|b| b.can_export()) && d.tex.as_ref().is_none_or(|x| !d.latex() || x.can_export(d.busy())) => Some(d.rects.clone()),
+            _ => None,
+        };
+        if now.is_some() && now == last {
+            return;
+        }
+        last = now;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn click(t: &mut T, key: &str) {
-    t.hl.frames(&mut t.app, 2);
+    settle(t);
     let r = rect(t, key);
     t.hl.click(&mut t.app, r.center(), PointerButton::Primary);
     t.hl.frames(&mut t.app, 2);

@@ -367,7 +367,20 @@ fn book_033_the_link_of_the_line_in_the_dialog_of_a_board_opens_settings_at_the_
     w.app.open_export_dialog(std::path::Path::new("Sprint.md"));
     w.hl.frames(&mut w.app, 4);
     assert!(matches!(&w.app.modal, Some(Modal::Export(d)) if d.book.as_ref().is_some_and(|b| b.board)), "the dialog of the board is open");
-    w.hl.frames(&mut w.app, 2);
+    // the dialog is centred, so the reading order of the board, once it is read, moves the link: wait until nothing moves
+    let mut last = None;
+    for _ in 0..400 {
+        w.hl.frames(&mut w.app, 1);
+        let now = match &w.app.modal {
+            Some(Modal::Export(d)) if d.book.as_ref().is_none_or(|b| b.can_export()) => Some(d.rects.clone()),
+            _ => None,
+        };
+        if now.is_some() && now == last {
+            break;
+        }
+        last = now;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let link = match &w.app.modal {
         Some(Modal::Export(d)) => d.rects.iter().find(|r| r.0 == "numbering-setting").map(|r| r.1).unwrap_or_else(|| panic!("no link in the dialog: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>())),
         _ => panic!("the export dialog is not open"),
