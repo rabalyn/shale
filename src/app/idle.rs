@@ -52,6 +52,6 @@ impl ShaleApp {
         if let Some(secs) = undo {
             s.wake_in("undo", now, Duration::from_secs(secs));
         }
-        s.ask(ctx, now);
+        s.ask(ctx, now, &mut self.late_wakes);
     }
 }

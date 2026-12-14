@@ -27,6 +27,15 @@ impl Drop for W {
 
 impl W {
     fn new(tag: &str) -> W {
+        W::build(tag, true)
+    }
+
+    /// A window whose vault the system does not watch: the scan polls it (NET-021).
+    fn polled(tag: &str) -> W {
+        W::build(tag, false)
+    }
+
+    fn build(tag: &str, watched: bool) -> W {
         let t = TestConfig::new(&format!("idle-{tag}"));
         let dir = test_dir::TestDir::new(&format!("idle-{tag}"));
         crate::userguide::write_demo_vault(&dir).unwrap();
@@ -37,7 +46,9 @@ impl W {
         app.save_config();
         app.settings_file_baseline();
         let mut w = W { app, hl: Headless::new(), dir, t };
-        w.watch_the_vault();
+        if watched {
+            w.watch_the_vault();
+        }
         w.quiet();
         w
     }
@@ -612,4 +623,35 @@ fn edit_041_a_change_of_the_theme_does_not_make_a_resting_or_steady_cursor_blink
     w.hl.ctx().set_visuals(egui::Visuals::light());
     w.hl.frames(&mut w.app, 2);
     assert!(!w.hl.ctx().global_style().visuals.text_cursor.blink);
+}
+
+/// Every cause that asked for a frame and every wait, for the message of a failed count (#1364).
+fn named(asked: &crate::ui_test_support::Asked) -> String {
+    format!("{} frames; causes {:?}; waits {:?}", asked.frames, asked.causes, asked.waits)
+}
+
+// spec: PERF-027, PERF-020, DEV-130
+#[test]
+fn perf_027_a_watched_window_with_a_note_open_draws_a_few_frames_in_a_minute() {
+    let mut w = W::new("idle-minute");
+    w.app.open(Path::new("Start here.md"), false);
+    w.quiet();
+    // the note is open and nothing is typed, so no caret is focused to blink (the blink is off in these tests, EDIT-041)
+    assert!(!w.app.notes.values().any(|d| d.dirty));
+    let asked = w.run(Duration::from_secs(60));
+    assert!(asked.frames <= 6, "more than a few frames in 60 idle seconds: {}", named(&asked));
+    assert!(asked.waits.iter().all(|d| *d >= Duration::from_secs(1)), "a wait of under a second: {}", named(&asked));
+}
+
+// spec: PERF-027, PERF-023, DEV-130
+#[test]
+fn perf_027_a_polled_window_polls_every_three_seconds_and_not_every_tenth_of_a_second() {
+    let mut w = W::polled("idle-polled");
+    w.app.open(Path::new("Start here.md"), false);
+    w.quiet();
+    let asked = w.run(Duration::from_secs(60));
+    // the scan of the vault folder is due every 3 s (twenty in a minute) and a frame takes in its result, so a few frames each
+    let short = asked.waits.iter().filter(|d| **d < Duration::from_secs(1)).count();
+    assert!(short <= 6, "waits of under a second: {short}; {}", named(&asked));
+    assert!(asked.frames <= 20 * 4, "{}", named(&asked));
 }

@@ -19,8 +19,55 @@ use std::time::{Duration, Instant};
 pub const SAFETY_EVERY: Duration = Duration::from_secs(60);
 
 /// A due time that has passed but was not acted on (an autosave that waits for a running sync)
-/// is tried again after this, not in a loop of frames without pause.
+/// is tried again after this at first, then after twice as long each time up to [`RETRY_MAX`] (#1364):
+/// not in a loop of frames at ten a second for as long as it stays due.
 const RETRY_AFTER: Duration = Duration::from_millis(100);
+
+/// The longest wait between two tries of a due time that is past.
+const RETRY_MAX: Duration = Duration::from_secs(5);
+
+/// The due times that are past and the wait of each before its next try. It lives from frame to frame
+/// (the [`Scheduler`] of a frame is new), and forgets a wake when it is no longer due in the past: it ran,
+/// was cleared, or was set to a later time.
+#[derive(Default)]
+pub struct Backoff {
+    late: Vec<Late>,
+}
+
+/// One due time that is past.
+struct Late {
+    who: &'static str,
+    /// the due time it was seen late for: another time is a new wake
+    due: Instant,
+    /// the wait that was given at the last try
+    delay: Duration,
+    /// when the next try is
+    retry_at: Instant,
+}
+
+impl Backoff {
+    /// How long from `now` until `who`, whose work was due at `due` (past) and is still waiting, is tried again.
+    fn wait(&mut self, who: &'static str, due: Instant, now: Instant) -> Duration {
+        match self.late.iter_mut().find(|l| l.who == who && l.due == due) {
+            Some(l) => {
+                if now >= l.retry_at {
+                    l.delay = (l.delay * 2).min(RETRY_MAX);
+                    l.retry_at = now + l.delay;
+                }
+                l.retry_at.saturating_duration_since(now)
+            }
+            None => {
+                self.late.push(Late { who, due, delay: RETRY_AFTER, retry_at: now + RETRY_AFTER });
+                RETRY_AFTER
+            }
+        }
+    }
+
+    /// Forget what is not late any more: keep only the late `(who, due)` of this frame.
+    fn keep(&mut self, still_late: &[(&'static str, Instant)]) {
+        self.late.retain(|l| still_late.contains(&(l.who, l.due)));
+    }
+}
 
 /// The due times the ticks of the frame in progress have named.
 #[derive(Default)]
@@ -40,14 +87,16 @@ impl Scheduler {
     }
 
     /// Who is due first and how long from `now` (none: nothing is due). A due time that is past
-    /// is [`RETRY_AFTER`] away, not zero.
-    pub fn next(&self, now: Instant) -> Option<(&'static str, Duration)> {
-        self.wakes.iter().min_by_key(|(_, when)| *when).map(|(who, when)| (*who, when.saturating_duration_since(now).max(RETRY_AFTER)))
+    /// is not zero away: [`RETRY_AFTER`] at first and longer at each further try, up to [`RETRY_MAX`] (`late` keeps the count).
+    pub fn next(&self, now: Instant, late: &mut Backoff) -> Option<(&'static str, Duration)> {
+        let past: Vec<(&'static str, Instant)> = self.wakes.iter().filter(|(_, when)| *when <= now).copied().collect();
+        late.keep(&past);
+        self.wakes.iter().map(|(who, when)| (*who, if *when <= now { late.wait(*who, *when, now) } else { *when - now })).min_by_key(|(_, d)| *d)
     }
 
     /// End of the frame: one repaint for the earliest due time, and the safety frame after it.
-    pub fn ask(&self, ctx: &egui::Context, now: Instant) {
-        let after = self.next(now).map_or(SAFETY_EVERY, |(_, d)| d.min(SAFETY_EVERY));
+    pub fn ask(&self, ctx: &egui::Context, now: Instant, late: &mut Backoff) {
+        let after = self.next(now, late).map_or(SAFETY_EVERY, |(_, d)| d.min(SAFETY_EVERY));
         ctx.request_repaint_after(after);
     }
 }
@@ -180,15 +229,45 @@ mod tests {
     fn perf_020_the_earliest_due_time_wins_and_a_frame_starts_with_none() {
         let t0 = Instant::now();
         let mut s = Scheduler::default();
-        assert_eq!(s.next(t0), None, "nothing due, nothing asked for");
+        let mut late = Backoff::default();
+        assert_eq!(s.next(t0, &mut late), None, "nothing due, nothing asked for");
         s.wake_in("state", t0, Duration::from_secs(5));
         s.wake_in("autosave", t0, Duration::from_secs(1));
         s.wake_at("undo", t0 + Duration::from_secs(3));
-        assert_eq!(s.next(t0), Some(("autosave", Duration::from_secs(1))));
-        assert_eq!(s.next(t0 + Duration::from_secs(1)).map(|(w, _)| w), Some("autosave"), "a due time that is past stays the first");
-        assert_eq!(s.next(t0 + Duration::from_secs(2)), Some(("autosave", RETRY_AFTER)), "and is tried again soon, not at once");
+        assert_eq!(s.next(t0, &mut late), Some(("autosave", Duration::from_secs(1))));
+        assert_eq!(s.next(t0 + Duration::from_secs(1), &mut late), Some(("autosave", RETRY_AFTER)), "a due time that is past is tried again soon, not at once");
         s = Scheduler::default();
-        assert_eq!(s.next(t0), None, "the ticks name their due times again in each frame");
+        assert_eq!(s.next(t0, &mut late), None, "the ticks name their due times again in each frame");
+    }
+
+    // spec: PERF-027
+    #[test]
+    fn perf_027_a_wake_that_stays_due_is_tried_again_after_longer_and_longer_and_starts_over_when_it_ran() {
+        let t0 = Instant::now();
+        let mut late = Backoff::default();
+        let mut s = Scheduler::default();
+        s.wake_at("autosave", t0);
+        // the window is at each try (the frames the waits ask for): 0.1 s, 0.2 s, 0.4 s ... up to the cap, and the cap for good
+        let (mut now, mut waits) = (t0, vec![]);
+        for _ in 0..9 {
+            let (_, d) = s.next(now, &mut late).unwrap();
+            waits.push(d.as_millis());
+            now += d;
+        }
+        assert_eq!(waits, [100, 200, 400, 800, 1600, 3200, 5000, 5000, 5000], "doubling, and never more than {RETRY_MAX:?}");
+        // a frame in between (a key) does not make the next wait shorter than what is left, nor count as a try
+        let (_, left) = s.next(now - Duration::from_millis(1000), &mut late).unwrap();
+        assert_eq!(left, Duration::from_millis(1000), "the time that was left of the last wait");
+        // it ran or was cleared: it is not in the frame; a new due time starts again at the first wait
+        let none = Scheduler::default();
+        assert_eq!(none.next(now, &mut late), None);
+        let mut again = Scheduler::default();
+        again.wake_at("autosave", now);
+        assert_eq!(again.next(now + Duration::from_millis(1), &mut late).map(|(_, d)| d), Some(RETRY_AFTER), "starts over");
+        // another due time of the same work is a new wake too
+        let mut later = Scheduler::default();
+        later.wake_at("autosave", now + Duration::from_millis(1));
+        assert_eq!(later.next(now + Duration::from_secs(60), &mut late).map(|(_, d)| d), Some(RETRY_AFTER));
     }
 
     // spec: PERF-020, PERF-024
@@ -201,7 +280,7 @@ mod tests {
             for _ in 0..3 {
                 ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
             }
-            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| s.ask(ui.ctx(), t0));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| s.ask(ui.ctx(), t0, &mut Backoff::default()));
             out.textures_delta.clear();
             out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
         };

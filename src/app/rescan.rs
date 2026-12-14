@@ -5,6 +5,7 @@ use super::rescan_watch::{Watch, RESCAN_SLOW};
 use super::{DrawingDoc, ShaleApp, View};
 use crate::busy::{Key, Task};
 use crate::jobs;
+use crate::scheduler;
 use crate::vault::{rescan_interval, Scan, ScanInput, Stamp};
 use eframe::egui;
 use std::collections::HashSet;
@@ -57,7 +58,8 @@ struct Flight {
 
 /// When the vault is scanned next, and the scan that is running.
 pub struct RescanState {
-    /// When the last scan started
+    /// When the last scan started, on the clock of the due times (`scheduler::now`), the one `next_due` is compared with: on another
+    /// clock a test that moves the due times would see a scan due that never runs, and the window would ask for a frame every 100 ms (#1364)
     last: Instant,
     /// How long the last scan took (NET-013)
     took: Duration,
@@ -71,13 +73,13 @@ pub struct RescanState {
 
 impl RescanState {
     pub fn new() -> Self {
-        Self { last: Instant::now(), took: Duration::ZERO, failed: false, watch: Watch::new(), flight: None, runner: Arc::new(scan) }
+        Self { last: scheduler::now(), took: Duration::ZERO, failed: false, watch: Watch::new(), flight: None, runner: Arc::new(scan) }
     }
 
     /// The vault changed (VAULT-037): the scan of the old one is dropped (its result is never
     /// applied) and the timer starts again. The way a scan is made stays.
     pub(super) fn reset(&mut self) {
-        self.last = Instant::now();
+        self.last = scheduler::now();
         self.took = Duration::ZERO;
         self.failed = false;
         self.watch.reset();
@@ -112,19 +114,19 @@ impl RescanState {
 
     /// Make the next frame start a scan (the add-ons' writer ended a batch of notes, EXT-118; the tests).
     pub(super) fn due_now(&mut self) {
-        self.last = Instant::now() - self.interval() - Duration::from_millis(1);
+        self.last = scheduler::now() - self.interval() - Duration::from_millis(1);
     }
 
     /// The last scan began `ago` ago.
     #[cfg(test)]
     pub(super) fn age(&mut self, ago: Duration) {
-        self.last = Instant::now() - ago;
+        self.last = scheduler::now() - ago;
     }
 
     /// Make the next scan wait for its time again.
     #[cfg(test)]
     pub(super) fn postpone(&mut self) {
-        self.last = Instant::now();
+        self.last = scheduler::now();
     }
 
     #[cfg(test)]
@@ -176,7 +178,7 @@ impl ShaleApp {
                 Err(_) => self.rescan.flight = None,
             }
         }
-        if self.rescan.flight.is_some() || (self.rescan.last.elapsed() <= self.rescan.interval() && !self.rescan.watch.is_due()) {
+        if self.rescan.flight.is_some() || (scheduler::now().saturating_duration_since(self.rescan.last) <= self.rescan.interval() && !self.rescan.watch.is_due()) {
             return;
         }
         let Some(v) = self.vault.as_ref() else { return };
@@ -184,7 +186,7 @@ impl ShaleApp {
         let Some(task) = self.busy.begin_listed_after(VAULT_RESCAN, "Reading the vault folder…", LISTED_AFTER) else { return };
         let runner = self.rescan.runner.clone();
         let ctx = ctx.clone();
-        self.rescan.last = Instant::now();
+        self.rescan.last = scheduler::now();
         self.rescan.watch.scan_started();
         self.rescan.flight = Some(Flight { uid, _task: task, rx: jobs::spawn(move || runner(input, probes), move || ctx.request_repaint()) });
     }
