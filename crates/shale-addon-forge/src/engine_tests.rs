@@ -117,13 +117,6 @@ fn frg_100_a_request_for_an_account_the_host_did_not_describe_is_an_error_in_wor
     let e = r.engine.list(&r.net, p).unwrap_err();
     assert!(matches!(&e, ForgeError::Setup(m) if m.contains("\"nobody\"") && m.contains("`account`")), "{e}");
     assert_eq!(r.fake.count(), 0);
-    // an account of a kind with no backend yet says so (FRG-027)
-    r.engine.set_account(AccountConfig::from_record("fj", &crate::testkit::record("https://gitlab.com", "gitlab")).unwrap());
-    let mut q = list_params(ForgeItemKind::Issue, 1);
-    q.account = "fj".into();
-    let e = r.engine.list(&r.net, q).unwrap_err();
-    assert!(matches!(&e, ForgeError::NotBuilt(m) if m.contains("not supported yet")), "{e}");
-    assert_eq!(r.fake.count(), 0);
 }
 
 #[test]

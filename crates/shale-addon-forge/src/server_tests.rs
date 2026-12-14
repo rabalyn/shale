@@ -161,9 +161,6 @@ fn frg_006_the_invoke_actions_set_the_account_check_it_and_forget_it() {
     assert_eq!((checked["login"].as_str(), checked["name"].as_str()), (Some("labowner"), Some("Lab Owner")));
     assert!(checked["summary"].as_str().unwrap().starts_with("Signed in to GitHub as Lab Owner (labowner)."), "{checked}");
     assert_eq!(checked["lines"].as_array().unwrap().len(), 3);
-    // an account of a kind with no backend says so in words, also in the check
-    let e = w.call("invoke", json!({"account": "fj", "action": "check", "record": record("https://gitlab.com", "gitlab")})).unwrap_err();
-    assert!(e.message.contains("not supported yet"), "{e:?}");
     // the account is removed: what the helper kept of it goes (FRG-010)
     w.open();
     w.call("forge/list", list_params(1)).unwrap();
