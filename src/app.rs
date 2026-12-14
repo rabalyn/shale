@@ -276,6 +276,9 @@ mod sinks;
 mod sinks_rows_tests;
 mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
+mod book_asks;
+#[cfg(test)]
+mod book_asks_tests;
 #[cfg(test)]
 mod handover_tests;
 pub(crate) mod history;
@@ -805,6 +808,8 @@ pub struct ShaleApp {
     pub search: SearchBox,
     /// the thread that searches for the picker and the sidebar (QUERY-014)
     pub search_worker: crate::search_all::SearchWorker,
+    /// the vocabulary of the vault for the lists of the front matter in the editor (EDIT-310)
+    pub front_hub: crate::front_assist::Hub,
     /// the query blocks of the notes on show and their searches (QUERY-034)
     pub query_blocks: crate::query_block::store::Store,
     /// the Kanban boards view: the open board, the selected card and the peek (BOARD-007)
@@ -977,6 +982,45 @@ pub(crate) fn toast_life() -> Duration {
 /// it, for opening a room and for Back and Forward (CHAT-109, NAV-062).
 fn chat_in_chat(from: &View, to: &View) -> bool {
     from.is_chat() && to.is_chat()
+}
+
+/// The places the data usage dialog lists: the user's folders, or temporary ones for tests and screenshots.
+fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &Path, calendar_dir: &Path, recovery_root: &Path) -> crate::data_usage::Places {
+    if persist {
+        crate::data_usage::Places {
+            pictures: social_dir.to_path_buf(),
+            web_pictures: crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("web-pictures"),
+            post_index: Some(crate::social::post_index::default_path()),
+            mail_root: mail_root.to_path_buf(),
+            debug_log: crate::config::input_log_path(),
+            calendars: calendar_dir.to_path_buf(),
+            calendar_trash: crate::calendar::store::default_trash_dir(),
+            recovery: recovery_root.to_path_buf(),
+            history: crate::git::history::default_root(),
+            cleanup_file: crate::data_usage::cleanup::default_path(),
+            typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
+            mermaid: crate::mermaid::fonts::cache_home(),
+            vault: None,
+            addons: vec![],
+            linked: Default::default(),
+            matrix_root: crate::extension::chat::accounts_root(),
+        }
+    } else {
+        let mut places = crate::data_usage::Places {
+            pictures: social_dir.to_path_buf(),
+            post_index: None,
+            mail_root: mail_root.to_path_buf(),
+            calendars: calendar_dir.to_path_buf(),
+            calendar_trash: calendar_dir.join(".calendar-trash"),
+            recovery: recovery_root.to_path_buf(),
+            ..crate::data_usage::Places::in_folder(&crate::userdirs::temp_dir().join(format!("shale-usage-{tag}-{n}")))
+        };
+        // screenshots name a data folder to show (SHALE_FAKE_DATA_DIR); nothing is written there
+        if let Some(d) = std::env::var_os("SHALE_FAKE_DATA_DIR") {
+            places.history = PathBuf::from(d).join("shale").join("history");
+        }
+        places
+    }
 }
 
 impl ShaleApp {
@@ -1208,41 +1252,7 @@ impl ShaleApp {
                 let _ = std::fs::remove_dir_all(d);
             }
         }
-        let places = if persist {
-            crate::data_usage::Places {
-                pictures: social_dir.clone(),
-                web_pictures: crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("web-pictures"),
-                post_index: Some(crate::social::post_index::default_path()),
-                mail_root: mail_root.clone(),
-                debug_log: crate::config::input_log_path(),
-                calendars: calendar_dir.clone(),
-                calendar_trash: crate::calendar::store::default_trash_dir(),
-                recovery: recovery_root.clone(),
-                history: crate::git::history::default_root(),
-                cleanup_file: crate::data_usage::cleanup::default_path(),
-                typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
-                mermaid: crate::mermaid::fonts::cache_home(),
-                vault: None,
-                addons: vec![],
-                linked: Default::default(),
-                matrix_root: crate::extension::chat::accounts_root(),
-            }
-        } else {
-            let mut places = crate::data_usage::Places {
-                pictures: social_dir.clone(),
-                post_index: None,
-                mail_root: mail_root.clone(),
-                calendars: calendar_dir.clone(),
-                calendar_trash: calendar_dir.join(".calendar-trash"),
-                recovery: recovery_root.clone(),
-                ..crate::data_usage::Places::in_folder(&crate::userdirs::temp_dir().join(format!("shale-usage-{tag}-{n}")))
-            };
-            // screenshots name a data folder to show (SHALE_FAKE_DATA_DIR); nothing is written there
-            if let Some(d) = std::env::var_os("SHALE_FAKE_DATA_DIR") {
-                places.history = PathBuf::from(d).join("shale").join("history");
-            }
-            places
-        };
+        let places = data_places(persist, &tag, n, &social_dir, &mail_root, &calendar_dir, &recovery_root);
         // the versions that ran on this computer, and what the notes open with after an update; windows that keep nothing never read the file (UPD-032)
         let release_notes = match persist.then(crate::release_notes::store::path).flatten() {
             Some(path) => crate::release_notes::ReleaseNotes::start(path, crate::update::CURRENT, fresh_install, cfg.updates.release_notes, crate::time::now()),
@@ -1260,7 +1270,7 @@ impl ShaleApp {
             vdata: crate::vault_state::VaultData::default(),
             history: Default::default(),
             thread: Default::default(),
-            sync: sync::SyncState::with_managed(crate::git::install_ui::ManagedState::new(persist, &tag)),
+            sync: sync::SyncState::with_managed(crate::git::install_ui::ManagedState::new(persist, &tag).selecting_when(config_kept)),
             vault: None,
             vault_load: vault_load::VaultLoad::new(persist.then(crate::instance::default_dir)),
             vault_lock: None,
@@ -1280,6 +1290,7 @@ impl ShaleApp {
             tree: FileTree::default(),
             search: SearchBox::default(),
             search_worker: Default::default(),
+            front_hub: Default::default(),
             query_blocks: Default::default(),
             boards: Default::default(),
             keymap_view: Default::default(),
@@ -3406,6 +3417,7 @@ impl ShaleApp {
         if !drawing {
             // the note's own `numbered-headings:` decides for the note, and the dialog says so (BOOK-033)
             dialog.numbering_property = crate::markdown::numbered_headings_property(&self.note_text(rel));
+            dialog.book_warnings = crate::pdf::book::warnings(v, rel.parent().unwrap_or(Path::new("")), Some(rel));
         }
         if !drawing {
             // the dialog says which fonts the note gets (PDF-019), so the fonts are looked up (JOB-040)
@@ -3478,7 +3490,10 @@ impl ShaleApp {
         let engine = if noted.is_some() || last.latex { ExportEngine::Latex } else { ExportEngine::Builtin };
         let prefer = noted.or_else(|| (!last.set.is_empty()).then(|| (last.set.clone(), last.kind.clone())));
         let tex = crate::pdf::tex::dialog::TexExport::for_folder(&v.root, title, &text, prefer);
-        Some(crate::pdf::export_dialog::ExportDialog::new(dir.to_path_buf(), false, name, opts, path).with_book(book).with_latex(tex, engine).with_busy(&self.busy))
+        let warnings = crate::pdf::book::warnings(v, dir, None);
+        let mut d = crate::pdf::export_dialog::ExportDialog::new(dir.to_path_buf(), false, name, opts, path).with_book(book).with_latex(tex, engine).with_busy(&self.busy);
+        d.book_warnings = warnings;
+        Some(d)
     }
 
     /// Lay a folder's book out as a job (BOOK-010).
@@ -3691,7 +3706,7 @@ impl ShaleApp {
                 crate::pdf::tex::board::write_board(&crate::pdf::tex::board::BoardRequest { vault: v, board: &board, opts: &d.opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
             }
             Some(book) => {
-                let plan = crate::pdf::book::plan_with(v, &book.folder, d.opts.include_books)?;
+                let plan = crate::pdf::book::plan_ordered(v, &book.folder, d.opts.include_books, &book.order)?;
                 let opts = crate::pdf::export::ExportOptions { thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
                 crate::pdf::tex::book::write_book(&crate::pdf::tex::book::BookRequest { vault: v, plan: &plan, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
             }

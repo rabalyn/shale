@@ -27,19 +27,14 @@ pub fn is_template_note(rel: &Path) -> bool {
 
 /// The help of a template note of the vault at `root`.
 pub(crate) fn aid(root: &Path) -> Arc<dyn TemplateAid> {
-    Arc::new(Aid { root: root.to_path_buf(), values: Values { root: root.to_path_buf() } })
+    Arc::new(Aid { values: Values { root: root.to_path_buf() } })
 }
 
 struct Aid {
-    root: PathBuf,
     values: Values,
 }
 
 impl TemplateAid for Aid {
-    fn root(&self) -> &Path {
-        &self.root
-    }
-
     fn sources(&self) -> Vec<&dyn Source> {
         Vec::from([&Names as &dyn Source, &Letters, &Prompts, &Keys, &self.values])
     }

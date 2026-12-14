@@ -641,7 +641,7 @@ fn blocks_are_found_line_by_line_by_the_rules_of_the_reading_view() {
     assert_eq!(blocks[3], Block::Quote(vec![QuoteLine { depth: 2, text: "deep".into() }, QuoteLine { depth: 1, text: "shallow".into() }]));
     assert_eq!(blocks[4], Block::Rule);
     assert_eq!(blocks[5], Block::Code { lang: "js".into(), lines: vec!["code".into()] });
-    assert!(matches!(&blocks[6], Block::Embed(l) if l.target == "a.png") && matches!(&blocks[7], Block::Para(p) if p == &vec!["text ![[b.png]] inline".to_string()]), "{blocks:?}");
+    assert!(matches!(&blocks[6], Block::Embed(l) if l.target == "a.png") && matches!(&blocks[7], Block::Para(p) if p == &vec![crate::pdf::blocks::ParaLine::from("text ![[b.png]] inline")]), "{blocks:?}");
 }
 
 // spec: TEX-012

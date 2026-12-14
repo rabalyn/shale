@@ -30,11 +30,11 @@ fn pal_007_the_app_lists_its_own_commands_each_where_it_makes_sense() {
     // the editor has the keyboard: the commands of the editor
     w.app.focus_editor();
     w.hl.frames(&mut w.app, 3);
-    assert_eq!(shale_ids(&w), ["shale:note.rename", "shale:folder.new", "shale:settings.tab", "shale:graph.new", "shale:note.fold_all", "shale:note.unfold_all"]);
+    assert_eq!(shale_ids(&w), ["shale:note.rename", "shale:folder.new", "shale:settings.tab", "shale:graph.new", "shale:group.insert", "shale:note.fold_all", "shale:note.unfold_all"]);
     // and a selection: the commands that need one
     select_the_start_of_the_note(&mut w);
     assert!(w.app.palette_context(w.hl.ctx()).selection);
-    assert_eq!(shale_ids(&w).len(), 8, "{:?}", shale_ids(&w));
+    assert_eq!(shale_ids(&w).len(), 9, "{:?}", shale_ids(&w));
     // no note open: no command about a note
     w.app.show_view(crate::app::View::Keymap, false);
     w.hl.frames(&mut w.app, 3);

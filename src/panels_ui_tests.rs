@@ -898,7 +898,9 @@ fn set_002_settings_open_on_a_short_page() {
     for hidden in ["Show line numbers in the editor", "Readable line length", "Git sync", "Troubleshooting", "Data usage…"] {
         assert!(!shown.iter().any(|(_, l, _)| l == hidden), "{hidden:?} is not on the first page");
     }
-    let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
+    // a text that wraps is in the list twice, as the whole text and as its first row, in no fixed order: its rect is the union of both,
+    // so the height is that of the page and not of whichever came first (#1316: a change of the header changed the order, not the page)
+    let rect = |l: &str| shown.iter().filter(|(_, t, _)| t.starts_with(l)).map(|x| x.2).reduce(|a, b| a.union(b)).unwrap_or_else(|| panic!("no {l:?}"));
     let height = rect("Type [[p followed").bottom() - rect("Vault folder").top();
     // 200 points before the raster of NAV-042 (more room between the lines and the items)
     // (plus one line for each of the two boxes of the start screen and the file dialog, #686, #690)
@@ -906,10 +908,11 @@ fn set_002_settings_open_on_a_short_page() {
     // (and one for the Add address book button, #834)
     // (and one for the Addons folder field, #890: its example is on the hover and under the field only while it is edited; the Move now row only after a run;
     // the page was 474.4 points with the section's heading, hint and example, about 114 more than before; limit 360 plus one line, measured at the batch run: 390.4)
-    assert!(height < 395.0, "the first page is {height} points high");
+    // (measured to the bottom of the last text, which wraps into a second line at this width: 408.4, the 390.4 above plus that line)
+    assert!(height < 413.0, "the first page is {height} points high");
     p.app.open_settings(SettingsTab::Editor);
     let shown = p.look(Show::Modals);
-    let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
+    let rect = |l: &str| shown.iter().filter(|(_, t, _)| t.starts_with(l)).map(|x| x.2).reduce(|a, b| a.union(b)).unwrap_or_else(|| panic!("no {l:?}"));
     assert!(rect("The colours of the toolbar").bottom() - rect("Cursor while typing").top() > 300.0, "the editor page is the long one");
 }
 

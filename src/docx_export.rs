@@ -14,6 +14,7 @@ pub mod look;
 mod package;
 mod reference;
 mod thesis;
+mod webp;
 mod xml;
 
 #[cfg(test)]
@@ -341,14 +342,17 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let width = reference::text_width(&template, &job.look);
     // the diagrams of the note as pictures of the work folder (MERM-013), then the text pandoc reads
     let note = diagram::embed(&note, &job.note, &work, width, &mut outside, &job.web_warnings);
+    // the WebP pictures as PNG files of the work folder, which pandoc searches before the vault (DOCX-025)
+    let note = webp::as_png(&note, &job.root, &work);
     write("note.md", note.as_bytes())?;
     // the vault for its pictures (vetted by the filter, SEC-038), the folder of the web pictures Shale wrote, and the work folder, the only one pandoc writes in (SEC-060)
     let home = work.path().join("home");
     std::fs::create_dir(&home).map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let policy = crate::sandbox::policies::pandoc_export(&job.pandoc, &job.root, &[crate::web_images::job_dir()], work.path(), job.timeout);
+    let resources = std::env::join_paths([work.path(), job.root.as_path()]).unwrap_or_else(|_| job.root.clone().into_os_string());
     let setup = |cmd: &mut std::process::Command| {
         crate::sandbox::policies::private_home(cmd, &home);
-        cmd.args(args(&work.path().join("note.md"), &work.path().join("filter.lua"), &job.root, &work.path().join("reference.docx"), width, &out, job.toc)).current_dir(work.path());
+        cmd.args(args(&work.path().join("note.md"), &work.path().join("filter.lua"), Path::new(&resources), &work.path().join("reference.docx"), width, &out, job.toc)).current_dir(work.path());
         cmd.args(media_args(&outside));
         if let Some(t) = &job.thesis {
             cmd.args(thesis::args(t, work.path()));

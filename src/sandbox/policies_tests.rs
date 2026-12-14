@@ -709,3 +709,24 @@ fn ext_069_a_helper_does_not_read_the_volumes_folder_of_macos() {
     assert!(!kept.iter().any(|r| r == Path::new("/Volumes")));
     assert!(kept.iter().any(|r| r == Path::new("/System")) && kept.iter().any(|r| r == Path::new("/Users/ann/bin")), "everything else stays: {kept:?}");
 }
+
+// spec: MEDIA-032
+#[test]
+fn media_032_a_probe_and_a_thumbnail_have_a_cpu_budget_and_every_run_an_address_space_budget_and_no_file() {
+    for run in [MediaRun::Probe, MediaRun::Thumbnail] {
+        let b = media_budget(run);
+        assert_eq!(b.cpu_secs, Some(MEDIA_ONE_SHOT_CPU_SECS), "{run:?}");
+        assert_eq!(MEDIA_ONE_SHOT_CPU_SECS, 10);
+        assert_eq!(b.address_space, Some(4 << 30), "{run:?}");
+        assert_eq!(b.file_size, Some(0), "{run:?}");
+    }
+    let play = media_budget(MediaRun::Playback);
+    assert_eq!(play.cpu_secs, None, "a playback has no CPU limit");
+    assert_eq!(play.address_space, Some(8 << 30));
+    assert_eq!(play.file_size, Some(0));
+    for run in [MediaRun::Probe, MediaRun::Thumbnail, MediaRun::Playback] {
+        let p = media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4"), run);
+        let want = media_budget(run);
+        assert_eq!((p.budget.cpu_secs, p.budget.file_size, p.budget.address_space), (want.cpu_secs, want.file_size, want.address_space), "{run:?}");
+    }
+}

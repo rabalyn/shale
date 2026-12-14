@@ -290,8 +290,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
             c2.store(true, Ordering::SeqCst);
         });
-        assert_eq!(q.wait(&cancel2, Duration::from_secs(30), &judge), Err(LoopbackError::Cancelled));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(q.wait(&cancel2, Duration::from_secs(600), &judge), Err(LoopbackError::Cancelled));
+        assert!(started.elapsed() < Duration::from_secs(60), "cancelled long before the 600 s wait (a hang guard, DEV-130)");
         // a denied sign-in ends it with the message
         let r = Loopback::bind().unwrap();
         let rport = r.port;

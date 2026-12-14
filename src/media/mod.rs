@@ -22,6 +22,7 @@ pub mod linked;
 pub mod look;
 pub mod output;
 pub mod outside;
+pub mod picture_file;
 pub mod player;
 pub mod shared_edit;
 #[cfg(test)]

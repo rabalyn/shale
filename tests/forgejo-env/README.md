@@ -1,7 +1,7 @@
 # Forgejo test environment
 
 A real Forgejo (SQLite) in one container, for the server path of the sync wizard (SYNC-066, rabalyn/shale#469).
-It listens on `127.0.0.1:13000` (web and API) and `127.0.0.1:13022` (Forgejo's built-in SSH server, SYNC-081) only, has
+It listens on `127.0.0.1:13000` (web and API, plain http), `127.0.0.1:13443` (the same over HTTPS, see below) and `127.0.0.1:13022` (Forgejo's built-in SSH server, SYNC-081) only, has
 no registration and no mail, Actions enabled (no runner unless a test starts one, see below), and one seeded administrator: user `shale`, password `shale-forgejo-test-1` (a test account of a throw-away server). The tests make
 their own access tokens through the API (`POST /api/v1/users/shale/tokens`).
 
@@ -38,6 +38,20 @@ What the suite checks (`src/gitsync/wizard/forgejo_env_tests.rs`, fixtures in `s
   built: the page, the LFS file itself (not its pointer), the Pagefind index, the atomic swap, and that a press with nothing new builds nothing.
   The first run builds the image (a few minutes), and the workflow downloads Hugo and Pagefind from GitHub, as it would on a server.
   `forgejo-env.sh job-log <owner/repo>` prints the jobs' log (needs `zstd`); the test prints it when a run fails.
+
+**HTTPS with the stack's own CA** (DEV-170, #1034): SYNC-004 allows plain `http://` for localhost only, so a wizard scenario of the UI tests
+(`tests/ui/sync.conf`), which reaches the stack as `forgejo`, needs HTTPS. `up` runs `setup-certs.sh` (the recipe of the mail and CalDAV stacks: a
+throw-away CA and a certificate for `localhost`, `forgejo` and `127.0.0.1` into `tests/forgejo-env/certs/`, git-ignored, never committed;
+delete the folder when you are done) and starts a second container, `tls` (`httpd`, `httpd-tls.conf`), in Forgejo's network namespace: it
+answers HTTPS on `3443` (`127.0.0.1:13443` on the host, `forgejo:3443` in the fence) and hands everything to Forgejo's plain port. The plain
+`13000` stays, so the `forgejo_env` suite, the publish tests and the runner below need no change. The fence mounts `certs/ca.crt` at
+`/certs/forgejo/ca.crt`; a scenario trusts it with `env = SSL_CERT_FILE=/certs/forgejo/ca.crt GIT_SSL_CAINFO=/certs/forgejo/ca.crt` (curl and git). Never trust this CA for anything else.
+
+**`add-key`** (DEV-170): `forgejo-env.sh add-key` registers the public key that a window of the UI tests made, for the account `shale`
+(what a person does on the server's "SSH keys" page). It takes nothing from its command line: it reads
+`$SHALE_UI_SERVER_DIR/home/.ssh/shale_*.pub` (the runner sets the variable for a command a scenario prepared with
+`server = <name> forgejo add-key`; the scenario's `env = HOME=/server/home` puts the wizard's key there) and sends the one `ssh-ed25519` line
+without its comment. A different shape is exit 2; no key, or a server that refuses it, is exit 1. `tests/forgejo_env_files.rs` tests it with a stand-in `curl`.
 
 **The seeded repository** (DEV-109, #962): `up` also makes the private repository `shale/ui-sync` with two commits on `main`
 (`Alpha.md`, "A note on the server", then `Second.md`, "A second note on the server") through the API, so the UI tests

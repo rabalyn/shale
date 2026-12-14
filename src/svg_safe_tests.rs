@@ -146,3 +146,16 @@ fn sec_097_a_link_in_the_folder_that_leads_out_of_it_is_not_followed() {
     std::os::unix::fs::symlink(vault.join("p.png"), vault.join("inside.png")).unwrap();
     assert!(shows(&with_image("inside.png"), Some(&vault)));
 }
+
+// spec: SEC-097
+#[test]
+fn sec_097_a_picture_file_of_exactly_the_cap_is_read_and_one_byte_more_is_not() {
+    let dir = test_dir::TestDir::new("svg-cap");
+    let cap = crate::limits::MAX_DECODED_BYTES;
+    // a sparse file of zeros: nothing like 64 MiB is written
+    std::fs::File::create(dir.join("a.png")).unwrap().set_len(cap as u64).unwrap();
+    let bytes = read_below(&dir, "a.png").expect("a file of exactly the cap is read");
+    assert_eq!(bytes.len(), cap);
+    std::fs::File::create(dir.join("a.png")).unwrap().set_len(cap as u64 + 1).unwrap();
+    assert!(read_below(&dir, "a.png").is_none(), "one byte more is refused");
+}

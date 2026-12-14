@@ -43,7 +43,7 @@ fn edit_295_the_list_opens_in_a_template_note_and_not_in_another_note() {
     let mut assist = crate::link_assist::LinkAssist::new(eframe::egui::Id::unique("tpl-295"));
     assert!(assist.template.aid().is_none(), "a note starts without the lists");
     assist.template.set(Some(root), assist::aid);
-    assert!(assist.template.aid().is_some_and(|a| a.sources().len() == 5 && a.root() == root));
+    assert!(assist.template.aid().is_some_and(|a| a.sources().len() == 5));
     assist.template.set(None, assist::aid);
     assert!(assist.template.aid().is_none(), "another note has none: `{{` opens nothing there");
     assert!(crate::link_assist::LinkAssist::for_text(eframe::egui::Id::unique("tpl-295-text")).template.aid().is_none(), "the box that only takes text has none");

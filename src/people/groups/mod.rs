@@ -20,6 +20,6 @@ pub use change::Change;
 pub use model::is_group;
 
 #[cfg(test)]
-mod tests;
+mod groups_tests;
 #[cfg(test)]
 mod ui_tests;

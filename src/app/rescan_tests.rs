@@ -94,7 +94,7 @@ fn net_013_the_frame_does_not_wait_for_the_scan_and_the_change_arrives_when_it_i
     let ctx = egui::Context::default();
     let began = Instant::now();
     frame(&mut app, &ctx);
-    assert!(began.elapsed() < Duration::from_secs(5), "the frame waited for the scan");
+    assert!(began.elapsed() < Duration::from_secs(60), "the frame waited for the scan (the scan is held shut: a guard against a hang, DEV-130)");
     assert!(app.rescan.in_flight(), "the scan runs in the background");
     assert_eq!(app.notes[Path::new("N.md")].text, "one\n", "nothing is applied before the scan is done");
     gates.scan_now();

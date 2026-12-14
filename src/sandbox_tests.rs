@@ -521,6 +521,33 @@ fn sec_060_a_program_that_starts_in_a_hidden_root_works_in_its_folder_again_and_
 
 // spec: SEC-060
 #[test]
+fn sec_060_a_place_reached_through_a_link_below_a_hidden_root_works_under_the_name_it_was_given() {
+    if !can_hide() {
+        return;
+    }
+    let d = desktop("sandbox-link");
+    let (home, outside) = (d.dir.join("h"), d.dir.join("outside"));
+    std::fs::create_dir_all(home.join("target/work")).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("f.txt"), "f").unwrap();
+    // an absolute link to a folder of the same root, a relative one, a link to a link, and a link out of the root
+    std::os::unix::fs::symlink(home.join("target"), home.join("abs")).unwrap();
+    std::os::unix::fs::symlink("target", home.join("rel")).unwrap();
+    std::os::unix::fs::symlink("rel", home.join("chain")).unwrap();
+    std::os::unix::fs::symlink(&outside, home.join("out")).unwrap();
+    for through in ["abs", "rel", "chain"] {
+        let work = home.join(through).join("work");
+        let policy = Policy { write: vec![work.clone()], unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
+        let file = work.join(format!("{through}.txt"));
+        assert!(attempt(&policy, &format!("write:{}", file.display())).0, "{through}: the write folder is there under the name it was given");
+        assert!(home.join("target/work").join(format!("{through}.txt")).exists(), "{through}: written in the real folder");
+    }
+    let policy = Policy { read: vec![home.join("out")], unix_sockets: vec![d.allowed.clone()], ..Policy::default() };
+    assert!(attempt(&policy, &format!("read:{}", home.join("out/f.txt").display())).0, "a link that leads out of the root is there too");
+}
+
+// spec: SEC-060
+#[test]
 fn sec_060_the_policy_of_a_remote_operation_reaches_the_askpass_channel_and_the_agent_and_no_other_socket() {
     if !can_hide() {
         return;

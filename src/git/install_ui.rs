@@ -143,6 +143,14 @@ impl ManagedState {
         ManagedState { data, path_var: std::env::var_os("PATH"), select: persist, checks: persist, os_release, ..Default::default() }
     }
 
+    /// A script run of the UI tests that keeps its settings file (DEV-101, `config =`) selects its git like a real window, so that
+    /// git gets Shale's askpass helper and the sign-ins of the wizard work with a token (SYNC-054, SYNC-110, #1034); it still
+    /// checks nothing by itself and keeps its temporary data folder.
+    pub fn selecting_when(mut self, config_kept: bool) -> ManagedState {
+        self.select |= config_kept;
+        self
+    }
+
     /// Tests: a state with this data folder, `PATH` and sources.
     #[cfg(test)]
     pub(crate) fn for_test(data: PathBuf, path_var: Option<OsString>, sources: Sources, platform: Platform) -> ManagedState {

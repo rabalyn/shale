@@ -262,6 +262,11 @@ section of Settings → Keybindings that holds them.
   tags that match, best match first: `#prj` finds `projects/shale`, nested tags included; ↑/↓ or
   Ctrl+J/Ctrl+K choose, Enter, Tab or a click picks, Esc closes. Nothing opens in code, in a link, in
   a URL or on a heading (EDIT-120).
+- In the properties at the top of any note the same list completes the property names (the vault's, most used first, then the
+  book and export ones and the fields of the LaTeX kind the note names) and their values: the notes and folders not yet in
+  `order:`, the `set/kind` pairs for `latex-template:`, the vault's `.bib` files for `bibliography:`, the choices of a template
+  field, the known words of `citation-style`, `language`, `float-numbering` and `thesis-part`, and the values other notes have
+  (EDIT-310 to EDIT-314, #1295).
 - At the start of a quote line, `[!` lists the callout types (the built-in ones with their aliases, the
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
@@ -427,7 +432,8 @@ section of Settings → Keybindings that holds them.
   `export: false`), a folder note (`index.md`, `README.md`, the note named like the folder, or
   `folder-note: true`) introduces a folder, the reading order is its `order:` list, else the order of its
   links, then the rest by name with numbers by value. The dialog has a folded **Reading order** to check the
-  tree; the export is a background job with Cancel.
+  tree, which can be reordered by drag and drop or Alt+Up/Down and saved as the folder note's `order:` (BOOK-037, BOOK-038), and
+  warns about a note with book properties that is not its folder's note or a missing `.bib` file (BOOK-034, BOOK-035); the export is a background job with Cancel.
   `shale export pdf <folder> -o <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
