@@ -66,6 +66,7 @@ mod calendar;
 mod callout;
 mod caption;
 mod carousel;
+mod charsets;
 mod chat;
 mod cite_assist;
 mod cli;

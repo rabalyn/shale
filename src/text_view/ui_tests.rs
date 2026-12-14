@@ -38,6 +38,10 @@ impl W {
         std::fs::write(dir.join("plain.txt"), "hello\n").unwrap();
         std::fs::write(dir.join("crlf.txt"), "\u{feff}a\r\nb\r\n").unwrap();
         std::fs::write(dir.join("ctrl.txt"), b"a\x1bb\n").unwrap();
+        std::fs::write(dir.join("zw.txt"), "a\u{200b}b\n").unwrap();
+        std::fs::write(dir.join("latin.txt"), b"caf\xe9\n").unwrap();
+        std::fs::write(dir.join("mac.txt"), b"one\rtwo\r").unwrap();
+        std::fs::write(dir.join("mac2.txt"), b"one\rtwo\r").unwrap();
         std::fs::write(dir.join("utf16.txt"), [&[0xff, 0xfe][..], &"hi\n".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>()].concat()).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.live_preview = true;
@@ -243,12 +247,12 @@ fn edit_308_crlf_and_the_byte_order_mark_are_kept_as_found() {
 
 // spec: EDIT-308, EDIT-204, VAULT-062, SEC-069
 #[test]
-fn edit_308_a_file_over_the_limit_in_utf16_or_with_control_characters_stays_read_only_and_says_why() {
+fn edit_308_a_file_over_the_limit_or_with_control_or_invisible_characters_stays_read_only_and_says_why() {
     let mut w = W::new("readonly", "# Host\n");
     let big = "x".repeat(file::MAX_BYTES + 10) + "\n";
     std::fs::write(w.dir.join("big.txt"), &big).unwrap();
     w.app.rescan();
-    for (rel, why) in [("big.txt", "Only the first 2.0 MiB"), ("utf16.txt", "it is UTF-16"), ("ctrl.txt", "it has control or invisible characters")] {
+    for (rel, why) in [("big.txt", "Only the first 2.0 MiB"), ("zw.txt", "it has control or invisible characters"), ("ctrl.txt", "it has control or invisible characters")] {
         w.open_text(rel);
         assert!(w.app.text_tabs.get(Path::new(rel)).is_some_and(|t| t.doc.is_none()), "{rel} has no buffer");
         w.hl.frames(&mut w.app, 2);
@@ -305,4 +309,89 @@ fn edit_308_a_change_outside_is_reloaded_and_one_that_meets_unsaved_edits_is_a_c
     assert_eq!(std::fs::read_to_string(w.dir.join(&copies[0])).unwrap(), "changed outside\nmine\n", "my version is in the copy");
     assert_eq!(w.doc("plain.txt").text, "theirs, longer than before\n", "the buffer takes the other version");
     assert!(!w.doc("plain.txt").dirty && !w.app.toasts.is_empty(), "the person is told");
+}
+
+// spec: EDIT-308, VAULT-062
+#[test]
+fn edit_308_utf16_and_windows_1252_files_are_edited_and_saved_in_their_own_encoding_and_the_status_line_names_it() {
+    let mut w = W::new("charsets", "# Host\n");
+    w.open_text("utf16.txt");
+    assert!(w.painted("UTF-16 LE"), "{:?}", w.hl.text);
+    w.append("utf16.txt", "x");
+    w.app.save_text(Path::new("utf16.txt"));
+    assert_eq!(w.on_disk("utf16.txt"), crate::charsets::Charset::encode_utf16("hi\nx", true));
+    w.open_text("latin.txt");
+    w.shows("café");
+    assert!(w.painted("Windows-1252"), "{:?}", w.hl.text);
+    w.append("latin.txt", "\u{20ac}");
+    w.app.save_text(Path::new("latin.txt"));
+    assert_eq!(w.on_disk("latin.txt"), b"caf\xe9\n\x80", "the euro sign is a byte of Windows-1252");
+}
+
+// spec: EDIT-308, VAULT-062
+#[test]
+fn edit_308_reopening_in_another_encoding_and_a_character_the_set_cannot_hold_with_the_offer_to_save_as_utf8() {
+    let mut w = W::new("reopen", "# Host\n");
+    w.open_text("latin.txt");
+    let abs = w.dir.join("latin.txt");
+    w.app.vdata.state.text_charsets.insert("latin.txt".into(), "ISO-8859-1".into());
+    w.app.text_tabs.get_mut(Path::new("latin.txt")).unwrap().reopen(&abs, Some(crate::charsets::Charset::Latin1));
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.painted("ISO-8859-1"), "{:?}", w.hl.text);
+    assert_eq!(w.doc("latin.txt").text, "café\n");
+    w.append("latin.txt", "\u{20ac}");
+    w.app.save_text(Path::new("latin.txt"));
+    assert_eq!(w.on_disk("latin.txt"), b"caf\xe9\n", "nothing is written");
+    assert_eq!(w.doc("latin.txt").blocked, Some(('\u{20ac}', 2)));
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.painted("on line 2 is not in ISO-8859-1") && w.painted("Save as UTF-8"), "{:?}", w.hl.text);
+    let button = w.hl.find_label(&mut w.app, "Save as UTF-8");
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.on_disk("latin.txt"), "café\n\u{20ac}".as_bytes(), "the file is UTF-8 now");
+    assert!(w.painted("UTF-8"));
+}
+
+// spec: EDIT-308, SEC-069
+#[test]
+fn edit_308_a_classic_mac_file_is_asked_about_and_both_answers_work_and_keep_is_stored_for_the_file() {
+    let mut w = W::new("cr", "# Host\n");
+    w.open_text("mac.txt");
+    assert_eq!(w.doc("mac.txt").text, "one\ntwo\n", "lines, no pictures of a carriage return");
+    assert!(w.painted("CR (classic Mac)") && w.painted("Convert to"), "{:?}", w.hl.text);
+    // convert: takes effect at the next save, which marks the file edited
+    let button = w.hl.find_label(&mut w.app, "Convert");
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.doc("mac.txt").dirty && w.painted("Edited"));
+    assert_eq!(w.on_disk("mac.txt"), b"one\rtwo\r");
+    w.app.save_text(Path::new("mac.txt"));
+    assert_eq!(w.on_disk("mac.txt"), format!("one{0}two{0}", super::edit::NATIVE.chars()).as_bytes());
+    w.hl.frames(&mut w.app, 2);
+    assert!(!w.painted("Convert to"), "asked once");
+    // keep: stored for the file, not asked again, the file is as it was
+    w.open_text("mac2.txt");
+    assert!(w.painted("Convert to"));
+    let button = w.hl.find_label(&mut w.app, "Keep CR");
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.app.vdata.state.keep_line_ends.contains(&"mac2.txt".to_string()));
+    assert!(!w.painted("Convert to") && !w.doc("mac2.txt").dirty);
+    w.append("mac2.txt", "three\n");
+    w.app.save_text(Path::new("mac2.txt"));
+    assert_eq!(w.on_disk("mac2.txt"), b"one\rtwo\rthree\r");
+}
+
+// spec: EDIT-308
+#[test]
+fn edit_308_the_status_line_says_detected_and_a_choice_stored_for_the_file_wins_over_the_detector() {
+    let mut w = W::new("stored", "# Host\n");
+    w.open_text("latin.txt");
+    assert!(w.painted("Windows-1252 (detected)"), "{:?}", w.hl.text);
+    // the menu's answer is kept in the vault's state and read before the file is
+    w.app.vdata.state.text_charsets.insert("conf.yml".into(), "ISO-8859-2".into());
+    w.open_text("conf.yml");
+    let doc = w.doc("conf.yml");
+    assert_eq!((doc.charset, doc.detected), (crate::charsets::Charset::Latin2, false));
+    assert!(w.painted("ISO-8859-2") && !w.painted("ISO-8859-2 (detected)"), "{:?}", w.hl.text);
 }

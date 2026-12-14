@@ -62,7 +62,7 @@ fn vault_061_the_scan_makes_text_files_a_kind_of_their_own_that_is_no_note_and_n
 
 // spec: VAULT-062
 #[test]
-fn vault_062_utf8_with_or_without_a_mark_and_utf16_with_a_mark_are_text_and_nul_bytes_and_other_encodings_are_not() {
+fn vault_062_utf8_with_or_without_a_mark_and_utf16_with_a_mark_are_text_and_nul_bytes_are_not() {
     let plain = text_of(decode("héllo\nwörld\n".as_bytes(), 14));
     assert_eq!((plain.text.as_str(), plain.line_count(), plain.truncated), ("héllo\nwörld\n", 2, false));
     let marked = text_of(decode(b"\xef\xbb\xbfabc", 6));
@@ -80,7 +80,7 @@ fn vault_062_utf8_with_or_without_a_mark_and_utf16_with_a_mark_are_text_and_nul_
     }
     assert_eq!(decode(b"abc\0def", 7), Loaded::NotText, "a NUL byte");
     assert_eq!(decode(b"\xff\xfe\0\0a\0\0\0", 8), Loaded::NotText, "a UTF-32 mark");
-    assert_eq!(decode(b"caf\xe9\n", 5), Loaded::NotText, "Latin-1 is no valid UTF-8");
+    assert_eq!(text_of(decode(b"caf\xe9 \x93x\x94\n", 9)).text, "café “x”\n", "not UTF-8 is read as Windows-1252 (VAULT-062)");
     assert_eq!(decode(b"\xfe\xff\xd8\x00a", 5), Loaded::NotText, "a lone surrogate");
     // a NUL after the first 8 KiB is no sign of a binary: it is shown as a picture of itself
     let mut late = vec![b'a'; SNIFF_BYTES];
@@ -89,7 +89,7 @@ fn vault_062_utf8_with_or_without_a_mark_and_utf16_with_a_mark_are_text_and_nul_
     // a cut file may end in the middle of a character
     let cut = &"aé".as_bytes()[..2];
     assert_eq!(text_of(decode(cut, 10)).text, "a", "cut at a character");
-    assert_eq!(decode(cut, cut.len() as u64), Loaded::NotText, "a whole file that ends so is not text");
+    assert_eq!(text_of(decode(cut, cut.len() as u64)).text, "a\u{c3}", "a whole file that ends so is Windows-1252 text");
 }
 
 // spec: VAULT-062

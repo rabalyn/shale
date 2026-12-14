@@ -37,6 +37,7 @@ calendar feature
 callout shared
 caption shared
 carousel shared
+charsets base
 chat feature
 cite_assist shared
 cli shell

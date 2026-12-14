@@ -2,9 +2,10 @@
 //! extension, edited in place (a file over the limit, in UTF-16 or with characters that are not shown as they are stays
 //! read-only and says why). A link with `#L10` scrolls to the line (LINK-026).
 
-use super::edit::TextDoc;
+use super::edit::{Eol, TextDoc};
 use super::file::{self, Loaded, TextFile};
 use super::paint;
+use crate::charsets::Charset;
 use crate::syntax::Spans;
 use crate::theme;
 use eframe::egui::{self, FontFamily, FontId, RichText, Ui};
@@ -23,6 +24,8 @@ pub struct TextTab {
     pub doc: Option<TextDoc>,
     /// why the file is read-only, when it is
     why: Option<String>,
+    /// the character set the person chose to reopen the file in (EDIT-308)
+    forced: Option<Charset>,
     /// the colours of the buffer, and the hash of the text they were made for
     colours: Option<(u64, Arc<Spans>)>,
 }
@@ -43,12 +46,31 @@ impl TextTab {
 
     /// The buffer is what is on disk: kept when it holds that already (an edit's own save), else read anew.
     pub(super) fn take_disk(&mut self, abs: &Path) {
-        match TextDoc::open(abs) {
+        match TextDoc::open(abs, self.forced) {
             Ok(fresh) if self.doc.as_ref().is_some_and(|d| d.base == fresh.base) => {}
             Ok(fresh) => (self.doc, self.why, self.colours) = (Some(fresh), None, None),
             Err(why) => (self.doc, self.why, self.colours) = (None, Some(why), None),
         }
     }
+
+    /// Read the file again in the character set `set` (`None`: the detector's); unsaved edits are dropped (the menu offers it only
+    /// without any).
+    pub(super) fn reopen(&mut self, abs: &Path, set: Option<Charset>) {
+        self.forced = set;
+        self.doc = None;
+        self.take_disk(abs);
+    }
+}
+
+/// What the status line or the bar above the text asked for.
+enum Act {
+    /// read the file in this set, and remember the choice for the file
+    Reopen(Option<Charset>),
+    SaveUtf8,
+    /// convert the line ends of the file at the next save
+    Convert(Eol),
+    /// keep the file's line ends and do not ask again
+    KeepEnds,
 }
 
 /// The words for a size: `3.4 MiB`.
@@ -106,9 +128,33 @@ fn rows(ui: &mut Ui, file: &TextFile, spans: &Spans, size: f32, scroll_to: Optio
     });
 }
 
-/// The row of the status line and the button for the system's program; whether the button was pressed.
-fn status_row(ui: &mut Ui, tab: &TextTab, loaded: &Loaded) -> bool {
-    let mut open_program = false;
+/// The menu of the character set and line ends: reopen the file in another set, or write it as UTF-8 (EDIT-308).
+fn charset_menu(ui: &mut Ui, tab: &TextTab) -> Option<Act> {
+    let (label, dirty) = match &tab.doc {
+        Some(d) => (format!("{}{} · {}", d.charset.name(), if d.detected { " (detected)" } else { "" }, d.eol_words()), d.dirty),
+        None => ("Encoding".to_string(), false),
+    };
+    let mut act = None;
+    ui.menu_button(RichText::new(label).small(), |ui| {
+        let choices = std::iter::once((None, "Detect the encoding".to_string())).chain(crate::charsets::ALL.into_iter().map(|set| (Some(set), format!("Reopen as {}", set.name()))));
+        for (set, label) in choices {
+            if ui.add_enabled(!dirty, egui::Button::new(label)).on_disabled_hover_text("Save or undo the edits first").clicked() {
+                act = Some(Act::Reopen(set));
+                ui.close();
+            }
+        }
+        if ui.add_enabled(tab.doc.is_some(), egui::Button::new("Save as UTF-8")).clicked() {
+            act = Some(Act::SaveUtf8);
+            ui.close();
+        }
+    });
+    act
+}
+
+/// The row of the status line, the menu of the character set and the button for the system's program; whether that was pressed
+/// and what the menu asked.
+fn status_row(ui: &mut Ui, tab: &TextTab, loaded: &Loaded) -> (bool, Option<Act>) {
+    let (mut open_program, mut act) = (false, None);
     ui.horizontal(|ui| {
         let words = match (loaded, &tab.doc) {
             (_, Some(doc)) => edit_status(doc),
@@ -117,11 +163,43 @@ fn status_row(ui: &mut Ui, tab: &TextTab, loaded: &Loaded) -> bool {
             (Loaded::Unreadable(why), None) => format!("This file cannot be read: {why}"),
         };
         ui.label(RichText::new(words).small().color(theme::palette().muted));
+        if tab.doc.is_some() || tab.why.is_some() {
+            act = charset_menu(ui, tab);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             open_program = crate::clickable::pointer(ui.small_button("Open in default program")).clicked();
         });
     });
-    open_program
+    (open_program, act)
+}
+
+/// The bar above the text: a character the file's set cannot hold stopped the save (offer: UTF-8), or the file's line ends are not
+/// the system's (offer: convert, or keep them for good, EDIT-308).
+fn bar(ui: &mut Ui, doc: &TextDoc, kept: bool) -> Option<Act> {
+    let mut act = None;
+    if let Some((c, line)) = doc.blocked {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("“{c}” on line {line} is not in {}, so the file is not saved.", doc.charset.name())).small().color(theme::palette().muted));
+            if ui.small_button("Save as UTF-8").clicked() {
+                act = Some(Act::SaveUtf8);
+            }
+        });
+    } else if let Some(to) = doc.convert_offer().filter(|_| !kept) {
+        let (uses, keep) = match doc.foreign_kind() {
+            Some(kind) => (kind.words(), format!("Keep {}", kind.name())),
+            None => ("mixed line endings", "Keep as they are".to_string()),
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("This file uses {uses}. Convert to {}?", to.words())).small().color(theme::palette().muted));
+            if ui.small_button("Convert").clicked() {
+                act = Some(Act::Convert(to));
+            }
+            if ui.small_button(keep).clicked() {
+                act = Some(Act::KeepEnds);
+            }
+        });
+    }
+    act
 }
 
 /// The colours of `text` for the language `word`, hashed with it; `None` while the worker is still at it (plain text shows meanwhile).
@@ -188,16 +266,64 @@ fn read_only_tab(ui: &mut Ui, tab: &mut TextTab, text: &TextFile, word: &str, si
 }
 
 impl crate::app::ShaleApp {
+    /// Remember (or forget, `None`) the character set chosen for the file `rel`, in the vault's state (EDIT-308).
+    fn remember_charset(&mut self, rel: &Path, set: Option<Charset>) {
+        let key = crate::vault::rel_to_string(rel);
+        match set {
+            Some(set) => self.vdata.state.text_charsets.insert(key, set.name().to_string()),
+            None => self.vdata.state.text_charsets.remove(&key),
+        };
+        if let Err(e) = self.vdata.save() {
+            self.toast(e);
+        }
+    }
+
+    /// Do what the status line or the bar asked for the text file `rel` (EDIT-308).
+    fn text_act(&mut self, rel: &Path, abs: &Path, act: Act) {
+        match act {
+            Act::Reopen(set) => {
+                self.remember_charset(rel, set);
+                self.text_tabs.entry(rel.to_path_buf()).or_default().reopen(abs, set);
+            }
+            Act::SaveUtf8 => {
+                self.remember_charset(rel, None);
+                let tab = self.text_tabs.entry(rel.to_path_buf()).or_default();
+                tab.forced = None;
+                if let Some(doc) = tab.doc.as_mut() {
+                    doc.use_utf8();
+                }
+                self.save_text(rel);
+            }
+            Act::Convert(end) => {
+                if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()) {
+                    doc.convert_to(end);
+                }
+            }
+            Act::KeepEnds => {
+                self.vdata.state.keep_line_ends.push(crate::vault::rel_to_string(rel));
+                if let Err(e) = self.vdata.save() {
+                    self.toast(e);
+                }
+            }
+        }
+    }
+
     /// The tab of the text file `rel`: its lines, edited in place (EDIT-308) or, for a file that cannot be edited, read-only
     /// (EDIT-202). A file that is no text any more, or cannot be read, says so.
     pub(crate) fn text_view(&mut self, ui: &mut Ui, rel: PathBuf) {
         let Some(vault) = &self.vault else { return };
         let abs = vault.abs(&rel);
         let size = (self.fonts.editor().rendered.size * 0.9).round();
+        let key = crate::vault::rel_to_string(&rel);
+        let kept = self.vdata.state.keep_line_ends.contains(&key);
+        // the choice made in the menu of the status line wins over the detector
+        let chosen = self.vdata.state.text_charsets.get(&key).and_then(|n| Charset::from_name(n));
         let loaded = file::cached(&abs);
         let tab = self.text_tabs.entry(rel.clone()).or_default();
+        tab.forced = chosen;
         tab.sync(&abs, &loaded);
-        let open_program = status_row(ui, tab, &loaded);
+        let (open_program, menu) = status_row(ui, tab, &loaded);
+        let asked = tab.doc.as_ref().and_then(|doc| bar(ui, doc, kept));
         ui.add_space(4.0);
         let word = super::kind::language_of(&rel.to_string_lossy());
         let id = ui.id().with(("text-edit", &rel));
@@ -205,6 +331,9 @@ impl crate::app::ShaleApp {
             _ if tab.doc.is_some() => edit_tab(ui, tab, &word, size, id),
             Loaded::Text(text) => read_only_tab(ui, tab, text, &word, size),
             _ => {}
+        }
+        if let Some(act) = menu.or(asked) {
+            self.text_act(&rel, &abs, act);
         }
         if open_program {
             self.open_in_program(&abs);

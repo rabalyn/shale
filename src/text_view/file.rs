@@ -2,6 +2,7 @@
 //! the text made inert. One read for the tab, the reading view, the editor and the exports; the reads are kept
 //! for a moment ([`cached`]), so a frame does not go to the disk.
 
+use crate::charsets::Charset;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ const CACHE_MAX: usize = 64;
 #[derive(Debug, PartialEq)]
 pub enum Loaded {
     Text(TextFile),
-    /// not text (VAULT-062): binary, or not valid UTF-8 or UTF-16 with a mark
+    /// not text (VAULT-062): binary (a NUL byte in the start), UTF-32, or UTF-16 that is not valid
     NotText,
     Unreadable(String),
 }
@@ -106,7 +107,7 @@ pub fn inert(text: &str) -> String {
 }
 
 /// The text of `bytes`, the start of a file of `size` bytes on disk, if it is text (VAULT-062): valid UTF-8 (a mark
-/// at the start is dropped) or UTF-16 with a mark, and no NUL byte in the first [`SNIFF_BYTES`] (UTF-16 has them
+/// at the start is dropped), UTF-16 with a mark, or any other bytes read in the single-byte set that fits them (Windows-1252 first, EDIT-308), and no NUL byte in the first [`SNIFF_BYTES`] (UTF-16 has them
 /// by its nature). A cut in the middle of a character at the end of a file that was cut is no fault.
 pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     let cut = (bytes.len() as u64) < size;
@@ -127,6 +128,11 @@ pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     if bytes.starts_with(&[0xfe, 0xff]) {
         return utf16(false);
     }
+    // UTF-16 without a mark, found by its NUL bytes (EDIT-308)
+    if let Some(le @ (Charset::Utf16Le | Charset::Utf16Be)) = Charset::detect(&bytes[..bytes.len().min(SNIFF_BYTES)]) {
+        let even = &bytes[..bytes.len() & !1];
+        return Charset::decode_utf16(even, le == Charset::Utf16Le).map_or(Loaded::NotText, |t| Loaded::Text(TextFile::new(&t, size, cut)));
+    }
     if bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) {
         return Loaded::NotText;
     }
@@ -134,7 +140,8 @@ pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     match std::str::from_utf8(bytes) {
         Ok(t) => Loaded::Text(TextFile::new(t, size, cut)),
         Err(e) if cut && e.error_len().is_none() => Loaded::Text(TextFile::new(std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or_default(), size, true)),
-        Err(_) => Loaded::NotText,
+        // not UTF-8 and no NUL: Western text of Windows, as browsers read it (VAULT-062)
+        Err(_) => Loaded::Text(TextFile::new(&Charset::detect_single(bytes).decode_single(bytes), size, cut)),
     }
 }
 

@@ -111,6 +111,7 @@ base and shared, never another feature.
 - `html_markdown` HTML to Markdown and small text helpers for networks, chat and the clipper (entities, safe link addresses, plain text of a post); use it for converting outside HTML.
 - `remote_text` makes text from other people inert before it is written into a note (links, embeds); use it for every post, chat message and mail you import.
 - `ui_text` helpers to shape a line of text for a label, a post's links and opening a web address; use it so no source uses another for this.
+- `charsets` the character sets of a text file (UTF-8, UTF-16, Windows-1252, ISO-8859-1, -2 and -15, Windows-1250 and -1251, KOI8-R) with hand-written tables, and `detect` which one a file is in (mark, UTF-16 by NUL pattern, UTF-8, a score of the single-byte sets); use it for any text that is not UTF-8, never a crate.
 - `encoding` base64 (standard and URL), percent and form encoding; use it instead of writing one.
 - `digest` SHA-256 (bytes or hex) and FNV-1a (a short stable file name for an address).
 - `random` random bytes and ids from the operating system; use it for ids and nonces.

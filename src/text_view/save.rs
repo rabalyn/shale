@@ -17,10 +17,23 @@ impl ShaleApp {
         }
         let name = rel_to_string(rel);
         let mut reload = None;
-        let msg = match v.save_checked(rel, &doc.file_text(), doc.base) {
+        let rendered = match doc.render() {
+            Ok(r) => r,
+            Err((c, line)) => {
+                // the character set cannot hold it: nothing is written, and the tab offers UTF-8 (EDIT-308)
+                let m = format!("“{name}” was not saved: “{c}” on line {line} is not in {}. Save as UTF-8 to keep it.", doc.charset.name());
+                let first = doc.blocked.is_none();
+                (doc.blocked, doc.save_error) = (Some((c, line)), Some(m.clone()));
+                doc.retry.failed(doc.last_edit, crate::scheduler::now());
+                if first {
+                    self.toast(m);
+                }
+                return;
+            }
+        };
+        let msg = match v.save_bytes_checked(rel, &rendered.bytes, doc.base) {
             Ok(Saved::Written(stamp)) => {
-                (doc.base, doc.dirty, doc.save_error) = (stamp, false, None);
-                doc.retry.clear();
+                doc.settle(&rendered, stamp);
                 None
             }
             Ok(Saved::Conflict { copy, .. }) => {
@@ -72,6 +85,6 @@ impl ShaleApp {
 
     /// At exit: what still could not be saved of the text files, to go to the recovery folder (DATA-011).
     pub(crate) fn texts_to_rescue(&self) -> Vec<(PathBuf, Vec<u8>)> {
-        self.text_tabs.iter().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.dirty).map(|d| (r.clone(), d.file_text().into_bytes()))).collect()
+        self.text_tabs.iter().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.dirty).and_then(|d| d.render().ok()).map(|rendered| (r.clone(), rendered.bytes))).collect()
     }
 }

@@ -27,7 +27,9 @@ Click into the text and type. Undo and redo, select, copy, cut and paste work as
 
 The file is saved with **Ctrl+S**, and by itself after a short pause, as notes are, through the same safe write. The file is written as you see it and nothing more: its **line ends** (Windows CRLF or Unix LF) and a UTF-8 **byte order mark** stay as they were. If another program changes the file while you are editing, Shale keeps your version as a copy next to it (“conflict”) and shows the other program's version, as for a note; a file you have not changed is reloaded when it changes.
 
-Some files stay **read-only**, and the line above the text says why: a file **over 2 MiB** (its start is shown), a file in **UTF-16**, a file with **mixed line ends**, and a file with **control or invisible characters** (an escape, a zero-width space, a right-to-left mark), because what is shown there is not exactly what is in the file. Open those with **Open in default program**.
+Shale finds the file's **encoding** itself (the way Notepad++ does): UTF-8, UTF-16, and for other text the best of Windows-1252, ISO-8859-15, ISO-8859-1, Windows-1250, ISO-8859-2, Windows-1251 and KOI8-R. The line above the text names it (“Windows-1252 (detected) · CRLF”); if it guessed wrong, open that menu and choose another encoding to read the file in. The choice is remembered for that file. A save writes the file in its own encoding; a character it cannot hold (a euro sign in ISO-8859-1) stops the save, and the bar offers **Save as UTF-8**. A file with old Mac line ends (CR) is edited as lines too and saved with CR; for line ends other than your system's Shale asks once whether to convert them or keep them.
+
+Some files stay **read-only**, and the line above the text says why: a file **over 2 MiB** (its start is shown), a file in **UTF-32**, and a file with **control or invisible characters** (an escape, a zero-width space, a right-to-left mark), because what is shown there is not exactly what is in the file. Open those with **Open in default program**.
 
 A `.bib` file you save is read again at once: a new entry can be cited with `[@` in a note ([[Editor]], the bibliography).
 

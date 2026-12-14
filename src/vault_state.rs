@@ -622,6 +622,13 @@ pub struct VaultState {
     pub highlight_colour: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "text_or_none")]
     pub font_colour: Option<String>,
+    /// The text files whose line ends the person chose to keep when the tab asked to convert them (EDIT-308), vault-relative paths.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keep_line_ends: Vec<String>,
+    /// The character set the person chose for a text file in the menu of its status line (EDIT-308), by vault-relative path, by name
+    /// (`ISO-8859-2`): it wins over the detector. A file without an entry is detected.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub text_charsets: BTreeMap<String, String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -740,6 +747,8 @@ impl Default for VaultState {
             tree_filters: BTreeMap::new(),
             highlight_colour: None,
             font_colour: None,
+            keep_line_ends: vec![],
+            text_charsets: BTreeMap::new(),
             other: Map::new(),
         }
     }

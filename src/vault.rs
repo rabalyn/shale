@@ -2014,31 +2014,60 @@ impl Vault {
     /// rename; that window is microseconds, and the loser is then a conflict at the next save.)
     pub fn save_checked(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
         let abs = self.abs_checked(rel)?;
-        let disk = match fsutil::read(&abs) {
-            Ok(b) => Some(b),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
-        if let Some(bytes) = &disk {
-            if Stamp::of_bytes(bytes) != base && bytes != text.as_bytes() {
-                let copy = write_conflict_copy(&self.root, rel, text.as_bytes())?;
-                let theirs = String::from_utf8(bytes.clone()).map_err(|_| "it is not readable text".to_string());
-                self.rescan();
-                return Ok(Saved::Conflict { copy, theirs });
-            }
+        let disk = Self::read_disk(&abs)?;
+        if let Some(conflict) = self.conflict_of(rel, disk.as_deref(), text.as_bytes(), base)? {
+            return Ok(conflict);
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
         let disk_text = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok());
         let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(rel, text, disk_text, crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
-        if disk.as_deref() != Some(text.as_bytes()) {
+        self.write_if_changed(&abs, disk.as_deref(), text.as_bytes())?;
+        self.index_written(rel, text);
+        Ok(Saved::Written(Stamp::of(text)))
+    }
+
+    /// [`Vault::save_checked`] for a file that is not UTF-8 text or whose bytes are the person's own (a text file in another
+    /// encoding, EDIT-308): the same check against `base`, the same conflict copy and the same safe write, with `bytes` written as they
+    /// are and no note's stamp.
+    pub fn save_bytes_checked(&mut self, rel: &Path, bytes: &[u8], base: Stamp) -> io::Result<Saved> {
+        let abs = self.abs_checked(rel)?;
+        let disk = Self::read_disk(&abs)?;
+        if let Some(conflict) = self.conflict_of(rel, disk.as_deref(), bytes, base)? {
+            return Ok(conflict);
+        }
+        self.write_if_changed(&abs, disk.as_deref(), bytes)?;
+        self.index_written(rel, "");
+        Ok(Saved::Written(Stamp::of_bytes(bytes)))
+    }
+
+    /// The bytes of the file at `abs`, or `None` when it is not there.
+    fn read_disk(abs: &Path) -> io::Result<Option<Vec<u8>>> {
+        match fsutil::read(abs) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A file changed by another program since `base` (and not already holding `bytes`) is a conflict: `bytes` go to a copy.
+    fn conflict_of(&mut self, rel: &Path, disk: Option<&[u8]>, bytes: &[u8], base: Stamp) -> io::Result<Option<Saved>> {
+        let Some(on_disk) = disk.filter(|d| Stamp::of_bytes(d) != base && *d != bytes) else { return Ok(None) };
+        let copy = write_conflict_copy(&self.root, rel, bytes)?;
+        let theirs = String::from_utf8(on_disk.to_vec()).map_err(|_| "it is not readable text".to_string());
+        self.rescan();
+        Ok(Some(Saved::Conflict { copy, theirs }))
+    }
+
+    /// The safe write (a temporary file, then a rename), unless the file already holds `bytes`.
+    fn write_if_changed(&self, abs: &Path, disk: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        if disk != Some(bytes) {
             if let Some(p) = abs.parent() {
                 fs::create_dir_all(p)?;
             }
-            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
+            fsutil::write_atomic_in(&self.root, abs, bytes)?;
         }
-        self.index_written(rel, text);
-        Ok(Saved::Written(Stamp::of(text)))
+        Ok(())
     }
 
     /// Change a note that has no open buffer: `f` gets the text on disk (read now, not from the
