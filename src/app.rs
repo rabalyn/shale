@@ -925,12 +925,12 @@ pub struct ShaleApp {
     pub trash_view: crate::trash::View,
     trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,
+    /// The due times that are past and still wait, and how long each waits for its next try (PERF-027)
+    pub(crate) late_wakes: crate::scheduler::Backoff,
     /// When the session state was last looked at for a change to write, and what the file was
     /// then (NAV-041).
     /// When the session state was looked at, what was written then, and whether it may have moved since: the window
     /// wakes to look again only then (PERF-021).
-    /// The due times that are past and still wait, and how long each waits for its next try (PERF-027)
-    pub(crate) late_wakes: crate::scheduler::Backoff,
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
     pub welcome_path: String,
     /// screenshot mode: where the picture goes and whether it was saved
