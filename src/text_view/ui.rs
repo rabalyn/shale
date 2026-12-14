@@ -282,7 +282,9 @@ fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: O
     let lines = text.matches('\n').count() + 1;
     let Layouts { text: text_layout, numbers, colours, edits } = kept;
     let mut made = Vec::new();
-    let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+    // the box scrolls the cursor into view at every key: in one step, never an animation that repaints every frame (as the note editor scrolls, and the
+    // panels' scroll areas)
+    let mut area = egui::ScrollArea::both().auto_shrink([false, false]).animated(false);
     if let Some(line) = scroll_to {
         area = area.vertical_scroll_offset(row * line as f32);
     }

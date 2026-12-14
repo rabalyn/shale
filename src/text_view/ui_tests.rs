@@ -617,3 +617,28 @@ fn edit_315_an_idle_dirty_text_tab_asks_for_no_frames() {
     assert!(asked.causes.iter().all(|(c, _)| !c.contains("text_view/")), "the tab asks for a frame itself: {:?}", asked.causes);
     assert!(asked.frames <= 10 * 10 + 10, "{} frames in ten idle seconds, more than the window's own ten a second: {:?}", asked.frames, asked.causes);
 }
+
+// spec: EDIT-315, DEV-130, PERF-020
+#[test]
+fn edit_315_a_key_at_the_end_of_a_long_file_scrolls_without_an_animation_that_repaints_every_frame() {
+    crate::syntax::set_all_sync();
+    let mut w = W::new("scroll-key", "# Host\n");
+    w.open_text("script.rs");
+    w.shows("fn f1()");
+    let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("fn f1()")).unwrap().1 + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL)]);
+    // the view comes to the end of the file, and the frames that takes are over
+    w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(3), |_| {});
+    // a new line at the end: the cursor is below the view, the box asks to scroll it into view; the scroll must be one step, not an animation
+    w.hl.frame(&mut w.app, vec![key(egui::Key::Enter, egui::Modifiers::NONE), egui::Event::Text("x".into())]);
+    let asked = w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(1), |_| {});
+    // (a frame of this rig is fifty virtual milliseconds, so an animation of a tenth of a second is two or three frames here and ten or more on a
+    // screen: the steps of the animation are counted, not the frames)
+    let steps: usize = asked.causes.iter().filter(|(c, _)| c.contains("scroll_area.rs:1022")).map(|(_, n)| n).sum();
+    let scrolling: usize = asked.causes.iter().filter(|(c, _)| c.contains("scroll_area.rs")).map(|(_, n)| n).sum();
+    // the frames the key asked for at once (the others wait for the blink or the window's poll): one for the key, not a run of them
+    let at_once = asked.frames - asked.waits.len();
+    assert!(at_once <= 3, "{at_once} frames at once after one key: {:?}", asked.causes);
+    assert!(steps == 0 && scrolling <= 2, "{steps} animation steps and {scrolling} frames asked for by the scroll area after one key: {:?}", asked.causes);
+}
