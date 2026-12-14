@@ -377,6 +377,20 @@ fn field_filter() -> egui::EventFilter {
     egui::EventFilter { escape: true, horizontal_arrows: true, vertical_arrows: true, ..Default::default() }
 }
 
+/// The buttons of the options (EDIT-137): match case, whole word and regular expression. True when one was clicked.
+fn option_toggles(ui: &mut Ui, options: &mut Options) -> bool {
+    let mut clicked = false;
+    let opts = [("Aa", "Match case", &mut options.match_case), ("ab", "Whole word", &mut options.whole_word), (".*", "Regular expression", &mut options.regex)];
+    for (label, name, on) in opts {
+        let tip = format!("{name}: {}", if *on { "on" } else { "off" });
+        if ui.selectable_label(*on, RichText::new(label).monospace()).on_hover_text(tip).clicked() {
+            *on = !*on;
+            clicked = true;
+        }
+    }
+    clicked
+}
+
 /// Draw the bar (one line, wrapping on a narrow pane, and the replace row under it when it is open).
 pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Options, keys: &Keys, mode: Mode) -> Outcome {
     let mut out = Outcome::default();
@@ -435,14 +449,7 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
             if !status.is_empty() {
                 ui.label(RichText::new(status.clone()).size(12.0).color(colour));
             }
-            let opts = [("Aa", "Match case", &mut options.match_case), ("ab", "Whole word", &mut options.whole_word), (".*", "Regular expression", &mut options.regex)];
-            for (label, name, on) in opts {
-                let tip = format!("{name}: {}", if *on { "on" } else { "off" });
-                if ui.selectable_label(*on, RichText::new(label).monospace()).on_hover_text(tip).clicked() {
-                    *on = !*on;
-                    out.options = true;
-                }
-            }
+            out.options |= option_toggles(ui, options);
             // “In selection”: greyed out while the text box has no selection of more than one line (EDIT-137)
             let on = bar.within.is_some();
             let tip = match (on, mode.can_range) {
