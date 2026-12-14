@@ -1706,7 +1706,12 @@ fn pandoc_runs_in_a_folder_of_its_own_with_the_arguments_and_a_failure_writes_no
     let recorded = |name: &str| PathBuf::from(std::fs::read_to_string(record.join(name)).unwrap().trim());
     let (cwd, note_dir, out_dir) = (recorded("cwd"), recorded("notedir"), recorded("outdir"));
     assert!(args[0].ends_with("/note.md") && args[1] == "-f" && args[3] == "-t" && args[4] == "docx", "{args:?}");
-    assert!(args[5].starts_with("--lua-filter=") && args[6] == format!("--resource-path={}", dir.display()) && args[7].starts_with("--reference-doc="), "{args:?}");
+    assert!(args[5].starts_with("--lua-filter=") && args[6].starts_with("--resource-path=") && args[7].starts_with("--reference-doc="), "{args:?}");
+    // DOCX-025: the work folder first, then the vault root, joined the way the system joins a path list
+    let resources: Vec<PathBuf> = std::env::split_paths(args[6].trim_start_matches("--resource-path=")).collect();
+    assert_eq!(resources.len(), 2, "{args:?}");
+    assert_eq!(resources[0].file_name(), cwd.file_name(), "the folder pandoc runs in: {args:?}");
+    assert_eq!(resources[1].as_path(), dir.as_ref() as &std::path::Path, "{args:?}");
     assert_eq!(&args[8..args.len() - 1], ["--toc", "--toc-depth=3", "-M", "shale-text-width=6.268", "-o"], "{args:?}");
     assert!(args[0].ends_with("/note.md") && args[args.len() - 1].ends_with("/out.docx"), "{args:?}");
     assert_eq!(std::fs::read_to_string(record.join("outname")).unwrap().trim(), "out.docx", "-o names out.docx");

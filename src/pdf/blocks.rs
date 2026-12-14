@@ -146,6 +146,25 @@ pub fn parse(text: &str) -> Vec<Block> {
     parse_anchored(text, &HashMap::new())
 }
 
+/// The labels of the equations of a note with their ranges (`{#eq:x}`, EDIT-122).
+fn equation_labels(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    if !text.contains("{#eq:") {
+        return Vec::new();
+    }
+    markdown::citations::scan(text, None).into_iter().filter_map(|t| if let markdown::citations::Token::Label(l) = t { (l.kind == markdown::citations::Kind::Equation).then_some((l.range, l.id)) } else { None }).collect()
+}
+
+/// A line of a quote: `> a`, `>> b`, `> > b`; the depth is the number of marks in front of the text.
+fn quote_line(trimmed: &str) -> QuoteLine {
+    let mut rest = trimmed;
+    let mut depth = 0;
+    while let Some(r) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = r.trim_start();
+    }
+    QuoteLine { depth, text: rest.to_string() }
+}
+
 /// [`parse`], with an anchor in front of the block that starts on each line of `anchors` (a block
 /// that has an ID, LINK-009): a list item has it in front of its list.
 pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block> {
@@ -165,11 +184,7 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     // the blocks that define abbreviations and terms are no text: the lists print them (TEX-050)
     let defining: Vec<usize> = crate::thesis::glossary::blocks(text).iter().map(|b| b.lines.start).collect();
     // the labels of equations (`{#eq:x}` after a display formula, EDIT-122)
-    let equation_labels: Vec<(std::ops::Range<usize>, String)> = if text.contains("{#eq:") {
-        markdown::citations::scan(text, None).into_iter().filter_map(|t| if let markdown::citations::Token::Label(l) = t { (l.kind == markdown::citations::Kind::Equation).then_some((l.range, l.id)) } else { None }).collect()
-    } else {
-        Vec::new()
-    };
+    let equation_labels = equation_labels(text);
     let mut out: Vec<Block> = Vec::new();
     let mut i = markdown::front_matter_lines(text);
     // lines of a paragraph, of a list and of a quote that are not yet closed
@@ -318,14 +333,7 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
             if quote.is_empty() {
                 close!();
             }
-            // `> a`, `>> b`, `> > b`: the depth is the number of marks in front of the text
-            let mut rest = trimmed;
-            let mut depth = 0;
-            while let Some(r) = rest.strip_prefix('>') {
-                depth += 1;
-                rest = r.trim_start();
-            }
-            quote.push(QuoteLine { depth, text: rest.to_string() });
+            quote.push(quote_line(trimmed));
         } else {
             if para.is_empty() {
                 close!();

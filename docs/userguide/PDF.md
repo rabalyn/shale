@@ -174,7 +174,7 @@ to the whole book, **Include images from the web** too (a failed download is a l
 contents) and **Each note on a new page** are boxes of the
 dialog, and the folded **Reading order** shows the tree as it will be printed (the notes left out are
 greyed), so you can check it before you export. You can change that order right there: drag a line by its
-handle (⠿) onto another line of the same folder, or select a line and press **Alt+Up** or **Alt+Down**. A
+handle at its left onto another line of the same folder, or select a line and press **Alt+Up** or **Alt+Down**. A
 part moves with its chapters, a note that is left out can be moved too, and the numbers and the export follow
 at once. **Save as the folder's order** writes the new order into the `order:` property of the folder's
 note (a folder without a folder note gets one, named like the folder, with only `order:`), **Reset** goes back

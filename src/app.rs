@@ -984,6 +984,45 @@ fn chat_in_chat(from: &View, to: &View) -> bool {
     from.is_chat() && to.is_chat()
 }
 
+/// The places the data usage dialog lists: the user's folders, or temporary ones for tests and screenshots.
+fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &Path, calendar_dir: &Path, recovery_root: &Path) -> crate::data_usage::Places {
+    if persist {
+        crate::data_usage::Places {
+            pictures: social_dir.to_path_buf(),
+            web_pictures: crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("web-pictures"),
+            post_index: Some(crate::social::post_index::default_path()),
+            mail_root: mail_root.to_path_buf(),
+            debug_log: crate::config::input_log_path(),
+            calendars: calendar_dir.to_path_buf(),
+            calendar_trash: crate::calendar::store::default_trash_dir(),
+            recovery: recovery_root.to_path_buf(),
+            history: crate::git::history::default_root(),
+            cleanup_file: crate::data_usage::cleanup::default_path(),
+            typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
+            mermaid: crate::mermaid::fonts::cache_home(),
+            vault: None,
+            addons: vec![],
+            linked: Default::default(),
+            matrix_root: crate::extension::chat::accounts_root(),
+        }
+    } else {
+        let mut places = crate::data_usage::Places {
+            pictures: social_dir.to_path_buf(),
+            post_index: None,
+            mail_root: mail_root.to_path_buf(),
+            calendars: calendar_dir.to_path_buf(),
+            calendar_trash: calendar_dir.join(".calendar-trash"),
+            recovery: recovery_root.to_path_buf(),
+            ..crate::data_usage::Places::in_folder(&crate::userdirs::temp_dir().join(format!("shale-usage-{tag}-{n}")))
+        };
+        // screenshots name a data folder to show (SHALE_FAKE_DATA_DIR); nothing is written there
+        if let Some(d) = std::env::var_os("SHALE_FAKE_DATA_DIR") {
+            places.history = PathBuf::from(d).join("shale").join("history");
+        }
+        places
+    }
+}
+
 impl ShaleApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options, handover: Option<crate::instance::Handover>) -> Self {
         theme::use_palette(&cc.egui_ctx, theme::Palette::shale());
@@ -1213,41 +1252,7 @@ impl ShaleApp {
                 let _ = std::fs::remove_dir_all(d);
             }
         }
-        let places = if persist {
-            crate::data_usage::Places {
-                pictures: social_dir.clone(),
-                web_pictures: crate::userdirs::cache_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("web-pictures"),
-                post_index: Some(crate::social::post_index::default_path()),
-                mail_root: mail_root.clone(),
-                debug_log: crate::config::input_log_path(),
-                calendars: calendar_dir.clone(),
-                calendar_trash: crate::calendar::store::default_trash_dir(),
-                recovery: recovery_root.clone(),
-                history: crate::git::history::default_root(),
-                cleanup_file: crate::data_usage::cleanup::default_path(),
-                typst_packages: crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir).join("shale").join("typst-packages"),
-                mermaid: crate::mermaid::fonts::cache_home(),
-                vault: None,
-                addons: vec![],
-                linked: Default::default(),
-                matrix_root: crate::extension::chat::accounts_root(),
-            }
-        } else {
-            let mut places = crate::data_usage::Places {
-                pictures: social_dir.clone(),
-                post_index: None,
-                mail_root: mail_root.clone(),
-                calendars: calendar_dir.clone(),
-                calendar_trash: calendar_dir.join(".calendar-trash"),
-                recovery: recovery_root.clone(),
-                ..crate::data_usage::Places::in_folder(&crate::userdirs::temp_dir().join(format!("shale-usage-{tag}-{n}")))
-            };
-            // screenshots name a data folder to show (SHALE_FAKE_DATA_DIR); nothing is written there
-            if let Some(d) = std::env::var_os("SHALE_FAKE_DATA_DIR") {
-                places.history = PathBuf::from(d).join("shale").join("history");
-            }
-            places
-        };
+        let places = data_places(persist, &tag, n, &social_dir, &mail_root, &calendar_dir, &recovery_root);
         // the versions that ran on this computer, and what the notes open with after an update; windows that keep nothing never read the file (UPD-032)
         let release_notes = match persist.then(crate::release_notes::store::path).flatten() {
             Some(path) => crate::release_notes::ReleaseNotes::start(path, crate::update::CURRENT, fresh_install, cfg.updates.release_notes, crate::time::now()),

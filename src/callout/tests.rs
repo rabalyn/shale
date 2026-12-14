@@ -327,7 +327,7 @@ fn edit_158_a_quote_in_a_callout_body_stays_a_quote_of_its_depth_in_every_export
     let note = "> [!note] Mail\n> body\n> > Am Freitag\n> > > tiefer\n\nAfter\n";
     // the body as the exports read it: the callout's mark off, the quote marks of the quote kept
     let flat = super::export::unquoted(note, &find(note));
-    assert_eq!(flat, "\nbody\n> Am Freitag\n> > tiefer\n\nAfter");
+    assert_eq!(flat, "\nbody\n> Am Freitag\n> > tiefer\n\nAfter\n");
     let site = crate::site_export::callout::expand(note, Lang::En);
     assert!(site.contains("\nbody\n> Am Freitag\n> > tiefer\n\n</div>"), "{site}");
     let docx = super::export::pandoc_divs(note, Lang::En);
