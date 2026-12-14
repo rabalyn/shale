@@ -15,6 +15,8 @@ mod citation_ui_tests;
 mod cite;
 mod embeds;
 mod find_ui;
+#[cfg(test)]
+mod front_ui_tests;
 mod format;
 mod held_keys;
 #[cfg(test)]

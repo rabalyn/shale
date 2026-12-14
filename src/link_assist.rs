@@ -128,6 +128,8 @@ pub struct LinkAssist {
     pub(crate) bang: crate::tag_assist::ListAssist,
     /// the lists of a template note: the placeholders after `{{` and the keys of its `template:` block (EDIT-295 to EDIT-297)
     pub(crate) template: crate::tag_assist::TemplateLists,
+    /// the lists of the front matter of any note: the property names and their values (EDIT-310 to EDIT-314)
+    pub(crate) front: crate::tag_assist::TemplateLists,
     /// the document of the note, which the list of citations reads from
     pub(crate) thesis: std::sync::Arc<crate::thesis::View>,
     /// this frame: the `[[` entry picked by keyboard
@@ -212,6 +214,7 @@ impl LinkAssist {
             callouts: Default::default(),
             bang: Default::default(),
             template: Default::default(),
+            front: Default::default(),
             thesis: Default::default(),
             ac_pick: None,
             text_before: String::new(),
@@ -226,7 +229,7 @@ impl LinkAssist {
 
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
-        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open() || self.template.is_open()
+        self.media.active || self.ac_active || self.dms.open || self.tags.active || self.cites.is_open() || self.callouts.is_open() || self.bang.is_open() || self.template.is_open() || self.front.is_open()
     }
 
     /// Short description of the picker state (testing aid).
@@ -309,7 +312,7 @@ impl LinkAssist {
             });
         }
         self.take_list_keys(ui);
-        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some() || self.template.picking();
+        out.picking = self.ac_pick.is_some() || self.dms_pick.is_some() || self.tags.pick.is_some() || self.cites.pick.is_some() || self.callouts.pick.is_some() || self.bang.pick.is_some() || self.template.picking() || self.front.picking();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
         let home = crate::userdirs::home_dir().unwrap_or_default();
@@ -693,6 +696,7 @@ impl LinkAssist {
         self.callouts.take_keys(ui, self.id.with("callout-types"));
         self.bang.take_keys(ui, self.id.with("bang-menu"));
         self.template.take_keys(ui, self.id.with("template-lists"));
+        self.front.take_keys(ui, self.id.with("front-lists"));
     }
 
     /// The lists of a note that a box which only takes text (`links_only`) does not have: the citation keys after `@` (EDIT-124),
@@ -707,6 +711,7 @@ impl LinkAssist {
         changed |= self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing);
         changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
         changed |= self.template.after_in(ui, self.id, text, out, typing);
+        changed |= self.front.after_in(ui, self.id, text, out, typing);
         (changed, self.cites.notice_clicked)
     }
 

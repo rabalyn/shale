@@ -4,9 +4,12 @@
 
 use super::key_ok;
 use crate::markdown;
-use crate::search_all::Snapshot;
+use crate::search_all::{Lease, Request, SearchWorker, Snapshot};
+use crate::vault::Vault;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 /// The properties Shale stamps on a note: a day and a time is no value to filter for (equality).
 const STAMPS: [&str; 2] = ["created", "modified"];
@@ -20,6 +23,12 @@ pub struct Vocab {
     pub(super) folders: Vec<String>,
     pub(super) keys: Vec<String>,
     pub(super) values: HashMap<String, Vec<String>>,
+    /// in how many notes each property name stands (the editor lists the most used first, EDIT-310)
+    key_uses: HashMap<String, usize>,
+    /// how many notes have each value of each property
+    value_uses: HashMap<String, HashMap<String, usize>>,
+    /// the `.bib` files of the vault, as vault paths in the vault's order (EDIT-312)
+    bibs: Vec<PathBuf>,
 }
 
 /// Sort without regard to case (then by case, so that the order is the same every time) and drop
@@ -53,6 +62,13 @@ impl Vocab {
         let mut keys = HashSet::new();
         let mut folders = HashSet::new();
         let mut values: HashMap<String, HashSet<String>> = HashMap::new();
+        let (mut key_uses, mut value_uses): (HashMap<String, usize>, HashMap<String, HashMap<String, usize>>) = Default::default();
+        let mut bibs = Vec::new();
+        for snap in &snapshot.notes {
+            if snap.file.rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("bib")) {
+                bibs.push(snap.file.rel.clone());
+            }
+        }
         for snap in snapshot.notes.iter().filter(|n| n.note.is_some()) {
             if cancel.load(Ordering::Relaxed) {
                 return None;
@@ -65,11 +81,17 @@ impl Vocab {
                     continue;
                 }
                 let seen = values.entry(key.clone()).or_default();
-                seen.extend(items.iter().map(|v| v.trim()).filter(|v| !v.is_empty() && !v.contains('"') && !v.starts_with("//")).map(str::to_string));
+                let words: HashSet<&str> = items.iter().map(|v| v.trim()).filter(|v| !v.is_empty() && !v.contains('"') && !v.starts_with("//")).collect();
+                let counts = value_uses.entry(key.clone()).or_default();
+                for w in &words {
+                    *counts.entry(w.to_string()).or_default() += 1;
+                }
+                seen.extend(words.into_iter().map(str::to_string));
+                *key_uses.entry(key.clone()).or_default() += 1;
                 keys.insert(key);
             }
         }
-        Some(Vocab { tags: tidy(tags), folders: tidy(folders), keys: tidy(keys), values: values.into_iter().map(|(k, v)| (k, tidy(v))).collect() })
+        Some(Vocab { tags: tidy(tags), folders: tidy(folders), keys: tidy(keys), values: values.into_iter().map(|(k, v)| (k, tidy(v))).collect(), key_uses, value_uses, bibs })
     }
 
     pub(super) fn entries(&self, slot: super::complete::Slot, key: &str) -> &[String] {
@@ -80,5 +102,89 @@ impl Vocab {
             Slot::Key => &self.keys,
             Slot::Value => self.values.get(key).map_or(&[][..], Vec::as_slice),
         }
+    }
+}
+
+impl Vocab {
+    /// The names of the properties with the number of notes that have each, the most used first, then by name (EDIT-310).
+    pub fn keys_by_use(&self) -> Vec<(String, usize)> {
+        let mut keys: Vec<(String, usize)> = self.keys.iter().map(|k| (k.clone(), self.key_uses.get(k).copied().unwrap_or(0))).collect();
+        keys.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        keys
+    }
+
+    /// The values seen for the property `key` with the number of notes that have each, the most used first, then by name (EDIT-314).
+    pub fn values_by_use(&self, key: &str) -> Vec<(String, usize)> {
+        let uses = self.value_uses.get(key);
+        let mut values: Vec<(String, usize)> = self.values.get(key).into_iter().flatten().map(|v| (v.clone(), uses.and_then(|u| u.get(v)).copied().unwrap_or(0))).collect();
+        values.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        values
+    }
+
+    /// The `.bib` files of the vault, as vault paths (EDIT-312).
+    pub fn bibs(&self) -> &[PathBuf] {
+        &self.bibs
+    }
+}
+
+/// The vocabulary of one owner, kept up to date on the search worker (QUERY-030): asked for when [`Feed::sync`] is called, taken in
+/// when it has come, and the previous one listed while a new state of the vault is built.
+#[derive(Default)]
+pub struct Feed {
+    /// what the vault knew when it was last built, and for which state of the vault
+    vocab: Option<((u64, u64), Arc<Vocab>)>,
+    /// the request on the search worker: for which state of the vault, and its number
+    asked: Option<((u64, u64), u64)>,
+    /// the queue of this owner on the worker
+    queue: Option<Lease>,
+}
+
+impl Feed {
+    /// Has the vocabulary been asked for at all (a vocabulary that was needed once is built again when the vault changed)?
+    pub fn started(&self) -> bool {
+        self.vocab.is_some() || self.asked.is_some()
+    }
+
+    /// Is the first vocabulary on its way, with nothing to list until it comes?
+    pub fn loading(&self) -> bool {
+        self.vocab.is_none() && self.asked.is_some()
+    }
+
+    /// Is a vocabulary on its way?
+    pub fn busy(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    pub fn vocab(&self) -> Option<&Arc<Vocab>> {
+        self.vocab.as_ref().map(|v| &v.1)
+    }
+
+    /// For which state of the vault the vocabulary was built.
+    pub fn stamp(&self) -> Option<(u64, u64)> {
+        self.vocab.as_ref().map(|v| v.0)
+    }
+
+    /// Ask the search worker for the vocabulary of the vault as it is now, when it is not there or on its way, and take it in when
+    /// it has come. A request for an older state of the vault is replaced at once by the new one, so its answer is never used.
+    /// True when a vocabulary came in.
+    pub fn sync(&mut self, vault: &Vault, worker: &mut SearchWorker) -> bool {
+        let stamp = (vault.uid, vault.generation);
+        let queue = self.queue.get_or_insert_with(|| worker.lease()).slot;
+        if self.asked.is_some_and(|(at, _)| at != stamp) || (self.asked.is_none() && self.stamp() != Some(stamp)) {
+            let id = worker.submit(queue, Request::vocabulary(vault.search_snapshot()));
+            self.asked = Some((stamp, id));
+        }
+        let Some((at, id)) = self.asked else { return false };
+        if let Some(vocab) = worker.take(queue, id).and_then(|f| f.vocab) {
+            self.vocab = Some((at, vocab));
+        } else if worker.gave_up(queue, id) {
+            // (a build that ended without an answer is not asked again for the same state)
+            let old = self.vocab.take().map(|v| v.1);
+            self.vocab = Some((at, old.unwrap_or_default()));
+        } else {
+            return false;
+        }
+        self.asked = None;
+        true
     }
 }

@@ -801,6 +801,8 @@ pub struct ShaleApp {
     pub search: SearchBox,
     /// the thread that searches for the picker and the sidebar (QUERY-014)
     pub search_worker: crate::search_all::SearchWorker,
+    /// the vocabulary of the vault for the lists of the front matter in the editor (EDIT-310)
+    pub front_hub: crate::front_assist::Hub,
     /// the query blocks of the notes on show and their searches (QUERY-034)
     pub query_blocks: crate::query_block::store::Store,
     /// the Kanban boards view: the open board, the selected card and the peek (BOARD-007)
@@ -1276,6 +1278,7 @@ impl ShaleApp {
             tree: FileTree::default(),
             search: SearchBox::default(),
             search_worker: Default::default(),
+            front_hub: Default::default(),
             query_blocks: Default::default(),
             boards: Default::default(),
             keymap_view: Default::default(),
