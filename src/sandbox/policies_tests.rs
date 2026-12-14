@@ -686,7 +686,7 @@ fn sec_064_the_mermaid_helper_gets_a_clean_environment_with_only_the_cache_home_
     }
 }
 
-// spec: EXT-068, EXT-031
+// spec: EXT-068, EXT-031, EXT-079
 #[test]
 fn ext_068_the_helper_policy_keeps_its_data_folder_and_nothing_else() {
     let dir = test_dir::TestDir::new("policy-ext-kept");
@@ -697,6 +697,8 @@ fn ext_068_the_helper_policy_keeps_its_data_folder_and_nothing_else() {
     assert!(!p.read.iter().any(|r| r == Path::new("/Volumes")), "no other drives");
     assert!(p.macos_helper, "the macOS profile is the narrow one (EXT-079)");
     assert!(!super::base(Path::new("tool")).macos_helper, "no other program has it");
+    // the trust services are the Matrix launcher's to add (`chat::broker::BrokeredLauncher`, EXT-079): a helper gets none of them by its policy
+    assert!(!p.macos_tls);
 }
 
 // spec: EXT-069

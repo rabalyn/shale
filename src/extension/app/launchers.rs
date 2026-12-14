@@ -1,6 +1,6 @@
-//! Which launcher an add-on gets on this system (EXT-107, #1046): a child process in the sandbox of EXT-031 on Linux, and for the
-//! first-party add-ons that are linked into the build (`shale-addon-zammad`, `shale-addon-caldav`) the in-process transport on Windows and macOS until their
-//! sandboxes are verified for it (temporary, #1046). The behaviour of the add-on is the same in both.
+//! Which launcher an add-on gets on this system (EXT-107, #1046): a child process in the sandbox of EXT-031 on Linux and macOS (the Seatbelt
+//! profile of EXT-069 and EXT-079), and for the first-party add-ons that are linked into the build the in-process transport on Windows until its
+//! sandbox is verified for each of them (temporary, #1046). The behaviour of the add-on is the same in both.
 
 use super::Launchers;
 use crate::extension::launch::{Launcher, ProcessLauncher};
@@ -41,28 +41,28 @@ impl Launchers for Processes {
     }
 }
 
-/// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux (EXT-107), the Zammad, CalDAV and Matrix add-ons
-/// on Windows and macOS (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer and the Typst and LaTeX engines run in process there too, each by its own launcher below.
-#[cfg(any(test, windows, target_os = "macos"))]
+/// The ids of the add-ons that this build runs inside the process instead of as a helper: none on Linux and macOS (EXT-107), the Zammad, CalDAV and Matrix
+/// add-ons on Windows (temporary, #1046; the Matrix one is the owner's decision of 2026-12-12, EXT-178). The XWiki sink, the DokuWiki importer and the Typst and LaTeX engines run in process there too, each by its own launcher below.
+#[cfg(any(test, windows))]
 pub fn in_process_ids() -> &'static [&'static str] {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(windows)]
     {
         &[shale_addon_zammad::ID, shale_addon_caldav::ID, shale_addon_matrix::ID]
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(windows))]
     {
         &[]
     }
 }
 
 /// Runs the add-ons of [`in_process_ids`] on a thread of their own over the in-process transport (EXT-008), and every other add-on
-/// as a helper process.
-#[cfg(any(windows, target_os = "macos"))]
+/// as a helper process (Windows only, #1046).
+#[cfg(windows)]
 struct Mixed {
     processes: Processes,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 impl Launchers for Mixed {
     fn launcher(&self, id: &str, helper: PathBuf, caps: Capabilities) -> io::Result<Box<dyn Launcher>> {
         if !in_process_ids().contains(&id) {
@@ -146,11 +146,11 @@ impl Launchers for Mixed {
 
 /// The launchers of this system over `data_root` (`userdirs::data_dir()`).
 pub(super) fn system(data_root: PathBuf) -> Box<dyn Launchers + Send> {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(windows)]
     {
         Box::new(Mixed { processes: Processes { data_root } })
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(windows))]
     {
         Box::new(Processes { data_root })
     }
@@ -160,24 +160,24 @@ pub(super) fn system(data_root: PathBuf) -> Box<dyn Launchers + Send> {
 mod tests {
     use super::*;
 
-    // spec: EXT-107, EXT-197
+    // spec: EXT-107, EXT-197, EXT-178
     #[test]
-    fn ext_107_linux_runs_every_add_on_out_of_process_and_windows_and_macos_run_zammad_in_process() {
-        if cfg!(target_os = "linux") {
-            assert!(in_process_ids().is_empty(), "no fallback to in process on Linux");
-        } else if cfg!(any(windows, target_os = "macos")) {
+    fn ext_107_linux_and_macos_run_every_add_on_out_of_process_and_windows_runs_zammad_caldav_and_matrix_in_process() {
+        if cfg!(windows) {
             assert_eq!(in_process_ids(), ["zammad", "caldav", "matrix"]);
+        } else {
+            assert!(in_process_ids().is_empty(), "no fallback to in process on Linux and macOS");
         }
     }
 
     // spec: EXT-224
     #[test]
-    fn ext_224_the_engine_of_the_typst_add_on_runs_in_process_on_windows_and_macos_and_as_its_own_program_on_linux() {
+    fn ext_224_the_engine_of_the_typst_add_on_runs_in_process_on_windows_and_as_its_own_program_on_linux_and_macos() {
         let dir = test_dir::TestDir::new("launchers-engine");
         let launchers = system(dir.to_path_buf());
         let mut launcher = launchers.sink_launcher(shale_addon_typst::ID, PathBuf::from("no-such-helper"), Capabilities::default(), Vec::new(), Vec::new()).expect("a launcher is made");
         let launched = launcher.launch();
-        if cfg!(any(windows, target_os = "macos")) {
+        if cfg!(windows) {
             let link = launched.unwrap_or_else(|e| panic!("in process no program is needed: {e}"));
             assert!(link.process.is_none(), "the add-on runs on a thread of this process");
         } else {
@@ -188,17 +188,31 @@ mod tests {
 
     // spec: EXT-279
     #[test]
-    fn ext_279_the_engine_of_the_latex_add_on_runs_in_process_on_windows_and_macos_and_as_its_own_program_on_linux() {
+    fn ext_279_the_engine_of_the_latex_add_on_runs_in_process_on_windows_and_as_its_own_program_on_linux_and_macos() {
         let dir = test_dir::TestDir::new("launchers-latex-engine");
         let launchers = system(dir.to_path_buf());
         let mut launcher = launchers.sink_launcher(shale_addon_latex::ID, PathBuf::from("no-such-helper"), Capabilities::default(), Vec::new(), Vec::new()).expect("a launcher is made");
         let launched = launcher.launch();
-        if cfg!(any(windows, target_os = "macos")) {
+        if cfg!(windows) {
             let link = launched.unwrap_or_else(|e| panic!("in process no program is needed: {e}"));
             assert!(link.process.is_none(), "the add-on runs on a thread of this process");
         } else {
             // a program of its own, in the sandbox: nothing falls back to running LuaLaTeX in Shale's process (EXT-107)
             assert!(launched.is_err());
+        }
+    }
+
+    // spec: EXT-107, EXT-143
+    #[test]
+    fn ext_107_the_importer_of_the_dokuwiki_add_on_runs_in_process_on_windows_and_as_its_own_program_on_linux_and_macos() {
+        let dir = test_dir::TestDir::new("launchers-importer");
+        let launchers = system(dir.to_path_buf());
+        let mut launcher = launchers.importer(shale_addon_dokuwiki::ID, PathBuf::from("no-such-helper"), Capabilities::default(), &dir.join("input")).expect("a launcher is made");
+        let launched = launcher.launch();
+        if cfg!(windows) {
+            assert!(launched.is_ok_and(|link| link.process.is_none()), "the importer runs on a thread of this process");
+        } else {
+            assert!(launched.is_err(), "a program of its own: the helper that is not there is not started");
         }
     }
 

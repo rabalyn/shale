@@ -35,7 +35,7 @@ Decided by the owner, 2026-12-13:
 2. **An add-on SDK crate, `shale-addon-sdk`, is allowed.** It loosens the "no general shared util crate" wording of EXT-072 and EXT-073, on the owner's condition:
    - it is **compiled into each add-on's own helper executable**, never a shared library loaded at run time (EXT-001 has no dylibs);
    - it covers **only the add-on side of the protocol**, so that a hijacked add-on process gains nothing through it that the add-on did not already have: no host power, no secret, no host code;
-   - **the host never depends on it** (owner, 2026-12-13: the goal stands; until #1046 Windows and macOS run the add-ons in process and so link the SDK through them);
+   - **the host never depends on it** (owner, 2026-12-13: the goal stands; until #1046 Windows runs the add-ons in process and so links the SDK through them; Linux and macOS, since #1046, link no add-on crate);
    - it depends on **no Shale crate except `shale-source-protocol`**.
    Contents: the request loop and dispatch on stdio, typed `Host` calls, cancellation and retry waits, a manifest builder, one shared fake host, and a conformance test kit every add-on runs.
 3. **Split `shale-source-protocol`** into the wire contract and the domain helpers, several small crates, one per domain, used only by the add-ons that need them. By their dependencies in the code: `shale-tzrule` (leaf), `shale-ical` (uses the date helpers of `tzrule`), `shale-dav` (uses `ical::utc_stamp`) and `shale-people` (leaf). Each add-on depends only on the ones it uses (decided by the owner 2026-12-13). The contract crate keeps EXT-076 (it does no I/O).

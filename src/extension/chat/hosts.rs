@@ -69,7 +69,7 @@ pub struct RunHosts {
     own: Mutex<BTreeMap<String, Vec<(String, u16)>>>,
     /// A host was put on a list since the helper started: its broker has the old grant.
     changed: AtomicBool,
-    /// The helper runs in this process (Windows and macOS, EXT-178): it has no broker and so no grant that a host could be missing from.
+    /// The helper runs in this process (Windows, EXT-178): it has no broker and so no grant that a host could be missing from.
     in_process: AtomicBool,
     /// How many flows (a sign-in, any `invoke` of the host) are open: the helper is not stopped for a new grant while one is (EXT-172).
     flows: AtomicUsize,
@@ -163,7 +163,7 @@ impl RunHosts {
     }
 
     /// The helper of this list runs in the process (EXT-178): the list is not a grant of a broker, so a new host is no reason to stop it.
-    #[cfg(any(test, windows, target_os = "macos"))]
+    #[cfg(any(test, windows))]
     pub fn set_in_process(&self) {
         self.in_process.store(true, Ordering::SeqCst);
     }

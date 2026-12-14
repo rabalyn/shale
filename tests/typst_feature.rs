@@ -1,6 +1,6 @@
 //! The Typst compiler is not in `shale` on Linux (EXT-229, ADR-0073, #1026, #1118; the guard of the Typst add-on, as `matrix_feature.rs` is the one of the Matrix client). The
-//! compiler is the engine of the Typst add-on (`crates/shale-addon-typst`, a helper program); `shale` keeps the writer, the templates and the export. Only Windows and macOS link
-//! the add-on's crate, to run it in process until their sandboxes are verified (ADR-0073 decision 8, #1046). The checks read `Cargo.toml`, `Cargo.lock` and the sources as
+//! compiler is the engine of the Typst add-on (`crates/shale-addon-typst`, a helper program); `shale` keeps the writer, the templates and the export. Only Windows links
+//! the add-on's crate, to run it in process until its sandbox is verified (ADR-0073 decision 8, #1046); macOS runs the helper as Linux does. The checks read `Cargo.toml`, `Cargo.lock` and the sources as
 //! text, so they need no network and no build.
 
 use std::fs;
@@ -58,7 +58,7 @@ fn ext_229_the_cargo_feature_typst_is_gone_and_no_compiler_crate_is_a_dependency
 
 // spec: EXT-229
 #[test]
-fn ext_229_only_the_tables_for_windows_and_macos_name_the_typst_add_on_and_a_test_may() {
+fn ext_229_only_the_table_for_windows_names_the_typst_add_on_and_a_test_may() {
     let manifest = read_toml("Cargo.toml");
     let mut linked = 0;
     for (cfg, found) in target_tables(&manifest, "dependencies") {
@@ -67,10 +67,10 @@ fn ext_229_only_the_tables_for_windows_and_macos_name_the_typst_add_on_and_a_tes
             continue;
         }
         linked += 1;
-        assert_eq!(cfg, "cfg(not(target_os = \"linux\"))", "the add-on's crate is linked on Windows and macOS only, not on Linux: {typst:?}");
+        assert_eq!(cfg, "cfg(windows)", "the add-on's crate is linked on Windows only, not on Linux or macOS: {typst:?}");
         assert_eq!(typst.iter().map(|n| n.as_str()).collect::<Vec<_>>(), ["shale-addon-typst"], "only the add-on's crate, not a compiler crate");
     }
-    assert_eq!(linked, 1, "Windows and macOS run the engine in process (ADR-0073 decision 8)");
+    assert_eq!(linked, 1, "Windows runs the engine in process (ADR-0073 decision 8)");
     // the tests run the add-on in process and read Typst's parser; neither is in the program
     let dev = names(&manifest, "dev-dependencies");
     assert!(dev.iter().any(|n| n == "shale-addon-typst") && dev.iter().any(|n| n == "typst-syntax"), "{dev:?}");
@@ -84,7 +84,7 @@ fn ext_229_the_lock_file_gives_shale_no_compiler_crate_besides_the_ones_for_test
     let shale = packages.iter().find(|p| p.get("name").and_then(toml::Value::as_str) == Some("shale")).expect("the package shale");
     let deps: Vec<&str> = shale.get("dependencies").and_then(toml::Value::as_array).expect("its dependencies").iter().filter_map(toml::Value::as_str).collect();
     let typst: Vec<&&str> = deps.iter().filter(|d| is_typst(d.split(' ').next().unwrap_or_default())).collect();
-    // (the lock lists the dependencies of every table: the add-on's crate for Windows and macOS and for the tests, and the parser for the tests)
+    // (the lock lists the dependencies of every table: the add-on's crate for Windows and for the tests, and the parser for the tests)
     assert_eq!(typst, [&"shale-addon-typst", &"typst-syntax"], "{deps:?}");
 }
 

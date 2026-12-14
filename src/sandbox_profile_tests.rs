@@ -284,6 +284,31 @@ fn ext_079_the_macos_profile_of_a_helper_looks_up_only_the_listed_mach_services(
     assert!(other.contains("(allow mach-lookup)\n") && other.contains("(allow network*)"), "{other}");
 }
 
+// spec: EXT-079, EXT-178
+// the text is tested here; the Matrix helper under it is tested on a Mac by `extension::shipped_helpers_tests::ext_079_the_tls_check_*` and `ext_178_*`
+#[test]
+fn ext_079_a_helper_that_checks_tls_itself_also_looks_up_the_listed_trust_services_and_no_other() {
+    use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, HELPER_TLS_MACH_SERVICES};
+    let rules = |t: &str| t.lines().filter(|l| l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
+    let plain = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
+    let tls = sbpl::profile(&Policy { macos_tls: true, ..mac_extension_policy(false, &[]) }).unwrap();
+    assert_eq!(rules(&tls).len(), 1, "one rule: {tls}");
+    assert!(!tls.contains("(allow mach-lookup)\n"), "never every service: {tls}");
+    for (name, why) in HELPER_MACH_SERVICES.iter().chain(HELPER_TLS_MACH_SERVICES) {
+        assert!(tls.contains(&format!("(global-name \"{name}\")")) && !why.is_empty(), "{name} is looked up, and its reason is written down");
+    }
+    for (name, _) in HELPER_TLS_MACH_SERVICES {
+        assert!(!plain.contains(name), "a helper that does no TLS of its own has no trust service: {name}");
+    }
+    // the trust services only: the rest of the framework side stays out
+    for never in ["SecurityServer", "cfprefsd", "windowserver", "pasteboard", "coreservices", "configd", "dnssd"] {
+        assert!(!tls.to_lowercase().contains(&never.to_lowercase()), "{never}");
+    }
+    // everything else of the profile is the plain helper's
+    let without = |t: &str| t.lines().filter(|l| !l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(without(&tls), without(&plain));
+}
+
 /// Programs started under the real macOS profile (SEC-B13). On macOS every program died at its start (`deny(1) file-read-data /`, then
 /// SIGABRT) until the profile read the root folder; these start real programs through the real launch path ([`crate::program::confined`])
 /// with the policies Shale uses, so the next run on a Mac proves the profile and not only its text.

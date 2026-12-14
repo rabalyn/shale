@@ -90,6 +90,11 @@ pub struct Policy {
     /// Only the macOS profile reads it
     #[cfg(any(target_os = "macos", test))]
     pub macos_helper: bool,
+    /// the helper checks TLS certificates itself with the system's verifier (Security.framework, through `rustls-platform-verifier`): the
+    /// narrow profile of [`Policy::macos_helper`] also names the trust services of [`sbpl::HELPER_TLS_MACH_SERVICES`] (EXT-079). Only the
+    /// Matrix helper has it (its client does its own TLS through the broker, EXT-173); only the macOS profile reads it
+    #[cfg(any(target_os = "macos", test))]
+    pub macos_tls: bool,
 }
 
 /// What kind of address a connection of a policy with a network goes to (SEC-060, ADR-0055 "AppContainer (SEC-B14)").
@@ -576,6 +581,13 @@ pub mod sbpl {
         ("com.apple.logd", "the unified log, which the system library writes to (name resolution looks it up)"),
     ];
 
+    /// The Mach services a helper that checks TLS certificates with the system's verifier may look up besides [`HELPER_MACH_SERVICES`]
+    /// ([`super::Policy::macos_tls`], EXT-079), each with why. Found by running the Matrix helper under its profile on macOS 27.2 arm64 with a
+    /// TLS connection to a public homeserver (`shipped_helpers_tests::ext_178_*`): without one of them the kernel logs `deny(1) mach-lookup
+    /// <name>` and the certificate check fails, so the connection is refused.
+    pub const HELPER_TLS_MACH_SERVICES: &[(&str, &str)] =
+        &[("com.apple.trustd.agent", "the per-user trust daemon, which `SecTrustEvaluateWithError` asks to build and check the certificate chain (the system's roots and the person's trust settings)")];
+
     /// The unix socket of the system resolver (mDNSResponder): `getaddrinfo` (`std::net`) asks it for the addresses of a host, and
     /// without it no name resolves (checked on macOS 27.2 arm64: `deny(1) network-outbound /private/var/run/mDNSResponder`, then
     /// "nodename nor servname provided"). A helper with the network may connect to it (EXT-079) and to no other unix socket; no Mach
@@ -665,7 +677,10 @@ pub mod sbpl {
         let writable = subpaths(&mut policy.write.iter().map(|p| p.as_path()))?;
         let mut text = String::from("(version 1)\n(deny default)\n");
         text.push_str("(allow process-exec)\n(allow process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n");
-        if policy.macos_helper {
+        if policy.macos_helper && policy.macos_tls {
+            let services: Vec<(&str, &str)> = HELPER_MACH_SERVICES.iter().chain(HELPER_TLS_MACH_SERVICES).copied().collect();
+            text.push_str(&mach_rule(&services));
+        } else if policy.macos_helper {
             text.push_str(&mach_rule(HELPER_MACH_SERVICES));
         } else {
             text.push_str("(allow mach-lookup)\n");
