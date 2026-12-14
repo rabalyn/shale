@@ -554,7 +554,7 @@ fn signals(_: i32) -> bool {
 /// The helper of the process tests: this test binary, started again with `CHILD_MODE` set, speaks the protocol on its
 /// stdio and ends the process (so the harness prints nothing more). Without the variable it is a test that passes.
 /// Modes: `ok` (answers `hello`, `ssp/ping`; `invoke` reports its environment and working directory), `garbage`
-/// (like `ok`, but `invoke` first writes lines that are no messages), `wrong_id` (says it is `intruder`), `die`, `spawn` (Unix: `invoke` starts a program that runs for
+/// (like `ok`, but `invoke` first writes lines that are no messages), `noisy` (like `ok`, after a line with a token on its stderr), `wrong_id` (says it is `intruder`), `die`, `spawn` (Unix: `invoke` starts a program that runs for
 /// minutes and answers its process id, and the helper does not end when its input is closed: only a kill ends it, EXT-270).
 /// The test harness prints "running 1 test" and "test <name> ... " on stdout before the test runs; the host drops those
 /// lines as lines that are no message, so the tests below count what is dropped after the handshake.
@@ -567,6 +567,9 @@ fn ext_001_child_source_of_the_host_tests() {
     let id = if mode == "wrong_id" { "intruder".to_string() } else { std::env::var(CHILD_ID).unwrap_or_default() };
     // the harness has printed "test <name> ... " without a newline: end that line, so our lines start clean
     println!();
+    if mode == "noisy" {
+        eprintln!("helper says: GET https://hs.example.org/sync?access_token=syt_hunter2 failed");
+    }
     let mut end = Endpoint::new(std::io::stdin(), std::io::stdout());
     loop {
         let r = match end.recv() {
@@ -681,6 +684,19 @@ fn ext_022_the_helper_has_a_cleaned_environment_and_its_data_folder_as_working_d
     assert!(!names.contains(&"HOME") && !names.contains(&"PATH"), "{names:?}");
     assert_eq!(std::path::Path::new(answer["cwd"].as_str().unwrap()).canonicalize().unwrap(), expected.canonicalize().unwrap());
     assert!(expected.starts_with(dir.join("shale").join("addons")));
+}
+
+// spec: EXT-291
+#[test]
+fn ext_291_the_stderr_of_a_helper_is_kept_by_the_host_in_its_data_folder_with_the_token_scrubbed() {
+    let dir = test_dir::TestDir::new("ext-stderr");
+    let host = Host::new(config("mail", quick()), Box::new(helper(&dir, "noisy"))).unwrap();
+    ask(&host, methods::INVOKE);
+    let log = super::helper_log::path_in(&work_dir(dir.as_ref(), "mail"));
+    wait_for("the helper's line in its log", || std::fs::read_to_string(&log).is_ok_and(|t| t.contains("helper says:")));
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("helper says: GET https://hs.example.org/sync?[hidden] failed"), "{text}");
+    assert!(!text.contains("hunter2"), "{text}");
 }
 
 #[test]

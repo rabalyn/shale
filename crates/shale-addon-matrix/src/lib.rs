@@ -36,9 +36,12 @@ mod capped_media_tests;
 mod chat_follow;
 mod chat_map;
 mod chat_rt;
+#[cfg(test)]
+mod chat_rt_tests;
 mod chat_sdk;
 mod chat_send;
 mod chat_trust;
+pub mod diag;
 #[cfg(test)]
 mod env_tests;
 #[cfg(any(test, feature = "fake"))]

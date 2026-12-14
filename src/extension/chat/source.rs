@@ -325,6 +325,12 @@ impl ProtocolChatSource {
                             (self.ended)(self.account().to_string(), message.to_string());
                         }
                     }
+                    // EXT-290: a sync problem is in the host's log too, once for each change, with the account and the (scrubbed) reason
+                    if let ChatNotice::Account { info: shale_source_protocol::ChatAccountInfo { sync: shale_source_protocol::ChatSync::Error { message }, .. } } = &n.notice {
+                        if self.last_info.as_ref().map(|i| &i.sync) != Some(&SyncState::Error(message.clone())) {
+                            tracing::warn!(account = %self.account(), "sync problem: {}", shale_source_protocol::scrub::reason(message));
+                        }
+                    }
                     let updates = notice_updates(&n.notice, &mut self.last_info);
                     for u in &updates {
                         self.upload_done(u);
