@@ -25,13 +25,13 @@ path = "src/main.rs"
 shale-source-protocol = { path = "../shale-source-protocol" }
 shale-addon-sdk = { path = "../shale-addon-sdk" }
 serde_json = "1"
+miniz_oxide = "0.8"
+toml = { version = "1", default-features = false, features = ["display", "serde"] }
+serde = { version = "1", features = ["derive"] }
 
 # (no process group to end on Windows, where `taskkill /T` does it)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-miniz_oxide = "0.8"
-toml = { version = "1", default-features = false, features = ["display", "serde"] }
-serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 shale-addon-sdk = { path = "../shale-addon-sdk", features = ["testing"] }
