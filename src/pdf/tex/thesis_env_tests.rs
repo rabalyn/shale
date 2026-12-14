@@ -167,8 +167,7 @@ fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
         let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind, fields: &given, fonts: Some(&FontInput::default()) }).unwrap_or_else(|e| panic!("{id}: {e}"));
         assert!(doc.tex.contains(&format!("]{{{class}}}")) && doc.tex.contains("\\setmainfont{XCharter}"), "{id}:\n{}", doc.tex);
         let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-        let out = compile_with_set(&set, &doc.tex, &owned, &super::compile::Options { fonts: doc.fonts.clone(), ..patient(&engine) })
-            .unwrap_or_else(|e| panic!("{id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+        let out = compile_with_set(&set, &doc.tex, &owned, &super::compile::Options { fonts: doc.fonts.clone(), ..patient(&engine) }).unwrap_or_else(|e| panic!("{id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
         assert!(out.output.warnings.is_empty() && doc.warnings.is_empty(), "{id}: {:?} {:?}", out.output.warnings, doc.warnings);
         let fonts = font_names(&out.output.pdf);
         assert!(fonts.iter().any(|n| n.contains("XCharter")) && fonts.iter().any(|n| n.contains("Roboto")), "{id}: the fonts of the set are embedded: {fonts:?}");
@@ -219,8 +218,7 @@ fn compile_guide_sample(set: &SetInfo, kind_id: &str, given: &[(&str, &str)], fo
     drop(dir);
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let out = compile_with_set(set, &doc.tex, &owned, &super::compile::Options { fonts: doc.fonts.clone(), ..patient(&engine) })
-        .unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let out = compile_with_set(set, &doc.tex, &owned, &super::compile::Options { fonts: doc.fonts.clone(), ..patient(&engine) }).unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
     assert!(out.output.warnings.is_empty() && doc.warnings.is_empty(), "{kind_id}: {:?} {:?}", out.output.warnings, doc.warnings);
     (page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect(), doc.tex)
 }

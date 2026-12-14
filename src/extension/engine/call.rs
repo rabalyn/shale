@@ -13,9 +13,9 @@ use crate::pdf::tex::confine::{engine_read, latex_options, tex_bin};
 use crate::pdf::tex::engine::Engine as TexEngine;
 use crate::work_dir::WorkDir;
 use serde_json::{Map, Value};
+use shale_source_protocol::{Capabilities, EngineAccepts, EngineCheck, EngineChecked, LatexOptions, TaskProgress};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use shale_source_protocol::{Capabilities, EngineAccepts, EngineCheck, EngineChecked, LatexOptions, TaskProgress};
 
 /// What a compile is told besides its folder.
 pub struct Run<'a> {

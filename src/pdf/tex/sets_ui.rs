@@ -3,8 +3,8 @@
 //! and remove a set. Import and the test page are background jobs of the page (`TexState::start`);
 //! a removal goes through the window's own trash (VAULT-017), which the settings tab carries out.
 
-use super::catalogue;
 use super::addon::Addon;
+use super::catalogue;
 use super::compile::{CompileError, Options};
 use super::engine::{Engine, TexConfig};
 use super::import::{self, Request, What};

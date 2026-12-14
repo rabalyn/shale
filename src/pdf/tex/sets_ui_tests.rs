@@ -517,3 +517,15 @@ fn tex_111_update_set_of_a_set_whose_source_is_gone_says_why() {
     assert!(!n.ok && n.text.contains("are not there any more") && n.text.contains("/somewhere/set.zip"), "{n:?}");
     assert!(t.app.tex.task.is_none(), "nothing is started");
 }
+
+// spec: EXT-275
+#[test]
+fn ext_275_template_sets_show_the_note_of_the_missing_add_on_and_an_import_that_needs_it_says_so() {
+    let mut t = T::new("sets-no-addon", nothing_found());
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
+    t.click("Newest TU Darmstadt templates from CTAN");
+    t.wait_for_job();
+    let n = t.app.tex.notice.clone().expect("a notice");
+    assert!(!n.ok && n.text.contains("built by the LaTeX add-on"), "{n:?}");
+}

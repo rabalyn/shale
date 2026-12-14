@@ -917,3 +917,13 @@ fn tex_109_the_details_step_offers_the_six_languages_and_the_thesis_set_asks_for
     t.click("Next");
     assert_eq!(load_settings(&dir).unwrap().language, Language::Fr);
 }
+
+// spec: EXT-275
+#[test]
+fn ext_275_the_setup_shows_the_note_of_the_missing_add_on_and_the_default_choice_falls_back_to_the_thesis_set() {
+    let mut t = T::new("su-no-addon", usable());
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    t.app.open_tex_setup(None, super::setup::Return::Nothing);
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
+    assert_eq!(super::setup::Choice::default(), super::setup::Choice::Thesis, "no catalogue without the add-on");
+}

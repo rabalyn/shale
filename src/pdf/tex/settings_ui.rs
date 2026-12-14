@@ -121,7 +121,24 @@ impl TexState {
             let fake = std::env::var_os("SHALE_FAKE_DATA_DIR").map(PathBuf::from);
             (Some(fake.unwrap_or_else(|| crate::userdirs::temp_dir().join(format!("shale-texdata-{tag}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))))), None)
         };
-        TexState { data, path_var, detection: None, detecting: None, busy: Default::default(), task: None, consent: false, confirm_remove: false, notice: None, sets: Default::default(), setup: Default::default(), setup_requested: false, latex: Err(addon::not_installed()), open_addon_asked: None, #[cfg(test)] latex_fixed: false }
+        TexState {
+            data,
+            path_var,
+            detection: None,
+            detecting: None,
+            busy: Default::default(),
+            task: None,
+            consent: false,
+            confirm_remove: false,
+            notice: None,
+            sets: Default::default(),
+            setup: Default::default(),
+            setup_requested: false,
+            latex: Err(addon::not_installed()),
+            open_addon_asked: None,
+            #[cfg(test)]
+            latex_fixed: false,
+        }
     }
 
     /// Take what the jobs have finished; call it every frame.

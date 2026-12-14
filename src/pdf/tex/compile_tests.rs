@@ -10,12 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// What the font loading says in the install that failed once (#362): the problem is read from the log by the add-on, and the host knows it as a font that was not loadable.
 fn font_not_loadable() -> Problem {
-    Problem {
-        message: "Font \\TU/lmr/m/n/10.95=[lmroman10-regular]:+tlig; not loadable: Metric (TFM) file or installed font not found.".into(),
-        file: Some("koma-script/scrsize11pt.clo".into()),
-        line: Some(100),
-        missing: None,
-    }
+    Problem { message: "Font \\TU/lmr/m/n/10.95=[lmroman10-regular]:+tlig; not loadable: Metric (TFM) file or installed font not found.".into(), file: Some("koma-script/scrsize11pt.clo".into()), line: Some(100), missing: None }
 }
 
 // spec: TEX-004

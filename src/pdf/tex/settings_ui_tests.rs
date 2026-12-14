@@ -471,3 +471,22 @@ fn the_look_for_tex_is_a_task_that_ends_with_the_look_and_never_runs_twice() {
     }
     assert!(t.app.tex.detection.is_some() && !t.app.busy.is_running(&TEX_PROBE), "the task is gone when the answer is in");
 }
+
+// spec: EXT-275
+#[test]
+fn ext_275_settings_latex_shows_the_note_of_the_missing_add_on_and_turns_the_test_and_the_test_page_off() {
+    let mut t = T::new("no-addon-settings", found(Ok(good(Kind::System, &[])), Err("not installed"), None));
+    assert!(!t.shows("need the LaTeX add-on"), "no note while the add-on is there");
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
+    // the test compile needs the add-on: nothing starts
+    t.click("Test");
+    assert!(t.app.tex.task.is_none(), "no job was started");
+    // the button of the note asks the window to open the page of the add-on
+    t.click("Click here to open the install and setup of LaTeX");
+    t.hl.frames(&mut t.app, 3);
+    assert!(t.app.tex.open_addon_asked.is_none(), "the window took the request");
+    // the sets that are in the vault stay as files
+    t.app.tex.latex = super::export_ui_tests::no_add_on(true);
+    assert!(t.shows("which is switched off"), "{:?}", t.painted());
+}
