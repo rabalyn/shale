@@ -318,6 +318,7 @@ mod chat_archive;
 mod chat_archive_tests;
 #[cfg(test)]
 mod chat_tests;
+mod event_people;
 mod idle;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]

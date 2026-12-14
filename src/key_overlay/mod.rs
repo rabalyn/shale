@@ -1,9 +1,9 @@
-//! The key overlay for recordings and screen sharing (KEY-082 to KEY-086, #1264): `--overlay keys` shows the last keys pressed as
+//! The key overlay for recordings and screen sharing (KEY-082 to KEY-086, #1264, #1307): `--overlay keys` shows the last keys pressed as
 //! chips at the bottom right of the window, and the vim mode with the command as it builds.
 //!
 //! [`model::OverlayState`] decides what is shown (pure: the key presses of a frame, a vim snapshot, the keymap's pending sequence,
 //! whether a secret is typed, the time of the app), [`paint`] draws it on a layer of its own, and [`KeyOverlay`] is the small
-//! sub-state the app holds. Off, it keeps and draws nothing. Typed text is never a chip: a key that types a character is dropped.
+//! sub-state the app holds. Off, it keeps and draws nothing. Typed text is one chip per run of typing (KEY-085).
 
 pub mod model;
 mod paint;
@@ -11,7 +11,7 @@ mod paint;
 #[cfg(test)]
 mod tests;
 
-pub use model::{OverlayState, Press, VimSnap};
+pub use model::{Input, OverlayState, VimSnap};
 
 use eframe::egui;
 
@@ -20,8 +20,8 @@ use eframe::egui;
 pub struct KeyOverlay {
     on: bool,
     state: OverlayState,
-    /// the key presses of the frame in progress, taken at its start (before anything consumes them)
-    held: Vec<Press>,
+    /// the keys and the typed text of the frame in progress, taken at its start (before anything consumes them)
+    held: Vec<Input>,
     /// whether a secret was typed at the start of the frame in progress (the overlay shows nothing then)
     secret_at_start: bool,
 }
@@ -48,7 +48,7 @@ impl KeyOverlay {
         self.held.clear();
         self.secret_at_start = secret;
         if !secret {
-            ctx.input(|i| self.held = Press::of_events(&i.events));
+            ctx.input(|i| self.held = Input::of_events(&i.events));
         }
     }
 
