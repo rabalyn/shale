@@ -12,7 +12,8 @@ use std::time::Duration;
 /// The repositories of an account's `repos` value: a list of names, or one text with a name on each line or between commas.
 fn repos_of(value: Option<&serde_json::Value>) -> Vec<String> {
     let names: Vec<String> = match value {
-        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        // (the manifest's list of records with one column `name`; a plain list of names reads too)
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.get("name").and_then(|n| n.as_str()).or_else(|| v.as_str()).map(str::to_string)).collect(),
         Some(serde_json::Value::String(s)) => s.split(|c: char| c == ',' || c.is_whitespace()).map(str::to_string).collect(),
         _ => Vec::new(),
     };
@@ -81,6 +82,10 @@ impl ShaleApp {
             self.forge.now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             self.forge.addon_note = forge_note(self.addons_app.runner().down(ADDON));
             let entries = forge_accounts(&self.cfg.addons);
+            // the helper learns an account's settings from its record, never the token (FRG-114): the same record the other add-ons get
+            let manifest = self.addons_app.manifest(ADDON);
+            let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
+            crate::extension::forge::set_records(records);
             self.forge.sync_accounts(&entries);
             if !entries.is_empty() {
                 let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
