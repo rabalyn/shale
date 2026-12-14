@@ -140,11 +140,6 @@ impl CompileError {
     }
 }
 
-/// A file name that is safe on the command line: no folders, no leading `-` or `\`, and only letters, digits, `_`, `-` and `.`.
-pub fn valid_main_name(name: &str) -> bool {
-    name.ends_with(".tex") && name.len() > 4 && !name.starts_with(['-', '.']) && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
-}
-
 /// The separator of TeX's search paths (kpathsea's `ENV_SEP`): `;` on Windows, `:` elsewhere.
 pub const SEARCH_PATH_SEP: char = if cfg!(windows) { ';' } else { ':' };
 

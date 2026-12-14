@@ -43,15 +43,6 @@ fn a_problem_says_its_file_and_line_and_a_missing_file_as_a_package_a_class_or_a
 
 // spec: TEX-004
 #[test]
-fn the_main_file_name_cannot_be_a_command() {
-    for bad in ["-main.tex", "\\main.tex", ".tex", "a b.tex", "a/b.tex", "main.pdf", "x;y.tex", "..tex"] {
-        assert!(!valid_main_name(bad), "{bad}");
-    }
-    assert!(valid_main_name("main.tex") && valid_main_name("test-page_1.tex"));
-}
-
-// spec: TEX-004
-#[test]
 fn the_separator_of_the_search_path_is_the_one_of_the_system() {
     assert_eq!(SEARCH_PATH_SEP, if cfg!(windows) { ';' } else { ':' });
 }
