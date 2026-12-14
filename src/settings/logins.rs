@@ -65,7 +65,7 @@ pub fn show(ui: &mut Ui, registry: &[Login], form: Option<&mut LoginForm>) -> Ve
         theme::hint(ui, tr("settings-logins-none"));
     }
     for l in registry {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.label(RichText::new(&l.name).strong());
             ui.label(RichText::new(if l.user.is_empty() { l.url.clone() } else { format!("{} · {}", l.user, l.url) }).color(theme::palette().muted));
             if crate::clickable::pointer(ui.small_button(tr("settings-logins-edit"))).clicked() {

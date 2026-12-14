@@ -61,8 +61,7 @@ fn row(ui: &mut Ui, r: &Row, links: &Links, actions: &mut Vec<Action>) {
             }
         });
     }
-    // wrapped: a long name, state or button row must not make the dialog wider than a short window
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         let mut on = r.enabled;
         if crate::clickable::pointer(ui.checkbox(&mut on, format!("{} {}", r.name, r.version))).on_hover_text("Switched off, an add-on never starts").changed() {
             actions.push(Action::Enable(r.id.clone(), on));

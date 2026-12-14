@@ -1,3 +1,3 @@
 ### Fixed
 
-- The Add-ons page of the settings no longer makes the settings window wider than a short window: the row of an add-on and the logins wrap their text and buttons (#1316).
+- The settings window no longer grows wider than a short window on the Add-ons tab: the line that says what a tab is for now wraps next to the "Open settings file" button (#1316).
