@@ -142,3 +142,49 @@ fn chat_547_the_view_wraps_at_the_visible_width_when_a_pane_is_beside_it_and_the
     }
     assert!(h.rect("composer").unwrap().height() > 40.0, "the long draft is wrapped into rows: {:?}", h.rect("composer"));
 }
+
+/// How many chips of files (attached or refused) were drawn in the last frame.
+fn chips_drawn(h: &H) -> usize {
+    h.st.rects.iter().filter(|r| r.0.starts_with("attach-chip:") || r.0.starts_with("attach-chip-refused:")).count()
+}
+
+/// The room's box with this text and a thread's box of the same room open beside it, over a vault with `A.txt`.
+fn room_and_thread(tag: &str, text: &str) -> (H, super::composer::BoxRef) {
+    let (mut h, s) = attaching(tag, Encryption::Encrypted, &[("A.txt", b"alpha")], text);
+    let chat = h.chat.clone().unwrap();
+    h.st.open_thread(&chat.account, "!a", "$theirs:x");
+    let TimelineItem::Event(root) = text_event("$theirs:x", 71, "their words") else { unreachable!() };
+    s.push(ChatUpdate::Timeline { id: TimelineId::thread("!a", "$theirs:x"), diffs: vec![TimelineDiff::Reset(vec![TimelineItem::Event(root)])] });
+    h.settle("the thread's box", |h| h.rect("in-thread-composer").is_some());
+    h.frame(vec![]);
+    (h, super::composer::BoxRef::thread(&chat, "$theirs:x"))
+}
+
+// spec: CHAT-524
+#[test]
+fn chat_524_a_thread_box_shows_no_chips_of_the_rooms_draft_and_its_cross_edits_nothing() {
+    let (mut h, thread) = room_and_thread("chat-524-thread-room-draft", "see [[A.txt]]");
+    let chat = h.chat.clone().unwrap();
+    // the room's chip is drawn once, for the room's box; the thread's box has no draft and draws none
+    assert!(h.rect("attach-chip:0").is_some() && h.rect("in-thread-composer").is_some());
+    assert_eq!(chips_drawn(&h), 1, "{:?}", h.text);
+    assert_eq!(h.st.composer.links(&chat).len(), 1);
+    assert!(h.st.composer.links(&thread).is_empty());
+    // a cross aimed at the thread's box takes nothing out of the room's text
+    h.st.composer.remove_link(&thread, 0);
+    assert_eq!(h.st.composer.text(&chat), "see [[A.txt]]");
+    assert_eq!(h.st.composer.links(&chat).len(), 1);
+}
+
+// spec: CHAT-524, CHAT-523
+#[test]
+fn chat_524_a_thread_box_with_a_link_of_its_own_shows_no_chip_and_the_link_goes_as_text() {
+    let (mut h, thread) = room_and_thread("chat-524-thread-own-link", "");
+    h.st.composer.draft(&thread).text = "see [[A.txt]]".into();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(chips_drawn(&h), 0, "{:?}", h.text);
+    assert!(h.st.composer.links(&thread).is_empty());
+    // (the draft's links are resolved, but the box takes no file: they are the plain text of their names)
+    assert!(h.st.composer.take(&thread).is_some_and(|t| t.message.is_some()));
+}
