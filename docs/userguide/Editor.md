@@ -130,6 +130,24 @@ the editor brings the old value back) and it is saved like typing. **A card edit
 `modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
 is not settled yet) is left as it is and a message says that the property was not saved.
 
+### Completing properties
+
+While you type in the properties of a note, the editor lists what fits, in the same small list as for tags and citations
+(↓ ↑ or Ctrl+J / Ctrl+K choose, **Enter**, **Tab** or a click pick, **Esc** closes it and Enter is a new line again; in
+vim-style editing it works in insert mode). Nothing is listed in the text of the note.
+
+- **Property names**, from the first letter on: the ones used in your vault (the most used first), the properties of a
+  book and of the exports (`order`, `folder-note`, `export`, `thesis-part`, `latex-template`, `bibliography`,
+  `citation-style`, `language`, `float-numbering`, ...) and, when the note has a `latex-template:`, the fields of that
+  template, with their labels. Names the note already has are not offered. A pick writes `name: `.
+- **`order:`** lists the notes and folders of the note's folder that it does not list yet, also inside `[ ... ]` and in
+  a list with `- `.
+- **`latex-template:`** lists the template sets and their kinds (`set/kind`); **`bibliography:`** lists the `.bib` files of
+  the vault, the ones in the note's folder first; a template field with a fixed set of choices lists them.
+- **`citation-style`, `language`, `float-numbering`, `thesis-part`** and similar properties list the words they know.
+  `tags:` lists your tags, as in the text.
+- **Any other property** lists the values that property has in your other notes, from the first letter on.
+
 ### Created, modified and priority
 
 Shale keeps two properties in every Markdown note it saves. `created:` is the time of the first save, written once

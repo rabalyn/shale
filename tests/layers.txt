@@ -86,6 +86,7 @@ format shared
 format_bar shared
 formula_builder shared
 formula_menu shared
+front_assist shell
 fsutil base
 fts_query base
 galley_index shared

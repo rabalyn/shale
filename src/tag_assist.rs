@@ -193,20 +193,29 @@ pub(crate) trait TemplateAid {
     fn unknown_hint(&self) -> String;
 }
 
-/// The lists of a template note of one text box: none until the window gives it a [`TemplateAid`].
+/// The lists of a template note of one text box: none until the window gives it a [`TemplateAid`]. The same holds the lists of the
+/// front matter of any note (#1295), which another feature supplies the same way.
 #[derive(Default)]
 pub(crate) struct TemplateLists {
     aid: Option<std::sync::Arc<dyn TemplateAid>>,
+    /// what the aid was made for
+    key: Option<std::path::PathBuf>,
     lists: Vec<ListAssist>,
 }
 
 impl TemplateLists {
     /// The note is a template note of the vault at `root` (none: it is not). The aid is made again only when that changes.
     pub(crate) fn set(&mut self, root: Option<&std::path::Path>, make: fn(&std::path::Path) -> std::sync::Arc<dyn TemplateAid>) {
-        if self.aid.as_ref().map(|a| a.root()) == root {
+        self.set_with(root, || make(root.unwrap_or(std::path::Path::new(""))));
+    }
+
+    /// The aid is the one for `key` (none: no aid); `make` makes it when `key` is not the one it was made for.
+    pub(crate) fn set_with(&mut self, key: Option<&std::path::Path>, make: impl FnOnce() -> std::sync::Arc<dyn TemplateAid>) {
+        if self.key.as_deref() == key {
             return;
         }
-        self.aid = root.map(make);
+        self.key = key.map(std::path::Path::to_path_buf);
+        self.aid = key.map(|_| make());
         self.lists = self.aid.as_ref().map(|a| a.sources().iter().map(|_| ListAssist::default()).collect()).unwrap_or_default();
     }
 
@@ -237,6 +246,12 @@ impl TemplateLists {
     /// Is a list open?
     pub(crate) fn is_open(&self) -> bool {
         self.lists.iter().any(ListAssist::is_open)
+    }
+
+    /// The labels of the open list (tests).
+    #[cfg(test)]
+    pub(crate) fn open_labels(&self) -> Vec<String> {
+        self.lists.iter().filter(|l| l.active).flat_map(|l| l.items.iter().map(|c| c.label.clone())).collect()
     }
 
     /// Is an entry being picked by the keyboard this frame?

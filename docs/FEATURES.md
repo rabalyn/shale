@@ -261,6 +261,11 @@ section of Settings → Keybindings that holds them.
   tags that match, best match first: `#prj` finds `projects/shale`, nested tags included; ↑/↓ or
   Ctrl+J/Ctrl+K choose, Enter, Tab or a click picks, Esc closes. Nothing opens in code, in a link, in
   a URL or on a heading (EDIT-120).
+- In the properties at the top of any note the same list completes the property names (the vault's, most used first, then the
+  book and export ones and the fields of the LaTeX kind the note names) and their values: the notes and folders not yet in
+  `order:`, the `set/kind` pairs for `latex-template:`, the vault's `.bib` files for `bibliography:`, the choices of a template
+  field, the known words of `citation-style`, `language`, `float-numbering` and `thesis-part`, and the values other notes have
+  (EDIT-310 to EDIT-314, #1295).
 - At the start of a quote line, `[!` lists the callout types (the built-in ones with their aliases, the
   carousel and the vault's own), filtered as you type; Enter or Tab writes the type and the `]`
   (EDIT-169). A `!` at the start of a line (after blanks only) opens a menu of insert actions: image
