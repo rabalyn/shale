@@ -44,7 +44,7 @@ pub fn number(n: usize, digits: usize) -> String {
 }
 
 /// The numbers `first` to `first + count - 1`, one to a line, as a job in the colour of the numbers.
-fn numbers_job(first: usize, count: usize, size: f32) -> LayoutJob {
+pub fn numbers_job(first: usize, count: usize, size: f32) -> LayoutJob {
     let width = digits(first + count.saturating_sub(1));
     let text = (first..first + count).map(|n| number(n, width)).collect::<Vec<_>>().join("\n");
     let mut job = LayoutJob::default();

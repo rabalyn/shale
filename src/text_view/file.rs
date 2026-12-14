@@ -73,6 +73,18 @@ impl TextFile {
     }
 }
 
+/// Does [`inert`] replace `c` by U+FFFD: a C1 control, a direction mark or isolate, a zero-width character, the byte order mark,
+/// a line or paragraph separator (SEC-069)?
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{80}'..='\u{9f}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
+}
+
+/// Would [`inert`] show `c` as something else than itself, apart from the line end and the tab (which the editor shows as they are)?
+/// A file with such a character is not edited: what is shown would not be what is saved (EDIT-308).
+pub fn is_inert_char(c: char) -> bool {
+    c != '\n' && c != '\t' && ((c as u32) < 0x20 || c == '\u{7f}' || is_hidden(c))
+}
+
 /// `text` with everything that could do harm or confuse taken out (SEC-069): a control character becomes its
 /// picture (`␛`), a character that changes the direction or hides itself becomes U+FFFD, a tab four spaces and
 /// a carriage return before a line feed nothing. What is left is shown as it is, never as markdown or HTML.
@@ -86,7 +98,7 @@ pub fn inert(text: &str) -> String {
             '\t' => out.push_str("    "),
             '\u{7f}' => out.push('\u{2421}'),
             c if (c as u32) < 0x20 => out.push(char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}')),
-            '\u{80}'..='\u{9f}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' => out.push('\u{fffd}'),
+            c if is_hidden(c) => out.push('\u{fffd}'),
             c => out.push(c),
         }
     }

@@ -2059,8 +2059,11 @@ impl Vault {
     /// Keep the index in step with a note just written (so the write is not seen as an outside change, DATA-002). The public form of what
     /// every write of the vault does, for a note another thread wrote and tells the window about (EXT-118): `text` is what is on disk.
     pub fn index_written(&mut self, rel: &Path, text: &str) {
-        if kind_of(rel) != FileKind::Note {
-            return;
+        match kind_of(rel) {
+            FileKind::Note => {}
+            // a text file has no index of its text, but its modified time moves: a `.bib` is read again (JOB-039, EDIT-308)
+            FileKind::Text => return self.refresh_times(rel),
+            _ => return,
         }
         let mtime = FileStamp::of(&self.abs(rel));
         self.set_note_text(rel, text);

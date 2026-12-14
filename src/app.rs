@@ -2638,6 +2638,7 @@ impl ShaleApp {
         for rel in dirty_drawings {
             self.save_drawing(&rel);
         }
+        self.flush_texts();
     }
 
     /// At exit: what still could not be saved goes to the recovery folder instead of being lost
@@ -2652,6 +2653,7 @@ impl ShaleApp {
                 }
             }
         }
+        texts.extend(self.texts_to_rescue());
         // the settings tab: text with an error, or kept while the file changed outside (CFG-015)
         if self.sf.dirty {
             texts.push((PathBuf::from("settings/config.toml"), self.sf.text.clone().into_bytes()));
@@ -2693,13 +2695,14 @@ impl ShaleApp {
         for rel in drawings {
             self.save_drawing(&rel);
         }
+        self.autosave_texts(now, wait);
     }
 
     /// When the first buffer that is not saved has rested long enough to be (PERF-021).
     pub(crate) fn autosave_due(&self) -> Option<Instant> {
         let wait = autosave_wait();
         let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait));
-        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait))).min()
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait))).chain(self.texts_due(wait)).min()
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
@@ -4594,7 +4597,7 @@ fn rewrite_problems(what: &str, changed: &[PathBuf], failed: &[(PathBuf, String)
 }
 
 /// The message after a save found the file changed by another program (DATA-003).
-fn conflict_message(name: &str, copy: &str) -> String {
+pub(crate) fn conflict_message(name: &str, copy: &str) -> String {
     format!("“{name}” was changed by another program while you were editing it. Your version is saved as “{copy}”; the other version stays in “{name}”.")
 }
 

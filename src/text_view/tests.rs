@@ -123,12 +123,12 @@ fn edit_204_a_file_over_the_limit_shows_its_start_up_to_a_whole_line_and_says_so
     assert_eq!(f.bytes, text.len() as u64, "the size on disk is known");
     assert!(f.text.len() <= MAX_BYTES && f.text.len() > MAX_BYTES - 100 && f.text.ends_with('\n'), "{}", f.text.len());
     assert!(text.starts_with(&f.text), "the start of the file");
-    assert!(super::ui::status(&f).starts_with("Only the first 2.0 MiB of this file (") && super::ui::status(&f).contains("MiB) are shown, "), "{}", super::ui::status(&f));
+    assert!(super::ui::status(&f, None).starts_with("Only the first 2.0 MiB of this file (") && super::ui::status(&f, None).contains("MiB) are shown, "), "{}", super::ui::status(&f, None));
     // exactly at the limit nothing is cut
     std::fs::write(d.join("fit.log"), "y".repeat(MAX_BYTES)).unwrap();
     let fit = text_of(file::read(&d.join("fit.log")));
     assert!((fit.truncated, fit.text.len()) == (false, MAX_BYTES));
-    assert!(super::ui::status(&fit).starts_with("Read-only · 1 line · 2.0 MiB"));
+    assert!(super::ui::status(&fit, None).starts_with("Read-only · 1 line · 2.0 MiB"));
     // a file of one endless line keeps its start
     std::fs::write(d.join("one.log"), "z".repeat(MAX_BYTES + 10)).unwrap();
     let one = text_of(file::read(&d.join("one.log")));

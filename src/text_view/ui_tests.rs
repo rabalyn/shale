@@ -1,6 +1,8 @@
 //! A text file in the whole window (EDIT-202, EDIT-205, LINK-025, LINK-026): its tab, its embed in the reading view and in
 //! the editor, and its links, driven with real frames and events.
 
+use super::edit::TextDoc;
+use super::file;
 use crate::app::{Options, ShaleApp, View};
 use crate::ui_test_support::{poll_until, Headless};
 use eframe::egui::{self, PointerButton, Pos2};
@@ -31,10 +33,16 @@ impl W {
         std::fs::write(dir.join("script.rs"), code(200)).unwrap();
         std::fs::write(dir.join("blob.txt"), b"\0\0\0binary").unwrap();
         std::fs::write(dir.join("page.html"), HTML).unwrap();
+        std::fs::write(dir.join("refs.bib"), "@misc{one, title = {One}}\n").unwrap();
+        std::fs::write(dir.join("conf.yml"), "name: x\nlist:\n  - a\n").unwrap();
+        std::fs::write(dir.join("plain.txt"), "hello\n").unwrap();
+        std::fs::write(dir.join("crlf.txt"), "\u{feff}a\r\nb\r\n").unwrap();
+        std::fs::write(dir.join("ctrl.txt"), b"a\x1bb\n").unwrap();
+        std::fs::write(dir.join("utf16.txt"), [&[0xff, 0xfe][..], &"hi\n".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>()].concat()).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.live_preview = true;
         app.cfg.date_prefix_new_notes = false;
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new_held(), dir };
         w.hl.settle(&mut w.app);
         w
     }
@@ -54,6 +62,29 @@ impl W {
 
     fn view(&self) -> View {
         self.app.tabbar.tabs[self.app.tabbar.active].view.clone()
+    }
+
+    /// Open the text file `rel` in a tab and draw it.
+    fn open_text(&mut self, rel: &str) {
+        self.app.open(Path::new(rel), false);
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    /// The buffer of the open text file `rel`; it must be one that is edited.
+    fn doc(&mut self, rel: &str) -> &mut TextDoc {
+        self.app.text_tabs.get_mut(Path::new(rel)).and_then(|t| t.doc.as_mut()).unwrap_or_else(|| panic!("{rel} is edited"))
+    }
+
+    /// Append `more` to the buffer of `rel` as an edit does.
+    fn append(&mut self, rel: &str, more: &str) {
+        let doc = self.doc(rel);
+        doc.text.push_str(more);
+        doc.dirty = true;
+        doc.last_edit = crate::scheduler::now();
+    }
+
+    fn on_disk(&self, rel: &str) -> Vec<u8> {
+        std::fs::read(self.dir.join(rel)).unwrap()
     }
 
     fn note(&mut self, reading: bool) {
@@ -80,14 +111,13 @@ fn edit_202_a_click_on_a_text_file_in_the_file_list_opens_it_in_a_tab() {
 
 // spec: EDIT-202, EDIT-203
 #[test]
-fn edit_202_the_tab_is_read_only_shows_line_numbers_and_only_the_rows_in_view() {
+fn edit_202_the_tab_shows_line_numbers_and_the_status_line_and_typing_without_the_keyboard_changes_nothing() {
     let mut w = W::new("tab", "# Host\n");
     w.app.open(Path::new("script.rs"), false);
     w.shows("fn f1()");
-    assert!(w.painted("Read-only · 200 lines"), "the status line: {:?}", w.hl.text);
-    assert!(w.hl.text.iter().any(|(t, p)| in_main(p) && t.trim() == "1") && w.hl.text.iter().any(|(t, p)| in_main(p) && t.trim() == "2"), "line numbers: {:?}", w.hl.text);
-    assert!(!w.painted("fn f150()"), "only the rows in view are laid out");
-    // typing changes nothing: no text box has the keyboard, and the file on disk is as it was
+    assert!(w.painted("Text · 200 lines") && w.painted("Saved"), "the status line: {:?}", w.hl.text);
+    assert!(w.hl.text.iter().any(|(t, p)| in_main(p) && t.starts_with("  1\n  2\n  3\n")), "line numbers: {:?}", w.hl.text);
+    // typing changes nothing while no text box has the keyboard, and the file on disk is as it was
     let keys: Vec<egui::Event> = "xyz".chars().map(|c| egui::Event::Text(c.to_string())).collect();
     w.hl.frame(&mut w.app, keys);
     w.hl.frames(&mut w.app, 3);
@@ -168,4 +198,111 @@ fn edit_205_an_embedded_html_file_shows_its_highlighted_source_and_an_open_butto
     let word = super::kind::language_of("page.html");
     assert_eq!(word, "html");
     assert!(!super::paint::spans(&word, HTML).spans.is_empty(), "the source is highlighted by the language of its extension");
+}
+
+/// The Ctrl key as the tests of the editor send it.
+const CTRL: egui::Modifiers = egui::Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+}
+
+// spec: EDIT-308, SEC-069
+#[test]
+fn edit_308_a_save_writes_exactly_the_buffer_of_a_bib_a_yml_and_a_txt_with_no_front_matter_and_no_stamps() {
+    let mut w = W::new("exact", "# Host\n");
+    for (rel, more, expected) in [("refs.bib", "@misc{two, title = {Two}}\n", "@misc{one, title = {One}}\n@misc{two, title = {Two}}\n"), ("conf.yml", "  - b\n", "name: x\nlist:\n  - a\n  - b\n"), ("plain.txt", "world", "hello\nworld")] {
+        w.open_text(rel);
+        assert!(w.painted("Saved"), "{rel}: {:?}", w.hl.text);
+        w.append(rel, more);
+        w.hl.frames(&mut w.app, 2);
+        assert!(w.painted("Edited"), "{rel} says it is not saved: {:?}", w.hl.text);
+        w.app.save_text(Path::new(rel));
+        let bytes = w.on_disk(rel);
+        assert_eq!(String::from_utf8(bytes).unwrap(), expected, "{rel}: the file holds exactly the buffer, no `---` block and no `created:` or `modified:`");
+        assert!(!w.doc(rel).dirty);
+        w.hl.frames(&mut w.app, 2);
+        assert!(w.painted("Saved"), "{rel}: {:?}", w.hl.text);
+    }
+    assert!(w.app.notes.is_empty() || w.app.notes.keys().all(|k| k.extension().is_some_and(|e| e == "md")), "no note buffer is made for a text file");
+}
+
+// spec: EDIT-308
+#[test]
+fn edit_308_crlf_and_the_byte_order_mark_are_kept_as_found() {
+    let mut w = W::new("crlf", "# Host\n");
+    w.open_text("crlf.txt");
+    assert_eq!(w.doc("crlf.txt").text, "a\nb\n", "the buffer has line feeds only and no mark");
+    w.append("crlf.txt", "c\n");
+    w.app.save_text(Path::new("crlf.txt"));
+    assert_eq!(w.on_disk("crlf.txt"), "\u{feff}a\r\nb\r\nc\r\n".as_bytes());
+    // an edit that makes no change to the bytes leaves the file as it is
+    w.app.save_text(Path::new("crlf.txt"));
+    assert_eq!(w.on_disk("crlf.txt"), "\u{feff}a\r\nb\r\nc\r\n".as_bytes());
+}
+
+// spec: EDIT-308, EDIT-204, VAULT-062, SEC-069
+#[test]
+fn edit_308_a_file_over_the_limit_in_utf16_or_with_control_characters_stays_read_only_and_says_why() {
+    let mut w = W::new("readonly", "# Host\n");
+    let big = "x".repeat(file::MAX_BYTES + 10) + "\n";
+    std::fs::write(w.dir.join("big.txt"), &big).unwrap();
+    w.app.rescan();
+    for (rel, why) in [("big.txt", "Only the first 2.0 MiB"), ("utf16.txt", "it is UTF-16"), ("ctrl.txt", "it has control or invisible characters")] {
+        w.open_text(rel);
+        assert!(w.app.text_tabs.get(Path::new(rel)).is_some_and(|t| t.doc.is_none()), "{rel} has no buffer");
+        w.hl.frames(&mut w.app, 2);
+        assert!(w.painted(why) && w.painted("ead-only"), "{rel} says why: {:?}", w.hl.text);
+        // a key does nothing and a save writes nothing
+        let before = w.on_disk(rel);
+        w.hl.frame(&mut w.app, vec![egui::Event::Text("Q".into()), key(egui::Key::S, CTRL)]);
+        w.hl.frames(&mut w.app, 2);
+        w.app.save_text(Path::new(rel));
+        assert_eq!(w.on_disk(rel), before, "{rel} is as it was");
+    }
+}
+
+// spec: EDIT-308
+#[test]
+fn edit_308_typing_and_the_save_key_write_the_file_and_undo_takes_the_typing_back() {
+    let mut w = W::new("typing", "# Host\n");
+    w.open_text("plain.txt");
+    w.shows("hello");
+    let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("hello")).unwrap().1 + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("X".into()), key(egui::Key::Tab, egui::Modifiers::NONE), egui::Event::Text("Y".into())]);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.doc("plain.txt").text, "hello\nX\tY", "a tab is typed as a tab");
+    assert!(w.painted("Edited"), "{:?}", w.hl.text);
+    assert_eq!(w.on_disk("plain.txt"), b"hello\n", "nothing is written before the save");
+    w.hl.frame(&mut w.app, vec![key(egui::Key::S, CTRL)]);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.on_disk("plain.txt"), "hello\nX\tY".as_bytes(), "the save key writes the buffer");
+    assert!(w.painted("Saved"));
+    w.hl.frame(&mut w.app, vec![key(egui::Key::Z, CTRL)]);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.doc("plain.txt").text, "hello\n", "undo takes the typing back");
+    assert!(w.doc("plain.txt").dirty, "and the buffer is not what is saved any more");
+}
+
+// spec: EDIT-308
+#[test]
+fn edit_308_a_change_outside_is_reloaded_and_one_that_meets_unsaved_edits_is_a_conflict_with_a_copy() {
+    let mut w = W::new("outside", "# Host\n");
+    w.open_text("plain.txt");
+    std::fs::write(w.dir.join("plain.txt"), "changed outside\n").unwrap();
+    // the read is looked at again within a second (EDIT-204)
+    w.shows("changed outside");
+    assert_eq!(w.doc("plain.txt").text, "changed outside\n");
+    assert!(!w.doc("plain.txt").dirty);
+    // an edit that is not saved yet, and a file changed by another program meanwhile
+    w.append("plain.txt", "mine\n");
+    std::fs::write(w.dir.join("plain.txt"), "theirs, longer than before\n").unwrap();
+    w.app.save_text(Path::new("plain.txt"));
+    assert_eq!(w.on_disk("plain.txt"), b"theirs, longer than before\n", "the other program's file stays");
+    let copies: Vec<String> = std::fs::read_dir(&*w.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read_to_string(w.dir.join(&copies[0])).unwrap(), "changed outside\nmine\n", "my version is in the copy");
+    assert_eq!(w.doc("plain.txt").text, "theirs, longer than before\n", "the buffer takes the other version");
+    assert!(!w.doc("plain.txt").dirty && !w.app.toasts.is_empty(), "the person is told");
 }
