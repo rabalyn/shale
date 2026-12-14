@@ -248,11 +248,6 @@ wayland-backend = { version = "0.3", features = ["client_system"] }
 # the freedesktop notification service (NOTIF-151): Notify and the ActionInvoked signal; the version the window toolkit's accessibility bridge already uses
 zbus = "5"
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-# the conformance kit of the SDK (EXT-252), which the tests of the real helpers under the macOS profile run (`extension::shipped_helpers_tests`,
-# EXT-069); the `testing` feature is on already through the add-ons' `fake` feature
-shale-addon-sdk = { path = "crates/shale-addon-sdk", features = ["testing"] }
-
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)
 wayland-server = "0.31"
