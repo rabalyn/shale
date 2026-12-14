@@ -576,7 +576,7 @@ fn tpl_092_a_heading_capture_adds_a_missing_property_and_the_window_shows_only_t
     w.click_text("Done");
     w.settle();
     let (front, body) = w.parts("Project.md");
-    assert!(front.contains("owner: Ada") && front.contains("tags: [decision]") && front.contains("status: decided"), "{front:?}");
+    assert!(front.contains("owner: Ada") && front.contains("tags:\n  - decision") && front.contains("status: decided"), "{front:?}");
     assert!(body.starts_with("# Decisions\n") && body.contains("- use rust\n") && !body.contains("---"), "{body:?}");
 }
 
@@ -671,7 +671,7 @@ fn tpl_092_a_missing_note_is_made_with_the_properties_and_nothing_is_asked() {
     w.click_text("Done");
     w.settle();
     let (front, body) = w.parts("Project.md");
-    assert!(front.contains("tags: [decision]") && front.contains("status: decided"), "{front:?}");
+    assert!(front.contains("tags:\n  - decision") && front.contains("status: decided"), "{front:?}");
     assert!(body.contains("# Decisions") && body.contains("- x"), "{body:?}");
 }
 
@@ -690,7 +690,7 @@ fn tpl_092_the_created_and_modified_of_the_template_are_never_copied() {
         w.settle();
         let text = w.read("Project.md");
         assert!(!text.contains("2026-12-01") && !text.contains("2026-12-02"), "open {open}: {text:?}");
-        assert!(text.contains("tags: [decision]"), "open {open}: {text:?}");
+        assert!(text.contains("tags:\n  - decision"), "open {open}: {text:?}");
     }
 }
 

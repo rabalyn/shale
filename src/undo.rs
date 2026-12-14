@@ -159,6 +159,13 @@ impl History {
         let (end, delta) = (a.len() - suffix, b.len() as isize - a.len() as isize);
         // what was put in (a pure insertion, as when the properties are new): a step that starts right there takes it along
         let put: String = if end == prefix { b[prefix..b.len() - suffix].iter().collect() } else { String::new() };
+        // the last step reaches over the changed place (an edit of the front matter and of the text below it in one step, as a capture makes
+        // it): what the save put in is part of what the step inserted, so an undo takes it away with the rest
+        if let Some(e) = self.undo.back_mut().filter(|e| e.at < prefix && e.at + e.inserted.chars().count() >= end) {
+            let ins: Vec<char> = e.inserted.chars().collect();
+            let new: String = ins[..prefix - e.at].iter().chain(&b[prefix..b.len() - suffix]).chain(&ins[end - e.at..]).collect();
+            e.inserted = new;
+        }
         for e in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             if e.at > end || (e.at == end && put.is_empty()) {
                 e.at = e.at.saturating_add_signed(delta);
@@ -878,6 +885,24 @@ mod tests {
         assert_eq!(h.undo(&mut t), Some(stamped.chars().count() - " and three".chars().count()), "the cursor lands where the typing was");
         assert_eq!(t, "---\ncreated: x\n---\none\ntwo", "one undo takes the typing away, not the properties");
         assert_eq!(h.undo(&mut t), None, "and there is no step for the properties");
+        h.redo(&mut t);
+        assert_eq!(t, stamped);
+    }
+
+    // spec: VAULT-045, EDIT-021
+    #[test]
+    fn a_step_over_the_front_matter_and_the_text_below_takes_the_stamps_of_the_next_save_along() {
+        let mut h = History::default();
+        let mut text = "---\ntags: [a]\n---\nold\n".to_string();
+        h.checkpoint(&text);
+        let before = text.clone();
+        text = "---\ntags: [a, b]\n---\nold\n\n- x\n".to_string();
+        h.checkpoint(&text);
+        let stamped = "---\ntags: [a, b]\ncreated: x\nmodified: y\n---\nold\n\n- x\n".to_string();
+        h.rebase(&text, &stamped);
+        let mut t = stamped.clone();
+        h.undo(&mut t);
+        assert_eq!(t, before, "one undo takes the whole step away");
         h.redo(&mut t);
         assert_eq!(t, stamped);
     }
