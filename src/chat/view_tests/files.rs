@@ -29,8 +29,10 @@ pub(super) fn attaching(tag: &str, encryption: Encryption, files: &[(&str, &[u8]
 
 /// What the window does every frame the text changed: resolve the links against the vault.
 pub(super) fn resolve_links(h: &mut H) {
-    let vault = crate::vault::Vault::open(&h.dir.path().join("vault")).unwrap();
-    h.st.composer.refresh_links(&|t| attach::resolve(&vault, t));
+    // (the box resolves the text it changed with this vault, too, as the window gives it, CHAT-546)
+    h.vault = Some(crate::vault::Vault::open(&h.dir.path().join("vault")).unwrap());
+    let vault = h.vault.as_ref().unwrap();
+    h.st.composer.refresh_links(&|t| attach::resolve(vault, t));
     // (the chips move the buttons: a click must not miss while the box finds its height)
     h.settle_box();
 }

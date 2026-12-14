@@ -75,12 +75,18 @@ fn key_084_the_window_shows_the_pending_count_and_then_one_chip_for_the_vim_comm
 
 // spec: KEY-085
 #[test]
-fn key_085_typed_text_in_insert_mode_is_no_chip() {
+fn key_085_typed_text_in_insert_mode_is_one_chip_that_grows_and_normal_mode_keys_are_not() {
     let mut w = W::new("insert", true, true);
     w.press(Key::I, Modifiers::NONE, "i");
     w.press(Key::H, Modifiers::NONE, "h");
-    w.press(Key::Enter, Modifiers::NONE, "");
     assert!(w.painted_at_bottom_right("INSERT"));
-    assert!(!w.app.key_overlay.chips().iter().any(|c| c == "h"), "{:?}", w.app.key_overlay.chips());
-    assert!(w.app.key_overlay.chips().iter().any(|c| c == "i"), "the command that started insert mode is one");
+    assert_eq!(w.app.key_overlay.chips(), ["i", "h"], "the command that started insert mode, then the run");
+    w.press(Key::I, Modifiers::NONE, "i");
+    w.press(Key::Space, Modifiers::NONE, " ");
+    w.press(Key::T, Modifiers::NONE, "t");
+    assert_eq!(w.app.key_overlay.chips(), ["i", "hi t"], "one chip that grows, with the space");
+    assert!(w.painted_at_bottom_right("hi t"));
+    w.press(Key::Enter, Modifiers::NONE, "");
+    w.press(Key::A, Modifiers::NONE, "a");
+    assert_eq!(w.app.key_overlay.chips(), ["i", "hi t", "Enter", "a"], "Enter ends the run");
 }

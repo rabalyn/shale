@@ -79,6 +79,14 @@ The add-on sends your password only to the server of the login. If that server s
 
 ![[notification-calendar.webp]]
 
+- **Attendees**: the row under "Where" invites people. Type a part of a name or an e-mail address and the list shows the people of
+  your address books; **Enter** or **Tab** takes the highlighted one. Each person is a chip, with the address when you rest
+  the pointer on it, and a ✕ removes it. A name or address that no address book knows becomes a **new** person: write `Jane Roe <jane@example.org>`,
+  a plain address, or only a name. When you save, the event lists every attendee that has an address (they show as "no answer" until they reply),
+  in a local calendar and a CalDAV calendar alike, and each new person gets a note in your own address book; a toast says how many.
+  Without an address book the event is saved and no notes are made. A person with a name and no address gets a note but is not listed
+  in the event, because an invitation needs an address. A meeting note made from the event links all of them with `{{event:attendees}}` ([[Templates]]).
+
 - Moving an event's start moves its end along; changing the end never moves the start.
 - "Save to" chooses any calendar. Moving an event writes it to the new calendar first and
   removes it from the old one only after that worked.

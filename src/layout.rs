@@ -572,10 +572,11 @@ impl ShaleApp {
         self.panes.rects.clear();
         self.panes.borders.clear();
         if n == 1 {
+            let full = ui.max_rect();
             let top = ui.available_rect_before_wrap().min.y;
             self.tab_bar(ui);
             self.view_header(ui);
-            let area = ui.available_rect_before_wrap();
+            let area = body_rect(ui, full);
             let place = self.history_place(area.width());
             self.history.panel.place = Some(place);
             if place == crate::history::place::Place::Margin {
@@ -592,7 +593,7 @@ impl ShaleApp {
                 ui.allocate_rect(area, Sense::hover());
                 crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(note.max.x, top));
             } else {
-                self.content(ui);
+                in_rect(ui, area, |ui| self.content(ui));
                 crate::busy::ui::indicator(ui.ctx(), &self.busy, Pos2::new(area.max.x, top));
             }
             return;
@@ -614,7 +615,8 @@ impl ShaleApp {
             child.set_clip_rect(rect.intersect(ui.clip_rect()));
             self.tab_bar(&mut child);
             self.view_header(&mut child);
-            self.content(&mut child);
+            let body = body_rect(&child, rect);
+            in_rect(&mut child, body, |ui| self.content(ui));
             if i + 1 == n {
                 indicator_at = rect.right_top();
             }
@@ -1457,6 +1459,24 @@ const LEFT_WIDTH: f32 = 260.0;
 const LEFT_RANGE: std::ops::RangeInclusive<f32> = 170.0..=520.0;
 const RIGHT_WIDTH: f32 = 290.0;
 const RIGHT_RANGE: std::ops::RangeInclusive<f32> = 200.0..=560.0;
+
+/// The part of a pane (`full`, as the pane's Ui was given before anything was drawn in it) that is below what is drawn so far
+/// (its tab bar and header), up to the pane's own edges (#1298). The Ui's own `max_rect` is not that: egui widens it to
+/// every widget that is laid out wider than the pane, and a view that takes its width from it wraps at the wider width and
+/// is cut by the clip rect.
+pub(crate) fn body_rect(ui: &Ui, full: Rect) -> Rect {
+    let top = ui.available_rect_before_wrap().min.y.clamp(full.min.y, full.max.y);
+    Rect::from_min_max(Pos2::new(full.min.x, top), full.max)
+}
+
+/// Draw `add` in a Ui that is exactly `body` and clipped to it (see [`body_rect`]); the pane's Ui takes the room.
+pub(crate) fn in_rect<R>(ui: &mut Ui, body: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
+    child.set_clip_rect(body.intersect(ui.clip_rect()));
+    let r = add(&mut child);
+    ui.allocate_rect(body, Sense::hover());
+    r
+}
 
 /// The width a sidebar starts with: the stored one, within its limits, else the default (LAY-018).
 fn sidebar_width(stored: Option<u32>, default: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
