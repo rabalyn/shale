@@ -312,6 +312,19 @@ impl ShaleApp {
         ctx.request_repaint();
     }
 
+    /// The button of an account action of the form was pressed (EXT-104, #1101): the add-on is asked in the background and the answer is taken in
+    /// by [`ShaleApp::addons_tick`] and shown under the button.
+    fn addon_account_action(&mut self, ctx: &Context, action: &str) {
+        let Some((addon, invoke)) = self.addons_app.action_request(action) else { return };
+        let sent = self.addon_invoke(ctx, &addon, &invoke);
+        let Some(form) = self.addons_app.form_mut() else { return };
+        match sent {
+            Ok(pending) => form.start_action(action, pending),
+            Err(why) => form.fail_action(action, why),
+        }
+        ctx.request_repaint();
+    }
+
     /// The logins of Settings → Add-ons (EXT-194): draws the list and the form, and does what was clicked. Whether a setting changed (it is then saved).
     pub(crate) fn logins_ui(&mut self, ui: &mut eframe::egui::Ui) -> bool {
         let actions = crate::settings::anchor::anchor(ui, "addons.logins", |ui| crate::settings::logins::show(ui, &self.cfg.logins, self.addons_app.login_form_mut()));
@@ -394,6 +407,10 @@ impl ShaleApp {
             }
             AccountAction::PressRow(list, row) => {
                 self.addon_row_action(ctx, &list, row);
+                false
+            }
+            AccountAction::PressAction(action) => {
+                self.addon_account_action(ctx, &action);
                 false
             }
             AccountAction::NewLogin => {

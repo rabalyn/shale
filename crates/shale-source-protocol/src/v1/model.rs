@@ -79,6 +79,15 @@ pub struct Action {
     /// The result carries an undo token.
     #[serde(default)]
     pub undoable: bool,
+    /// The action belongs to the account, not to an item: the form of an account draws a button with the `label` that sends it with the
+    /// account's values (EXT-104, #1101). The answer's `summary` (or its `lines`) is shown under the button; an answer with `records`
+    /// (`{"list": id, "items": [record]}`) puts one of its records that the list lacks into the list `id`, for the person to edit.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub account: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// The items an action fits: a family and flags the item must have. Empty means all.
@@ -422,7 +431,15 @@ pub(crate) mod fixtures {
             families: vec![Family::Rfc5322, Family::Icalendar],
             capabilities: Capabilities { network: true, oauth: true, notify: true, ..Capabilities::default() },
             settings_schema: Some(json!({"type": "object"})),
-            actions: vec![Action { id: "delete".into(), label: "Delete".into(), applies_to: AppliesTo { family: Some(Family::Rfc5322), flags: vec!["unread".into()] }, params_schema: None, destructive: true, undoable: true }],
+            actions: vec![Action {
+                id: "delete".into(),
+                label: "Delete".into(),
+                applies_to: AppliesTo { family: Some(Family::Rfc5322), flags: vec!["unread".into()] },
+                params_schema: None,
+                destructive: true,
+                undoable: true,
+                account: false,
+            }],
             targets: vec!["x86_64-unknown-linux-gnu".into()],
             link_assist: Some("mail".into()),
             search_prefix: Some("e".into()),
@@ -452,6 +469,17 @@ mod tests {
     fn round_trip<T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug>(v: &T) {
         let text = serde_json::to_string(v).unwrap();
         assert_eq!(&serde_json::from_str::<T>(&text).unwrap(), v, "{text}");
+    }
+
+    // spec: EXT-104
+    #[test]
+    fn ext_104_an_action_of_the_account_form_is_marked_and_a_manifest_without_the_mark_is_unchanged() {
+        let plain: Action = serde_json::from_value(json!({"id": "a", "label": "A"})).unwrap();
+        assert!(!plain.account);
+        assert!(serde_json::to_value(&plain).unwrap().get("account").is_none(), "the wire of an action that is not the form's is unchanged");
+        let button: Action = serde_json::from_value(json!({"id": "check", "label": "Check the account", "account": true})).unwrap();
+        assert!(button.account);
+        round_trip(&button);
     }
 
     // spec: EXT-013
