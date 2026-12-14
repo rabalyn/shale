@@ -39,6 +39,27 @@ pub struct EngineNote {
 /// The Typst templates of the dialog: the id (`ExportOptions::typst`) and the label (TYP-004).
 pub const TYPST_TEMPLATES: [(&str, &str); 3] = [("thesis", "Thesis"), ("pub", "Article"), ("beamer", "Slides")];
 
+/// The dialog of the note of a book (BOOK-030): which book, and whether it exports only the note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteBook {
+    pub book: crate::pdf::book::BookNote,
+    /// The box "Only this note" is ticked: the dialog is a note's dialog, else the folder's.
+    pub only_note: bool,
+}
+
+impl NoteBook {
+    /// What the dialog says the export is (BOOK-030): the book with its chapters, or the note alone.
+    pub fn says(&self) -> String {
+        let (title, n) = (&self.book.title, self.book.chapters);
+        let chapters = if n == 1 { "1 chapter".to_string() } else { format!("{n} chapters") };
+        if self.only_note {
+            format!("This note is the note of the book “{title}”, which has {chapters}. Only this note is exported: clear the box to export the book.")
+        } else {
+            format!("This note makes its folder a book: the export is the book “{title}” with {chapters}, in the reading order below. Tick the box to export only this note.")
+        }
+    }
+}
+
 pub struct ExportDialog {
     pub rel: PathBuf,
     pub drawing: bool,
@@ -65,6 +86,10 @@ pub struct ExportDialog {
     /// Since when the export waits for the font scan to finish (PDF-037, ADR-0040 §8); none when it does not.
     pub fonts_wait: Option<std::time::Instant>,
     busy: Busy,
+    /// the dialog of a note that makes its folder a book (BOOK-030): it exports the book unless the box "Only this note" is ticked
+    pub note_book: Option<NoteBook>,
+    /// the box "Only this note" was clicked: the new state, for the window to make the dialog again as the other kind (BOOK-030)
+    pub only_note_asked: Option<bool>,
     /// the box "Include the books of their own as parts" was clicked: the new state, for the window to write into the top folder note (BOOK-026, #781)
     pub include_books_asked: Option<bool>,
     /// the install of a template of the catalogue that runs, and what the last one said (TYP-012)
@@ -74,6 +99,11 @@ pub struct ExportDialog {
     pub typst_missing: Option<EngineNote>,
     /// the button of the note of a missing add-on was pressed: the window opens the page of this add-on (EXT-187, EXT-235)
     pub open_addon_asked: Option<String>,
+    /// the link "Number headings…" of the line about unnumbered headings was clicked: the id of the setting (`settings::registry`) for the window to open Settings at (BOOK-033)
+    pub open_setting_asked: Option<&'static str>,
+    /// What the note's own `numbered-headings:` says, for the dialog of a single note: it decides the numbering of the note, whatever the setting says
+    /// (a book's is not read, BOOK-006); none for a folder, a board and a note that has no such property (BOOK-033)
+    pub numbering_property: Option<bool>,
     /// screen rect of every control (used by the UI tests)
     pub rects: Vec<(String, Rect)>,
 }
@@ -192,11 +222,15 @@ impl ExportDialog {
             font_fields: FontFields::default(),
             fonts_wait: None,
             busy: Busy::default(),
+            note_book: None,
+            only_note_asked: None,
             include_books_asked: None,
             typst_install: None,
             typst_install_note: None,
             typst_missing: None,
             open_addon_asked: None,
+            open_setting_asked: None,
+            numbering_property: None,
             rects: vec![],
         }
     }
@@ -325,6 +359,57 @@ impl ExportDialog {
 }
 
 /// The choices of the engine Typst (TYP-004): the template, the images from the web, where to save, and what Typst does not do.
+/// What the dialog of the note of a book says about what it exports, and the box "Only this note" (BOOK-030).
+/// What the dialog says before its choices: that the note makes its folder a book (BOOK-030) and that the headings are not numbered (BOOK-033).
+fn top_notes(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    if let Some(nb) = d.note_book.clone() {
+        note_book_choice(ui, d, &nb, muted, rec);
+    }
+    numbering_note(ui, d, muted, rec);
+}
+
+/// The id of the setting "Number headings" in the table of the settings (CFG-042).
+pub const NUMBER_HEADINGS_SETTING: &str = "editor.numbered_headings";
+
+/// The line the export shows while its headings are not numbered, and what it comes to in the engine of the dialog (BOOK-033).
+pub fn numbering_line(engine: ExportEngine, book: bool, own: bool) -> String {
+    let what = match engine {
+        ExportEngine::Latex | ExportEngine::Typst if book => " References name the chapter, figures are counted on.",
+        ExportEngine::Latex | ExportEngine::Typst => " References name the heading.",
+        _ => "",
+    };
+    if own {
+        format!("Headings are not numbered: this note's property numbered-headings is false.{what}")
+    } else {
+        format!("Headings are not numbered.{what} This starts from the setting Number headings.")
+    }
+}
+
+/// While the headings are not numbered (the setting of CFG-042 starts every export of a note or a folder), a line says so with a link to the setting (BOOK-033).
+fn numbering_note(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    // a note's own property decides for the note, the setting for everything else
+    let own = d.numbering_property.filter(|_| d.book.is_none());
+    if d.drawing || own.unwrap_or(d.opts.numbered_headings) {
+        return;
+    }
+    // the line and the link are rows of their own: a link that wraps out of the line's row lies under the line's text, which takes the click
+    rec("numbering-note", ui.label(muted(&numbering_line(d.engine, d.book.is_some(), own.is_some()))));
+    if own.is_none() && rec("numbering-setting", crate::clickable::pointer(ui.link("Number headings…"))).clicked() {
+        d.open_setting_asked = Some(NUMBER_HEADINGS_SETTING);
+    }
+}
+
+fn note_book_choice(ui: &mut Ui, d: &mut ExportDialog, nb: &NoteBook, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    rec("note-book", ui.label(muted(&nb.says())));
+    let mut only = nb.only_note;
+    let busy = d.tex.as_ref().is_some_and(|t| t.working()) || d.book.as_ref().is_some_and(|b| b.working()) || d.note_working();
+    ui.add_enabled_ui(!busy, |ui| {
+        if rec("only-note", crate::clickable::pointer(ui.checkbox(&mut only, "Only this note"))).changed() {
+            d.only_note_asked = Some(only);
+        }
+    });
+}
+
 fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
     engine_note(ui, d, rec);
     egui::Grid::new("export-typst-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -492,6 +577,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         r
     };
     let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    top_notes(ui, d, &muted, &mut rec);
     if d.tex.is_some() || d.typst_offered() {
         let busy = d.tex.as_ref().is_some_and(|t| t.working()) || d.book.as_ref().is_some_and(|b| b.working()) || d.note_working();
         ui.horizontal(|ui| {
@@ -658,19 +744,21 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         book.show(ui, include_books, &mut rec);
     }
     if d.fonts_wait.is_some() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(14.0));
-            rec("waiting-for-fonts", ui.label(muted("Looking up fonts… the export starts then. Cancel stops it.")));
-        });
+        spinner_line(ui, "waiting-for-fonts", muted("Looking up fonts… the export starts then. Cancel stops it."), &mut rec);
     }
     if d.note_working() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(14.0));
-            rec("working", ui.label(muted("Exporting to PDF… Cancel stops it.")));
-        });
+        spinner_line(ui, "working", muted("Exporting to PDF… Cancel stops it."), &mut rec);
     }
     rec("open-after", crate::clickable::pointer(ui.checkbox(&mut d.open_after, "Open the PDF after exporting")));
     d.rects = rects;
+}
+
+/// A spinner with a line of text beside it.
+fn spinner_line(ui: &mut Ui, key: &str, text: egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().size(14.0));
+        rec(key, ui.label(text));
+    });
 }
 
 /// The dialog's footer (NAV-028): the error of the last try, Export and Cancel. Call it after
@@ -777,6 +865,43 @@ mod tests {
         // a drawing has the built-in engine only
         let (_, drawing) = setup(true);
         assert!(!drawing.typst_offered() && !drawing.rects.iter().any(|r| r.0 == "engine:typst"));
+    }
+
+    // spec: BOOK-033
+    #[test]
+    fn book_033_the_line_about_unnumbered_headings_and_its_link_show_only_with_numbering_off() {
+        let (mut h, mut d) = setup(false);
+        assert!(d.opts.numbered_headings && d.rects.iter().all(|r| r.0 != "numbering-note" && r.0 != "numbering-setting"), "numbered: no line");
+        d.opts.numbered_headings = false;
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        for id in ["numbering-note", "numbering-setting"] {
+            assert!(d.rects.iter().any(|r| r.0 == id), "{id}: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        }
+        assert!(d.open_setting_asked.is_none());
+        h.click(&mut d, "numbering-setting");
+        assert_eq!(d.open_setting_asked.take(), Some("editor.numbered_headings"), "the window is told to open Settings at the setting");
+        assert!(crate::settings::registry::entry(NUMBER_HEADINGS_SETTING).is_some(), "the id is a row of the table");
+        // the words follow the engine
+        assert!(numbering_line(ExportEngine::Latex, true, false).contains("References name the chapter, figures are counted on."));
+        assert!(!numbering_line(ExportEngine::Builtin, false, false).contains("References"));
+        assert!(numbering_line(ExportEngine::Builtin, false, false).contains("starts from the setting Number headings"));
+        // the note's own property is the other source: it says so and has no link to the setting; it also beats a setting that is off
+        let (mut h, mut d) = setup(false);
+        d.numbering_property = Some(false);
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(d.rects.iter().any(|r| r.0 == "numbering-note") && d.rects.iter().all(|r| r.0 != "numbering-setting"), "the line, no link: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        assert!(numbering_line(ExportEngine::Latex, false, true).contains("this note's property numbered-headings is false"));
+        let (mut h, mut d) = setup(false);
+        d.opts.numbered_headings = false;
+        d.numbering_property = Some(true);
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(d.rects.iter().all(|r| r.0 != "numbering-note"), "the note numbers its headings whatever the setting says");
+        // a drawing has no headings
+        let (_, drawing) = setup(true);
+        assert!(drawing.rects.iter().all(|r| r.0 != "numbering-note"));
     }
 
     // spec: EXT-227

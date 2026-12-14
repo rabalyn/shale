@@ -11,8 +11,9 @@ use crate::markdown;
 use crate::properties::{self, Value};
 use std::collections::BTreeMap;
 
-/// The keys that a merge never copies: the template's own block and the copy marks (TPL-002, TPL-062).
-const NEVER_COPIED: [&str; 4] = ["template", "capture", "template-origin", "template-base"];
+/// The keys that a merge never copies: the template's own block, the copy marks (TPL-002, TPL-062) and the `modified:` stamp of the
+/// template file (a save stamps it, VAULT-045; it is the template's date, never the note's, TPL-092).
+const NEVER_COPIED: [&str; 5] = ["template", "capture", "template-origin", "template-base", "modified"];
 /// The longest a value is shown in a question.
 const SHOWN_CHARS: usize = 40;
 

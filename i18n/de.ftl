@@ -60,6 +60,7 @@ palette-person-end = Enter bei leerem Feld beendet die Liste
 
 # templates #1211
 tpl-merge-title = „{ $template }“ einfügen
+tpl-merge-title-capture = „{ $template }“ erfassen
 tpl-merge-header = { $title } · Schlüssel { $i } von { $n }, die sich unterscheiden
 tpl-merge-field = { $key }: { $old } behalten oder { $new } nehmen?
 tpl-merge-keep = { $old } behalten
@@ -550,3 +551,15 @@ secrets-no-keyring-macos = Der macOS-Schlüsselbund ist nicht erreichbar: Passw�
 secrets-no-keyring-windows = Die Windows-Anmeldeinformationsverwaltung kann nicht genutzt werden: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
 secrets-no-keyring-other = Dieses System hat in Shale keine Schlüsselbund-Unterstützung: Passwörter liegen in der Einstellungsdatei, die nur Sie lesen können.
 secrets-lock-failed = Das System wollte getippte Passwörter nicht im Speicher sperren ({ $limit }); sie könnten daher im Auslagerungsspeicher landen. Verschlüsseln Sie ihn.
+
+event-people-added =
+    { $count ->
+        [one] { $shown } neue Person zum Adressbuch hinzugefügt.
+       *[other] { $shown } neue Personen zum Adressbuch hinzugefügt.
+    }
+event-people-no-book =
+    { $count ->
+        [one] Es gibt kein Adressbuch für { $shown } neuen Teilnehmer: Es wurde keine Personennotiz angelegt.
+       *[other] Es gibt kein Adressbuch für { $shown } neue Teilnehmer: Es wurden keine Personennotizen angelegt.
+    }
+event-people-failed = Die Personennotiz für { $name } konnte nicht angelegt werden: { $why }

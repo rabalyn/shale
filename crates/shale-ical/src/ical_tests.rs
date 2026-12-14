@@ -182,3 +182,33 @@ fn ext_190_without_a_zone_service_everything_is_utc_and_no_zone_is_known() {
     assert_eq!(z.local_to_utc(2, 5), 2 * 86_400 + 5);
     assert_eq!(z.utc_to_local(-1), (-1, 86_399));
 }
+
+// spec: CAL-049, SEC-057
+#[test]
+fn cal_049_a_new_attendee_is_written_with_a_name_an_address_and_no_answer_and_a_kept_one_keeps_its_answer() {
+    zones_set();
+    let e = Event {
+        uid: "u1".into(),
+        summary: "Plan".into(),
+        start: days_from_civil(2026, 3, 2) * 86_400 + 9 * 3600,
+        end: days_from_civil(2026, 3, 2) * 86_400 + 10 * 3600,
+        attendees: vec!["Jane Roe <jane@example.org>".into(), "Roe, Jim <jim@example.org>".into(), "evil;X=1:\" <x@example.org>".into()],
+        ..Default::default()
+    };
+    let text = to_ics("x", std::slice::from_ref(&e));
+    let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("ATTENDEE")).collect();
+    assert_eq!(lines[0], "ATTENDEE;CN=Jane Roe;PARTSTAT=NEEDS-ACTION:mailto:jane@example.org");
+    assert_eq!(lines[1], "ATTENDEE;CN=\"Roe, Jim\";PARTSTAT=NEEDS-ACTION:mailto:jim@example.org");
+    assert_eq!(lines.len(), 3, "a name with a semicolon, a colon or a quote adds no parameter and no line");
+    assert!(lines[2].ends_with(":mailto:x@example.org") && lines[2].matches(';').count() == 2 && !lines[2].contains("X=1:"), "{}", lines[2]);
+    // read back: every attendee is there with no answer
+    let back = parse_ics(&text);
+    assert_eq!(back[0].attendees[0], "Jane Roe <jane@example.org>");
+    // an attendee that answered keeps the answer when another is added; the new one has none
+    let answered = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u2\r\nDTSTART:20260302T090000Z\r\nDTEND:20260302T100000Z\r\nSUMMARY:Plan\r\nATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:Bob@example.org\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut read = parse_ics(answered).remove(0);
+    read.attendees.push("Jane Roe <jane@example.org>".into());
+    let out = to_ics("x", &[read]);
+    assert!(out.contains("ATTENDEE;CN=Bob;PARTSTAT=ACCEPTED:mailto:Bob@example.org"), "{out}");
+    assert!(out.contains("ATTENDEE;CN=Jane Roe;PARTSTAT=NEEDS-ACTION:mailto:jane@example.org"), "{out}");
+}

@@ -299,6 +299,79 @@ fn edit_135_ctrl_f_in_an_open_bar_selects_its_field() {
     assert_eq!(fx.bar().text, "two", "its text was selected, so typing replaced it");
 }
 
+// spec: EDIT-135
+#[test]
+fn edit_135_empty_find_and_replace_fields_keep_their_full_width_and_clear_the_buttons() {
+    let mut fx = Fx::new("empty-width", "one two\n");
+    fx.select(0, 0);
+    fx.press(Key::H, CTRL);
+    fx.frames(2);
+    assert!(fx.bar().open && fx.bar().replace_open && fx.bar().text.is_empty() && fx.bar().replace_text.is_empty());
+    // the bar sits above the note's own text box: its two fields are the first two text boxes
+    let empty = fx.hl.text_boxes(&mut fx.app);
+    let (find, replace) = (empty[0], empty[1]);
+    // the "Aa" of the bar is the one on the row of the Find field (other things on screen may carry the same label)
+    let aa = fx.hl.labels(&mut fx.app, "Aa").into_iter().find(|r| (r.center().y - find.center().y).abs() < find.height()).unwrap_or_else(|| panic!("no Aa button on the row of the Find field {find:?}"));
+    assert!(find.max.x <= aa.min.x, "the empty Find field {find:?} does not reach under the Aa button {aa:?}");
+    assert!(find.width() >= 200.0, "the empty Find field has its full width, not {}", find.width());
+    assert!(replace.width() >= 200.0, "the empty Replace field has its full width, not {}", replace.width());
+    // with text in both, the fields are what they were
+    fx.type_text("one");
+    fx.app.tabbar.tabs[fx.app.tabbar.active].editor.find.replace_text = "1".into();
+    fx.frames(2);
+    let full = fx.hl.text_boxes(&mut fx.app);
+    assert_eq!(empty[0], full[0], "the Find field is the same with and without text");
+    assert_eq!(empty[1].width(), full[1].width(), "the Replace field is the same with and without text");
+}
+
+/// The cursor of a field of the bar, in chars.
+fn field_cursor(fx: &Fx, id: egui::Id) -> usize {
+    egui::text_edit::TextEditState::load(fx.hl.ctx(), id).and_then(|st| st.cursor.char_range()).map_or(0, |r| r.primary.index.0)
+}
+
+/// Left, Left, Right in the field that has the keyboard, which holds "abcd" with the cursor at its end: the cursor goes 3, 2, 3.
+fn arrows_move(fx: &mut Fx, id: egui::Id, what: &str) {
+    assert_eq!(field_cursor(fx, id), 4, "{what}: the cursor is at the end of the text");
+    for want in [3, 2] {
+        fx.press(Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(field_cursor(fx, id), want, "{what}: Left moves the cursor");
+    }
+    fx.press(Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(field_cursor(fx, id), 3, "{what}: Right moves the cursor");
+    assert!(fx.hl.ctx().memory(|m| m.has_focus(id)), "{what}: the field keeps the keyboard");
+}
+
+// spec: EDIT-307
+#[test]
+fn edit_307_left_and_right_move_the_cursor_in_both_fields_in_the_editor_and_the_reading_view_with_and_without_vim() {
+    for vim in [false, true] {
+        for reading in [false, true] {
+            let what = format!("vim {vim}, reading view {reading}");
+            let mut fx = Fx::new(&format!("arrows-{vim}-{reading}"), "one two\n");
+            fx.app.cfg.vim_mode = vim;
+            fx.frames(3);
+            if reading {
+                fx.press(Key::E, CTRL);
+                fx.frames(3);
+            }
+            fx.open_bar();
+            fx.type_text("abcd");
+            assert_eq!(fx.bar().text, "abcd", "{what}");
+            let id = crate::find_bar::field_id(fx.editor_id());
+            arrows_move(&mut fx, id, &format!("{what}, Find"));
+            if !reading {
+                // the replace row (EDIT-139) is in the editor only
+                fx.press(Key::H, CTRL);
+                assert!(fx.bar().replace_open && fx.replace_has_focus(), "{what}: the Replace field has the keyboard");
+                fx.type_text("abcd");
+                assert_eq!(fx.bar().replace_text, "abcd", "{what}");
+                let id = crate::find_bar::replace_id(fx.editor_id());
+                arrows_move(&mut fx, id, &format!("{what}, Replace"));
+            }
+        }
+    }
+}
+
 // spec: EDIT-136
 #[test]
 fn edit_136_the_count_says_3_of_12_and_no_matches_and_the_pattern_error() {

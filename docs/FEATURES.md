@@ -432,7 +432,7 @@ section of Settings → Keybindings that holds them.
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
   prints it as a part with its own bibliography, front matter and appendix, in the built-in PDF and in the LaTeX export, its labels and keys its own, and the editor and the reading view number its notes as that export does when the folder note says `print-include-books: true`, which the dialog's box writes (BOOK-026); a book with no bibliography named uses the only `.bib` file
-  of its folder (BOOK-027).
+  of its folder (BOOK-027). **Export to PDF…** of such a folder note exports its book (the dialog says "the book … with N chapters", shows the reading order, and has a box **Only this note**, BOOK-030), and a chapter exported alone through a template takes the template and the title page fields of its book note, marked "from the book" (BOOK-031).
 - **A board as one PDF** (BOARD-030, #604): **Export PDF…** in the board view (and **Export to PDF** of a board note)
   opens the dialog of a book. The PDF has the board on landscape pages (lanes as columns; more lanes than fit go on
   the next pages left to right, more cards than fit continue on the next page; a card shows its title and chips, a
@@ -535,7 +535,7 @@ section of Settings → Keybindings that holds them.
   and **Save the .tex** writes the document and its pictures into a folder for debugging with your own
   TeX. The dialog remembers the last engine, set and kind per vault, and a note can name its template
   with `latex-template: tuda/thesis`; a template the vault does not have, or a kind a folder's book cannot use, is said in the dialog (TEX-008 to
-  TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042).
+  TEX-016, TEX-018, TEX-019, TEX-030 to TEX-033, TEX-041, TEX-042). The thesis and doctoral kinds of tuda require the reviewers and the department, which their class needs (TEX-114).
 
   ![The export dialog with the LaTeX template engine](userguide/z_media/screenshots/pdf-export-dialog-latex.webp)
 
@@ -1235,6 +1235,11 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   categories, reminders and notes. **Edit** and **Delete** work for local and CalDAV calendars. Delete asks first ("Delete
   “Title”?"), and a copy of the event is kept in `calendar-trash` in the data folder. A CalDAV
   save or delete that cannot be sure the server still has what Shale read is refused.
+- **Attendees in the event dialog** (CAL-048 to CAL-052, #1306): New event and Edit event have an **Attendees** row of chips (a ✕ removes one). Typing suggests the people of
+  every address book by name and e-mail, as when you address a mail; **Enter or Tab** takes the highlighted one, and a name or address no book has becomes a
+  **new** person (`Name <address>`, a bare address and a plain name all work). **Save** writes each attendee that has an address to the event (`ATTENDEE` with name,
+  address and "no answer"), for local and CalDAV calendars, makes a person note for each new person in your own address book and tells you how many; with no own
+  address book the event is saved and no notes are made, which the toast says. `{{event:attendees}}` then links all of them in a meeting note.
 - **Move and resize by dragging** (CAL-036 to CAL-042, #928, #941): drag an event to another time or day (week and day views;
   times snap to 15 minutes and the length stays) or to another day (month views), and drag the strip at the bottom edge of a
   block to change its length (at least 15 minutes; all-day events go by whole days and have no edge). A plain drag that ends
@@ -2187,7 +2192,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
   `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
   all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
-  `--overlay keys` shows the keys pressed (the last five chords, the vim mode and the command as it builds) at the bottom right of the window, for recordings and screen sharing; never typed text, nothing while a password is typed (KEY-082 to KEY-086).
+  `--overlay keys` shows the keys pressed (the last five chips: chords and named keys, and what you type as one chip per run of typing that grows, the last 24 characters; the vim mode and the command as it builds) at the bottom right of the window, for recordings and screen sharing; pasted text is not shown, nothing while a password is typed (KEY-082 to KEY-086).
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
   `vault check --fix`, `update install`, `mail fetch [<account>]`, `export docx <note> -o <file>` and

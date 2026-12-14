@@ -105,3 +105,23 @@ fn tex_093_a_note_with_more_words_than_the_kind_holds_is_too_long_whatever_it_wa
     assert_eq!(fit("---\n---\none two three four five six\n", "hs", "p", &poster, &s), Fit::Missing("title".into()));
     assert_eq!(fit("---\ntitle: T\nauthor: A\n---\none two three four five six seven\n", "hs", "thesis", &kind("article"), &s), Fit::Fits);
 }
+
+// spec: BOOK-031, TEX-063
+#[test]
+fn book_031_a_chapter_fits_with_the_fields_of_its_book_note_and_its_own_properties_first() {
+    let s = SetSettings::default();
+    let book = kind("book");
+    let props = |text: &str| crate::markdown::front_matter_values(text);
+    let note = props("---\nlatex-template: hs/thesis\ntitle: The Book\nauthor: Ada\n---\n");
+    let chapter = "# One\n\ntext\n";
+    assert_eq!(fit(chapter, "hs", "thesis", &book, &s), Fit::Missing("title, author".into()), "on its own it has nothing");
+    assert_eq!(fit_in_book(chapter, &note, "hs", "thesis", &book, &s), Fit::MadeFor, "the book's fields and template are the chapter's");
+    assert_eq!(fit_in_book(chapter, &note, "hs", "other", &book, &s), Fit::MadeForOther("hs/thesis".into()));
+    // the chapter's own value wins, an empty one is none
+    let own = "---\nauthor: Bob\nlatex-template: hs/other\n---\n# One\n";
+    assert_eq!(fit_in_book(own, &note, "hs", "other", &book, &s), Fit::MadeFor);
+    assert_eq!(fit_in_book("---\nauthor:\n---\n# One\n", &note, "hs", "thesis", &book, &s), Fit::MadeFor);
+    // what the book lacks too is still missing
+    let bare = props("---\ntitle: The Book\n---\n");
+    assert_eq!(fit_in_book(chapter, &bare, "hs", "thesis", &book, &s), Fit::Missing("author".into()));
+}
