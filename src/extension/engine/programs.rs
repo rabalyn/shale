@@ -30,7 +30,7 @@ impl ConfinedPrograms {
     }
 
     /// The policy of one run in `dir`: the system and the TeX read set, `dir` and the null device written, no network, nothing of Shale's environment.
-    fn policy(&self, dir: &Path) -> Policy {
+    pub(super) fn policy(&self, dir: &Path) -> Policy {
         let mut read = crate::sandbox::policies::system_read();
         read.extend(self.read.iter().cloned());
         let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());

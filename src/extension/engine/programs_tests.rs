@@ -124,6 +124,10 @@ fn ext_271_the_program_reads_the_tex_trees_and_not_a_file_outside_them_where_the
     latex.tex_trees = vec![tree.display().to_string()];
     let work = dir.join("scratch");
     std::fs::create_dir_all(&work).unwrap();
+    // the test proves itself: the policy of this very starter lists the tree and not the file's folder, and the run reads the tree file in the same run as the refused one
+    let policy = ConfinedPrograms::new(&latex).policy(&work);
+    let inside = |p: &Path| policy.read.iter().any(|r| crate::known_vaults::canonical(p).starts_with(crate::known_vaults::canonical(r)));
+    assert!(inside(&tree.join("tree.txt")) && !inside(&outside.join("secret.txt")), "read set: {:?}", policy.read);
     let env = [pair("TREE", tree.as_os_str()), pair("OUTSIDE", outside.as_os_str())];
     let ran = run_in(&ConfinedPrograms::new(&latex), "lualatex", &work, &env, Duration::from_secs(60)).unwrap();
     let lines: Vec<&str> = ran.tail.lines().filter(|l| *l == "D" || l.starts_with("R:")).collect();
