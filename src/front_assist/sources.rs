@@ -15,8 +15,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// How many entries a list shows at most.
+/// How many entries a list of values shows at most.
 const MAX_ITEMS: usize = 10;
+
+/// How many names the list of names holds at most: it scrolls, so all the names of a vault, not just the first few (EDIT-310).
+const MAX_KEYS: usize = 200;
 
 /// What the lists of the notes of a window share: the vocabulary of the vault (when it has come), whether a list asked for it, and the
 /// fields of the kind the note names, read once for each name.
@@ -107,11 +110,11 @@ fn first_value(text: &str, key: &str) -> Option<String> {
 }
 
 /// `all` ranked for `query`: the entries whose label matches, best match first and the order of `all` among equals, at most
-/// [`MAX_ITEMS`], the entry that is exactly the query left out (there is nothing to complete).
-fn ranked(query: &str, all: &[Candidate]) -> Vec<Candidate> {
+/// `limit`, the entry that is exactly the query left out (there is nothing to complete).
+fn ranked(query: &str, all: &[Candidate], limit: usize) -> Vec<Candidate> {
     let mut hits: Vec<(i32, &Candidate)> = all.iter().filter(|c| c.label != query).filter_map(|c| markdown::fuzzy_score(query, &c.label).map(|s| (s, c))).collect();
     hits.sort_by_key(|h| std::cmp::Reverse(h.0));
-    hits.into_iter().take(MAX_ITEMS).map(|(_, c)| c.clone()).collect()
+    hits.into_iter().take(limit).map(|(_, c)| c.clone()).collect()
 }
 
 /// A value as it stands in the front matter: in quotes when YAML would read it as something else.
@@ -130,7 +133,8 @@ fn candidate(value: &str, detail: String) -> Candidate {
 }
 
 /// The names of the properties (EDIT-310, EDIT-313): the fields of the kind the note names, the properties of the vault most used first,
-/// the book and export properties; the ones the note has are left out.
+/// the book and export properties; the ones the note has are left out. The list opens on an empty line with all of them, scrolls and
+/// filters fuzzily as a name is typed.
 pub(super) struct Keys(pub Ctx);
 
 impl Source for Keys {
@@ -139,7 +143,11 @@ impl Source for Keys {
     }
 
     fn query(&self, text: &str, cursor: usize) -> Option<(usize, String)> {
-        let t = typing_at(text, cursor).filter(|t| t.spot == Spot::Key && !t.typed.is_empty())?;
+        let t = typing_at(text, cursor).filter(|t| t.spot == Spot::Key)?;
+        // an empty line lists every name; not in front of a word (a line that is already written, the closing `---`)
+        if t.typed.is_empty() && !text[cursor..].lines().next().unwrap_or("").trim().is_empty() {
+            return None;
+        }
         self.0.shared.want();
         Some((t.start, t.typed))
     }
@@ -172,7 +180,11 @@ impl Source for Keys {
     }
 
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate> {
-        ranked(query, all)
+        ranked(query, all, MAX_KEYS)
+    }
+
+    fn enter_waits(&self) -> bool {
+        true
     }
 
     fn colour(&self) -> egui::Color32 {
@@ -217,7 +229,7 @@ impl Source for Values {
     }
 
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate> {
-        ranked(query, all)
+        ranked(query, all, MAX_ITEMS)
     }
 
     fn colour(&self) -> egui::Color32 {

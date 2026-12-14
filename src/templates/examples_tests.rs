@@ -99,7 +99,7 @@ fn tpl_071_the_example_files_are_not_written_again_after_the_person_edits_them()
     assert!(!daily.exists(), "a deleted example stays deleted: only the button of TPL-073 writes it again");
 }
 
-// spec: TPL-072, TPL-085
+// spec: TPL-072, TPL-085, TPL-094
 #[test]
 fn tpl_072_each_example_expands_without_leftover_placeholders() {
     for tag in ["en", "de"] {
@@ -135,7 +135,7 @@ fn tpl_072_each_example_expands_without_leftover_placeholders() {
     }
 }
 
-// spec: TPL-072, TPL-085
+// spec: TPL-072, TPL-085, TPL-094
 #[test]
 fn tpl_072_the_examples_name_the_keys_p_m_j_t_q_and_the_capture_help_lists_them() {
     let _en = Lang::set("en");

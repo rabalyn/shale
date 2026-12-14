@@ -55,7 +55,7 @@ impl W {
     }
 }
 
-// spec: BOOK-034
+// spec: BOOK-034, BOOK-036
 #[test]
 fn book_034_the_button_writes_folder_note_true_and_the_dialog_reads_the_note_as_the_folders() {
     let note = PathBuf::from("Thesis").join("261213_Thesis (HsH).md");
@@ -111,7 +111,7 @@ fn book_038_save_writes_the_order_into_the_folder_note_of_each_moved_folder_and_
     assert_eq!(W::titles(&d), ["Sub title", "s3", "s1", "s2", "Intro", "Loose", "a", "b"]);
 }
 
-// spec: BOOK-038
+// spec: BOOK-038, BOOK-039
 #[test]
 fn book_038_a_folder_without_a_folder_note_gets_one_named_like_it_with_only_the_order() {
     let mut w = W::new("create");
