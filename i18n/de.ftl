@@ -213,6 +213,9 @@ engine-missing-note = Typst braucht das Add-on { $name }, das nicht installiert 
 engine-missing-button = Hier klicken, um die Installation und Einrichtung von { $name } zu öffnen
 engine-off-note = Typst braucht das Add-on { $name }, das ausgeschaltet ist.
 engine-off-button = Hier klicken, um { $name } einzuschalten
+# der LaTeX-Export und die LaTeX-Vorlagen sind auch ein Add-on (EXT-275, #1239)
+latex-missing-note = Der LaTeX-Export und die LaTeX-Vorlagen brauchen das Add-on { $name }, das nicht installiert ist.
+latex-off-note = Der LaTeX-Export und die LaTeX-Vorlagen brauchen das Add-on { $name }, das ausgeschaltet ist.
 addon-page-engine-line = { $name }: { $version }, Schriften: { $fonts }
 addon-page-engine-checking = { $name }: wird geprüft ...
 addon-page-engine-disabled = { $name } ist ausgeschaltet: { $reason }

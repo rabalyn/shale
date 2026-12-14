@@ -10,7 +10,7 @@
 //! run is then started again without the limit, and the program is remembered, so that this costs one extra
 //! start once. The time limit still holds for such a pandoc.
 
-use crate::pdf::tex::proc::{Ending, Run};
+use crate::proc_run::{Ending, Run};
 use crate::sandbox::Policy;
 use std::collections::HashSet;
 use std::io;

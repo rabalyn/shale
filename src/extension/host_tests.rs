@@ -509,7 +509,8 @@ const PORT: &str = "SHALE_EXT_PORT";
 /// The helper of the process tests: this test binary, started again with `CHILD_MODE` set, speaks the protocol on its
 /// stdio and ends the process (so the harness prints nothing more). Without the variable it is a test that passes.
 /// Modes: `ok` (answers `hello`, `ssp/ping`; `invoke` reports its environment and working directory), `garbage`
-/// (like `ok`, but `invoke` first writes lines that are no messages), `wrong_id` (says it is `intruder`), `die`.
+/// (like `ok`, but `invoke` first writes lines that are no messages), `wrong_id` (says it is `intruder`), `die`, `spawn` (Unix: `invoke` starts a program that runs for
+/// minutes and answers its process id, and the helper does not end when its input is closed: only a kill ends it, EXT-270).
 /// The test harness prints "running 1 test" and "test <name> ... " on stdout before the test runs; the host drops those
 /// lines as lines that are no message, so the tests below count what is dropped after the handshake.
 #[test]
@@ -525,11 +526,25 @@ fn ext_001_child_source_of_the_host_tests() {
     loop {
         let r = match end.recv() {
             Ok(Some(Message::Request(r))) => r,
+            Ok(None) | Err(shale_source_protocol::framing::FrameError::Io(_)) if mode == "spawn" => loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            },
             Ok(None) | Err(shale_source_protocol::framing::FrameError::Io(_)) => std::process::exit(0),
             _ => continue,
         };
         let reply = match r.method.as_str() {
             methods::HELLO => Message::ok(r.id, hello_of(&id, &[(1, 0)], &[])),
+            #[cfg(unix)]
+            methods::INVOKE if mode == "spawn" => {
+                // (the helper's environment has no PATH: the program is looked for where Shale looks)
+                let sleep = crate::program::find_in("sleep", &crate::program::search_dirs(&[])).expect("sleep is installed");
+                let mut cmd = crate::program::unconfined(sleep, crate::program::Why::TestOnly);
+                let child = crate::program::spawn(cmd.arg("300")).expect("sleep starts");
+                let id = child.id();
+                // the host kills it with the helper's process group: this process never waits for it
+                std::mem::forget(child);
+                Message::ok(r.id, json!({ "child": id }))
+            }
             methods::INVOKE => {
                 if mode == "garbage" {
                     use std::io::Write;
@@ -660,6 +675,32 @@ fn ext_002_a_helper_process_that_dies_is_restarted_and_ends_in_a_crash_loop() {
     host.ensure_started();
     wait_for("the crash loop", || host.status() == Status::CrashLoop);
     assert_eq!(host.starts(), 4);
+}
+
+/// Whether the process `pid` runs: a program that was killed and not yet reaped (a zombie) is gone.
+#[cfg(unix)]
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'))
+}
+
+// spec: EXT-270
+// Unix only: the helper leads a process group (`process_group`) and the host kills the group (`kill(-pgid)`); Windows ends the tree with `taskkill /T` and the job of the sandbox,
+// and macOS and Windows run the first add-ons in process (EXT-107, #1046), so the check has no process there to look at.
+#[cfg(unix)]
+#[test]
+fn ext_270_a_helper_that_is_killed_takes_the_programs_it_started_with_it() {
+    let dir = test_dir::TestDir::new("ext-group-kill");
+    let timing = Timing { stop_grace: Duration::from_millis(200), ..quick() };
+    let host = Host::new(config("mail", timing), Box::new(helper(&dir, "spawn"))).unwrap();
+    let pid = i32::try_from(ask(&host, methods::INVOKE)["child"].as_u64().unwrap()).unwrap();
+    assert!(alive(pid), "the program the helper started runs");
+    // the helper does not end when its input is closed, so the host kills it after the grace
+    drop(host);
+    wait_for("the program the helper started to end with it", || !alive(pid));
 }
 
 // ---------------------------------------------------------------- EXT-031: the helper runs confined, or not at all

@@ -22,7 +22,7 @@ src/mail/env_tests.rs | Shale job031 test | test data: a subject on the real ser
 src/mail/gpg.rs | let path = root.join(format!("{:x}-{n:x}-{nanos:x}", std::process::id())) | production: the private folder of one gpg call
 src/program/brokered.rs | root.join(format!("{}-{}", std::process::id() | production: the private folder of one broker endpoint
 src/work_dir.rs | let dir = root.join(format!("{}-{}-{nanos}", std::process::id() | production: the build folder of one compile
-src/pdf/tex/compile.rs | let to = folder.join(format!("{}-{}-{stem}.log", std::process::id() | production: the kept log of a failed compile
+src/pdf/tex/compile.rs | let to = folder.join(format!("{}-{}-main.log", std::process::id() | production: the kept log of a failed compile
 src/pdf/tex/compile_tests.rs | n.starts_with(&format!("{}-", std::process::id())) | test of the production log name above, not a test folder
 src/secrets/keychain.rs | format!("shale-test-{tag}-{}", std::process::id()) | test data: the name of an entry in the real keychain, not a path
 src/secrets/wincred.rs | format!("shale-test-{tag}-{}", std::process::id()) | test data: the name of an entry in the credential manager, not a path
