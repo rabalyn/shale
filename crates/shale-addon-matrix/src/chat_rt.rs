@@ -31,6 +31,7 @@ use matrix_sdk_ui::spaces::SpaceService;
 use matrix_sdk_ui::sync_service::{State as SyncServiceState, SyncService};
 use matrix_sdk_ui::timeline::{TimelineBuilder, TimelineFocus};
 use matrix_sdk_ui::Timeline;
+use shale_source_protocol::scrub;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast::error::RecvError;
@@ -174,14 +175,19 @@ pub(super) fn notified(notify: Arc<Notify>) -> impl futures_util::Stream<Item = 
 }
 
 /// How the sync services' states read to the person.
-fn sync_state(service: &SyncServiceState, list: &ListState) -> SyncState {
+/// A failed room list says why when it can: `reason` is the SDK's own error text (`diag::last_sync_error`, scrubbed), else the last error of the
+/// sync service, else the state the list failed in (the state itself carries no error, #1360, EXT-290).
+pub(super) fn sync_state(service: &SyncServiceState, list: &ListState, reason: Option<&str>) -> SyncState {
     match service {
         SyncServiceState::Idle | SyncServiceState::Terminated => SyncState::Offline,
         SyncServiceState::Offline => SyncState::Error("the server cannot be reached; trying again".into()),
-        SyncServiceState::Error(e) => SyncState::Error(e.to_string()),
+        SyncServiceState::Error(e) => SyncState::Error(scrub::reason(&e.to_string())),
         SyncServiceState::Running => match list {
             ListState::Running => SyncState::Syncing,
-            ListState::Error { .. } => SyncState::Error("the room list could not be synced".into()),
+            ListState::Error { from } => SyncState::Error(match reason {
+                Some(why) => format!("the room list could not be synced: {why}"),
+                None => format!("the room list could not be synced (it failed in the state {from:?})"),
+            }),
             ListState::Terminated { .. } => SyncState::Offline,
             _ => SyncState::Connecting,
         },
@@ -273,8 +279,15 @@ impl ChatRt {
         let (service, list) = (self.sync.state(), rls.state());
         let both = futures_util::stream::select(service.clone().map(|_| ()), list.clone().map(|_| ()));
         futures_util::pin_mut!(both);
+        // the last error the service had: it is `Running` again (and the list still in error) when the supervisor has tried again
+        let mut last_service_error: Option<String> = None;
         loop {
-            let state = sync_state(&service.get(), &list.get());
+            let service_state = service.get();
+            if let SyncServiceState::Error(e) = &service_state {
+                last_service_error = Some(scrub::reason(&e.to_string()));
+            }
+            let reason = super::diag::last_sync_error().or_else(|| last_service_error.clone());
+            let state = sync_state(&service_state, &list.get(), reason.as_deref());
             self.publish_info(|i| i.sync = state);
             if both.next().await.is_none() {
                 break;

@@ -176,6 +176,10 @@ not have, Shale says so once, and the section **Needed by this vault** of Settin
 that is there, and for one that is not, the note says why it cannot be installed. Nothing is installed or switched on without your click,
 and the notes of the vault stay plain Markdown files whatever happens.
 
+# What an add-on says when it fails
+
+An add-on that runs as a program of its own may print messages about what goes wrong. Shale keeps them in the file `helper.log` in the add-on's own folder (the `shale/addons/<name>` folder of Shale's data folder, the same folder as its other files), one line to a line, **with access tokens, passwords and the query part of addresses taken out**. The file stays small: at 512 KiB it becomes `helper.log.1` (the one before it is deleted), so the two files together are at most 1 MiB, the newest lines last. Open it in any text editor when an add-on does not work and its page only says that something failed. Shale also writes the reason of a failed chat connection to its own log.
+
 # Logins
 
 Settings → Add-ons ends with the section **Logins**. A login is a name, the address of a server and a user name, with its password in the system keyring. An add-on that connects to a server (CalDAV, later CardDAV) can ask for a login in its account: the account form then shows a **choice of your logins** with **New login** and **Edit**. Two add-ons that use the same login do not learn of each other, and neither is ever told the password: Shale adds it to their requests itself. A login that an account uses cannot be removed; the message names the accounts.
