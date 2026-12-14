@@ -189,6 +189,11 @@ impl NoteEditor {
                     let size = crate::embed_size::pdf_page_asked(page.size_vec2(), max_w, ask.height);
                     images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Pdf(page, total), size));
                 }
+                // no page could be drawn within the limits of one document: a line says so (PDF-048)
+                crate::pdf::view::PdfState::Ready { pages, first, total, stopped: Some(why) } if pages.is_empty() => {
+                    let size = crate::embed_size::not_downloaded(max_w);
+                    images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(crate::pdf::view::stopped_line(why, total - first)), size));
+                }
                 crate::pdf::view::PdfState::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
                 _ => {}
             }

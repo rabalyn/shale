@@ -1381,7 +1381,10 @@ impl<'a> Writer<'a> {
                             let mut below = self.take_float_below();
                             let mut drawn = false;
                             let mut stopped = false;
-                            let shown = crate::pdf::view::render_each(data, skip, take, 2.0, crate::limits::PDF_RENDER_BUDGET, |n, count, img| {
+                            let mut doc = crate::pdf::render_limits::DocBudget::exporting();
+                            let mut given = 0;
+                            let shown = crate::pdf::view::render_each(data, skip, take, 2.0, &mut doc, |n, count, img| {
+                                given += 1;
                                 if self.stopped() {
                                     stopped = true;
                                     return false;
@@ -1400,6 +1403,15 @@ impl<'a> Writer<'a> {
                             });
                             if stopped {
                                 return places;
+                            }
+                            // the time of the document ran out: the pages left are said in a warning, not dropped without a word (PDF-048)
+                            if let (Ok(total), Some(crate::pdf::render_limits::Stop::Time)) = (&shown, doc.stopped()) {
+                                let planned = take.min(total - skip.min(total.saturating_sub(1)));
+                                let left = planned - given;
+                                self.warnings.push(format!("{}: {left} {} of {} were left out: the time budget for this PDF ran out", crate::vault::rel_to_string(rel), if left == 1 { "page" } else { "pages" }, t.display()));
+                                if below.is_some() {
+                                    self.put_float_below(below.take());
+                                }
                             }
                             if shown.is_ok() || drawn {
                                 i += 1;
@@ -2482,6 +2494,23 @@ pub(crate) mod tests {
         assert_eq!(images("![[doc.pdf#page=2]]\n") * 3, all, "one page");
         assert_eq!(images("![[doc.pdf#page=3&height=60]]\n") * 3, all, "the height changes the size, not the page");
         assert_eq!(images("![[doc.pdf#page=9]]\n") * 3, all, "a page after the last is the last");
+    }
+
+    // spec: PDF-048
+    #[test]
+    fn pdf_048_an_export_that_runs_out_of_time_for_a_pdf_says_how_many_pages_it_left_out() {
+        let (v, _d) = vault();
+        let export = || export_note_until(&v, Path::new("Start here.md"), "![[doc.pdf]]\n", &ExportOptions::for_note(), None).unwrap();
+        let whole = export();
+        assert!(!whole.warnings.iter().any(|w| w.contains("left out")), "{:?}", whole.warnings);
+        // a document with no time: not one of its three pages starts
+        crate::pdf::render_limits::EXPORT_TIME.set(Some(std::time::Duration::ZERO));
+        let cut = export();
+        crate::pdf::render_limits::EXPORT_TIME.set(None);
+        let says: Vec<_> = cut.warnings.iter().filter(|w| w.contains("doc.pdf") && w.contains("time budget")).collect();
+        assert_eq!(says.len(), 1, "{:?}", cut.warnings);
+        assert!(says[0].contains("3 pages"), "{says:?}");
+        assert!(image_sizes(&cut.bytes).len() < image_sizes(&whole.bytes).len());
     }
 
     // spec: LINK-024

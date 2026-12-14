@@ -561,3 +561,15 @@ event-people-no-book =
        *[other] There is no address book to add { $shown } new attendees to: no person notes were made.
     }
 event-people-failed = Could not make the person note for { $name }: { $why }
+
+# A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).
+pdf-rest-not-shown-memory =
+    { $count ->
+        [one] { $shown } more page is not shown: this PDF has reached its memory limit. Open the PDF to see it.
+       *[other] { $shown } more pages are not shown: this PDF has reached its memory limit. Open the PDF to see them.
+    }
+pdf-rest-not-shown-time =
+    { $count ->
+        [one] { $shown } more page is not shown: drawing this PDF took too long. Open the PDF to see it.
+       *[other] { $shown } more pages are not shown: drawing this PDF took too long. Open the PDF to see them.
+    }

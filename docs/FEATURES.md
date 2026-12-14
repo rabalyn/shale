@@ -14,7 +14,7 @@ section of Settings → Keybindings that holds them.
 - `[[Note]]` links are **blue** when the note exists and **red** when it doesn't. Click a blue
   link to open the note, or a red one to create it.
 - Pictures (`![[photo.png]]`), drawings (`![[Sketch.excalidraw]]`) and PDFs are shown inside the
-  editor. Pictures and videos have draggable edges and corners (the width goes into the link,
+  editor. A PDF is drawn in the background within limits (PDF-045, PDF-048): `#page=N` draws that page alone, at most two documents render at a time, a document keeps at most 256 MB of pages and gets 60 s, and what is left out is said in a line. Pictures and videos have draggable edges and corners (the width goes into the link,
   `![[photo.png|300]]`), a round **100%** button for the natural size and a round fullscreen button.
   Every shown embed has its link as a one-line caption below it (the words of an alias,
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.

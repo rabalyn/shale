@@ -1972,7 +1972,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     return;
                 }
                 match crate::pdf::view::pdf_pages(ui.ctx(), abs, crate::pdf::view::Which::of(ask.page, 50)) {
-                    crate::pdf::view::PdfState::Ready { pages, first, total } => {
+                    crate::pdf::view::PdfState::Ready { pages, first, total, stopped } => {
                         // `#page=3` renders that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
                         for (i, tex) in pages.iter().enumerate().map(|(i, t)| (first + i, t)) {
                             let [tw, th] = tex.size_vec2().into();
@@ -1984,7 +1984,9 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                             ui.add_space(4.0);
                         }
                         if total > pages.len() && ask.page.is_none() {
-                            ui.label(egui::RichText::new(format!("{} more pages — open the PDF to see them all", total - pages.len())).color(theme::palette().muted));
+                            // pages left out by the limits of one document say why (PDF-048); else the first 50 are all that is asked for
+                            let words = stopped.map_or_else(|| format!("{} more pages — open the PDF to see them all", total - pages.len()), |why| crate::pdf::view::stopped_line(why, total - pages.len()));
+                            ui.label(egui::RichText::new(words).color(theme::palette().muted));
                         }
                     }
                     crate::pdf::view::PdfState::Loading => {

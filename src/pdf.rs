@@ -8,6 +8,7 @@ pub(crate) mod export;
 pub(crate) mod export_dialog;
 pub(crate) mod export_fonts;
 pub(crate) mod note_export;
+pub(crate) mod render_limits;
 pub(crate) mod tex;
 // the Typst engine (ADR-0053, ADR-0073): the writer and the export are Shale's, the compiler is the Typst add-on
 pub(crate) mod typst;
