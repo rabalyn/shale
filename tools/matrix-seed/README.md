@@ -28,6 +28,12 @@ by the gaia-ansible role `matrix_test`, whose playbooks are
 
 Without them the tests print `SKIPPED`.
 
+The Forgejo CI has a tenant of its own (#1103, CHAT-560): other users (`alice-ci`, `bob-ci`, `carol-ci`, named by the
+`matrix-env.env` the runner mounts), so its devices are never the developer's. Its sessions are kept in
+`/etc/shale-test/state` (`SHALE_MATRIX_TEST_STATE_DIR` or `--state-dir`) and its manifest and recovery key in
+`/etc/shale-test/seed`, both kept volumes of the runner. Seed it once from a checkout on the runner's host:
+`SHALE_TEST_ETC_DIR=<the folder that holds matrix-env.env, seed/ and state/> sh .forgejo/scripts/env-tests.sh matrix-seed seed`.
+
 ## Running
 
 - `matrix-seed seed [--force]`, `status`, `verify-responder` (the other device of the verification tests),

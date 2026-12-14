@@ -276,6 +276,7 @@ if [ -n "${FAKE_MX_FAIL:-}" ] && [ "$1" = test ] && [ "$3" != --no-run ] && [ "$
 if [ -n "${FAKE_MX_HANG:-}" ] && [ "$1" = test ] && [ "$3" != --no-run ] && [ "$4" != --no-run ]; then echo hanging > "$SCENARIO/hanging"; while :; do sleep 0.05; done; fi
 # what the seeding tool would find, as the Matrix suite sees it (#975)
 case "$*" in *matrix_env*) echo "env_file=${SHALE_MATRIX_TEST_ENV_FILE:-} config_dir=${SHALE_MATRIX_TEST_CONFIG_DIR:-}" >> "$SCENARIO/matrix-vars" ;; esac
+case "$*" in *matrix_env*) echo "state=${SHALE_MATRIX_TEST_STATE_DIR:-} manifest=${SHALE_MATRIX_TEST_SEED_MANIFEST:-} recovery=${SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE:-}" >> "$SCENARIO/matrix-tenant" ;; esac
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
 for name in caldav mail tex forgejo smb ui zammad paperless xwiki; do
@@ -370,16 +371,58 @@ ETC="$TMP/etc-full"
 mkdir -p "$ETC/seed"
 echo "SHALE_MATRIX_TEST_HOMESERVER=https://etc.example" > "$ETC/matrix-env.env"
 echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$ETC/seed/matrix-seed.json" > "$ETC/seed/matrix-seed.env"
-# the CI job container has the values but not the saved sessions of the seeded users: no tool, the tests that need it say SKIPPED (#1103)
-run_case "a Matrix run with the system folder's files and no saved session builds no seeding tool (#1103)" \
-  "$WARM,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+# the CI job container has the values but, until it is seeded once, none of the CI tenant's saved sessions (in `<etc>/state`, a kept
+# volume): no tool, the tests that need it say SKIPPED and the run says how to seed (#1103). The developer's sessions in HOME do not count.
 mkdir -p "$MHOME/.cache/shale-test/matrix-seed/bob"
-run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086)" \
-  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+run_case "a Matrix run with the system folder's files and no saved session of the CI tenant builds no seeding tool (#1103)" \
+  "$WARM,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+case "$OUT" in
+  *"seed it once"*"env-tests.sh matrix-seed seed"*) echo "ok - dev_011: run says how to seed the CI tenant when the volume has no sessions (#1103)" ;;
+  *) echo "not ok - dev_011: run says how to seed the CI tenant when the volume has no sessions (#1103): $OUT"; FAILED=1 ;;
+esac
+# with the tenant's sessions the tool is built and the tests find them: the state folder, the manifest and the recovery key of the
+# seed folder (not the paths inside matrix-seed.env, which are those of the machine that seeded), and the lock on that volume
+mkdir -p "$ETC/state/bob"
+echo '{}' > "$ETC/state/bob/session.json"
+echo '{}' > "$ETC/seed/matrix-seed.json"
+echo 'key' > "$ETC/seed/matrix-recovery-alice.key"
+run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086) and uses the CI tenant's sessions (#1103)" \
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC" "SHALE_MATRIX_ENV_LOCK_FILE="
+if [ "$(cat "$SCENARIO/matrix-tenant")" = "state=$ETC/state manifest=$ETC/seed/matrix-seed.json recovery=$ETC/seed/matrix-recovery-alice.key" ] && [ -f "$ETC/state/matrix-env.lock" ]; then
+  echo "ok - dev_011: run gives the CI tenant's state folder, manifest and recovery key to the tests and takes the lock on the state volume (#1103)"
+else
+  echo "not ok - dev_011: run gives the CI tenant's state folder, manifest and recovery key to the tests and takes the lock on the state volume (#1103): $(cat "$SCENARIO/matrix-tenant")"
+  FAILED=1
+fi
 if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/seed" ]; then
   echo "ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086)"
 else
   echo "not ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086): $(cat "$SCENARIO/matrix-vars")"
+  FAILED=1
+fi
+# a developer's run (HOME's files) has no tenant: no state variable, the tool keeps its default under ~/.cache
+run_case "a Matrix run with HOME's files sets no state folder (#1103)" \
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$TMP/no-etc"
+if [ "$(cat "$SCENARIO/matrix-tenant")" = "state= manifest=$MHOME/.config/shale-test/matrix-seed.json recovery=" ]; then
+  echo "ok - dev_011: run sets no CI state folder for a developer's files (#1103)"
+else
+  echo "not ok - dev_011: run sets no CI state folder for a developer's files (#1103): $(cat "$SCENARIO/matrix-tenant")"
+  FAILED=1
+fi
+# `matrix-seed` runs the built tool with the tenant's settings, so the seeding writes where the job container finds it
+mkdir -p "$TMP/seedt/debug"
+cat > "$TMP/seedt/debug/matrix-seed" <<'TOOL'
+#!/bin/sh
+echo "args=$* state=${SHALE_MATRIX_TEST_STATE_DIR:-} config=${SHALE_MATRIX_TEST_CONFIG_DIR:-} fd8=$({ true >&8; } 2>/dev/null && echo open || echo closed)" > "$SCENARIO/seed-tool"
+TOOL
+chmod +x "$TMP/seedt/debug/matrix-seed"
+N=$((N + 1)); export SCENARIO="$TMP/r$N"; mkdir -p "$SCENARIO"; : > "$SCENARIO/calls"
+if SHALE_TEST_ETC_DIR="$ETC" SHALE_MATRIX_SEED_TARGET="$TMP/seedt" SHALE_MATRIX_ENV_LOCK_FILE= PATH="$TMP/runbin:$PATH" HOME="$MHOME" sh "$SCRIPT" matrix-seed seed --force > "$SCENARIO/out" 2>&1 \
+  && [ "$(cat "$SCENARIO/seed-tool")" = "args=seed --force state=$ETC/state config=$ETC/seed fd8=closed" ] \
+  && grep -Fq "cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir $TMP/seedt" "$SCENARIO/calls"; then
+  echo "ok - dev_011: matrix-seed builds the seeding tool and runs it with the CI tenant's state and seed folders, the lock closed for it (#1103)"
+else
+  echo "not ok - dev_011: matrix-seed builds the seeding tool and runs it with the CI tenant's state and seed folders (#1103): $(cat "$SCENARIO/seed-tool" 2>&1) $(cat "$SCENARIO/out")"
   FAILED=1
 fi
 run_case "a Matrix run without the files exports neither variable (the tests say SKIPPED, #975)" \
