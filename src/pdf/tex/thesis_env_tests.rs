@@ -314,7 +314,7 @@ fn compile_referring_book(numbered: bool) -> (String, Vec<String>, String) {
     let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind: &set.kinds[0].1, fields: &fields(&[("author", "Ada")]), fonts: None }).unwrap_or_else(|e| panic!("{e}"));
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let out = compile_with_set(&set, &doc.tex, &owned, &patient(&engine)).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
     let text: String = page_texts(out.output.pdf).concat().chars().filter(|c| !c.is_whitespace()).collect();
     (text, out.output.warnings, doc.tex)
 }

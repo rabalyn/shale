@@ -641,7 +641,9 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     step(handle, notify, Stage::Base, "install-tl", install_tl)?;
     let bin = bin_dir_with(partial, tlmgr_name()).ok_or("install-tl made no tlmgr")?;
     // `tlmgr` of the tree that was just made, as the engine of its programs
-    let fresh = Engine { confine: true, ..Engine::new(Kind::Managed, bin.clone()) };
+    let fresh = Engine::new(Kind::Managed, bin.clone());
+    #[cfg(test)]
+    let fresh = Engine { confine: true, ..fresh };
     let used = tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(&fresh, m, tmp, &["install"], &packages()))?;
     add_mirror(&mut mirrors, &used);
     if !bin.join(exe_name("lualatex")).is_file() || !bin.join(exe_name("biber")).is_file() {

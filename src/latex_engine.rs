@@ -12,7 +12,7 @@ use crate::extension::engine::folder::InputFolder;
 use crate::extension::engine::run::EngineError;
 use crate::extension::engine::templates::TemplatesRun;
 use crate::pdf::export_dialog::EngineNote;
-use crate::pdf::tex::addon::{not_installed, Addon, BuildError, BuildInput, BuildRun, Builder, Compiler, Job, LatexAddon, Proposed, Ready, Slot};
+use crate::pdf::tex::addon::{not_installed, Addon, BuildError, BuildInput, BuildRun, Builder, Compiler, Job, LatexAddon, Proposed, Ready, Slot, ARCHIVE_NAME};
 use crate::pdf::tex::compile::{keep_failed_log, CompileError, CompileOutput, Problem, FAILED_LOGS_VAR};
 use crate::pdf::tex::confine::{ensure_font_names, latex_options_with};
 use crate::pdf::tex::engine::{managed_root, Engine as Tex};
@@ -20,9 +20,6 @@ use crate::work_dir::WorkDir;
 use shale_source_protocol::{DiagnosticLevel, LatexOptions, TaskProgress, TemplateInput, INPUT_FOLDER, MAIN_LATEX, MAX_LATEX_RUNS, MAX_RUN_SECONDS};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// The name of the archive in the input folder of a build (EXT-273).
-const ARCHIVE_NAME: &str = "archive";
 
 /// How many lines of the log a failure carries.
 const TAIL_LINES: usize = 40;

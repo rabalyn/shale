@@ -139,6 +139,15 @@ pub trait LatexAddon: Send + Sync {
     fn builder(&self, tex: Option<&Engine>) -> Result<Box<dyn Builder>, String>;
 }
 
+impl std::fmt::Debug for dyn LatexAddon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LatexAddon")
+    }
+}
+
+/// The name of the archive in the input folder of a build (EXT-273).
+pub const ARCHIVE_NAME: &str = "archive";
+
 /// The LaTeX add-on, shared by the jobs that use it.
 pub type Addon = Arc<dyn LatexAddon>;
 

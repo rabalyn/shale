@@ -3,7 +3,7 @@
 //! fonts. A compile and a check run on the calling thread and wait (call them from a worker, never from the UI thread), report progress and stop on Cancel.
 
 use crate::busy::Cancel;
-use crate::extension::app::{system_launchers, AddonsApp, Launchers};
+use crate::extension::app::{system_launchers, AddonsApp};
 use crate::extension::engine::catalog::{find, Engine, Missing};
 use crate::extension::engine::folder::{Confinement, InputFolder};
 use crate::extension::engine::run::{self, Compile, CompiledPdf, EngineError, WallClock};

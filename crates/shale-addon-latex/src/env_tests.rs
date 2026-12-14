@@ -15,10 +15,10 @@
 use crate::compile::compile;
 use crate::confine;
 use crate::runner::StdPrograms;
-use shale_source_protocol::{EngineAccepts, Programs, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, LOG_FILE, OUT_FILE};
+use shale_source_protocol::{EngineAccepts, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, Programs, LOG_FILE, OUT_FILE};
+use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use test_dir::TestDir;

@@ -84,6 +84,7 @@ pub struct Engine {
     pub tex_trees: Vec<String>,
     /// Whether the compile runs the programs in the sandbox of the system where there is one (SEC-037). Off in
     /// a test build unless a test turns it on: the stand-ins of the tests keep their notes outside the work folder.
+    #[cfg(test)]
     pub confine: bool,
     /// Tests: the programs run through this command (the TeX of the container, `tex-env.sh exec`).
     #[cfg(test)]
@@ -99,8 +100,9 @@ impl Engine {
             kernel: String::new(),
             missing: vec![],
             tex_trees: vec![],
-            // pattern-ok: a deliberate seam: a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see confined_command)
-            confine: !cfg!(test),
+            // a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see `start`)
+            #[cfg(test)]
+            confine: false,
             #[cfg(test)]
             wrapper: vec![],
         }
@@ -112,15 +114,8 @@ impl Engine {
         self.bin_dir.parent().filter(|p| p.file_name().is_some_and(|n| n == "bin")).and_then(Path::parent).map(Path::to_path_buf)
     }
 
-    /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX:
-    /// no shell, the engine's folder first in `PATH` so that programs find each other, and in the sandbox of the system
-    /// (SEC-060) that reads the system and the TeX trees, writes nothing and has no network. A program that writes
-    /// or connects is started with [`Engine::tool`].
-    pub fn command(&self, program: &str) -> Command {
-        self.tool(program, &Tool::default())
-    }
-
-    /// Like [`Engine::command`], with the folders it writes in and the ports it connects to (SEC-060).
+    /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX: no shell, the engine's folder first in `PATH` so that programs find each
+    /// other, and in the sandbox of the system (SEC-060) that reads the system and the TeX trees, with the folders `tool` writes in and the ports it connects to.
     pub fn tool(&self, program: &str, tool: &Tool) -> Command {
         let policy = tool_policy::engine_tool(self, tool, crate::userdirs::home_dir().as_deref());
         let mut c = self.start(program, &policy);
@@ -128,11 +123,6 @@ impl Engine {
             c.env("TMPDIR", tmp).env("TEMP", tmp).env("TMP", tmp);
         }
         c
-    }
-
-    /// Like [`Engine::command`], inside the sandbox of `policy` (SEC-037, SEC-060).
-    pub fn confined_command(&self, program: &str, policy: &Policy) -> Command {
-        self.start(program, policy)
     }
 
     fn start(&self, program: &str, policy: &Policy) -> Command {

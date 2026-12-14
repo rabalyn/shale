@@ -165,11 +165,6 @@ if [ -f "$S/toc.$n" ]; then cp "$S/toc.$n" "$stem.toc"; fi"#,
             gate
         }
 
-        pub fn biber(&self, exit: i32, output: &str) {
-            let st = self.state();
-            script(&self.dir.join("bin"), "biber", &format!("echo \"$@\" >> '{0}/biber.calls'\ncat <<'EOF' | tee \"$1.blg\"\n{1}\nEOF\nexit {2}", st.display(), output, exit));
-        }
-
         pub fn put(&self, name: &str, text: &str) {
             std::fs::write(self.state().join(name), text).unwrap();
         }

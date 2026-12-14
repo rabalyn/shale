@@ -338,7 +338,7 @@ fn tex_env_every_kind_of_the_imported_tuda_set_compiles_a_small_note_with_only_t
             }
         };
         let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-        match compile_with_set(&engine, &set, "main.tex", &doc.tex, &files, patient()) {
+        match compile_with_set(&set, &doc.tex, &files, &patient(&engine)) {
             Err(e) => failed.push(format!("{id}: LuaLaTeX stopped: {e}\n{}\n--- the required fields of the kind: {:?}\n--- main.tex:\n{}", e.log_tail, given.keys().collect::<Vec<_>>(), doc.tex)),
             Ok(out) => {
                 let (_, pages) = pdf_title_and_pages(out.output.pdf);

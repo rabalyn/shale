@@ -94,7 +94,7 @@ mod setup_ui_tests;
 #[cfg(test)]
 mod svg_tests;
 #[cfg(test)]
-mod test_addon;
+pub(crate) mod test_addon;
 #[cfg(test)]
 mod thesis_env_tests;
 #[cfg(test)]

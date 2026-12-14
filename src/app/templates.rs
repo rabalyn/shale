@@ -102,34 +102,6 @@ pub(crate) fn packages_of(installer: &dyn Installer, enabled: &[String]) -> Vec<
         .collect()
 }
 
-/// What a test window's catalogue is made of (EXT-272): by default the package of this repository, the sets of the add-on's crate, with the path built as the code builds the path of
-/// an add-on's data folder (a folder below the helper's); a test may give another list, also an empty one.
-#[cfg(test)]
-pub(crate) mod test_packages {
-    use crate::pdf::tex::catalogue::Package;
-    use std::cell::RefCell;
-    use std::path::Path;
-
-    thread_local! {
-        static GIVEN: RefCell<Option<Vec<Package>>> = const { RefCell::new(None) };
-    }
-
-    /// The package of this repository: the add-on `latex` with its `sets/`.
-    pub(crate) fn repository() -> Package {
-        Package { id: "latex".into(), version: "test".into(), dir: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("crates").join("shale-addon-latex").join("sets")) }
-    }
-
-    /// The list this thread's windows give the catalogue; none: the package of this repository.
-    pub(crate) fn given() -> Vec<Package> {
-        GIVEN.with(|g| g.borrow().clone()).unwrap_or_else(|| vec![repository()])
-    }
-
-    /// Give this thread's windows another list (`None`: the default again).
-    pub(crate) fn set(list: Option<Vec<Package>>) {
-        GIVEN.with(|g| *g.borrow_mut() = list);
-    }
-}
-
 /// The action of a click in a template menu: `at` is the folder of the file list's menus, or the note of its ⋯ menu.
 pub(crate) fn pick_action(pick: Pick, at: &Path) -> Action {
     match pick {
@@ -446,5 +418,33 @@ impl ShaleApp {
             });
         });
         !resp.should_close()
+    }
+}
+
+/// What a test window's catalogue is made of (EXT-272): by default the package of this repository, the sets of the add-on's crate, with the path built as the code builds the path of
+/// an add-on's data folder (a folder below the helper's); a test may give another list, also an empty one.
+#[cfg(test)]
+pub(crate) mod test_packages {
+    use crate::pdf::tex::catalogue::Package;
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    thread_local! {
+        static GIVEN: RefCell<Option<Vec<Package>>> = const { RefCell::new(None) };
+    }
+
+    /// The package of this repository: the add-on `latex` with its `sets/`.
+    pub(crate) fn repository() -> Package {
+        Package { id: "latex".into(), version: "test".into(), dir: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("crates").join("shale-addon-latex").join("sets")) }
+    }
+
+    /// The list this thread's windows give the catalogue; none: the package of this repository.
+    pub(crate) fn given() -> Vec<Package> {
+        GIVEN.with(|g| g.borrow().clone()).unwrap_or_else(|| vec![repository()])
+    }
+
+    /// Give this thread's windows another list (`None`: the default again).
+    pub(crate) fn set(list: Option<Vec<Package>>) {
+        GIVEN.with(|g| *g.borrow_mut() = list);
     }
 }

@@ -13,13 +13,12 @@
 //! `settings.toml` and `logo/` are carried over. The job reports progress and can be cancelled; a
 //! cancelled or failed import leaves the vault as it was.
 
-use super::addon::{BuildError, BuildInput, BuildRun, Builder, Proposed};
+use super::addon::{BuildError, BuildInput, BuildRun, Builder, Proposed, ARCHIVE_NAME};
 use super::catalogue::{self, Entry};
 use super::ctan;
 use super::install::{download, Handle, Stage};
 use super::sets::{self, SetMeta, SetSettings, Source};
 use crate::git::TreeLock;
-use crate::proc_run::{self as proc, Ending};
 use crate::unpack as archive;
 use crate::work_dir::WorkDir;
 use shale_source_protocol::{TaskProgress, TemplateSource, MAX_ARCHIVE_BYTES};

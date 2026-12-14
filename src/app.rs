@@ -280,6 +280,7 @@ pub(crate) mod ignore_ui;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;
+mod latex_engine;
 mod lfs_convert;
 mod link_preview;
 mod mail;
@@ -309,7 +310,6 @@ mod shared_edit;
 #[cfg(test)]
 mod shared_edit_tests;
 mod trash_ui;
-mod latex_engine;
 mod typst_engine;
 pub(crate) use outside_copy::OUTSIDE_COPY;
 mod capture;
