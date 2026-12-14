@@ -140,6 +140,9 @@ impl Validate for Hello {
         }
         check_len("hello.protocol", self.protocol.len(), MAX_SMALL_LIST)?;
         check_texts("hello.features", &self.features, MAX_SMALL_LIST)?;
+        if let Some(b) = &self.build_id {
+            check_text("hello.build_id", b, MAX_ID)?;
+        }
         if let Some(e) = &self.extension {
             check_id("hello.extension.id", &e.id)?;
             check_text("hello.extension.version", &e.version, MAX_ID)?;

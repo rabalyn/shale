@@ -1,7 +1,7 @@
 //! Tests of the host: the pure checks, the timing rules, the Host over the in-process transport (a scripted source on
 //! a thread), and the Host over a real child process (the test binary started again as the helper).
 
-use super::check::{admit_features, check, check_hello, Checked, Incoming};
+use super::check::{admit_features, check, check_build, check_hello, Checked, Incoming};
 use super::host::{slow_answer, Config, Host, Status, SLOW_ANSWER};
 use super::launch::{work_dir, InProcessLauncher, Launcher, ProcessLauncher};
 use super::supervise::{idle_expired, Next, Restarts, Timing};
@@ -199,6 +199,37 @@ fn ext_005_a_hello_must_be_valid_and_name_the_expected_extension() {
     assert!(check_hello(&hello_of("other", &[(1, 0)], &[]), "mail").unwrap_err().contains("not \"mail\""));
     assert!(check_hello(&Hello::new(vec![ProtocolVersion::CURRENT], &[]), "mail").is_err(), "no extension info");
     assert!(check_hello(&hello_of("mail", &[], &[]), "mail").is_err(), "no protocol version");
+}
+
+// spec: EXT-281
+#[test]
+fn ext_281_check_build_names_the_helper_and_only_a_dev_build_checks() {
+    let mut ours = hello_of("mail", &[(1, 0)], &[]);
+    let mut theirs = hello_of("mail", &[(1, 0)], &[]);
+    ours.build_id = Some("aaaa".into());
+    theirs.build_id = Some("bbbb".into());
+    let why = check_build(&ours, &theirs, "mail", true).unwrap_err();
+    assert!(why.contains("shale-source-mail") && why.contains("built from other sources than Shale") && why.contains("rebuild"), "{why}");
+    assert!(check_build(&ours, &theirs, "mail", false).is_ok(), "a release build ignores the id");
+    theirs.build_id = Some("aaaa".into());
+    assert!(check_build(&ours, &theirs, "mail", true).is_ok());
+}
+
+// spec: EXT-281
+#[test]
+fn ext_281_a_helper_of_another_build_is_refused_at_the_handshake_and_does_not_hang() {
+    let mut hello = hello_of("mail", &[(1, 0)], &[]);
+    hello.build_id = Some("not-this-build".into());
+    let host = Script { hello, ..Script::new("mail") }.host(quick());
+    host.ensure_started();
+    if cfg!(debug_assertions) {
+        wait_for("refused", || matches!(host.status(), Status::Refused(_)));
+        let Status::Refused(why) = host.status() else { unreachable!() };
+        assert!(why.contains("built from other sources than Shale"), "{why}");
+        assert!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().is_err(), "a request gets an error, not a wait");
+    } else {
+        wait_for("running", || host.status() == Status::Running);
+    }
 }
 
 // ---------------------------------------------------------------- EXT-007: x- features
