@@ -411,7 +411,7 @@ impl ShaleApp {
                 self.addon_row_action(ctx, &list, row);
                 false
             }
-            AccountAction::PressAction(action) => {
+            AccountAction::PressButton(action) => {
                 self.addon_account_action(ctx, &action);
                 false
             }

@@ -184,10 +184,10 @@ impl Form {
             }
         }
         for c in self.account_calls.values_mut() {
-            if let Call::Running(p) = &c.call {
+            if let Call::Running(p) = &*c {
                 match p.wait(Duration::ZERO) {
                     None => waiting = true,
-                    Some(answer) => c.call = Call::Said(answer.map(|v| add_example(&mut self.account.values, &v).unwrap_or_else(|| said(&v))).map_err(|e| e.message)),
+                    Some(answer) => *c = Call::Said(answer.map(|v| add_example(&mut self.account.values, &v).unwrap_or_else(|| said(&v))).map_err(|e| e.message)),
                 }
             }
         }

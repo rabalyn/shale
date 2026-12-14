@@ -35,7 +35,7 @@ pub enum Action {
     /// The button of a row of a list was pressed (EXT-104, ZAM-015): the id of the list field and the row.
     PressRow(String, usize),
     /// The button of an account action was pressed (EXT-104, #1101): the id of the manifest action.
-    PressAction(String),
+    PressButton(String),
     /// "New login" beside the login field of the account form (EXT-194): the form of a new login opens.
     NewLogin,
     /// "Edit" beside the login field: the form of this login opens.
@@ -340,7 +340,7 @@ fn account_actions(ui: &mut Ui, f: &Form, manifest: &shale_source_protocol::Mani
                 button.clone().on_disabled_hover_text("Save the account first: the token is kept for a saved account only.");
             }
             if crate::clickable::pointer(button).clicked() {
-                actions.push(Action::PressAction(a.id.clone()));
+                actions.push(Action::PressButton(a.id.clone()));
             }
             if running {
                 ui.spinner();
