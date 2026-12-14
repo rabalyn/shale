@@ -471,7 +471,14 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         quote_into(&mut cfg, &[&acct.username, ":", acct.password.expose()]);
         cfg.push('\n');
     }
-    if !body.is_empty() {
+    // a body that is more than a line of curl's configuration can hold (an older curl takes about 100 KB) is read by curl from a private
+    // file that is gone when this function ends, however it ends
+    let body_file = if body.len() > CONFIG_BODY_MAX { Some(BodyFile::new(body.as_bytes())?) } else { None };
+    if let Some(file) = &body_file {
+        cfg.push_str("data-binary = ");
+        quote_into(&mut cfg, &["@", &file.0.to_string_lossy()]);
+        cfg.push('\n');
+    } else if !body.is_empty() {
         cfg.push_str("data-binary = ");
         quote_into(&mut cfg, &[body]);
         cfg.push('\n');
@@ -502,9 +509,11 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // a local http server may redirect to http; the final address is checked below
     let protos = if origin.scheme == "http" { "=http,https" } else { "=https" };
     let max_time = if max_bytes > 10_000_000 || upload.is_some() { "300" } else { "30" };
-    let upload_file = upload.map(|u| match u {
-        Upload::Raw { path } | Upload::Form { path, .. } => path,
-    });
+    let upload_file = upload
+        .map(|u| match u {
+            Upload::Raw { path } | Upload::Form { path, .. } => path,
+        })
+        .or(body_file.as_ref().map(|f| f.0.as_path()));
     // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084)
     let mut again = repeatable(method);
     let out = loop {
@@ -582,6 +591,35 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         location,
     ))
 }
+
+/// The most of a request body that goes into curl's configuration as a line of its own: a longer one goes through a file.
+/// Escaping can double it, and curl 7.88 (Debian 12) refuses a line of more than about 100,000 bytes (exit 26).
+const CONFIG_BODY_MAX: usize = 32 << 10;
+
+/// A request body that is too long for a line of curl's configuration, in a file that only this user can read, in a folder only
+/// this user can enter, and removed when this is dropped. Not a second pipe: a
+/// pipe that a sandboxed curl inherits is not the same on every system (Windows), and curl reads this file itself.
+struct BodyFile(std::path::PathBuf);
+
+impl BodyFile {
+    fn new(bytes: &[u8]) -> Result<BodyFile, String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = crate::fsutil::private_temp_root(BODY_DIR).map_err(|e| format!("could not prepare the request ({e})"))?;
+        let path = dir.join(format!("{}-{}.body", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        crate::fsutil::create_new_private(&path, bytes).map_err(|e| format!("could not prepare the request ({e})"))?;
+        Ok(BodyFile(path))
+    }
+}
+
+impl Drop for BodyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The prefix of the private folder of [`BodyFile`]s.
+const BODY_DIR: &str = "shale-body";
 
 /// Give `input` to the standard input of `child` and read its answer. A curl that stops reading before the end (it ended
 /// with an error of its own, which can come before it has read a large configuration) closes the pipe, and the failed write
@@ -1633,6 +1671,29 @@ pub(crate) mod tests {
         let e = request_with("PUT", &format!("{base}/e.ics"), &[], "BEGIN:VCALENDAR", &acct).unwrap_err();
         assert_eq!(h.join().unwrap(), 1);
         assert!(e.contains("trying again may help"), "{e}");
+    }
+
+    // spec: SEC-002, EXT-084
+    #[test]
+    fn ext_084_a_body_of_more_than_300_kb_reaches_the_server_byte_for_byte_and_leaves_no_file() {
+        if !crate::test_net::curl_usable() {
+            return;
+        }
+        // text with the characters that curl's configuration escapes, so that the body is more than 300 KB and not one line of it
+        let body: String = "BEGIN:VEVENT\r\nSUMMARY:a \"quoted\" \\ text ü\r\n".repeat(8000);
+        assert!(body.len() > 300_000);
+        let acct = Account { url: String::new(), username: "u".into(), password: crate::secret::Secret::new("p") };
+        let expected = body.clone();
+        let (base, h) = mock_http(1, move |_, _, _, got| (200, if got == expected { "same".into() } else { format!("different, {} bytes", got.len()) }));
+        let r = request_with("PUT", &format!("{base}/big.ics"), &["Content-Type: text/calendar"], &body, &acct).unwrap();
+        h.join().unwrap();
+        assert_eq!(String::from_utf8_lossy(&r.body), "same");
+        // the file the body went through is gone, also after a failure (nothing listens at a closed port)
+        let closed = closed_port();
+        let e = request_with("PUT", &format!("http://127.0.0.1:{}/big.ics", closed.port), &[], &body, &acct).unwrap_err();
+        assert!(!e.is_empty());
+        let dir = crate::fsutil::private_temp_root(BODY_DIR).unwrap();
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0, "no body file is left");
     }
 
     // spec: EXT-084
