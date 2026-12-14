@@ -86,6 +86,9 @@
 #       checkout that wants the stacks says "waiting for the podman test stacks…" and waits (no timeout)
 #       `run` sets SHALE_TEX_FAILED_LOGS (default target/tex-failed-logs, emptied first): the TeX suites keep the full
 #       log of every failed compile there, and `run` lists them at the end (#327)
+#   env-tests.sh check-binaries <cargo-json-file> [<root>]
+#       the guard of `run` (DEV-172, #1362) on its own: refuses (exit 1, and says which checkout) a test binary named in the
+#       `cargo test --no-run --message-format=json` output that was built from a checkout other than <root> (default: this one)
 #   env-tests.sh seed-target
 #       prints the target dir the seeding tool `tools/matrix-seed` is built into: SHALE_MATRIX_SEED_TARGET, else
 #       ${CARGO_TARGET_DIR:-<checkout>/target}/matrix-seed, a dir of this checkout, never one shared by all sessions (#921)
@@ -246,7 +249,57 @@ EOF
 }
 
 # the cargo output of a suite shows that tests ran and passed (a filter that matches nothing "passes")
-passed() { grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$1"; }
+# ... and nothing failed (#1362): `passed <log> [<cargo's exit status>]` is true only when cargo exited 0 (the status is 0 when left out: the
+# callers capture it, because `| tee` and `|| true` hide it), no `test result:` line says FAILED (one test binary failing next to
+# another that passed used to count as a pass) and at least one binary passed some test
+passed() {
+  [ "${2:-0}" = 0 ] || return 1
+  if grep -Eq -e '^test result: FAILED' -e '^test .* \.\.\. FAILED$' "$1"; then return 1; fi
+  grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$1"
+}
+# `cargo_logged <log> <args...>`: runs cargo with its output on the screen and in the log, and leaves cargo's own exit status in
+# <log>.rc (a pipe into `tee` has the status of `tee`). Never fails itself: the caller asks `passed <log> "$(cat <log>.rc)"`.
+cargo_logged() {
+  _cl_log=$1
+  shift
+  rm -f "$_cl_log.rc"
+  { cargo "$@"; echo "$?" > "$_cl_log.rc"; } 2>&1 | tee "$_cl_log" || true
+}
+# cargo's status of the last `cargo_logged <log>`: 1 when the file is missing (cargo did not get to write it)
+cargo_rc() { cat "$1.rc" 2>/dev/null || echo 1; }
+
+# The guard against a test binary built from another checkout (#1362). Cargo's target dir can be shared by several worktrees; a
+# binary built in one and reused in another has the first one's `CARGO_MANIFEST_DIR` baked in, so its tests read and WRITE the files
+# of that other checkout (on 2026-12-14 a suite migrated another worktree's docs/). `check_binaries <cargo-json-file> [<root>]` reads the
+# `--message-format=json` output of `cargo test --no-run`, takes every `"executable"` in it and looks in each binary for paths of
+# this repository's own folders (`/crates/shale-…`, `/docs/userguide`, `/docs/screenshots`, `/docs/addons`) that belong to a
+# root other than <root> (default: this checkout, also written as its resolved path). It refuses with the other checkout's name.
+# (Not the `src_path` that cargo reports: that one always names the current checkout, even for a reused binary.) Only POSIX tools:
+# `grep -a -o` with LC_ALL=C is the same on Linux and macOS.
+check_binaries() {
+  _cb_root=${2:-$PWD}
+  _cb_real=$(cd "$_cb_root" 2>/dev/null && pwd -P || printf '%s' "$_cb_root")
+  _cb_bad=0
+  # no `executable` line: nothing to check (the fakes of the script tests print none)
+  _cb_list=$(sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$1" | sort -u)
+  while IFS= read -r _cb_exe; do
+    [ -f "$_cb_exe" ] || continue
+    _cb_other=$(LC_ALL=C grep -a -o -E '/[A-Za-z0-9_./ -]*/(crates/shale-[a-z_-]+|docs/(userguide|screenshots|addons))' "$_cb_exe" 2>/dev/null \
+      | sed -E 's#/(crates/shale-[a-z_-]+|docs/(userguide|screenshots|addons))$##' | sort -u \
+      | while IFS= read -r _cb_p; do
+          if [ "$_cb_p" != "$_cb_root" ] && [ "$_cb_p" != "$_cb_real" ]; then printf '%s\n' "$_cb_p"; break; fi
+        done)
+    if [ -n "$_cb_other" ]; then
+      echo "REFUSED: the test binary $_cb_exe was built from another checkout: $_cb_other" >&2
+      echo "  This checkout is $_cb_root. Such a binary would run its tests on the files of that other checkout (and write to them)." >&2
+      echo "  Build in a target dir of this checkout (unset CARGO_TARGET_DIR, or point it at a folder of its own), or remove that binary and its fingerprint (cargo clean -p shale), then run again." >&2
+      _cb_bad=1
+    fi
+  done <<EOF
+$_cb_list
+EOF
+  return "$_cb_bad"
+}
 # what TeX and luaotfload print when a font cannot be loaded: the image or its mirror, not the code (#327)
 font_signature='not loadable|metric data not found'
 
@@ -286,6 +339,12 @@ case "${1:-}" in
     trap 'exit 143' TERM
     matrix_lock_take
     "$seed_target/debug/matrix-seed" "$@" 8>&-
+    ;;
+
+  check-binaries)
+    # check-binaries <cargo-json-file> [<root>]: the guard of `run` on its own (#1362), for the script tests
+    [ "$#" -ge 2 ] || { echo "usage: env-tests.sh check-binaries <cargo json file> [<root>]" >&2; exit 2; }
+    check_binaries "$2" "${3:-$PWD}"
     ;;
 
   wanted)
@@ -390,17 +449,17 @@ EOF
     threads=${2:-4}
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     log=$(mktemp)
-    trap 'rm -f "$log"' EXIT
-    cargo test --locked -- --ignored tex_env --test-threads="$threads" 2>&1 | tee "$log" || true
-    if passed "$log"; then exit 0; fi
+    trap 'rm -f "$log" "$log.rc"' EXIT
+    cargo_logged "$log" test --locked -- --ignored tex_env --test-threads="$threads"
+    if passed "$log" "$(cargo_rc "$log")"; then exit 0; fi
     if grep -Eiq "$font_signature" "$log"; then
       echo "The tex_env suite failed with a font that could not be loaded: this looks like a TeX environment problem, not a code error" >&2
       echo "(the TeX Live of the image, or the mirror it came from). The image as it is:" >&2
       sh "$texenv" status || true
       echo "Building the TeX image again from a fresh mirror, then running tex_env once more." >&2
       if sh "$texenv" build --refresh; then
-        cargo test --locked -- --ignored tex_env --test-threads="$threads" 2>&1 | tee "$log" || true
-        if passed "$log"; then exit 0; fi
+        cargo_logged "$log" test --locked -- --ignored tex_env --test-threads="$threads"
+        if passed "$log" "$(cargo_rc "$log")"; then exit 0; fi
         echo "tex_env failed again on the fresh image." >&2
       else
         echo "the TeX image could not be built again" >&2
@@ -604,9 +663,15 @@ EOF
     # (the extension suite needs no cargo)
     if [ "$suites" != extension_env ]; then
       echo "Warming up cargo: cargo test --locked --no-run"
-      if ! cargo test --locked --no-run > "$wd/warmup.log" 2>&1; then
+      # the test binaries are listed in the JSON on stdout (the diagnostics are rendered on stderr, so the log stays readable)
+      if ! cargo test --locked --no-run --message-format=json-render-diagnostics > "$wd/warmup.json" 2> "$wd/warmup.log"; then
         cat "$wd/warmup.log"
         echo "the cargo warm-up (cargo test --locked --no-run) failed: no suite was started" >&2
+        exit 1
+      fi
+      # no suite runs a test binary of another checkout (#1362)
+      if ! check_binaries "$wd/warmup.json"; then
+        echo "no suite was started" >&2
         exit 1
       fi
     fi
@@ -730,13 +795,13 @@ EOF
     run_suite() {
       _slog=$(mktemp "$wd/suite.XXXXXX")
       _src=0
-      # one stack or one install per suite: one thread
-      cargo test --locked -- --ignored "$1" --test-threads=1 2>&1 | tee "$_slog" || _src=1
-      if ! passed "$_slog"; then
+      # one stack or one install per suite: one thread; cargo's own status counts (#1362)
+      cargo_logged "$_slog" test --locked -- --ignored "$1" --test-threads=1
+      if ! passed "$_slog" "$(cargo_rc "$_slog")"; then
         echo "no $1 test passed" >&2
         _src=1
       fi
-      rm -f "$_slog"
+      rm -f "$_slog" "$_slog.rc"
       return "$_src"
     }
     # the Matrix suite (CHAT-240, #897, #921) runs under the machine-wide Matrix lock (`matrix_lock_take` above, its order among
@@ -815,7 +880,7 @@ EOF
     ;;
 
   *)
-    echo "usage: $0 suites <base> <head> | wanted <base> <head> | install-wanted <base> <head> | import-wanted <base> <head> | detect | tex-suite [threads] | ext-suite | run [podman|docker]" >&2
+    echo "usage: $0 suites <base> <head> | wanted <base> <head> | install-wanted <base> <head> | import-wanted <base> <head> | detect | tex-suite [threads] | ext-suite | check-binaries <json> [<root>] | run [podman|docker]" >&2
     exit 2
     ;;
 esac
