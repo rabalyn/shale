@@ -5,7 +5,8 @@ use serde::de::DeserializeOwned;
 use shale_source_protocol::framing::{Message, Request, Response, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::{Validate, ValidationError};
 use shale_source_protocol::{
-    check_timeline_changes, is_experimental, methods, Changes, ChatNotification, ChatRooms, ChatTimeline, Family, Hello, NetAck, NetClose, NetData, Notify, TaskProgress, ACCOUNT_SESSION, CHAT_ROOMS, CHAT_UPDATE, MAX_STREAM_CHUNK, NET_ALLOW,
+    check_build_id, check_timeline_changes, is_experimental, methods, Changes, ChatNotification, ChatRooms, ChatTimeline, Family, Hello, NetAck, NetClose, NetData, Notify, TaskProgress, ACCOUNT_SESSION, CHAT_ROOMS, CHAT_UPDATE,
+    MAX_STREAM_CHUNK, NET_ALLOW,
 };
 use std::collections::HashSet;
 
@@ -171,6 +172,12 @@ pub fn check_hello(theirs: &Hello, expected_id: &str) -> Result<(), String> {
         Some(e) => Err(format!("the helper says it is {:?}, not {expected_id:?}", e.id)),
         None => Err("the helper's hello does not say which add-on it is".to_string()),
     }
+}
+
+/// EXT-281: in a development build the helper must come from the same sources of the protocol as the host. The text names the helper
+/// program (`shale-source-<id>`) to rebuild; `dev` is `cfg!(debug_assertions)`, passed so both branches are tested in one build.
+pub fn check_build(ours: &Hello, theirs: &Hello, expected_id: &str, dev: bool) -> Result<(), String> {
+    check_build_id(ours, theirs, dev).map_err(|e| format!("the helper shale-source-{expected_id}: {e}"))
 }
 
 /// EXT-007: an experimental feature (`x-...`) is dropped from the set unless `allow_experimental` (a development

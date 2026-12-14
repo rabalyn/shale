@@ -166,6 +166,8 @@ fn ext_106_the_manifest_is_valid_asks_for_no_network_and_declares_the_credential
     assert_eq!(field("user_id_field").kind, FieldKind::Text, "the attribute of the Zammad user that holds the organisation's user ID (ZAM-063)");
     // the actions the form uses
     assert_eq!(m.actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["check", "examples", "preview"]);
+    // the buttons of the form (#1101): the check and the examples are the account's, the preview is the button of a row
+    assert_eq!(m.actions.iter().filter(|a| a.account).map(|a| (a.id.as_str(), a.label.as_str())).collect::<Vec<_>>(), [("check", "Check the account"), ("examples", "Add an example")]);
     // what the helper is built with is the file
     assert_eq!(shale_addon_zammad::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());
     assert_eq!(m.version, env!("CARGO_PKG_VERSION"), "the manifest and the crate are of one version");

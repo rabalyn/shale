@@ -54,3 +54,4 @@ src/sandbox/container.rs | pid: std::process::id(), started: me | production: th
 src/sandbox/windows.rs | let unique = format!("shale-test-{}", std::process::id()) | test data: a folder name below the real profile's AppData\Local (`Installed::new`), where a TestDir cannot be placed; one test uses it and removes it on drop
 src/sandbox/windows.rs | let name = format!("Shale.Test.{}", std::process::id()) | test data: the name of an AppContainer profile that one test makes and deletes, not a path
 src/fuzz_tests.rs | shale-fuzz-{name}-{}-{} | test data: a failing input kept in a file of the temporary folder after the run (so it cannot be a TestDir, which is removed on drop), unique by process ID and a counter
+src/http_curl.rs | let path = dir.join(format!("{}-{}.body", std::process::id() | production: the name of a request body's file in a private folder of the user (`BodyFile`, #1097), unique by process ID and a counter, removed when dropped; not a test folder

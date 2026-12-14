@@ -127,7 +127,9 @@ impl Zammad {
             // the example queries, with the login of the token's user (ZAM-014)
             "examples" => {
                 let me = client.me(&mut host).map_err(failed)?;
-                Ok(json!({"examples": query::examples(&me.login).into_iter().map(|(name, text)| json!({"name": name, "text": text})).collect::<Vec<_>>()}))
+                let items: Vec<Value> = query::examples(&me.login).into_iter().map(|(name, text)| json!({"name": name, "text": text})).collect();
+                // (`records` is what the host's button "Add an example" puts into the list of queries, one at a time, EXT-104)
+                Ok(json!({"examples": items, "records": {"list": "queries", "items": items}}))
             }
             // the count and the first titles of a query as a sync would fetch it: narrowed by the age limit and the fetch window (ZAM-015, ZAM-124)
             "preview" => {

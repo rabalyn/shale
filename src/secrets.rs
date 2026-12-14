@@ -412,7 +412,21 @@ pub fn git_token_store(server: &str, user: &str, token: &str) -> bool {
 /// The secret `field` of account `account` of add-on `addon` (`shale-addon/<addon>/<account>/<field>`, EXT-049), if the
 /// keyring has it. Only the host reads it (EXT-018): it goes onto a connection, never to the add-on.
 pub fn addon_secret(addon: &str, account: &str, field: &str) -> Option<Secret> {
-    addon::get(&addon::Name::new(addon, account, field).ok()?, None)
+    let name = addon::Name::new(addon, account, field).ok()?;
+    #[cfg(test)]
+    ADDON_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner()).push(name.keyring_name());
+    addon::get(&name, None)
+}
+
+/// Tests: the keyring names of every add-on secret read with `addon_secret` (EXT-094: a run reads its secret once).
+#[cfg(test)]
+static ADDON_LOOKUPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Tests: how many times `addon_secret` read this secret (use an id of your own: tests run at the same time).
+#[cfg(test)]
+pub fn addon_secret_lookups(addon: &str, account: &str, field: &str) -> usize {
+    let Ok(name) = addon::Name::new(addon, account, field).map(|n| n.keyring_name()) else { return 0 };
+    ADDON_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|n| **n == name).count()
 }
 
 /// Put the secret `field` of an add-on's account into the keyring (read back). False when that did not work (no keyring,
@@ -591,122 +605,24 @@ fn no_keyring_text() -> String {
 
 #[cfg(all(target_os = "linux", not(test)))]
 mod backend {
+    use super::secret_tool::Tool;
     use crate::secret::Secret;
-    use std::io::{Read, Write};
-    use std::process::Stdio;
-    use std::time::{Duration, Instant};
-    use zeroize::Zeroizing;
-
-    /// The attribute list, after `--` so a value that starts with a dash (a user or server name)
-    /// is never taken for an option of `secret-tool` (SEC-049).
-    fn attrs<'a>(app: &'a str, server: &'a str, user: &'a str) -> [&'a str; 7] {
-        ["--", "application", app, "server", server, "user", user]
-    }
-
-    /// The most a secret-tool answer may hold; more counts as no answer.
-    const MAX_ANSWER: usize = 8192;
-
-    /// Run secret-tool with `input` on stdin. Gives up after a while (an unlock prompt left open).
-    /// What it prints comes back in a buffer that is zeroed when dropped (it never reallocates).
-    fn run(args: &[&str], input: Option<&str>) -> Option<(bool, Zeroizing<Vec<u8>>)> {
-        let mut child = crate::program::unconfined("secret-tool", crate::program::Why::UsersOwnTool).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-        {
-            let mut stdin = child.stdin.take()?;
-            if let Some(i) = input {
-                // a borrowed slice of the caller's Secret: no copy of ours; the pipe is the kernel's
-                let _ = stdin.write_all(i.as_bytes());
-            }
-        }
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return None;
-                }
-            }
-        };
-        let mut out = Zeroizing::new(Vec::with_capacity(MAX_ANSWER));
-        let mut chunk = Zeroizing::new([0u8; 1024]);
-        let mut stdout = child.stdout.take()?;
-        loop {
-            let n = stdout.read(&mut chunk[..]).unwrap_or(0);
-            if n == 0 {
-                break;
-            }
-            if out.len() + n > MAX_ANSWER {
-                return None;
-            }
-            out.extend_from_slice(&chunk[..n]);
-        }
-        Some((status.success(), out))
-    }
 
     pub fn available() -> bool {
         static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *AVAILABLE.get_or_init(|| {
-            // a search that finds nothing still succeeds, but only with a running Secret Service
-            crate::program::unconfined("secret-tool", crate::program::Why::UsersOwnTool)
-                .args(["search", "application", "shale-caldav-probe"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-        })
+        *AVAILABLE.get_or_init(|| Tool::system().available())
     }
 
     pub fn lookup(app: &str, server: &str, user: &str) -> Option<Secret> {
-        let mut args = vec!["lookup"];
-        args.extend(attrs(app, server, user));
-        match run(&args, None) {
-            Some((true, p)) if !p.is_empty() => std::str::from_utf8(&p).ok().map(Secret::new),
-            _ => None,
-        }
+        Tool::system().lookup(app, server, user)
     }
 
     pub fn store(app: &str, server: &str, user: &str, password: &str) -> bool {
-        if !available() {
-            return false;
-        }
-        let label = format!(
-            "{}: {user} on {server}",
-            if app == super::CALDAV {
-                "Shale CalDAV"
-            } else if app == super::SOCIAL {
-                "Shale social"
-            } else if app == super::GIT {
-                "Shale git"
-            } else if app == "shale-zammad" {
-                "Shale Zammad"
-            } else if app == "shale-paperless" {
-                "Shale Paperless"
-            } else if app == super::LOGIN_APP {
-                "Shale login"
-            } else if app.starts_with("shale-addon/") {
-                // (the namespaced layer, `addon.rs`: the built-in sources and the extensions)
-                "Shale source"
-            } else if app == "shale-matrix" {
-                // (the name of the Matrix accounts' keyring layer of the first client, which the move to the add-on reads, EXT-174)
-                "Shale Matrix"
-            } else {
-                "Shale mail"
-            }
-        );
-        let mut args = vec!["store", "--label", label.as_str()];
-        args.extend(attrs(app, server, user));
-        // the stored password must read back exactly (no trailing newline is added)
-        matches!(run(&args, Some(password)), Some((true, _))) && lookup(app, server, user).is_some_and(|s| s.expose() == password)
+        available() && Tool::system().store(app, server, user, password)
     }
 
     pub fn clear(app: &str, server: &str, user: &str) {
-        let mut args = vec!["clear"];
-        args.extend(attrs(app, server, user));
-        let _ = run(&args, None);
+        Tool::system().clear(app, server, user);
     }
 }
 
@@ -794,6 +710,9 @@ mod addon;
 mod keychain;
 #[cfg(any(target_os = "macos", windows, test))]
 mod names;
+// (compiled in test builds too: its tests run a pretend `secret-tool`)
+#[cfg(target_os = "linux")]
+mod secret_tool;
 #[cfg(windows)]
 mod wincred;
 
