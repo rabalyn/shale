@@ -19,6 +19,8 @@ mod board_tests;
 #[cfg(test)]
 mod book_nested_tests;
 #[cfg(test)]
+mod book_order_tests;
+#[cfg(test)]
 mod book_tests;
 #[cfg(test)]
 mod compare_tests;

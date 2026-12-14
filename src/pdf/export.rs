@@ -141,6 +141,8 @@ pub struct ExportOptions {
     pub toc_break: bool,
     /// a book: a subfolder that is a book of its own (BOOK-026) is printed as a part instead of left out
     pub include_books: bool,
+    /// a book: the reading order of folders as the dialog has it, not saved yet (BOOK-037)
+    pub order: crate::pdf::book::Order,
     /// notes: print the list of figures, or of tables, after the contents when the note has no marker line for it (PDF-032)
     pub list_of_figures: bool,
     pub list_of_tables: bool,
@@ -195,6 +197,7 @@ impl ExportOptions {
             break_before: 0,
             toc_break: true,
             include_books: false,
+            order: Default::default(),
             list_of_figures: false,
             list_of_tables: false,
             citation_style: None,
@@ -238,6 +241,7 @@ impl ExportOptions {
             break_before: 0,
             toc_break: true,
             include_books: false,
+            order: Default::default(),
             list_of_figures: false,
             list_of_tables: false,
             citation_style: None,

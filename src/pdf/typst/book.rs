@@ -217,7 +217,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         return Err(TYPST_SLIDES_ONE_NOTE.to_string());
     }
     let stop = || if progress.is_some_and(|p| p.cancel.is_cancelled()) { Err(crate::pdf::export::CANCELLED.to_string()) } else { Ok(()) };
-    let plan = book::plan_with(vault, dir, opts.include_books)?;
+    let plan = book::plan_ordered(vault, dir, opts.include_books, &opts.order)?;
     let mut walk = Walk { vault, book: template.kind == Kind::Thesis, web_images: opts.web_images, web_files: Vec::new(), warnings: Vec::new(), out: Vec::new(), seg: 0, books: Vec::new() };
     if let Some(rel) = &plan.intro {
         walk.push(Role::Intro, walk.chapter_at(0), plan.title.clone(), Some(rel.clone()));
