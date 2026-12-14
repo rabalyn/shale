@@ -106,11 +106,7 @@ fn read_below(base: &Path, href: &str) -> Option<Vec<u8>> {
     if !file.starts_with(&base) || !file.is_file() {
         return None;
     }
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    let limit = crate::limits::MAX_DECODED_BYTES as u64;
-    std::fs::File::open(&file).ok()?.take(limit + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() as u64 <= limit).then_some(bytes)
+    crate::fsutil::read_small(&file, crate::limits::MAX_DECODED_BYTES + 1)
 }
 
 #[cfg(test)]
