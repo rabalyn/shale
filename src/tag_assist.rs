@@ -152,8 +152,8 @@ pub(crate) trait Source {
     fn notice(&self, _text: &str, _start: usize, _typed: &str) -> Option<String> {
         None
     }
-    /// does the list open with nothing typed (an empty name) and then leave Enter a new line until an entry is chosen with the arrows
-    /// or a letter is typed? (Tab picks at once, EDIT-310)
+    /// does the list open with nothing typed (an empty name) and then leave Enter and Tab to the text (a new line, an indent) until an
+    /// entry is chosen with the arrows or a letter is typed? (EDIT-310)
     fn enter_waits(&self) -> bool {
         false
     }
@@ -279,7 +279,7 @@ pub(crate) struct ListAssist {
     ranked_for: Option<String>,
     /// this frame: the entry picked by the keyboard
     pub(crate) pick: Option<usize>,
-    /// the list opened with nothing typed and no entry is chosen yet: no entry is marked and Enter is no pick (`Source::enter_waits`)
+    /// the list opened with nothing typed and no entry is chosen yet: no entry is marked and Enter is no pick (`Source::enter_waits`): Enter and Tab are no pick
     waiting: bool,
     /// this frame: an arrow key moved the mark, the list scrolls to it
     moved: bool,
@@ -319,7 +319,7 @@ impl ListAssist {
                 self.waiting = false;
                 self.moved = true;
             }
-            if (!self.waiting && i.consume_key(Modifiers::NONE, Key::Enter)) || i.consume_key(Modifiers::NONE, Key::Tab) {
+            if !self.waiting && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)) {
                 self.pick = Some(self.sel.min(n - 1));
             }
             if esc {

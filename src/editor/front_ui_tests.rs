@@ -175,3 +175,17 @@ fn edit_310_esc_keeps_the_list_closed_on_that_line() {
     h.frame(&mut ed, &mut text, &v, &rel, vec![]);
     assert!(!ed.assist.front.is_open(), "and it stays closed on that line");
 }
+
+// spec: EDIT-310
+#[test]
+fn edit_310_tab_on_an_untouched_empty_line_indents_and_picks_nothing() {
+    let (mut ed, mut h, v, _d, rel) = setup("empty-tab");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\n".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(ed.assist.front.is_open());
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Tab)]);
+    assert!(text.starts_with("---\n") && !text.contains(':'), "no name was picked: {text:?}");
+    assert!(text.len() > 4 && text[4..].chars().all(char::is_whitespace), "the line is indented: {text:?}");
+}

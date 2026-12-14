@@ -138,8 +138,8 @@ vim-style editing it works in insert mode). Nothing is listed in the text of the
 
 - **Property names** are listed as soon as you are on an empty line of the properties, before you type anything, so you
   can see what is there; the list scrolls, and typing narrows it (the letters need not be next to each other: `ltp`
-  finds `latex-template`). Enter on that empty line is still a new line until you choose an entry with the arrows or
-  type a letter; Tab picks the first. The list has the ones used in your vault (the most used first), the properties of a
+  finds `latex-template`). Enter on that empty line is still a new line, and Tab still indents, until you choose an entry
+  with the arrows or type a letter. The list has the ones used in your vault (the most used first), the properties of a
   book and of the exports (`order`, `folder-note`, `export`, `thesis-part`, `latex-template`, `bibliography`,
   `citation-style`, `language`, `float-numbering`, ...) and, when the note has a `latex-template:`, the fields of that
   template, with their labels. Names the note already has are not offered. A pick writes `name: `.
