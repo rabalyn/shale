@@ -15,6 +15,9 @@ use eframe::egui::text::{ByteIndex, CharIndex};
 use eframe::egui::TextBuffer;
 use std::ops::Range;
 
+/// What the box did to a text, in order: the byte, the bytes removed and the bytes inserted.
+pub type EditLog = std::cell::RefCell<Vec<(usize, usize, usize)>>;
+
 /// The text of a note, from the byte `base` on (the whole note for `base` 0), edited by egui's text box.
 pub struct NoteText<'a> {
     note: &'a mut String,
@@ -24,7 +27,7 @@ pub struct NoteText<'a> {
     /// the edits the box made to the note, in the order they were made, for the table of blocks: the byte, the bytes removed and inserted
     edits: Vec<(usize, usize, usize)>,
     /// where every edit the box makes is also put, for a layout that is kept until the text changes and colours moved by the edits (EDIT-315)
-    log: Option<&'a std::cell::RefCell<Vec<(usize, usize, usize)>>>,
+    log: Option<&'a EditLog>,
 }
 
 impl<'a> NoteText<'a> {
@@ -47,7 +50,7 @@ impl<'a> NoteText<'a> {
     }
 
     /// The same text, with every edit of the box also put in `log` (byte, bytes removed, bytes inserted).
-    pub fn logging(mut self, log: &'a std::cell::RefCell<Vec<(usize, usize, usize)>>) -> Self {
+    pub fn logging(mut self, log: &'a EditLog) -> Self {
         self.log = Some(log);
         self
     }
