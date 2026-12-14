@@ -12,6 +12,17 @@ use std::path::Path;
 pub(crate) const KEY: &str = "print-include-books";
 
 impl ShaleApp {
+    /// What the boxes of a folder's or book note's export dialog asked for in the frame: the box "Include the books of their own" is written into the
+    /// top folder note (BOOK-026), the box "Only this note" makes the dialog again as the other kind (BOOK-030).
+    pub(crate) fn book_dialog_asks(&mut self, d: &mut ExportDialog) {
+        if let Some(on) = d.include_books_asked.take() {
+            self.write_include_books(d, on);
+        }
+        if let Some(only) = d.only_note_asked.take() {
+            self.switch_book_note(d, only);
+        }
+    }
+
     /// The box of `d` was set to `on`: write it into the top folder note of the folder being exported. When the note cannot be
     /// saved, nothing changes: the box goes back and a message says why.
     pub(crate) fn write_include_books(&mut self, d: &mut ExportDialog, on: bool) {

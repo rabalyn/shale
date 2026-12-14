@@ -1,0 +1,5 @@
+### Fixed
+
+- Exporting the note of a thesis folder through a LaTeX template no longer gives a title page and nothing else (#1293). A note that makes its folder a book of its own (its properties have `latex-template:`, `bibliography:` or `thesis-part:`) now exports the book, with its chapters: the export dialog says "the book … with N chapters", shows the reading order and has a box **Only this note** for the note alone. The command line still exports the note it is given.
+- A chapter of such a book exported on its own through a template takes the template and the title page from its book (title, subtitle, author, reviewers, department, …), shows "from the book …" beside those boxes, and the PDF is the chapter under the book's title page. The chapter's own properties win.
+- The TU Darmstadt thesis and doctoral thesis kinds now require the reviewers and the department, which their class needs: the export dialog says which box is empty instead of stopping in a LaTeX error (`You did not provide reviewer data for the title`). A template set imported before keeps its old kinds until it is updated in Settings → LaTeX.

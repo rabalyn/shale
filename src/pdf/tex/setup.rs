@@ -69,6 +69,19 @@ pub enum Return {
     ExportFolder(PathBuf),
 }
 
+impl Return {
+    /// Where the setup that an export dialog opened returns to: the dialog of a book note returns as itself, with its box "Only this note" (BOOK-030).
+    pub fn of_dialog(d: &crate::pdf::export_dialog::ExportDialog) -> Return {
+        if let Some(nb) = &d.note_book {
+            Return::Export(nb.book.note.clone())
+        } else if d.book.is_some() {
+            Return::ExportFolder(d.rel.clone())
+        } else {
+            Return::Export(d.rel.clone())
+        }
+    }
+}
+
 /// What the person picked on the templates step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
