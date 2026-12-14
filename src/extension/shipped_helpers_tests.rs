@@ -1,8 +1,10 @@
 //! The real helpers of the first-party add-ons (`shale-source-<id>`, the binaries of `crates/shale-addon-*`) started the way the app starts
 //! them on macOS: through [`ProcessLauncher`], so through `sandbox-exec` with the Seatbelt profile of the helper policy (EXT-031, EXT-069,
-//! EXT-079), with the capabilities of the manifest that is shipped beside each helper (EXT-106). Each one answers the SDK's conformance
-//! kit (EXT-252) under that profile, and the Zammad and CalDAV helpers run a sync against their crate's fake host (no server, no network:
-//! the host answers their `http/request`). A profile that is missing what a helper needs shows here as a helper that dies or does not answer.
+//! EXT-079), with the capabilities of the manifest that is shipped beside each helper (EXT-106). Each one answers the host over the protocol
+//! crate under that profile (its hello agrees with the shipped manifest, a ping, an unknown method, a cancel, a malformed line, a clean stop),
+//! and the Zammad and CalDAV helpers run a sync against their crate's fake host (no server, no network: the host answers their
+//! `http/request`). A profile that is missing what a helper needs shows here as a helper that dies or does not answer. (The whole conformance
+//! kit of the SDK, EXT-252, runs in each add-on crate's own tests, EXT-254: the host never depends on the SDK, EXT-250.)
 //!
 //! Since #1046 macOS runs every add-on this way, as Linux does: each of the seven helpers is also started through the launchers of the app
 //! (`app::system_launchers`, the launcher of its kind, the Matrix one behind the connection broker), and the TeX programs the LaTeX helper
@@ -14,12 +16,11 @@
 
 use super::launch::{work_dir, Launcher, ProcessLauncher};
 use serde_json::{json, Value};
-use shale_addon_sdk::conformance::{assert_conforms, Helper, Subject};
-use shale_addon_sdk::retry::RetryPolicy;
-use shale_source_protocol::framing::Message;
+use shale_source_protocol::framing::{read_message, write_message, Id, Message, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
-use shale_source_protocol::{feature, methods, Hello, Manifest, ProtocolVersion, SyncResult};
-use std::io::{Read, Write};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{feature, methods, negotiate, Hello, Manifest, ProtocolVersion, SyncResult};
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use test_dir::TestDir;
 
@@ -71,26 +72,71 @@ fn ends_cleanly(id: &str, wire: Wire, mut child: std::process::Child) {
     assert!(status.success(), "{id}: the helper ended with {status:?}");
 }
 
-// spec: EXT-031, EXT-069, EXT-079, EXT-252
-#[test]
-fn ext_069_every_shipped_helper_conforms_under_its_macos_profile() {
-    for id in addons() {
-        let root = TestDir::new(&format!("helper-conforms-{id}"));
-        let (_, mut manifest) = shipped(&id);
-        // the packaging names the targets; the file does not
-        if manifest.targets.is_empty() {
-            manifest.targets.push("aarch64-apple-darwin".into());
+/// The talk of the host with a helper over the protocol crate, with the raw pipe kept for a malformed line.
+struct Talk {
+    id: String,
+    reader: BufReader<Box<dyn Read + Send>>,
+    writer: Box<dyn Write + Send>,
+    next: i64,
+}
+
+impl Talk {
+    /// The answer to a request, the helper's notifications passed over.
+    fn call(&mut self, method: &str, params: Value) -> Result<Value, shale_source_protocol::framing::RpcError> {
+        let (id, who) = (self.next, self.id.clone());
+        self.next += 1;
+        write_message(&mut self.writer, &Message::request(id, method, params)).unwrap_or_else(|e| panic!("{who}: {method} could not be sent: {e}"));
+        loop {
+            match read_message(&mut self.reader) {
+                Ok(Some(Message::Response(r))) if r.id == Id::Number(id) => return r.outcome,
+                Ok(Some(Message::Response(r))) => panic!("{who}: an answer to {:?}, which was not asked, in place of {method}", r.id),
+                Ok(Some(_)) => {}
+                other => panic!("{who}: no answer to {method}, the helper died or wrote no message: {other:?}"),
+            }
         }
-        let (data_root, helper_id) = (root.to_path_buf(), id.clone());
-        let start = move || {
-            let link = launcher(&helper_id, &data_root).launch().unwrap_or_else(|e| panic!("{helper_id}: the helper did not start: {e}"));
-            let (mut child, id) = (link.process.expect("a child process"), helper_id.clone());
-            Helper::new(link.reader, link.writer).on_close(move || {
-                let status = child.wait().unwrap();
-                assert!(status.success(), "{id}: the helper ended with {status:?}");
-            })
-        };
-        assert_conforms(&Subject { id, start: Box::new(start), manifest, retry: RetryPolicy::DEFAULT });
+    }
+
+    fn still_answers(&mut self, after: &str) {
+        if let Err(e) = self.call(methods::PING, Value::Null) {
+            panic!("{}: after {after} the ping was refused: {e:?}", self.id);
+        }
+    }
+}
+
+// spec: EXT-031, EXT-069, EXT-079
+#[test]
+fn ext_069_every_shipped_helper_answers_under_its_macos_profile() {
+    for id in addons() {
+        let root = TestDir::new(&format!("helper-answers-{id}"));
+        let (_, manifest) = shipped(&id);
+        manifest.validate().unwrap_or_else(|e| panic!("{id}: the shipped manifest is refused: {e}"));
+        let link = launcher(&id, &root).launch().unwrap_or_else(|e| panic!("{id}: the helper did not start: {e}"));
+        let mut child = link.process.expect("a child process");
+        let mut talk = Talk { id: id.clone(), reader: BufReader::new(link.reader), writer: link.writer, next: 1 };
+        // the hello: the add-on of the shipped manifest, in its version and protocol range, and one the host can negotiate with
+        let offered: Vec<&str> = [&feature::V1_1[..], &feature::V1_2[..], &[feature::SINKS, feature::IMPORTERS, feature::ENGINES, feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY]].concat();
+        let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], &offered);
+        let answer = talk.call(methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap_or_else(|e| panic!("{id}: the hello was refused: {e:?}"));
+        let theirs: Hello = serde_json::from_value(answer).unwrap_or_else(|e| panic!("{id}: the answer to the hello is no hello: {e}"));
+        theirs.validate().unwrap_or_else(|e| panic!("{id}: the hello is invalid: {e}"));
+        let ext = theirs.extension.clone().unwrap_or_else(|| panic!("{id}: the hello does not say which add-on it is"));
+        assert_eq!((ext.id.as_str(), ext.version.as_str()), (manifest.id.as_str(), manifest.version.as_str()), "{id}: the helper is the add-on of its shipped manifest");
+        assert!(theirs.protocol.iter().all(|v| manifest.protocol.min <= *v && *v <= manifest.protocol.max), "{id}: the hello's versions {:?} are in the manifest's range", theirs.protocol);
+        negotiate(&ours, &theirs).unwrap_or_else(|e| panic!("{id}: the host cannot negotiate with the hello: {e:?}"));
+        for (declared, name) in [(!manifest.sinks.is_empty(), feature::SINKS), (!manifest.engines.is_empty(), feature::ENGINES), (!manifest.importers.is_empty(), feature::IMPORTERS)] {
+            assert!(!declared || theirs.features.iter().any(|f| f == name), "{id}: the manifest declares what {name:?} is for and the hello lists it");
+        }
+        // the plain requests of every helper, and what it does with an unknown method and a line that is no message
+        talk.still_answers("the hello");
+        assert_eq!(talk.call("host-check/no-such-method", json!({"a": 1})).map_err(|e| e.code), Err(METHOD_NOT_FOUND), "{id}: an unknown method is refused");
+        talk.still_answers("an unknown method");
+        talk.call(methods::TASKS_CANCEL, json!({"key": "host-check:not-running"})).unwrap_or_else(|e| panic!("{id}: a cancel of a task that is not running was refused: {e:?}"));
+        talk.writer.write_all(b"this is not json\n").and_then(|()| talk.writer.flush()).unwrap();
+        talk.still_answers("a line that is no JSON");
+        // a clean stop: its input closed, it ends on its own, with no signal (a sandbox denial that kills it shows here)
+        drop(talk);
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{id}: the helper ended with {status:?}");
     }
 }
 
