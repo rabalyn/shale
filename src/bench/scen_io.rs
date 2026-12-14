@@ -229,7 +229,10 @@ fn pdf_export_note_latex(fx: &mut Fixtures) -> Prep {
         let export = crate::pdf::tex::dialog::TexExport::new(&dir, "Long".to_string(), &text, None);
         let (set, kind) = (export.current_set().expect("the thesis set is in the vault"), export.current_kind().expect("the set has a kind"));
         let opts = crate::pdf::export::ExportOptions::for_note();
-        let doc = writer::write(&writer::Request { vault: &vault, rel: Path::new("Long.md"), text: &text, opts: &opts, set, kind, fields: &export.values, fonts: None }).expect("the note is written");
+        // (the thesis set asks for an author, which the dialog would have filled in)
+        let mut fields = export.values.clone();
+        fields.insert("author".to_string(), "Ada Lovelace".to_string());
+        let doc = writer::write(&writer::Request { vault: &vault, rel: Path::new("Long.md"), text: &text, opts: &opts, set, kind, fields: &fields, fonts: None }).expect("the note is written");
         let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
         let compiler = addon.compiler(&tex).expect("the LaTeX add-on makes a compiler");
         black_box(sets::compile_with_set(set, &doc.tex, &files, &compile::Options { compiler, ..compile::Options::default() }).expect("the note exports through LaTeX").output.pdf);
