@@ -145,6 +145,31 @@ fn tip(st: &ChatState, b: Button) -> String {
     }
 }
 
+/// The multi-line field in its scroll area (CHAT-502, CHAT-547): as wide as the panel, its text wraps at that width, and the
+/// box is as high as the rows it has as laid out, up to `LINES`, then it scrolls. `rects` gets the box and the field.
+fn text_field(ui: &mut Ui, text: &mut String, id: egui::Id, filter: egui::EventFilter, b: &BoxRef, rects: &mut Vec<(String, Rect)>) -> egui::text_edit::TextEditOutput {
+    let width = ui.available_width();
+    let rows = text.split('\n').count().clamp(1, LINES);
+    let row_height = ui.text_style_height(&egui::TextStyle::Body);
+    let scrolled = egui::ScrollArea::vertical()
+        .id_salt(("chat-composer-scroll", &b.chat.account, &b.chat.room, &b.thread))
+        .max_width(width)
+        .max_height(row_height * LINES as f32 + 8.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| egui::TextEdit::multiline(text).id(id).event_filter(filter).desired_rows(rows).desired_width(width).hint_text("Write a message…").show(ui));
+    // (the height of the box is the scroll area's: the field inside it is as tall as all its rows, however many)
+    rects.push(("composer-box".into(), scrolled.inner_rect));
+    scrolled.inner
+}
+
+/// The chips of a box (CHAT-524) for the text as it is now: it may have changed in this frame (a key, the bar, a completion,
+/// the emoji picker), so its links are resolved first and the chips never go for a frame; the panel under the timeline keeps
+/// its height (CHAT-546).
+fn chips_now(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) {
+    st.composer.refresh_links(&|text| super::attach::resolve_or_refuse(vault, text));
+    super::confirm_ui::chips(ui, st, &b.chat, rects);
+}
+
 /// The field, its buttons and its preview of a box that is on.
 fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) -> bool {
     let chat = &b.chat;
@@ -214,14 +239,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
     }
     let filter = egui::EventFilter { tab: completing, horizontal_arrows: true, vertical_arrows: true, escape: completing };
-    let rows = draft.text.split('\n').count().clamp(1, LINES);
-    let row_height = ui.text_style_height(&egui::TextStyle::Body);
-    let out = egui::ScrollArea::vertical()
-        .id_salt(("chat-composer-scroll", &chat.account, &chat.room, &b.thread))
-        .max_height(row_height * LINES as f32 + 8.0)
-        .auto_shrink([false, true])
-        .show(ui, |ui| egui::TextEdit::multiline(&mut draft.text).id(id).event_filter(filter).desired_rows(rows).desired_width(f32::INFINITY).hint_text("Write a message…").show(ui))
-        .inner;
+    let out = text_field(ui, &mut draft.text, id, filter, b, rects);
     rects.push(("composer".into(), out.response.rect));
     // an edit began: the keyboard is the field's
     if std::mem::take(&mut draft.focus) {
@@ -284,8 +302,7 @@ fn field(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rec
         let h = ui.label(RichText::new(hint).size(12.0).color(pal.faint));
         rects.push(("composer-hint".into(), h.rect));
     });
-    // the files that the links of the text name, and the links that are not files (CHAT-524)
-    super::confirm_ui::chips(ui, st, chat, rects);
+    chips_now(ui, st, b, vault, rects);
     // typing notices (CHAT-518): the focused box and its text; none is issued here when the setting is off
     let text = st.composer.draft(b).text.clone();
     let focused_now = ctx.memory(|m| m.has_focus(id));
