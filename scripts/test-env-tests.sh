@@ -2,6 +2,7 @@
 # Tests the retry of `.forgejo/scripts/env-tests.sh tex-suite` (spec DEV-011, DEV-035, #327): a fake `cargo`
 # prints what each run of the tex_env suite says, a fake `tex-env.sh` records what is asked of it.
 # It also tests that `suites` picks forgejo_env for the sync wizard, the git credentials, the publish of a vault and tests/forgejo-env (SYNC-066, SITE-062).
+# It also tests that the matrix suite finds the Matrix tenant of the CI runner by its path and seeds it with `matrix-seed` (CHAT-560, #1103).
 # It also tests the extension suite (extension_env, CLIP-016 to CLIP-031): `suites` names it for extension/ and tests/ext-env/, `run` sets up and runs it without cargo.
 #   bash scripts/test-env-tests.sh
 set -u

@@ -128,7 +128,7 @@ fn offenders(source: &str, whole_file: bool) -> Vec<(usize, String)> {
     found
 }
 
-// spec: DEV-171
+// spec: DEV-171, DEV-130
 #[test]
 fn dev_171_no_test_asserts_that_something_was_fast() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

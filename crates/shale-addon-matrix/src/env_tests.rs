@@ -531,7 +531,7 @@ fn matrix_env_a_refreshed_token_is_saved_and_the_saved_session_works() {
     assert_gone(&layout, &sessions, &account.id);
 }
 
-// spec: CHAT-213
+// spec: CHAT-213, CHAT-562
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]
 fn matrix_env_legacy_single_sign_on_through_the_homeserver() {
@@ -561,7 +561,7 @@ fn matrix_env_legacy_single_sign_on_through_the_homeserver() {
     assert_all_tokens_revoked(&stack.env.homeserver, &signed, &first, &last);
 }
 
-// spec: CHAT-226
+// spec: CHAT-226, CHAT-562
 #[test]
 #[ignore = "needs the Matrix test stack on the homelab (crates/shale-addon-matrix/src/env_tests.rs)"]
 fn matrix_env_sign_out_revokes_the_session_on_the_server() {
