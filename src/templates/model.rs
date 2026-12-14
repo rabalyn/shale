@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::Path;
 
 /// The folder of the vault's own templates, with `/` (beside `templates/tex/`).
-pub const NOTES_DIR: &str = "templates/notes";
+pub const NOTES_DIR: &str = crate::vault::TEMPLATE_FOLDERS[0];
 /// The most a template file may be: the limit of an add-on's template (EXT-127, TPL-063).
 pub const MAX_BYTES: usize = 256 * 1024;
 /// The most templates one vault is read for, and the deepest folder: a vault from a stranger.
