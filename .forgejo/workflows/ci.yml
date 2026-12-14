@@ -390,9 +390,10 @@ jobs:
         - /srv/data/deployments/forgejo-runner/cache/shale/containers:/var/lib/containers
         # the Matrix CI tenant (alice-ci, bob-ci, carol-ci; #1103, CHAT-240): its saved sessions and its seed (manifest, recovery key),
         # kept between runs and written only by the tenant's own seeding (`env-tests.sh matrix-seed seed`), never copied from another
-        # machine. /etc/shale-test/matrix-env.env (the tenant's accounts) is mounted by the runner's own configuration
-        - /srv/data/deployments/forgejo-runner/cache/shale/matrix-ci/state:/etc/shale-test/state
-        - /srv/data/deployments/forgejo-runner/cache/shale/matrix-ci/seed:/etc/shale-test/seed
+        # machine. The paths clash with nothing of the runner's own mounts, so the job starts with the runner as it is and as it will be; empty
+        # folders mean no tenant yet (the tests that need a second user say SKIPPED). /etc/shale-test/matrix-env.env is the runner's own mount
+        - /srv/data/deployments/forgejo-runner/cache/shale/matrix-ci/ci/state:/etc/shale-test/ci/state
+        - /srv/data/deployments/forgejo-runner/cache/shale/matrix-ci/ci/seed:/etc/shale-test/ci/seed
     env:
       CARGO_TARGET_DIR: /cache/target-env
       # BUILD-076, #1087: a cold build of this job's target folder was killed (SIGKILL, the kernel's out-of-memory

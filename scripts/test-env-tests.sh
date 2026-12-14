@@ -371,33 +371,39 @@ ETC="$TMP/etc-full"
 mkdir -p "$ETC/seed"
 echo "SHALE_MATRIX_TEST_HOMESERVER=https://etc.example" > "$ETC/matrix-env.env"
 echo "SHALE_MATRIX_TEST_SEED_MANIFEST=$ETC/seed/matrix-seed.json" > "$ETC/seed/matrix-seed.env"
-# the CI job container has the values but, until it is seeded once, none of the CI tenant's saved sessions (in `<etc>/state`, a kept
-# volume): no tool, the tests that need it say SKIPPED and the run says how to seed (#1103). The developer's sessions in HOME do not count.
-mkdir -p "$MHOME/.cache/shale-test/matrix-seed/bob"
-run_case "a Matrix run with the system folder's files and no saved session of the CI tenant builds no seeding tool (#1103)" \
+# THE RUNNER AS IT WAS (#1103): ci.yml mounts two folders of the CI tenant, `<etc>/ci/state` and `<etc>/ci/seed`, which are empty
+# until the tenant is seeded (and with the old runner configuration always). The job starts, the settings are the old ones, and
+# with no saved session of the seeded users the tests that need a second user say SKIPPED, with the hint how to seed. HOME's
+# sessions (the developer's) are not there.
+mkdir -p "$ETC/ci/state" "$ETC/ci/seed"
+run_case "old runner: empty tenant folders and no saved session: no seeding tool, the job is not broken, the run says SKIPPED and how to seed (#1103)" \
   "$WARM,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
 case "$OUT" in
-  *"seed it once"*"env-tests.sh matrix-seed seed"*) echo "ok - dev_011: run says how to seed the CI tenant when the volume has no sessions (#1103)" ;;
-  *) echo "not ok - dev_011: run says how to seed the CI tenant when the volume has no sessions (#1103): $OUT"; FAILED=1 ;;
+  *"will say SKIPPED"*"env-tests.sh matrix-seed seed"*) echo "ok - dev_011: run with empty tenant folders says SKIPPED and how to seed the CI tenant (#1103)" ;;
+  *) echo "not ok - dev_011: run with empty tenant folders says SKIPPED and how to seed the CI tenant (#1103): $OUT"; FAILED=1 ;;
 esac
-# with the tenant's sessions the tool is built and the tests find them: the state folder, the manifest and the recovery key of the
-# seed folder (not the paths inside matrix-seed.env, which are those of the machine that seeded), and the lock on that volume
-mkdir -p "$ETC/state/bob"
-echo '{}' > "$ETC/state/bob/session.json"
-echo '{}' > "$ETC/seed/matrix-seed.json"
-echo 'key' > "$ETC/seed/matrix-recovery-alice.key"
-run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086) and uses the CI tenant's sessions (#1103)" \
+mkdir -p "$MHOME/.cache/shale-test/matrix-seed/bob"
+run_case "a Matrix run takes the files of the system folder before the ones in HOME (#1086), also with empty tenant folders (#1103)" \
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC"
+if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/seed" ] && [ "$(cat "$SCENARIO/matrix-tenant")" = "state= manifest=$ETC/seed/matrix-seed.json recovery=" ]; then
+  echo "ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086)"
+else
+  echo "not ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086): $(cat "$SCENARIO/matrix-vars") $(cat "$SCENARIO/matrix-tenant")"
+  FAILED=1
+fi
+# the tenant seeded: the tool is built and the tests find its state folder, the manifest and the recovery key of the tenant's seed
+# folder (not the paths inside a matrix-seed.env, which are those of the machine that seeded), and the lock is on that volume
+mkdir -p "$ETC/ci/state/bob"
+echo '{}' > "$ETC/ci/state/bob/session.json"
+echo '{}' > "$ETC/ci/seed/matrix-seed.json"
+echo 'key' > "$ETC/ci/seed/matrix-recovery-alice.key"
+run_case "a Matrix run uses the CI tenant once it is seeded (#1103)" \
   "$WARM,$SEED_BUILD,$MATRIX_HELPER,$MATRIX_RUN" "SHALE_ENV_TESTS_SUITES=matrix_env" "HOME=$MHOME" "SHALE_TEST_ETC_DIR=$ETC" "SHALE_MATRIX_ENV_LOCK_FILE="
-if [ "$(cat "$SCENARIO/matrix-tenant")" = "state=$ETC/state manifest=$ETC/seed/matrix-seed.json recovery=$ETC/seed/matrix-recovery-alice.key" ] && [ -f "$ETC/state/matrix-env.lock" ]; then
+if [ "$(cat "$SCENARIO/matrix-tenant")" = "state=$ETC/ci/state manifest=$ETC/ci/seed/matrix-seed.json recovery=$ETC/ci/seed/matrix-recovery-alice.key" ] \
+  && [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/ci/seed" ] && [ -f "$ETC/ci/state/matrix-env.lock" ]; then
   echo "ok - dev_011: run gives the CI tenant's state folder, manifest and recovery key to the tests and takes the lock on the state volume (#1103)"
 else
   echo "not ok - dev_011: run gives the CI tenant's state folder, manifest and recovery key to the tests and takes the lock on the state volume (#1103): $(cat "$SCENARIO/matrix-tenant")"
-  FAILED=1
-fi
-if [ "$(cat "$SCENARIO/matrix-vars")" = "env_file=$ETC/matrix-env.env config_dir=$ETC/seed" ]; then
-  echo "ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086)"
-else
-  echo "not ok - dev_011: run prefers the system folder's Matrix files over the ones in HOME (#1086): $(cat "$SCENARIO/matrix-vars")"
   FAILED=1
 fi
 # a developer's run (HOME's files) has no tenant: no state variable, the tool keeps its default under ~/.cache
@@ -418,7 +424,7 @@ TOOL
 chmod +x "$TMP/seedt/debug/matrix-seed"
 N=$((N + 1)); export SCENARIO="$TMP/r$N"; mkdir -p "$SCENARIO"; : > "$SCENARIO/calls"
 if SHALE_TEST_ETC_DIR="$ETC" SHALE_MATRIX_SEED_TARGET="$TMP/seedt" SHALE_MATRIX_ENV_LOCK_FILE= PATH="$TMP/runbin:$PATH" HOME="$MHOME" sh "$SCRIPT" matrix-seed seed --force > "$SCENARIO/out" 2>&1 \
-  && [ "$(cat "$SCENARIO/seed-tool")" = "args=seed --force state=$ETC/state config=$ETC/seed fd8=closed" ] \
+  && [ "$(cat "$SCENARIO/seed-tool")" = "args=seed --force state=$ETC/ci/state config=$ETC/ci/seed fd8=closed" ] \
   && grep -Fq "cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir $TMP/seedt" "$SCENARIO/calls"; then
   echo "ok - dev_011: matrix-seed builds the seeding tool and runs it with the CI tenant's state and seed folders, the lock closed for it (#1103)"
 else
