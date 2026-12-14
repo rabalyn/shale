@@ -276,14 +276,14 @@ mod sinks;
 mod sinks_rows_tests;
 mod sinks_ui;
 pub(crate) use graph_left_out::graph_event;
+mod book_asks;
+#[cfg(test)]
+mod book_asks_tests;
 #[cfg(test)]
 mod handover_tests;
 pub(crate) mod history;
 mod history_ui;
 pub(crate) mod ignore_ui;
-mod book_asks;
-#[cfg(test)]
-mod book_asks_tests;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;
