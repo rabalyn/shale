@@ -242,6 +242,9 @@ pub struct AddonsApp {
     horizons: BTreeMap<String, u32>,
     /// The add-ons whose first-write question the person answered with Not now: not asked again in this run (EXT-020).
     consent_declined: BTreeSet<String>,
+    /// The add-ons the person stopped with Stop in Settings → Add-ons: nothing starts them on its own (the chat helper of an add-on with accounts, the scheduled syncs and cleanups) until the person starts them again
+    /// ([`AddonsApp::allow_start`]) or Shale restarts (EXT-283).
+    stopped_by_person: BTreeSet<String>,
     /// The folders the installed add-ons and the core sources write into, as the settings name them now (EXT-120).
     claims: claims::Claims,
     /// The entries of the busy list for the notes an add-on's writer is writing, by add-on (EXT-118).
@@ -295,6 +298,7 @@ impl AddonsApp {
             vault: None,
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
+            stopped_by_person: BTreeSet::new(),
             claims: claims::Claims::default(),
             writing: BTreeMap::new(),
             batch_done: false,
@@ -532,6 +536,22 @@ impl AddonsApp {
         if let Some(r) = self.hosts.remove(id) {
             release(r.host);
         }
+    }
+
+    /// The person stops add-on `id` (the Stop button): like [`AddonsApp::stop`], and nothing starts it on its own again until [`AddonsApp::allow_start`] (EXT-283).
+    pub fn stop_by_person(&mut self, id: &str) {
+        self.stopped_by_person.insert(id.to_string());
+        self.stop(id);
+    }
+
+    /// The person starts add-on `id` again (the Start button, or switching it on): what [`AddonsApp::stop_by_person`] marked is lifted (EXT-283).
+    pub fn allow_start(&mut self, id: &str) {
+        self.stopped_by_person.remove(id);
+    }
+
+    /// Whether the person stopped add-on `id` and has not started it since (EXT-283).
+    pub fn is_stopped_by_person(&self, id: &str) -> bool {
+        self.stopped_by_person.contains(id)
     }
 
     /// The person retries an add-on that was switched off after crashes.

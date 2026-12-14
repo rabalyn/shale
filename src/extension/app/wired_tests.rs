@@ -396,6 +396,41 @@ fn ext_172_a_helper_that_the_window_stopped_at_a_safe_point_is_started_again_whi
     f.app.pump(&[]);
 }
 
+// spec: EXT-283
+#[test]
+fn ext_190_a_stop_by_the_person_sticks_while_there_are_accounts_and_the_start_lifts_it() {
+    use crate::extension::chat::link::AddonLink;
+    use crate::extension::chat::ChatLink;
+    use crate::extension::host::Status;
+    let mut f = plain("chat-link-stop");
+    ship(&f, "linkstop");
+    let enabled = strings(&["linkstop"]);
+    let link = AddonLink::new("linkstop");
+    link.allow_account("a1");
+    link.start();
+    serve_until(&mut f, &link, &enabled, "the first start", |l| l.status() == Status::Running);
+    assert_eq!(link.generation(), 1);
+    f.app.stop_by_person("linkstop");
+    // (frames are counted, not waited for: with an account the helper would start in the first one)
+    for _ in 0..50 {
+        f.app.serve_chat(&link, &enabled, &waker());
+    }
+    assert_eq!((f.app.status("linkstop"), link.status()), (None, Status::Stopped), "no helper after the stop");
+    assert_eq!(link.generation(), 1, "no start was made in 50 frames");
+    // a request of the chat does not start it either: it is answered with why
+    let answer = link.request(methods::PING, json!({}));
+    for _ in 0..50 {
+        f.app.serve_chat(&link, &enabled, &waker());
+    }
+    assert!(f.app.status("linkstop").is_none() && answer.wait(Duration::ZERO).is_some_and(|a| a.is_err()), "the request is refused, nothing runs");
+    assert_eq!(link.generation(), 1);
+    // the Start button lifts it
+    f.app.allow_start("linkstop");
+    serve_until(&mut f, &link, &enabled, "the helper to run again", |l| l.generation() >= 2 && l.status() == Status::Running);
+    assert_eq!(link.generation(), 2);
+    f.app.pump(&[]);
+}
+
 // spec: EXT-180, EXT-186
 #[test]
 fn ext_180_a_helper_that_is_switched_off_is_not_started_and_what_waits_is_answered_with_the_reason() {

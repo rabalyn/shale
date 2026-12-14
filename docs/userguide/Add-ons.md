@@ -65,7 +65,7 @@ An add-on can also declare **note types** (`[[note_types]]` in its manifest): a 
 
 An add-on starts only when something needs it, and stops again by itself when it has been idle for a while. **Start** (shown
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.
-**Stop** stops it. Nothing else ever starts an add-on.
+**Stop** stops it, and it stays stopped (even when an add-on such as Matrix has accounts that would start it) until you press **Start**, switch it off and on again, or restart Shale. Nothing else ever starts an add-on.
 
 # What an add-on that is on shows elsewhere
 
@@ -137,7 +137,7 @@ cannot show, the page says why and leaves what is written for it in the file as 
 # Accounts and syncing
 
 An add-on that works with a server (a helpdesk, for instance) has **accounts**. On the add-on's own page, below its settings, under **Accounts of** and its name,
-Shale lists them, and **Add account** opens the form. The form is the same for every add-on: **Name**, **Address** of
+Shale lists them, and **Add account** opens the form. A chat add-on such as Matrix has no list or form here: its accounts are the chat's and are managed in Settings → Matrix, where this section says so. The form is the same for every add-on: **Name**, **Address** of
 the server, **Folder** below the vault's addons folder (empty: the add-on's own folder), **Sync when Shale starts** and **Sync every**
 a number of hours (0: not regularly), then the fields the add-on asks for. A field may be a text, a number, a box, a **secret**, or a
 **list of entries** drawn as a small table with **Add entry** and **Remove entry** (the search queries of a helpdesk, for example).

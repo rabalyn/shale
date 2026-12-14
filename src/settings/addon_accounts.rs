@@ -369,6 +369,11 @@ pub fn show(ui: &mut Ui, views: &[AddonAccounts], mut form: Option<&mut Form>, r
         theme::section(ui, format!("Accounts of {name}"));
         // (the search finds the accounts of each add-on by a row of its own, `addon_page::extras`, which names this anchor)
         anchor(ui, &anchor_of(&v.id), |ui| {
+            // a chat add-on keeps its accounts in the chat, not in the settings this section reads and writes: no list and no form for them (EXT-284)
+            if v.chat {
+                theme::hint(ui, format!("The accounts of {name} are managed in Settings → {name}."));
+                return;
+            }
             if v.rows.is_empty() {
                 theme::hint(ui, format!("No {name} account yet."));
             }
