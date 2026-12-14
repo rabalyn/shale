@@ -3,7 +3,7 @@
 //! it has with `If-None-Match` (FRG-107) and reads the CI state of a commit from its statuses and its check runs. GitHub's list of issues and of pull requests holds each
 //! item's body, so the details of a page come with it ([`Listed`]).
 
-mod map;
+pub(crate) mod map;
 
 use crate::account::Checked;
 use crate::backend::{Backend, Cx, Fetch, Listed};
@@ -23,7 +23,7 @@ pub struct Github;
 /// The items per page of the comments (FRG-019: views take 30).
 const COMMENTS_PER_PAGE: u32 = 30;
 
-fn state_word(filter: ForgeStateFilter) -> &'static str {
+pub(crate) fn state_word(filter: ForgeStateFilter) -> &'static str {
     match filter {
         ForgeStateFilter::Closed => "closed",
         ForgeStateFilter::All => "all",
@@ -32,7 +32,7 @@ fn state_word(filter: ForgeStateFilter) -> &'static str {
 }
 
 /// The JSON array of an answer.
-fn array(reply: &Reply) -> Result<Vec<Value>, ForgeError> {
+pub(crate) fn array(reply: &Reply) -> Result<Vec<Value>, ForgeError> {
     match reply.json()? {
         Value::Array(a) => Ok(a),
         _ => Err(ForgeError::Parse("a list was expected".into())),
@@ -44,7 +44,7 @@ fn next_of(reply: &Reply, page: u32, per_page: u32, raw: usize) -> Option<u32> {
     next_page(page, per_page, raw, reply.header("link"), None)
 }
 
-fn number_id(id: &str) -> Result<&str, ForgeError> {
+pub(crate) fn number_id(id: &str) -> Result<&str, ForgeError> {
     if !id.is_empty() && id.len() <= 12 && id.bytes().all(|b| b.is_ascii_digit()) {
         Ok(id)
     } else {
@@ -52,7 +52,7 @@ fn number_id(id: &str) -> Result<&str, ForgeError> {
     }
 }
 
-fn sha_id(id: &str) -> Result<&str, ForgeError> {
+pub(crate) fn sha_id(id: &str) -> Result<&str, ForgeError> {
     if (4..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()) {
         Ok(id)
     } else {
@@ -88,7 +88,7 @@ fn search_text(repo: &str, kind: ForgeItemKind, f: &ForgeListFilter) -> String {
 
 /// Rows and details of the items of one page of issues, pull requests or a search; an item that cannot be read is a row of its own (FRG-015). `kind_of` says which kind an
 /// element is, `None` leaves it out (a pull request among the issues).
-fn rows(ctx: Ctx, page: u32, list: &[Value], kind_of: impl Fn(&Value) -> Option<ForgeItemKind>) -> (Vec<shale_source_protocol::ForgeItem>, Vec<ForgeItemDetail>) {
+pub(crate) fn rows(ctx: Ctx, page: u32, list: &[Value], kind_of: impl Fn(&Value) -> Option<ForgeItemKind>) -> (Vec<shale_source_protocol::ForgeItem>, Vec<ForgeItemDetail>) {
     let (mut items, mut details) = (Vec::new(), Vec::new());
     for (index, v) in list.iter().enumerate() {
         let Some(kind) = kind_of(v) else { continue };
@@ -103,7 +103,7 @@ fn rows(ctx: Ctx, page: u32, list: &[Value], kind_of: impl Fn(&Value) -> Option<
     (items, details)
 }
 
-fn fetched<T>(reply: &Reply, value: impl FnOnce() -> Result<T, ForgeError>) -> Result<Fetch<T>, ForgeError> {
+pub(crate) fn fetched<T>(reply: &Reply, value: impl FnOnce() -> Result<T, ForgeError>) -> Result<Fetch<T>, ForgeError> {
     if reply.not_modified() {
         return Ok(Fetch::NotModified);
     }

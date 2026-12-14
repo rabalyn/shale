@@ -1,0 +1,33 @@
+{
+ "number": 5,
+ "title": "Hostile: bidi ‮exe.txt‬ and zero​width",
+ "body": "Trojan ⁦source⁩ ‮ reversed ‬ text\u0007",
+ "state": "open",
+ "comments": 2,
+ "created_at": "2026-12-14T15:31:17Z",
+ "updated_at": "2026-12-14T15:31:17Z",
+ "closed_at": null,
+ "html_url": "https://forge.example/labowner/forge-lab/issues/5",
+ "is_locked": false,
+ "user": {
+  "login": "labowner",
+  "full_name": "",
+  "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+ },
+ "labels": [
+  {
+   "name": "feature",
+   "color": "a2eeef"
+  },
+  {
+   "name": "perf",
+   "color": "fbca04"
+  }
+ ],
+ "assignees": null,
+ "milestone": null,
+ "pull_request": null,
+ "repository": {
+  "full_name": "labowner/forge-lab"
+ }
+}
