@@ -320,6 +320,7 @@ mod source_folders;
 #[cfg(test)]
 mod start_dialog_tests;
 mod stitch;
+mod svg_safe;
 #[cfg(test)]
 mod stitch_tests;
 mod syntax;
