@@ -315,6 +315,35 @@ graph-sign-filter-focus-off = Filter: { $focus }, { $off } aus
 graph-sign-older-hidden = +{ $hidden } ältere ausgeblendet
 graph-sign-hidden = +{ $hidden } ausgeblendet
 
+# graph: das Suchfeld, seine Arten und was der Graph sagt, solange ein Suchbegriff gesetzt ist (LINK-077 bis LINK-084)
+graph-search-hint = Im Graphen suchen…
+graph-search-tip = Zeigt nur die passenden Notizen. Es gilt die Suchsprache der Suche. / oder Strg+F springt in dieses Feld
+graph-search-clear = Suche löschen
+graph-search-kind-notes = Notizen
+graph-search-kind-tip = Nur { $kind } durchsuchen{ $letter }
+graph-search-kind-prefix-tip = Das Präfix im Text bestimmt die Art
+graph-search-depth = Tiefe
+graph-search-depth-tip = Wie viele Verweise von einem Treffer entfernt Notizen gezeigt werden. Bei 0 nur die Treffer
+graph-search-addon-off = Add-on aus
+graph-search-searching = Suche läuft…
+graph-search-partial = unvollständig
+graph-search-partial-tip = Die Suche wurde vorzeitig beendet. Grenze die Anfrage ein
+graph-search-none = Keine Notiz passt
+graph-search-hidden =
+    { $count ->
+        [one] { $shown } Treffer durch die Filter ausgeblendet
+       *[other] { $shown } Treffer durch die Filter ausgeblendet
+    }
+graph-search-refused = { $source } wird im Graphen nicht gezeigt
+graph-search-several = Wähle eine Art von Notizen
+graph-count-hits =
+    { $count ->
+        [one] { $shown } Treffer
+       *[other] { $shown } Treffer
+    }
+graph-count-hits-limited = { $shown } von { $total } Treffern gezeigt
+graph-count-near = { $shown } in der Nähe
+
 # graph: das Filter-Popup und sein Untermenü (LINK-034 bis LINK-036, LINK-048, LINK-049, LINK-053)
 graph-filter = Filter
 graph-filter-off = Filter ({ $off } aus)
@@ -452,6 +481,13 @@ graph-back-tags-on = Schlagwörter an
 graph-back-tag-scope = Auswahl der Schlagwörter
 graph-back-focus = Fokus auf { $month } { $year }
 graph-back-filter-change = Filteränderung
+graph-back-search = Suche „{ $term }“
+graph-back-search-clear = Suche löschen
+graph-back-search-change = Suchänderung
+
+# search: die Schaltfläche, die die Suche in einer Graph-Ansicht zeigt (NAV-082)
+search-show-in-graph = Graph
+search-show-in-graph-tip = Zeigt diese Suche in einer Graph-Ansicht
 graph-view-save-failed = Die Graph-Ansicht „{ $name }“ konnte nicht gespeichert werden: { $why }
 graph-view-forget-failed = Die gespeicherte Graph-Ansicht konnte nicht gelöscht werden: { $why }
 

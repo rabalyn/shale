@@ -106,7 +106,7 @@ pub(crate) fn graph_event(graphs: &mut Graphs, id: &GraphId, vdata: &mut VaultDa
             actions.push(Action::ShowViewInNewTab(View::Graph(made)));
             return true;
         }
-        GraphClick::Open(_) | GraphClick::Create(_) => {
+        GraphClick::Open(_) | GraphClick::OpenAt { .. } | GraphClick::Create(_) => {
             graph_click(actions, click);
             return false;
         }
@@ -167,6 +167,26 @@ impl super::ShaleApp {
             if on {
                 graph_event(&mut self.graphs, id, &mut self.vdata, self.persist_config, &mut self.actions, click);
             }
+        }
+    }
+
+    /// "Show in graph" of the sidebar search (NAV-082): the term goes to the graph view of the active tab, else to the first graph view that is open (its tab is brought
+    /// forward), else to a new graph view in a new tab. It is a step of that view's history, like a typed term (LINK-077).
+    pub(crate) fn show_in_graph(&mut self, term: crate::graph::search::Term) {
+        let graph_id = |view: &View| if let View::Graph(id) = view { Some(id.clone()) } else { None };
+        let active = self.tabbar.tabs.get(self.tabbar.active).and_then(|t| graph_id(&t.view));
+        let open = active.clone().or_else(|| self.tabbar.tabs.iter().find_map(|t| graph_id(&t.view)));
+        let (id, new_tab) = match open {
+            Some(id) => (id, false),
+            None => (self.graphs.create(), true),
+        };
+        self.graphs.ensure(&id);
+        if let Some(view) = self.graphs.view_mut(&id) {
+            view.change_term(term);
+        }
+        // the active tab already shows the view: nothing to bring forward
+        if active.is_none() {
+            self.show_view(View::Graph(id), new_tab);
         }
     }
 
