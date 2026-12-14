@@ -190,10 +190,11 @@ fn outdent_line(line: &str) -> (String, usize) {
 /// tried when the line is no list item: the editor's carousel), Tab and Shift+Tab indent or outdent the lines of the selection. A key
 /// that did something is taken out of `input`, so the text box does not see it; Shift+Enter and the other chords are left alone.
 /// Returns the new text and the new selection, or none when no key applied.
-pub fn take_key_edit(input: &mut egui::InputState, text: &str, sel: Range<usize>, on_enter: impl FnOnce(&str, usize) -> Option<(String, usize)>) -> Option<(String, Range<usize>)> {
-    use egui::{Event, Key, Modifiers};
-    let pressed =
-        |input: &egui::InputState, key: Key, shift: bool| input.events.iter().any(|e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && if shift { modifiers.shift_only() } else { modifiers.is_none() }));
+pub fn take_key_edit(input: &mut eframe::egui::InputState, text: &str, sel: Range<usize>, on_enter: impl FnOnce(&str, usize) -> Option<(String, usize)>) -> Option<(String, Range<usize>)> {
+    use eframe::egui::{Event, Key, Modifiers};
+    let pressed = |input: &eframe::egui::InputState, key: Key, shift: bool| {
+        input.events.iter().any(|e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && if shift { modifiers.shift_only() } else { modifiers.is_none() }))
+    };
     let (enter, tab, shift_tab) = (pressed(input, Key::Enter, false), pressed(input, Key::Tab, false), pressed(input, Key::Tab, true));
     if enter && sel.is_empty() {
         let (t, c) = continue_list(text, sel.start).or_else(|| on_enter(text, sel.start))?;
@@ -519,16 +520,16 @@ mod tests {
         continue_list(t, t.len()).expect("should continue")
     }
 
-    fn key_input(key: egui::Key, modifiers: egui::Modifiers) -> egui::InputState {
-        let mut input = egui::InputState::default();
-        input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+    fn key_input(key: eframe::egui::Key, modifiers: eframe::egui::Modifiers) -> eframe::egui::InputState {
+        let mut input = eframe::egui::InputState::default();
+        input.events.push(eframe::egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
         input
     }
 
     // spec: EDIT-005, TPL-096
     #[test]
     fn edit_005_take_key_edit_continues_a_list_and_indents_the_selection_and_leaves_shift_enter() {
-        use egui::{Key, Modifiers};
+        use eframe::egui::{Key, Modifiers};
         let text = "- [ ] a\n- b";
         let mut input = key_input(Key::Enter, Modifiers::NONE);
         let (t, sel) = take_key_edit(&mut input, text, 7..7, |_, _| None).unwrap();

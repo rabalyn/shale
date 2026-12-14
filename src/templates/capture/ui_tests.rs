@@ -580,7 +580,7 @@ fn tpl_096_tab_and_shift_tab_indent_one_line_or_every_line_of_the_selection() {
     assert_eq!(w.shown().unwrap(), "- a\n    - b\n- c", "Tab indents the cursor's line only");
     w.key(Key::Tab, Modifiers::SHIFT);
     assert_eq!(w.shown().unwrap(), "- a\n- b\n- c", "Shift+Tab takes it back");
-    w.set_text("1. a\n2. b\n3. c", 0, 10);
+    w.set_text("1. a\n2. b\n3. c", 0, 9);
     w.key(Key::Tab, Modifiers::NONE);
     assert_eq!(w.shown().unwrap(), "    1. a\n    2. b\n3. c", "every line of the selection, renumbered");
     w.key(Key::Tab, Modifiers::SHIFT);

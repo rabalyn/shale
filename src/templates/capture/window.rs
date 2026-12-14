@@ -171,7 +171,7 @@ impl Window {
         }
         let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) else { return };
         let Some(range) = state.cursor.char_range() else { return };
-        let (a, b) = (crate::markdown::char_to_byte(&self.text, range.primary.index), crate::markdown::char_to_byte(&self.text, range.secondary.index));
+        let (a, b) = (crate::markdown::char_to_byte(&self.text, range.primary.index.into()), crate::markdown::char_to_byte(&self.text, range.secondary.index.into()));
         let Some((text, sel)) = ui.input_mut(|i| crate::lists::take_key_edit(i, &self.text, a.min(b)..a.max(b), |_, _| None)) else { return };
         let mut undoer = state.undoer();
         undoer.add_undo(&(range, self.text.clone()));

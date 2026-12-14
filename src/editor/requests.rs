@@ -4,7 +4,6 @@
 use super::NoteEditor;
 use crate::markdown;
 use eframe::egui::{
-    self,
     text::{CCursor, CCursorRange},
     Key, Modifiers, Ui,
 };
