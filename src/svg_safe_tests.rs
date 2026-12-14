@@ -1,5 +1,5 @@
 use super::*;
-use base64::Engine;
+use resvg::usvg;
 
 const HEAD: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"10\" height=\"10\">";
 
@@ -47,12 +47,12 @@ fn sec_097_a_compressed_a_huge_and_a_deep_svg_is_refused() {
 // spec: SEC-097
 #[test]
 fn sec_097_a_data_address_with_a_png_is_read_with_or_without_a_folder() {
-    let href = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png_bytes()));
+    let href = format!("data:image/png;base64,{}", crate::encoding::base64_encode(&png_bytes()));
     let dir = test_dir::TestDir::new("svg-safe-data");
     assert!(shows(&with_image(&href), None));
     assert!(shows(&with_image(&href), Some(&dir)));
     // the bytes decide, not the type the SVG claims
-    let lie = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b"not a picture"));
+    let lie = format!("data:image/png;base64,{}", crate::encoding::base64_encode(b"not a picture"));
     assert!(!shows(&with_image(&lie), None));
 }
 
@@ -78,7 +78,7 @@ fn levels(group: &usvg::Group) -> usize {
 fn sec_097_a_nested_svg_reads_no_file_and_nests_only_so_deep() {
     let dir = test_dir::TestDir::new("svg-safe-nested");
     std::fs::write(dir.join("p.png"), png_bytes()).unwrap();
-    let encode = |svg: &str| format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg));
+    let encode = |svg: &str| format!("data:image/svg+xml;base64,{}", crate::encoding::base64_encode(svg.as_bytes()));
     // the inner SVG names a file that is in the folder, and still gets nothing: one level (the SVG), no picture in it
     let tree = parse(&with_image(&encode(&with_image("p.png"))), &opts(Some(&dir))).unwrap();
     assert_eq!(levels(tree.root()), 1, "the nested SVG is drawn, its file is not read");

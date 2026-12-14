@@ -21,6 +21,7 @@ pub struct Rendered {
 }
 
 /// Render up to `max_pages` pages of a PDF at `scale` (1.0 = 72 dpi).
+#[cfg(any(test, feature = "bench"))]
 pub fn render_pages(data: Vec<u8>, max_pages: usize, scale: f32) -> Result<Rendered, String> {
     render_window(data, 0, max_pages, scale, &mut DocBudget::viewing())
 }
@@ -105,7 +106,12 @@ pub enum PdfState {
     Loading,
     /// The textures of the pages asked for; `first` is the 0-based number of the first of them.
     /// `stopped` says why the pages after the last one were not drawn (PDF-048).
-    Ready { pages: Vec<TextureHandle>, first: usize, total: usize, stopped: Option<Stop> },
+    Ready {
+        pages: Vec<TextureHandle>,
+        first: usize,
+        total: usize,
+        stopped: Option<Stop>,
+    },
     Failed(String),
 }
 
@@ -153,7 +159,7 @@ struct Shown {
 type Stored = Result<Shown, String>;
 
 fn jobs() -> &'static Mutex<HashMap<Key, Entry>> {
-    static JOBS: OnceLock<Mutex<HashMap<Key, Arc<Mutex<Job>>>>> = OnceLock::new();
+    static JOBS: OnceLock<Mutex<HashMap<Key, Entry>>> = OnceLock::new();
     JOBS.get_or_init(Default::default)
 }
 

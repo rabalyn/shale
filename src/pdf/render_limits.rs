@@ -3,8 +3,8 @@
 //! same constants, [`Limiter`] and [`DocBudget`] unchanged, so the numbers do not live in two places. The numbers were
 //! decided by the orchestrator, the owner is to confirm them.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -73,6 +73,7 @@ impl Limiter {
     }
 
     /// A free place, or `None` when all are taken.
+    #[cfg(test)]
     pub fn try_acquire(&self) -> Option<Slot<'_>> {
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         (*running < self.max).then(|| self.take(&mut running))
@@ -85,11 +86,13 @@ impl Limiter {
     }
 
     /// How many places are held now.
+    #[cfg(test)]
     pub fn running(&self) -> usize {
         *self.running.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The most places that were held at once since the start.
+    #[cfg(test)]
     pub fn peak(&self) -> usize {
         self.peak.load(Ordering::Relaxed)
     }
@@ -148,6 +151,7 @@ impl DocBudget {
     }
 
     /// The same budget with another time for one page.
+    #[cfg(test)]
     pub fn with_page_time(mut self, page: Duration) -> DocBudget {
         self.page = page;
         self
@@ -265,7 +269,7 @@ mod tests {
         let done = crate::jobs::spawn(
             || {
                 let _slot = ONE.acquire();
-                Option::<u8>::None.expect("a malformed PDF")
+                panic!("a malformed PDF")
             },
             || {},
         );

@@ -320,9 +320,9 @@ mod source_folders;
 #[cfg(test)]
 mod start_dialog_tests;
 mod stitch;
-mod svg_safe;
 #[cfg(test)]
 mod stitch_tests;
+mod svg_safe;
 mod syntax;
 #[cfg(test)]
 mod tab_keys_ui_tests;

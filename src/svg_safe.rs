@@ -5,9 +5,9 @@
 //! folder (a link that leads out of it, an absolute path, `..` out of the folder and every address with a scheme are refused).
 //! With no folder (a diagram of Mermaid) only a data address is read.
 
+use resvg::usvg::{self, fontdb, ImageHrefResolver, ImageKind, Options};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use usvg::{fontdb, ImageHrefResolver, ImageKind, Options};
 
 /// The largest SVG text read (the picture is hostile input: usvg builds a tree as large as the text).
 pub const MAX_SVG_BYTES: usize = 16 << 20;
@@ -32,7 +32,7 @@ pub fn parse(text: &str, opt: &Options) -> Result<usvg::Tree, String> {
         return Err(format!("the SVG is larger than {} MiB", MAX_SVG_BYTES >> 20));
     }
     crate::xml_limits::check_depth(text)?;
-    let xml = usvg::roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: MAX_NODES };
+    let xml = usvg::roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: MAX_NODES, ..Default::default() };
     let doc = usvg::roxmltree::Document::parse_with_options(text, xml).map_err(|e| format!("the SVG could not be read: {e}"))?;
     usvg::Tree::from_xmltree(&doc, opt).map_err(|e| format!("the SVG could not be read: {e}"))
 }
