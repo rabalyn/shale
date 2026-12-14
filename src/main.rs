@@ -251,6 +251,7 @@ mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
 mod pdf;
+mod people;
 mod personal_data;
 mod picker;
 #[cfg(test)]

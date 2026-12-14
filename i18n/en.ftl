@@ -561,3 +561,16 @@ event-people-no-book =
        *[other] There is no address book to add { $shown } new attendees to: no person notes were made.
     }
 event-people-failed = Could not make the person note for { $name }: { $why }
+
+# Contact groups (PPL-039 to PPL-046): the words of the markers in a group block, the card, the questions of an insert.
+group-marker-removed = removed
+group-marker-added = added
+group-marker-changed = changed
+group-card-label = Groups
+group-list-suffix = group
+group-insert-pick = Group to insert
+group-insert-how = Insert the group
+group-insert-link = Insert the link to the group
+group-insert-people = Insert all its people
+group-insert-none = There is no group in the address books
+palette-insert-group = Insert group…

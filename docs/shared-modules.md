@@ -147,6 +147,7 @@ base and shared, never another feature.
 - `media` inserting files with `[!` (path completion, copy into the media folder) and the media kinds and file types; use it to classify or insert a file.
 - `image_cache` pictures of feeds, chat and web notes fetched by worker threads into a cache folder; use it for avatars and previews, the window never waits.
 - `web_images` images from the web alone on a line of a note, shown from a cache file.
+- `people` the people of the address books beyond one note each: which notes are in an address book (`people::books::in_books`, the one comparison of a path with the book folders) and contact groups (`people::groups`: what a group note is, the group block with its markers, what changed in a save, the update of the notes that hold a block); use it to ask whether a note is in a book or a group, never compare book folders yourself.
 - `properties` the display model of a note's front matter (summary line, typed card, which keys are technical); no UI.
 - `properties_ui` draws the front matter in the reading view from the `properties` model.
 - `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents) and finding web links in text.
