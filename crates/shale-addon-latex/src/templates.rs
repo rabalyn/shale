@@ -8,13 +8,15 @@
 //! 4. the result is checked against the rules of the protocol ([`shale_source_protocol::check_set_file`], the caps) and summed up.
 //!
 //! The helper never writes the vault and has no network (EXT-138, EXT-147, EXT-277): the host places the set after its own check (EXT-274). Docstrip is a TeX program, so it runs through
-//! the [`Programs`] of the request, in a folder of the scratch or output folder, with the private environment of a compile (`confine.rs`). The catalogue is the [`Catalogue`] the
-//! helper is built with.
+//! the [`Programs`] of the request, in a folder of the scratch or output folder, with the private environment of a compile (`confine.rs`). **The helper has no catalogue**: the host reads
+//! the catalogue from the add-on's package (EXT-272) and sends the [`TemplateRecipe`] of the entry that was picked, or, for a set that is no entry, the recipes it may be recognised as
+//! (`known`; the first whose `signature` file is in the set's `tex/` is taken: one run, no second round trip, and the request stays small because only entries with a signature go).
+//! An archive that cannot be read as an archive is answered with `broken_archive` (`TemplatesResult::broken`), so that the host can fetch another copy.
 
 use crate::confine;
 use crate::unpack::{copy_folder, copy_new, extract_file, single_root, write_new};
 use serde::Serialize;
-use shale_source_protocol::{check_set_file, Programs, RanEnding, SetSummary, TemplateInput, TemplateSource, TemplatesBuild, TemplatesResult, INPUT_FOLDER, MAX_SET_BYTES, MAX_SET_FILES, MAX_SET_FILE_BYTES, SET_FOLDER};
+use shale_source_protocol::{check_set_file, Programs, RanEnding, SetSummary, TemplateInput, TemplateRecipe, TemplateSource, TemplatesBuild, TemplatesResult, INPUT_FOLDER, MAX_SET_BYTES, MAX_SET_FILES, MAX_SET_FILE_BYTES, SET_FOLDER};
 use shale_source_protocol::{EngineOutcome, MAX_DIAGNOSTIC_TEXT};
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -29,71 +31,17 @@ const STARTERS_DIR: &str = "starters";
 /// The note of a set that has no manifests of Shale's.
 const UNKNOWN_README: &str = include_str!("../../../assets/tex/sets/unknown-README.md");
 
-/// What the catalogue knows of one entry: everything a set of it is made of (EXT-273).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Recipe {
-    /// The folder name below `templates/tex`.
-    pub id: String,
-    /// The name shown in lists.
-    pub name: String,
-    /// The version a set shows when its classes do not say one: the pinned commit.
-    pub version: Option<String>,
-    /// `(file, class)`: the class file whose `\ProvidesExplClass` line says the version.
-    pub version_from: Option<(String, String)>,
-    /// The entry names what to copy, or is a TeX Live package: its set is laid out as the entry says. Without both, the class files are found in the archive.
-    pub adapter: bool,
-    /// The pairs of `copy` from the fetched files into the set (files and folders of any type, logos included).
-    pub copy: Vec<[String; 2]>,
-    /// The `.ins` files run with plain `pdftex` in their folders (in the set, after the copy).
-    pub ins: Vec<String>,
-    /// `(file name, text)` of the files Shale adds to the set's `tex/`.
-    pub wrappers: Vec<(String, String)>,
-    /// `(id, text of kinds/<id>.toml)`.
-    pub kinds: Vec<(String, String)>,
-    /// `(file name, text)` of the starter notes and the files they name.
-    pub starters: Vec<(String, String)>,
-    /// The text of `settings.toml` a new set starts with.
-    pub settings: String,
-    /// The note in the set's folder.
-    pub readme: String,
-    /// The TeX Live packages the templates need beyond Shale's list.
-    pub packages: Vec<String>,
-    /// The name of the logo file without its extension: the set needs a logo the person supplies.
-    pub logo_file: Option<String>,
-    /// What the accent setting is called.
-    pub accent_label: Option<String>,
-}
-
-/// The entries the helper knows (EXT-273).
-pub trait Catalogue: Send + Sync {
-    /// The entry of an id.
-    fn entry(&self, id: &str) -> Option<Recipe>;
-    /// The entry that a set with these files is: the first whose signature file is in `tex_dir`.
-    fn recognise(&self, tex_dir: &Path) -> Option<Recipe>;
-}
-
-/// A catalogue without an entry: every set is discovered.
-pub struct NoCatalogue;
-
-impl Catalogue for NoCatalogue {
-    fn entry(&self, _: &str) -> Option<Recipe> {
-        None
-    }
-
-    fn recognise(&self, _: &Path) -> Option<Recipe> {
-        None
-    }
-}
-
-/// The catalogue this helper is built with.
-pub fn catalogue() -> &'static dyn Catalogue {
-    &NoCatalogue
+/// The entry that a set with these files is: the first of `known` whose signature file is in `tex_dir`.
+fn recognise<'a>(known: &'a [TemplateRecipe], tex_dir: &Path) -> Option<&'a TemplateRecipe> {
+    known.iter().find(|r| r.signature.as_ref().is_some_and(|file| tex_dir.join(file).is_file()))
 }
 
 /// Why a build stopped.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
     Failed(String),
+    /// The archive cannot be read as an archive: another copy of it may do (`broken_archive`).
+    Broken(String),
     Cancelled,
     Limit(String),
 }
@@ -101,6 +49,18 @@ pub enum Stop {
 impl From<String> for Stop {
     fn from(text: String) -> Stop {
         Stop::Failed(text)
+    }
+}
+
+impl Stop {
+    /// What the unpacking of the archive said: an archive that is damaged, cut off or no archive is [`Stop::Broken`] (another copy may do); one that is refused for what is in it (a link,
+    /// a name outside the folder, a bomb, too large) is [`Stop::Failed`] (another copy of the same archive would be refused again).
+    fn from_unpack(why: String) -> Stop {
+        if crate::unpack::is_damage(&why) {
+            Stop::Broken(why)
+        } else {
+            Stop::Failed(why)
+        }
     }
 }
 
@@ -114,7 +74,6 @@ impl From<&str> for Stop {
 pub struct Job<'a> {
     pub req: &'a TemplatesBuild,
     pub programs: &'a dyn Programs,
-    pub catalogue: &'a dyn Catalogue,
     pub cancel: &'a AtomicBool,
     /// The wall time of the whole build is over at this moment.
     pub deadline: Instant,
@@ -379,7 +338,7 @@ pub fn graphics_names(text: &str) -> (Vec<String>, Vec<String>) {
 
 /// A set of a catalogue entry that names what to copy (TEX-081): the pairs of `copy` from the fetched files into the set (files and folders of any type, logos included), Shale's
 /// wrapper files in `tex/`, and the entry's `.ins` files run with plain `pdftex` in their folders.
-fn lay_out(ctx: &Ctx, recipe: &Recipe, src: &Path, out: &Path) -> Result<(), Stop> {
+fn lay_out(ctx: &Ctx, recipe: &TemplateRecipe, src: &Path, out: &Path) -> Result<(), Stop> {
     for [from, to] in &recipe.copy {
         ctx.check_cancelled()?;
         let (from_path, to_path) = (src.join(from), out.join(to));
@@ -466,9 +425,11 @@ fn no_packages(packages: &&[String]) -> bool {
     packages.is_empty()
 }
 
+/// `[accent]` of `set.toml`: the label and the `[value, text]` choices (the host's `AccentChoices`).
 #[derive(Serialize)]
 struct AccentToml<'a> {
     label: &'a str,
+    options: &'a [[String; 2]],
 }
 
 /// The names of the files `dir` holds directly, with the extension taken off, in order.
@@ -494,11 +455,9 @@ fn assemble(ctx: &Ctx, src: &Path, out: &Path) -> Result<SetSummary, Stop> {
     let req = ctx.job.req;
     let tex = out.join("tex");
     std::fs::create_dir_all(&tex).map_err(|e| e.to_string())?;
-    let asked = match &req.entry {
-        Some(id) => Some(ctx.job.catalogue.entry(id).ok_or_else(|| format!("this add-on has no catalogue entry {id:?}"))?),
-        None => None,
-    };
-    match asked.as_ref().filter(|r| r.adapter) {
+    // (the request names an entry exactly when it carries its recipe: the protocol checks it)
+    let asked = req.recipe.as_ref();
+    match asked.filter(|r| r.adapter) {
         Some(recipe) => {
             (ctx.job.progress)("Laying out the set");
             lay_out(ctx, recipe, src, out)?
@@ -507,10 +466,10 @@ fn assemble(ctx: &Ctx, src: &Path, out: &Path) -> Result<SetSummary, Stop> {
     }
     ctx.check_cancelled()?;
     // the entry that was asked for, or the one these files are (a tuda-ci from CTAN, from a folder)
-    let known = asked.clone().or_else(|| ctx.job.catalogue.recognise(&tex));
-    let (id, name, version, logo_file) = match &known {
+    let known = asked.or_else(|| recognise(&req.known, &tex));
+    let (id, name, version, logo_file) = match known {
         Some(r) => {
-            let class_version = r.version_from.as_ref().and_then(|(file, class)| std::fs::read(tex.join(file)).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| provided_version(&t, class)));
+            let class_version = r.signature.as_ref().zip(r.version_class.as_ref()).and_then(|(file, class)| std::fs::read(tex.join(file)).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| provided_version(&t, class)));
             (r.id.clone(), r.name.clone(), class_version.or_else(|| r.version.clone()), r.logo_file.clone())
         }
         None => {
@@ -519,25 +478,25 @@ fn assemble(ctx: &Ctx, src: &Path, out: &Path) -> Result<SetSummary, Stop> {
         }
     };
     let none: &[(String, String)] = &[];
-    put_all(&out.join("kinds"), &known.as_ref().map_or(none, |r| &r.kinds[..]).iter().map(|(k, t)| (format!("{k}.toml"), t.clone())).collect::<Vec<_>>())?;
-    put_all(&out.join(STARTERS_DIR), known.as_ref().map_or(none, |r| &r.starters[..]))?;
-    let packages = known.as_ref().map(|r| r.packages.clone()).unwrap_or_default();
+    put_all(&out.join("kinds"), &known.map_or(none, |r| &r.kinds[..]).iter().map(|(k, t)| (format!("{k}.toml"), t.clone())).collect::<Vec<_>>())?;
+    put_all(&out.join(STARTERS_DIR), known.map_or(none, |r| &r.starters[..]))?;
+    let packages = known.map(|r| r.packages.clone()).unwrap_or_default();
     let meta = SetToml {
         name: &name,
         version: version.as_deref(),
         imported_at: &req.imported_at,
         source: &req.source,
         logo_file: logo_file.as_deref(),
-        catalogue: asked.as_ref().map(|r| r.id.as_str()),
+        catalogue: asked.map(|r| r.id.as_str()),
         packages: &packages,
-        accent: known.as_ref().and_then(|r| r.accent_label.as_deref()).map(|label| AccentToml { label }),
+        accent: known.and_then(|r| r.accent.as_ref()).map(|a| AccentToml { label: &a.label, options: &a.options }),
     };
     let meta_text = toml::to_string_pretty(&meta).map_err(|e| e.to_string())?;
     write_new(&out.join("set.toml"), meta_text.as_bytes()).map_err(|e| e.to_string())?;
-    if let Some(r) = &known {
+    if let Some(r) = known {
         write_new(&out.join("settings.toml"), r.settings.as_bytes()).map_err(|e| e.to_string())?;
     }
-    let readme = known.as_ref().map_or(UNKNOWN_README, |r| r.readme.as_str());
+    let readme = known.map_or(UNKNOWN_README, |r| r.readme.as_str());
     write_new(&out.join("README.md"), readme.as_bytes()).map_err(|e| e.to_string())?;
     let (files, bytes) = check_tree(out)?;
     let kinds = stems(&out.join("kinds"), ".toml");
@@ -589,7 +548,7 @@ fn run(job: &Job) -> Result<SetSummary, Stop> {
     (job.progress)("Reading the templates");
     let root = match &req.input {
         TemplateInput::Archive { file } => {
-            extract_file(&in_dir.join(file), &src)?;
+            extract_file(&in_dir.join(file), &src).map_err(Stop::from_unpack)?;
             if req.single_root {
                 single_root(&src)
             } else {
@@ -614,6 +573,7 @@ pub fn build(job: &Job) -> TemplatesResult {
     match run(job) {
         Ok(set) => TemplatesResult::done(set),
         Err(Stop::Failed(why)) => TemplatesResult::failed(&text(&why)),
+        Err(Stop::Broken(why)) => TemplatesResult::broken(&text(&why)),
         Err(Stop::Limit(why)) => TemplatesResult::ended(EngineOutcome::Limit, &text(&why)),
         Err(Stop::Cancelled) => TemplatesResult::ended(EngineOutcome::Cancelled, "the build of the template set was cancelled"),
     }

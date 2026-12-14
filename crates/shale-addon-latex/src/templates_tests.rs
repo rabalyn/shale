@@ -4,23 +4,26 @@
 use crate::fake_tests::{exited, Fake, Step};
 use crate::templates::*;
 use crate::unpack_tests::{listing, tar_entry, tar_gz, z, zip};
-use shale_source_protocol::{EngineOutcome, LatexOptions, Ran, RanEnding, TemplateInput, TemplateSource, TemplatesBuild, TemplatesResult, INPUT_FOLDER};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{EngineOutcome, LatexOptions, Ran, RanEnding, TemplateAccent, TemplateInput, TemplateRecipe as Recipe, TemplateSource, TemplatesBuild, TemplatesResult, INPUT_FOLDER};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use test_dir::TestDir;
 
-/// A catalogue of the recipes of a test.
+/// The recipes of a test: what the host reads from the add-on's package and sends with the request (the helper has no catalogue of its own).
 struct Cat(Vec<Recipe>);
 
-impl Catalogue for Cat {
-    fn entry(&self, id: &str) -> Option<Recipe> {
-        self.0.iter().find(|r| r.id == id).cloned()
-    }
-
-    fn recognise(&self, tex_dir: &Path) -> Option<Recipe> {
-        self.0.iter().find(|r| r.version_from.as_ref().is_some_and(|(file, _)| tex_dir.join(file).is_file())).cloned()
+impl Cat {
+    /// The request as the host sends it: the recipe of the entry that is named, else the recipes with a signature a set may be recognised as.
+    fn send(&self, req: &TemplatesBuild) -> TemplatesBuild {
+        let mut req = req.clone();
+        match &req.entry {
+            Some(id) => req.recipe = self.0.iter().find(|r| &r.id == id).cloned(),
+            None => req.known = self.0.iter().filter(|r| r.signature.is_some()).cloned().collect(),
+        }
+        req
     }
 }
 
@@ -29,7 +32,8 @@ fn recipe(id: &str, name: &str) -> Recipe {
         id: id.into(),
         name: name.into(),
         version: None,
-        version_from: None,
+        signature: None,
+        version_class: None,
         adapter: false,
         copy: vec![],
         ins: vec![],
@@ -40,14 +44,15 @@ fn recipe(id: &str, name: &str) -> Recipe {
         readme: format!("# {name}\n"),
         packages: vec![],
         logo_file: None,
-        accent_label: None,
+        accent: None,
     }
 }
 
 /// TU Darmstadt: the classes are made by docstrip, and the set is recognised by `tudapub.cls`.
 fn tuda() -> Recipe {
     Recipe {
-        version_from: Some(("tudapub.cls".into(), "tudapub".into())),
+        signature: Some("tudapub.cls".into()),
+        version_class: Some("tudapub".into()),
         kinds: vec![("pub".into(), "name = \"Publication\"\n".into()), ("report".into(), "name = \"Report\"\n".into())],
         settings: "accent = \"9c\"\nlanguage = \"en\"\n".into(),
         readme: "# TU Darmstadt\n".into(),
@@ -67,7 +72,7 @@ fn uni() -> Recipe {
         starters: vec![("thesis.md".into(), "# Mine\n".into()), ("refs.bib".into(), "@book{a}".into())],
         settings: "accent = \"2\"\n".into(),
         packages: vec!["setspace".into(), "glossaries".into()],
-        accent_label: Some("Faculty".into()),
+        accent: Some(TemplateAccent { label: "Faculty".into(), options: vec![["1".into(), "One".into()], ["2".into(), "Two".into()]] }),
         ..recipe("uni-test", "Uni Test: Thesis")
     }
 }
@@ -135,6 +140,8 @@ impl Setup {
             scratch_dir: self.d.join("scratch").to_string_lossy().into_owned(),
             input,
             entry: entry.map(String::from),
+            recipe: None,
+            known: vec![],
             source: TemplateSource::Local { path: "/somewhere/templates".into() },
             name: None,
             imported_at: "2026-12-13".into(),
@@ -144,11 +151,12 @@ impl Setup {
         }
     }
 
-    /// The build of `req` with `fake` as the TeX and `cat` as the catalogue; the steps the build reported.
+    /// The build of `req` as the host sends it with `cat` (see [`Cat::send`]) and `fake` as the TeX; the steps the build reported.
     fn build(&self, req: &TemplatesBuild, fake: &Fake, cat: &Cat, deadline: Instant) -> (TemplatesResult, Vec<String>) {
         let steps = Mutex::new(Vec::new());
         let progress = |s: &str| steps.lock().unwrap().push(s.to_string());
-        let job = Job { req, programs: fake, catalogue: cat, cancel: &self.cancel, deadline, progress: &progress };
+        let req = &cat.send(req);
+        let job = Job { req, programs: fake, cancel: &self.cancel, deadline, progress: &progress };
         let result = build(&job);
         (result, steps.into_inner().unwrap())
     }
@@ -344,6 +352,7 @@ fn ext_273_an_entry_is_copied_wrapped_and_its_ins_files_are_run_with_pdftex() {
     assert_eq!(meta["catalogue"].as_str(), Some("uni-test"));
     assert_eq!(meta["packages"].as_array().unwrap().len(), 2);
     assert_eq!(meta["accent"]["label"].as_str(), Some("Faculty"));
+    assert_eq!(meta["accent"]["options"].as_array().unwrap().len(), 2, "the choices are written, not only the label");
     assert_eq!((meta["source"]["kind"].as_str(), meta["source"]["url"].as_str()), (Some("archive"), Some("https://example.org/uni.zip")));
     assert!(std::fs::read_to_string(s.set().join("README.md")).unwrap().contains("Uni Test"));
 }
@@ -363,7 +372,7 @@ fn ext_273_an_entry_without_copy_finds_its_class_files_and_a_tex_live_entry_need
     // a class that says no version: the pinned one
     let s = Setup::new("find-pinned");
     s.put_folder(|dir| std::fs::write(dir.join("a.cls"), "\\ProvidesClass{x}").unwrap());
-    let pinned = Recipe { version_from: Some(("a.cls".into(), "tudapub".into())), ..found };
+    let pinned = Recipe { signature: Some("a.cls".into()), version_class: Some("tudapub".into()), ..found };
     let r = s.run(&s.request(TemplateInput::Folder, Some("tuda"), true), &no_tex(), &Cat(vec![pinned]));
     assert_eq!(r.set.unwrap().version.as_deref(), Some("abc1234"));
     // a TeX Live package: nothing to fetch, only the wrapper and the kinds
@@ -402,10 +411,27 @@ fn ext_273_an_entry_that_cannot_be_laid_out_fails_and_says_why() {
     // a copy that leaves the places a set may have files in: the check of the proposed folder refuses it
     let e = fails("place", Recipe { copy: vec![["templates".into(), "evil".into()]], ins: vec![], ..uni() }, &no_tex());
     assert!(e.contains("evil/uni.cls") && e.contains("the set was not built"), "{e}");
-    // an entry the catalogue does not have
+    // an entry the request names without its recipe is not a request (the server checks it before a build)
     let s = Setup::new("unknown-entry");
-    let r = s.run(&s.request(TemplateInput::Empty, Some("nope"), false), &no_tex(), &Cat(vec![]));
-    assert!(error_text(&r).contains("no catalogue entry \"nope\""));
+    let req = Cat(vec![]).send(&s.request(TemplateInput::Empty, Some("nope"), false));
+    assert!(req.recipe.is_none() && req.validate().unwrap_err().to_string().contains("recipe"));
+}
+
+// spec: EXT-273
+#[test]
+fn ext_273_a_set_is_recognised_from_the_recipes_the_request_carries_and_the_first_signature_in_tex_wins() {
+    // the set has `tudapub.cls`: the second candidate has a signature that is not there, the first one is
+    let s = Setup::new("recognise");
+    s.put_folder(tuda_sources);
+    let other = Recipe { signature: Some("nothing-here.cls".into()), ..recipe("other", "Other") };
+    let r = s.run(&s.request(TemplateInput::Folder, None, true), &Fake::scripted(vec![tuda_docstrip()]), &Cat(vec![other.clone(), tuda()]));
+    assert_eq!(r.set.unwrap().id, "tuda");
+    // no candidate matches: the set is discovered, with no kinds and no settings
+    let s = Setup::new("recognise-none");
+    s.put_folder(tuda_sources);
+    let r = s.run(&s.request(TemplateInput::Folder, None, true), &Fake::scripted(vec![tuda_docstrip()]), &Cat(vec![other]));
+    let set = r.set.unwrap();
+    assert_eq!((set.id.as_str(), set.kinds.len(), s.set().join("settings.toml").exists()), ("templates", 0, false));
 }
 
 // spec: EXT-273
@@ -421,6 +447,17 @@ fn ext_273_a_hostile_archive_a_missing_archive_and_a_linked_folder_fail_without_
     std::fs::write(s.d.join("in").join("empty.zip"), zip(&[z("pkg/readme.md", b"nothing here")])).unwrap();
     let r = s.run(&s.request(TemplateInput::Archive { file: "empty.zip".into() }, None, true), &no_tex(), &Cat(vec![]));
     assert!(error_text(&r).contains("no class or package files"), "{}", error_text(&r));
+    assert!(!r.broken_archive, "an archive that reads is not a broken one");
+    // an archive that is cut off, or no archive at all, is the broken kind: the host may fetch another copy; one that is refused for what it holds is not
+    let good = zip(&[z("pkg/a.cls", b"x")]);
+    for (name, bytes) in [("cut.zip", good[..good.len() / 2].to_vec()), ("page.zip", b"<html>404</html>".to_vec())] {
+        std::fs::write(s.d.join("in").join(name), bytes).unwrap();
+        let r = s.run(&s.request(TemplateInput::Archive { file: name.into() }, None, true), &no_tex(), &Cat(vec![]));
+        assert_eq!((r.outcome.clone(), r.broken_archive, r.set.is_none()), (EngineOutcome::Failed, true, true), "{name}: {r:?}");
+        r.validate().unwrap();
+    }
+    let r = s.run(&s.request(TemplateInput::Archive { file: "evil.zip".into() }, None, true), &no_tex(), &Cat(vec![]));
+    assert_eq!((r.outcome.clone(), r.broken_archive), (EngineOutcome::Failed, false), "a refused archive is not a broken one");
     let r = Setup::new("hostile-missing");
     let res = r.run(&r.request(TemplateInput::Archive { file: "missing.zip".into() }, None, true), &no_tex(), &Cat(vec![]));
     assert!(error_text(&res).contains("cannot be read"), "{}", error_text(&res));

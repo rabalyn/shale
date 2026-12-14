@@ -15,6 +15,9 @@
 //! the log and the others stay. The text is read when [`refresh`] first sees the add-on on (at that
 //! version) and kept; no frame reads a file.
 //!
+//! **The helper has no catalogue** (EXT-273): the host sends what the build needs of an entry as its [`Entry::recipe`] (every field of the entry that a set is made of: its files, `copy` and
+//! `ins`, the version class, the signature, the logo and the accent), and for a set that is no entry the recipes with a signature that it may be recognised as ([`recognisable`]).
+//!
 //! The adapters of the real-world templates are the ones of the test ground
 //! (`crates/shale-addon-latex/sets/`, TEX-061, TEX-062), so what Shale offers is what was exported and
 //! compiled there; the upstream files themselves (licences, logos) are never in the repository, the
@@ -26,7 +29,7 @@ use super::sets::{AccentChoices, KindManifest, SetSettings, Source};
 use crate::extension::package::installer::{data_dir, Installer};
 use serde::Deserialize;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{MAX_CATALOGUE_ENTRIES, MAX_CATALOGUE_FILES, MAX_CATALOGUE_FILE_BYTES, MAX_CATALOGUE_TOTAL};
+use shale_source_protocol::{TemplateAccent, TemplateRecipe, MAX_CATALOGUE_ENTRIES, MAX_CATALOGUE_FILES, MAX_CATALOGUE_FILE_BYTES, MAX_CATALOGUE_TOTAL, MAX_RECIPES, MAX_RECIPE_BYTES};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -274,6 +277,32 @@ impl Entry {
             (_, _, Some(name)) => Source::Ctan { url: format!("https://ctan.org/pkg/{name}") },
             _ => Source::Archive { url: self.upstream.zip.clone().unwrap_or_default(), sha256: self.upstream.sha256.clone().unwrap_or_default() },
         }
+    }
+
+    /// What the helper builds a set of this entry from (EXT-273): the files and the settings as texts, the `copy` and `ins` lists, and what the set says of itself. The protocol checks it
+    /// with the limits of the reader above, so an entry that passed the reader passes (an error says which entry and why when it does not).
+    pub fn recipe(&self) -> Result<TemplateRecipe, String> {
+        let files = |f: &[(&str, &str)]| f.iter().map(|(name, text)| (name.to_string(), text.to_string())).collect::<Vec<_>>();
+        let recipe = TemplateRecipe {
+            id: self.id.clone(),
+            name: self.name().to_string(),
+            version: self.version(),
+            signature: self.offer.signature.clone(),
+            version_class: self.offer.version_class.clone(),
+            adapter: self.is_adapter(),
+            copy: self.upstream.copy.clone(),
+            ins: self.upstream.ins.clone(),
+            wrappers: files(&self.wrappers[..]),
+            kinds: files(&self.kinds[..]),
+            starters: files(&self.starters[..]),
+            settings: super::sets::settings_text(&self.settings)?,
+            readme: self.readme_text(),
+            packages: self.upstream.packages.clone(),
+            logo_file: self.offer.logo_file.clone(),
+            accent: self.offer.accent.as_ref().map(|a| TemplateAccent { label: a.label.clone(), options: a.options.clone() }),
+        };
+        recipe.validate().map_err(|e| format!("{}: the entry cannot be sent to the add-on: {e}", self.id))?;
+        Ok(recipe)
     }
 
     /// The note in the set's folder.
@@ -594,9 +623,21 @@ pub fn entry(id: &str) -> Option<&'static Entry> {
     entries().iter().find(|e| e.id == id)
 }
 
-/// The entry that a set with these files is: the first whose `signature` is in `tex_dir`.
-pub fn recognise(tex_dir: &Path) -> Option<&'static Entry> {
-    entries().iter().find(|e| e.offer.signature.as_ref().is_some_and(|s| tex_dir.join(s).is_file()))
+/// The recipes a set that is no entry may be recognised as (EXT-273): those entries that have a `signature`, in the order of the catalogue, as many as a request may carry
+/// ([`MAX_RECIPES`] of them, [`MAX_RECIPE_BYTES`] of text in all; an entry over the budget is left out and the log says so). The helper takes the first whose signature file is in the set's `tex/`.
+pub fn recognisable() -> Vec<TemplateRecipe> {
+    let (mut chosen, mut bytes) = (Vec::new(), 0);
+    for entry in entries().iter().filter(|e| e.offer.signature.is_some()) {
+        match entry.recipe() {
+            Ok(r) if chosen.len() < MAX_RECIPES && bytes + r.text_bytes() <= MAX_RECIPE_BYTES => {
+                bytes += r.text_bytes();
+                chosen.push(r);
+            }
+            Ok(_) => tracing::warn!("the template catalogue: {} is left out of the entries a set is recognised as: too many, or too much text for one request", entry.id),
+            Err(why) => tracing::warn!("the template catalogue: {why}"),
+        }
+    }
+    chosen
 }
 
 /// The TeX Live packages the catalogue's templates need: what `install::install_missing` may be

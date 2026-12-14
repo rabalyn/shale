@@ -8,7 +8,7 @@ use super::compile::Options;
 use super::compile_tests::container_engine;
 use super::engine::Engine;
 use super::import::*;
-use super::install::Handle;
+use super::install::{Handle, MIRROR_TRIES};
 use super::pdf_text::pictures_drawn;
 use super::sets::*;
 use crate::git::TreeLock;
@@ -36,7 +36,9 @@ pub(super) fn cached_archive() -> PathBuf {
 
 /// The import of `what` into `vault`, built by the real helper of the LaTeX add-on in process with the TeX of the container (`import_tests::real_helper`, EXT-273).
 pub(super) fn request(vault: &Path, what: What, engine: Engine) -> Request {
-    Request { vault: vault.to_path_buf(), what, helper: Some(super::import_tests::real_helper(&mounted_root(), &engine)), tree: TreeLock::default(), tree_wait: Duration::from_secs(5) }
+    // (one run per try: the newest tuda-ci from CTAN may be fetched again from another mirror when the helper cannot read the archive of the first)
+    let tries = if what == What::Ctan { MIRROR_TRIES } else { 1 };
+    Request { vault: vault.to_path_buf(), what, helpers: (0..tries).map(|_| super::import_tests::real_helper(&mounted_root(), &engine)).collect(), tree: TreeLock::default(), tree_wait: Duration::from_secs(5) }
 }
 
 /// The vault with the imported set, made once for all tests of the run.

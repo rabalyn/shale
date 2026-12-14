@@ -184,7 +184,7 @@ impl TexState {
     // (the LaTeX add-on's engine that builds the set is not asked for yet: the window wiring is #1239's lane L4, EXT-275, so the import has no helper until then)
     pub(super) fn start_import(&mut self, ctx: &Context, _cfg: &TexConfig, what: What) {
         let Some(vault) = self.sets.vault.clone() else { return };
-        let req = Request { vault: vault.root, what, helper: None, tree: vault.tree, tree_wait: import::TREE_WAIT };
+        let req = Request { vault: vault.root, what, helpers: Vec::new(), tree: vault.tree, tree_wait: import::TREE_WAIT };
         self.start(ctx, TaskKind::Import, "Importing the template set…", move |h, n| import_notice(import::import(req, h, n)));
         self.sets.form = Form::None;
     }

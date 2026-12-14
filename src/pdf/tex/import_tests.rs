@@ -97,7 +97,12 @@ mod helper {
     }
 
     fn request(vault: &Path, what: What, helper: Option<Ticket>) -> Request {
-        Request { vault: vault.to_path_buf(), what, helper, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) }
+        requests(vault, what, helper.into_iter().collect())
+    }
+
+    /// A request with one ticket per try (the newest tuda-ci from CTAN is fetched again from another mirror when the helper cannot read the archive of the first).
+    fn requests(vault: &Path, what: What, helpers: Vec<Ticket>) -> Request {
+        Request { vault: vault.to_path_buf(), what, helpers, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) }
     }
 
     fn run(req: Request) -> Result<Imported, String> {
@@ -135,6 +140,10 @@ mod helper {
         let asked = seen.templates.lock().unwrap().clone().expect("templates/build came");
         assert_eq!(asked.input, TemplateInput::Folder);
         assert_eq!((asked.entry, asked.single_root, asked.imported_at), (None, false, crate::today::today_string()));
+        // the helper has no catalogue: a set that is no entry gets the recipes it may be recognised as (the entries with a signature), the first being TU Darmstadt
+        assert_eq!(asked.recipe, None);
+        assert_eq!(asked.known.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["tuda"]);
+        assert_eq!(asked.known[0].signature.as_deref(), Some("tudapub.cls"));
         assert_eq!(asked.source, TemplateSource::Local { path: src.to_string_lossy().into_owned() });
         assert_eq!(asked.name, src.file_name().map(|n| n.to_string_lossy().into_owned()));
         assert_eq!(seen.input.lock().unwrap().as_slice(), [format!("{INPUT_FOLDER}/tex/extra.sty"), format!("{INPUT_FOLDER}/uni.cls")]);
@@ -385,6 +394,14 @@ mod helper {
         let asked = seen.templates.lock().unwrap().clone().unwrap();
         // the pinned zip has no folder around it; the helper is told the entry, the archive and where it came from
         assert_eq!((asked.entry.as_deref(), asked.single_root, asked.input.clone()), (Some("uni-test"), false, TemplateInput::Archive { file: "archive".into() }));
+        // the recipe is what the entry says, field for field: its files and settings as texts, `copy` and `ins`, the logo, the accent and the packages
+        let recipe = asked.recipe.clone().expect("the recipe of the entry goes with the request");
+        assert_eq!(recipe, entry.recipe().unwrap());
+        assert_eq!((recipe.id.as_str(), recipe.name.as_str(), recipe.adapter, recipe.copy.len(), recipe.ins.as_slice()), ("uni-test", "Uni Test: Thesis", true, 3, ["tex/gen/uni.ins".to_string()].as_slice()));
+        assert_eq!((recipe.kinds.len(), recipe.wrappers.len(), recipe.starters.len(), recipe.packages.len()), (1, 1, 2, 2));
+        assert_eq!(recipe.accent.as_ref().map(|a| (a.label.as_str(), a.options.len())), Some(("Faculty", 2)));
+        assert!(recipe.settings.contains("accent = \"2\"") && recipe.settings.contains("language = \"de\""), "{}", recipe.settings);
+        assert!(asked.known.is_empty(), "an entry carries no candidates");
         assert_eq!(asked.source, TemplateSource::Archive { url: url.clone(), sha256: entry.upstream.sha256.clone().unwrap() });
         assert_eq!(seen.input.lock().unwrap().as_slice(), ["archive"]);
     }
@@ -409,9 +426,91 @@ mod helper {
         let (ticket, seen, _data) = proposing("entry-tl");
         run(request(&v, What::Catalogue(Box::leak(Box::new(tl))), Some(ticket))).unwrap();
         let asked = seen.templates.lock().unwrap().clone().unwrap();
-        assert_eq!((asked.input, asked.entry.as_deref()), (TemplateInput::Empty, Some("uni-test")));
+        assert_eq!((asked.input, asked.entry.as_deref(), asked.recipe.map(|r| r.adapter)), (TemplateInput::Empty, Some("uni-test"), Some(true)));
         assert!(matches!(asked.source, TemplateSource::Ctan { .. }));
         assert!(seen.input.lock().unwrap().is_empty());
+    }
+
+    // ------------------------------------------------------------ a mirror that sends a broken archive (TEX-006, EXT-273)
+
+    /// The helper says the archive it was given is broken.
+    fn saying_broken(tag: &str) -> (Ticket, Arc<Seen>, test_dir::TestDir) {
+        with_script(tag, answering(serde_json::to_value(TemplatesResult::broken("the zip file is damaged")).unwrap(), vec![]))
+    }
+
+    // spec: TEX-006, EXT-273
+    #[test]
+    fn a_broken_archive_of_the_person_is_the_error_and_no_other_copy_is_fetched() {
+        let dl = vault("imp-broken-dl");
+        std::fs::write(dl.join("cut.zip"), b"PK this is cut off").unwrap();
+        let v = vault("imp-broken");
+        let before = listing(&v);
+        let (ticket, seen, _d) = saying_broken("broken-local");
+        let (spare, spare_seen, _d2) = proposing("broken-local-spare");
+        let e = run(requests(&v, What::Local(dl.join("cut.zip")), vec![ticket, spare])).unwrap_err();
+        assert!(e.contains("the zip file is damaged"), "{e}");
+        assert!(seen.templates.lock().unwrap().is_some() && spare_seen.templates.lock().unwrap().is_none(), "only one build was asked: a file of the person has no other mirror");
+        unchanged(&before, &v);
+    }
+
+    #[cfg(unix)]
+    mod ctan_mirrors {
+        use super::*;
+        use crate::pdf::tex::ctan_tests::mirrors::{mirror, redirector, serve, Reply};
+
+        fn pointed_at(url: Option<String>) {
+            CTAN_AT.with(|at| *at.borrow_mut() = url);
+        }
+
+        // spec: TEX-006, EXT-273
+        #[test]
+        fn a_mirror_whose_archive_the_helper_cannot_read_is_left_for_the_next_mirror_and_the_helper_is_asked_again() {
+            let (broken, _) = serve(|| Reply::Body(b"PK this is cut off".to_vec()));
+            let (good, good_log) = mirror();
+            let (red, red_log) = redirector(vec![broken, good]);
+            pointed_at(Some(format!("{red}/macros/tuda-ci.zip")));
+            // the helper of the first try says the archive is broken, the one of the second proposes a set
+            let (first, seen_first, _d1) = saying_broken("ctan-1");
+            let (second, seen_second, _d2) = proposing("ctan-2");
+            let v = vault("imp-ctan-retry");
+            let got = run(requests(&v, What::Ctan, vec![first, second]));
+            pointed_at(None);
+            assert_eq!(got.unwrap().id, "uni-test");
+            // both got the archive as a file the host did not read, in the folder of their own run
+            assert_eq!(seen_first.input.lock().unwrap().as_slice(), ["archive"]);
+            assert_eq!(seen_second.input.lock().unwrap().as_slice(), ["archive"]);
+            let asked = seen_second.templates.lock().unwrap().clone().expect("the second helper was asked");
+            assert_eq!((asked.input, asked.single_root), (TemplateInput::Archive { file: "archive".into() }, true), "the helper steps into the folder around CTAN's archive");
+            assert!(matches!(asked.source, TemplateSource::Ctan { .. }));
+            assert_eq!((red_log.lock().unwrap().len(), good_log.lock().unwrap().len()), (2, 1), "the redirector once per try, the good mirror once");
+        }
+
+        // spec: TEX-006, EXT-273
+        #[test]
+        fn mirrors_that_all_send_broken_archives_end_the_import_with_every_mirror_named_and_the_vault_as_it_was() {
+            let (a, _) = serve(|| Reply::Body(b"PK cut".to_vec()));
+            let (b, _) = serve(|| Reply::Body(b"PK cut".to_vec()));
+            let (c, _) = serve(|| Reply::Body(b"PK cut".to_vec()));
+            let (red, red_log) = redirector(vec![a.clone(), b.clone(), c.clone()]);
+            pointed_at(Some(format!("{red}/macros/tuda-ci.zip")));
+            let v = vault("imp-ctan-all-broken");
+            let before = listing(&v);
+            let helpers: Vec<Ticket> = (0..3).map(|n| saying_broken(&format!("ctan-all-{n}")).0).collect();
+            let e = run(requests(&v, What::Ctan, helpers)).unwrap_err();
+            for m in [&a, &b, &c] {
+                assert!(e.contains(m.as_str()) && e.contains("it sent a broken archive"), "{e}");
+            }
+            assert_eq!(red_log.lock().unwrap().len(), 3, "no try beyond the three");
+            unchanged(&before, &v);
+            // with a run for the first mirror only, the second try cannot be made and the person is told why
+            let (red, _) = redirector(vec![a, b]);
+            pointed_at(Some(format!("{red}/macros/tuda-ci.zip")));
+            let (only, _, _d) = saying_broken("ctan-only");
+            let e = run(requests(&v, What::Ctan, vec![only])).unwrap_err();
+            pointed_at(None);
+            assert!(e.contains("another run"), "{e}");
+            unchanged(&before, &v);
+        }
     }
 }
 

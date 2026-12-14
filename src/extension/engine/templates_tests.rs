@@ -8,7 +8,7 @@ use super::testkit::{latex_engine, launcher as fake, Act, Script, Ticks};
 use crate::busy::Cancel;
 use crate::extension::engine::run::EngineError;
 use serde_json::{json, Value};
-use shale_source_protocol::{EngineOutcome, LatexOptions, SetSummary, TaskProgress, TemplateInput, TemplateSource, TemplatesResult};
+use shale_source_protocol::{EngineOutcome, LatexOptions, SetSummary, TaskProgress, TemplateInput, TemplateRecipe, TemplateSource, TemplatesResult};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -45,8 +45,38 @@ pub(crate) fn put_all(dir: &Path, files: &[(&str, Vec<u8>)]) {
     }
 }
 
+/// The recipe of an entry that has nothing but its name, a note and its settings.
+pub(crate) fn recipe(id: &str) -> TemplateRecipe {
+    TemplateRecipe {
+        id: id.into(),
+        name: "Uni Test".into(),
+        version: None,
+        signature: None,
+        version_class: None,
+        adapter: false,
+        copy: vec![],
+        ins: vec![],
+        wrappers: vec![],
+        kinds: vec![],
+        starters: vec![],
+        settings: "accent = \"2\"\n".into(),
+        readme: "# Uni".into(),
+        packages: vec![],
+        logo_file: None,
+        accent: None,
+    }
+}
+
 fn run() -> TemplatesRun {
-    TemplatesRun { input: TemplateInput::Archive { file: "archive".into() }, entry: Some("uni-test".into()), source: TemplateSource::Local { path: "/somewhere".into() }, name: None, imported_at: "2026-12-13".into(), single_root: true }
+    TemplatesRun {
+        input: TemplateInput::Archive { file: "archive".into() },
+        recipe: Some(recipe("uni-test")),
+        known: vec![],
+        source: TemplateSource::Local { path: "/somewhere".into() },
+        name: None,
+        imported_at: "2026-12-13".into(),
+        single_root: true,
+    }
 }
 
 pub(crate) fn done_value(summary: SetSummary) -> Value {
@@ -97,11 +127,39 @@ fn ext_273_a_done_build_gives_the_checked_set_and_the_helper_got_the_folders_and
     assert_eq!((asked.in_dir.as_str(), asked.out_dir.as_str()), (base.join("in").to_str().unwrap(), base.join("out").to_str().unwrap()));
     assert_eq!(asked.scratch_dir, base.join("scratch").to_string_lossy());
     assert_eq!((asked.entry.as_deref(), asked.single_root, asked.wall_seconds, asked.imported_at.as_str()), (Some("uni-test"), true, 600, "2026-12-13"));
+    assert_eq!(asked.recipe, Some(recipe("uni-test")), "the helper has no catalogue: the recipe of the entry is in the request");
+    assert!(asked.known.is_empty());
     assert_eq!(asked.input, TemplateInput::Archive { file: "archive".into() });
     assert_eq!(seen.input.lock().unwrap().as_slice(), ["archive"]);
     assert!(base.exists(), "the proposed set is in the run folder until it is placed");
     drop(proposed);
     assert!(!base.exists(), "the folders of the run go with the proposed set");
+}
+
+// spec: EXT-273
+#[test]
+fn ext_273_a_set_that_is_no_entry_carries_the_recipes_it_may_be_recognised_as() {
+    let (_dir, mut job, _base) = rig("templates-run-known", 600);
+    let tuda = TemplateRecipe { signature: Some("tudapub.cls".into()), ..recipe("tuda") };
+    job.run.recipe = None;
+    job.run.known = vec![tuda.clone()];
+    let files = good_files();
+    let (launcher, seen) = fake(answering(done_value(summary_of(&files)), good_files()));
+    taken(build(launcher, job, &Cancel::default(), &no_progress));
+    let asked = seen.templates.lock().unwrap().clone().expect("templates/build came");
+    assert_eq!((asked.entry, asked.recipe, asked.known), (None, None, vec![tuda]));
+}
+
+// spec: EXT-273
+#[test]
+fn ext_273_a_build_that_says_the_archive_is_broken_is_told_from_a_failed_one() {
+    let (_dir, job, base) = rig("templates-run-broken", 600);
+    let (launcher, _) = fake(answering(serde_json::to_value(TemplatesResult::broken("the zip file is damaged")).unwrap(), vec![]));
+    match build(launcher, job, &Cancel::default(), &no_progress) {
+        Err(EngineError::BrokenArchive(why)) => assert!(why.contains("the zip file is damaged"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!base.exists(), "the folders of the run are gone");
 }
 
 // spec: EXT-273

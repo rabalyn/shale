@@ -15,8 +15,8 @@ use crate::pdf::tex::sets::{KindManifest, SetMeta, SetSettings};
 use serde_json::json;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    check_set_file, check_set_id, templates_task_key, EngineOutcome, LatexOptions, SetSummary, TaskProgress, TemplateInput, TemplateSource, TemplatesBuild, TemplatesResult, MAX_SET_BYTES, MAX_SET_FILES, MAX_SET_FILE_BYTES, SET_FOLDER,
-    TEMPLATES_BUILD,
+    check_set_file, check_set_id, templates_task_key, EngineOutcome, LatexOptions, SetSummary, TaskProgress, TemplateInput, TemplateRecipe, TemplateSource, TemplatesBuild, TemplatesResult, MAX_SET_BYTES, MAX_SET_FILES, MAX_SET_FILE_BYTES,
+    SET_FOLDER, TEMPLATES_BUILD,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -29,8 +29,11 @@ const MAX_KIND_BYTES: usize = 256 * 1024;
 pub struct TemplatesRun {
     /// What the input folder holds: the archive `file`, the folder [`shale_source_protocol::INPUT_FOLDER`], or nothing.
     pub input: TemplateInput,
-    /// The id of the catalogue entry; none: the helper discovers what the files are.
-    pub entry: Option<String>,
+    /// The recipe of the catalogue entry the set is made of; none: the helper discovers what the files are. **The helper has no catalogue**: the host sends what it read from the
+    /// add-on's package (`Entry::recipe`), and `entry` of the request is its id.
+    pub recipe: Option<TemplateRecipe>,
+    /// For a set that is no entry: the recipes it may be recognised as, the first whose signature file is in its `tex/` (`catalogue::recognisable`). Empty for an entry.
+    pub known: Vec<TemplateRecipe>,
     pub source: TemplateSource,
     /// A name for a set that is no entry (a repository's name, a file's name).
     pub name: Option<String>,
@@ -93,7 +96,9 @@ pub fn build(launcher: Box<dyn Launcher>, job: TemplatesJob, cancel: &Cancel, pr
         out_dir: dirs.output().to_string_lossy().into_owned(),
         scratch_dir: scratch.to_string_lossy().into_owned(),
         input: run.input.clone(),
-        entry: run.entry.clone(),
+        entry: run.recipe.as_ref().map(|r| r.id.clone()),
+        recipe: run.recipe.clone(),
+        known: run.known.clone(),
         source: run.source.clone(),
         name: run.name.clone(),
         imported_at: run.imported_at.clone(),
@@ -126,6 +131,7 @@ fn take(value: serde_json::Value, asked: bool, folder: InputFolder) -> Result<Pr
     if asked {
         return Err(EngineError::Cancelled);
     }
+    let broken = result.broken_archive;
     match (result.outcome, result.set) {
         (EngineOutcome::Done, Some(summary)) => {
             let dir = folder.dirs().output().join(SET_FOLDER);
@@ -133,6 +139,8 @@ fn take(value: serde_json::Value, asked: bool, folder: InputFolder) -> Result<Pr
             Ok(Proposed { summary, dir, _folder: folder })
         }
         (EngineOutcome::Cancelled, _) => Err(EngineError::Cancelled),
+        // the archive could not be read as an archive: the caller may fetch another copy and ask again (EXT-273)
+        (EngineOutcome::Failed, _) if broken => Err(EngineError::BrokenArchive(first_error(&result.diagnostics, "The archive could not be read."))),
         (EngineOutcome::Limit, _) => Err(EngineError::Limit(first_error(&result.diagnostics, "The build stopped at one of its limits."))),
         // (a done build without a set, and an outcome that is none of the four, were refused by `validate`)
         _ => Err(EngineError::Failed { message: first_error(&result.diagnostics, "The template set could not be built."), diagnostics: result.diagnostics, log: None }),

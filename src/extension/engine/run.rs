@@ -77,6 +77,8 @@ pub enum EngineError {
     Failed { message: String, diagnostics: Vec<Diagnostic>, log: Option<String> },
     /// The person cancelled.
     Cancelled,
+    /// A template build: the helper could not read the archive as an archive (damaged, cut off, no archive), so another copy of it may do (EXT-273).
+    BrokenArchive(String),
     /// The wall limit passed, or the engine said it stopped at one of its limits, and the helper was ended (EXT-225).
     Limit(String),
     /// The helper's answer or its file did not pass the checks of the host (EXT-226).
@@ -87,7 +89,7 @@ impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EngineError::Missing(m) => write!(f, "{m}"),
-            EngineError::Start(why) | EngineError::Limit(why) | EngineError::Rejected(why) => write!(f, "{why}"),
+            EngineError::Start(why) | EngineError::Limit(why) | EngineError::Rejected(why) | EngineError::BrokenArchive(why) => write!(f, "{why}"),
             EngineError::Failed { message, .. } => write!(f, "{message}"),
             EngineError::Cancelled => write!(f, "Cancelled."),
         }

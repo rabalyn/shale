@@ -4,14 +4,16 @@
 //! computer. The host **fetches** (the download, its SHA-256 check, the person's file or folder) and
 //! **places**; in between the **LaTeX add-on builds** the set (EXT-273, EXT-274, #1239): the archive
 //! is put into the input folder of a helper that has no network, which unpacks it, runs docstrip when
-//! the set ships only `.dtx`/`.ins`, and lays the files and manifests out as `sets.rs` says. The host
+//! the set ships only `.dtx`/`.ins`, and lays the files and manifests out as `sets.rs` says. **The host
+//! never reads an archive**, not even CTAN's: when the helper says a mirror's archive is broken
+//! (`broken_archive`), the host fetches it from another mirror and asks again (`ctan.rs`). The host
 //! checks what the helper proposes (names, kinds of file, sizes, manifests) before it copies it next
 //! to its place in the vault and moves it into place in one step, so a vault never holds half a set.
 //! A set that is there already is updated: its folder goes to the vault's trash and the person's
 //! `settings.toml` and `logo/` are carried over. The job reports progress and can be cancelled; a
 //! cancelled or failed import leaves the vault as it was.
 
-use super::catalogue::Entry;
+use super::catalogue::{self, Entry};
 use super::ctan;
 use super::install::{download, Handle, Stage};
 use super::sets::{self, SetMeta, SetSettings, Source};
@@ -28,6 +30,23 @@ use std::time::Duration;
 
 /// The newest tuda-ci on CTAN: the redirector picks a mirror, the archive has the same layout.
 pub const CTAN_URL: &str = "https://mirrors.ctan.org/macros/latex/contrib/tuda-ci.zip";
+
+#[cfg(test)]
+thread_local! {
+    /// A test points the CTAN import at its own mirrors.
+    pub(super) static CTAN_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The address of the newest tuda-ci on CTAN: [`CTAN_URL`].
+fn ctan_url() -> String {
+    #[cfg(test)]
+    {
+        if let Some(url) = CTAN_AT.with(|at| at.borrow().clone()) {
+            return url;
+        }
+    }
+    CTAN_URL.to_string()
+}
 
 /// How long the tree lock of the vault is waited for when the set is moved into place.
 pub const TREE_WAIT: Duration = Duration::from_secs(30);
@@ -109,9 +128,10 @@ pub enum What {
 pub struct Request {
     pub vault: PathBuf,
     pub what: What,
-    /// The LaTeX add-on's build of the set (EXT-273): a ticket for its engine, made where the add-ons are. None: the add-on is not installed or not switched on, and a set that
-    /// is not Shale's own cannot be imported (EXT-275).
-    pub helper: Option<Ticket>,
+    /// The LaTeX add-on's build of the set (EXT-273): tickets for its engine, made where the add-ons are, **one per try** (a ticket is used up by one build). One is enough, except for
+    /// the newest tuda-ci from CTAN: a mirror may send a broken archive, which the helper reports and which is fetched again, so [`MIRROR_TRIES`](super::install::MIRROR_TRIES) tickets
+    /// let every mirror be tried. None: the add-on is not installed or not switched on, and a set that is not Shale's own cannot be imported (EXT-275).
+    pub helpers: Vec<Ticket>,
     /// The lock on the vault's files: the set is moved into place while it is held.
     pub tree: TreeLock,
     /// How long to wait for the lock ([`TREE_WAIT`]).
@@ -200,10 +220,22 @@ pub fn verify_sha256(bytes: &[u8], expected: &str) -> Result<(), String> {
 enum Input {
     /// An archive file of this computer (the download, or the person's file).
     Archive(PathBuf),
-    /// A folder of this computer (the unpacked CTAN archive, the person's folder).
+    /// A folder of this computer (the person's folder).
     Folder(PathBuf),
     /// Nothing: a set of TeX Live packages has nothing to fetch.
     Empty,
+}
+
+/// Why a build did not give a set: the helper could not read the archive (fetching another copy may help), or any other reason.
+enum Failure {
+    Broken(String),
+    Other(String),
+}
+
+impl From<String> for Failure {
+    fn from(why: String) -> Failure {
+        Failure::Other(why)
+    }
 }
 
 /// What was fetched, where it came from and how the helper reads it.
@@ -228,7 +260,7 @@ fn download_checked(handle: &Handle, url: &str, expected: Option<&str>, file: &P
 }
 
 /// What is to be built from, in `work`, and where it came from. The host does not read the archive: the helper does (EXT-273).
-fn fetch(req: &Request, handle: &Handle, work: &WorkDir) -> Result<Fetched, String> {
+fn fetch(req: &Request, handle: &Handle, work: &WorkDir, tries: &mut ctan::Tries) -> Result<Fetched, String> {
     let archive_file = work.path().join(ARCHIVE_NAME);
     match &req.what {
         What::Thesis => Err("the thesis set is not fetched, it is Shale's own".to_string()),
@@ -239,12 +271,10 @@ fn fetch(req: &Request, handle: &Handle, work: &WorkDir) -> Result<Fetched, Stri
             Ok(Fetched { input: Input::Archive(archive_file), source: entry.source(), name: None, single_root: entry.upstream.zip.is_none() })
         }
         What::Ctan => {
-            // (the redirector's mirrors are tried until one sends an archive that reads, so this one is unpacked here)
-            let src = work.path().join("src");
-            std::fs::create_dir(&src).map_err(|e| e.to_string())?;
-            handle.stage(Stage::Fetch);
-            ctan::fetch(handle, CTAN_URL, &archive_file, &src)?;
-            Ok(Fetched { input: Input::Folder(archive::single_root(&src)), source: Source::Ctan { url: CTAN_URL.into() }, name: None, single_root: false })
+            // (a mirror that is down is left for another; one whose archive the helper cannot read is left for another by `import`: this only downloads)
+            let url = ctan_url();
+            ctan::fetch(handle, &url, &archive_file, tries)?;
+            Ok(Fetched { input: Input::Archive(archive_file), source: Source::Ctan { url }, name: None, single_root: true })
         }
         What::Github { url, reference } => {
             let (repo, reference) = parse_github(url, reference)?;
@@ -289,8 +319,9 @@ fn stage_of(p: &TaskProgress) -> Stage {
 }
 
 /// The set the helper builds from `fetched` and the host checked (EXT-273, EXT-274): the input is put into the helper's input folder, the helper runs without network and cannot write the
-/// vault, and the proposed set stays in its output folder until the host has placed it.
-fn build(req: &Request, helper: Ticket, fetched: Fetched, handle: &Handle, notify: &dyn Fn()) -> Result<Proposed, String> {
+/// vault, and the proposed set stays in its output folder until the host has placed it. The helper has no catalogue: the recipe of the entry goes with the request, and for a set that is
+/// no entry the recipes it may be recognised as (`catalogue::recognisable`).
+fn build(req: &Request, helper: Ticket, fetched: Fetched, handle: &Handle, notify: &dyn Fn()) -> Result<Proposed, Failure> {
     let mut ticket = helper;
     handle.stage(Stage::Read);
     notify();
@@ -305,19 +336,20 @@ fn build(req: &Request, helper: Ticket, fetched: Fetched, handle: &Handle, notif
         }
         Input::Empty => TemplateInput::Empty,
     };
-    let entry = match &req.what {
-        What::Catalogue(entry) => Some(entry.id.clone()),
-        _ => None,
+    let (recipe, known) = match &req.what {
+        What::Catalogue(entry) => (Some(entry.recipe()?), Vec::new()),
+        _ => (None, catalogue::recognisable()),
     };
-    let run = TemplatesRun { input, entry, source: wire_source(&fetched.source)?, name: fetched.name, imported_at: crate::today::today_string(), single_root: fetched.single_root };
+    let run = TemplatesRun { input, recipe, known, source: wire_source(&fetched.source)?, name: fetched.name, imported_at: crate::today::today_string(), single_root: fetched.single_root };
     let token = handle.token();
     let progress = |p: &TaskProgress| {
         handle.stage(stage_of(p));
         notify();
     };
     ticket.build_templates(run, Run { cancel: &token, progress: &progress, options: Default::default() }).map_err(|e| match e {
-        EngineError::Cancelled => "cancelled".to_string(),
-        other => other.to_string(),
+        EngineError::Cancelled => Failure::Other("cancelled".to_string()),
+        EngineError::BrokenArchive(why) => Failure::Broken(why),
+        other => Failure::Other(other.to_string()),
     })
 }
 
@@ -405,13 +437,25 @@ pub fn import(mut req: Request, handle: &Handle, notify: &dyn Fn()) -> Result<Im
         tracing::info_span!("flow.tex_setup.place", peer = "vault").in_scope(|| place(&req, &out, &mut imported, handle))?;
         return Ok(imported);
     }
-    let helper = req.helper.take().ok_or("Template sets are built by the LaTeX add-on: install it and switch it on in Settings → Add-ons first.")?;
-    let fetched = tracing::info_span!("flow.tex_setup.fetch", peer = "source").in_scope(|| fetch(&req, handle, &work))?;
-    if handle.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("cancelled".into());
+    if req.helpers.is_empty() {
+        return Err("Template sets are built by the LaTeX add-on: install it and switch it on in Settings → Add-ons first.".into());
     }
-    notify();
-    let proposed = tracing::info_span!("flow.tex_setup.build", peer = "latex").in_scope(|| build(&req, helper, fetched, handle, notify))?;
+    let mut helpers = std::mem::take(&mut req.helpers).into_iter();
+    // (a build is tried again only for CTAN, whose redirector has other mirrors to fetch the archive from again when the helper cannot read the one it got)
+    let mut tries = ctan::Tries::default();
+    let proposed = loop {
+        let helper = helpers.next().ok_or("The LaTeX add-on was not given another run to try another mirror with.")?;
+        let fetched = tracing::info_span!("flow.tex_setup.fetch", peer = "source").in_scope(|| fetch(&req, handle, &work, &mut tries))?;
+        if handle.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("cancelled".into());
+        }
+        notify();
+        match tracing::info_span!("flow.tex_setup.build", peer = "latex").in_scope(|| build(&req, helper, fetched, handle, notify)) {
+            Ok(proposed) => break proposed,
+            Err(Failure::Broken(why)) if req.what == What::Ctan => tries.broken(&why)?,
+            Err(Failure::Broken(why) | Failure::Other(why)) => return Err(why),
+        }
+    };
     handle.stage(Stage::Place);
     notify();
     let set = &proposed.summary;

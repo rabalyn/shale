@@ -364,3 +364,24 @@ fn ext_273_an_archive_entry_with_a_windows_device_name_or_a_trailing_dot_or_spac
     assert_eq!(safe_path("a/console.tex").unwrap(), Path::new("a/console.tex"));
     assert_eq!(safe_path("a/com0.tex").unwrap(), Path::new("a/com0.tex"), "com0 is no device name");
 }
+
+// spec: EXT-273
+#[test]
+fn ext_273_a_damaged_archive_is_told_from_one_that_is_refused_for_what_it_holds() {
+    let d = temp("damage");
+    let ok = zip(&[z("a.txt", b"hello")]);
+    // cut off, a flipped byte, no archive: damaged
+    for bytes in [ok[..ok.len() / 2].to_vec(), b"PK this is cut off".to_vec(), b"<html>an error page</html>".to_vec(), tar_gz(&[tar_entry("a.txt", b'0', b"x")])[..20].to_vec()] {
+        let why = extract(&bytes, &d).unwrap_err();
+        assert!(is_damage(&why), "{why}");
+    }
+    // refused for what it holds: not damaged, another copy would be refused too
+    for bytes in [zip(&[z("../x", b"x")]), tar_gz(&[tar_entry("l", b'2', b"")])] {
+        let why = extract(&bytes, &d).unwrap_err();
+        assert!(!is_damage(&why), "{why}");
+    }
+    let tiny = Limits { total: 8, file: 8, entries: 4 };
+    let why = extract_with(&zip(&[z("a.txt", &[b'a'; 64])]), &d, tiny).unwrap_err();
+    assert!(!is_damage(&why), "{why}");
+    assert!(!is_damage("the archive is larger than 256 MB: refused") && !is_damage("zip64 files are not supported"));
+}

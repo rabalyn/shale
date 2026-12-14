@@ -358,15 +358,34 @@ fn tex_080_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture
     assert!(packages.contains(&"glossaries") && packages.contains(&"mitthesis") && packages.windows(2).all(|w| w[0] < w[1]), "sorted, without duplicates: {packages:?}");
 }
 
-// spec: TEX-080
+// spec: TEX-080, EXT-273
 #[test]
-fn tex_080_a_set_with_a_signature_file_is_taken_for_its_entry() {
-    let dir = test_dir::TestDir::new("recognise");
-    assert!(catalogue::recognise(&dir).is_none());
-    std::fs::write(dir.join("fancy.cls"), "x").unwrap();
-    assert!(catalogue::recognise(&dir).is_none(), "another class is no entry");
-    std::fs::write(dir.join("tudapub.cls"), "x").unwrap();
-    assert_eq!(catalogue::recognise(&dir).map(|e| e.id.as_str()), Some("tuda"));
+fn ext_273_the_recipe_of_an_entry_carries_every_field_a_set_is_made_of() {
+    let tuda = catalogue::entry("tuda").unwrap();
+    let r = tuda.recipe().unwrap();
+    assert_eq!((r.id.as_str(), r.name.as_str(), r.signature.as_deref(), r.version_class.as_deref(), r.logo_file.as_deref(), r.adapter), ("tuda", tuda.name(), Some("tudapub.cls"), Some("tudapub"), Some("tuda_logo"), false));
+    assert_eq!((r.version, r.kinds.len(), r.readme.as_str()), (tuda.version(), 11, tuda.readme_text().as_str()));
+    assert_eq!(toml::from_str::<SetSettings>(&r.settings).unwrap(), tuda.settings, "the settings go as the text a set's settings.toml has");
+    let hsh = catalogue::entry("hsh-thesis").unwrap().recipe().unwrap();
+    let accent = hsh.accent.as_ref().unwrap();
+    assert_eq!((hsh.adapter, hsh.copy.is_empty(), hsh.wrappers.len(), hsh.starters.is_empty(), accent.label.as_str(), accent.options.len()), (true, false, 1, false, "Fakultät", 7));
+    // the entry that needs docstrip from its `ins` list and one that is a TeX Live package
+    assert_eq!(catalogue::entry("tudscr").unwrap().recipe().unwrap().ins, ["tex/tudscr/tudscr.ins"]);
+    assert_eq!(catalogue::entry("mitthesis").unwrap().recipe().unwrap().packages.len(), catalogue::entry("mitthesis").unwrap().upstream.packages.len());
+    // every entry of the catalogue makes a recipe that the protocol accepts
+    for e in catalogue::entries() {
+        e.recipe().unwrap_or_else(|why| panic!("{}: {why}", e.id));
+    }
+}
+
+// spec: TEX-080, EXT-273
+#[test]
+fn ext_273_a_set_that_is_no_entry_is_recognised_from_the_recipes_of_the_entries_with_a_signature() {
+    let known = catalogue::recognisable();
+    assert_eq!(known.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["tuda"], "only an entry with a signature file can be recognised");
+    assert_eq!(known[0], catalogue::entry("tuda").unwrap().recipe().unwrap());
+    // what is sent stays within what a request may carry
+    assert!(known.len() <= shale_source_protocol::MAX_RECIPES && known.iter().map(shale_source_protocol::TemplateRecipe::text_bytes).sum::<usize>() <= shale_source_protocol::MAX_RECIPE_BYTES);
 }
 
 // spec: TEX-080

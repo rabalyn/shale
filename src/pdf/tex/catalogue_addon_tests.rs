@@ -286,7 +286,7 @@ fn ext_272_the_catalogue_is_read_from_the_add_on_while_it_is_on_and_is_empty_whi
     catalogue::refresh(&rig, &[]);
     assert!(ids().is_empty() && catalogue::packages().is_empty() && !catalogue::available());
     assert!(catalogue::missing_note().is_some_and(|n| n.contains("LaTeX add-on")));
-    assert!(catalogue::entry("alpha").is_none() && catalogue::recognise(dir.as_ref()).is_none());
+    assert!(catalogue::entry("alpha").is_none() && catalogue::recognisable().is_empty());
     // switched on again
     catalogue::refresh(&rig, &on());
     assert_eq!(ids(), ["alpha", "beta"]);

@@ -230,7 +230,7 @@ impl Compiler {
         let programs = (self.starter)(&req.latex, Arc::clone(&cancel));
         let key = templates_task_key(ID, ENGINE);
         let progress = |step: &str| self.out.notify(methods::PROGRESS, TaskProgress { key: key.clone(), label: "Building the template set".into(), step: Some(step.to_string()), cancellable: true });
-        let job = Job { req: &req, programs: &*programs, catalogue: templates::catalogue(), cancel: &cancel, deadline: Instant::now() + Duration::from_secs(req.wall_seconds), progress: &progress };
+        let job = Job { req: &req, programs: &*programs, cancel: &cancel, deadline: Instant::now() + Duration::from_secs(req.wall_seconds), progress: &progress };
         let mut done = catch_unwind(AssertUnwindSafe(|| templates::build(&job))).unwrap_or_else(|_| TemplatesResult::failed("the build of the template set stopped unexpectedly"));
         if !self.release(&call.id) {
             return Handled::Replied;

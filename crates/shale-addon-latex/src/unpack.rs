@@ -350,6 +350,13 @@ pub fn extract_with(bytes: &[u8], dest: &Path, lim: Limits) -> Result<(), String
     Ok(())
 }
 
+/// Whether the text of an error of [`extract`] says that the archive is **damaged** (cut off, a wrong checksum, a body that does not inflate, no archive at all) and not that it was refused for what
+/// it holds (a link, a name outside the folder, an encrypted file, a bomb, the limits): another copy of a damaged archive may be fine, another copy of a refused one is refused again (EXT-273).
+pub fn is_damage(why: &str) -> bool {
+    let inflate_limit = why.contains("HasMoreOutput");
+    !inflate_limit && (why.contains(" is damaged") || why.contains("cannot be unpacked (") || why.contains("neither a zip file nor a .tar.gz"))
+}
+
 /// Read the archive file `path` (a plain file of at most [`MAX_ARCHIVE_BYTES`], not a link) and unpack it into `dest`.
 pub fn extract_file(path: &Path, dest: &Path) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(path).map_err(|e| format!("the archive cannot be read ({e})"))?;

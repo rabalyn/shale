@@ -276,6 +276,26 @@ fn ext_273_templates_build_answers_done_with_the_set_in_the_output_folder_and_re
     thread.join().unwrap().unwrap();
 }
 
+// spec: EXT-273
+#[test]
+fn ext_273_templates_build_lays_the_set_out_from_the_recipe_the_request_carries() {
+    let d = TestDir::new("latex-server-templates-recipe");
+    let (mut host, thread) = helper(Fake::scripted(vec![]));
+    let mut params = templates_params(&d, "one");
+    params["entry"] = json!("fancy");
+    params["recipe"] = json!({"id": "fancy", "name": "Fancy University", "version": "abc1234", "settings": "accent = \"2\"\n", "readme": "# Fancy\n",
+        "kinds": [["thesis", "name = \"Thesis\"\n"]], "logo_file": "fancy_logo"});
+    let done: TemplatesResult = serde_json::from_value(call(&mut host, 1, TEMPLATES_BUILD, params).unwrap()).unwrap();
+    assert_eq!(done.outcome, EngineOutcome::Done, "{:?}", done.diagnostics);
+    let set = done.set.unwrap();
+    assert_eq!((set.id.as_str(), set.name.as_str(), set.kinds.as_slice(), set.logo_needed), ("fancy", "Fancy University", ["thesis".to_string()].as_slice(), true));
+    let out = d.join("one").join("out").join("set");
+    assert_eq!(std::fs::read_to_string(out.join("README.md")).unwrap(), "# Fancy\n");
+    assert!(std::fs::read_to_string(out.join("set.toml")).unwrap().contains("catalogue = \"fancy\""));
+    drop(host);
+    thread.join().unwrap().unwrap();
+}
+
 // spec: EXT-273, EXT-277
 #[test]
 fn ext_273_a_templates_request_that_makes_no_sense_is_an_error_not_a_build() {
@@ -290,9 +310,12 @@ fn ext_273_a_templates_request_that_makes_no_sense_is_an_error_not_a_build() {
     climbing["input"] = json!({"kind": "archive", "file": "../x.zip"});
     let mut relative = good_params.clone();
     relative["latex"]["tex_bin"] = json!("bin");
-    let mut no_day = good_params;
+    let mut no_day = good_params.clone();
     no_day["imported_at"] = json!("today");
-    for (n, params) in [other, extra, climbing, relative, no_day, json!({})].into_iter().enumerate() {
+    // an entry named without its recipe
+    let mut no_recipe = good_params;
+    no_recipe["entry"] = json!("fancy");
+    for (n, params) in [other, extra, climbing, relative, no_day, no_recipe, json!({})].into_iter().enumerate() {
         assert_eq!(call(&mut host, n as i64 + 1, TEMPLATES_BUILD, params).unwrap_err().code, INVALID_PARAMS, "request {n}");
     }
     assert!(!d.join("x").join("out").join("set").exists());
