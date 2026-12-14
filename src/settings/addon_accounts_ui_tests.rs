@@ -6,7 +6,7 @@
 use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::config::text::to_toml_with;
 use crate::extension::accounts::model;
-use crate::extension::app::testkit::{with_settings, Fixture, PAPER_ACCOUNTS};
+use crate::extension::app::testkit::{with_manifest, with_settings, Fixture, PAPER_ACCOUNTS};
 use crate::secret::Secret;
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
@@ -306,4 +306,14 @@ fn ext_104_the_text_boxes_of_a_table_are_wide_enough_to_read_in_a_wide_and_in_a_
             assert!(row.iter().all(|b| b.width() > 200.0), "a wide window gives the boxes the room: {boxes:?}");
         }
     }
+}
+
+// spec: EXT-284, EXT-104
+#[test]
+fn ext_284_a_chat_add_on_shows_where_its_accounts_are_managed_and_no_account_list_or_form() {
+    // (a manifest whose families name the chat events is a chat add-on, EXT-162; its accounts are the chat's)
+    let mut w = W::new("chat", with_manifest("acct-chat", "paper", "families = [\"chat_event\"]", PAPER_ACCOUNTS));
+    assert!(w.shows("Accounts of Paper") && w.shows("The accounts of Paper are managed in Settings → Paper."), "{:?}", w.hl.text);
+    assert!(!w.shows("No Paper account yet.") && !w.shows("Add account"), "the account of the settings file is not offered: {:?}", w.hl.text);
+    assert!(model::read(&w.app.cfg.addons, "paper").is_empty());
 }

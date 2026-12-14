@@ -58,6 +58,8 @@ pub struct AddonAccounts {
     pub rows: Vec<AccountRow>,
     /// This computer syncs the add-on in the open vault (EXT-105); none: no vault is open.
     pub here: Option<bool>,
+    /// A chat add-on (EXT-284): its accounts are the chat's (its accounts file and the account book), not the `[addons.<id>.accounts]` of the settings this page lists.
+    pub chat: bool,
 }
 
 /// Whether a manifest describes accounts: a schema or a credential (an add-on without either has none to draw).
@@ -578,7 +580,8 @@ impl AddonsApp {
                 })
                 .collect();
             let here = vault.map(|root| self.syncs_here(root, &shipped.id, me));
-            out.push(AddonAccounts { id: shipped.id, manifest, rows, here });
+            let chat = !crate::extension::chat::services::features(&shipped.id, Some(&manifest)).is_empty();
+            out.push(AddonAccounts { id: shipped.id, manifest, rows, here, chat });
         }
         out
     }
