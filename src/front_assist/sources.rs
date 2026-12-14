@@ -27,8 +27,11 @@ pub(super) struct Shared {
     kind: Mutex<Option<(String, Arc<Vec<KindField>>)>>,
     /// what the list that is open read from the disk: which list, where its word starts and the names with their hints (a list that
     /// has no match is read again by the editor on every frame; the disk is read once for it)
-    disk: Mutex<Option<(&'static str, usize, Arc<Vec<(String, String)>>)>>,
+    disk: Mutex<Option<(&'static str, usize, DiskNames)>>,
 }
+
+/// The names a list read from the disk, with their hints.
+type DiskNames = Arc<Vec<(String, String)>>;
 
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -44,7 +47,7 @@ impl Shared {
     }
 
     /// The names `read` gives for the list `what` whose word starts at `start`: read once while that list stays open.
-    fn from_disk(&self, what: &'static str, start: usize, read: impl FnOnce() -> Vec<(String, String)>) -> Arc<Vec<(String, String)>> {
+    fn read_once(&self, what: &'static str, start: usize, read: impl FnOnce() -> Vec<(String, String)>) -> DiskNames {
         let mut disk = locked(&self.disk);
         if let Some((_, _, names)) = disk.as_ref().filter(|(w, at, _)| *w == what && *at == start) {
             return names.clone();
@@ -204,7 +207,7 @@ impl Source for Values {
         }
         match key.as_str() {
             "order" => self.order(text, start),
-            "latex-template" => self.0.shared.from_disk("latex-template", start, || tex::pairs(&self.0.root)).iter().map(|(pair, name)| candidate(pair, name.clone())).collect(),
+            "latex-template" => self.0.shared.read_once("latex-template", start, || tex::pairs(&self.0.root)).iter().map(|(pair, name)| candidate(pair, name.clone())).collect(),
             "bibliography" => self.bibliographies(),
             _ => match fixed_values(&key) {
                 Some(words) => words.iter().map(|w| candidate(w, String::new())).collect(),
@@ -240,7 +243,7 @@ impl Values {
     /// natural order of the reading order. One folder is read, when the list opens.
     fn order(&self, text: &str, start: usize) -> Vec<Candidate> {
         let listed: HashSet<String> = properties(&closed_flow(text, start)).into_iter().filter(|(k, _)| k == "order").flat_map(|(_, v)| v).map(|v| v.trim().to_string()).collect();
-        let names = self.0.shared.from_disk("order", start, || {
+        let names = self.0.shared.read_once("order", start, || {
             let mut names = siblings(&self.0.root, &self.0.rel);
             names.sort_by(|a, b| crate::pdf::book::natural_cmp(a, b));
             names.into_iter().map(|n| (n, String::new())).collect()

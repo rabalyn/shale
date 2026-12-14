@@ -120,7 +120,7 @@ fn texts(text: &str) -> String {
     fn walk(s: &Shape, out: &mut String) {
         match s {
             Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-            Shape::Text(t) => out.push_str(&t.galley.text()),
+            Shape::Text(t) => out.push_str(t.galley.text()),
             _ => {}
         }
     }

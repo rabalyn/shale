@@ -12,7 +12,7 @@ use crate::pdf::export::ExportOptions;
 use crate::pdf::export_fonts::Made;
 use crate::theme;
 use crate::vault::Vault;
-use eframe::egui::{self, Id, Key, Modifiers, Sense, Ui};
+use eframe::egui::{self, Modifiers, Sense, Ui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -313,7 +313,7 @@ impl BookExport {
                             let row = ui.horizontal(|ui| {
                                 ui.add_space(l.depth as f32 * 14.0);
                                 if movable {
-                                    let grip = ui.dnd_drag_source(Id::new(("order-grip", n)), n, |ui| ui.label("⠿")).response;
+                                    let grip = ui.dnd_drag_source(ui.make_persistent_id(("order-grip", n)), n, |ui| ui.label("⠿")).response;
                                     rec(&format!("order:{n}:grip"), grip.on_hover_text("Drag to move among the entries of the folder"));
                                 }
                                 let mine = selected.as_ref().is_some_and(|(p, name)| *p == l.parent && *name == l.name);
@@ -323,7 +323,7 @@ impl BookExport {
                                 }
                             });
                             // a handle dragged here lands on this line
-                            let zone = ui.interact(row.response.rect, Id::new(("order-drop", n)), Sense::hover());
+                            let zone = ui.interact(row.response.rect, ui.make_persistent_id(("order-drop", n)), Sense::hover());
                             if movable && zone.dnd_hover_payload::<usize>().is_some() {
                                 ui.painter().hline(row.response.rect.x_range(), row.response.rect.bottom(), egui::Stroke::new(2.0, theme::palette().accent));
                             }
@@ -333,7 +333,7 @@ impl BookExport {
                         }
                     });
                     if movable && selected.is_some() {
-                        let (up, down) = ui.input_mut(|i| (i.consume_key(Modifiers::ALT, Key::ArrowUp), i.consume_key(Modifiers::ALT, Key::ArrowDown)));
+                        let (up, down) = ui.input_mut(|i| (i.consume_key(Modifiers::ALT, egui::Key::ArrowUp), i.consume_key(Modifiers::ALT, egui::Key::ArrowDown)));
                         acts.by = if up {
                             -1
                         } else if down {

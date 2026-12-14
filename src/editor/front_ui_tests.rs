@@ -6,6 +6,7 @@ use super::*;
 use crate::front_assist::Hub;
 use crate::search_form::vocab::Vocab;
 use egui::Event;
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 fn key(key: Key) -> Event {

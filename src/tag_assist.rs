@@ -183,8 +183,6 @@ impl Source for Tags<'_> {
 /// What a template note adds to the lists and to the text (#1207, EDIT-295 to EDIT-298). The `templates` feature supplies it
 /// (a feature is not named from here), and the window sets it for a note below `templates/notes/` ([`TemplateLists::set`]).
 pub(crate) trait TemplateAid {
-    /// the vault the note is in
-    fn root(&self) -> &std::path::Path;
     /// the lists of a template note, one [`Source`] each: they are mutually exclusive by where the cursor is
     fn sources(&self) -> Vec<&dyn Source>;
     /// the `{{…}}` in `window` of `text` that are no placeholder (EDIT-298), as byte ranges of `text`

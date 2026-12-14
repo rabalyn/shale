@@ -372,3 +372,7 @@ pub fn footnote_texts(text: &str) -> std::collections::HashMap<String, String> {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "blocks_tests.rs"]
+mod tests;

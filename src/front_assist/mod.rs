@@ -45,21 +45,16 @@ impl Hub {
     /// The help of the note `rel` of the vault at `root`.
     pub(crate) fn aid(&self, root: &Path, rel: &Path) -> Arc<dyn TemplateAid> {
         let ctx = Ctx { root: root.to_path_buf(), rel: rel.to_path_buf(), shared: self.shared.clone() };
-        Arc::new(Aid { root: root.to_path_buf(), keys: Keys(ctx.clone()), values: Values(ctx) })
+        Arc::new(Aid { keys: Keys(ctx.clone()), values: Values(ctx) })
     }
 }
 
 struct Aid {
-    root: std::path::PathBuf,
     keys: Keys,
     values: Values,
 }
 
 impl TemplateAid for Aid {
-    fn root(&self) -> &Path {
-        &self.root
-    }
-
     fn sources(&self) -> Vec<&dyn Source> {
         Vec::from([&self.keys as &dyn Source, &self.values])
     }

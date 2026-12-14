@@ -337,7 +337,7 @@ fn edit_158_a_quote_in_a_callout_body_stays_a_quote_of_its_depth_in_every_export
     let q = |depth, text: &str| QuoteLine { depth, text: text.to_string() };
     let blocks = parse(note);
     assert!(matches!(blocks.first(), Some(Block::CalloutStart { .. })), "{blocks:?}");
-    assert_eq!(blocks[1], Block::Para(vec!["body".to_string()]));
+    assert_eq!(blocks[1], Block::Para(vec!["body".into()]));
     assert_eq!(blocks[2], Block::Quote(vec![q(1, "Am Freitag"), q(2, "tiefer")]), "{blocks:?}");
     assert!(matches!(blocks[3], Block::CalloutEnd(_)), "{blocks:?}");
 }
