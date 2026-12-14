@@ -287,6 +287,7 @@ pub(crate) mod ignore_ui;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;
+mod latex_engine;
 mod lfs_convert;
 mod link_preview;
 mod mail;
@@ -354,6 +355,8 @@ mod template_event_people_tests;
 mod template_merge;
 mod template_people;
 pub(crate) mod templates;
+#[cfg(test)]
+mod templates_catalogue_tests;
 mod tex_newdoc;
 mod tex_setup;
 mod thesis_bar;
@@ -3627,8 +3630,14 @@ impl ShaleApp {
         let board = d.book.as_ref().is_some_and(|b| b.board);
         let bibliography = self.vdata.settings.bibliography.clone();
         let installing = self.tex.task.as_ref().filter(|t| t.kind == crate::pdf::tex::settings_ui::TaskKind::Packages).map(|t| t.handle.progress().text());
+        let addon = self.tex.latex.as_ref().err().cloned();
         let tex = d.tex.as_mut()?;
         tex.status = status;
+        tex.addon = addon;
+        if let Some(id) = tex.open_addon_asked.take() {
+            // the button of the note of the missing add-on was pressed (EXT-275)
+            self.open_addon_page(&id, None);
+        }
         tex.vault_bibliography = !bibliography.trim().is_empty();
         (tex.managed, tex.missing) = (managed, missing);
         tex.needs = if board { crate::pdf::tex::engine::BOARD_NEEDS.iter().map(|n| n.to_string()).collect() } else { vec![] };
@@ -3669,6 +3678,8 @@ impl ShaleApp {
             Some(Err(why)) => return Err(format!("No TeX can be used: {why}")),
             None => return Err("Shale is still looking for a TeX: try again in a moment".into()),
         };
+        // the add-on makes the PDF; without it nothing starts and the dialog shows the note (EXT-275)
+        let addon = self.tex.latex.clone().map_err(|note| latex_engine::missing_text(&note))?;
         let text = self.note_text(&d.rel);
         let column = self.editor_column(&d.rel);
         // the fonts the window knows and the vault's own choice (TEX-059)
@@ -3700,7 +3711,7 @@ impl ShaleApp {
             }
         };
         let ctx = ctx.clone();
-        if !tex.start(&busy, engine, doc, move || ctx.request_repaint()) {
+        if !tex.start(&busy, engine, addon, doc, move || ctx.request_repaint()) {
             return Err("Another LaTeX export is still running".into());
         }
         self.remember_export_engine(true, d);
@@ -4478,7 +4489,7 @@ impl ShaleApp {
         self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
-        self.tex.poll(&ctx);
+        self.tex_tick(&ctx);
         self.git_tick(&ctx);
         self.update_tick(&ctx);
         self.release_notes_tick();

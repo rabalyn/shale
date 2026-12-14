@@ -182,7 +182,7 @@ to the saved one. The dialog also says when something is wrong with the book's p
 `order:`, `latex-template:`, a title page's `subtitle:` and the like but is not its folder's note (the button **Make
 it the folder's note** adds `folder-note: true`), or a `bibliography:` that names a file the vault does not
 have (it lists the `.bib` files that are there). The export runs in the background, with **Cancel**.
-The dialog can also write the book through a LaTeX template (below).
+The dialog can also write the book through a LaTeX template (below). The LaTeX engine is the LaTeX add-on: without it the dialog says so and a button opens its page ([[Add-ons]]).
 The default path is `<vault>/exports/<folder name>.pdf`.
 
 Nothing has to be renamed: a folder prints as a book when it follows this convention.
@@ -309,7 +309,8 @@ Settings → LaTeX.
    anything. A bar shows the progress, **Cancel** stops it and removes what was downloaded. On
    Linux and macOS the installer needs `perl`; a computer without it is told so in words before anything is
    downloaded.
-2. **Templates.** Every entry of the template catalogue is a choice, with a line about what it is, where it
+2. **Templates.** Every entry of the template catalogue (it comes with the LaTeX add-on: without that add-on installed and
+   switched on the list is empty and says so) is a choice, with a line about what it is, where it
    comes from and its licence: **TU Darmstadt (tuda-ci)** is the recommended one (the version Shale was
    tested with, its checksum is checked), then the Hochschule Hannover (thesis and slides), the
    FH Hagenberg, DHBW Mannheim, kaobook, the Universität Stuttgart, TU Dortmund, TU Dresden and the MIT thesis.
@@ -466,7 +467,8 @@ templates/tex/tuda/
 source, number of document kinds and the state of the logo (and "department logo: department_logo.png"
 when there is one), and has these buttons:
 
-- The **Template catalogue** has an **Import …** button for every entry, one-click sets whose files
+- The **Template catalogue** comes with the LaTeX add-on (the list is empty and says so while the add-on is not installed or
+  not switched on) and has an **Import …** button for every entry, one-click sets whose files
   Shale fetches at a fixed version (a commit) when you press it, and never ships: the Hochschule
   Hannover (**Abschlussarbeit** and **Folien**, in the colour and with the logo of your faculty), the FH
   Oberösterreich in Hagenberg, DHBW Mannheim (iodhbwm), kaobook, the Universität Stuttgart (cover and
@@ -480,10 +482,13 @@ when there is one), and has these buttons:
   ([tuda-ci](https://github.com/tudace/tuda_latex_templates), 11 kinds: publication, report,
   exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet and
   announcement). It downloads the version Shale was tested with (4.06, a fixed commit whose
-  checksum is checked: a different file is refused), makes the class files with docstrip using your
-  TeX, and puts the finished set into the vault in one step. Every entry is imported the same way (and
+  checksum is checked: a different file is refused). Shale downloads it, and then the **LaTeX** add-on
+  (Settings → Add-ons) builds the set in its sandbox, without a network connection: it reads the archive,
+  makes the class files with docstrip using your TeX, and lays the files out. Shale checks what the add-on
+  made and puts the finished set into the vault in one step. Every entry is imported the same way (and
   **Update set** fetches the same entry again). A progress bar shows where it is, and
-  **Cancel** stops it; a cancelled or failed import leaves the vault as it was.
+  **Cancel** stops it; a cancelled or failed import leaves the vault as it was. Without the LaTeX add-on
+  (not installed or switched off) these imports are not possible; Shale's own thesis set below needs no add-on.
 - **Import thesis templates (KOMA-Script)** imports Shale's own set "Thesis (KOMA-Script)" for people
   outside the TU Darmstadt: two kinds, **Thesis (book)** (`scrbook`) and **Thesis (report)** (`scrreprt`),
   made with the KOMA-Script classes that every TeX Live has. Nothing is downloaded (the files are part of
@@ -496,9 +501,9 @@ when there is one), and has these buttons:
 - **Import from GitHub…** takes a repository address (`https://github.com/owner/repository`) and
   optionally a branch, tag or commit. **Import from file or folder…** takes the path of a `.zip` or
   `.tar.gz` file or of a folder. Shale does not know the document kinds of such a set: it imports the
-  files and says so; the kinds must be added by hand (see below). Archives are read by Shale itself
-  and anything that could write outside the set's folder (`..`, absolute paths, links) refuses the
-  whole archive.
+  files and says so; the kinds must be added by hand (see below). Archives are read by the LaTeX add-on
+  in its sandbox, and anything that could write outside the set's folder (`..`, absolute paths, links)
+  refuses the whole archive, as does an archive that would unpack to far more than its own size.
 - **Update set** imports the set again from where it came from. The old folder of the set is
   moved to the vault's `.trash` (so changes you made by hand to a class or a kind are not lost),
   the new files are put in place, and your `settings.toml` and your logos are kept.

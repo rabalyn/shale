@@ -202,6 +202,10 @@ impl Validate for Manifest {
         crate::v1::check_sinks(&self.sinks)?;
         crate::v1::check_importers(&self.importers)?;
         crate::v1::check_engines(&self.engines)?;
+        crate::v1::check_engine_programs(&self.capabilities, &self.engines)?;
+        if let Some(c) = &self.catalogue {
+            c.validate()?;
+        }
         if let Some(a) = &self.account_schema {
             a.validate()?;
             // (a row action is an action of this manifest, EXT-104)
@@ -411,6 +415,7 @@ mod tests {
             importers: vec![],
             engines: vec![],
             templates: vec![],
+            catalogue: None,
             links: vec![],
             default_enabled: false,
             name: None,

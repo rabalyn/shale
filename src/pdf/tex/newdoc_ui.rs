@@ -14,6 +14,8 @@ pub enum Act {
     Create,
     Cancel,
     SetUp,
+    /// The button of the note of the missing LaTeX add-on: the window opens its page (EXT-275).
+    OpenAddon,
 }
 
 /// Show the dialog; what a button asked for.
@@ -24,6 +26,11 @@ pub fn show(ctx: &Context, w: &mut Wizard) -> Option<Act> {
 }
 
 fn body(ui: &mut Ui, w: &mut Wizard, act: &mut Option<Act>) {
+    if let Some(note) = w.addon.clone() {
+        if crate::pdf::export_dialog::engine_note_row(ui, &note, "latex-addon", true, &mut |_, r| r) {
+            *act = Some(Act::OpenAddon);
+        }
+    }
     if w.sets.is_empty() {
         crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → LaTeX → Template sets.");
         if ui.button("Set up…").on_hover_text("The guided setup imports the templates").clicked() {

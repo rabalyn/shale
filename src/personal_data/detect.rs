@@ -147,7 +147,7 @@ mod tests {
         line(s).into_iter().map(|h| h.kind).collect()
     }
 
-    // spec: SITE-090
+    // spec: SITE-090, SITE-100
     #[test]
     fn the_detectors_find_what_they_name_and_leave_dates_and_plain_numbers_alone() {
         assert_eq!(kinds("write to ada.lovelace@example.org today"), [Kind::Email]);

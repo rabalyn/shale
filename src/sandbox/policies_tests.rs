@@ -61,11 +61,11 @@ fn sec_060_the_export_to_a_word_file_reads_the_vault_and_its_work_folder_and_wri
 fn sec_060_ffmpeg_and_ffprobe_read_the_one_file_and_write_nothing_and_the_recorder_writes_in_the_folder_of_its_clip() {
     let dir = test_dir::TestDir::new("policy-media");
     let video = dir.join("clips/a.mp4");
-    let m = media(Path::new("/usr/bin/ffmpeg"), &video);
+    let m = media(Path::new("/usr/bin/ffmpeg"), &video, MediaRun::Playback);
     assert!(m.read.contains(&video) && reads(&m, "/usr"));
     assert!(!m.read.contains(&dir.join("clips")), "only the file, not its folder");
     assert_eq!(writes(&m), [Path::new("/dev/null")]);
-    assert!(!m.network && is_clean(&m) && m.budget == Budget::default(), "a long clip may play for hours: no CPU budget");
+    assert!(!m.network && is_clean(&m) && m.budget.cpu_secs.is_none(), "a long clip may play for hours: no CPU budget");
     let out = dir.join("out");
     let r = recorder(Path::new("/usr/bin/ffmpeg"), &out);
     assert_eq!(writes(&r), [Path::new("/dev/null"), out.as_path()]);
@@ -214,7 +214,7 @@ fn sec_060_a_folder_allowed_for_a_stand_in_is_gone_from_the_policies_built_after
     assert!(pandoc_query(Path::new("/usr/bin/pandoc")).write.contains(&folder), "while the guard lives");
     drop(guard);
     assert!(!pandoc_query(Path::new("/usr/bin/pandoc")).write.contains(&folder), "after it, no policy has the folder");
-    assert!(!media(Path::new("/usr/bin/ffmpeg"), &dir.join("a.mp4")).write.contains(&folder));
+    assert!(!media(Path::new("/usr/bin/ffmpeg"), &dir.join("a.mp4"), MediaRun::Probe).write.contains(&folder));
 }
 
 // spec: SEC-060, SEC-062
@@ -227,7 +227,7 @@ fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
     assert!(pandoc_query(p).unix_sockets.is_empty(), "pandoc, asked a question");
     assert!(pandoc_import(p, Path::new("a.docx"), f, w, d).unix_sockets.is_empty(), "pandoc, import");
     assert!(pandoc_export(p, v, &[], w, d).unix_sockets.is_empty(), "pandoc, export");
-    assert!(media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4")).unix_sockets.is_empty(), "ffmpeg and ffprobe");
+    assert!(media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4"), MediaRun::Probe).unix_sockets.is_empty(), "ffmpeg and ffprobe");
     assert!(recorder(Path::new("/usr/bin/ffmpeg"), w).unix_sockets.is_empty(), "the recorder");
     // gpg talks to gpg-agent over a socket, in a throw-away home too; asking gpgconf a question does not
     let dir = test_dir::TestDir::new("policy-sockets");
@@ -253,7 +253,7 @@ fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
 #[cfg(target_os = "linux")]
 mod real {
     use super::*;
-    use crate::pdf::tex::proc::{self, Run};
+    use crate::proc_run::{self, Run};
 
     fn landlock() -> bool {
         if !crate::sandbox::available() {
@@ -288,7 +288,7 @@ mod real {
         let mut cmd = crate::program::confined(program, policy);
         cmd.args(args).current_dir(cwd);
         private_home(&mut cmd, cwd);
-        proc::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap()
+        proc_run::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap()
     }
 
     /// A picture, as the PNG bytes.
@@ -389,11 +389,11 @@ mod real {
             cmd.args(&args).stdin(std::process::Stdio::null());
             cmd.output().unwrap()
         };
-        let mut open = media(&ffmpeg, &list);
+        let mut open = media(&ffmpeg, &list, MediaRun::Probe);
         open.read.push(canary.clone());
         let free = go(&open);
         assert!(free.status.success() && free.stdout.len() > 1000, "the control run follows the list: {}", String::from_utf8_lossy(&free.stderr));
-        let closed = go(&media(&ffmpeg, &list));
+        let closed = go(&media(&ffmpeg, &list, MediaRun::Probe));
         assert!(!closed.status.success(), "{}", String::from_utf8_lossy(&closed.stderr));
         assert!(closed.stdout.is_empty() || closed.stdout.len() < 100, "no sound of the file came out: {} bytes", closed.stdout.len());
     }
@@ -423,7 +423,7 @@ mod real {
             cmd.args([work.join("note.md").as_os_str(), "-s".as_ref(), "-t".as_ref(), "plain".as_ref(), "-o".as_ref(), out.as_os_str()]).current_dir(&work);
             private_home(&mut cmd, &own);
             cmd.env("XDG_DATA_HOME", data_home);
-            let run = proc::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap();
+            let run = proc_run::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap();
             (run, std::fs::read_to_string(&out).unwrap_or_default())
         };
         // control: with the person's folder readable and named, pandoc uses the template there
@@ -442,7 +442,7 @@ mod real {
         let out = work.join("ref.docx");
         let mut cmd = crate::program::confined(&pandoc, &pandoc_query(&pandoc));
         cmd.args(["--print-default-data-file", "reference.docx"]).env("XDG_DATA_HOME", &xdg).current_dir(&work);
-        let printed = proc::run_to_file(cmd, std::fs::File::create(&out).unwrap(), Duration::from_secs(60), None).unwrap();
+        let printed = proc_run::run_to_file(cmd, std::fs::File::create(&out).unwrap(), Duration::from_secs(60), None).unwrap();
         assert!(printed.success() && std::fs::read(&out).unwrap().starts_with(b"PK"), "{printed:?}");
     }
 
@@ -708,4 +708,25 @@ fn ext_069_a_helper_does_not_read_the_volumes_folder_of_macos() {
     let kept = without_volumes(read);
     assert!(!kept.iter().any(|r| r == Path::new("/Volumes")));
     assert!(kept.iter().any(|r| r == Path::new("/System")) && kept.iter().any(|r| r == Path::new("/Users/ann/bin")), "everything else stays: {kept:?}");
+}
+
+// spec: MEDIA-032
+#[test]
+fn media_032_a_probe_and_a_thumbnail_have_a_cpu_budget_and_every_run_an_address_space_budget_and_no_file() {
+    for run in [MediaRun::Probe, MediaRun::Thumbnail] {
+        let b = media_budget(run);
+        assert_eq!(b.cpu_secs, Some(MEDIA_ONE_SHOT_CPU_SECS), "{run:?}");
+        assert_eq!(MEDIA_ONE_SHOT_CPU_SECS, 10);
+        assert_eq!(b.address_space, Some(4 << 30), "{run:?}");
+        assert_eq!(b.file_size, Some(0), "{run:?}");
+    }
+    let play = media_budget(MediaRun::Playback);
+    assert_eq!(play.cpu_secs, None, "a playback has no CPU limit");
+    assert_eq!(play.address_space, Some(8 << 30));
+    assert_eq!(play.file_size, Some(0));
+    for run in [MediaRun::Probe, MediaRun::Thumbnail, MediaRun::Playback] {
+        let p = media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4"), run);
+        let want = media_budget(run);
+        assert_eq!((p.budget.cpu_secs, p.budget.file_size, p.budget.address_space), (want.cpu_secs, want.file_size, want.address_space), "{run:?}");
+    }
 }

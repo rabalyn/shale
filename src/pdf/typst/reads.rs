@@ -21,7 +21,7 @@ pub struct Reads<'a> {
     pub vault: Option<(&'a Vault, &'a Path)>,
 }
 
-/// The file a picture `target` of the note `rel` names, as the book export and the single note export both look it up (PDF-049): the
+/// The file a picture `target` of the note `rel` names, as the book export and the single note export both look it up (PDF-050): the
 /// way the links of the note are resolved (a name anywhere in the vault, a path from its root or from the note's folder), else the path
 /// from the note's own folder. None when the note has no folder to try. Nothing is opened: [`vault_file`] vets the result.
 pub fn picture_abs(vault: &Vault, rel: Option<&Path>, target: &str) -> Option<PathBuf> {

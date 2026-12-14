@@ -447,15 +447,15 @@ mod fake {
     use super::*;
     use crate::pdf::tex::compile_tests::fake::{script, Fake};
 
-    /// A LuaLaTeX that records what a compile gives it: the search path, what is in the work
-    /// folder (a copy of the logo it finds there), and makes a PDF.
+    /// A LuaLaTeX that records what a compile gives it: the search path (the add-on's helper makes it, EXT-276), what is in each folder of it and a copy of the logo it finds there, and
+    /// makes a PDF.
     fn recording_lualatex(f: &Fake) {
         let st = f.state();
         script(
             &f.dir.join("bin"),
             "lualatex",
             &format!(
-                "S='{}'\nenv > \"$S/env\"\nls > \"$S/ls\"\nfor l; do last=$l; done\nstem=${{last%.tex}}\ncp \"$last\" \"$S/main.tex\"\nif [ -f mylogo.pdf ]; then cp mylogo.pdf \"$S/logo-seen.pdf\"; fi\necho ok > \"$stem.log\"\necho '%PDF-1.5 fake' > \"$stem.pdf\"",
+                "S='{}'\nenv > \"$S/env\"\n: > \"$S/ls\"\nrm -f \"$S/logo-seen.pdf\"\nfor d in $(echo \"$TEXINPUTS\" | tr ':' ' '); do d=${{d%//}}; ls \"$d\" >> \"$S/ls\" 2>/dev/null; if [ -f \"$d/mylogo.pdf\" ]; then cp \"$d/mylogo.pdf\" \"$S/logo-seen.pdf\"; fi; done\nfor l; do last=$l; done\nstem=${{last%.tex}}\ncp \"$last\" \"$S/main.tex\"\necho ok > \"$stem.log\"\necho '%PDF-1.5 fake' > \"$stem.pdf\"",
                 st.display()
             ),
         );
@@ -467,19 +467,25 @@ mod fake {
         std::env::split_paths(v).collect()
     }
 
-    // spec: TEX-007, TEX-026
+    /// The options of a compile with the LaTeX add-on in process, for the TeX of the fake.
+    fn through_the_add_on(f: &Fake) -> Options {
+        Options { compiler: crate::pdf::tex::test_addon::compiler(&f.dir.join("engine-data"), &f.engine()), ..Options::default() }
+    }
+
+    // spec: TEX-007, TEX-026, EXT-276
     #[test]
-    fn a_compile_against_a_set_searches_its_tex_and_logo_folders_and_a_missing_logo_is_a_placeholder_in_the_work_folder() {
+    fn a_compile_against_a_set_searches_its_tex_and_logo_folders_and_a_missing_logo_is_a_placeholder_next_to_main_tex() {
         let f = Fake::new("set-compile");
         recording_lualatex(&f);
         let v = vault("set-compile");
         let dir = make_set(&v, "mine", META, &[("article", MINIMAL_KIND)]);
         let set = read_set("mine", &dir).unwrap();
-        let out = compile_with_set(&f.engine(), &set, "page.tex", "\\documentclass{my}", &[("extra.bib", b"@book{}")], Options::default()).unwrap();
+        let out = compile_with_set(&set, "\\documentclass{my}", &[("extra.bib", b"@book{}")], &through_the_add_on(&f)).unwrap();
         assert!(out.output.pdf.starts_with(b"%PDF") && out.placeholder_logo);
-        assert_eq!(texinputs(&f), [dir.join("tex//"), PathBuf::new()], "the set's tex folder, then TeX's own; no logo folder yet");
+        let search = texinputs(&f);
+        assert!(search.len() == 3 && search[0].ends_with("set/tex") && search[1].ends_with("in") && search[2].as_os_str().is_empty(), "the set's tex folder, the input folder, then TeX's own; no logo folder yet: {search:?}");
         let ls = f.get("ls");
-        assert!(ls.lines().any(|l| l == "mylogo.pdf") && ls.lines().any(|l| l == "extra.bib") && ls.lines().any(|l| l == "page.tex"), "{ls}");
+        assert!(ls.lines().any(|l| l == "mylogo.pdf") && ls.lines().any(|l| l == "extra.bib") && ls.lines().any(|l| l == "main.tex"), "{ls}");
         assert_eq!(f.get("main.tex"), "\\documentclass{my}");
         assert_eq!(std::fs::read(f.state().join("logo-seen.pdf")).unwrap(), placeholder_logo_pdf(), "the class finds the placeholder");
         assert!(!dir.join("logo").exists(), "the placeholder is never written into the vault");
@@ -488,14 +494,17 @@ mod fake {
         std::fs::write(&logo, a_pdf()).unwrap();
         choose_logo(&v, &set, &logo).unwrap();
         let set = read_set("mine", &dir).unwrap();
-        let out = compile_with_set(&f.engine(), &set, "page.tex", "x", &[], Options::default()).unwrap();
+        let out = compile_with_set(&set, "x", &[], &through_the_add_on(&f)).unwrap();
         assert!(!out.placeholder_logo);
-        assert_eq!(texinputs(&f), [dir.join("tex//"), dir.join("logo//"), PathBuf::new()]);
-        assert!(!f.get("ls").lines().any(|l| l == "mylogo.pdf"), "no placeholder next to the real logo: {}", f.get("ls"));
+        let search = texinputs(&f);
+        assert!(search.len() == 4 && search[0].ends_with("set/tex") && search[1].ends_with("set/logo") && search[2].ends_with("in"), "{search:?}");
+        assert_eq!(std::fs::read(f.state().join("logo-seen.pdf")).unwrap(), a_pdf(), "the real logo is found, no placeholder next to it");
         // a set that needs no logo gets none
         let plain = read_set("mine", &make_set(&v, "plain", &META.replace("logo_file = \"mylogo\"\n", ""), &[])).unwrap();
-        assert!(!compile_with_set(&f.engine(), &plain, "page.tex", "x", &[], Options::default()).unwrap().placeholder_logo);
+        assert!(!compile_with_set(&plain, "x", &[], &through_the_add_on(&f)).unwrap().placeholder_logo);
         assert!(!f.get("ls").lines().any(|l| l == "mylogo.pdf"));
+        // the files of the set were linked into the folder of the compile and never changed
+        assert!(dir.join("tex").is_dir() && dir.join("logo").join("mylogo.pdf").is_file());
     }
 
     // spec: TEX-026
@@ -507,11 +516,11 @@ mod fake {
         f.put("exit", "1");
         let v = vault("set-fail");
         let set = read_set("mine", &make_set(&v, "mine", META, &[])).unwrap();
-        let e = compile_with_set(&f.engine(), &set, "page.tex", "x", &[], Options::default()).unwrap_err();
-        assert!(e.problems.iter().any(|p| p.text() == "class my is missing"), "{e}");
+        let e = compile_with_set(&set, "x", &[], &through_the_add_on(&f)).unwrap_err();
+        assert!(e.problems.iter().any(|p| p.text() == "class my is missing" && p.missing.as_deref() == Some("my.cls")), "{e}");
         // names that cannot be written (a main file that exists twice) are errors, not panics
-        let e = compile_with_set(&f.engine(), &set, "page.tex", "x", &[("page.tex", b"again")], Options::default()).unwrap_err();
-        assert!(e.headline.contains("page.tex could not be written"), "{e}");
+        let e = compile_with_set(&set, "x", &[("main.tex", b"again")], &through_the_add_on(&f)).unwrap_err();
+        assert!(e.headline.contains("could not be put together"), "{e}");
     }
 }
 

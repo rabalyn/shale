@@ -185,6 +185,7 @@ mod keys;
 mod keys_sources_tests;
 mod keys_ui;
 mod known_vaults;
+mod latex_engine;
 mod layout;
 mod limits;
 mod link_assist;
@@ -323,6 +324,7 @@ mod start_dialog_tests;
 mod stitch;
 #[cfg(test)]
 mod stitch_tests;
+mod svg_safe;
 mod syntax;
 #[cfg(test)]
 mod tab_keys_ui_tests;

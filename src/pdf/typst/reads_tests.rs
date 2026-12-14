@@ -119,9 +119,9 @@ fn picture_vault(tag: &str) -> (TestDir, crate::vault::Vault) {
     (dir, vault)
 }
 
-// spec: PDF-049
+// spec: PDF-050
 #[test]
-fn pdf_049_a_picture_is_found_like_a_link_of_the_note_by_name_anywhere_in_the_vault_else_next_to_the_note() {
+fn pdf_050_a_picture_is_found_like_a_link_of_the_note_by_name_anywhere_in_the_vault_else_next_to_the_note() {
     let (dir, vault) = picture_vault("typst-picture-abs");
     let boards = dir.path().join("z_media").join("screenshots").join("boards.png");
     assert_eq!(reads::picture_abs(&vault, Some(std::path::Path::new("Boards.md")), "boards.png").map(|p| p.canonicalize().unwrap()), Some(boards.canonicalize().unwrap()), "by its name, from another folder");
@@ -133,9 +133,9 @@ fn pdf_049_a_picture_is_found_like_a_link_of_the_note_by_name_anywhere_in_the_va
     assert_eq!(reads::picture_abs(&vault, None, "none.png"), None);
 }
 
-// spec: PDF-049
+// spec: PDF-050
 #[test]
-fn pdf_049_a_single_note_with_a_picture_in_another_folder_exports_with_typst() {
+fn pdf_050_a_single_note_with_a_picture_in_another_folder_exports_with_typst() {
     let (dir, vault) = picture_vault("typst-picture-folder");
     let note = std::fs::read_to_string(dir.path().join("Boards.md")).unwrap();
     let opts = crate::pdf::export::ExportOptions { typst: Some("thesis"), engine: Some(super::test_engine::fresh()), ..crate::pdf::export::ExportOptions::for_note() };

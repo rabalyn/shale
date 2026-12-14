@@ -6,7 +6,7 @@
 
 use super::check::Staged;
 use super::kind::InstallKind;
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self, Ending};
 use crate::unpack::{self as archive, Limits};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -206,7 +206,7 @@ fn run_op(op: &Op, cancel: &AtomicBool) -> Result<(), String> {
         Op::Run { program, args } => {
             let mut c = crate::program::unconfined(program, crate::program::Why::InstallsShale);
             c.args(args);
-            let run = proc::run(c, RUN_TIMEOUT, Some(cancel), |_| {}).map_err(|e| format!("could not run {program} ({e})"))?;
+            let run = proc_run::run(c, RUN_TIMEOUT, Some(cancel), |_| {}).map_err(|e| format!("could not run {program} ({e})"))?;
             match run.ending {
                 Ending::Cancelled => Err("cancelled".into()),
                 Ending::TimedOut => Err(format!("{program} took too long and was stopped")),

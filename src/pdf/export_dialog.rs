@@ -473,19 +473,27 @@ fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui
 /// switched on without the click, and the export stays off until the add-on is there.
 fn engine_note(ui: &mut Ui, d: &mut ExportDialog, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
     let Some(missing) = d.typst_missing.clone() else { return };
-    let args = [("name", missing.name.as_str())];
+    if engine_note_row(ui, &missing, "typst-addon", false, rec) {
+        d.open_addon_asked = Some(missing.addon);
+    }
+}
+
+/// The note of an engine add-on that is missing (`note`) and its button, whose control is recorded as `id`; whether the button was pressed. The words are the ones of EXT-187
+/// with the add-on's name: `latex` says that it is the note of the LaTeX add-on, which Typst's words do not fit (EXT-275).
+pub fn engine_note_row(ui: &mut Ui, note: &EngineNote, id: &str, latex: bool, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) -> bool {
+    let args = [("name", note.name.as_str())];
     // (the keys are written out where they are asked for: tests/i18n_keys.rs reads them there)
-    let (note, button) = if missing.off {
-        (crate::i18n::tr_args("engine-off-note", &args), crate::i18n::tr_args("engine-off-button", &args))
-    } else {
-        (crate::i18n::tr_args("engine-missing-note", &args), crate::i18n::tr_args("engine-missing-button", &args))
+    let (text, button) = match (note.off, latex) {
+        (true, false) => (crate::i18n::tr_args("engine-off-note", &args), crate::i18n::tr_args("engine-off-button", &args)),
+        (false, false) => (crate::i18n::tr_args("engine-missing-note", &args), crate::i18n::tr_args("engine-missing-button", &args)),
+        (true, true) => (crate::i18n::tr_args("latex-off-note", &args), crate::i18n::tr_args("engine-off-button", &args)),
+        (false, true) => (crate::i18n::tr_args("latex-missing-note", &args), crate::i18n::tr_args("engine-missing-button", &args)),
     };
     ui.horizontal_wrapped(|ui| {
-        crate::theme::problem(ui, note);
-        if rec("typst-addon", crate::clickable::pointer(ui.button(button))).clicked() {
-            d.open_addon_asked = Some(missing.addon.clone());
-        }
-    });
+        crate::theme::problem(ui, text);
+        rec(id, crate::clickable::pointer(ui.button(button))).clicked()
+    })
+    .inner
 }
 
 /// The lines under the template list for a template of the catalogue (TYP-012): what it is, what installing it downloads and the button;

@@ -88,7 +88,7 @@ fn export_kind(vault: &crate::vault::Vault, set: &SetInfo, kind_id: &str, kind: 
     };
     let _ = std::fs::write(out.join(format!("{name}.tex")), &doc.tex);
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    match compile_with_set(&container_engine(&mounted_root()), set, "main.tex", &doc.tex, &owned, patient()) {
+    match compile_with_set(set, &doc.tex, &owned, &patient(&container_engine(&mounted_root()))) {
         Ok(compiled) => {
             let pdf = compiled.output.pdf;
             let _ = std::fs::write(out.join(format!("{name}.pdf")), &pdf);

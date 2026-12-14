@@ -811,6 +811,13 @@ pub(super) struct Writer<'a> {
     pub(super) warnings: Vec<String>,
 }
 
+/// What became of a PDF embed: drawn, the export was cancelled while drawing it, or nothing was drawn.
+enum PdfEmbed {
+    Shown,
+    Stopped,
+    NotShown,
+}
+
 impl<'a> Writer<'a> {
     pub(super) fn new(title: &str, opts: &'a ExportOptions) -> Self {
         let [w, h] = opts.page_size();
@@ -840,6 +847,55 @@ impl<'a> Writer<'a> {
             thesis: None,
             warnings: Vec::new(),
         }
+    }
+    /// A PDF embedded on its own line: its pages are drawn one at a time (PDF-045); the pages left when the time of the
+    /// document runs out are said in a warning (PDF-048).
+    fn pdf_embed(&mut self, rel: &Path, t: &Path, abs: &Path, ask: &markdown::EmbedAsk, ref_w: f32, caption: Option<&str>) -> PdfEmbed {
+        if let Ok(data) = crate::pdf::view::read_pdf(abs) {
+            // `#page=3` is that page alone, and `#height=400` its height (PDF-045); the pages are drawn
+            // one at a time, so only one is in memory
+            let (skip, take) = ask.page.map_or((0, 40), |p| (p.saturating_sub(1), 1));
+            // the caption below a labelled figure goes after its last page
+            let mut below = self.take_float_below();
+            let mut drawn = false;
+            let mut stopped = false;
+            let mut doc = crate::pdf::render_limits::DocBudget::exporting();
+            let mut given = 0;
+            let shown = crate::pdf::view::render_each(data, skip, take, 2.0, &mut doc, |n, count, img| {
+                given += 1;
+                if self.stopped() {
+                    stopped = true;
+                    return false;
+                }
+                if let Some(rgba) = rgba_of(&img) {
+                    // the editor shows its pages rendered at 1.5; these are at 2.0
+                    let size = self.page_size(crate::embed_size::pdf_page_asked(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w, ask.height));
+                    let last = n + 1 == count;
+                    if last {
+                        self.put_float_below(below.take());
+                    }
+                    self.image(&rgba, size, caption.filter(|_| last));
+                    drawn = true;
+                }
+                true
+            });
+            if stopped {
+                return PdfEmbed::Stopped;
+            }
+            // the time of the document ran out: the pages left are said in a warning, not dropped without a word (PDF-048)
+            if let (Ok(total), Some(crate::pdf::render_limits::Stop::Time)) = (&shown, doc.stopped()) {
+                let planned = take.min(total - skip.min(total.saturating_sub(1)));
+                let left = planned - given;
+                self.warnings.push(format!("{}: {left} {} of {} were left out: the time budget for this PDF ran out", crate::vault::rel_to_string(rel), if left == 1 { "page" } else { "pages" }, t.display()));
+                if below.is_some() {
+                    self.put_float_below(below.take());
+                }
+            }
+            if shown.is_ok() || drawn {
+                return PdfEmbed::Shown;
+            }
+        }
+        PdfEmbed::NotShown
     }
     /// Whether Cancel was asked for: the layout stops before the next picture.
     fn stopped(&self) -> bool {
@@ -1377,38 +1433,13 @@ impl<'a> Writer<'a> {
                         i += 1;
                         continue;
                     } else if crate::pdf::view::is_pdf(&t) {
-                        if let Ok(data) = crate::pdf::view::read_pdf(&abs) {
-                            // `#page=3` is that page alone, and `#height=400` its height (PDF-045); the pages are drawn
-                            // one at a time, so only one is in memory
-                            let (skip, take) = ask.page.map_or((0, 40), |p| (p.saturating_sub(1), 1));
-                            // the caption below a labelled figure goes after its last page
-                            let mut below = self.take_float_below();
-                            let mut drawn = false;
-                            let mut stopped = false;
-                            let shown = crate::pdf::view::render_each(data, skip, take, 2.0, crate::limits::PDF_RENDER_BUDGET, |n, count, img| {
-                                if self.stopped() {
-                                    stopped = true;
-                                    return false;
-                                }
-                                if let Some(rgba) = rgba_of(&img) {
-                                    // the editor shows its pages rendered at 1.5; these are at 2.0
-                                    let size = self.page_size(crate::embed_size::pdf_page_asked(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w, ask.height));
-                                    let last = n + 1 == count;
-                                    if last {
-                                        self.put_float_below(below.take());
-                                    }
-                                    self.image(&rgba, size, caption.as_deref().filter(|_| last));
-                                    drawn = true;
-                                }
-                                true
-                            });
-                            if stopped {
-                                return places;
-                            }
-                            if shown.is_ok() || drawn {
+                        match self.pdf_embed(rel, &t, &abs, &ask, ref_w, caption.as_deref()) {
+                            PdfEmbed::Shown => {
                                 i += 1;
                                 continue;
                             }
+                            PdfEmbed::Stopped => return places,
+                            PdfEmbed::NotShown => {}
                         }
                     }
                 }
@@ -2486,6 +2517,23 @@ pub(crate) mod tests {
         assert_eq!(images("![[doc.pdf#page=2]]\n") * 3, all, "one page");
         assert_eq!(images("![[doc.pdf#page=3&height=60]]\n") * 3, all, "the height changes the size, not the page");
         assert_eq!(images("![[doc.pdf#page=9]]\n") * 3, all, "a page after the last is the last");
+    }
+
+    // spec: PDF-048
+    #[test]
+    fn pdf_048_an_export_that_runs_out_of_time_for_a_pdf_says_how_many_pages_it_left_out() {
+        let (v, _d) = vault();
+        let export = || export_note_until(&v, Path::new("Start here.md"), "![[doc.pdf]]\n", &ExportOptions::for_note(), None).unwrap();
+        let whole = export();
+        assert!(!whole.warnings.iter().any(|w| w.contains("left out")), "{:?}", whole.warnings);
+        // a document with no time: not one of its three pages starts
+        crate::pdf::render_limits::EXPORT_TIME.set(Some(std::time::Duration::ZERO));
+        let cut = export();
+        crate::pdf::render_limits::EXPORT_TIME.set(None);
+        let says: Vec<_> = cut.warnings.iter().filter(|w| w.contains("doc.pdf") && w.contains("time budget")).collect();
+        assert_eq!(says.len(), 1, "{:?}", cut.warnings);
+        assert!(says[0].contains("3 pages"), "{says:?}");
+        assert!(image_sizes(&cut.bytes).len() < image_sizes(&whole.bytes).len());
     }
 
     // spec: LINK-024

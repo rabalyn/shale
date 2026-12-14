@@ -6,9 +6,10 @@
 //! cancels; nothing is remembered, so the next file, and the same file again, ask again.
 
 use super::attach::{size_words, Link};
+use crate::chat::composer::BoxRef;
 use crate::chat::state::files::Stage;
 use crate::chat::state::ChatState;
-use crate::chat::{ChatRef, Encryption};
+use crate::chat::Encryption;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
 
@@ -21,11 +22,11 @@ fn put(ui: &mut Ui, named: &mut Vec<(String, Rect)>, name: &str, text: RichText)
     named.push((name.into(), l.rect));
 }
 
-/// The chips of a room's box (CHAT-524): a file that will go after the text, with its name, kind and size and a cross to
+/// The chips of a box (CHAT-524), of its own text only; a box that takes no file shows none (#1299): a file that will go after the text, with its name, kind and size and a cross to
 /// take it out, and a link that cannot be a file, in red, with the reason (it goes as the plain text of its name).
-pub fn chips(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) {
+pub fn chips(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(String, Rect)>) {
     let pal = theme::palette();
-    let items: Vec<(usize, Link)> = st.composer.links(chat).iter().enumerate().map(|(i, r)| (i, r.link.clone())).collect();
+    let items: Vec<(usize, Link)> = st.composer.links(b).iter().enumerate().map(|(i, r)| (i, r.link.clone())).collect();
     let mut remove = None;
     for (i, link) in items {
         ui.horizontal_wrapped(|ui| match &link {
@@ -52,7 +53,7 @@ pub fn chips(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(S
         });
     }
     if let Some(i) = remove {
-        st.composer.remove_link(chat, i);
+        st.composer.remove_link(b, i);
     }
 }
 

@@ -3,8 +3,10 @@
 # A test folder is made with `test_dir::TestDir::new(tag)`, never listed here. What is listed is
 # production code that makes a unique name at run time and test data that is not a path.
 src/broker/peer.rs | assert_eq!(peer_pid(&ours).unwrap(), std::process::id() | test data: a process ID compared with the kernel's answer, not a path
-src/broker/peer.rs | assert_eq!(check(&ours, std::process::id()) | test data: a process ID given to the peer check, not a path
+src/broker/peer.rs | assert_eq!(check(&ours, std::process::id(), | test data: a process ID given to the peer check, not a path
 src/broker/peer.rs | Some(std::process::id()), "the child's parent | test data: a process ID compared with the parent, not a path
+src/broker/afunix.rs | WSADuplicateSocketW(self.0, std::process::id(), | production: the process a duplicated socket is made for (this process), not a path
+src/broker/afunix.rs | assert_eq!(a.peer_pid().unwrap(), std::process::id() | test data: a process ID compared with the peer's answer, not a path
 src/broker/tests.rs | e.set_peer(std::process::id()) | test data: the process ID of the allowed peer, not a path
 src/broker/tests.rs | write_peer(&mut parent_in, std::process::id()) | test data: the process ID sent to the broker, not a path
 src/calendar/dialog.rs | @shale", std::process::id() | production: the UID of a new event
@@ -20,7 +22,7 @@ src/mail/env_tests.rs | Shale job031 test | test data: a subject on the real ser
 src/mail/gpg.rs | let path = root.join(format!("{:x}-{n:x}-{nanos:x}", std::process::id())) | production: the private folder of one gpg call
 src/program/brokered.rs | root.join(format!("{}-{}", std::process::id() | production: the private folder of one broker endpoint
 src/work_dir.rs | let dir = root.join(format!("{}-{}-{nanos}", std::process::id() | production: the build folder of one compile
-src/pdf/tex/compile.rs | let to = folder.join(format!("{}-{}-{stem}.log", std::process::id() | production: the kept log of a failed compile
+src/pdf/tex/compile.rs | let to = folder.join(format!("{}-{}-main.log", std::process::id() | production: the kept log of a failed compile
 src/pdf/tex/compile_tests.rs | n.starts_with(&format!("{}-", std::process::id())) | test of the production log name above, not a test folder
 src/secrets/keychain.rs | format!("shale-test-{tag}-{}", std::process::id()) | test data: the name of an entry in the real keychain, not a path
 src/secrets/wincred.rs | format!("shale-test-{tag}-{}", std::process::id()) | test data: the name of an entry in the credential manager, not a path

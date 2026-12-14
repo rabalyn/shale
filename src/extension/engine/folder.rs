@@ -40,6 +40,11 @@ impl RunDirs {
     pub fn output(&self) -> PathBuf {
         self.base.join("out")
     }
+
+    /// The writable scratch folder of a `latex` compile (EXT-269), next to the other two: the aux files, the log, the reruns and the copy of the font cache.
+    pub fn scratch(&self) -> PathBuf {
+        self.base.join("scratch")
+    }
 }
 
 /// What the preparation of a folder did, counted (EXT-223).
@@ -76,6 +81,7 @@ pub struct InputFolder {
     prepared: Prepared,
     linker: Linker,
     fonts: usize,
+    scratch: bool,
 }
 
 impl InputFolder {
@@ -85,7 +91,21 @@ impl InputFolder {
         for dir in [dirs.input(), dirs.output()] {
             fs::create_dir_all(&dir).map_err(|e| io::Error::new(e.kind(), format!("{} could not be made ({e})", dir.display())))?;
         }
-        Ok(InputFolder { run, dirs, prepared: Prepared::default(), linker: hard_link, fonts: 0 })
+        Ok(InputFolder { run, dirs, prepared: Prepared::default(), linker: hard_link, fonts: 0, scratch: false })
+    }
+
+    /// This folder with the writable scratch folder of a `latex` compile (EXT-269) made next to the input and output folders; it is removed with them. When it cannot be made the
+    /// whole run folder is removed.
+    pub fn with_scratch(mut self) -> io::Result<InputFolder> {
+        let dir = self.dirs.scratch();
+        fs::create_dir_all(&dir).map_err(|e| io::Error::new(e.kind(), format!("{} could not be made ({e})", dir.display())))?;
+        self.scratch = true;
+        Ok(self)
+    }
+
+    /// The scratch folder of this run, when it has one (a `latex` compile).
+    pub fn scratch(&self) -> Option<PathBuf> {
+        self.scratch.then(|| self.dirs.scratch())
     }
 
     /// The same, with `linker` making the links: a test of the copy fallback and of a volume that does not link.
@@ -127,7 +147,9 @@ impl InputFolder {
     /// A file the host writes itself: `main.typ`, `refs.bib`.
     pub fn put_text(&mut self, rel: &str, bytes: &[u8]) -> Result<(), String> {
         let path = self.place(rel)?;
-        crate::fsutil::create_new(&path, bytes).map_err(|e| e.to_string())?;
+        // (the folder is the run's own and goes with it: no temporary name, no sync of the file and its folder, which a durable write costs at every compile; a file that is there is refused)
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| format!("{rel}: {e}"))?;
+        io::Write::write_all(&mut file, bytes).map_err(|e| format!("{rel}: {e}"))?;
         self.prepared.written += 1;
         Ok(())
     }
@@ -221,5 +243,15 @@ pub struct Confinement {
 impl Confinement {
     pub fn of(dirs: &RunDirs) -> Confinement {
         Confinement { capabilities: shale_source_protocol::Capabilities::default(), read: vec![dirs.input()], write: vec![dirs.output()] }
+    }
+
+    /// The sandbox of a `latex` engine (EXT-269): as [`Confinement::of`], and the helper also writes the scratch folder and reads `tex` (the TeX program folder and the TeX trees,
+    /// read-only, from [`crate::pdf::tex::confine::engine_read`]). The capabilities stay empty: `programs` of the manifest means these read paths and nothing else (EXT-267), and the
+    /// network stays off.
+    pub fn latex(dirs: &RunDirs, tex: Vec<PathBuf>) -> Confinement {
+        let mut c = Confinement::of(dirs);
+        c.read.extend(tex);
+        c.write.push(dirs.scratch());
+        c
     }
 }
