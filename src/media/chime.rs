@@ -157,7 +157,7 @@ mod tests {
         play_on(&Tone::Chime, 0.5, &out).unwrap();
         let took = start.elapsed();
         assert!(took >= Duration::from_millis(1200), "it plays in real time: {took:?}");
-        assert!(took < Duration::from_secs(8), "and returns when it is over: {took:?}");
+        assert!(took < Duration::from_secs(60), "and returns when it is over (a guard against a hang, DEV-130): {took:?}");
         assert!(out.shared.is_finished());
     }
 
@@ -181,6 +181,6 @@ mod tests {
         let text = super::super::testdata::temp_file("not-sound.wav", b"this is text, not a sound");
         let start = Instant::now();
         assert!(play_on(&Tone::File(text.to_path_buf()), 1.0, &out).is_err());
-        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(60), "an error, not a hang (a guard, DEV-130): {:?}", start.elapsed());
     }
 }

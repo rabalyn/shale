@@ -99,7 +99,7 @@ impl Rig {
         }
         executable(&dir.join("bin/ui-env.sh"), FAKE_UI_ENV);
         for stack in ["mail", "caldav", "forgejo"] {
-            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $*\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\"|\"reset $FAKE_RESET_FAILS\") exit 1 ;; esac\n[ \"$1\" != oauth-token ] || echo '{{\"refresh_token\":\"fake-refresh\",\"access_token\":\"fake-access\"}}'\n"));
+            executable(&dir.join(format!("bin/{stack}.sh")), &format!("#!/usr/bin/env bash\necho \"{stack} $*\" >> \"$FAKE_LOG\"\ncase \"$1 {stack}\" in \"up $FAKE_UP_FAILS\"|\"reset $FAKE_RESET_FAILS\") exit 1 ;; esac\n[ \"$1\" != add-key ] || echo \"dir $SHALE_UI_SERVER_DIR\" >> \"$FAKE_LOG\"\n[ \"$1\" != oauth-token ] || echo '{{\"refresh_token\":\"fake-refresh\",\"access_token\":\"fake-access\"}}'\n"));
         }
         // the engine: `ps --filter label=com.docker.compose.project=<project>` names a container when running/<project> exists
         executable(
@@ -187,7 +187,7 @@ impl Rig {
 
     /// The calls of the stack stand-ins, in order: `mail up`.
     fn stack_calls(&self) -> Vec<String> {
-        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ") && !l.starts_with("seed ") && !l.starts_with("answer ") && !l.starts_with("links: ")).collect()
+        self.log().into_iter().filter(|l| !l.starts_with("ui-env ") && !l.starts_with("vault ") && !l.starts_with("seed ") && !l.starts_with("answer ") && !l.starts_with("links: ") && !l.starts_with("dir ")).collect()
     }
 
     fn report(&self, file: &str) -> String {
@@ -557,6 +557,24 @@ fn dev_106_a_request_runs_the_prepared_command_of_its_stack_in_order_and_the_ans
     assert!(rig.report("alpha.server.log").contains("== server:change-it (caldav change-event work Server lunch Lunch moved)"));
 }
 
+// spec: DEV-170
+#[test]
+fn dev_170_the_forgejo_add_key_command_gets_the_folder_of_the_windows_requests_and_no_other_stack_may_ask_for_it() {
+    let rig = Rig::new("server-add-key");
+    rig.conf("one", "[alpha]\nsteps = waitfor:@A|server:reg\nspec = AAA-001\nstacks = forgejo\nreset = yes\nserver = reg forgejo add-key\nenv = HOME=/server/home\n");
+    rig.mode("alpha", "request:reg");
+    let out = rig.run(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(rig.stack_calls(), ["forgejo up", "forgejo add-key", "forgejo reset"]);
+    assert_eq!(answers(&rig), ["answer 1 reg: ok/"]);
+    // the command runs on the host: it is told the host's folder (the one mounted at /server), not the container's path
+    let dir = rig.log().into_iter().find_map(|l| l.strip_prefix("dir ").map(str::to_string)).expect("the command was told the folder");
+    assert!(dir.contains("server-") && dir != "/server", "{dir}");
+    // a verb the table does not list is an error before anything runs
+    rig.conf("one", "[alpha]\nsteps = server:reg\nspec = AAA-001\nstacks = forgejo\nreset = yes\nserver = reg forgejo reset\n");
+    assert_eq!(rig.run(&["--list"]).status.code(), Some(2));
+}
+
 // spec: DEV-106
 #[test]
 fn dev_106_a_command_that_fails_is_answered_failed_with_its_exit_code_and_output() {
@@ -665,7 +683,7 @@ fn dev_106_every_mistake_in_a_server_key_or_step_is_exit_2_with_file_and_line() 
 #[test]
 fn dev_106_the_table_of_commands_is_one_line_and_the_runner_and_the_app_count_the_same_number() {
     let script = std::fs::read_to_string(root().join("scripts/ui-tests.sh")).unwrap();
-    assert!(script.contains("SERVER_VERBS=\"caldav:change-event\"\n"), "the table of verbs is one line, easy to review");
+    assert!(script.contains("SERVER_VERBS=\"caldav:change-event forgejo:add-key\"\n"), "the table of verbs is one line, easy to review");
     let live = std::fs::read_to_string(root().join("src/script_live.rs")).unwrap();
     assert!(script.contains("MAX_SERVER_CALLS=20 ") && live.contains("MAX_SERVER_CALLS: u32 = 20;"), "app and runner count the same number");
 }

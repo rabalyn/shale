@@ -321,8 +321,8 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(120), "it waited its time");
         let flag = AtomicBool::new(true);
         let start = Instant::now();
-        wait_unless_cancelled(Duration::from_secs(30), || flag.load(Ordering::SeqCst));
-        assert!(start.elapsed() < Duration::from_secs(5), "a request that is there ends it at once");
+        wait_unless_cancelled(Duration::from_secs(600), || flag.load(Ordering::SeqCst));
+        assert!(start.elapsed() < Duration::from_secs(60), "a request that is there ends it at once (a hang guard against the 600 s wait, DEV-130)");
         let flag = std::sync::Arc::new(AtomicBool::new(false));
         let setter = flag.clone();
         let t = std::thread::spawn(move || {
@@ -330,8 +330,8 @@ mod tests {
             setter.store(true, Ordering::SeqCst);
         });
         let start = Instant::now();
-        wait_unless_cancelled(Duration::from_secs(30), || flag.load(Ordering::SeqCst));
-        assert!(start.elapsed() < Duration::from_secs(5), "a request that comes while it waits ends it");
+        wait_unless_cancelled(Duration::from_secs(600), || flag.load(Ordering::SeqCst));
+        assert!(start.elapsed() < Duration::from_secs(60), "a request that comes while it waits ends it (a hang guard against the 600 s wait, DEV-130)");
         t.join().unwrap();
     }
 

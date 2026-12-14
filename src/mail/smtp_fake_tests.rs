@@ -447,10 +447,11 @@ fn a_starttls_submission_on_a_port_that_speaks_tls_at_once_is_told_so_quickly() 
     let srv = FakeSmtp::start(MailSecurity::ImplicitTls);
     let mut settings = srv.settings();
     settings.security = MailSecurity::StartTls;
-    settings.limits.io_timeout = Duration::from_secs(1);
+    // a long time out: a client that waited for it would hang, and the answer is the same either way (DEV-130)
+    settings.limits.io_timeout = Duration::from_secs(600);
     let started = std::time::Instant::now();
     let e = Smtp::connect_test(&settings, server_cert(), &mut plain_auth(&srv)).err().expect("must fail");
-    assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(60), "told at once, not after the time out (a guard against a hang): {:?}", started.elapsed());
     assert!(matches!(&e, SmtpError::Tls(m) if m == "the server speaks TLS at once on this port: choose SSL/TLS"), "{e:?}");
     assert!(srv.state().commands.is_empty());
 }

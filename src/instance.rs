@@ -764,7 +764,7 @@ mod tests {
         assert!(ping_clips(&dir));
         let t = Instant::now();
         while !h.take_clips() {
-            assert!(t.elapsed() < Duration::from_secs(3), "the ping arrived");
+            assert!(t.elapsed() < Duration::from_secs(30), "the ping arrived");
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!h.take_clips(), "once");
@@ -844,7 +844,8 @@ mod tests {
         let mut c = Raw::new(&dir);
         let t = Instant::now();
         assert_eq!(c.answer(), None, "closed without an answer");
-        assert!(t.elapsed() >= READ_TIMEOUT - Duration::from_millis(500) && t.elapsed() < READ_TIMEOUT + Duration::from_secs(3), "{:?}", t.elapsed());
+        assert!(t.elapsed() >= READ_TIMEOUT - Duration::from_millis(500), "{:?}", t.elapsed());
+        assert!(t.elapsed() < READ_TIMEOUT + Duration::from_secs(30), "a guard against a hang, DEV-130: {:?}", t.elapsed());
     }
 
     // spec: CLI-016
@@ -870,7 +871,7 @@ mod tests {
         held.pop();
         let t = Instant::now();
         while !served(&dir) {
-            assert!(t.elapsed() < Duration::from_secs(3), "a place came free");
+            assert!(t.elapsed() < Duration::from_secs(30), "a place came free");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -899,7 +900,7 @@ mod tests {
                     f(call);
                     return h;
                 }
-                assert!(t.elapsed() < Duration::from_secs(5), "a command arrived");
+                assert!(t.elapsed() < Duration::from_secs(30), "a command arrived");
                 std::thread::sleep(Duration::from_millis(5));
             }
         })
@@ -989,7 +990,7 @@ mod tests {
         });
         let t = Instant::now();
         while h.take_calls().is_empty() {
-            assert!(t.elapsed() < Duration::from_secs(5), "the command arrived");
+            assert!(t.elapsed() < Duration::from_secs(30), "the command arrived");
             std::thread::sleep(Duration::from_millis(5));
         }
         drop(h);

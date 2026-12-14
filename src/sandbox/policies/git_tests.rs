@@ -76,6 +76,29 @@ fn sec_060_git_reads_what_the_variables_of_the_person_name_and_the_programs_of_i
     assert!(has(&r.read, &key) && has(&r.read, &dir.join("keys").join("hosts")), "the key and known_hosts file that Shale's ssh command names: {:?}", r.read);
 }
 
+// spec: SYNC-110
+#[test]
+fn sync_110_git_reads_the_certificate_files_the_person_names_for_a_server_with_a_ca_of_their_own() {
+    let dir = test_dir::TestDir::new("policy-git-ca");
+    let (info, path, file, folder) = (dir.join("ca").join("one.crt"), dir.join("ca").join("hashed"), dir.join("ca").join("two.crt"), dir.join("ca").join("dir"));
+    let env = move |name: &str| match name {
+        "GIT_SSL_CAINFO" => Some(info.clone().into_os_string()),
+        "GIT_SSL_CAPATH" => Some(path.clone().into_os_string()),
+        "SSL_CERT_FILE" => Some(file.clone().into_os_string()),
+        "SSL_CERT_DIR" => Some(folder.clone().into_os_string()),
+        "HOME" => Some(OsString::from("relative-home")),
+        _ => None,
+    };
+    let temp = dir.join("tmp");
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &dir.join("v"), git_dirs: &[], temp: &temp, env: &env };
+    for p in [local(&run), remote(&run, &Remote::Web(3443))] {
+        for named in ["one.crt", "hashed", "two.crt", "dir"] {
+            assert!(has(&p.read, &dir.join("ca").join(named)), "{named} is read: {:?}", p.read);
+        }
+        assert!(!has(&p.write, &dir.join("ca")), "and only read");
+    }
+}
+
 // spec: SEC-060
 #[test]
 fn sec_060_git_remote_operations_use_the_network_to_the_remotes_port_and_read_ssh_files() {

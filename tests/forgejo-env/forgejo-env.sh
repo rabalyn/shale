@@ -1,7 +1,8 @@
 #!/bin/sh
 # Helper for Shale's Forgejo test environment (SYNC-066): a real Forgejo (SQLite) on 127.0.0.1:13000 with a
 # seeded administrator. Usage: ./forgejo-env.sh up | down | reset | status | logs
-#   up      start the container, wait until it answers, make the administrator and the seeded repository (the first time)
+#   up      make the test CA and certificate (setup-certs.sh), start Forgejo and its TLS front, wait until both answer, make the
+#           administrator and the seeded repository (the first time)
 #   down    stop and remove the container (the data stays in the volume)
 #   reset   down, and delete the volumes too (the next up makes a fresh Forgejo, with its seeded repository again)
 #   status  show the container
@@ -11,6 +12,13 @@
 #                        git-lfs and curl; the jobs run in it, no nested containers); a running runner is replaced
 #   job-log <owner/repo> print the log of the Actions jobs of that repository (needs zstd)
 #   runner-down          stop and remove the runner (down and reset do it too)
+#   add-key              what the person does on the server's web page "SSH keys": registers the public key that a window of the UI tests made
+#                        for the account `shale` (DEV-170, #1034). It reads the one file
+#                        $SHALE_UI_SERVER_DIR/home/.ssh/shale_*.pub (the folder of the window's requests, tests/ui/README.md) and takes
+#                        nothing from the command line; the file must be one line `ssh-ed25519 <base64> [comment]`, else exit 2.
+#                        Exit 1 when the server does not take it. It takes the machine-wide lock like `up`.
+# TLS (DEV-170, #1034): next to the plain port 13000 (the env tests) a front of httpd answers HTTPS on 127.0.0.1:13443 (`forgejo:3443` in the
+# UI tests' fence) with a certificate of the stack's own test CA (certs/ca.crt, git-ignored, made by setup-certs.sh; never trust it elsewhere).
 # The account: user `shale`, password `shale-forgejo-test-1` (a test account of a throw-away server that listens
 # on 127.0.0.1 only; the tests make their own tokens through the API). The seeded repository (DEV-109, #962): the private
 # `shale/ui-sync` with two commits on `main`, each one note: `Alpha.md` ("A note on the server"), then `Second.md`
@@ -31,7 +39,7 @@ else
   exit 1
 fi
 
-URL=http://127.0.0.1:13000
+URL=${SHALE_FORGEJO_ENV_URL:-http://127.0.0.1:13000} # a test of add-key names a stand-in server
 USER_NAME=shale
 USER_PASSWORD=shale-forgejo-test-1
 
@@ -47,7 +55,7 @@ wait_http() {
 }
 
 # no container started below may keep the lock's file descriptor (7): a daemon that outlived the script would hold the lock
-case "${1:-}" in up|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
+case "${1:-}" in up|down|reset|add-key) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
 
 # api_json <method> <path> <json>: one call of the API as the administrator; fails unless the answer is 2xx
 api_json() {
@@ -72,9 +80,17 @@ seed_repo() {
 
 case "${1:-}" in
   up)
+    ./setup-certs.sh
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
     shale_env_limited "${COMPOSE%% *}" shale-forgejo-env $COMPOSE -f compose.yaml up -d 7>&-
     wait_http 120 || { echo "Forgejo did not come up on $URL (see: $0 logs)" >&2; exit 1; }
+    # the TLS front answers with the stack's own CA (a front that does not is a stack that cannot serve the UI tests' HTTPS scenarios)
+    i=0
+    until curl -q -sf -o /dev/null --cacert certs/ca.crt --resolve forgejo:13443:127.0.0.1 https://forgejo:13443/api/healthz 2>/dev/null; do
+      i=$((i + 1))
+      [ "$i" -lt 60 ] || { echo "the TLS front did not answer on 127.0.0.1:13443 (see: $0 logs)" >&2; exit 1; }
+      sleep 1
+    done
     # the administrator, once (a second run finds it and goes on)
     if ! curl -q -sf -o /dev/null -u "$USER_NAME:$USER_PASSWORD" "$URL/api/v1/user"; then
       $COMPOSE -f compose.yaml exec -T forgejo forgejo admin user create --admin --username "$USER_NAME" --password "$USER_PASSWORD" --email shale@example.test --must-change-password=false 7>&-
@@ -109,11 +125,34 @@ case "${1:-}" in
     command -v zstd >/dev/null || { echo "zstd is not installed on this machine (the job logs are zstd files)" >&2; exit 1; }
     $COMPOSE -f compose.yaml exec -T forgejo sh -c "cat /var/lib/gitea/actions_log/$2/*/*.log.zst" | zstd -dc
     ;;
+  add-key)
+    # the public key a window made (DEV-170): one regular file of a fixed place, one line of a fixed shape, nothing from the command line
+    [ $# -eq 1 ] || { echo "usage: $0 add-key (takes no arguments; reads \$SHALE_UI_SERVER_DIR/home/.ssh/shale_*.pub)" >&2; exit 2; }
+    dir=${SHALE_UI_SERVER_DIR:-}
+    [ -n "$dir" ] && [ -d "$dir/home/.ssh" ] || { echo "no key: \$SHALE_UI_SERVER_DIR/home/.ssh is not there" >&2; exit 1; }
+    found=0
+    for f in "$dir"/home/.ssh/shale_*.pub; do
+      [ -f "$f" ] && [ ! -L "$f" ] || continue
+      found=$((found + 1))
+      [ "$(wc -c <"$f")" -le 1024 ] || { echo "$f is too big for a public key" >&2; exit 2; }
+      line=$(head -n 1 "$f" | tr -d '\r')
+      case $line in
+        "ssh-ed25519 "[A-Za-z0-9+/]*) ;;
+        *) echo "$f is not an ssh-ed25519 public key" >&2; exit 2 ;;
+      esac
+      b64=$(printf '%s' "$line" | cut -d' ' -f2)
+      case $b64 in *[!A-Za-z0-9+/=]*) echo "$f has characters no public key has" >&2; exit 2 ;; esac
+      key="ssh-ed25519 $b64"
+      api_json POST /user/keys "{\"title\":\"ui-test-$(basename "$f" .pub | tr -c 'A-Za-z0-9_.\n-' '-' | tr -d '\n')\",\"key\":\"$key\"}" || { echo "the server did not take the key of $f" >&2; exit 1; }
+      echo "registered the public key of $(basename "$f")"
+    done
+    [ "$found" -gt 0 ] || { echo "no shale_*.pub in \$SHALE_UI_SERVER_DIR/home/.ssh" >&2; exit 1; }
+    ;;
   runner-down) SHALE_FORGEJO_WWW=/tmp $COMPOSE -f runner.yaml down 7>&- ;;
   status) $COMPOSE -f compose.yaml ps ;;
   logs) $COMPOSE -f compose.yaml logs -f ;;
   *)
-    echo "usage: $0 up | down | reset | status | logs | runner-up <folder> | runner-down | job-log <owner/repo>" >&2
+    echo "usage: $0 up | down | reset | status | logs | runner-up <folder> | runner-down | job-log <owner/repo> | add-key" >&2
     exit 2
     ;;
 esac
