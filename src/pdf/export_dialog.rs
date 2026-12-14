@@ -392,12 +392,11 @@ fn numbering_note(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egu
     if d.drawing || own.unwrap_or(d.opts.numbered_headings) {
         return;
     }
-    ui.horizontal_wrapped(|ui| {
-        rec("numbering-note", ui.label(muted(&numbering_line(d.engine, d.book.is_some(), own.is_some()))));
-        if own.is_none() && rec("numbering-setting", crate::clickable::pointer(ui.link("Number headings…"))).clicked() {
-            d.open_setting_asked = Some(NUMBER_HEADINGS_SETTING);
-        }
-    });
+    // the line and the link are rows of their own: a link that wraps out of the line's row lies under the line's text, which takes the click
+    rec("numbering-note", ui.label(muted(&numbering_line(d.engine, d.book.is_some(), own.is_some()))));
+    if own.is_none() && rec("numbering-setting", crate::clickable::pointer(ui.link("Number headings…"))).clicked() {
+        d.open_setting_asked = Some(NUMBER_HEADINGS_SETTING);
+    }
 }
 
 fn note_book_choice(ui: &mut Ui, d: &mut ExportDialog, nb: &NoteBook, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {

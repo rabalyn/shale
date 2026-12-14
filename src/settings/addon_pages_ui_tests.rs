@@ -367,24 +367,30 @@ fn book_033_the_link_of_the_line_in_the_dialog_of_a_board_opens_settings_at_the_
     w.app.open_export_dialog(std::path::Path::new("Sprint.md"));
     w.hl.frames(&mut w.app, 4);
     assert!(matches!(&w.app.modal, Some(Modal::Export(d)) if d.book.as_ref().is_some_and(|b| b.board)), "the dialog of the board is open");
-    // the dialog is centred, so the reading order of the board, once it is read, moves the link: wait until nothing moves
-    let mut last = None;
+    // the dialog is centred and sizes itself over a few frames, so every control moves for a while: wait until none has moved for several frames
+    let (mut last, mut still) = (None, 0);
     for _ in 0..400 {
         w.hl.frames(&mut w.app, 1);
         let now = match &w.app.modal {
             Some(Modal::Export(d)) if d.book.as_ref().is_none_or(|b| b.can_export()) => Some(d.rects.clone()),
             _ => None,
         };
-        if now.is_some() && now == last {
+        still = if now.is_some() && now == last { still + 1 } else { 0 };
+        if still >= 8 {
             break;
         }
         last = now;
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let link = match &w.app.modal {
+    let link_rect = |w: &W| match &w.app.modal {
         Some(Modal::Export(d)) => d.rects.iter().find(|r| r.0 == "numbering-setting").map(|r| r.1).unwrap_or_else(|| panic!("no link in the dialog: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>())),
         _ => panic!("the export dialog is not open"),
     };
+    // the pointer over the link first, then the click where the link is
+    let at = link_rect(&w).center();
+    w.hl.frame(&mut w.app, vec![eframe::egui::Event::PointerMoved(at)]);
+    w.hl.frames(&mut w.app, 3);
+    let link = link_rect(&w);
     w.hl.click(&mut w.app, link.center(), PointerButton::Primary);
     w.hl.frames(&mut w.app, 4);
     let state = match &w.app.modal {

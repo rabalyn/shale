@@ -43,18 +43,21 @@ fn has(t: &T, key: &str) -> bool {
     dialog(t).rects.iter().any(|(k, _)| k == key)
 }
 
-/// Frames until the dialog holds still: the book it lays out is read (Export is off until then), the TeX can export, and no control moved
-/// between two frames. The dialog is centred, so a line or the reading order that appears moves every control: a click at a place taken
-/// from the frame before would miss (BOOK-030, BOOK-033).
+/// Make the window tall enough for the dialog, then frames until it holds still: the book it lays out is read (Export is off until then), the TeX
+/// can export, and no control moved for several frames. The dialog is centred and sizes itself over a few frames, so a line or the reading order that
+/// appears moves every control (by 20 points a frame, for a while): a click at a place taken from the frame before would miss (BOOK-030, BOOK-033).
 fn settle(t: &mut T) {
-    let mut last = None;
+    // the dialog of a book is taller than the window of the tests: its footer, with Export, would be off the screen and a click would miss
+    t.hl.set_size(eframe::egui::Vec2::new(1500.0, 2400.0));
+    let (mut last, mut still) = (None, 0);
     for _ in 0..400 {
         t.hl.frames(&mut t.app, 1);
         let now = match &t.app.modal {
             Some(Modal::Export(d)) if d.book.as_ref().is_none_or(|b| b.can_export()) && d.tex.as_ref().is_none_or(|x| !d.latex() || x.can_export(d.busy())) => Some(d.rects.clone()),
             _ => None,
         };
-        if now.is_some() && now == last {
+        still = if now.is_some() && now == last { still + 1 } else { 0 };
+        if still >= 8 {
             return;
         }
         last = now;
@@ -64,6 +67,10 @@ fn settle(t: &mut T) {
 
 fn click(t: &mut T, key: &str) {
     settle(t);
+    // the pointer over the control first: what it shows or hides on a hover moves the controls, and the click goes where the control is then
+    let at = rect(t, key).center();
+    t.hl.frame(&mut t.app, vec![eframe::egui::Event::PointerMoved(at)]);
+    t.hl.frames(&mut t.app, 3);
     let r = rect(t, key);
     t.hl.click(&mut t.app, r.center(), PointerButton::Primary);
     t.hl.frames(&mut t.app, 2);
