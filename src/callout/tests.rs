@@ -321,7 +321,7 @@ fn docx_021_a_callout_is_a_div_of_pandoc_with_the_title_in_bold_and_a_nested_one
     assert_eq!(pandoc_divs("> plain\n", Lang::En), "> plain\n");
 }
 
-// spec: EDIT-158, SITE-086, DOCX-021, PDF-044 (#1283)
+// spec: EDIT-158, EDIT-309, SITE-086, DOCX-021, PDF-044 (#1283)
 #[test]
 fn edit_158_a_quote_in_a_callout_body_stays_a_quote_of_its_depth_in_every_export_text() {
     let note = "> [!note] Mail\n> body\n> > Am Freitag\n> > > tiefer\n\nAfter\n";

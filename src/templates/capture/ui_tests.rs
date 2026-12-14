@@ -694,7 +694,7 @@ fn tpl_092_the_created_and_modified_of_the_template_are_never_copied() {
     }
 }
 
-// spec: TPL-092, TPL-008
+// spec: TPL-092, TPL-008, TPL-095
 #[test]
 fn tpl_092_a_capture_into_a_new_note_keeps_its_properties_as_before() {
     let mut w = W::new("props-new-note", &[("templates/notes/Meeting.md", NEW_WITH_PROPS), ("Host.md", HOST)]);
