@@ -53,7 +53,7 @@ stack_info() {
     case $1 in
         mail) echo "shale-mail-env oauth dovecot mailpit oauth tests/mail-env/certs/ca.crt" ;;
         caldav) echo "shale-caldav-env radicale radicale tests/caldav-env/certs/ca.crt" ;;
-        forgejo) echo "shale-forgejo-env forgejo forgejo -" ;;
+        forgejo) echo "shale-forgejo-env forgejo forgejo tests/forgejo-env/certs/ca.crt" ;;
         *) return 1 ;;
     esac
 }

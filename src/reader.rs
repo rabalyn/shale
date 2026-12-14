@@ -266,6 +266,7 @@ fn inline_note_spans(text: &str, notes: &markdown::Footnotes) -> Vec<(LinkSpan, 
                     alias: Some(n.number.to_string()),
                     embed: false,
                     markdown_style: false,
+                    title: None,
                 },
                 true,
             )
@@ -277,7 +278,7 @@ const FOOT_REF: &str = "\u{1}footnote-reference";
 const FOOT_DEF: &str = "\u{1}footnote-definition";
 
 fn footnote_span(range: Range<usize>, label: &str, kind: Foot) -> LinkSpan {
-    LinkSpan { target_range: range.clone(), range, target: label.to_string(), heading: Some(if kind == Foot::Reference { FOOT_REF } else { FOOT_DEF }.to_string()), alias: None, embed: false, markdown_style: false }
+    LinkSpan { target_range: range.clone(), range, target: label.to_string(), heading: Some(if kind == Foot::Reference { FOOT_REF } else { FOOT_DEF }.to_string()), alias: None, embed: false, markdown_style: false, title: None }
 }
 
 /// The footnote a link span of [`inline_painted`] stands for: what it is and its label.
@@ -506,7 +507,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
     };
     // web links ride along as link spans whose target is the URL
     let web: Vec<(LinkSpan, bool)> =
-        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true }, true)).collect();
+        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true, title: None }, true)).collect();
     let b = line.as_bytes();
     let mut i = 0;
     // the text appended since the last look and the colours it was given
@@ -1971,11 +1972,10 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     ui.add_space(6.0);
                     return;
                 }
-                match crate::pdf::view::pdf_pages(ui.ctx(), abs, ask.page.unwrap_or(50)) {
-                    crate::pdf::view::PdfState::Ready { pages, total } => {
-                        // `#page=3` shows that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
-                        let only = ask.page.map(|p| p.min(pages.len()).saturating_sub(1));
-                        for (i, tex) in pages.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
+                match crate::pdf::view::pdf_pages(ui.ctx(), abs, crate::pdf::view::Which::of(ask.page, 50)) {
+                    crate::pdf::view::PdfState::Ready { pages, first, total, stopped } => {
+                        // `#page=3` renders that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
+                        for (i, tex) in pages.iter().enumerate().map(|(i, t)| (first + i, t)) {
                             let [tw, th] = tex.size_vec2().into();
                             let k = (w / tw).min(ask.height.unwrap_or(f32::INFINITY) / th).min(1.0);
                             let resp = ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), egui::vec2(tw * k, th * k))).sense(Sense::click()));
@@ -1984,8 +1984,10 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                             }
                             ui.add_space(4.0);
                         }
-                        if total > pages.len() && only.is_none() {
-                            ui.label(egui::RichText::new(format!("{} more pages — open the PDF to see them all", total - pages.len())).color(theme::palette().muted));
+                        if total > pages.len() && ask.page.is_none() {
+                            // pages left out by the limits of one document say why (PDF-048); else the first 50 are all that is asked for
+                            let words = stopped.map_or_else(|| format!("{} more pages — open the PDF to see them all", total - pages.len()), |why| crate::pdf::view::stopped_line(why, total - pages.len()));
+                            ui.label(egui::RichText::new(words).color(theme::palette().muted));
                         }
                     }
                     crate::pdf::view::PdfState::Loading => {

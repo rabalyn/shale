@@ -26,6 +26,7 @@ base and shared, never another feature.
 - `unpack` reads a `.zip` or `.tar.gz` archive into a folder with one checked rule for names and kinds of entry; use it for templates and any archive from outside.
 - `limits` the named caps for everything decoded or parsed from outside (bytes, items, pixels, time budgets, image formats); use it for the size or time limit of a decoder, never a number of your own.
 - `xml_limits` parses XML from outside with a depth limit; use it instead of `roxmltree::Document::parse`.
+- `svg_safe` parses SVG from outside (no DTD, no svgz, a depth and size limit) and resolves its pictures only inside the given folder; use it instead of `usvg::Tree::from_data`.
 - `known_vaults` the vaults Shale knows (name and canonical path), kept in the global config; use it to list, add or find a vault.
 - `logins` the logins registry (EXT-194): the name, server and user name of a login that add-ons' accounts can name, with its password in the keyring (`shale/login/<id>`); use it for a login of a server that more than one add-on may use, never to keep a password in a file.
 - `vault_state` versioned JSON files with migrations, and the per-vault files in `<vault>/.shale/`; use it for any settings or state file that must survive a format change.
@@ -147,6 +148,7 @@ base and shared, never another feature.
 - `media` inserting files with `[!` (path completion, copy into the media folder) and the media kinds and file types; use it to classify or insert a file.
 - `image_cache` pictures of feeds, chat and web notes fetched by worker threads into a cache folder; use it for avatars and previews, the window never waits.
 - `web_images` images from the web alone on a line of a note, shown from a cache file.
+- `people` the people of the address books beyond one note each: which notes are in an address book (`people::books::in_books`, the one comparison of a path with the book folders) and contact groups (`people::groups`: what a group note is, the group block with its markers, what changed in a save, the update of the notes that hold a block); use it to ask whether a note is in a book or a group, never compare book folders yourself.
 - `properties` the display model of a note's front matter (summary line, typed card, which keys are technical); no UI.
 - `properties_ui` draws the front matter in the reading view from the `properties` model.
 - `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents; `take_key_edit` is the key handling of the note editor and the capture window text box) and finding web links in text.

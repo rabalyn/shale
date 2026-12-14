@@ -4,12 +4,15 @@
 //! feature folder `templates`.
 
 use super::{Action, Modal, ShaleApp, View};
+use crate::extension::package::installer::{data_dir, Installer};
 use crate::history::compare_ui::draw_row;
 use crate::history::diff::{self, Row};
 use crate::palette::{self, Answer, Step};
+use crate::pdf::tex::catalogue::Package;
 use crate::templates::{self as tpl, Context, Flow, Mode, Newer, Pick, Stamp, Target, Template};
 use crate::theme;
 use eframe::egui::{self, Ui};
+use shale_source_protocol::validate::Validate;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -70,6 +73,33 @@ impl ShaleApp {
             _ => return None,
         })
     }
+}
+
+/// The add-ons that are on and declare a template catalogue, with the folder of it in their package (EXT-272): the list the catalogue (`pdf::tex::catalogue`, which knows no add-on) is
+/// given.
+#[cfg(not(test))]
+fn catalogue_packages(installer: &dyn Installer, enabled: &[String]) -> Vec<Package> {
+    packages_of(installer, enabled)
+}
+
+/// A window of a test has no add-on rig, so its list is the one of [`test_packages`]: the package of this repository unless a test says otherwise.
+#[cfg(test)]
+fn catalogue_packages(_: &dyn Installer, _: &[String]) -> Vec<Package> {
+    test_packages::given()
+}
+
+/// The add-ons of `enabled` that `installer` knows and that declare a catalogue, with its folder (EXT-272).
+pub(crate) fn packages_of(installer: &dyn Installer, enabled: &[String]) -> Vec<Package> {
+    installer
+        .installed()
+        .into_iter()
+        .filter(|s| enabled.contains(&s.id))
+        .filter_map(|s| {
+            let decl = installer.manifest(&s.id)?.catalogue?;
+            let dir = decl.validate().ok().and_then(|()| data_dir(installer, &s.id, &decl.dir));
+            Some(Package { id: s.id, version: s.version, dir })
+        })
+        .collect()
 }
 
 /// The action of a click in a template menu: `at` is the folder of the file list's menus, or the note of its ⋯ menu.
@@ -148,10 +178,12 @@ impl ShaleApp {
         c
     }
 
-    /// Tell `addon_templates` what the add-ons that are on offer for this vault: the sinks that are on decide which of their templates are
+    /// Tell `addon_templates` (and the LaTeX template catalogue) what the add-ons that are on offer for this vault: the sinks that are on decide which of their templates are
     /// offered (EXT-153). Cheap when nothing changed, so it runs every frame.
     pub(crate) fn publish_addon_templates(&self) {
         crate::addon_templates::refresh(self.addons_app.installer(), &self.cfg.enabled_addons, &self.vdata.settings);
+        // the LaTeX add-on's template sets come from its package, and only while it is on (EXT-272)
+        crate::pdf::tex::catalogue::refresh(&self.cfg.enabled_addons, || catalogue_packages(self.addons_app.installer(), &self.cfg.enabled_addons));
     }
 
     /// "Do not show again" on the hint of the template menu: the hint is hidden on this computer (TPL-026, TPL-065).
@@ -261,7 +293,9 @@ impl ShaleApp {
             }
         }
         let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
-        let step = if prompt.event {
+        let step = if flow.group_asked() {
+            super::template_people::group_step()
+        } else if prompt.event {
             self.template_event_step()
         } else if prompt.people {
             Step::Person { label: prompt.label, people: self.template_people(), picked: flow.picked().to_vec() }
@@ -386,5 +420,33 @@ impl ShaleApp {
             });
         });
         !resp.should_close()
+    }
+}
+
+/// What a test window's catalogue is made of (EXT-272): by default the package of this repository, the sets of the add-on's crate, with the path built as the code builds the path of
+/// an add-on's data folder (a folder below the helper's); a test may give another list, also an empty one.
+#[cfg(test)]
+pub(crate) mod test_packages {
+    use crate::pdf::tex::catalogue::Package;
+    use std::cell::RefCell;
+    use std::path::Path;
+
+    thread_local! {
+        static GIVEN: RefCell<Option<Vec<Package>>> = const { RefCell::new(None) };
+    }
+
+    /// The package of this repository: the add-on `latex` with its `sets/`.
+    pub(crate) fn repository() -> Package {
+        Package { id: "latex".into(), version: "test".into(), dir: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("crates").join("shale-addon-latex").join("sets")) }
+    }
+
+    /// The list this thread's windows give the catalogue; none: the package of this repository.
+    pub(crate) fn given() -> Vec<Package> {
+        GIVEN.with(|g| g.borrow().clone()).unwrap_or_else(|| vec![repository()])
+    }
+
+    /// Give this thread's windows another list (`None`: the default again).
+    pub(crate) fn set(list: Option<Vec<Package>>) {
+        GIVEN.with(|g| *g.borrow_mut() = list);
     }
 }

@@ -1,32 +1,49 @@
 //! Importing a template set into the vault (TEX-006, TEX-081): from an entry of the catalogue
 //! (`catalogue.rs`: TU Darmstadt, HsH, ... at a pinned commit, laid out as the entry says), from the
 //! newest version on CTAN, from a GitHub repository, or from a zip, a `.tar.gz` or a folder of this
-//! computer. The set is built whole in
-//! a temporary folder (archive read, class files made with docstrip when the set ships only
-//! `.dtx`/`.ins`, files and manifests laid out as `sets.rs` says), copied next to its place in the
-//! vault, and moved into place in one step, so a vault never holds half a set. A set that is there
-//! already is updated: its folder goes to the vault's trash and the person's `settings.toml` and
-//! `logo/` are carried over. The job reports progress and can be cancelled; a cancelled or failed
-//! import leaves the vault as it was.
+//! computer. The host **fetches** (the download, its SHA-256 check, the person's file or folder) and
+//! **places**; in between the **LaTeX add-on builds** the set (EXT-273, EXT-274, #1239): the archive
+//! is put into the input folder of a helper that has no network, which unpacks it, runs docstrip when
+//! the set ships only `.dtx`/`.ins`, and lays the files and manifests out as `sets.rs` says. **The host
+//! never reads an archive**, not even CTAN's: when the helper says a mirror's archive is broken
+//! (`broken_archive`), the host fetches it from another mirror and asks again (`ctan.rs`). The host
+//! checks what the helper proposes (names, kinds of file, sizes, manifests) before it copies it next
+//! to its place in the vault and moves it into place in one step, so a vault never holds half a set.
+//! A set that is there already is updated: its folder goes to the vault's trash and the person's
+//! `settings.toml` and `logo/` are carried over. The job reports progress and can be cancelled; a
+//! cancelled or failed import leaves the vault as it was.
 
+use super::addon::{BuildError, BuildInput, BuildRun, Builder, Proposed, ARCHIVE_NAME};
 use super::catalogue::{self, Entry};
-use super::compile::WorkDir;
 use super::ctan;
-use super::engine::Engine;
 use super::install::{download, Handle, Stage};
-use super::proc::{self, Ending};
 use super::sets::{self, SetMeta, SetSettings, Source};
-use super::tool_policy::Tool;
 use crate::git::TreeLock;
 use crate::unpack as archive;
+use crate::work_dir::WorkDir;
+use shale_source_protocol::{TaskProgress, TemplateSource, MAX_ARCHIVE_BYTES};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The newest tuda-ci on CTAN: the redirector picks a mirror, the archive has the same layout.
 pub const CTAN_URL: &str = "https://mirrors.ctan.org/macros/latex/contrib/tuda-ci.zip";
 
-/// How long docstrip may run for one `.ins` file.
-const DOCSTRIP_TIMEOUT: Duration = Duration::from_secs(120);
+#[cfg(test)]
+thread_local! {
+    /// A test points the CTAN import at its own mirrors.
+    pub(super) static CTAN_AT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The address of the newest tuda-ci on CTAN: [`CTAN_URL`].
+fn ctan_url() -> String {
+    #[cfg(test)]
+    {
+        if let Some(url) = CTAN_AT.with(|at| at.borrow().clone()) {
+            return url;
+        }
+    }
+    CTAN_URL.to_string()
+}
 
 /// How long the tree lock of the vault is waited for when the set is moved into place.
 pub const TREE_WAIT: Duration = Duration::from_secs(30);
@@ -86,9 +103,6 @@ impl Shipped {
     }
 }
 
-/// The note of a set that has no manifests of Shale's.
-const UNKNOWN_README: &str = include_str!("../../../assets/tex/sets/unknown-README.md");
-
 /// What to import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
@@ -108,8 +122,10 @@ pub enum What {
 pub struct Request {
     pub vault: PathBuf,
     pub what: What,
-    /// The TeX that runs docstrip when the set needs it.
-    pub engine: Option<Engine>,
+    /// The LaTeX add-on's build of the set (EXT-273): builders made by the add-on (`LatexAddon::builder`), **one per try** (a builder is used up by one build). One is enough, except for
+    /// the newest tuda-ci from CTAN: a mirror may send a broken archive, which the helper reports and which is fetched again, so [`MIRROR_TRIES`](super::install::MIRROR_TRIES) builders
+    /// let every mirror be tried. None: the add-on is not installed or not switched on, and a set that is not Shale's own cannot be imported (EXT-275).
+    pub helpers: Vec<Box<dyn Builder>>,
     /// The lock on the vault's files: the set is moved into place while it is held.
     pub tree: TreeLock,
     /// How long to wait for the lock ([`TREE_WAIT`]).
@@ -194,394 +210,104 @@ pub fn verify_sha256(bytes: &[u8], expected: &str) -> Result<(), String> {
     }
 }
 
-/// The archive or folder in `work/src`, and where it came from.
-fn fetch(req: &Request, handle: &Handle, work: &WorkDir) -> Result<(PathBuf, Source, Option<String>), String> {
-    let src = work.path().join("src");
-    std::fs::create_dir(&src).map_err(|e| e.to_string())?;
-    let archive_file = work.path().join("archive");
-    // (url, source, expected checksum, name for the set)
-    let download_and_read = |url: &str, expected: Option<&str>| -> Result<(), String> {
-        handle.stage(Stage::Fetch);
-        download(handle, url, &archive_file)?;
-        let bytes = crate::fsutil::read(&archive_file).map_err(|e| e.to_string())?;
-        if let Some(want) = expected {
-            verify_sha256(&bytes, want)?;
-        }
-        handle.stage(Stage::Read);
-        archive::extract(&bytes, &src)
-    };
+/// What was fetched, where it came from and how the helper reads it.
+struct Fetched {
+    input: BuildInput,
+    source: Source,
+    /// The name of a set that is no entry: the repository's or the file's.
+    name: Option<String>,
+    /// The archive has one folder around everything (GitHub's and CTAN's have, a pinned zip has none).
+    single_root: bool,
+}
+
+/// The archive of `url` in `file`, checked against `expected` when there is a checksum.
+fn download_checked(handle: &Handle, url: &str, expected: Option<&str>, file: &Path) -> Result<(), String> {
+    handle.stage(Stage::Fetch);
+    download(handle, url, file)?;
+    if let Some(want) = expected {
+        verify_sha256(&crate::fsutil::read(file).map_err(|e| e.to_string())?, want)?;
+    }
+    handle.stage(Stage::Read);
+    Ok(())
+}
+
+/// What is to be built from, in `work`, and where it came from. The host does not read the archive: the helper does (EXT-273).
+fn fetch(req: &Request, handle: &Handle, work: &WorkDir, tries: &mut ctan::Tries) -> Result<Fetched, String> {
+    let archive_file = work.path().join(ARCHIVE_NAME);
     match &req.what {
         What::Thesis => Err("the thesis set is not fetched, it is Shale's own".to_string()),
         What::Catalogue(entry) => {
             // a TeX Live package has nothing to fetch; a repository's archive has one folder around everything, a pinned zip has none
-            let Some(url) = entry.archive_url() else { return Ok((src, entry.source(), None)) };
-            download_and_read(&url, entry.upstream.sha256.as_deref())?;
-            Ok((if entry.upstream.zip.is_some() { src } else { archive::single_root(&src) }, entry.source(), None))
+            let Some(url) = entry.archive_url() else { return Ok(Fetched { input: BuildInput::Empty, source: entry.source(), name: None, single_root: false }) };
+            download_checked(handle, &url, entry.upstream.sha256.as_deref(), &archive_file)?;
+            Ok(Fetched { input: BuildInput::Archive(archive_file), source: entry.source(), name: None, single_root: entry.upstream.zip.is_none() })
         }
         What::Ctan => {
-            handle.stage(Stage::Fetch);
-            ctan::fetch(handle, CTAN_URL, &archive_file, &src)?;
-            Ok((archive::single_root(&src), Source::Ctan { url: CTAN_URL.into() }, None))
+            // (a mirror that is down is left for another; one whose archive the helper cannot read is left for another by `import`: this only downloads)
+            let url = ctan_url();
+            ctan::fetch(handle, &url, &archive_file, tries)?;
+            Ok(Fetched { input: BuildInput::Archive(archive_file), source: Source::Ctan { url }, name: None, single_root: true })
         }
         What::Github { url, reference } => {
             let (repo, reference) = parse_github(url, reference)?;
-            download_and_read(&github_archive_url(&repo, &reference), None)?;
+            download_checked(handle, &github_archive_url(&repo, &reference), None, &archive_file)?;
             let name = repo.rsplit('/').next().map(str::to_string);
-            Ok((archive::single_root(&src), Source::Github { repo, reference, sha256: None }, name))
+            Ok(Fetched { input: BuildInput::Archive(archive_file), source: Source::Github { repo, reference, sha256: None }, name, single_root: true })
         }
         What::Local(path) => {
             handle.stage(Stage::Read);
             let meta = std::fs::metadata(path).map_err(|e| format!("{} cannot be read ({e})", path.display()))?;
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            let source = Source::Local { path: path.to_string_lossy().into_owned() };
             if meta.is_dir() {
-                archive::copy_folder(path, &src)?;
-                return Ok((src, Source::Local { path: path.to_string_lossy().into_owned() }, name));
+                return Ok(Fetched { input: BuildInput::Folder(path.clone()), source, name, single_root: false });
             }
-            if meta.len() > archive::MAX_TOTAL {
-                return Err(format!("{} is larger than {} MB: refused", path.display(), archive::MAX_TOTAL >> 20));
+            if meta.len() > MAX_ARCHIVE_BYTES {
+                return Err(format!("{} is larger than {} MB: refused", path.display(), MAX_ARCHIVE_BYTES >> 20));
             }
-            archive::extract(&crate::fsutil::read(path).map_err(|e| e.to_string())?, &src)?;
-            Ok((archive::single_root(&src), Source::Local { path: path.to_string_lossy().into_owned() }, name))
+            Ok(Fetched { input: BuildInput::Archive(path.clone()), source, name, single_root: true })
         }
     }
 }
 
-// ---------------------------------------------------------------- building the set
-
-/// Folders that hold examples, documentation and tests, not class files.
-fn skipped_dir(name: &str) -> bool {
-    name.starts_with('.') || matches!(name, "examples" | "example" | "doc" | "docs" | "test" | "tests")
+/// The source as `set.toml` is told it.
+fn wire_source(source: &Source) -> Result<TemplateSource, String> {
+    Ok(match source {
+        Source::Github { repo, reference, sha256 } => TemplateSource::Github { repo: repo.clone(), reference: reference.clone(), sha256: sha256.clone() },
+        Source::Ctan { url } => TemplateSource::Ctan { url: url.clone() },
+        Source::Local { path } => TemplateSource::Local { path: path.clone() },
+        Source::Archive { url, sha256 } => TemplateSource::Archive { url: url.clone(), sha256: sha256.clone() },
+        Source::Builtin => return Err("a set that Shale ships is not built from files".to_string()),
+    })
 }
 
-/// The files of `dir` and below, as paths relative to `base`, in order; skipped folders left out.
-fn files_below(base: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().filter_map(|e| e.ok()).collect();
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        let Ok(t) = e.file_type() else { continue };
-        let name = e.file_name().to_string_lossy().into_owned();
-        if t.is_dir() && !skipped_dir(&name) {
-            files_below(base, &e.path(), out);
-        } else if t.is_file() {
-            out.extend(e.path().strip_prefix(base).map(Path::to_path_buf));
-        }
-    }
-}
-
-fn has_ext(p: &Path, exts: &[&str]) -> bool {
-    p.extension().is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
-}
-
-/// A file name docstrip may be started on (it goes on a command line).
-fn valid_ins_name(name: &str) -> bool {
-    name.ends_with(".ins") && !name.starts_with(['-', '.']) && name.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
-}
-
-/// Run docstrip (`program` on an `.ins` file: LuaLaTeX for what is found in an archive, plain
-/// `pdftex` for a catalogue entry's `ins` list, as the test ground does) in the folder of the file.
-fn docstrip(engine: &Engine, program: &str, handle: &Handle, dir: &Path, ins: &str) -> Result<(), String> {
-    let mut cmd = engine.tool(program, &Tool { write: &[dir.to_path_buf()], timeout: Some(DOCSTRIP_TIMEOUT), ..Tool::default() });
-    cmd.current_dir(dir).env("openout_any", "p").args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", ins]);
-    let run = proc::run(cmd, DOCSTRIP_TIMEOUT, Some(&handle.cancel), |_| {}).map_err(|e| format!("docstrip could not be started ({e}); check Settings → LaTeX"))?;
-    match run.ending {
-        Ending::Cancelled => Err("cancelled".into()),
-        Ending::TimedOut => Err(format!("docstrip on {ins} took more than {} seconds and was stopped", DOCSTRIP_TIMEOUT.as_secs())),
-        Ending::Exited(Some(0)) => Ok(()),
-        Ending::Exited(_) => {
-            let from = run.tail.len().saturating_sub(8);
-            Err(format!("docstrip on {ins} failed:\n{}", run.tail[from..].join("\n")))
-        }
-    }
-}
-
-/// The shallowest folder with class or package files (`tex/` in tuda-ci's archive, the top folder
-/// of a repository that keeps them there).
-fn class_root(src: &Path) -> Option<PathBuf> {
-    shallowest_with(src, &["cls", "sty"])
-}
-
-/// The shallowest folder (the first in name order at its depth) with a file of one of these types.
-fn shallowest_with(src: &Path, exts: &[&str]) -> Option<PathBuf> {
-    let mut level = vec![src.to_path_buf()];
-    while !level.is_empty() {
-        let mut next = vec![];
-        for dir in &level {
-            let mut entries: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().filter_map(|e| e.ok()).collect();
-            entries.sort_by_key(|e| e.file_name());
-            if entries.iter().any(|e| e.file_type().is_ok_and(|t| t.is_file()) && has_ext(&e.path(), exts)) {
-                return Some(dir.clone());
-            }
-            next.extend(entries.iter().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !skipped_dir(&e.file_name().to_string_lossy())).map(|e| e.path()));
-        }
-        level = next;
-    }
-    None
-}
-
-/// The file types that go into a set's `tex/`: what TeX reads from `TEXINPUTS`.
-const TEX_FILES: [&str; 17] = ["cls", "sty", "def", "cfg", "clo", "lco", "ldf", "fd", "tex", "bst", "cbx", "bbx", "lbx", "dbx", "map", "otf", "ttf"];
-
-/// `\ProvidesExplClass{tudapub}{2026-06-08}{4.06}` as "4.06".
-fn provided_version(class_file: &str, class: &str) -> Option<String> {
-    let at = class_file.find(&format!("\\ProvidesExplClass{{{class}}}"))?;
-    let rest = &class_file[at..];
-    let mut groups = rest.split('{').skip(1).map(|g| g.split('}').next().unwrap_or(""));
-    let version = groups.nth(2)?.trim();
-    (!version.is_empty() && version.len() < 20).then(|| version.to_string())
-}
-
-/// Everything of the set in `out`: `tex/`, `kinds/`, `set.toml`, `settings.toml` (new sets) and `README.md`.
-fn build(src: &Path, out: &Path, source: Source, derived_name: Option<String>, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<Imported, String> {
-    let tex = out.join("tex");
-    std::fs::create_dir_all(&tex).map_err(|e| e.to_string())?;
-    let asked = match &req.what {
-        What::Catalogue(entry) => Some(*entry),
-        _ => None,
-    };
-    match asked.filter(|e| e.is_adapter()) {
-        Some(entry) => lay_out(entry, src, out, req, handle, notify)?,
-        None => discover(src, &tex, req, handle, notify)?,
-    }
-    // the entry that was asked for, or the one these files are (a tuda-ci from CTAN, from a folder)
-    let known = asked.or_else(|| catalogue::recognise(&tex));
-    let (id, name, version, logo_file) = match known {
-        Some(e) => {
-            let class_version = e.offer.signature.as_ref().zip(e.offer.version_class.as_ref()).and_then(|(file, class)| crate::fsutil::read_to_string(tex.join(file)).ok().and_then(|t| provided_version(&t, class)));
-            (e.id.clone(), e.name().to_string(), class_version.or_else(|| e.version()), e.offer.logo_file.clone())
-        }
-        None => {
-            let derived = derived_name.unwrap_or_else(|| "templates".into());
-            (sets::id_from(&derived), sets::strip_archive_ext(&derived).to_string(), None, None)
-        }
-    };
-    let kinds = known.map_or(&[][..], |e| &e.kinds[..]);
-    if !kinds.is_empty() {
-        let dir = out.join("kinds");
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        for (kind_id, text) in kinds {
-            crate::fsutil::create_new(&dir.join(format!("{kind_id}.toml")), text.as_bytes()).map_err(|e| e.to_string())?;
-        }
-    }
-    // the set's own starter notes for the "New document…" wizard (TEX-074)
-    let starters = known.map_or(&[][..], |e| &e.starters[..]);
-    if !starters.is_empty() {
-        let dir = out.join(super::newdoc::STARTERS_DIR);
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        for (name, text) in starters {
-            crate::fsutil::create_new(&dir.join(name), text.as_bytes()).map_err(|e| e.to_string())?;
-        }
-    }
-    let packages = known.map(|e| e.upstream.packages.clone()).unwrap_or_default();
-    let meta = SetMeta {
-        name: name.clone(),
-        version: version.clone(),
-        imported_at: crate::today::today_string(),
-        source,
-        logo_file: logo_file.clone(),
-        catalogue: asked.map(|e| e.id.clone()),
-        packages: packages.clone(),
-        accent: known.and_then(|e| e.offer.accent.clone()),
-    };
-    let meta_text = toml::to_string_pretty(&meta).map_err(|e| e.to_string())?;
-    crate::fsutil::create_new(&out.join("set.toml"), meta_text.as_bytes()).map_err(|e| e.to_string())?;
-    sets::save_settings(out, &known.map(|e| e.settings.clone()).unwrap_or_default())?;
-    let readme = known.map_or_else(|| UNKNOWN_README.to_string(), Entry::readme_text);
-    crate::fsutil::create_new(&out.join("README.md"), readme.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(Imported { id, name, version, kinds: kinds.len(), replaced: false, logo_needed: logo_file.is_some(), packages })
-}
-
-fn check_cancelled(handle: &Handle) -> Result<(), String> {
-    if handle.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-        Err("cancelled".to_string())
+/// What the person's window shows of the helper's progress: reading, then the class files and the layout.
+fn stage_of(p: &TaskProgress) -> Stage {
+    if p.step.as_deref().is_some_and(|s| s.starts_with("Reading")) {
+        Stage::Read
     } else {
-        Ok(())
+        Stage::Generate
     }
 }
 
-/// A set from an archive Shale knows nothing about, or the whole of tuda-ci: docstrip makes the
-/// class files when there are only `.dtx` and `.ins`, and the shallowest folder with class or
-/// package files is copied into `tex/`.
-fn discover(src: &Path, tex: &Path, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<(), String> {
-    // no class files, only .ins and .dtx: make them with docstrip
-    let mut all = vec![];
-    files_below(src, src, &mut all);
-    if !all.iter().any(|p| has_ext(p, &["cls"])) {
-        let inses: Vec<&PathBuf> = all.iter().filter(|p| has_ext(p, &["ins"])).collect();
-        if !inses.is_empty() {
-            let engine = req.engine.as_ref().ok_or("these templates need docstrip to make their class files, and no TeX is usable: install or choose one in this page first")?;
-            handle.stage(Stage::Generate);
-            notify();
-            for ins in inses {
-                check_cancelled(handle)?;
-                let name = ins.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                if !valid_ins_name(&name) {
-                    return Err(format!("{} cannot be run through docstrip (an odd file name)", ins.display()));
-                }
-                docstrip(engine, "lualatex", handle, &src.join(ins).parent().map(Path::to_path_buf).unwrap_or_else(|| src.to_path_buf()), &name)?;
-            }
-        }
-    }
-    check_cancelled(handle)?;
-    // plain templates have no class or package: a folder of `.tex` files and the images they use is a set too (#704)
-    let root = class_root(src).or_else(|| shallowest_with(src, &["tex"])).ok_or("no class or package files (.cls, .sty) or .tex files were found in these templates")?;
-    let mut files = vec![];
-    files_below(&root, &root, &mut files);
-    let mut copied = 0;
-    for rel in files.iter().filter(|p| has_ext(p, &TEX_FILES)) {
-        let to = tex.join(rel);
-        if let Some(parent) = to.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        crate::fsutil::copy_new(&root.join(rel), &to).map_err(|e| format!("{} could not be copied ({e})", rel.display()))?;
-        copied += 1;
-    }
-    if copied == 0 {
-        return Err("no class or package files were found in these templates".into());
-    }
-    copy_assets(&root, tex, &files)?;
-    Ok(())
-}
-
-/// The image types `\includegraphics` can read without conversion.
-const ASSET_FILES: [&str; 5] = ["pdf", "png", "jpg", "jpeg", "eps"];
-
-/// The text files whose `\includegraphics` and `\graphicspath` are read for the images to carry.
-const ASSET_READERS: [&str; 4] = ["tex", "sty", "cls", "def"];
-
-/// Copy the images (logos, pictures) that the template's files name with `\includegraphics{…}` into
-/// `tex/` at the same relative place (the compile finds them through `TEXINPUTS`, TEX-026), so a
-/// title page does not fail on a missing `hsh/Logo.pdf`. A name is looked up below `root` only, with
-/// and without an extension and in the folders of a `\graphicspath`; a name with `..`, an absolute
-/// one, a macro, a link and a file over the size limit are left out (the import is of hostile input).
-fn copy_assets(root: &Path, tex: &Path, files: &[PathBuf]) -> Result<(), String> {
-    let have: std::collections::HashSet<&PathBuf> = files.iter().collect();
-    let mut names: Vec<String> = vec![];
-    let mut dirs: Vec<String> = vec![String::new()];
-    for rel in files.iter().filter(|p| has_ext(p, &ASSET_READERS)) {
-        let Some(text) = crate::fsutil::read_small_to_string(root.join(rel), archive::MAX_FILE as usize) else { continue };
-        let (n, d) = graphics_names(&text);
-        names.extend(n);
-        dirs.extend(d);
-    }
-    for name in names {
-        for dir in &dirs {
-            let Some(base) = plain_relative(&format!("{dir}{name}")) else { continue };
-            let with_ext = ASSET_FILES.iter().map(|e| PathBuf::from(format!("{}.{e}", base.display())));
-            let Some(found) = std::iter::once(base.clone()).chain(with_ext).find(|c| have.contains(c) && has_ext(c, &ASSET_FILES)) else { continue };
-            let to = tex.join(&found);
-            if to.exists() || std::fs::metadata(root.join(&found)).map_or(true, |m| m.len() > archive::MAX_FILE) {
-                break;
-            }
-            if let Some(parent) = to.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            crate::fsutil::copy_new(&root.join(&found), &to).map_err(|e| format!("{} could not be copied ({e})", found.display()))?;
-            break;
-        }
-    }
-    Ok(())
-}
-
-/// `a/b.pdf` as a relative path of plain names; none for an absolute path, `..`, a macro or a
-/// backslash (the text of a template is not trusted).
-fn plain_relative(name: &str) -> Option<PathBuf> {
-    if name.is_empty() || name.starts_with('/') || name.contains(['\\', '#', '$', '~', '%', '{', '}', '\0']) {
-        return None;
-    }
-    let mut out = PathBuf::new();
-    for part in name.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => return None,
-            p if p.contains(':') => return None,
-            p => out.push(p),
-        }
-    }
-    (!out.as_os_str().is_empty()).then_some(out)
-}
-
-/// The file names of the `\includegraphics[…]{name}` of a text and the folders of its
-/// `\graphicspath{{a/}{b/}}`.
-fn graphics_names(text: &str) -> (Vec<String>, Vec<String>) {
-    let (mut names, mut dirs) = (vec![], vec![]);
-    let mut rest = text;
-    while let Some(at) = rest.find("\\includegraphics") {
-        rest = &rest[at + "\\includegraphics".len()..];
-        let mut r = rest.trim_start_matches('*').trim_start();
-        if let Some(opt) = r.strip_prefix('[') {
-            let Some(end) = opt.find(']') else { continue };
-            r = opt[end + 1..].trim_start();
-        }
-        if let Some(arg) = r.strip_prefix('{') {
-            if let Some(end) = arg.find('}') {
-                names.push(arg[..end].trim().to_string());
-            }
-        }
-    }
-    let mut rest = text;
-    while let Some(at) = rest.find("\\graphicspath") {
-        rest = &rest[at + "\\graphicspath".len()..];
-        let Some(body) = rest.trim_start().strip_prefix('{') else { continue };
-        let mut depth = 1;
-        let mut cur = String::new();
-        for c in body.chars() {
-            match c {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                    if depth == 1 && !cur.is_empty() {
-                        dirs.push(std::mem::take(&mut cur));
-                    }
-                }
-                c if depth == 2 => cur.push(c),
-                _ => {}
-            }
-        }
-    }
-    (names, dirs)
-}
-
-/// A set of a catalogue entry that names what to copy (TEX-081): the pairs of `copy` from the
-/// fetched files into the set (files and folders of any type, logos included), Shale's wrapper
-/// files in `tex/`, and the entry's `.ins` files run with plain `pdftex` in their folders.
-fn lay_out(entry: &Entry, src: &Path, out: &Path, req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<(), String> {
-    for [from, to] in &entry.upstream.copy {
-        check_cancelled(handle)?;
-        let (from_path, to_path) = (src.join(from), out.join(to));
-        let meta = std::fs::symlink_metadata(&from_path).map_err(|_| format!("{from} is not in the templates of “{}”: it was not imported", entry.name()))?;
-        if meta.is_dir() {
-            std::fs::create_dir_all(&to_path).map_err(|e| format!("{to} could not be made ({e})"))?;
-            archive::copy_folder(&from_path, &to_path)?;
-        } else if meta.is_file() && meta.len() <= archive::MAX_FILE {
-            if let Some(parent) = to_path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| format!("{to} could not be made ({e})"))?;
-            }
-            crate::fsutil::copy_new(&from_path, &to_path).map_err(|e| format!("{from} could not be copied ({e})"))?;
-        } else {
-            return Err(format!("{from} is a link, a special file or larger than {} MB: refused", archive::MAX_FILE >> 20));
-        }
-    }
-    for (name, text) in &entry.wrappers {
-        crate::fsutil::create_new(&out.join("tex").join(name), text.as_bytes()).map_err(|e| format!("{name} could not be written ({e})"))?;
-    }
-    if !entry.upstream.ins.is_empty() {
-        let engine = req.engine.as_ref().ok_or("these templates need docstrip to make their class files, and no TeX is usable: install or choose one in this page first")?;
-        handle.stage(Stage::Generate);
+/// The set the helper builds from `fetched` and the host checked (EXT-273, EXT-274): the input goes to the helper, which runs without network and cannot write the vault, and the
+/// proposed set stays in its output folder until the host has placed it. The helper has no catalogue: the recipe of the entry goes with the request, and for a set that is no entry the
+/// recipes it may be recognised as (`catalogue::recognisable`).
+fn build(req: &Request, helper: Box<dyn Builder>, fetched: Fetched, handle: &Handle, notify: &dyn Fn()) -> Result<Proposed, BuildError> {
+    handle.stage(Stage::Read);
+    notify();
+    let (recipe, known) = match &req.what {
+        What::Catalogue(entry) => (Some(entry.recipe().map_err(BuildError::Failed)?), Vec::new()),
+        _ => (None, catalogue::recognisable()),
+    };
+    let source = wire_source(&fetched.source).map_err(BuildError::Failed)?;
+    let run = BuildRun { input: fetched.input, recipe, known, source, name: fetched.name, imported_at: crate::today::today_string(), single_root: fetched.single_root };
+    let token = handle.token();
+    let progress = |p: &TaskProgress| {
+        handle.stage(stage_of(p));
         notify();
-        for ins in &entry.upstream.ins {
-            check_cancelled(handle)?;
-            let path = out.join(ins);
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if !valid_ins_name(&name) || !path.is_file() {
-                return Err(format!("{ins} cannot be run through docstrip (it is not there, or an odd file name)"));
-            }
-            docstrip(engine, "pdftex", handle, path.parent().unwrap_or(out), &name)?;
-        }
-    }
-    Ok(())
+    };
+    helper.build(run, &token, &progress)
 }
 
 // ---------------------------------------------------------------- placing it
@@ -653,7 +379,7 @@ fn place(req: &Request, out: &Path, imported: &mut Imported, handle: &Handle) ->
 }
 
 /// Import a set into the vault (TEX-006). Runs in a job; `notify` asks for a repaint after progress.
-pub fn import(req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<Imported, String> {
+pub fn import(mut req: Request, handle: &Handle, notify: &dyn Fn()) -> Result<Imported, String> {
     if !req.vault.is_dir() {
         return Err("there is no vault to import into".into());
     }
@@ -665,19 +391,33 @@ pub fn import(req: &Request, handle: &Handle, notify: &dyn Fn()) -> Result<Impor
         let mut imported = THESIS.write(&out)?;
         handle.stage(Stage::Place);
         notify();
-        tracing::info_span!("flow.tex_setup.place", peer = "vault").in_scope(|| place(req, &out, &mut imported, handle))?;
+        tracing::info_span!("flow.tex_setup.place", peer = "vault").in_scope(|| place(&req, &out, &mut imported, handle))?;
         return Ok(imported);
     }
-    let (src, source, name) = tracing::info_span!("flow.tex_setup.fetch", peer = "source").in_scope(|| fetch(req, handle, &work))?;
-    if handle.cancel.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err("cancelled".into());
+    if req.helpers.is_empty() {
+        return Err("Template sets are built by the LaTeX add-on: install it and switch it on in Settings → Add-ons first.".into());
     }
-    notify();
-    let out = work.path().join("out");
-    std::fs::create_dir(&out).map_err(|e| e.to_string())?;
-    let mut imported = tracing::info_span!("flow.tex_setup.build", peer = "tex").in_scope(|| build(&src, &out, source, name, req, handle, notify))?;
+    let mut helpers = std::mem::take(&mut req.helpers).into_iter();
+    // (a build is tried again only for CTAN, whose redirector has other mirrors to fetch the archive from again when the helper cannot read the one it got)
+    let mut tries = ctan::Tries::default();
+    let proposed = loop {
+        let helper = helpers.next().ok_or("The LaTeX add-on was not given another run to try another mirror with.")?;
+        let fetched = tracing::info_span!("flow.tex_setup.fetch", peer = "source").in_scope(|| fetch(&req, handle, &work, &mut tries))?;
+        if handle.cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("cancelled".into());
+        }
+        notify();
+        match tracing::info_span!("flow.tex_setup.build", peer = "latex").in_scope(|| build(&req, helper, fetched, handle, notify)) {
+            Ok(proposed) => break proposed,
+            Err(BuildError::Broken(why)) if req.what == What::Ctan => tries.broken(&why)?,
+            Err(BuildError::Cancelled) => return Err("cancelled".into()),
+            Err(BuildError::Broken(why) | BuildError::Failed(why)) => return Err(why),
+        }
+    };
     handle.stage(Stage::Place);
     notify();
-    tracing::info_span!("flow.tex_setup.place", peer = "vault").in_scope(|| place(req, &out, &mut imported, handle))?;
+    let set = &proposed.summary;
+    let mut imported = Imported { id: set.id.clone(), name: set.name.clone(), version: set.version.clone(), kinds: set.kinds.len(), replaced: false, logo_needed: set.logo_needed, packages: set.packages.clone() };
+    tracing::info_span!("flow.tex_setup.place", peer = "vault").in_scope(|| place(&req, proposed.dir(), &mut imported, handle))?;
     Ok(imported)
 }

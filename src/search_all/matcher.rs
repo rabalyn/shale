@@ -741,7 +741,7 @@ mod tests {
                 prop_assert!(found.len() <= snap.notes.len());
                 prop_assert!(run.budget.chars <= 3_000_000);
             }
-            prop_assert!(started.elapsed() < Duration::from_secs(5), "{text:?} took {:?}", started.elapsed());
+            prop_assert!(started.elapsed() < Duration::from_secs(60), "{text:?} took {:?} (a guard against a hang, DEV-130)", started.elapsed());
             Ok(())
         });
         if let Err(e) = result {

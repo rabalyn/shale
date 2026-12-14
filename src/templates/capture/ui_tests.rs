@@ -523,7 +523,7 @@ fn tpl_035_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels() 
     assert!(w.app.modal.is_none() && !w.exists("Meetings"), "the second Esc cancels and writes nothing");
 }
 
-// ---- the text box edits lists as a note tab does (TPL-093, EDIT-005, #1315)
+// ---- the text box edits lists as a note tab does (TPL-096, EDIT-005, #1315)
 
 impl W {
     /// Put `text` into the open capture window with the selection `from..to` (chars) and settle.
@@ -538,9 +538,9 @@ impl W {
     }
 }
 
-// spec: TPL-093, EDIT-005
+// spec: TPL-096, EDIT-005
 #[test]
-fn tpl_093_enter_continues_a_task_a_bullet_and_a_numbered_item_with_the_indent() {
+fn tpl_096_enter_continues_a_task_a_bullet_and_a_numbered_item_with_the_indent() {
     let mut w = W::new("list-enter", &[("templates/notes/Meeting.md", MEETING), ("Host.md", HOST)]);
     w.capture("m", &["Standup"]);
     for (text, want) in
@@ -554,9 +554,9 @@ fn tpl_093_enter_continues_a_task_a_bullet_and_a_numbered_item_with_the_indent()
     }
 }
 
-// spec: TPL-093, EDIT-005
+// spec: TPL-096, EDIT-005
 #[test]
-fn tpl_093_enter_on_an_empty_item_ends_the_list_and_shift_enter_is_a_plain_line() {
+fn tpl_096_enter_on_an_empty_item_ends_the_list_and_shift_enter_is_a_plain_line() {
     let mut w = W::new("list-empty", &[("templates/notes/Meeting.md", MEETING), ("Host.md", HOST)]);
     w.capture("m", &["Standup"]);
     w.set_text("- a\n- ", 6, 6);
@@ -570,9 +570,9 @@ fn tpl_093_enter_on_an_empty_item_ends_the_list_and_shift_enter_is_a_plain_line(
     assert_eq!(w.shown().unwrap(), "- a\n", "Shift+Enter is a plain new line");
 }
 
-// spec: TPL-093, EDIT-005
+// spec: TPL-096, EDIT-005
 #[test]
-fn tpl_093_tab_and_shift_tab_indent_one_line_or_every_line_of_the_selection() {
+fn tpl_096_tab_and_shift_tab_indent_one_line_or_every_line_of_the_selection() {
     let mut w = W::new("list-tab", &[("templates/notes/Meeting.md", MEETING), ("Host.md", HOST)]);
     w.capture("m", &["Standup"]);
     w.set_text("- a\n- b\n- c", 5, 5);
@@ -587,9 +587,9 @@ fn tpl_093_tab_and_shift_tab_indent_one_line_or_every_line_of_the_selection() {
     assert_eq!(w.shown().unwrap(), "1. a\n2. b\n3. c");
 }
 
-// spec: TPL-093, TPL-035, EDIT-005
+// spec: TPL-096, TPL-035, EDIT-005
 #[test]
-fn tpl_093_with_the_list_open_enter_and_tab_pick_and_a_step_is_one_undo() {
+fn tpl_096_with_the_list_open_enter_and_tab_pick_and_a_step_is_one_undo() {
     let mut w = W::new("list-undo", &[("templates/notes/Meeting.md", MEETING), ("People/John Doe.md", "j\n"), ("Host.md", HOST)]);
     w.capture("m", &["Standup"]);
     w.set_text("- a", 3, 3);
@@ -787,9 +787,35 @@ fn tpl_092_the_created_and_modified_of_the_template_are_never_copied() {
 fn tpl_092_a_capture_into_a_new_note_keeps_its_properties_as_before() {
     let mut w = W::new("props-new-note", &[("templates/notes/Meeting.md", NEW_WITH_PROPS), ("Host.md", HOST)]);
     w.capture("n", &["Standup"]);
-    assert!(w.shown().is_some_and(|t| t.starts_with("---\n") && t.contains("tags: [meeting]")), "the new note's text keeps its properties");
+    assert!(w.shown().is_some_and(|t| !t.contains("---") && !t.contains("tags: [meeting]")), "the window does not show the front matter (TPL-093)");
     w.click_text("Done");
     w.settle();
     let (front, body) = w.parts("Standup.md");
     assert!(front.contains("tags: [meeting]") && body.contains("Notes"), "{front:?} {body:?}");
+}
+
+// spec: TPL-095
+#[test]
+fn tpl_095_a_new_note_capture_hides_its_front_matter_and_writes_it_unchanged_in_front_of_the_text() {
+    let mut w = W::new("hidden-front", &[("templates/notes/Meeting.md", NEW_WITH_PROPS)]);
+    w.capture("n", &["Standup"]);
+    w.type_text(" typed");
+    w.click_text("Done");
+    w.settle();
+    let note = w.read("Standup.md");
+    assert!(note.starts_with("---\n") && note.contains("tags: [meeting]\n---\n"), "the front matter is written as the template has it: {note:?}");
+    assert!(note.contains("typed"), "what was typed is in the body: {note:?}");
+    assert_eq!(note.matches("---\n").count(), 2, "the front matter once: {note:?}");
+}
+
+// spec: TPL-093
+#[test]
+fn tpl_093_the_question_of_a_template_is_the_title_of_the_window() {
+    let mut w = W::new("question-title", &[("templates/notes/Todo.md", TODO)]);
+    w.app.capture_open();
+    w.hl.frames(&mut w.app, 3);
+    w.type_text("t");
+    assert!(w.asking());
+    assert!(w.painted("What"), "the question is the title: {:?}", w.hl.text);
+    assert!(!w.painted("Command palette"), "{:?}", w.hl.text);
 }

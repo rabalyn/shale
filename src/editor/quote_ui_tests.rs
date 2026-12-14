@@ -78,3 +78,42 @@ fn zam_020_the_bars_do_not_touch_the_line_numbers_and_the_text_stays_right_of_th
     let (plain, _) = bars_and_numbers("gutter-plain", "Intro\n\nEnd\n", true);
     assert!(plain.is_empty());
 }
+
+/// Lines: 0 the head, 1 body, 2 a quote, 3 a quote in it, 4 blank, 5 End.
+const IN_CALLOUT: &str = "> [!note] Mail\n> body\n> > Am Freitag schrieb er:\n> > > Hallo\n\nEnd\n";
+
+// spec: EDIT-308
+#[test]
+fn edit_308_a_quote_in_a_callout_has_one_bar_per_level_between_the_callout_bar_and_the_text_and_no_mark_shows() {
+    let dir = test_dir::TestDir::new("quote-bars-callout");
+    std::fs::write(dir.join(NOTE), IN_CALLOUT).unwrap();
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+    app.cfg.cursor_blink = false;
+    app.cfg.live_preview = true;
+    app.open(Path::new(NOTE), false);
+    let mut hl = Headless::new();
+    hl.frames(&mut app, 6);
+    let editor = &app.tabbar.tabs[app.tabbar.active].editor;
+    let bars = editor.quote_bars.clone();
+    let on = |line: usize| bars.iter().filter(|b| b.line == line).cloned().collect::<Vec<_>>();
+    // the callout's own marks are no quote: a bar for each level of the quote inside it
+    assert_eq!((on(0).len(), on(1).len(), on(2).len(), on(3).len()), (0, 0, 1, 2), "{bars:?}");
+    let p = crate::theme::palette();
+    let area = editor.callouts.widgets.iter().find(|w| w.head == 0).unwrap().area;
+    let (galley, _) = editor.last_layout().unwrap();
+    for b in &bars {
+        assert_eq!(b.colour, bar_colour(&p, b.level));
+        assert!((b.rect.width() - bar_width(b.level)).abs() < 0.01, "{b:?}");
+        assert!(b.rect.min.x > area.min.x + 3.0, "right of the callout's bar: {b:?} in {area:?}");
+        assert!(b.rect.max.y <= area.max.y && b.rect.min.y >= area.min.y, "inside the box: {b:?} in {area:?}");
+    }
+    // the same level is at the same place in each line, the levels go to the right
+    assert_eq!(on(2)[0].rect.min.x, on(3)[0].rect.min.x);
+    assert!(on(3)[0].rect.max.x < on(3)[1].rect.min.x, "{:?}", on(3));
+    // no `>` is shown: every mark is hidden
+    let shown: String = galley.job.sections.iter().filter(|s| s.format.color != eframe::egui::Color32::TRANSPARENT).map(|s| &galley.job.text[s.byte_range.start.0..s.byte_range.end.0]).collect();
+    // (the head line is the cursor's and shows its marks raw)
+    let shown = shown.split_once('\n').map_or("", |(_, rest)| rest);
+    assert!(!shown.contains('>'), "{shown:?}");
+    assert!(shown.contains("Am Freitag") && shown.contains("Hallo"));
+}

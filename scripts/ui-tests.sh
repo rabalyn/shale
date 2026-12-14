@@ -35,7 +35,7 @@ scenario_dir=${SHALE_UI_TESTS_DIR:-$root/tests/ui}
 spec_dir=${SHALE_UI_TESTS_SPEC_DIR:-$root/docs/spec}
 STACKS="mail caldav forgejo"
 # The commands a scenario's `server` key may prepare (DEV-106), as <stack>:<verb> of the stack script; nothing else is ever run for a window.
-SERVER_VERBS="caldav:change-event"
+SERVER_VERBS="caldav:change-event forgejo:add-key"
 SERVER_LIMIT=${SHALE_UI_TESTS_SERVER_LIMIT:-60}
 MAX_SERVER_CALLS=20 # the same number as MAX_SERVER_CALLS of src/script_live.rs
 FAKE_NOW=2026-11-15T10:00:00
@@ -513,7 +513,7 @@ serve_requests() {
                     words=("${words[@]:3}")
                     words=("${words[@]//_/ }")
                     echo "== server:$sname ($sstack $sverb ${words[*]})" >>"$out/$stem.server.log"
-                    output=$(timeout --kill-after=5 "$SERVER_LIMIT" bash "$(stack_script "$sstack")" "$sverb" "${words[@]}" </dev/null 2>&1) || rc=$?
+                    output=$(SHALE_UI_SERVER_DIR="$dir" timeout --kill-after=5 "$SERVER_LIMIT" bash "$(stack_script "$sstack")" "$sverb" "${words[@]}" </dev/null 2>&1) || rc=$?
                     printf '%s\n' "$output" >>"$out/$stem.server.log"
                 fi
             fi

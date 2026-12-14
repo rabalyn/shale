@@ -4,6 +4,7 @@
 //! itself (`pdf::export_dialog`) shows the engine choice and calls [`TexExport::show`] for the rest.
 //! A folder's dialog has the same choice, for the kinds that can hold a folder (BOOK-013).
 
+use super::addon::Addon;
 use super::book::{holds_a_folder, ONLY_ARTICLES_AND_BOOKS};
 use super::compile::{CompileError, Options};
 use super::engine::Engine;
@@ -16,7 +17,9 @@ use crate::bibliography::format::Style;
 use crate::busy::{self, Busy, Key};
 use crate::clickable::CollapsingPointer;
 use crate::clickable::ComboBoxPointer;
+use crate::pdf::book::Enclosing;
 use crate::pdf::export::ExportOptions;
+use crate::pdf::export_dialog::{engine_note_row, EngineNote};
 use crate::theme;
 use eframe::egui::{self, Ui};
 use std::collections::BTreeMap;
@@ -119,6 +122,11 @@ pub struct TexExport {
     /// The note's `latex-template:` names a set or kind the vault does not have, or one a folder
     /// cannot use: what was not found and what is used instead (TEX-033). Gone once the person picks a set or kind.
     pub template_warning: Option<String>,
+    /// The LaTeX add-on that makes the PDF is not installed or is switched off (EXT-275): the note with the button that opens its page, kept up to date by the window. Export
+    /// stays off until the add-on is there.
+    pub addon: Option<EngineNote>,
+    /// The button of that note was pressed: the window opens the page of this add-on (EXT-187, EXT-235).
+    pub open_addon_asked: Option<String>,
     /// The engine in use is the managed TeX Live (set by the window every frame, TEX-052).
     pub managed: bool,
     /// The packages of the list that this engine lacks, when it is the managed one: a line with an
@@ -137,6 +145,12 @@ pub struct TexExport {
     own_bibliography: bool,
     /// The vault has a default bibliography in Settings (set by the window every frame, TEX-047).
     pub vault_bibliography: bool,
+    /// The note is a chapter of a book and is exported on its own: its book's template and title page
+    /// fields are what the fields start from (BOOK-031).
+    enclosing: Option<Enclosing>,
+    /// The fields that started with a value of the book note, and that value (BOOK-031): the box says
+    /// "from the book" while it still holds it.
+    from_book: BTreeMap<String, String>,
 }
 
 /// The choice a note's properties make: `latex-template: tuda/thesis` (a set and a kind).
@@ -150,18 +164,29 @@ impl TexExport {
     /// The dialog for a note called `title` with this text, in a vault: the sets are read now;
     /// `prefer` is the set and kind to start on (the note's own choice, else the last one).
     pub fn new(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>) -> TexExport {
-        Self::build(vault, title, text, prefer, false)
+        Self::build(vault, title, text, prefer, false, None)
+    }
+
+    /// The dialog for a note that is a chapter of `book` and is exported on its own (BOOK-031): the
+    /// note's own properties win; what it lacks comes from the book note (its `latex-template:` and
+    /// every field of the kind), and `title` is the book's.
+    pub fn in_book(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>, book: Enclosing) -> TexExport {
+        Self::build(vault, title, text, prefer, false, Some(book))
     }
 
     /// The dialog of a folder's book called `title`; `text` is its top folder note, whose
     /// properties fill the fields (BOOK-015). Only kinds that can hold a folder can be chosen.
     pub fn for_folder(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>) -> TexExport {
-        Self::build(vault, title, text, prefer, true)
+        Self::build(vault, title, text, prefer, true, None)
     }
 
-    fn build(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>, folder: bool) -> TexExport {
+    fn build(vault: &Path, title: String, text: &str, prefer: Option<(String, String)>, folder: bool, enclosing: Option<Enclosing>) -> TexExport {
         let sets: Vec<SetInfo> = sets::scan(vault).into_iter().filter_map(|e| e.info.ok()).filter(|s| !s.kinds.is_empty()).collect();
-        let props = crate::markdown::front_matter_values(text);
+        let mut props = crate::markdown::front_matter_values(text);
+        // a chapter without a template of its own uses its book's, so the warning of TEX-033 reads it too
+        let own_template = props.iter().any(|(k, _)| k == "latex-template");
+        let inherited_template = enclosing.as_ref().filter(|_| !own_template).and_then(|b| b.props.iter().find(|(k, _)| k == "latex-template")).cloned();
+        props.extend(inherited_template);
         let mut t = TexExport {
             sets,
             set: 0,
@@ -177,6 +202,8 @@ impl TexExport {
             setup_requested: None,
             folder,
             template_warning: None,
+            addon: None,
+            open_addon_asked: None,
             managed: false,
             missing: vec![],
             needs: vec![],
@@ -185,6 +212,8 @@ impl TexExport {
             install_error: None,
             own_bibliography: !crate::bibliography::resolve::property(text).is_empty(),
             vault_bibliography: false,
+            enclosing,
+            from_book: BTreeMap::new(),
         };
         let (set, kind) = prefer.unzip();
         if let Some(i) = set.and_then(|id| t.sets.iter().position(|s| s.id == id)) {
@@ -219,7 +248,8 @@ impl TexExport {
     /// A folder's top note only says which kind it was made for: its headings are not the book's.
     pub(super) fn fit_of(&self, id: &str, kind: &KindManifest) -> Option<Fit> {
         let set = self.current_set()?;
-        match fit::fit(&self.text, &set.id, id, kind, &set.settings) {
+        let book_props = self.enclosing.as_ref().map_or(&[][..], |b| b.props.as_slice());
+        match fit::fit_in_book(&self.text, book_props, &set.id, id, kind, &set.settings) {
             Fit::Fits | Fit::Missing(_) | Fit::TooLong(..) if self.folder => None,
             other => Some(other),
         }
@@ -268,13 +298,50 @@ impl TexExport {
     /// The fields the kind has that nothing has been typed into yet start with the note's properties.
     fn fill_fields(&mut self) {
         let Some(kind) = self.current_kind() else { return };
-        let fill = writer::prefill(&self.title, &self.props, kind);
+        let fill: Vec<(String, String, bool)> = match &self.enclosing {
+            Some(book) => writer::prefill_in_book(&self.props, &book.title, &book.props, kind),
+            None => writer::prefill(&self.title, &self.props, kind).into_iter().map(|(k, v)| (k, v, false)).collect(),
+        };
         let defaults = self.current_set().map(|s| s.settings.clone()).unwrap_or_default();
-        for (k, v) in fill {
+        for (k, v, inherited) in fill {
             // the author and the department of the set's settings start an empty field (TEX-018)
             let v = if v.is_empty() { writer::settings_default(&defaults, &k).unwrap_or(v) } else { v };
-            self.values.entry(k).or_insert(v);
+            if let std::collections::btree_map::Entry::Vacant(slot) = self.values.entry(k.clone()) {
+                if inherited {
+                    self.from_book.insert(k, v.clone());
+                }
+                slot.insert(v);
+            }
         }
+    }
+
+    /// The line that says the vault has no template set, with the button of the guided setup.
+    fn no_sets_note(&mut self, ui: &mut Ui, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+        if self.sets.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                rec("no-sets", crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → LaTeX → Template sets."));
+                if rec("setup:sets", ui.button("Set up…")).on_hover_text("The guided setup imports the templates").clicked() {
+                    self.setup_requested = Some(Step::Templates);
+                }
+            });
+        }
+    }
+
+    /// A line under a field that holds a value of the book note, for a chapter exported on its own (BOOK-031).
+    fn inherited_line(&self, ui: &mut Ui, key: &str, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+        if let Some(book) = self.inherited_from(key) {
+            ui.label("");
+            rec(&format!("from-book:{key}"), ui.label(egui::RichText::new(format!("from the book “{book}”")).size(12.0).color(theme::palette().muted)));
+            ui.end_row();
+        }
+    }
+
+    /// The title of the book a field's value comes from, while the box still holds the value of the
+    /// book note (BOOK-031); none for a value of the note's own or one the person typed.
+    pub fn inherited_from(&self, key: &str) -> Option<&str> {
+        let book = self.enclosing.as_ref()?;
+        let kept = self.from_book.get(key).filter(|v| self.values.get(key) == Some(*v))?;
+        (!kept.is_empty()).then_some(book.title.as_str())
     }
 
     /// Where the setup starts when it opens by itself: the first of TeX and the sets that is
@@ -324,7 +391,7 @@ impl TexExport {
     /// Whether Export can be pressed: a TeX, a kind, no export running (in this dialog or in one
     /// that was closed while its export was still stopping, JOB-005).
     pub fn can_export(&self, busy: &Busy) -> bool {
-        matches!(self.status, TexStatus::Ready(_)) && self.current_kind().is_some() && self.job.is_none() && !busy.is_running(&TEX_EXPORT) && self.blocked_by().is_empty() && self.installing.is_none()
+        matches!(self.status, TexStatus::Ready(_)) && self.addon.is_none() && self.current_kind().is_some() && self.job.is_none() && !busy.is_running(&TEX_EXPORT) && self.blocked_by().is_empty() && self.installing.is_none()
     }
 
     /// The packages this document needs that the managed TeX Live lacks: the compile would fail
@@ -347,12 +414,12 @@ impl TexExport {
 
     /// Compile a document against the chosen set as a task of the registry (TEX-004, JOB-018).
     /// False: a LaTeX export already runs, and nothing starts.
-    pub fn start(&mut self, busy: &Busy, engine: Engine, document: Document, notify: impl FnOnce() + Send + 'static) -> bool {
+    pub fn start(&mut self, busy: &Busy, engine: Engine, addon: Addon, document: Document, notify: impl FnOnce() + Send + 'static) -> bool {
         let Some(set) = self.current_set().cloned() else { return true };
         let Some(mut task) = busy.begin(TEX_EXPORT, format!("Exporting “{}” to PDF with LaTeX…", self.title)) else { return false };
         self.failure = None;
         let (doc, cancel, progress) = (Arc::new(document), task.cancellable().flag(), task.labeller());
-        self.job = Some(ExportJob(task.run(move || compile_job(&engine, &set, &doc, cancel, Some(progress)), notify)));
+        self.job = Some(ExportJob(task.run(move || compile_job(&engine, &addon, &set, &doc, cancel, Some(progress)), notify)));
         true
     }
 
@@ -437,17 +504,20 @@ impl TexExport {
         });
     }
 
+    /// The notes above the choices: the LaTeX add-on is missing (EXT-275), there is no set yet.
+    fn notes(&mut self, ui: &mut Ui, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+        if let Some(note) = self.addon.clone() {
+            if engine_note_row(ui, &note, "latex-addon", true, rec) {
+                self.open_addon_asked = Some(note.addon);
+            }
+        }
+        self.no_sets_note(ui, rec);
+    }
+
     /// Show the choices: set, kind, fields, contents, the state of TeX and of the export.
     pub fn show(&mut self, ui: &mut Ui, opts: &mut ExportOptions, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
         let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
-        if self.sets.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                rec("no-sets", crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → LaTeX → Template sets."));
-                if rec("setup:sets", ui.button("Set up…")).on_hover_text("The guided setup imports the templates").clicked() {
-                    self.setup_requested = Some(Step::Templates);
-                }
-            });
-        }
+        self.notes(ui, rec);
         if let Some(w) = &self.template_warning {
             rec("template-warning", crate::theme::problem(ui, w));
         }
@@ -505,6 +575,7 @@ impl TexExport {
                     let value = self.values.entry(f.key.clone()).or_default();
                     rec(&format!("field:{}", f.key), ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(250.0)));
                     ui.end_row();
+                    self.inherited_line(ui, &f.key, rec);
                 }
                 ui.label(muted("Include"));
                 ui.vertical(|ui| {
@@ -611,15 +682,15 @@ fn muted_text(t: &str) -> egui::RichText {
 
 /// Compile a written document against a set as a job (TEX-004); the export dialog and the test
 /// page of the guided setup (TEX-017) both run it.
-pub fn spawn_compile(engine: Engine, set: SetInfo, doc: Arc<Document>, notify: impl FnOnce() + Send + 'static) -> Job {
+pub fn spawn_compile(engine: Engine, addon: Addon, set: SetInfo, doc: Arc<Document>, notify: impl FnOnce() + Send + 'static) -> Job {
     let cancel = Arc::new(AtomicBool::new(false));
     let c = cancel.clone();
-    let rx = crate::jobs::spawn(move || compile_job(&engine, &set, &doc, c, None), notify);
+    let rx = crate::jobs::spawn(move || compile_job(&engine, &addon, &set, &doc, c, None), notify);
     Job { rx, cancel }
 }
 
 /// Compile a written document against a set and turn the answer into what the dialog needs.
-fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<AtomicBool>, progress: Option<busy::Labeller>) -> Result<Made, Box<Failure>> {
+fn compile_job(engine: &Engine, addon: &Addon, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<AtomicBool>, progress: Option<busy::Labeller>) -> Result<Made, Box<Failure>> {
     let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let fail = |e: CompileError| {
         let mut missing: Vec<String> = vec![];
@@ -630,7 +701,9 @@ fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<
         }
         Failure { headline: e.headline.clone(), problems: e.problems.iter().map(|p| p.text()).collect(), log_tail: e.log_tail, document: doc.clone(), set_dir: set.dir.clone(), missing: missing.into() }
     };
-    match sets::compile_with_set(engine, set, "main.tex", &doc.tex, &files, Options { cancel: Some(cancel), fonts: doc.fonts.clone(), progress, ..Options::default() }) {
+    // the ticket of the add-on is made here, in the job: it makes folders and runs no program
+    let compiler = addon.compiler(engine).map_err(|why| Box::new(fail(CompileError::said(format!("The LaTeX add-on could not be started ({why})")))))?;
+    match sets::compile_with_set(set, &doc.tex, &files, &Options { cancel: Some(cancel), fonts: doc.fonts.clone(), progress, compiler, ..Options::default() }) {
         Ok(out) => {
             let mut warnings: Vec<String> = doc.warnings.iter().cloned().chain(out.output.warnings).collect();
             let too_many = too_many_pages(page_count(&out.output.pdf), doc.max_pages);

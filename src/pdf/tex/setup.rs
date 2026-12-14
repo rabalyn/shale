@@ -69,6 +69,19 @@ pub enum Return {
     ExportFolder(PathBuf),
 }
 
+impl Return {
+    /// Where the setup that an export dialog opened returns to: the dialog of a book note returns as itself, with its box "Only this note" (BOOK-030).
+    pub fn of_dialog(d: &crate::pdf::export_dialog::ExportDialog) -> Return {
+        if let Some(nb) = &d.note_book {
+            Return::Export(nb.book.note.clone())
+        } else if d.book.is_some() {
+            Return::ExportFolder(d.rel.clone())
+        } else {
+            Return::Export(d.rel.clone())
+        }
+    }
+}
+
 /// What the person picked on the templates step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -87,9 +100,10 @@ pub enum Choice {
 }
 
 impl Default for Choice {
-    /// The first entry of the catalogue, the recommended one (TU Darmstadt).
+    /// The first entry of the catalogue, the recommended one (TU Darmstadt); Shale's own thesis set while the catalogue is empty (the LaTeX add-on that brings it is not installed or
+    /// is switched off, EXT-275), which needs nothing downloaded.
     fn default() -> Choice {
-        Choice::Catalogue(catalogue::entries().first().map(|e| e.id.clone()).unwrap_or_default())
+        catalogue::entries().first().map_or(Choice::Thesis, |e| Choice::Catalogue(e.id.clone()))
     }
 }
 

@@ -31,6 +31,9 @@ use std::path::{Path, PathBuf};
 /// Makes the engine of one Typst export; a test makes its own.
 pub type TypstEngine = dyn Fn() -> Result<crate::pdf::typst::compile::Slot, crate::extension::engine::run::EngineError> + Send + Sync;
 
+/// Makes the LaTeX add-on of one `export pdf --engine latex`, or says why there is none; a test makes its own.
+pub type LatexAddonMaker = dyn Fn() -> crate::pdf::tex::addon::Ready + Send + Sync;
+
 /// The world an action runs in.
 pub struct Env {
     /// the folder the command was typed in: relative paths are read from it
@@ -62,6 +65,8 @@ pub struct Env {
     pub typst: Option<typst_template::World>,
     /// the engine that compiles `export pdf --engine typst` (EXT-221, EXT-227); none: the Typst add-on that is installed and switched on
     pub typst_engine: Option<std::sync::Arc<TypstEngine>>,
+    /// the LaTeX add-on that compiles `export pdf --engine latex` (EXT-267, EXT-275); none: the one that is installed and switched on
+    pub latex_addon: Option<std::sync::Arc<LatexAddonMaker>>,
     /// the installed add-ons and how their importers run (`import <importer> <source>`, EXT-144, CLI-039)
     pub importers: crate::importers::start::System,
 }
@@ -105,6 +110,7 @@ impl Env {
             tex_path: std::env::var_os("PATH"),
             typst: None,
             typst_engine: None,
+            latex_addon: None,
             importers: crate::importers::start::System::real(),
         }
     }
@@ -354,6 +360,7 @@ pub(crate) mod test_support {
             tex_path: None,
             typst: None,
             typst_engine: None,
+            latex_addon: None,
             importers: crate::importers::start::System::real(),
         }
     }

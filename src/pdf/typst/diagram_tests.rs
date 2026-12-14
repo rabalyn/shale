@@ -42,7 +42,7 @@ fn merm_012_a_diagram_is_in_the_pdf_that_typst_compiles() {
     let dir = TestDir::new("typst-diagram-pdf");
     let note = format!("---\nauthor: Ada\n---\n# T\n\n```mermaid\n{FLOW}```\n");
     let engine = super::test_engine::fresh();
-    let done = super::export::export(&note, &template::THESIS, None, &dir, &super::reads::Reads { root: &dir, web: &[], cancel: None, engine: Some(&engine) }, &Default::default(), None).unwrap_or_else(|e| panic!("{e:?}"));
+    let done = super::export::export(&note, &template::THESIS, None, &dir, &super::reads::Reads { root: &dir, web: &[], cancel: None, engine: Some(&engine), vault: None }, &Default::default(), None).unwrap_or_else(|e| panic!("{e:?}"));
     assert!(done.pdf.starts_with(b"%PDF") && done.pages >= 1);
     assert!(done.warnings.is_empty(), "{:?}", done.warnings);
 }

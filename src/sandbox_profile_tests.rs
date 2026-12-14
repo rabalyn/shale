@@ -457,7 +457,7 @@ mod macos_run {
         let cat = Path::new("/bin/cat");
         let out = start(cat, &policies::pandoc_query(cat), &[&secret.to_string_lossy()], &dir);
         assert!(!out.status.success() && !text(&out.stdout).contains("CANARY"), "a file outside the policy is not read: {}", text(&out.stderr));
-        let out = start(cat, &policies::media(cat, &secret), &[&secret.to_string_lossy()], &dir);
+        let out = start(cat, &policies::media(cat, &secret, policies::MediaRun::Probe), &[&secret.to_string_lossy()], &dir);
         assert!(out.status.success() && text(&out.stdout).contains("SHALE-CANARY-9b1c"), "a file the policy names is read: {} {}", text(&out.stdout), text(&out.stderr));
     }
 

@@ -9,10 +9,12 @@ To regenerate it after a change: `tests/tex-env/tex-env.sh build`, then `SHALE_U
 sequenceDiagram
     participant export
     participant vault
-    participant disk
     participant tex
+    participant disk
     export->>vault: write
-    export->>disk: tex_export.stage
     export->>tex: tex_export.compile
+    rect rgba(127, 127, 127, 0.12)
+        export->>disk: tex_export.stage
+    end
 ```
 <!-- dataflow:end tex_book -->

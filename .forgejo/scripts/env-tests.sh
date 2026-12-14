@@ -17,7 +17,7 @@
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
 #       `addon_caldav::env_tests` (the CalDAV add-on and the calendar store over it, against Radicale in a podman stack, in process and as the real helper in the sandbox, EXT-198, EXT-199: the helper built first by `cargo build -p shale-addon-caldav`) for `src/calendar/`, `src/addon_caldav/`, `crates/shale-addon-caldav/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
-#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
+#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `src/latex_engine.rs`, `crates/shale-addon-latex/`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright and geckodriver tests of the browser extension, CLIP-016 to CLIP-031 and CLIP-076, Chromium and Firefox, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
 #       `ext-suite`), not part of the "all" of the CI (on the Forgejo runner 71 of its 72 tests passed and one flaked, #872, so it stays out until that is fixed; a manual CI run names it in its input `env_suites`; land.sh runs it
@@ -48,7 +48,7 @@
 #       repository, minutes, `tex_install`); the weekly run and release tags of the CI job set it too, not check tags (ADR-0021)
 #   env-tests.sh import-wanted <base> <head>
 #       prints "yes" or "no": whether the change touches the template import from the network
-#       (`assets/tex/sets/`, `src/pdf/tex/import*`, `archive*`, `sets*`, `tests/tex-env/`); only then
+#       (`assets/tex/sets/`, `crates/shale-addon-latex/sets/`, `src/pdf/tex/import*`, `archive*`, `sets*`, `tests/tex-env/`); only then
 #       scripts/land.sh sets SHALE_ENV_TESTS_TEX_IMPORT=yes, which makes `run` also download the
 #       pinned tuda-ci from GitHub and the newest from CTAN (`tex_import`, a few MB, seconds); only the
 #       weekly run and release tags of the CI job set it too, not check tags (ADR-0021)
@@ -89,6 +89,10 @@
 #   env-tests.sh seed-target
 #       prints the target dir the seeding tool `tools/matrix-seed` is built into: SHALE_MATRIX_SEED_TARGET, else
 #       ${CARGO_TARGET_DIR:-<checkout>/target}/matrix-seed, a dir of this checkout, never one shared by all sessions (#921)
+#   env-tests.sh matrix-seed <args...>
+#       the seeding tool (built like `run` builds it) with the Matrix settings `run` would give it, under the Matrix lock
+#       (#1103). For the CI tenant (alice-ci, bob-ci, carol-ci) SHALE_TEST_ETC_DIR names the runner folder that the job
+#       container sees as /etc/shale-test (matrix-env.env, ci/seed, ci/state): `matrix-seed seed` then saves the sessions there
 #   env-tests.sh matrix-exec <command...>
 #       runs the command under the machine-wide Matrix lock (file SHALE_MATRIX_ENV_LOCK_FILE, default
 #       ${XDG_CACHE_HOME:-~/.cache}/shale-test/matrix-env.lock, holder in <lock>.who: pid, time, folder), the way `run` runs the
@@ -148,6 +152,59 @@ matrix_lock_take() {
 # removes the note of this process (never the one of another holder)
 matrix_lock_drop() {
   case $(head -n 1 "$matrix_lock_file.who" 2>/dev/null) in "pid $$ "*) rm -f "$matrix_lock_file.who" ;; esac
+}
+
+# the servers and the test accounts of the Matrix stack (CHAT-240) come from two files that the deployment of the stack and
+# `matrix-seed` write: in the CI job container under /etc/shale-test (the seed file in seed/), on a developer's machine under
+# ~/.config/shale-test. Sourced into the environment of the tests; their values are never printed here. Without them the tests
+# say SKIPPED. The file that was sourced is left in $sourced_file: the seeding tool the tests start must read the same files,
+# not its default under ~/.config (#975).
+# THE CI TENANT (#1103): accounts of its own (alice-ci, bob-ci, carol-ci), so no device is shared with a machine that seeded the
+# stack for itself. Everything of it is in one kept read-write folder that the runner's own configuration mounts as `<etc>/ci` (not ci.yml: a
+# volume with a missing host folder keeps the job from starting), so the job starts with the runner as it was and as it will be, in either order: its accounts
+# file `<etc>/ci/matrix-env.env`, its saved sessions `<etc>/ci/state` (SHALE_MATRIX_TEST_STATE_DIR, the tool's --state-dir), its
+# manifest and recovery key `<etc>/ci/seed`. The tenant is used only when it is seeded (the three are there); with the runner as it
+# was the folder is empty and the settings are the old ones (`<etc>/matrix-env.env` and `<etc>/seed`, or HOME). The paths inside a
+# matrix-seed.env are those of the machine that seeded, so the tenant's are not sourced: the manifest and the recovery key are taken
+# from the folder. The Matrix lock is then the file `<etc>/ci/state/matrix-env.lock` on that same volume, so a run in the container
+# and a seeding on the host exclude each other (tenants of different accounts need no common lock: the room-creation limit and the
+# accounts of #897 are per user). `matrix_settings tenant` (the `matrix-seed` command) takes the tenant whether it is seeded or not.
+etc_dir=${SHALE_TEST_ETC_DIR:-/etc/shale-test}
+source_first() {
+  sourced_file=
+  for _f in "$@"; do
+    if [ -r "$_f" ]; then
+      sourced_file=$_f
+      set -a
+      # shellcheck disable=SC1090 # the file is written by the stack's deployment
+      . "$_f"
+      set +a
+      echo "Matrix test settings: $_f"
+      return 0
+    fi
+  done
+  echo "Matrix test settings: none of $* found, so the matrix_env tests will say SKIPPED"
+}
+# set when the settings are the CI tenant's
+matrix_tenant=no
+matrix_settings() {
+  if [ "${1:-}" = tenant ] || { [ -f "$etc_dir/ci/matrix-env.env" ] && [ -f "$etc_dir/ci/state/bob/session.json" ] && [ -f "$etc_dir/ci/seed/matrix-seed.json" ]; }; then
+    matrix_tenant=yes
+    echo "Matrix: the CI tenant ($etc_dir/ci)"
+    source_first "$etc_dir/ci/matrix-env.env"
+    if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
+    SHALE_MATRIX_TEST_CONFIG_DIR=$etc_dir/ci/seed
+    : "${SHALE_MATRIX_TEST_STATE_DIR:=$etc_dir/ci/state}"
+    export SHALE_MATRIX_TEST_CONFIG_DIR SHALE_MATRIX_TEST_STATE_DIR
+    if [ -f "$etc_dir/ci/seed/matrix-seed.json" ]; then SHALE_MATRIX_TEST_SEED_MANIFEST=$etc_dir/ci/seed/matrix-seed.json; export SHALE_MATRIX_TEST_SEED_MANIFEST; fi
+    if [ -f "$etc_dir/ci/seed/matrix-recovery-alice.key" ]; then SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE=$etc_dir/ci/seed/matrix-recovery-alice.key; export SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE; fi
+    if [ -z "${SHALE_MATRIX_ENV_LOCK_FILE:-}" ]; then matrix_lock_file=$SHALE_MATRIX_TEST_STATE_DIR/matrix-env.lock; fi
+  else
+    source_first "$etc_dir/matrix-env.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
+    if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
+    source_first "$etc_dir/seed/matrix-seed.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-seed.env"
+    if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_CONFIG_DIR=$(dirname "$sourced_file"); export SHALE_MATRIX_TEST_CONFIG_DIR; fi
+  fi
 }
 
 # the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
@@ -214,6 +271,23 @@ case "${1:-}" in
     "$@" 8>&-
     ;;
 
+  matrix-seed)
+    # matrix-seed <args...>: the seeding tool with the settings `run` would give it, under the Matrix lock (#1103). Built into the
+    # checkout's target dir like `run` does. For the CI tenant: SHALE_TEST_ETC_DIR names the folder that the runner mounts as
+    # /etc/shale-test (matrix-env.env, seed/, state/), so `matrix-seed seed` writes the sessions where the job will find them.
+    shift
+    exec 9>&-
+    matrix_settings tenant
+    seed_target=$(seed_target_dir)
+    echo "Building the seeding tool: cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml"
+    cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --target-dir "$seed_target" >&2
+    trap matrix_lock_drop EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    matrix_lock_take
+    "$seed_target/debug/matrix-seed" "$@" 8>&-
+    ;;
+
   wanted)
     if [ -n "$(sh "$0" suites "$2" "$3")" ]; then echo yes; else echo no; fi
     ;;
@@ -227,7 +301,7 @@ case "${1:-}" in
     out=""
     if printf '%s\n' "$files" | grep -Eq '^(src/calendar/|src/addon_caldav/|tests/caldav-env/)'; then out="$out addon_caldav::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/mail|tests/mail-env/)'; then out="$out mail_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|src/latex_engine|crates/shale-addon-latex/|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
@@ -288,7 +362,7 @@ EOF
 
   import-wanted)
     files=$(git diff --name-only "$2" "$3")
-    if printf '%s\n' "$files" | grep -Eq '^(assets/tex/sets/|src/pdf/tex/(import|archive|sets)|tests/tex-env/|\.forgejo/scripts/env-tests\.sh)'; then
+    if printf '%s\n' "$files" | grep -Eq '^(assets/tex/sets/|crates/shale-addon-latex/sets/|src/pdf/tex/(import|archive|sets)|tests/tex-env/|\.forgejo/scripts/env-tests\.sh)'; then
       echo yes
     else
       echo no
@@ -521,33 +595,8 @@ EOF
     # by it. SHALE_ENV_TESTS_BUILD_FIRST=yes (the tag CI, ci.yml) runs it BEFORE any stack starts: on the arm64 runner rustc was
     # killed (SIGKILL, out of memory) while it built `shale` next to the running stacks, Zammad among them (#1087)
     build_all() {
-    # the servers and the test accounts of the Matrix stack (CHAT-240) come from two files that the deployment of the stack and
-    # `matrix-seed` write: in the CI job container under /etc/shale-test (the seed file in seed/), on a developer's machine under
-    # ~/.config/shale-test. Sourced into the environment of the tests; their values are never printed here. Without them the tests
-    # say SKIPPED. The file that was sourced is left in $sourced_file: the seeding tool the tests start must read the same files,
-    # not its default under ~/.config (#975).
-    etc_dir=${SHALE_TEST_ETC_DIR:-/etc/shale-test}
-    source_first() {
-      sourced_file=
-      for _f in "$@"; do
-        if [ -r "$_f" ]; then
-          sourced_file=$_f
-          set -a
-          # shellcheck disable=SC1090 # the file is written by the stack's deployment
-          . "$_f"
-          set +a
-          echo "Matrix test settings: $_f"
-          return 0
-        fi
-      done
-      echo "Matrix test settings: none of $* found, so the matrix_env tests will say SKIPPED"
-    }
-    if [ "$need_matrix" = yes ]; then
-      source_first "$etc_dir/matrix-env.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-env.env"
-      if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_ENV_FILE=$sourced_file; export SHALE_MATRIX_TEST_ENV_FILE; fi
-      source_first "$etc_dir/seed/matrix-seed.env" "${HOME:-/nonexistent}/.config/shale-test/matrix-seed.env"
-      if [ -n "$sourced_file" ]; then SHALE_MATRIX_TEST_CONFIG_DIR=$(dirname "$sourced_file"); export SHALE_MATRIX_TEST_CONFIG_DIR; fi
-    fi
+    # the Matrix settings (CHAT-240, #1103): `matrix_settings`, defined at the top
+    if [ "$need_matrix" = yes ]; then matrix_settings; fi
 
     # the warm-up (DEV-035, #462): ONE cargo before the suites go at the same time. In a fresh container the toolchain of
     # rust-toolchain.toml is not installed yet, and several cargo calls at once make rustup install it at the same time
@@ -565,12 +614,15 @@ EOF
     if [ "$need_matrix" = yes ]; then
       # the seeding tool (tools/matrix-seed, its own manifest and lock file) is what the verification test with another device
       # starts: built once here, unless SHALE_MATRIX_TEST_SEED_BIN already names one (the test says SKIPPED without it, CHAT-240)
-      # the tests that start it as bob need his saved session, which only the machine that seeded the stack has. The CI job
-      # container (its values come from $etc_dir) has none, so there those tests say SKIPPED: the variable names no file, which
-      # also keeps them from a tool that an earlier run left in the cached target dir (#1103)
-      if [ -z "${SHALE_MATRIX_TEST_SEED_BIN:-}" ] && [ "${SHALE_MATRIX_TEST_CONFIG_DIR:-}" = "$etc_dir/seed" ] \
+      # the tests that start it as alice, bob or carol need their saved sessions. On a developer's machine they are the ones that
+      # seeded the stack (`~/.cache/shale-test/matrix-seed`); in the CI job container they are the CI tenant's own, in
+      # `<etc>/ci/state` (#1103), seeded once by hand (`env-tests.sh matrix-seed seed`). Never a copy of another machine's
+      # sessions: one device's keys on two machines break its encryption. Without either, the tests that need a second user say
+      # SKIPPED: the variable names no file, which also keeps them from a tool that an earlier run left in the cached target dir
+      if [ -z "${SHALE_MATRIX_TEST_SEED_BIN:-}" ] && [ "$matrix_tenant" = no ] && [ "${SHALE_MATRIX_TEST_CONFIG_DIR:-}" = "$etc_dir/seed" ] \
         && [ ! -d "${HOME:-/nonexistent}/.cache/shale-test/matrix-seed/bob" ]; then
-        echo "Matrix: no saved sessions of the seeded users here, so the tests that need a second user will say SKIPPED"
+        echo "Matrix: no saved sessions of the seeded users here, so the tests that need a second user will say SKIPPED (#1103)"
+        echo "Matrix: the CI tenant is not seeded: SHALE_TEST_ETC_DIR=<the runner folder mounted as $etc_dir> sh .forgejo/scripts/env-tests.sh matrix-seed seed"
         SHALE_MATRIX_TEST_SEED_BIN=/nonexistent/matrix-seed
         export SHALE_MATRIX_TEST_SEED_BIN
       fi

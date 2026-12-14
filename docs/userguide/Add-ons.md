@@ -48,6 +48,8 @@ The **CalDAV** add-on carries the calendars of your CalDAV servers (Nextcloud, R
 
 The **Matrix** add-on is the Matrix client of [[Chat]]: it is not installed by default, and Shale does not contain it. Install it and switch it on here like any other add-on, and Settings → Matrix, the Chat view and the `shale matrix-…` commands work. On Linux it runs as a helper program of its own, in the sandbox, and reaches only the servers of your accounts, through Shale's connection broker; on Windows and macOS it runs inside the program for now. Where Matrix would appear and the add-on is missing or switched off, Shale says so (see [[Chat#The Matrix add-on]]). Accounts you had before Matrix became an add-on move over by themselves, see there.
 
+The **LaTeX** add-on makes the PDF of the LaTeX export and builds the LaTeX template sets ([[PDF]], [[Templates]]): it is not installed by default, runs LuaLaTeX and biber in a sandbox with no network and no access to your notes, and the LaTeX places (the export dialog, Settings → LaTeX, the template sets, New document…, the guided setup and `shale export pdf --engine latex`) tell you so and open or name its page when you use them without it. Template sets already in your vault stay as they are.
+
 The **Typst** add-on is the one that makes a PDF with Typst ([[PDF#Typst export: a note or a folder without TeX]]): it is not installed by default, and the export dialog and
 `shale export pdf --engine typst` tell you so and open or name its page when you choose Typst without it. An add-on that makes something from files you hand it (Typst is the first) has an
 **engine** section on its page: its version and the fonts it brings, or, when it does not fit this Shale, that it is disabled and why; **Check Typst** asks again.

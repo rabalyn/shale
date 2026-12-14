@@ -167,7 +167,7 @@ fn text_field(ui: &mut Ui, text: &mut String, id: egui::Id, filter: egui::EventF
 /// its height (CHAT-546).
 fn chips_now(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, vault: Option<&Vault>, rects: &mut Vec<(String, Rect)>) {
     st.composer.refresh_links(&|text| super::attach::resolve_or_refuse(vault, text));
-    super::confirm_ui::chips(ui, st, &b.chat, rects);
+    super::confirm_ui::chips(ui, st, b, rects);
 }
 
 /// The field, its buttons and its preview of a box that is on.

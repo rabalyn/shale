@@ -1,0 +1,124 @@
+//! The lists of the front matter in the editor (EDIT-310 to EDIT-314, #1295): the popup, the keys and the pick are those of the tag and
+//! citation lists, and they work in insert mode of vim-lite.
+
+use super::tests::Harness;
+use super::*;
+use crate::front_assist::Hub;
+use crate::search_form::vocab::Vocab;
+use egui::Event;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+fn key(key: Key) -> Event {
+    Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE }
+}
+
+fn write(dir: &Path, rel: &str, text: &str) {
+    let path = rel.split('/').fold(dir.to_path_buf(), |p, part| p.join(part));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// A vault with a book folder and notes with properties, an editor for `book/index.md` with the lists of its front matter, and a harness.
+fn setup(tag: &str) -> (NoteEditor, Harness, Vault, test_dir::TestDir, PathBuf) {
+    let d = test_dir::TestDir::new(&format!("front-ui-{tag}"));
+    write(&d, "book/index.md", "---\ntitle: Book\n---\n");
+    write(&d, "book/Intro.md", "# Intro\n");
+    write(&d, "book/Method.md", "# Method\n");
+    write(&d, "a.md", "---\nstatus: draft\n---\n");
+    write(&d, "refs.bib", "@book{a, title = {A}}\n");
+    let v = Vault::open(&d).unwrap();
+    let rel = Path::new("book").join("index.md");
+    let hub = Hub::default();
+    hub.offer(Some(Arc::new(Vocab::of(&v.search_snapshot(), &AtomicBool::new(false)).unwrap())));
+    let mut ed = NoteEditor::new(egui::Id::unique(tag.to_string()));
+    ed.request_focus = true;
+    ed.assist.front.set_with(Some(&d.join(&rel)), || hub.aid(&d, &rel));
+    let h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+    (ed, h, v, d, rel)
+}
+
+// spec: EDIT-311
+#[test]
+fn edit_311_typing_an_order_list_opens_the_popup_and_enter_picks_a_name() {
+    let (mut ed, mut h, v, _d, rel) = setup("order");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\norder: [".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(ed.assist.front.is_open() && ed.assist.is_open(), "the popup opens right after the bracket");
+    assert_eq!(ed.assist.front.open_labels(), ["Intro", "Method"]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::ArrowDown)]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
+    assert_eq!(text, "---\norder: [Method");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text(", ".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert_eq!(ed.assist.front.open_labels(), ["Intro"], "what is listed already is not offered again");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Escape)]);
+    assert!(!ed.assist.front.is_open(), "Esc closes the list");
+    assert_eq!(text, "---\norder: [Method, ");
+}
+
+// spec: EDIT-310
+#[test]
+fn edit_310_a_name_is_completed_with_its_colon_and_the_values_of_a_vault_property_follow() {
+    let (mut ed, mut h, v, _d, rel) = setup("names");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\nsta".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert_eq!(ed.assist.front.open_labels(), ["status"], "the properties of the vault");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Tab)]);
+    assert_eq!(text, "---\nstatus: ");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("dr".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert_eq!(ed.assist.front.open_labels(), ["draft"], "the values the other notes have");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
+    assert_eq!(text, "---\nstatus: draft");
+}
+
+// spec: EDIT-312
+#[test]
+fn edit_312_a_bibliography_value_lists_the_bib_files() {
+    let (mut ed, mut h, v, _d, rel) = setup("bib");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\nbibliography: ".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert_eq!(ed.assist.front.open_labels(), ["refs.bib"]);
+}
+
+// spec: EDIT-310
+#[test]
+fn edit_310_nothing_is_suggested_in_the_text_of_the_note() {
+    let (mut ed, mut h, v, _d, rel) = setup("body");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\ntitle: x\n---\n\norder: [".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(!ed.assist.front.is_open(), "{:?}", ed.assist.front.open_labels());
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("\nsta".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(!ed.assist.front.is_open(), "a word that is a property name, in the text");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
+    assert!(text.ends_with("sta\n"), "Enter is a new line where nothing is listed: {text:?}");
+}
+
+// spec: EDIT-310
+#[test]
+fn edit_310_the_lists_open_in_insert_mode_of_vim_lite_and_not_in_normal_mode() {
+    let (mut ed, mut h, v, _d, rel) = setup("vim");
+    ed.vim_enabled = true;
+    let mut text = String::from("---\norder: [");
+    ed.pending_cursor = Some(text.chars().count());
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert_eq!(ed.vim_status().as_deref(), Some("NORMAL"));
+    assert!(!ed.assist.front.is_open(), "normal mode types nothing");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("A".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert_eq!(ed.vim_status().as_deref(), Some("INSERT"));
+    assert_eq!(ed.assist.front.open_labels(), ["Intro", "Method"]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
+    assert_eq!(text, "---\norder: [Intro");
+}

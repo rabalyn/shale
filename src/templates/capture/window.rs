@@ -136,6 +136,8 @@ pub struct Window {
     pub back: Back,
     /// the merge of the template's properties into the target note, planned and decided before the window opened (TPL-092); none for a new note
     pub props: Option<(Plan, Vec<Decision>)>,
+    /// the front matter of a new note: not shown, written unchanged in front of the text by Done (TPL-093); empty for a capture into a note
+    pub front: String,
     /// why the last Done did not write; the window stays open and the text is kept
     pub error: Option<String>,
     /// the char index the cursor starts at, until the first frame has put it there
@@ -183,7 +185,7 @@ impl Window {
 
     /// The window for `text` with the cursor at the char index `cursor`.
     pub fn new(title: String, dest: Dest, text: String, cursor: usize, back: Back) -> Window {
-        Window { title, dest, text, back, props: None, error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()) }
+        Window { title, dest, text, back, props: None, front: String::new(), error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()) }
     }
 
     /// Is a suggestion list of the completion open (tests)?

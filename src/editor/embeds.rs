@@ -182,11 +182,17 @@ impl NoteEditor {
             }
             // the page of `#page=3` (the last one when the file has fewer), and the height of `#height=400` (PDF-045)
             let ask = l.embed_ask();
-            match crate::pdf::view::pdf_pages(ui.ctx(), &abs, ask.page.unwrap_or(1)) {
-                crate::pdf::view::PdfState::Ready { pages, total } if !pages.is_empty() => {
-                    let page = pages[ask.page.unwrap_or(1).min(pages.len()) - 1].clone();
+            match crate::pdf::view::pdf_pages(ui.ctx(), &abs, crate::pdf::view::Which::of(ask.page, 1)) {
+                crate::pdf::view::PdfState::Ready { pages, total, .. } if !pages.is_empty() => {
+                    // only the asked page is rendered, so it is the only one there is
+                    let page = pages[0].clone();
                     let size = crate::embed_size::pdf_page_asked(page.size_vec2(), max_w, ask.height);
                     images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Pdf(page, total), size));
+                }
+                // no page could be drawn within the limits of one document: a line says so (PDF-048)
+                crate::pdf::view::PdfState::Ready { pages, first, total, stopped: Some(why) } if pages.is_empty() => {
+                    let size = crate::embed_size::not_downloaded(max_w);
+                    images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(crate::pdf::view::stopped_line(why, total - first)), size));
                 }
                 crate::pdf::view::PdfState::Loading => ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)),
                 _ => {}

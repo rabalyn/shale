@@ -217,7 +217,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         return Err(TYPST_SLIDES_ONE_NOTE.to_string());
     }
     let stop = || if progress.is_some_and(|p| p.cancel.is_cancelled()) { Err(crate::pdf::export::CANCELLED.to_string()) } else { Ok(()) };
-    let plan = book::plan_with(vault, dir, opts.include_books)?;
+    let plan = book::plan_ordered(vault, dir, opts.include_books, &opts.order)?;
     let mut walk = Walk { vault, book: template.kind == Kind::Thesis, web_images: opts.web_images, web_files: Vec::new(), warnings: Vec::new(), out: Vec::new(), seg: 0, books: Vec::new() };
     if let Some(rel) = &plan.intro {
         walk.push(Role::Intro, walk.chapter_at(0), plan.title.clone(), Some(rel.clone()));
@@ -325,7 +325,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         // the pictures of the note, read where the note links them
         for name in std::mem::take(&mut w.out.files) {
             let target = name.strip_prefix(&w.image_prefix).unwrap_or(&name);
-            let abs = vault.resolve(target, s.rel.as_deref()).map(|r| vault.abs(&r)).or_else(|| s.rel.as_deref().and_then(|r| vault.abs(r).parent().map(|p| p.join(target))));
+            let abs = super::reads::picture_abs(vault, s.rel.as_deref(), target);
             // only a file inside the vault is opened (SEC-087)
             let path = match abs.map(|a| super::reads::vault_file(&vault.root, &a)) {
                 Some(Ok(p)) => p,

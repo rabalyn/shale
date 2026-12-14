@@ -434,7 +434,7 @@ pub fn export_book_made(vault: &Vault, dir: &Path, opts: &ExportOptions, progres
     if opts.typst.is_some() {
         return crate::pdf::typst::book::export_book(vault, dir, opts, progress);
     }
-    let plan = tracing::info_span!("flow.book_export.plan", peer = "vault").in_scope(|| book::plan_with(vault, dir, opts.include_books))?;
+    let plan = tracing::info_span!("flow.book_export.plan", peer = "vault").in_scope(|| book::plan_ordered(vault, dir, opts.include_books, &opts.order))?;
     lay_out(vault, &plan, opts, progress, None)
 }
 

@@ -34,24 +34,26 @@ pub struct Overlay {
 #[derive(Clone, Debug)]
 pub struct Trust {
     owner: u32,
-    /// Folders that are this one or above it are not checked: a test tree lies under `/tmp` or a home, which are not root's.
-    skip_above: Option<PathBuf>,
+    /// Folders that are one of these or above one are not checked: a test tree lies under `/tmp` or a home, which are not root's.
+    /// A test root reached through a link has two forms, as written and canonical, and the ancestors of both are skipped (#1008).
+    skip_above: Vec<PathBuf>,
 }
 
 impl Trust {
     /// Every folder up to `/` is checked, as `safe_path()` of OpenSSH does.
     pub fn new(owner: u32) -> Self {
-        Self { owner, skip_above: None }
+        Self { owner, skip_above: Vec::new() }
     }
 
     /// A test tree: the folders of `root` and above are not looked at, the ones inside it are.
     #[cfg(test)]
     pub fn below(owner: u32, root: &Path) -> Self {
-        Self { owner, skip_above: Some(std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())) }
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        Self { owner, skip_above: vec![root.to_path_buf(), canonical] }
     }
 
     fn skipped(&self, folder: &Path) -> bool {
-        self.skip_above.as_ref().is_some_and(|top| top.starts_with(folder) || std::fs::canonicalize(folder).is_ok_and(|f| top.starts_with(f)))
+        self.skip_above.iter().any(|top| top.starts_with(folder) || std::fs::canonicalize(folder).is_ok_and(|f| top.starts_with(f)))
     }
 }
 

@@ -105,3 +105,41 @@ fn sec_087_the_export_leaves_out_a_picture_outside_the_vault_and_prints_one_insi
     let by_address = export(&format!("# T\n\n![x](<{uri}>)\n"), &template::THESIS, None, &notes, &super::compile_tests::reads(&root, &e3), &Default::default(), None);
     assert!(by_address.is_err(), "a file address that was not fetched must not be read");
 }
+
+/// A vault with `Boards.md` and `Notes/Own.md` and the pictures `z_media/screenshots/boards.png` and `Notes/own.png`.
+fn picture_vault(tag: &str) -> (TestDir, crate::vault::Vault) {
+    let dir = TestDir::new(tag);
+    std::fs::create_dir_all(dir.path().join("z_media").join("screenshots")).unwrap();
+    std::fs::create_dir_all(dir.path().join("Notes")).unwrap();
+    std::fs::write(dir.path().join("z_media").join("screenshots").join("boards.png"), png()).unwrap();
+    std::fs::write(dir.path().join("Notes").join("own.png"), png()).unwrap();
+    std::fs::write(dir.path().join("Boards.md"), "---\ntitle: Boards\nauthor: A\n---\n# Boards\n\n## One\n\n![[boards.png]]\n").unwrap();
+    std::fs::write(dir.path().join("Notes").join("Own.md"), "# Own\n").unwrap();
+    let vault = crate::vault::Vault::open(dir.path()).unwrap();
+    (dir, vault)
+}
+
+// spec: PDF-050
+#[test]
+fn pdf_050_a_picture_is_found_like_a_link_of_the_note_by_name_anywhere_in_the_vault_else_next_to_the_note() {
+    let (dir, vault) = picture_vault("typst-picture-abs");
+    let boards = dir.path().join("z_media").join("screenshots").join("boards.png");
+    assert_eq!(reads::picture_abs(&vault, Some(std::path::Path::new("Boards.md")), "boards.png").map(|p| p.canonicalize().unwrap()), Some(boards.canonicalize().unwrap()), "by its name, from another folder");
+    let own = dir.path().join("Notes").join("own.png");
+    assert_eq!(reads::picture_abs(&vault, Some(std::path::Path::new("Notes/Own.md")), "own.png").map(|p| p.canonicalize().unwrap()), Some(own.canonicalize().unwrap()));
+    // a name no file has is looked for next to the note, so the caller's check says it is missing
+    let missing = reads::picture_abs(&vault, Some(std::path::Path::new("Notes/Own.md")), "none.png").unwrap();
+    assert_eq!(missing, vault.abs(std::path::Path::new("Notes/Own.md")).parent().unwrap().join("none.png"));
+    assert_eq!(reads::picture_abs(&vault, None, "none.png"), None);
+}
+
+// spec: PDF-050
+#[test]
+fn pdf_050_a_single_note_with_a_picture_in_another_folder_exports_with_typst() {
+    let (dir, vault) = picture_vault("typst-picture-folder");
+    let note = std::fs::read_to_string(dir.path().join("Boards.md")).unwrap();
+    let opts = crate::pdf::export::ExportOptions { typst: Some("thesis"), engine: Some(super::test_engine::fresh()), ..crate::pdf::export::ExportOptions::for_note() };
+    let made = crate::pdf::export::export_note_until(&vault, std::path::Path::new("Boards.md"), &note, &opts, None).unwrap_or_else(|e| panic!("{e}"));
+    assert!(made.bytes.starts_with(b"%PDF-"), "made by Typst");
+    assert!(made.warnings.is_empty(), "the picture was found: {:?}", made.warnings);
+}

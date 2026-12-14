@@ -148,3 +148,27 @@ fn ext_106_the_crates_build_puts_the_manifest_next_to_the_helper_under_the_name_
     let caldav = read("crates/shale-addon-caldav/build.rs");
     assert!(caldav.contains("shale-source-caldav.toml") && caldav.contains("manifest.toml"), "{caldav}");
 }
+
+// spec: EXT-272
+#[test]
+fn ext_272_the_data_folder_of_a_helper_is_copied_whole_with_it_and_an_old_copy_is_replaced() {
+    let dir = TestDir::new("ship-helpers-data");
+    let (from, to) = (dir.join("from"), dir.join("to"));
+    let sets = from.join("shale-source-latex.sets");
+    fs::create_dir_all(sets.join("tuda/kinds")).unwrap();
+    for f in ["shale-source-latex", "shale-source-latex.toml", "sets-not-of-it"] {
+        fs::write(from.join(f), f).unwrap();
+    }
+    fs::write(sets.join("index.toml"), "index").unwrap();
+    fs::write(sets.join("tuda/kinds/pub.toml"), "pub").unwrap();
+    // a folder of another name is not the helper's data
+    fs::create_dir_all(from.join("shale-source-other.sets")).unwrap();
+    // a copy from an earlier build, with a file the new build does not have
+    fs::create_dir_all(to.join("shale-source-latex.sets")).unwrap();
+    fs::write(to.join("shale-source-latex.sets/old.toml"), "old").unwrap();
+    let done = ship(&[&from, &to]);
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    assert_eq!(names(&to), ["shale-source-latex", "shale-source-latex.sets", "shale-source-latex.toml"]);
+    assert_eq!(names(&to.join("shale-source-latex.sets")), ["index.toml", "tuda"]);
+    assert_eq!(fs::read_to_string(to.join("shale-source-latex.sets/tuda/kinds/pub.toml")).unwrap(), "pub");
+}

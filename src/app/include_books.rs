@@ -5,6 +5,7 @@
 use super::ShaleApp;
 use crate::note_props;
 use crate::pdf::export_dialog::ExportDialog;
+use crate::properties::Value;
 use crate::vault::{rel_to_string, Saved, Stamp};
 use std::path::Path;
 
@@ -12,6 +13,23 @@ use std::path::Path;
 pub(crate) const KEY: &str = "print-include-books";
 
 impl ShaleApp {
+    /// What the boxes of a folder's or book note's export dialog asked for in the frame: the box "Include the books of their own" is written into the
+    /// top folder note (BOOK-026), the box "Only this note" makes the dialog again as the other kind (BOOK-030).
+    pub(crate) fn book_dialog_asks(&mut self, d: &mut ExportDialog) {
+        if let Some(on) = d.include_books_asked.take() {
+            self.write_include_books(d, on);
+        }
+        if let Some(only) = d.only_note_asked.take() {
+            self.switch_book_note(d, only);
+        }
+        if let Some(note) = d.folder_note_asked.take() {
+            self.mark_folder_note(d, &note);
+        }
+        if d.book.as_mut().is_some_and(|b| std::mem::take(&mut b.save_order_asked)) {
+            self.save_book_order(d);
+        }
+    }
+
     /// The box of `d` was set to `on`: write it into the top folder note of the folder being exported. When the note cannot be
     /// saved, nothing changes: the box goes back and a message says why.
     pub(crate) fn write_include_books(&mut self, d: &mut ExportDialog, on: bool) {
@@ -26,9 +44,15 @@ impl ShaleApp {
     /// open buffer is changed and saved as the editor saves it, a note without one through [`crate::vault::Vault::save_checked`]
     /// (DATA-003): a file that another program changed in between is not overwritten.
     pub(crate) fn set_note_property_checked(&mut self, rel: &Path, key: &str, value: Option<&str>) -> Result<(), String> {
+        self.set_note_value_checked(rel, key, value.map(|v| Value::Raw(v.to_string())).as_ref())
+    }
+
+    /// [`Self::set_note_property_checked`] for a value of any kind: the front matter writer keeps the other properties, and a list
+    /// that is written as a block stays one.
+    pub(crate) fn set_note_value_checked(&mut self, rel: &Path, key: &str, value: Option<&Value>) -> Result<(), String> {
         let name = rel_to_string(rel);
         let change = |text: &str| match value {
-            Some(v) => note_props::set_property(text, key, v),
+            Some(v) => crate::properties::write(text, key, v),
             None => note_props::remove_property(text, key),
         };
         if let Some(doc) = self.notes.get(rel) {

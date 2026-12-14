@@ -56,8 +56,14 @@ pub(super) fn kind<'a>(set: &'a SetInfo, id: &str) -> &'a KindManifest {
     &set.kinds.iter().find(|(i, _)| i == id).unwrap_or_else(|| panic!("no kind {id}")).1
 }
 
+/// The values of the dialog's boxes. The reviewers and the department that the thesis and doctoral kinds of
+/// tuda require (TEX-114) are given too unless the test names them: a kind without those fields ignores them.
 pub(super) fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    let mut given: BTreeMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    for (key, value) in [("reviewer", "Prof. Babbage"), ("department", "ce")] {
+        given.entry(key.to_string()).or_insert_with(|| value.to_string());
+    }
+    given
 }
 
 /// Write a note as a kind of the tuda set; the note is `Plan.md` of a vault that has `files` too.
@@ -556,6 +562,54 @@ fn the_dialog_is_prefilled_from_the_properties_and_the_title_is_the_notes_name()
     assert_eq!(letter.iter().find(|(k, _)| k == "recipient").map(|(_, v)| v.as_str()), Some("A \\\\ B"));
 }
 
+// spec: BOOK-031, TEX-018
+#[test]
+fn book_031_a_chapter_takes_the_fields_of_its_book_note_and_its_own_properties_win() {
+    let set = tuda_set(SetSettings::default());
+    let props = |text: &str| crate::markdown::front_matter_values(text);
+    let book = props("---\ntitle: The Book\nauthor: Ada\nreviewer: [Prof. A, Prof. B]\ndepartment: ce\norder: [One]\nbibliography: refs.bib\n---\n");
+    let got = prefill_in_book(&props("---\nauthor: Bob\n---\nbody"), "The Book", &book, kind(&set, "thesis"));
+    let get = |k: &str| got.iter().find(|(key, _, _)| key == k).map(|(_, v, from)| (v.as_str(), *from));
+    assert_eq!(get("author"), Some(("Bob", false)), "the chapter's own value wins");
+    assert_eq!(get("title"), Some(("The Book", true)), "the book's title is the title page's");
+    assert_eq!(get("reviewer"), Some(("Prof. A \\and Prof. B", true)), "a list is joined as the field joins it");
+    assert_eq!(get("department"), Some(("ce", true)));
+    assert_eq!(get("subtitle"), Some(("", false)), "nothing in either: empty");
+    assert!(got.iter().all(|(k, _, _)| !["order", "bibliography"].contains(&k.as_str())), "only the fields of the kind come over");
+    // the chapter's own title wins over the book's
+    let own = prefill_in_book(&props("---\ntitle: Chapter\n---\n"), "The Book", &book, kind(&set, "thesis"));
+    assert_eq!(own.iter().find(|(k, _, _)| k == "title").map(|(_, v, from)| (v.as_str(), *from)), Some(("Chapter", false)));
+    // a book note with a `title:` property gives it, the plan's title (the folder's name) is the fallback
+    let untitled = prefill_in_book(&props(""), "Folder name", &props("---\nauthor: Ada\n---\n"), kind(&set, "thesis"));
+    assert_eq!(untitled.iter().find(|(k, _, _)| k == "title").map(|(_, v, from)| (v.as_str(), *from)), Some(("Folder name", true)));
+}
+
+// spec: TEX-114
+#[test]
+fn tex_114_the_tuda_thesis_and_doctoral_kinds_require_what_their_class_refuses_to_compile_without() {
+    let set = tuda_set(SetSettings::default());
+    let required = |id: &str| kind(&set, id).fields.iter().filter(|f| f.required).map(|f| f.key.as_str()).collect::<Vec<_>>();
+    // tudathesis.cfg: `\g_ptxcd_Required_title_data_clist` is title, author, submissiondate (has `\today`), department and reviewer
+    for id in ["thesis", "phd"] {
+        assert_eq!(required(id), ["title", "author", "reviewer", "department"], "{id}");
+    }
+    // the class checks the title page of a thesis only: the other kinds ask for what they did
+    for id in ["pub", "report", "exercise", "beamer"] {
+        assert!(!required(id).contains(&"reviewer"), "{id}");
+    }
+    // nothing fills the reviewers: the writer says which box is empty, in words, before any TeX runs
+    let thesis = kind(&set, "thesis");
+    let given = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+    let none = SetSettings::default();
+    let e = field_values(thesis, &none, &[], "Plan", &given(&[("author", "Ada"), ("department", "ce")])).expect_err("the reviewers are missing");
+    assert_eq!(e, "“Reviewers (separated by \\and)” is empty: fill it in the export dialog or add `reviewer:` to the note's properties");
+    let e = field_values(thesis, &none, &[], "Plan", &given(&[("author", "Ada"), ("reviewer", "Prof. A")])).expect_err("the department is missing");
+    assert!(e.starts_with("“Department (a short name such as ce") && e.contains("`department:`"), "{e}");
+    // the set's department (TEX-017) is a value; so are the properties of the note
+    let settings = SetSettings { department: "Informatik".into(), ..SetSettings::default() };
+    assert!(field_values(thesis, &settings, &[("reviewer".into(), vec!["Prof. A".into()])], "Plan", &given(&[("author", "Ada")])).is_ok());
+}
+
 // spec: TEX-008, TEX-030, TEX-031, TEX-032
 #[test]
 fn every_kind_of_the_tuda_set_writes_the_rich_note() {
@@ -587,7 +641,7 @@ fn blocks_are_found_line_by_line_by_the_rules_of_the_reading_view() {
     assert_eq!(blocks[3], Block::Quote(vec![QuoteLine { depth: 2, text: "deep".into() }, QuoteLine { depth: 1, text: "shallow".into() }]));
     assert_eq!(blocks[4], Block::Rule);
     assert_eq!(blocks[5], Block::Code { lang: "js".into(), lines: vec!["code".into()] });
-    assert!(matches!(&blocks[6], Block::Embed(l) if l.target == "a.png") && matches!(&blocks[7], Block::Para(p) if p == &vec!["text ![[b.png]] inline".to_string()]), "{blocks:?}");
+    assert!(matches!(&blocks[6], Block::Embed(l) if l.target == "a.png") && matches!(&blocks[7], Block::Para(p) if p == &vec![crate::pdf::blocks::ParaLine::from("text ![[b.png]] inline")]), "{blocks:?}");
 }
 
 // spec: TEX-012
@@ -1255,7 +1309,7 @@ fn tex_054_a_font_name_that_could_end_the_command_is_not_written() {
     assert!(f.tex(&font_note(&[])).contains("\\setmainfont{Source Serif 4 (Display)-1.0_b:x}"));
 }
 
-// spec: TEX-055
+// spec: TEX-055, TEX-057
 #[test]
 fn tex_055_a_family_of_the_vault_is_copied_once_and_written_with_path_and_its_faces() {
     let mut f = Fonts::new();
@@ -1268,8 +1322,7 @@ fn tex_055_a_family_of_the_vault_is_copied_once_and_written_with_path_and_its_fa
     assert_eq!(names, ["Garamond-Bold.ttf", "Garamond-BoldItalic.ttf", "Garamond-Italic.ttf", "Garamond-Regular.ttf"], "the family only, a font the document does not use is not copied");
     let regular = out.files.iter().find(|(n, _)| n == "Garamond-Regular.ttf").unwrap();
     assert_eq!(regular.1, Spec::new("Garamond", 400, false).bytes(), "the file as it is");
-    assert_eq!(out.fonts[0].names, ["Garamond-Regular.ttf", "Garamond-Bold.ttf", "Garamond-Italic.ttf", "Garamond-BoldItalic.ttf"]);
-    assert_eq!(out.fonts[0].label, "Garamond");
+    assert!(out.fonts[0].line.starts_with("\\setmainfont{Garamond-Regular.ttf}[Path=./, BoldFont=Garamond-Bold.ttf"), "the line the add-on may take out again");
     // a face the family lacks is left out
     f.vault = vec![garamond_faces().remove(0), garamond_faces().remove(2)];
     let tex = f.tex(&font_note(&[("print-font", "Garamond")]));

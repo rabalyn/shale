@@ -83,7 +83,7 @@ fn sec_060_the_installer_writes_its_tree_its_folder_and_a_private_temporary_fold
 fn sec_060_a_real_install_of_tex_live_works_with_curl_tar_install_tl_and_tlmgr_in_the_sandbox() {
     use super::install::{install, Env as InstallEnv, Handle};
     let data = TestDir::new("real-install");
-    let env = InstallEnv { data: data.to_path_buf(), repository: super::engine::DEFAULT_REPOSITORY.to_string() };
+    let env = InstallEnv { data: data.to_path_buf(), repository: super::engine::DEFAULT_REPOSITORY.to_string(), latex: None };
     let done = install(&env, &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the install failed in the sandbox: {e}"));
     let root = super::engine::managed_root(&data);
     assert!(root.join("bin").is_dir(), "{done:?}");
@@ -121,20 +121,21 @@ fn sec_060_a_real_install_of_tex_live_works_with_curl_tar_install_tl_and_tlmgr_i
     let t = Instant::now();
     let mut update = engine.tool("luaotfload-tool", &Tool { write: std::slice::from_ref(&root), timeout: Some(Duration::from_secs(1800)), ..Tool::default() });
     update.arg("--update");
-    let run = super::proc::run(update, Duration::from_secs(1800), None, |_| {}).unwrap();
+    let run = crate::proc_run::run(update, Duration::from_secs(1800), None, |_| {}).unwrap();
     assert!(run.success(), "luaotfload-tool failed in the sandbox: {}", run.tail_text());
     assert!(!names(&root).is_empty(), "the font names database was built in the tree of the TeX");
     eprintln!("TIMING luaotfload-tool --update confined: {:?}", t.elapsed());
-    // the Settings check path: the probe, then a compile of the test document whose font cache is the private copy
-    // of the one in the tree, built there by `confine::setup` when it is missing
+    // the Settings check path: the probe, then the font names database where the next compile (the add-on's helper, EXT-280) copies it from; the compile itself runs in the
+    // sandbox of the add-on's helper and is tested in its crate
     wipe(&root);
     let t = Instant::now();
     let engine = super::engine::probe(engine).unwrap_or_else(|e| panic!("the check of the TeX failed in the sandbox: {e}"));
     eprintln!("TIMING probe confined: {:?}", t.elapsed());
     let t = Instant::now();
-    let out = super::compile::compile_test_document(&engine).unwrap_or_else(|e| panic!("the test document failed in the sandbox: {e}"));
-    eprintln!("TIMING test document confined: {:?}", t.elapsed());
-    assert!(out.pdf.starts_with(b"%PDF"), "a PDF came out");
+    let work = test_dir::TestDir::new("tool-policy-fonts");
+    wipe(&root);
+    assert!(super::confine::ensure_font_names(&engine, &work, None), "the font names database is built in the sandbox of the host's own tools");
+    eprintln!("TIMING font names database confined: {:?}", t.elapsed());
     assert!(!names(&root).is_empty(), "the font names database of the TeX was built where the next compile copies it from");
 }
 
