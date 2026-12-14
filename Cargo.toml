@@ -113,16 +113,11 @@ notify = "9"
 # report. Off by default, so no shipped build contains any of it.
 bench = []
 # The Typst compiler is not in `shale` any more (ADR-0073, #1026, EXT-229): it is the engine of the Typst add-on (`crates/shale-addon-typst`), and the cargo feature `typst`
-# is gone. The writer, the templates and the export stay in Shale. Only Windows and macOS link the add-on's crate (a dependency below), to run it in process until the
-# sandbox is verified there (#1046); `tests/typst_feature.rs` keeps the compiler out of `shale` on Linux.
+# is gone. The writer, the templates and the export stay in Shale. Only Windows links the add-on's crate (a dependency below), to run it in process until the
+# sandbox is verified there (#1046); `tests/typst_feature.rs` keeps the compiler out of `shale` on Linux and macOS.
 # The Matrix client is not in `shale` on Linux (ADR-0072, #1021, EXT-180): it is the add-on `crates/shale-addon-matrix` (matrix-sdk and its SQLite stores are its dependencies),
-# which the window talks to through the protocol as a helper program; the cargo feature `matrix` is gone. Windows and macOS link the crate and serve it in process
-# (EXT-178), in the target table below (`tests/matrix_feature.rs`).
-
-# The Typst add-on's crate, run in process by Windows and macOS until their sandboxes are verified (ADR-0073 decision 8, #1046, EXT-224); on Linux the add-on is
-# a helper program and the Typst crates are not in `shale` at all (EXT-229, tests/typst_feature.rs). This is the only table in which `shale` may name them.
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-shale-addon-typst = { path = "crates/shale-addon-typst" }
+# which the window talks to through the protocol as a helper program; the cargo feature `matrix` is gone. macOS does the same (#1046); only Windows links the crate
+# and serves it in process (EXT-178), in the target table below (`tests/matrix_feature.rs`).
 
 [dev-dependencies]
 # the Typst add-on, run in process by the tests of the export (src/pdf/typst/test_engine.rs): they compile what the writer makes, as Typst reads it; a dev-dependency only,
@@ -221,6 +216,30 @@ notify-rust = { version = "4.19", default-features = false }
 # the few Win32 calls Shale needs: the keyboard layout (KEY-071), no-replace rename, VirtualLock, local time zone, opening files, the parent console, owner-only access lists
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_ErrorReporting", "Win32_System_JobObjects", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+# The add-ons Windows runs in process until its sandbox is verified for them (#1046). Linux and macOS link none of them: every add-on runs as its own helper
+# program in the sandbox there (EXT-107; on macOS since #1046, under the Seatbelt profile of EXT-079), so `shale` has no add-on crate and no add-on SDK (EXT-250).
+# the Zammad add-on, linked in and run in process on Windows until its sandbox is verified (EXT-107, #1046);
+# Linux and macOS run its helper `shale-source-zammad` out of process and do not link it. BUILD-056 allows this direction only
+# (the core depends on an add-on crate, the add-on never on the core).
+shale-addon-zammad = { path = "crates/shale-addon-zammad" }
+# the CalDAV add-on likewise (EXT-107, EXT-197)
+shale-addon-caldav = { path = "crates/shale-addon-caldav" }
+# the DokuWiki add-on's importer runs in process on Windows for the same reason (EXT-107, EXT-143)
+shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
+# and so does the XWiki add-on's sink (EXT-107, EXT-141)
+shale-addon-xwiki = { path = "crates/shale-addon-xwiki" }
+# and the Matrix add-on (EXT-178, owner 2026-12-12): linked in and served in process on Windows until #1046; Linux and macOS run the helper
+# `shale-source-matrix` out of process behind the broker and link none of it, so `shale` has no Matrix SDK there (`tests/matrix_feature.rs`)
+shale-addon-matrix = { path = "crates/shale-addon-matrix" }
+# and the LaTeX add-on's engine (EXT-279, owner 2026-12-13, "keep the sandbox"): served in process on Windows with the host's confined starter for LuaLaTeX and biber
+# (`extension/engine/programs.rs`); Linux and macOS run the helper `shale-source-latex` out of process in its sandbox and link none of it (`tests/latex_engine.rs`)
+shale-addon-latex = { path = "crates/shale-addon-latex" }
+# the thread that resolves a name for the in-process route without holding up the add-on's runtime (`extension::chat::inproc`)
+tokio = { version = "1", default-features = false, features = ["rt"] }
+# and the Typst add-on's engine (ADR-0073 decision 8, #1046, EXT-224); on Linux and macOS the add-on is
+# a helper program and the Typst crates are not in `shale` at all (EXT-229, tests/typst_feature.rs). This is the only table in which `shale` may name them.
+shale-addon-typst = { path = "crates/shale-addon-typst" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # drag and drop from other programs on Wayland (the window toolkit only does it on X11)
 winit = "0.30"
@@ -228,26 +247,6 @@ wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 # the freedesktop notification service (NOTIF-151): Notify and the ActionInvoked signal; the version the window toolkit's accessibility bridge already uses
 zbus = "5"
-
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-# the Zammad add-on, linked in and run in process on Windows and macOS until their sandboxes are verified (EXT-107, #1046);
-# Linux runs its helper `shale-source-zammad` out of process and does not link it. BUILD-056 allows this direction only
-# (the core depends on an add-on crate, the add-on never on the core).
-shale-addon-zammad = { path = "crates/shale-addon-zammad" }
-# the CalDAV add-on likewise (EXT-107, EXT-197)
-shale-addon-caldav = { path = "crates/shale-addon-caldav" }
-# the DokuWiki add-on's importer runs in process on Windows and macOS for the same reason (EXT-107, EXT-143)
-shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
-# and so does the XWiki add-on's sink (EXT-107, EXT-141)
-shale-addon-xwiki = { path = "crates/shale-addon-xwiki" }
-# and the Matrix add-on (EXT-178, owner 2026-12-12): linked in and served in process on Windows and macOS until #1046, #1019 and #1031; Linux runs the helper
-# `shale-source-matrix` out of process behind the broker and links none of it, so `shale` has no Matrix SDK there (`tests/matrix_feature.rs`)
-shale-addon-matrix = { path = "crates/shale-addon-matrix" }
-# and the LaTeX add-on's engine (EXT-279, owner 2026-12-13, "keep the sandbox"): served in process on Windows and macOS with the host's confined starter for LuaLaTeX and biber
-# (`extension/engine/programs.rs`); Linux runs the helper `shale-source-latex` out of process in its sandbox and links none of it (`tests/latex_engine.rs`)
-shale-addon-latex = { path = "crates/shale-addon-latex" }
-# the thread that resolves a name for the in-process route without holding up the add-on's runtime (`extension::chat::inproc`)
-tokio = { version = "1", default-features = false, features = ["rt"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)

@@ -1,26 +1,26 @@
-//! What the program gives the Matrix add-on where it runs **in process** (Windows and macOS, EXT-178, owner decision 2026-12-12; Linux never does): the checked
+//! What the program gives the Matrix add-on where it runs **in process** (Windows, EXT-178, owner decision 2026-12-12; Linux and macOS never do, #1046): the checked
 //! resolver of its direct route (SEC-065, SEC-066). The keyring (`account/session`, `account/open`, [`super::session`]), the browser and its loopback listener (the
 //! backend's sign-in) and the question about a redirect (`net/allow`, [`super::services`]) are the ones the helper out of process has: the in-process add-on speaks
 //! the same protocol over in-process pipes, so none of them is made twice. The logic of the resolver ([`Ceilings`]) is plain code that the tests run on every system.
 
-#[cfg(any(test, windows, target_os = "macos"))]
+#[cfg(any(test, windows))]
 use crate::sandbox::Target;
-#[cfg(any(test, windows, target_os = "macos"))]
+#[cfg(any(test, windows))]
 use std::collections::HashMap;
-#[cfg(any(test, windows, target_os = "macos"))]
+#[cfg(any(test, windows))]
 use std::net::IpAddr;
-#[cfg(any(test, windows, target_os = "macos"))]
+#[cfg(any(test, windows))]
 use std::sync::Mutex;
 
 /// How internal each typed server may reach: the first address of the typed server sets it (the person's own server may be on this computer or in the local network);
 /// a later answer, and any other server, is never more internal than that.
-#[cfg(any(test, windows, target_os = "macos"))]
+#[cfg(any(test, windows))]
 #[derive(Default)]
 pub struct Ceilings {
     ceilings: Mutex<HashMap<String, Option<Target>>>,
 }
 
-#[cfg(any(test, windows, target_os = "macos"))]
+#[cfg(any(test, windows))]
 impl Ceilings {
     /// Whether the addresses `ips` that `host` resolved to may be used for the account whose typed server is `typed`.
     pub fn check(&self, typed: &str, host: &str, ips: &[IpAddr]) -> Result<(), String> {
@@ -43,13 +43,13 @@ impl Ceilings {
 }
 
 /// The resolver of the in-process route: every name is resolved here and checked by [`Ceilings`].
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 #[derive(Default)]
 pub struct CheckedResolver {
     ceilings: Ceilings,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 impl shale_addon_matrix::net::Resolver for CheckedResolver {
     fn resolve<'a>(&'a self, typed: &'a str, host: &'a str) -> shale_addon_matrix::net::BoxFuture<'a, Result<Vec<std::net::SocketAddr>, String>> {
         Box::pin(async move {

@@ -11,6 +11,7 @@ src/broker/tests.rs | e.set_peer(std::process::id()) | test data: the process ID
 src/broker/tests.rs | write_peer(&mut parent_in, std::process::id()) | test data: the process ID sent to the broker, not a path
 src/calendar/dialog.rs | @shale", std::process::id() | production: the UID of a new event
 src/env_lock/unix.rs | let token = format!("{}-{nanos:x}", std::process::id()) | production: the token of the lock file
+src/extension/host_tests.rs | .env(HOST_PID, std::process::id().to_string()) | test data: the process ID of the host that the sandboxed probe tries to signal (EXT-031), not a path
 src/git/host/forgejo_fixture_tests.rs | format!("{prefix}-{}-{n}", std::process::id()) | test data: the name of a repository on the real Forgejo server, not a path
 src/import/docx.rs | .import-docx- | production: the scratch folder of an import
 src/mail/env_tests.rs | format!("pw{}", std::process::id()) | test data: a marker in a mail on the real server, not a path
@@ -53,3 +54,4 @@ src/sandbox/container.rs | pid: std::process::id(), started: me | production: th
 src/sandbox/windows.rs | let unique = format!("shale-test-{}", std::process::id()) | test data: a folder name below the real profile's AppData\Local (`Installed::new`), where a TestDir cannot be placed; one test uses it and removes it on drop
 src/sandbox/windows.rs | let name = format!("Shale.Test.{}", std::process::id()) | test data: the name of an AppContainer profile that one test makes and deletes, not a path
 src/fuzz_tests.rs | shale-fuzz-{name}-{}-{} | test data: a failing input kept in a file of the temporary folder after the run (so it cannot be a TestDir, which is removed on drop), unique by process ID and a counter
+src/http_curl.rs | let path = dir.join(format!("{}-{}.body", std::process::id() | production: the name of a request body's file in a private folder of the user (`BodyFile`, #1097), unique by process ID and a counter, removed when dropped; not a test folder

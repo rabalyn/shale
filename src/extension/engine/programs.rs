@@ -1,10 +1,11 @@
-//! The confined starter of the TeX programs for a `latex` engine that runs **in the process of Shale** (EXT-271, #1239). On Windows and macOS the add-ons run in process until the
-//! sandboxes are verified there (EXT-107, #1046), so a plain start of `lualatex` by the add-on would run outside every sandbox, where today the host confines LuaLaTeX there
-//! (`sandbox-exec`, the AppContainer) through [`crate::program::confined`]. This is the [`Programs`] the in-process launcher hands the add-on: each program is started through
+//! The confined starter of the TeX programs for a `latex` engine that runs **in the process of Shale** (EXT-271, #1239). On Windows the add-ons run in process until the
+//! sandbox is verified there (EXT-107, #1046), so a plain start of `lualatex` by the add-on would run outside every sandbox, where today the host confines LuaLaTeX there
+//! (the AppContainer) through [`crate::program::confined`]. This is the [`Programs`] the in-process launcher hands the add-on: each program is started through
 //! `confined` with the policy of the host's own confined LuaLaTeX (`pdf::tex::confine`): the system, the TeX program folder and the TeX trees read-only, the folder of the run the
 //! only place written, no network, a clean environment (what the caller names is all the program gets), and ended with everything it started at the limit.
 //!
-//! Built where the in-process launcher (`extension/app/launchers.rs`) hands it to the LaTeX add-on, on Windows and macOS (EXT-279), and for the tests on Unix.
+//! Built where the in-process launcher (`extension/app/launchers.rs`) hands it to the LaTeX add-on, on Windows (EXT-279), and for the tests on Unix. On Linux and macOS the add-on is a helper program and the TeX programs it starts run inside its sandbox
+//! (EXT-269; on macOS the Seatbelt profile of the helper, which a child inherits).
 
 use crate::pdf::tex::confine::engine_read;
 use crate::sandbox::{Env, Policy};
@@ -30,7 +31,7 @@ impl ConfinedPrograms {
     }
 
     /// The policy of one run in `dir`: the system and the TeX read set, `dir` and the null device written, no network, nothing of Shale's environment.
-    fn policy(&self, dir: &Path) -> Policy {
+    pub(super) fn policy(&self, dir: &Path) -> Policy {
         let mut read = crate::sandbox::policies::system_read();
         read.extend(self.read.iter().cloned());
         let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());

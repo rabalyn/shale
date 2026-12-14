@@ -109,6 +109,34 @@ fn ext_106_the_workflows_package_the_helpers_and_the_release_checks_the_bundle()
     assert!(read(".forgejo/workflows/ci.yml").contains("sh scripts/ship-helpers.sh \"$CARGO_TARGET_DIR/release\" dist/shale"), "the Forgejo packaging check");
 }
 
+// spec: EXT-083, EXT-106, EXT-107
+#[test]
+fn ext_083_the_macos_release_checks_the_helper_of_every_add_on_in_the_bundle_and_the_image() {
+    // macOS runs every add-on as its own program (#1046), so each helper of the workspace must be in `Contents/MacOS`: every crate with a `manifest.toml`
+    let github = read(".github/workflows/build.yml");
+    let mut ids: Vec<String> = fs::read_dir(PathBuf::from(ROOT).join("crates"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| fs::read_to_string(e.path().join("manifest.toml")).ok())
+        .map(|text| text.parse::<toml::Table>().expect("a manifest is TOML")["id"].as_str().expect("a manifest has an id").to_string())
+        .collect();
+    ids.sort();
+    assert!(ids.len() >= 7, "the add-ons of the workspace: {ids:?}");
+    for id in &ids {
+        for check in [
+            format!("test -x dist/Shale.app/Contents/MacOS/shale-source-{id}\n"),
+            format!("test -s dist/Shale.app/Contents/MacOS/shale-source-{id}.toml\n"),
+            format!("test -x \"$MOUNT/Shale.app/Contents/MacOS/shale-source-{id}\"\n"),
+            format!("test -s \"$MOUNT/Shale.app/Contents/MacOS/shale-source-{id}.toml\"\n"),
+        ] {
+            assert!(github.contains(&check), "the macOS bundle is checked for the add-on {id}: {check}");
+        }
+    }
+    // the data folder of the LaTeX add-on goes with its helper (EXT-272)
+    assert!(github.contains("test -s dist/Shale.app/Contents/MacOS/shale-source-latex.sets/index.toml\n"));
+    assert!(github.contains("test -s \"$MOUNT/Shale.app/Contents/MacOS/shale-source-latex.sets/index.toml\"\n"));
+}
+
 // spec: EXT-106
 #[test]
 fn ext_106_install_and_uninstall_put_the_helpers_next_to_the_program() {

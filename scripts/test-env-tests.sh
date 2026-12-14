@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests the retry of `.forgejo/scripts/env-tests.sh tex-suite` (spec DEV-011, DEV-035, #327): a fake `cargo`
+# Tests the retry of `.forgejo/scripts/env-tests.sh tex-suite` (spec DEV-011, DEV-035, DEV-172, #327): a fake `cargo`
 # prints what each run of the tex_env suite says, a fake `tex-env.sh` records what is asked of it.
 # It also tests that `suites` picks forgejo_env for the sync wizard, the git credentials, the publish of a vault and tests/forgejo-env (SYNC-066, SITE-062).
 # It also tests that the matrix suite finds the Matrix tenant of the CI runner by its path and seeds it with `matrix-seed` (CHAT-560, #1103).
@@ -33,6 +33,8 @@ n=$(cat "$SCENARIO/cargo.count" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$SCENARIO/cargo.count"
 cat "$SCENARIO/out.$n"
+# cargo's own exit status of run n (#1362): rc.n of the scenario folder, 0 when there is none
+exit "$(cat "$SCENARIO/rc.$n" 2>/dev/null || echo 0)"
 CARGO
 cat > "$TMP/bin/tex-env.sh" <<'TEXENV'
 #!/bin/sh
@@ -85,6 +87,31 @@ scenario "the metric data wording is a font problem too" 0 "from a fresh mirror"
 scenario "an image that cannot be rebuilt is a failure without a second run" 1 "could not be built again" 1 "status,build --refresh" "$FONT" build-fails
 scenario "the second run is not retried again, even when it fails differently" 1 "no tex_env test passed" 2 "status,build --refresh" "$FONT" "$OTHER"
 
+# spec: DEV-011, #1362: a log with one binary ok and one FAILED fails, cargo's exit status counts, a font failure next to an ok binary is still retried
+TWO_OK="$OK
+$OK"
+MIXED="$OK
+$OTHER"
+MIXED_FONT="$OK
+$FONT"
+scenario "dev_011: a log with every binary ok passes" 0 "12 passed" 1 "" "$TWO_OK"
+scenario "dev_011: one ok binary and one FAILED binary fail the suite" 1 "no tex_env test passed" 1 "" "$MIXED"
+scenario "dev_011: a font failure next to an ok binary is still retried, and the second run decides" 0 "looks like a TeX environment problem" 2 "status,build --refresh" "$MIXED_FONT" "$OK"
+# cargo exits non-zero although every line says ok (a build or harness error after the tests): not a pass
+N=$((N + 1))
+export SCENARIO="$TMP/s$N"
+mkdir -p "$SCENARIO"
+printf '%s\n' "$OK" > "$SCENARIO/out.1"
+echo 101 > "$SCENARIO/rc.1"
+OUT=$(PATH="$TMP/bin:$PATH" SHALE_TEX_ENV_SH="$TMP/bin/tex-env.sh" sh "$SCRIPT" tex-suite 2 2>&1)
+GOT=$?
+if [ "$GOT" = 1 ] && printf '%s' "$OUT" | grep -Fq "no tex_env test passed"; then
+  echo "ok $N - dev_011: a non-zero exit status of cargo fails the suite even when the log says ok"
+else
+  echo "not ok $N - dev_011: a non-zero exit status of cargo was accepted (exit $GOT): $OUT"
+  FAILED=1
+fi
+
 # spec: DEV-025: the mirror variable of the environment reaches the build of the fresh image
 SHALE_TEX_ENV_REPOSITORY=https://mirror.example.test/tlnet scenario "dev_025: SHALE_TEX_ENV_REPOSITORY reaches tex-env.sh build" 0 "from a fresh mirror" 2 "status,build --refresh" "$FONT" "$OK"
 if [ "$(tail -n 1 "$SCENARIO/texenv.repos")" = "https://mirror.example.test/tlnet" ]; then
@@ -93,6 +120,38 @@ else
   echo "not ok - dev_025: the build did not see SHALE_TEX_ENV_REPOSITORY"
   FAILED=1
 fi
+
+# --- the guard against a test binary of another checkout (`check-binaries`, DEV-011, #1362) ---
+# a fake checkout (its path has a space, like some real ones), a fake binary that has the manifest dir of ITS checkout baked in, and
+# the JSON that `cargo test --no-run --message-format=json` prints for it
+GUARD="$TMP/guard"
+mkdir -p "$GUARD/this checkout" "$GUARD/other checkout"
+# a checkout has a Cargo.toml: the guard ignores other strings that end in the same words (a URL, a relative path)
+: > "$GUARD/other checkout/Cargo.toml"
+GROOT="$GUARD/this checkout"
+guard_bin() { # <file> <root it was built from>
+  printf 'ELF\000junk\000%s/crates/shale-addon-latex\000more\000%s/docs/userguide\000tail\n' "$2" "$2" > "$1"
+  printf '{"reason":"compiler-artifact","executable":"%s","target":{"src_path":"%s/src/lib.rs"}}\n{"reason":"build-finished","success":true}\n' "$1" "$GROOT" > "$1.json"
+}
+guard_bin "$GUARD/own-bin" "$GROOT"
+guard_bin "$GUARD/foreign-bin" "$GUARD/other checkout"
+OUT=$(sh "$SCRIPT" check-binaries "$GUARD/own-bin.json" "$GROOT" 2>&1); GOT=$?
+if [ "$GOT" = 0 ] && [ -z "$OUT" ]; then echo "ok - dev_011: a test binary of this checkout is accepted"; else echo "not ok - dev_011: own binary refused (exit $GOT): $OUT"; FAILED=1; fi
+OUT=$(sh "$SCRIPT" check-binaries "$GUARD/foreign-bin.json" "$GROOT" 2>&1); GOT=$?
+if [ "$GOT" = 1 ] && printf '%s' "$OUT" | grep -Fq "REFUSED: the test binary $GUARD/foreign-bin was built from another checkout: $GUARD/other checkout" \
+  && printf '%s' "$OUT" | grep -Fq "This checkout is $GROOT" && printf '%s' "$OUT" | grep -Fq "target dir of this checkout"; then
+  echo "ok - dev_011: a test binary of another checkout is refused, with that checkout and what to do"
+else
+  echo "not ok - dev_011: foreign binary (exit $GOT): $OUT"; FAILED=1
+fi
+printf 'ELF\000%s/crates/shale-addon-latex\000https://example.org/blob/main/crates/shale-x\000../../crates/shale-y\000\n' "$GROOT" > "$GUARD/strings-bin"
+printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$GUARD/strings-bin" > "$GUARD/strings-bin.json"
+if sh "$SCRIPT" check-binaries "$GUARD/strings-bin.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: a URL or a relative path that ends in crates/shale-x is no other checkout"; else echo "not ok - dev_011: a URL or relative path was taken for another checkout"; FAILED=1; fi
+printf 'ELF\000x//%s/crates/shale-addon-latex\000\n' "${GROOT#/}" > "$GUARD/slashes-bin"
+printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$GUARD/slashes-bin" > "$GUARD/slashes-bin.json"
+if sh "$SCRIPT" check-binaries "$GUARD/slashes-bin.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: the path of this checkout after a slash of the string before it is still this checkout"; else echo "not ok - dev_011: extra slashes before the path made it another checkout"; FAILED=1; fi
+printf 'no json here\n' > "$GUARD/none.json"
+if sh "$SCRIPT" check-binaries "$GUARD/none.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: no executable in the cargo output, nothing to refuse"; else echo "not ok - dev_011: an output without executables was refused"; FAILED=1; fi
 
 # --- which suites a change needs (`suites`, `wanted`; spec DEV-011, FORGE-011, #447) ---
 REPO="$TMP/repo"
@@ -333,7 +392,7 @@ SMB_RUN="cargo test --locked -- --ignored smb_fuse_env --test-threads=1"
 SMB_DOWN="smb reset"
 CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
-WARM="cargo test --locked --no-run"
+WARM="cargo test --locked --no-run --message-format=json-render-diagnostics"
 MATRIX_RUN="cargo test --locked -- --ignored matrix_env --test-threads=1"
 ZAM_BUILD="cargo build --locked -p shale-addon-zammad"
 CAL_BUILD="cargo build --locked -p shale-addon-caldav"
@@ -582,6 +641,7 @@ if [ "$3" = --no-run ]; then
   sleep "${FAKE_SLEEP:-0}"
   echo "warmup end" >> "$SCENARIO/events"
   echo "warmup log line"
+  if [ -n "${FAKE_FOREIGN_BIN:-}" ]; then printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$FAKE_FOREIGN_BIN"; fi
   if [ -n "${FAKE_FAIL_WARMUP:-}" ]; then echo "warmup broke" >&2; exit 101; fi
   exit 0
 fi
@@ -693,6 +753,14 @@ check "run: a failing warm-up fails the run, names the warm-up, shows its log an
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo warm-up (cargo test --locked --no-run) failed" &&
   printf "%s\n" "$OUT" | grep -q "warmup broke" && ! grep -q "^start " "$EVENTS"'
 check "run: and the stacks are taken down after a failing warm-up" '[ "$(grep -c "^begin caldav reset" "$EVENTS")" = 2 ] && [ "$(grep -c "^begin mail reset" "$EVENTS")" = 2 ]'
+
+# the guard (#1362): a test binary built from another checkout stops the run before any suite, and says so
+mkdir -p "$TMP/somewhere/else/worktree" && : > "$TMP/somewhere/else/worktree/Cargo.toml"
+printf 'ELF\000%s/crates/shale-addon-latex\000\n' "$TMP/somewhere/else/worktree" > "$TMP/foreign-test-bin"
+par_run "foreign binary" FAKE_FOREIGN_BIN="$TMP/foreign-test-bin"
+check "run: a test binary of another checkout is refused with the other checkout named, and no suite starts" '
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -Fq "REFUSED: the test binary $TMP/foreign-test-bin was built from another checkout: $TMP/somewhere/else/worktree" &&
+  printf "%s\n" "$OUT" | grep -Fq "no suite was started" && ! grep -q "^start " "$EVENTS"'
 
 # the seeding tool of the Matrix suite (CHAT-240) is built once before the suites, so the verification test does not say SKIPPED
 par_run "seed build" SHALE_ENV_TESTS_SUITES="matrix_env"

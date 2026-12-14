@@ -34,6 +34,8 @@ pub enum Action {
     SignIn(String, String),
     /// The button of a row of a list was pressed (EXT-104, ZAM-015): the id of the list field and the row.
     PressRow(String, usize),
+    /// The button of an account action was pressed (EXT-104, #1101): the id of the manifest action.
+    PressButton(String),
     /// "New login" beside the login field of the account form (EXT-194): the form of a new login opens.
     NewLogin,
     /// "Edit" beside the login field: the form of this login opens.
@@ -306,6 +308,7 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
         }
         ui.add_space(theme::ITEM_GAP);
     }
+    account_actions(ui, f, manifest, actions);
     if let Some(p) = &f.problem {
         theme::problem(ui, p);
     }
@@ -320,6 +323,37 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
             ui.spinner();
         }
     });
+}
+
+/// The buttons of the manifest's account actions (EXT-104, #1101): each asks the add-on in the background (a spinner beside it) and what it said
+/// is written under the buttons. The add-on is asked with the token kept for a saved account, so a new account says to save first.
+fn account_actions(ui: &mut Ui, f: &Form, manifest: &shale_source_protocol::Manifest, actions: &mut Vec<Action>) {
+    let buttons: Vec<_> = manifest.actions.iter().filter(|a| a.account).collect();
+    if buttons.is_empty() {
+        return;
+    }
+    ui.horizontal(|ui| {
+        for a in &buttons {
+            let running = f.action_state(&a.id) == RowState::Running;
+            let button = ui.add_enabled(f.editing && !running, egui::Button::new(&a.label));
+            if !f.editing {
+                button.clone().on_disabled_hover_text("Save the account first: the token is kept for a saved account only.");
+            }
+            if crate::clickable::pointer(button).clicked() {
+                actions.push(Action::PressButton(a.id.clone()));
+            }
+            if running {
+                ui.spinner();
+            }
+        }
+    });
+    for a in &buttons {
+        let RowState::Said(said) = f.action_state(&a.id) else { continue };
+        match said {
+            Ok(text) => theme::hint(ui, format!("{}: {text}", a.label)),
+            Err(why) => theme::problem(ui, format!("{}: {why}", a.label)),
+        };
+    }
 }
 
 /// The anchor of the accounts of add-on `id` on its page.

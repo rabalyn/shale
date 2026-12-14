@@ -22,9 +22,9 @@ pub const MAX_UNDO: usize = 20;
 pub const MAX_TOKEN: usize = 4096;
 
 /// Whether the manifest's action may be offered for this item: its family fits (none: any) and the item has every
-/// flag the action names.
+/// flag the action names. An action of the account form (`account`, EXT-104) is never offered for an item.
 pub fn applies(action: &Action, item: &Item) -> bool {
-    action.applies_to.family.as_ref().is_none_or(|f| *f == item.family) && action.applies_to.flags.iter().all(|f| item.envelope.flags.contains(f))
+    !action.account && action.applies_to.family.as_ref().is_none_or(|f| *f == item.family) && action.applies_to.flags.iter().all(|f| item.envelope.flags.contains(f))
 }
 
 /// The actions to offer for an item, in the manifest's order.
@@ -232,7 +232,7 @@ mod tests {
     use shale_source_protocol::{AppliesTo, Envelope, Family};
 
     fn action(id: &str) -> Action {
-        Action { id: id.into(), label: id.to_uppercase(), applies_to: AppliesTo::default(), params_schema: None, destructive: false, undoable: false }
+        Action { id: id.into(), label: id.to_uppercase(), applies_to: AppliesTo::default(), params_schema: None, destructive: false, undoable: false, account: false }
     }
 
     fn item(family: Family, flags: &[&str]) -> Item {
@@ -262,6 +262,14 @@ mod tests {
         assert_eq!(names(&item(Family::Post, &["unread"])), ["any", "u"]);
         assert_eq!(names(&item(Family::Ticket, &["unread", "starred"])), ["any", "t", "u", "b"]);
         assert_eq!(names(&item(Family::Other("x".into()), &["starred"])), ["any"]);
+    }
+
+    // spec: EXT-104
+    #[test]
+    fn ext_104_an_action_of_the_account_form_is_never_offered_for_an_item() {
+        let check = Action { account: true, ..action("check") };
+        let all = [action("any"), check];
+        assert_eq!(offered(&all, &item(Family::Ticket, &[])).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["any"]);
     }
 
     // spec: EXT-013, EXT-059

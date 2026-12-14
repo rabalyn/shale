@@ -133,10 +133,13 @@ is not settled yet) is left as it is and a message says that the property was no
 ### Completing properties
 
 While you type in the properties of a note, the editor lists what fits, in the same small list as for tags and citations
-(↓ ↑ or Ctrl+J / Ctrl+K choose, **Enter**, **Tab** or a click pick, **Esc** closes it and Enter is a new line again; in
+(↓ ↑ or Ctrl+J / Ctrl+K choose, **Enter**, **Tab** or a click pick, **Esc** closes it, and it stays closed on that line; in
 vim-style editing it works in insert mode). Nothing is listed in the text of the note.
 
-- **Property names**, from the first letter on: the ones used in your vault (the most used first), the properties of a
+- **Property names** are listed as soon as you are on an empty line of the properties, before you type anything, so you
+  can see what is there; the list scrolls, and typing narrows it (the letters need not be next to each other: `ltp`
+  finds `latex-template`). Enter on that empty line is still a new line, and Tab still indents, until you choose an entry
+  with the arrows or type a letter. The list has the ones used in your vault (the most used first), the properties of a
   book and of the exports (`order`, `folder-note`, `export`, `thesis-part`, `latex-template`, `bibliography`,
   `citation-style`, `language`, `float-numbering`, ...) and, when the note has a `latex-template:`, the fields of that
   template, with their labels. Names the note already has are not offered. A pick writes `name: `.
@@ -754,7 +757,7 @@ What you may notice:
   is far outside the view; the text in view is shown as selected. It is one step of Ctrl+Z. Dragging a selection with the mouse keeps
   the place where you pressed however far you scroll; a drag that started with a double or triple click goes on by characters (not by
   words or lines) once the view has moved a long way.
-- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A) takes effect between the
+- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A; on a Mac Cmd+Down, Cmd+Up, Cmd+A) takes effect between the
   keys you typed before and after it; a very long burst (hundreds of cursor keys held down after the program stalled) is done over a few
   frames.
 - **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).

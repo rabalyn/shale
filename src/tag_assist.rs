@@ -152,6 +152,11 @@ pub(crate) trait Source {
     fn notice(&self, _text: &str, _start: usize, _typed: &str) -> Option<String> {
         None
     }
+    /// does the list open with nothing typed (an empty name) and then leave Enter and Tab to the text (a new line, an indent) until an
+    /// entry is chosen with the arrows or a letter is typed? (EDIT-310)
+    fn enter_waits(&self) -> bool {
+        false
+    }
 }
 
 /// The tags of the vault (EDIT-120).
@@ -274,6 +279,10 @@ pub(crate) struct ListAssist {
     ranked_for: Option<String>,
     /// this frame: the entry picked by the keyboard
     pub(crate) pick: Option<usize>,
+    /// the list opened with nothing typed and no entry is chosen yet: no entry is marked and Enter is no pick (`Source::enter_waits`): Enter and Tab are no pick
+    waiting: bool,
+    /// this frame: an arrow key moved the mark, the list scrolls to it
+    moved: bool,
     /// a sentence shown instead of a list (no bibliography): there is nothing to pick
     pub(crate) notice: Option<String>,
     /// this frame: the link of the notice was clicked
@@ -284,6 +293,7 @@ impl ListAssist {
     /// Before the text box: ↑↓ (Ctrl+J/K) choose, Enter or Tab pick, Esc closes.
     pub(crate) fn take_keys(&mut self, ui: &mut Ui, layer: egui::Id) {
         self.pick = None;
+        self.moved = false;
         self.notice_clicked = false;
         if self.notice.is_some() {
             if crate::overlay::take_esc(ui.ctx(), layer) {
@@ -301,11 +311,15 @@ impl ListAssist {
         ui.input_mut(|i| {
             if down_key(i) {
                 self.sel = (self.sel + 1) % n;
+                self.waiting = false;
+                self.moved = true;
             }
             if up_key(i) {
                 self.sel = (self.sel + n - 1) % n;
+                self.waiting = false;
+                self.moved = true;
             }
-            if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
+            if !self.waiting && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)) {
                 self.pick = Some(self.sel.min(n - 1));
             }
             if esc {
@@ -362,6 +376,7 @@ impl ListAssist {
         self.start = Some(start);
         if self.ranked_for.as_deref() != Some(name.as_str()) {
             self.items = source.rank(&name, &self.all);
+            self.waiting = name.is_empty() && source.enter_waits();
             self.ranked_for = Some(name);
             self.sel = 0;
         }
@@ -403,19 +418,27 @@ impl ListAssist {
         egui::Area::new(area).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(200.0);
-                for (i, c) in self.items.iter().enumerate() {
-                    let mut job = egui::text::LayoutJob::default();
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    job.append(&c.label, 0.0, egui::TextFormat { font_id: font.clone(), color: colour, ..Default::default() });
-                    if !c.detail.is_empty() {
-                        job.append(&format!("  {}", c.detail), 0.0, egui::TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: theme::palette().muted, ..Default::default() });
+                // a long list scrolls (EDIT-310); a short one is as high as its entries
+                let height = ui.text_style_height(&egui::TextStyle::Body) * 14.0;
+                egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                    for (i, c) in self.items.iter().enumerate() {
+                        let mut job = egui::text::LayoutJob::default();
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        job.append(&c.label, 0.0, egui::TextFormat { font_id: font.clone(), color: colour, ..Default::default() });
+                        if !c.detail.is_empty() {
+                            job.append(&format!("  {}", c.detail), 0.0, egui::TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: theme::palette().muted, ..Default::default() });
+                        }
+                        // a long entry is cut to the width of the list, not stretched over the page
+                        job.wrap = egui::text::TextWrapping { max_width: 480.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                        let shown = ui.selectable_label(i == self.sel && !self.waiting, job);
+                        if self.moved && i == self.sel {
+                            shown.scroll_to_me(None);
+                        }
+                        if shown.clicked() {
+                            clicked = Some(i);
+                        }
                     }
-                    // a long entry is cut to the width of the list, not stretched over the page
-                    job.wrap = egui::text::TextWrapping { max_width: 480.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-                    if ui.selectable_label(i == self.sel, job).clicked() {
-                        clicked = Some(i);
-                    }
-                }
+                });
                 ui.label(egui::RichText::new("↑↓ or Ctrl+J/K to move · Enter, Tab or click to pick · Esc to close").small().color(theme::palette().faint));
             });
         });

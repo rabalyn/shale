@@ -177,6 +177,12 @@ impl Chord {
         m
     }
 
+    /// The modifiers a keyboard gives for this chord (tests): on a Mac (`mac`) its Ctrl is the Cmd key.
+    #[cfg(test)]
+    pub(crate) fn event_modifiers(self, mac: bool) -> Modifiers {
+        Modifiers { alt: self.alt, ctrl: self.ctrl && !mac, shift: self.shift, mac_cmd: self.ctrl && mac, command: self.ctrl }
+    }
+
     /// The stored text, e.g. `Ctrl+Shift+F`.
     pub fn to_text(self) -> String {
         let mut s = String::new();
