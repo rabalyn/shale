@@ -440,7 +440,8 @@ impl NetService {
         self.budget.spend(sent + reply.body.len() as u64).map_err(failed)?;
         let passed = lock(&self.passed).get(&p.account).cloned().unwrap_or_default();
         for (name, value) in std::mem::take(&mut reply.x_headers) {
-            if passed.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
+            // `Link` (paging, RFC 8288) holds no secret and is capped by the client: every add-on gets it, like `ETag` (EXT-305)
+            if name.eq_ignore_ascii_case("link") || passed.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
                 reply.headers.push((name, value));
             }
         }

@@ -73,7 +73,7 @@ pub struct HttpReply {
     pub url: String,
     /// the `Set-Cookie` lines of the answer: for the host's jar, never passed on
     pub set_cookies: Vec<String>,
-    /// the headers of the answer whose name starts with `X`: a sink's helper gets those its manifest names, and no other (EXT-135)
+    /// the headers of the answer whose name starts with `X` and its `Link` (EXT-305): a sink's helper gets those its manifest names, and no other (EXT-135)
     pub x_headers: Vec<(String, String)>,
 }
 
