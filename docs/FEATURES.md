@@ -48,6 +48,7 @@ section of Settings → Keybindings that holds them.
   colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
   folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
   for a callout with a fold mark.
+- **The LaTeX export is an add-on** (#1239, ADR-0078, EXT-267 to EXT-280): the compile and the template sets are made by the LaTeX add-on in a sandbox (no network, no vault access); without it the LaTeX places show a note with a button to its page, and the command line exits 1 with a hint.
 - **Callouts in the LaTeX export** (#730, TEX-068): a box of the style of its type in every set (`tcolorbox`, the print palette, the icon as a
   TikZ path in the title), a nested callout a box in the box, a folded callout printed open.
 ![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.webp)

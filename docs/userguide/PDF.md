@@ -174,7 +174,7 @@ to the whole book, **Include images from the web** too (a failed download is a l
 contents) and **Each note on a new page** are boxes of the
 dialog, and the folded **Reading order** shows the tree as it will be printed (the notes left out are
 greyed), so you can check it before you export. The export runs in the background, with **Cancel**.
-The dialog can also write the book through a LaTeX template (below).
+The dialog can also write the book through a LaTeX template (below). The LaTeX engine is the LaTeX add-on: without it the dialog says so and a button opens its page ([[Add-ons]]).
 The default path is `<vault>/exports/<folder name>.pdf`.
 
 Nothing has to be renamed: a folder prints as a book when it follows this convention.
