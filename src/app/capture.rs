@@ -6,9 +6,11 @@ use super::{Modal, ShaleApp, View};
 use crate::actions::remote::Call;
 use crate::actions::{Failure, Outcome};
 use crate::cli::exit::Exit;
+use crate::i18n::tr_args;
 use crate::link_assist::Setup;
 use crate::templates::capture::target::{self, Target as Goal};
 use crate::templates::capture::{self, Back, Dest, Keys, Menu, MenuStep, Spot, Window};
+use crate::templates::merge::{self, Decision, Plan};
 use crate::templates::{self as tpl, Flow, Mode, Target, Template};
 use crate::vault::FileKind;
 use eframe::egui;
@@ -16,6 +18,15 @@ use std::path::{Path, PathBuf};
 
 /// Where the text went in a note that is open: the note, and the char index and the number of chars of what was inserted.
 type Moved = Option<(PathBuf, usize, usize)>;
+
+/// `text` with the properties of the merge `props` written into its front matter (none: as it is), and by how many bytes that moved
+/// what is below the front matter (TPL-092).
+fn with_props(text: String, props: Option<&(Plan, Vec<Decision>)>) -> (String, isize) {
+    let Some((plan, decisions)) = props else { return (text, 0) };
+    let merged = merge::apply(&text, plan, decisions);
+    let shift = merge::front_len(&merged) as isize - merge::front_len(&text) as isize;
+    (merged, shift)
+}
 
 impl ShaleApp {
     /// The keys of the capture templates of the open vault (TPL-031).
@@ -112,9 +123,37 @@ impl ShaleApp {
             }
             (Goal::NewNote, _) => return,
         };
-        let cursor = crate::markdown::byte_to_char(&made.text, made.cursor);
+        let name = flow.template.name.clone();
+        let Dest::Note { rel, .. } = &dest else { return self.capture_window(name, dest, made.text, made.cursor, None) };
+        // a capture into a note merges the template's properties into the note's; the window shows only the body (TPL-092)
+        let (front, body) = merge::split(&made.text);
+        if front.is_empty() {
+            return self.capture_window(name, dest, made.text, made.cursor, None);
+        }
+        let note = self.capture_target_text(rel);
+        let plan = merge::plan(&note, front, &self.merge_owned());
+        let (body, cursor) = (body.to_string(), made.cursor.saturating_sub(front.len()));
+        let title = tr_args("tpl-merge-title-capture", &[("template", name.as_str())]);
+        let (questions, summary) = (plan.questions(), plan.summary());
+        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.capture_window(name, dest, body, cursor, Some((plan, decisions)))));
+    }
+
+    /// The text of the target note as it is now: the buffer of an open note, else the file; empty for a note that is not there yet.
+    fn capture_target_text(&self, rel: &Path) -> String {
+        if let Some(doc) = self.notes.get(rel) {
+            return doc.text.to_string();
+        }
+        let abs = self.vault.as_ref().map(|v| v.abs(rel));
+        abs.and_then(|a| crate::fsutil::read_to_string(&a).ok()).unwrap_or_default()
+    }
+
+    /// Open the capture window with `text` (its cursor at the byte `cursor`) and the merge of the properties that Done writes with it.
+    fn capture_window(&mut self, name: String, dest: Dest, text: String, cursor: usize, props: Option<(Plan, Vec<Decision>)>) {
+        let at = crate::markdown::byte_to_char(&text, cursor);
         let back = self.capture_here();
-        self.modal = Some(Modal::Capture(Box::new(Window::new(flow.template.name.clone(), dest, made.text, cursor, back))));
+        let mut window = Window::new(name, dest, text, at, back);
+        window.props = props;
+        self.modal = Some(Modal::Capture(Box::new(window)));
     }
 
     /// The note an expanded `file` pattern names: the one of the vault when it is there (by name or by path), else where it is made.
@@ -157,19 +196,23 @@ impl ShaleApp {
                 self.toast(format!("Captured into the new note “{}”", crate::vault::rel_to_string(&rel)));
                 Ok(None)
             }
-            Dest::Note { rel, spot } => self.capture_into(rel, spot, &w.text),
+            Dest::Note { rel, spot } => self.capture_into(rel, spot, &w.text, w.props.as_ref()),
         }
     }
 
     /// The text into the note `rel` at `spot`: a note that is open gets it in its buffer as one undo step; one that is not open is
     /// read again, edited and written atomically, and the index is told; a note that is not there is made.
-    fn capture_into(&mut self, rel: &Path, spot: &Spot, text: &str) -> Result<Moved, String> {
+    /// The merge `props` of the template's properties is done in the same change as the text (TPL-092).
+    fn capture_into(&mut self, rel: &Path, spot: &Spot, text: &str, props: Option<&(Plan, Vec<Decision>)>) -> Result<Moved, String> {
         let shown = crate::vault::rel_to_string(rel);
         let mut moved: Moved = None;
         let mut edit = |t: &str| {
             let p = capture::insert(Some(t), spot, text);
-            moved = Some((rel.to_path_buf(), crate::markdown::byte_to_char(&p.text, p.at), p.text[p.at..p.at + p.added].chars().count()));
-            Some(p.text)
+            let (at, added) = (p.at, p.added);
+            let (merged, shift) = with_props(p.text, props);
+            let at = at.saturating_add_signed(shift);
+            moved = Some((rel.to_path_buf(), crate::markdown::byte_to_char(&merged, at), merged[at..at + added].chars().count()));
+            Some(merged)
         };
         let open = self.notes.get(rel).map(|d| (d.unreadable.is_some(), d.text.clone()));
         match open {
@@ -184,9 +227,9 @@ impl ShaleApp {
                         v.edit_note(rel, edit).map_err(|e| format!("Could not change “{shown}”: {e}"))?;
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        let planned = capture::insert(None, spot, text);
+                        let planned = with_props(capture::insert(None, spot, text).text, props).0;
                         let v = self.vault.as_mut().ok_or("No vault is open")?;
-                        v.create_file(rel, &planned.text).map_err(|e| format!("Could not make “{shown}”: {e}"))?;
+                        v.create_file(rel, &planned).map_err(|e| format!("Could not make “{shown}”: {e}"))?;
                     }
                     Err(e) => return Err(format!("“{shown}” could not be read: {e}")),
                 }
