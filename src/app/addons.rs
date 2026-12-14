@@ -84,6 +84,8 @@ impl ShaleApp {
         for post in self.addons_app.pump(&self.cfg.enabled_addons) {
             self.notify_post_extension(post.incoming, post.immediate);
         }
+        // the notes the search of a layout-note add-on reads (EXT-282)
+        crate::addon_ui::view::set_search_scopes(self);
         // the contacts of the address-book families are matched with the own address books after a run and when an own note changed (EXT-115)
         let tick = self.addons_app.match_contacts(&self.cfg.addons, self.vault.as_ref(), &self.vdata.settings, &me, &waker);
         for toast in tick.toasts {

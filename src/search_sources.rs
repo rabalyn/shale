@@ -74,6 +74,12 @@ pub enum Searches {
 pub trait AddonSearch: Send + Sync {
     /// At most `limit` hits for `text`, best first; none while the index holds nothing for it.
     fn run(&self, text: &str, limit: usize) -> Vec<Hit>;
+
+    /// The notes of the add-on, when it is a layout-note add-on that sends no `changes` (EXT-282): the search also reads the notes that
+    /// this admits, as the normal search of notes does. None for an add-on that has an index only.
+    fn notes(&self) -> Option<std::sync::Arc<crate::addon_ui::family_notes::NoteScope>> {
+        None
+    }
 }
 
 /// The prefix of a source that has none: no letter starts a query for it (an add-on's manifest names a letter or
