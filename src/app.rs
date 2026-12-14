@@ -1253,7 +1253,7 @@ impl ShaleApp {
             vdata: crate::vault_state::VaultData::default(),
             history: Default::default(),
             thread: Default::default(),
-            sync: sync::SyncState::with_managed(crate::git::install_ui::ManagedState::new(persist, &tag)),
+            sync: sync::SyncState::with_managed(crate::git::install_ui::ManagedState::new(persist, &tag).selecting_when(config_kept)),
             vault: None,
             vault_load: vault_load::VaultLoad::new(persist.then(crate::instance::default_dir)),
             vault_lock: None,

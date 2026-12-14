@@ -102,7 +102,7 @@ steps  = …|timeout:60|server:rename-lunch|timeout:20|click:@10:00 Server lunch
 ```
 
 - The runner runs `tests/<stack>-env/<stack>-env.sh <verb> <words>` (under the stacks' lock, DEV-034). Only the commands in the table `SERVER_VERBS` of `scripts/ui-tests.sh` can be prepared
-  (now `caldav:change-event <calendar> <title> <new title>`, DEV-107); a key never holds a command of its own. To offer another (for example a git change for the Forgejo stack), add the verb to
+  (now `caldav:change-event <calendar> <title> <new title>`, DEV-107, and `forgejo:add-key`, DEV-170: it registers the public key that the wizard made in the run, which the scenario puts in the request folder with `env = HOME=/server/home`; the runner gives the command the host path of that folder as `SHALE_UI_SERVER_DIR`); a key never holds a command of its own. To offer another, add the verb to
   the stack script with its tests, then to the table.
 - The step carries only the name. The window writes `<n>.req` into a folder of its own (`SHALE_UI_SERVER_DIR`, mounted at `/server`), the runner compares the name with the scenario's keys,
   runs the command and writes `<n>.done` (`ok`, or `failed (exit N)` and the end of its output, which fails the run). At most 20 requests per run. What a command printed is in `<name>.server.log` of the report.
