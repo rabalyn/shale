@@ -34,7 +34,7 @@ fn export(note: &str, kind_id: &str, lang: Language, given: &[(&str, &str)], toc
     let doc = write(&Request { vault: &v, rel: Path::new("Rich sample note.md"), text: note, opts: &opts, set: &set, kind, fields: &fields(given), fonts: None }).unwrap_or_else(|e| panic!("{what}: the writer failed: {e}"));
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("{what}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let out = compile_with_set(&set, &doc.tex, &owned, &patient(&engine)).unwrap_or_else(|e| panic!("{what}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
     assert!(out.output.pdf.starts_with(b"%PDF"), "{what}: a PDF");
     (out.output.pdf, doc)
 }
@@ -168,7 +168,7 @@ fn tex_env_a_note_exported_with_a_department_logo_shows_it_in_every_kind_that_ha
                 .unwrap_or_else(|e| panic!("kind {id}: the writer failed: {e}"));
             assert_eq!(doc.tex.contains("department_logo"), wanted && !kind.department_logo.is_empty(), "kind {id}: the lines are written only when asked for and when the kind has a place");
             let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-            compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).map(|out| pictures_drawn(out.output.pdf)).map_err(|e| format!("kind {id} (department logo {wanted}): {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex))
+            compile_with_set(&set, &doc.tex, &owned, &patient(&engine)).map(|out| pictures_drawn(out.output.pdf)).map_err(|e| format!("kind {id} (department logo {wanted}): {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex))
         };
         match (pictures(false), pictures(true)) {
             (Ok(without), Ok(with)) => {
@@ -334,7 +334,7 @@ fn tex_env_media_cards_emoji_tags_and_quotes_compile_with_their_look() {
         let doc = write(&Request { vault: &v, rel: Path::new("Plan.md"), text: note, opts: &ExportOptions::for_note(), set: &set, kind, fields: &fields(&[AUTHOR, &[("reviewer", "Prof. A")]].concat()), fonts: None })
             .unwrap_or_else(|e| panic!("{kind_id}: {e}"));
         let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-        let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+        let out = compile_with_set(&set, &doc.tex, &owned, &patient(&engine)).unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
         let pdf = out.output.pdf;
         let text = squashed(pdf.clone());
         for want in ["2026-12-01", "ideas", "quotedwords", "tone-cover.mp3", "tone.wav", "0:00"] {
@@ -381,7 +381,7 @@ fn font_vault(tag: &str, files: &[(&str, &[u8])]) -> (crate::vault::Vault, test_
 fn compile_font_doc(doc: &Document, set: &SetInfo) -> Result<SetOutput, String> {
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    compile_with_set(&engine, set, "main.tex", &doc.tex, &owned, Options { fonts: doc.fonts.clone(), ..patient() }).map_err(|e| format!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex))
+    compile_with_set(set, &doc.tex, &owned, &Options { fonts: doc.fonts.clone(), ..patient(&engine) }).map_err(|e| format!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex))
 }
 
 fn write_font_note(v: &crate::vault::Vault, input: &FontInput, set: &SetInfo, note: &str) -> Document {

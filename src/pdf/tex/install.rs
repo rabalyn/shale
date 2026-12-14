@@ -6,7 +6,8 @@
 //! complete, so a half-finished install is never used. Everything here runs in a job and
 //! reports progress through a [`Handle`].
 
-use super::compile::compile_test_document;
+use super::addon::Addon;
+use super::compile::{compile_test_document, CompileError};
 use super::engine::{self, bin_dir_with, exe_name, managed_bin_dir, managed_root, partial_root, Engine, Kind};
 use super::tool_policy::{self, Tool};
 use crate::proc_run::{self as proc, Ending};
@@ -278,6 +279,9 @@ pub struct Env {
     pub data: PathBuf,
     /// The TeX Live repository to download from.
     pub repository: String,
+    /// The LaTeX add-on that compiles the test document after an install or an update (EXT-275); none: the add-on is not installed or not switched on, and the test document is not
+    /// compiled (Settings → LaTeX says where the add-on comes from).
+    pub latex: Option<Addon>,
 }
 
 /// What an install or update ended with.
@@ -524,14 +528,14 @@ pub fn install(env: &Env, handle: &Handle, notify: &dyn Fn()) -> Result<Done, St
     })?;
     // the font names database is built here, with the paths it will have from now on
     let repo = check_repository(&env.repository).unwrap_or(&env.repository);
-    let warning = fonts_after(managed_engine(&root), handle, notify, repo, &mut mirrors, "installed");
+    let warning = fonts_after(managed_engine(&root), env.latex.as_ref(), handle, notify, repo, &mut mirrors, "installed");
     Ok(Done { warning, mirrors })
 }
 
 /// The Fonts stage of an install or update, and the warning it ends with (none when the test
 /// document compiled): [`fonts`], with the mirrors named in what it says.
-fn fonts_after(engine: Result<Engine, String>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>, what: &str) -> Option<String> {
-    let result = engine.and_then(|e| fonts(&e, handle, notify, repo, mirrors));
+fn fonts_after(engine: Result<Engine, String>, latex: Option<&Addon>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>, what: &str) -> Option<String> {
+    let result = engine.and_then(|e| fonts(&e, latex, handle, notify, repo, mirrors));
     result.err().map(|e| {
         let from = Done { warning: None, mirrors: mirrors.clone() }.source_text();
         format!("TeX Live is {what}{}, but the test document did not compile: {e}", if from.is_empty() { String::new() } else { format!(" {from}") })
@@ -544,13 +548,13 @@ fn fonts_after(engine: Result<Engine, String>, handle: &Handle, notify: &dyn Fn(
 /// incomplete from a mirror, a database that lacks it), the font packages are installed again from a
 /// freshly resolved mirror, the database is rebuilt and the test document is tried once more. The
 /// install itself is complete whatever happens here: every failure is only what the caller says.
-fn fonts(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>) -> Result<(), String> {
+fn fonts(engine: &Engine, latex: Option<&Addon>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>) -> Result<(), String> {
     let mut update = engine.tool("luaotfload-tool", &Tool { write: &tree_of(engine), timeout: Some(STEP_TIMEOUT), ..Tool::default() });
     update.arg("--update");
     // a failed update is not the end: the first LuaLaTeX run builds the database as well
     let update_failed = step(handle, notify, Stage::Fonts, "luaotfload-tool", update).err();
-    let first = match compile_test_document(engine) {
-        Ok(_) => return Ok(()),
+    let first = match test_compile(engine, latex) {
+        Ok(()) => return Ok(()),
         Err(e) => e,
     };
     if !first.font_problem() {
@@ -566,9 +570,17 @@ fn fonts(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirror
         step(handle, notify, Stage::Fonts, "luaotfload-tool", rebuild)
     };
     match repair() {
-        Ok(()) => compile_test_document(engine).map(|_| ()).map_err(|e| e.to_string()),
+        Ok(()) => test_compile(engine, latex).map_err(|e| e.to_string()),
         Err(why) => Err(format!("{first}\nThe fonts could not be installed again: {why}")),
     }
+}
+
+/// The test document compiled by the LaTeX add-on with `engine` (the managed TeX Live that was installed or updated); without the add-on there is nothing to compile it with and
+/// nothing is said (the install is complete either way).
+fn test_compile(engine: &Engine, latex: Option<&Addon>) -> Result<(), CompileError> {
+    let Some(addon) = latex else { return Ok(()) };
+    let compiler = addon.compiler(engine).map_err(|why| CompileError::said(format!("The LaTeX add-on could not be started ({why})")))?;
+    compile_test_document(compiler).map(|_| ())
 }
 
 /// `text`, and `note` (what an earlier step said) after it.
@@ -658,7 +670,7 @@ pub fn update(env: &Env, handle: &Handle, notify: &dyn Fn()) -> Result<Done, Str
         add_mirror(&mut mirrors, &used);
     }
     // a new TeX Live may have new fonts and a new kernel: the database again, and the test document
-    let warning = fonts_after(Ok(engine), handle, notify, repo, &mut mirrors, "updated");
+    let warning = fonts_after(Ok(engine), env.latex.as_ref(), handle, notify, repo, &mut mirrors, "updated");
     Ok(Done { warning, mirrors })
 }
 

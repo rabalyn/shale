@@ -13,18 +13,16 @@
 //! `settings.toml` and `logo/` are carried over. The job reports progress and can be cancelled; a
 //! cancelled or failed import leaves the vault as it was.
 
+use super::addon::{BuildError, BuildInput, BuildRun, Builder, Proposed};
 use super::catalogue::{self, Entry};
 use super::ctan;
 use super::install::{download, Handle, Stage};
 use super::sets::{self, SetMeta, SetSettings, Source};
-use crate::extension::engine::call::{Run, Ticket};
-use crate::extension::engine::run::EngineError;
-use crate::extension::engine::templates::{Proposed, TemplatesRun};
 use crate::git::TreeLock;
 use crate::proc_run::{self as proc, Ending};
 use crate::unpack as archive;
 use crate::work_dir::WorkDir;
-use shale_source_protocol::{TaskProgress, TemplateInput, TemplateSource, INPUT_FOLDER, MAX_ARCHIVE_BYTES};
+use shale_source_protocol::{TaskProgress, TemplateSource, MAX_ARCHIVE_BYTES};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -106,9 +104,6 @@ impl Shipped {
     }
 }
 
-/// The name of the archive in the input folder of the helper.
-const ARCHIVE_NAME: &str = "archive";
-
 /// What to import.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
@@ -128,10 +123,10 @@ pub enum What {
 pub struct Request {
     pub vault: PathBuf,
     pub what: What,
-    /// The LaTeX add-on's build of the set (EXT-273): tickets for its engine, made where the add-ons are, **one per try** (a ticket is used up by one build). One is enough, except for
-    /// the newest tuda-ci from CTAN: a mirror may send a broken archive, which the helper reports and which is fetched again, so [`MIRROR_TRIES`](super::install::MIRROR_TRIES) tickets
+    /// The LaTeX add-on's build of the set (EXT-273): builders made by the add-on (`LatexAddon::builder`), **one per try** (a builder is used up by one build). One is enough, except for
+    /// the newest tuda-ci from CTAN: a mirror may send a broken archive, which the helper reports and which is fetched again, so [`MIRROR_TRIES`](super::install::MIRROR_TRIES) builders
     /// let every mirror be tried. None: the add-on is not installed or not switched on, and a set that is not Shale's own cannot be imported (EXT-275).
-    pub helpers: Vec<Ticket>,
+    pub helpers: Vec<Box<dyn Builder>>,
     /// The lock on the vault's files: the set is moved into place while it is held.
     pub tree: TreeLock,
     /// How long to wait for the lock ([`TREE_WAIT`]).
@@ -216,31 +211,9 @@ pub fn verify_sha256(bytes: &[u8], expected: &str) -> Result<(), String> {
     }
 }
 
-/// What the helper is given.
-enum Input {
-    /// An archive file of this computer (the download, or the person's file).
-    Archive(PathBuf),
-    /// A folder of this computer (the person's folder).
-    Folder(PathBuf),
-    /// Nothing: a set of TeX Live packages has nothing to fetch.
-    Empty,
-}
-
-/// Why a build did not give a set: the helper could not read the archive (fetching another copy may help), or any other reason.
-enum Failure {
-    Broken(String),
-    Other(String),
-}
-
-impl From<String> for Failure {
-    fn from(why: String) -> Failure {
-        Failure::Other(why)
-    }
-}
-
 /// What was fetched, where it came from and how the helper reads it.
 struct Fetched {
-    input: Input,
+    input: BuildInput,
     source: Source,
     /// The name of a set that is no entry: the repository's or the file's.
     name: Option<String>,
@@ -266,21 +239,21 @@ fn fetch(req: &Request, handle: &Handle, work: &WorkDir, tries: &mut ctan::Tries
         What::Thesis => Err("the thesis set is not fetched, it is Shale's own".to_string()),
         What::Catalogue(entry) => {
             // a TeX Live package has nothing to fetch; a repository's archive has one folder around everything, a pinned zip has none
-            let Some(url) = entry.archive_url() else { return Ok(Fetched { input: Input::Empty, source: entry.source(), name: None, single_root: false }) };
+            let Some(url) = entry.archive_url() else { return Ok(Fetched { input: BuildInput::Empty, source: entry.source(), name: None, single_root: false }) };
             download_checked(handle, &url, entry.upstream.sha256.as_deref(), &archive_file)?;
-            Ok(Fetched { input: Input::Archive(archive_file), source: entry.source(), name: None, single_root: entry.upstream.zip.is_none() })
+            Ok(Fetched { input: BuildInput::Archive(archive_file), source: entry.source(), name: None, single_root: entry.upstream.zip.is_none() })
         }
         What::Ctan => {
             // (a mirror that is down is left for another; one whose archive the helper cannot read is left for another by `import`: this only downloads)
             let url = ctan_url();
             ctan::fetch(handle, &url, &archive_file, tries)?;
-            Ok(Fetched { input: Input::Archive(archive_file), source: Source::Ctan { url }, name: None, single_root: true })
+            Ok(Fetched { input: BuildInput::Archive(archive_file), source: Source::Ctan { url }, name: None, single_root: true })
         }
         What::Github { url, reference } => {
             let (repo, reference) = parse_github(url, reference)?;
             download_checked(handle, &github_archive_url(&repo, &reference), None, &archive_file)?;
             let name = repo.rsplit('/').next().map(str::to_string);
-            Ok(Fetched { input: Input::Archive(archive_file), source: Source::Github { repo, reference, sha256: None }, name, single_root: true })
+            Ok(Fetched { input: BuildInput::Archive(archive_file), source: Source::Github { repo, reference, sha256: None }, name, single_root: true })
         }
         What::Local(path) => {
             handle.stage(Stage::Read);
@@ -288,12 +261,12 @@ fn fetch(req: &Request, handle: &Handle, work: &WorkDir, tries: &mut ctan::Tries
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
             let source = Source::Local { path: path.to_string_lossy().into_owned() };
             if meta.is_dir() {
-                return Ok(Fetched { input: Input::Folder(path.clone()), source, name, single_root: false });
+                return Ok(Fetched { input: BuildInput::Folder(path.clone()), source, name, single_root: false });
             }
             if meta.len() > MAX_ARCHIVE_BYTES {
                 return Err(format!("{} is larger than {} MB: refused", path.display(), MAX_ARCHIVE_BYTES >> 20));
             }
-            Ok(Fetched { input: Input::Archive(path.clone()), source, name, single_root: true })
+            Ok(Fetched { input: BuildInput::Archive(path.clone()), source, name, single_root: true })
         }
     }
 }
@@ -318,39 +291,24 @@ fn stage_of(p: &TaskProgress) -> Stage {
     }
 }
 
-/// The set the helper builds from `fetched` and the host checked (EXT-273, EXT-274): the input is put into the helper's input folder, the helper runs without network and cannot write the
-/// vault, and the proposed set stays in its output folder until the host has placed it. The helper has no catalogue: the recipe of the entry goes with the request, and for a set that is
-/// no entry the recipes it may be recognised as (`catalogue::recognisable`).
-fn build(req: &Request, helper: Ticket, fetched: Fetched, handle: &Handle, notify: &dyn Fn()) -> Result<Proposed, Failure> {
-    let mut ticket = helper;
+/// The set the helper builds from `fetched` and the host checked (EXT-273, EXT-274): the input goes to the helper, which runs without network and cannot write the vault, and the
+/// proposed set stays in its output folder until the host has placed it. The helper has no catalogue: the recipe of the entry goes with the request, and for a set that is no entry the
+/// recipes it may be recognised as (`catalogue::recognisable`).
+fn build(req: &Request, helper: Box<dyn Builder>, fetched: Fetched, handle: &Handle, notify: &dyn Fn()) -> Result<Proposed, BuildError> {
     handle.stage(Stage::Read);
     notify();
-    let input = match &fetched.input {
-        Input::Archive(path) => {
-            ticket.folder().put_file(ARCHIVE_NAME, path)?;
-            TemplateInput::Archive { file: ARCHIVE_NAME.into() }
-        }
-        Input::Folder(path) => {
-            ticket.folder().put_tree(INPUT_FOLDER, path)?;
-            TemplateInput::Folder
-        }
-        Input::Empty => TemplateInput::Empty,
-    };
     let (recipe, known) = match &req.what {
-        What::Catalogue(entry) => (Some(entry.recipe()?), Vec::new()),
+        What::Catalogue(entry) => (Some(entry.recipe().map_err(BuildError::Failed)?), Vec::new()),
         _ => (None, catalogue::recognisable()),
     };
-    let run = TemplatesRun { input, recipe, known, source: wire_source(&fetched.source)?, name: fetched.name, imported_at: crate::today::today_string(), single_root: fetched.single_root };
+    let source = wire_source(&fetched.source).map_err(BuildError::Failed)?;
+    let run = BuildRun { input: fetched.input, recipe, known, source, name: fetched.name, imported_at: crate::today::today_string(), single_root: fetched.single_root };
     let token = handle.token();
     let progress = |p: &TaskProgress| {
         handle.stage(stage_of(p));
         notify();
     };
-    ticket.build_templates(run, Run { cancel: &token, progress: &progress, options: Default::default() }).map_err(|e| match e {
-        EngineError::Cancelled => Failure::Other("cancelled".to_string()),
-        EngineError::BrokenArchive(why) => Failure::Broken(why),
-        other => Failure::Other(other.to_string()),
-    })
+    helper.build(run, &token, &progress)
 }
 
 // ---------------------------------------------------------------- placing it
@@ -452,8 +410,9 @@ pub fn import(mut req: Request, handle: &Handle, notify: &dyn Fn()) -> Result<Im
         notify();
         match tracing::info_span!("flow.tex_setup.build", peer = "latex").in_scope(|| build(&req, helper, fetched, handle, notify)) {
             Ok(proposed) => break proposed,
-            Err(Failure::Broken(why)) if req.what == What::Ctan => tries.broken(&why)?,
-            Err(Failure::Broken(why) | Failure::Other(why)) => return Err(why),
+            Err(BuildError::Broken(why)) if req.what == What::Ctan => tries.broken(&why)?,
+            Err(BuildError::Cancelled) => return Err("cancelled".into()),
+            Err(BuildError::Broken(why) | BuildError::Failed(why)) => return Err(why),
         }
     };
     handle.stage(Stage::Place);

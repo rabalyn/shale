@@ -3,7 +3,7 @@
 //! fonts. A compile and a check run on the calling thread and wait (call them from a worker, never from the UI thread), report progress and stop on Cancel.
 
 use crate::busy::Cancel;
-use crate::extension::app::AddonsApp;
+use crate::extension::app::{system_launchers, AddonsApp, Launchers};
 use crate::extension::engine::catalog::{find, Engine, Missing};
 use crate::extension::engine::folder::{Confinement, InputFolder};
 use crate::extension::engine::run::{self, Compile, CompiledPdf, EngineError, WallClock};
@@ -13,6 +13,8 @@ use crate::pdf::tex::confine::{engine_read, latex_options, tex_bin};
 use crate::pdf::tex::engine::Engine as TexEngine;
 use crate::work_dir::WorkDir;
 use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use shale_source_protocol::{Capabilities, EngineAccepts, EngineCheck, EngineChecked, LatexOptions, TaskProgress};
 
 /// What a compile is told besides its folder.
@@ -31,7 +33,7 @@ pub struct Ticket {
     engine: Engine,
     folder: InputFolder,
     launcher: Box<dyn Launcher>,
-    /// What only a compile of a `latex` engine carries (EXT-268); `ticket_latex` made it.
+    /// What only a compile of a `latex` engine carries (EXT-268); [`LatexSource::ticket`] made it.
     latex: Option<LatexOptions>,
 }
 
@@ -40,11 +42,15 @@ impl Ticket {
         Ticket { engine, folder, launcher, latex: None }
     }
 
-    /// This ticket with the options of a `latex` compile: what `ticket_latex` makes, for a test that has its own engine and launcher. (Gated for tests: lane L4b of #1239 removes the gate if it needs it.)
-    #[cfg(test)]
+    /// This ticket with the options of a `latex` compile: what [`LatexSource::ticket`] makes (a test that has its own engine and launcher makes the same).
     pub fn with_latex(mut self, latex: LatexOptions) -> Ticket {
         self.latex = Some(latex);
         self
+    }
+
+    /// The options of a `latex` compile, to be changed before the compile (the runs, the limit of one run, the font lines of this document); none for a ticket of another engine.
+    pub fn latex_mut(&mut self) -> Option<&mut LatexOptions> {
+        self.latex.as_mut()
     }
 
     /// The input folder to fill (EXT-223).
@@ -58,11 +64,11 @@ impl Ticket {
         run::compile(self.launcher, Compile::new(self.engine, self.folder, run.options).with_latex(self.latex), run.cancel, run.progress)
     }
 
-    /// Builds a template set from what the caller put into the input folder (EXT-273, EXT-274): the archive or the person's folder. The ticket must be one of `ticket_latex` (the
+    /// Builds a template set from what the caller put into the input folder (EXT-273, EXT-274): the archive or the person's folder. The ticket must be one of [`LatexSource::ticket`] (the
     /// helper needs the TeX options for docstrip). The helper runs in the sandbox of EXT-224 with no network, ends at its wall limit and cannot write the vault; the set it proposes
     /// is checked by the host before it is given back, and it stays in the run's output folder until the [`Proposed`] is dropped, so place it first.
     pub fn build_templates(self, run: TemplatesRun, call: Run<'_>) -> Result<Proposed, EngineError> {
-        let latex = self.latex.ok_or_else(|| EngineError::Start("A template set is built by the LaTeX engine: use `ticket_latex`.".to_string()))?;
+        let latex = self.latex.ok_or_else(|| EngineError::Start("A template set is built by the LaTeX engine: use a ticket of `latex_source`.".to_string()))?;
         templates::build(self.launcher, TemplatesJob::new(self.engine, self.folder, latex, run), call.cancel, call.progress)
     }
 }
@@ -71,7 +77,7 @@ impl Ticket {
 /// that no engine can be used and nothing was made (EXT-227): the caller shows the note with the button.
 pub fn ticket(addons: &AddonsApp, enabled: &[String], accepts: &EngineAccepts) -> Result<Ticket, EngineError> {
     if *accepts == EngineAccepts::Latex {
-        return Err(EngineError::Start("A LaTeX compile needs the TeX programs named: use `ticket_latex`.".to_string()));
+        return Err(EngineError::Start("A LaTeX compile needs the TeX programs named: use a ticket of `latex_source`.".to_string()));
     }
     let engine = addons.engine_for(accepts, enabled).map_err(EngineError::Missing)?;
     if engine.capabilities.network || engine.capabilities.programs {
@@ -82,19 +88,52 @@ pub fn ticket(addons: &AddonsApp, enabled: &[String], accepts: &EngineAccepts) -
     Ok(Ticket::new(engine, folder, launcher))
 }
 
-/// Like [`ticket`] for the engine that accepts `latex` (EXT-269): `latex` names the TeX program folder and the TeX trees, which go into the helper's sandbox as **read-only** paths (the
-/// manifest's capability `programs` means exactly that and nothing else, EXT-267), and the run gets a writable scratch folder next to its output folder. The network stays off.
-/// *Gated for tests until the LaTeX export calls it (lane L4b of #1239 removes the gate with its call, so that the build has no dead code before).*
-#[cfg(test)]
-pub fn ticket_latex(addons: &AddonsApp, enabled: &[String], latex: LatexOptions) -> Result<Ticket, EngineError> {
-    let engine = addons.engine_for(&EngineAccepts::Latex, enabled).map_err(EngineError::Missing)?;
-    if engine.capabilities.network {
-        tracing::warn!(addon = %engine.addon, "the manifest of an engine asks for the network: an engine gets none");
+/// How the launcher of a run of an engine is made: the add-on's id, its helper, what its manifest allows, and the folders it may read and write (`AddonsApp::sink_launcher`).
+pub type MakeLauncher = Arc<dyn Fn(&str, PathBuf, Capabilities, Vec<PathBuf>, Vec<PathBuf>) -> std::io::Result<Box<dyn Launcher>> + Send + Sync>;
+
+/// The engine that accepts `latex` (EXT-269), picked where the add-ons are (the window's thread, or the command line) and **usable on any thread**: it holds what a ticket needs, not
+/// the add-ons themselves, so a job of the export or of Settings makes its tickets itself, each with a run of its own (EXT-275).
+#[derive(Clone)]
+pub struct LatexSource {
+    engine: Engine,
+    data_root: PathBuf,
+    make: MakeLauncher,
+}
+
+impl LatexSource {
+    pub fn new(engine: Engine, data_root: PathBuf, make: MakeLauncher) -> LatexSource {
+        LatexSource { engine, data_root, make }
     }
-    let made = InputFolder::create(addons.data_root()).and_then(InputFolder::with_scratch);
-    let folder = made.map_err(|e| EngineError::Start(format!("The folder for the compile could not be made ({e})")))?;
-    let launcher = launcher(addons, &engine.addon, engine.helper.clone(), Confinement::latex(folder.dirs(), engine_read(&latex)))?;
-    Ok(Ticket { engine, folder, launcher, latex: Some(latex) })
+
+    /// The ticket of one `latex` run (a compile or the build of a template set): `latex` names the TeX program folder and the TeX trees, which go into the helper's sandbox as
+    /// **read-only** paths (the manifest's capability `programs` means exactly that and nothing else, EXT-267), and the run gets a writable scratch folder next to its output
+    /// folder. The network stays off.
+    pub fn ticket(&self, latex: LatexOptions) -> Result<Ticket, EngineError> {
+        if self.engine.capabilities.network {
+            tracing::warn!(addon = %self.engine.addon, "the manifest of an engine asks for the network: an engine gets none");
+        }
+        let made = InputFolder::create(&self.data_root).and_then(InputFolder::with_scratch);
+        let folder = made.map_err(|e| EngineError::Start(format!("The folder for the compile could not be made ({e})")))?;
+        let c = Confinement::latex(folder.dirs(), engine_read(&latex));
+        let launcher = (self.make)(&self.engine.addon, self.engine.helper.clone(), c.capabilities, c.read, c.write).map_err(|e| EngineError::Start(format!("The add-on cannot be started: {e}")))?;
+        Ok(Ticket::new(self.engine.clone(), folder, launcher).with_latex(latex))
+    }
+
+    /// The data folder the folders of a run are made below.
+    pub fn data_root(&self) -> &Path {
+        &self.data_root
+    }
+}
+
+/// The engine of an installed add-on that is switched on (`enabled` is the settings' list) and accepts `latex`, as a [`LatexSource`]. `Missing` says why none can be used and
+/// nothing was made (EXT-227, EXT-275): the caller shows the note with the button. Runs no program and reads no file.
+pub fn latex_source(addons: &AddonsApp, enabled: &[String]) -> Result<LatexSource, Missing> {
+    let engine = addons.engine_for(&EngineAccepts::Latex, enabled)?;
+    let root = addons.data_root().to_path_buf();
+    let launch_root = root.clone();
+    // (as the runs of the sources are made: the launchers of this system over the data folder)
+    let make: MakeLauncher = Arc::new(move |id, helper, caps, read, write| system_launchers(&launch_root).sink_launcher(id, helper, caps, read, write));
+    Ok(LatexSource::new(engine, root, make))
 }
 
 /// One `engine/check` that is ready to run: the engine and the launcher of its helper (EXT-221). It is made where the add-ons are and runs on a worker.

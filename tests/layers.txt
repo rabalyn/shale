@@ -113,6 +113,7 @@ keymap_view feature
 keys shared
 keys_ui shell
 known_vaults shared
+latex_engine shell
 layout shell
 limits base
 link_assist shared
@@ -324,6 +325,7 @@ extension -> data_usage
 extension -> import
 extension -> notify
 extension -> open_sources
+extension -> pdf
 extension -> update
 file_drag -> app
 file_drag -> board
@@ -412,7 +414,6 @@ pdf -> bibliography
 pdf -> board
 pdf -> data_usage
 pdf -> drawing
-pdf -> extension
 pdf -> mermaid
 pdf -> settings
 pdf -> thesis

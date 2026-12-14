@@ -7,43 +7,10 @@
 use super::import::*;
 use std::path::Path;
 
-/// The LaTeX add-on's helper run in process, whose programs run through the test wrapper of `engine` (the TeX of the container, `tex-env.sh exec`), as a ticket for the import.
-/// `work` is the folder the container mounts: the run's folders are made below it.
-pub(super) fn real_helper(work: &Path, engine: &super::engine::Engine) -> crate::extension::engine::call::Ticket {
-    use crate::extension::engine::folder::InputFolder;
-    use crate::extension::engine::testkit::latex_engine;
-    use crate::extension::launch::InProcessPipes;
-    use shale_source_protocol::{LatexOptions, Programs, Ran, RanEnding};
-    use std::ffi::OsString;
-    use std::sync::Arc;
-    use std::time::Duration;
-
-    /// Programs that run through the wrapper command.
-    struct Wrapped(Vec<String>);
-
-    impl Programs for Wrapped {
-        fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration, cancel: &std::sync::atomic::AtomicBool) -> std::io::Result<Ran> {
-            let mut cmd = std::process::Command::new(&self.0[0]);
-            cmd.args(&self.0[1..]).arg(program).args(args).envs(env.iter().map(|(k, v)| (k, v))).current_dir(dir);
-            let run = crate::proc_run::run(cmd, limit, Some(cancel), |_| {})?;
-            let ending = match run.ending {
-                crate::proc_run::Ending::Exited(code) => RanEnding::Exited(code),
-                crate::proc_run::Ending::TimedOut => RanEnding::TimedOut,
-                crate::proc_run::Ending::Cancelled => RanEnding::Cancelled,
-            };
-            Ok(Ran { ending, tail: run.tail_text() })
-        }
-    }
-
-    let wrapper = engine.wrapper.clone();
-    let launcher = InProcessPipes::new(move |reader, writer| {
-        let wrapper = wrapper.clone();
-        let _ = shale_addon_latex::server::serve_with(reader, writer, Arc::new(move |_| Box::new(Wrapped(wrapper.clone())) as Box<dyn Programs>));
-    });
-    let folder = InputFolder::create(work).and_then(InputFolder::with_scratch).unwrap_or_else(|e| panic!("the folder for the build could not be made ({e})"));
-    // (the wrapper starts the programs: the folder of the TeX programs is not looked at)
-    let latex = LatexOptions::new(&std::env::temp_dir().display().to_string());
-    crate::extension::engine::call::Ticket::new(latex_engine(1200, 100, 1 << 20), folder, Box::new(launcher)).with_latex(latex)
+/// The LaTeX add-on's helper run in process, whose programs run through the test wrapper of `engine` (the TeX of the container, `tex-env.sh exec`), as the builder of the import
+/// (`test_addon::ticket`). `work` is the folder the container mounts: the run's folders are made below it.
+pub(super) fn real_helper(work: &Path, engine: &super::engine::Engine) -> Box<dyn super::addon::Builder> {
+    crate::latex_engine::builder_of(super::test_addon::ticket(work, engine))
 }
 
 mod helper {
@@ -103,7 +70,7 @@ mod helper {
 
     /// A request with one ticket per try (the newest tuda-ci from CTAN is fetched again from another mirror when the helper cannot read the archive of the first).
     fn requests(vault: &Path, what: What, helpers: Vec<Ticket>) -> Request {
-        Request { vault: vault.to_path_buf(), what, helpers, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) }
+        Request { vault: vault.to_path_buf(), what, helpers: helpers.into_iter().map(crate::latex_engine::builder_of).collect(), tree: TreeLock::default(), tree_wait: Duration::from_millis(200) }
     }
 
     fn run(req: Request) -> Result<Imported, String> {

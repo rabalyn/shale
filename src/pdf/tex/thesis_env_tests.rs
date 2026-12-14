@@ -85,7 +85,7 @@ fn tex_env_thesis_sample_compiles_and_every_reference_resolves() {
     let doc = sample_in(&set, "book", &opts);
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let out = compile_with_set(&set, &doc.tex, &owned, &patient(&engine)).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
     assert!(out.output.warnings.iter().all(|w| !w.contains("stale")), "the numbers settled: {:?}", out.output.warnings);
     let pages: Vec<String> = page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect();
     let text: String = pages.concat();
@@ -118,7 +118,7 @@ fn tex_env_a_three_chapter_book_has_numbers_per_chapter_cross_references_and_one
     assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+    let out = compile_with_set(&set, &doc.tex, &owned, &patient(&engine)).unwrap_or_else(|e| panic!("LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
     assert!(out.output.warnings.iter().all(|w| !w.contains("stale")), "the numbers settled: {:?}", out.output.warnings);
     let text: String = page_texts(out.output.pdf).concat().chars().filter(|c| !c.is_whitespace()).collect();
     for want in [
@@ -167,7 +167,7 @@ fn tex_env_the_koma_thesis_set_compiles_the_sample_thesis_with_both_kinds() {
         let doc = write_book(&BookRequest { vault: &v, plan: &plan, opts: &opts, set: &set, kind, fields: &given, fonts: Some(&FontInput::default()) }).unwrap_or_else(|e| panic!("{id}: {e}"));
         assert!(doc.tex.contains(&format!("]{{{class}}}")) && doc.tex.contains("\\setmainfont{XCharter}"), "{id}:\n{}", doc.tex);
         let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-        let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, super::compile::Options { fonts: doc.fonts.clone(), ..patient() })
+        let out = compile_with_set(&set, &doc.tex, &owned, &super::compile::Options { fonts: doc.fonts.clone(), ..patient(&engine) })
             .unwrap_or_else(|e| panic!("{id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
         assert!(out.output.warnings.is_empty() && doc.warnings.is_empty(), "{id}: {:?} {:?}", out.output.warnings, doc.warnings);
         let fonts = font_names(&out.output.pdf);
@@ -219,7 +219,7 @@ fn compile_guide_sample(set: &SetInfo, kind_id: &str, given: &[(&str, &str)], fo
     drop(dir);
     let engine = container_engine(&mounted_root());
     let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-    let out = compile_with_set(&engine, set, "main.tex", &doc.tex, &owned, super::compile::Options { fonts: doc.fonts.clone(), ..patient() })
+    let out = compile_with_set(set, &doc.tex, &owned, &super::compile::Options { fonts: doc.fonts.clone(), ..patient(&engine) })
         .unwrap_or_else(|e| panic!("{kind_id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
     assert!(out.output.warnings.is_empty() && doc.warnings.is_empty(), "{kind_id}: {:?} {:?}", out.output.warnings, doc.warnings);
     (page_texts(out.output.pdf).iter().map(|p| p.chars().filter(|c| !c.is_whitespace()).collect()).collect(), doc.tex)

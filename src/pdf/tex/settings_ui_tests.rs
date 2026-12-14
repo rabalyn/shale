@@ -40,6 +40,10 @@ impl T {
         // the window opens the first note of the vault; these tests start on a note without words that the checks look for
         app.open(std::path::Path::new("Blank.md"), false);
         app.tex.detection = Some(detection);
+        // the LaTeX add-on is there (the helper of the add-on in process, on the fake TeX of the test) and the window does not look at the add-ons: a test of the missing add-on says so
+        let data = app.tex.data.clone().expect("the test data folder");
+        app.tex.latex = Ok(super::test_addon::addon(&data));
+        app.tex.latex_fixed = true;
         // the guided setup does not open by itself unless a test asks for it (TEX-017)
         app.vdata.state.latex_export.setup_seen = true;
         app.open_settings(SettingsTab::Latex);

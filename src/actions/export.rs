@@ -508,7 +508,35 @@ mod tests {
     fn tex_at(d: &test_dir::TestDir, bin: &std::path::Path) -> crate::actions::Env {
         let mut e = at(d);
         e.tex_path = Some(bin.as_os_str().to_os_string());
+        // the LaTeX add-on in process compiles it, on the fake programs (EXT-267)
+        let data = d.join("addon-data");
+        e.latex_addon = Some(std::sync::Arc::new(move || Ok(crate::pdf::tex::test_addon::addon(&data))));
         e
+    }
+
+    // spec: EXT-275, CLI-037
+    #[cfg(unix)]
+    #[test]
+    fn ext_275_export_pdf_engine_latex_without_the_add_on_prints_the_hint_exits_1_and_writes_nothing() {
+        let (d, bin) = latex_vault("cli-engine-latex-missing");
+        std::fs::write(d.join("v/Plain.md"), "# Plain\n\nText.\n").unwrap();
+        let without = |note: crate::pdf::export_dialog::EngineNote| {
+            let mut e = tex_at(&d, &bin);
+            e.latex_addon = Some(std::sync::Arc::new(move || Err(note.clone())));
+            e
+        };
+        let missing = crate::latex_engine::note_of(&crate::extension::engine::catalog::Missing::NotInstalled);
+        let (code, _, err) = cli(&["export", "pdf", "Plain.md", "-o", "../m.pdf", "--engine", "latex"], without(missing));
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("--engine latex needs the LaTeX add-on, which is not installed") && err.contains("Settings → Add-ons") && err.contains("--engine builtin or typst"), "{err}");
+        let off = crate::latex_engine::note_of(&crate::extension::engine::catalog::Missing::Off { addon: "latex".into(), addon_name: "LaTeX".into() });
+        let (code, _, err) = cli(&["export", "pdf", "Sub", "-o", "../s.pdf", "--engine", "latex"], without(off));
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("which is switched off") && err.contains("turn it on"), "{err}");
+        assert!(!d.join("m.pdf").exists() && !d.join("s.pdf").exists(), "nothing was written");
+        // the built-in engine does not look for the add-on
+        let (code, _, err) = cli(&["export", "pdf", "Plain.md", "-o", "../b.pdf"], without(crate::latex_engine::note_of(&crate::extension::engine::catalog::Missing::NotInstalled)));
+        assert_eq!(code, 0, "{err}");
     }
 
     /// The `\documentclass` line the fake LuaLaTeX was last given.

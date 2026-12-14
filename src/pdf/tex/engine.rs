@@ -79,6 +79,9 @@ pub struct Engine {
     pub kernel: String,
     /// The TeX Live packages (of `assets/tex/packages.txt`) whose files it lacks.
     pub missing: Vec<String>,
+    /// The TeX trees the add-on's sandbox may read for this TeX ([`super::confine::tex_trees`]), asked of `kpsewhich` by the look for the TeX, so that making a compile runs no
+    /// program (EXT-268).
+    pub tex_trees: Vec<String>,
     /// Whether the compile runs the programs in the sandbox of the system where there is one (SEC-037). Off in
     /// a test build unless a test turns it on: the stand-ins of the tests keep their notes outside the work folder.
     pub confine: bool,
@@ -95,6 +98,7 @@ impl Engine {
             bin_dir,
             kernel: String::new(),
             missing: vec![],
+            tex_trees: vec![],
             // pattern-ok: a deliberate seam: a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see confined_command)
             confine: !cfg!(test),
             #[cfg(test)]
@@ -332,6 +336,8 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     }
     // the packages
     engine.missing = missing_in(&engine, work.path())?;
+    // where the add-on's helper may read the TeX trees: asked here, in the job, and not when a compile is made
+    engine.tex_trees = super::confine::tex_trees(&engine, work.path());
     Ok(engine)
 }
 

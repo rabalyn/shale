@@ -251,7 +251,8 @@ fn the_pretend_tex_of_the_screenshots_is_found_as_the_managed_one_and_makes_a_pd
     let e = d.managed.unwrap_or_else(|e| panic!("the pretend TeX Live is not usable: {e}"));
     assert_eq!((e.kind, e.kernel.as_str()), (Kind::Managed, "2025-11-01"));
     assert!(e.missing.is_empty(), "every package is there: {:?}", e.missing);
-    let out = super::compile::compile_test_document(&e).unwrap_or_else(|e| panic!("{}", e.headline));
+    let data = test_dir::TestDir::new("pretend-tex-compile");
+    let out = super::compile::compile_test_document(super::test_addon::compiler(&data, &e)).unwrap_or_else(|e| panic!("{}", e.headline));
     assert!(out.pdf.starts_with(b"%PDF"));
     // the screenshots' PATH has an xdg-open that opens nothing, so the test page starts no viewer
     let opener = std::process::Command::new(fixtures.join("path/xdg-open")).arg("x.pdf").status().unwrap();

@@ -101,6 +101,13 @@ impl ShaleApp {
                 return;
             }
         };
+        let addon = match self.tex.latex.clone() {
+            Ok(addon) => addon,
+            Err(_) => {
+                self.tex.setup.outcome = Some(failed("The test page is compiled by the LaTeX add-on: install it and switch it on in Settings → Add-ons.".into()));
+                return;
+            }
+        };
         let (Some(set), Some(vault)) = (self.tex.chosen_set().cloned(), self.vault.as_ref()) else {
             self.tex.setup.outcome = Some(failed("There are no templates to make a test page with.".into()));
             return;
@@ -108,7 +115,7 @@ impl ShaleApp {
         match setup::test_page(vault, &set) {
             Ok((_, doc)) => {
                 let ctx = ctx.clone();
-                self.tex.setup.job = Some(dialog::spawn_compile(engine, set, Arc::new(doc), move || ctx.request_repaint()));
+                self.tex.setup.job = Some(dialog::spawn_compile(engine, addon, set, Arc::new(doc), move || ctx.request_repaint()));
             }
             Err(e) => self.tex.setup.outcome = Some(failed(e)),
         }

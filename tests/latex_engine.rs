@@ -72,7 +72,7 @@ fn ext_279_only_the_launcher_names_the_add_on_s_crate_outside_the_tests_and_only
     for file in files {
         let rel = file.strip_prefix(root().join("src")).unwrap().to_string_lossy().replace('\\', "/");
         // a file of tests may name it: the test build has the crate as a dev-dependency
-        if rel.ends_with("_tests.rs") || rel.contains("/testkit") || rel.ends_with("tests.rs") {
+        if rel.ends_with("_tests.rs") || rel.contains("/testkit") || rel.contains("/test_") || rel.ends_with("tests.rs") {
             continue;
         }
         let text = fs::read_to_string(&file).unwrap();
@@ -95,4 +95,39 @@ fn ext_279_only_the_launcher_names_the_add_on_s_crate_outside_the_tests_and_only
     // the add-on gets the host's confined starter, never its own plain one (EXT-271, EXT-279)
     assert!(code.contains("ConfinedPrograms::new"), "the in-process add-on starts LuaLaTeX through the host's confined starter");
     assert!(!code.contains("StdPrograms"), "not through the add-on's own plain starter, which runs outside every sandbox");
+}
+
+/// The code of a source file: what comes before its `mod tests`.
+fn production_code(text: &str) -> &str {
+    text.split("#[cfg(test)]\nmod tests").next().unwrap_or_default()
+}
+
+// spec: EXT-267, TEX-004
+#[test]
+fn ext_267_no_host_source_starts_lualatex_luahbtex_or_biber_outside_the_install_the_probes_and_the_tool_policy() {
+    // the programs the host starts itself: the probes of the look for a TeX (`engine.rs`), the install and the update of the managed TeX Live and their test of the fonts (`install.rs`)
+    // and the policy of those tools (`tool_policy.rs`); the compile is the LaTeX add-on's
+    const ALLOWED: [&str; 3] = ["pdf/tex/install.rs", "pdf/tex/engine.rs", "pdf/tex/tool_policy.rs"];
+    // the ways a program is started: a command made from its name, or the sandbox's start of it
+    const STARTS: [&str; 5] = [".tool(", ".command(", "Command::new(", "confined(", "unconfined("];
+    let mut files = Vec::new();
+    rust_files(&root().join("src"), &mut files);
+    let mut starting = Vec::new();
+    for file in files {
+        let rel = file.strip_prefix(root().join("src")).unwrap().to_string_lossy().replace('\\', "/");
+        if rel.ends_with("_tests.rs") || rel.contains("/testkit") || rel.contains("/test_") || rel.ends_with("tests.rs") || ALLOWED.contains(&rel.as_str()) {
+            continue;
+        }
+        let text = fs::read_to_string(&file).unwrap();
+        let code = production_code(&text);
+        for program in ["lualatex", "luahbtex", "biber"] {
+            if STARTS.iter().any(|start| code.contains(&format!("{start}\"{program}\""))) {
+                starting.push(format!("{rel}: {program}"));
+            }
+        }
+    }
+    assert!(starting.is_empty(), "these sources start a TeX program: the compile is the LaTeX add-on's (ADR-0078): {starting:?}");
+    // the probes and the install still do, so the scan sees what it looks for
+    let engine = read("src/pdf/tex/engine.rs");
+    assert!(production_code(&engine).contains(".tool(\"lualatex\""));
 }

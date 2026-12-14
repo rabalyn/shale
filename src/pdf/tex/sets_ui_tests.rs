@@ -444,7 +444,7 @@ mod fake {
         assert!(n.ok && n.text.contains("The test page of “Test set” (kind pub) compiled to a PDF of 1 KB.") && n.text.ends_with("placeholder logo, so it is not CI-conformant. It was opened in your PDF viewer."), "{n:?}");
         let calls = opener.calls(1);
         assert!(calls[0].iter().any(|a| a.ends_with("mine-test-page.pdf")), "{calls:?}");
-        assert!(f.get("args").contains("test-page.tex"));
+        assert!(f.get("args").contains("main.tex"), "the add-on compiles main.tex");
         assert!(!dir.join("logo").exists(), "the placeholder is not in the vault");
         // with a logo there is no word about a placeholder
         std::fs::create_dir_all(dir.join("logo")).unwrap();
@@ -470,7 +470,7 @@ mod fake {
         let _opener = crate::opener::FakeXdgOpen::install();
         let f = Fake::new("sets-test-page-dept");
         let keep = f.state();
-        script(&f.dir.join("bin"), "lualatex", &format!("cp test-page.tex '{0}/page.tex'; echo ok > test-page.log; echo '%PDF-1.5 fake' > test-page.pdf", keep.display()));
+        script(&f.dir.join("bin"), "lualatex", &format!("cp main.tex '{0}/page.tex'; echo ok > main.log; echo '%PDF-1.5 fake' > main.pdf", keep.display()));
         let mut t = T::new("sets-page-dept", found(Ok(f.engine()), Err("not installed"), None));
         let dir = make_set(&t.dir, "mine", META, &[("pub", &format!("{KIND}department_logo = [\"\\\\x{{department_logo}}\"]\n"))]);
         t.app.tex.sets.dirty = true;

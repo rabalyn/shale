@@ -1,6 +1,6 @@
 //! The one call of the compile service against the add-ons the host knows (EXT-221, EXT-227): with no engine to use nothing is started and nothing is left behind.
 
-use super::call::{check_job, ticket, ticket_latex, today_option};
+use super::call::{check_job, latex_source, ticket, today_option};
 use super::run::EngineError;
 use crate::extension::app::testkit::{strings, with_manifest, with_settings};
 use crate::extension::engine::catalog::Missing;
@@ -58,17 +58,17 @@ fn ext_222_the_option_today_is_a_local_date_and_nothing_else() {
 fn ext_269_a_latex_ticket_has_a_scratch_folder_that_goes_with_it_and_a_typst_ticket_has_none() {
     let tex_bin = std::env::temp_dir().join("texlive-bin").display().to_string();
     let f = with_manifest("engine-call-latex", "paper", "name = \"Paper\"", LATEX_ENGINE);
-    let mut made = ticket_latex(&f.app, &strings(&["paper"]), LatexOptions::new(&tex_bin)).unwrap_or_else(|e| panic!("{e}"));
+    let mut made = latex_source(&f.app, &strings(&["paper"])).map_err(EngineError::Missing).and_then(|s| s.ticket(LatexOptions::new(&tex_bin))).unwrap_or_else(|e| panic!("{e}"));
     let base = made.folder().dirs().base.clone();
     assert_eq!(made.folder().scratch(), Some(base.join("scratch")));
     assert!(base.join("in").is_dir() && base.join("out").is_dir() && base.join("scratch").is_dir());
     drop(made);
     assert!(!base.exists(), "the scratch folder is removed with the others");
-    // the other kinds: the ticket of a latex engine is made by `ticket_latex` (it needs the TeX folders), and an add-on with a Typst engine only has none for latex
+    // the other kinds: the ticket of a latex engine is made by `latex_source` (it needs the TeX folders), and an add-on with a Typst engine only has none for latex
     let err = ticket(&f.app, &strings(&["paper"]), &EngineAccepts::Latex).err().map(|e| e.to_string());
-    assert!(err.is_some_and(|e| e.contains("ticket_latex")));
+    assert!(err.is_some_and(|e| e.contains("latex_source")));
     let typst = with_manifest("engine-call-typst-scratch", "paper", "name = \"Paper\"", ENGINE);
-    assert!(matches!(ticket_latex(&typst.app, &strings(&["paper"]), LatexOptions::new(&tex_bin)), Err(EngineError::Missing(Missing::NotInstalled))));
+    assert!(matches!(latex_source(&typst.app, &strings(&["paper"])).map(|_| ()), Err(Missing::NotInstalled)));
     let mut plain = ticket(&typst.app, &strings(&["paper"]), &EngineAccepts::Typst).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(plain.folder().scratch(), None);
 }

@@ -4,9 +4,10 @@
 //! footer of the class in place, the notes after it on portrait pages again (BOARD-031, #641); the same switch
 //! in the document classes `article`, `scrartcl` and `scrbook`, which are not the tuda ones.
 
+use super::addon::Job;
 use super::board::*;
 use super::board_tests::vault;
-use super::compile::{compile, Options};
+use super::compile::compile;
 use super::compile_tests::container_engine;
 use super::pdf_text::{outline_entries, page_layouts, page_texts};
 use super::sets::*;
@@ -14,7 +15,6 @@ use super::sets_env_tests::{mounted_root, patient, the_set};
 use super::writer_tests::fields;
 use crate::board::resolve::resolve;
 use crate::pdf::export::ExportOptions;
-use crate::work_dir::WorkDir;
 use std::path::Path;
 
 /// The pages of `pdf` that are landscape must be exactly `board_pages`, none of them rotated by the file, and
@@ -60,7 +60,7 @@ fn tex_env_board_031_a_board_compiles_with_real_landscape_pages_parts_and_chapte
             write_board(&BoardRequest { vault: &v, board: &resolved, opts: &ExportOptions::for_note(), set: &set, kind, fields: &fields(&[("author", "Ada Lovelace"), ("reviewer", "Prof. Babbage"), ("department", "ce")]), fonts: None })
                 .unwrap();
         let owned: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-        let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &owned, patient()).unwrap_or_else(|e| panic!("{id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+        let out = compile_with_set(&set, &doc.tex, &owned, &patient(&engine)).unwrap_or_else(|e| panic!("{id}: LuaLaTeX failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
         let pdf = out.output.pdf;
         // for a look at the pages: target/board-641-<kind>.pdf
         let _ = std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/board-641-{id}.pdf")), &pdf);
@@ -97,10 +97,9 @@ fn tex_env_board_031_the_switch_gives_landscape_pages_in_classes_that_are_not_th
     let engine = container_engine(&mounted_root());
     let fill = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(40);
     for class in ["article", "scrartcl", "scrbook"] {
-        let work = WorkDir::new().unwrap();
         let tex = format!("\\documentclass{{{class}}}\n{PREAMBLE}\\begin{{document}}\nPortrait. {fill}\n\\shaleLandscape\nLandscape. {fill}\n\\clearpage\nLandscape again.\n\\shalePortrait\nPortrait again. {fill}\n\\end{{document}}\n");
-        work.write("main.tex", tex.as_bytes()).unwrap();
-        let out = compile(&engine, work, "main.tex", &Options::default()).unwrap_or_else(|e| panic!("{class}: {e}\n{}", e.log_tail));
+        let opts = patient(&engine);
+        let out = compile(&Job { source: &tex, files: &[], set: None, placeholder_logo: None, opts: &opts }).unwrap_or_else(|e| panic!("{class}: {e}\n{}", e.log_tail));
         let layouts = page_layouts(out.pdf);
         let shape: Vec<bool> = layouts.iter().map(|l| l.width > l.height).collect();
         // one portrait page, the landscape ones, then portrait again

@@ -246,7 +246,7 @@ fn ext_273_a_ticket_that_is_not_a_latex_one_does_not_build_a_set() {
     let ticket = Ticket::new(latex_engine(60, 10, 1 << 20), folder, launcher);
     let cancel = Cancel::default();
     let r = ticket.build_templates(run(), super::call::Run { cancel: &cancel, progress: &no_progress, options: Default::default() });
-    assert!(matches!(&r, Err(EngineError::Start(why)) if why.contains("ticket_latex")), "{r:?}");
+    assert!(matches!(&r, Err(EngineError::Start(why)) if why.contains("latex_source")), "{r:?}");
     assert!(seen.templates.lock().unwrap().is_none(), "the helper was not asked");
 }
 

@@ -184,6 +184,7 @@ mod keys;
 mod keys_sources_tests;
 mod keys_ui;
 mod known_vaults;
+mod latex_engine;
 mod layout;
 mod limits;
 mod link_assist;

@@ -4,6 +4,7 @@
 //! itself (`pdf::export_dialog`) shows the engine choice and calls [`TexExport::show`] for the rest.
 //! A folder's dialog has the same choice, for the kinds that can hold a folder (BOOK-013).
 
+use super::addon::Addon;
 use super::book::{holds_a_folder, ONLY_ARTICLES_AND_BOOKS};
 use super::compile::{CompileError, Options};
 use super::engine::Engine;
@@ -17,6 +18,7 @@ use crate::busy::{self, Busy, Key};
 use crate::clickable::CollapsingPointer;
 use crate::clickable::ComboBoxPointer;
 use crate::pdf::export::ExportOptions;
+use crate::pdf::export_dialog::{engine_note_row, EngineNote};
 use crate::theme;
 use eframe::egui::{self, Ui};
 use std::collections::BTreeMap;
@@ -119,6 +121,11 @@ pub struct TexExport {
     /// The note's `latex-template:` names a set or kind the vault does not have, or one a folder
     /// cannot use: what was not found and what is used instead (TEX-033). Gone once the person picks a set or kind.
     pub template_warning: Option<String>,
+    /// The LaTeX add-on that makes the PDF is not installed or is switched off (EXT-275): the note with the button that opens its page, kept up to date by the window. Export
+    /// stays off until the add-on is there.
+    pub addon: Option<EngineNote>,
+    /// The button of that note was pressed: the window opens the page of this add-on (EXT-187, EXT-235).
+    pub open_addon_asked: Option<String>,
     /// The engine in use is the managed TeX Live (set by the window every frame, TEX-052).
     pub managed: bool,
     /// The packages of the list that this engine lacks, when it is the managed one: a line with an
@@ -177,6 +184,8 @@ impl TexExport {
             setup_requested: None,
             folder,
             template_warning: None,
+            addon: None,
+            open_addon_asked: None,
             managed: false,
             missing: vec![],
             needs: vec![],
@@ -324,7 +333,7 @@ impl TexExport {
     /// Whether Export can be pressed: a TeX, a kind, no export running (in this dialog or in one
     /// that was closed while its export was still stopping, JOB-005).
     pub fn can_export(&self, busy: &Busy) -> bool {
-        matches!(self.status, TexStatus::Ready(_)) && self.current_kind().is_some() && self.job.is_none() && !busy.is_running(&TEX_EXPORT) && self.blocked_by().is_empty() && self.installing.is_none()
+        matches!(self.status, TexStatus::Ready(_)) && self.addon.is_none() && self.current_kind().is_some() && self.job.is_none() && !busy.is_running(&TEX_EXPORT) && self.blocked_by().is_empty() && self.installing.is_none()
     }
 
     /// The packages this document needs that the managed TeX Live lacks: the compile would fail
@@ -347,12 +356,12 @@ impl TexExport {
 
     /// Compile a document against the chosen set as a task of the registry (TEX-004, JOB-018).
     /// False: a LaTeX export already runs, and nothing starts.
-    pub fn start(&mut self, busy: &Busy, engine: Engine, document: Document, notify: impl FnOnce() + Send + 'static) -> bool {
+    pub fn start(&mut self, busy: &Busy, engine: Engine, addon: Addon, document: Document, notify: impl FnOnce() + Send + 'static) -> bool {
         let Some(set) = self.current_set().cloned() else { return true };
         let Some(mut task) = busy.begin(TEX_EXPORT, format!("Exporting “{}” to PDF with LaTeX…", self.title)) else { return false };
         self.failure = None;
         let (doc, cancel, progress) = (Arc::new(document), task.cancellable().flag(), task.labeller());
-        self.job = Some(ExportJob(task.run(move || compile_job(&engine, &set, &doc, cancel, Some(progress)), notify)));
+        self.job = Some(ExportJob(task.run(move || compile_job(&engine, &addon, &set, &doc, cancel, Some(progress)), notify)));
         true
     }
 
@@ -440,6 +449,11 @@ impl TexExport {
     /// Show the choices: set, kind, fields, contents, the state of TeX and of the export.
     pub fn show(&mut self, ui: &mut Ui, opts: &mut ExportOptions, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
         let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+        if let Some(note) = self.addon.clone() {
+            if engine_note_row(ui, &note, "latex-addon", true, rec) {
+                self.open_addon_asked = Some(note.addon);
+            }
+        }
         if self.sets.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 rec("no-sets", crate::theme::problem(ui, "This vault has no template sets yet: import one in Settings → LaTeX → Template sets."));
@@ -611,15 +625,15 @@ fn muted_text(t: &str) -> egui::RichText {
 
 /// Compile a written document against a set as a job (TEX-004); the export dialog and the test
 /// page of the guided setup (TEX-017) both run it.
-pub fn spawn_compile(engine: Engine, set: SetInfo, doc: Arc<Document>, notify: impl FnOnce() + Send + 'static) -> Job {
+pub fn spawn_compile(engine: Engine, addon: Addon, set: SetInfo, doc: Arc<Document>, notify: impl FnOnce() + Send + 'static) -> Job {
     let cancel = Arc::new(AtomicBool::new(false));
     let c = cancel.clone();
-    let rx = crate::jobs::spawn(move || compile_job(&engine, &set, &doc, c, None), notify);
+    let rx = crate::jobs::spawn(move || compile_job(&engine, &addon, &set, &doc, c, None), notify);
     Job { rx, cancel }
 }
 
 /// Compile a written document against a set and turn the answer into what the dialog needs.
-fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<AtomicBool>, progress: Option<busy::Labeller>) -> Result<Made, Box<Failure>> {
+fn compile_job(engine: &Engine, addon: &Addon, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<AtomicBool>, progress: Option<busy::Labeller>) -> Result<Made, Box<Failure>> {
     let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
     let fail = |e: CompileError| {
         let mut missing: Vec<String> = vec![];
@@ -630,7 +644,9 @@ fn compile_job(engine: &Engine, set: &SetInfo, doc: &Arc<Document>, cancel: Arc<
         }
         Failure { headline: e.headline.clone(), problems: e.problems.iter().map(|p| p.text()).collect(), log_tail: e.log_tail, document: doc.clone(), set_dir: set.dir.clone(), missing: missing.into() }
     };
-    match sets::compile_with_set(engine, set, "main.tex", &doc.tex, &files, Options { cancel: Some(cancel), fonts: doc.fonts.clone(), progress, ..Options::default() }) {
+    // the ticket of the add-on is made here, in the job: it makes folders and runs no program
+    let compiler = addon.compiler(engine).map_err(|why| Box::new(fail(CompileError::said(format!("The LaTeX add-on could not be started ({why})")))))?;
+    match sets::compile_with_set(set, &doc.tex, &files, &Options { cancel: Some(cancel), fonts: doc.fonts.clone(), progress, compiler, ..Options::default() }) {
         Ok(out) => {
             let mut warnings: Vec<String> = doc.warnings.iter().cloned().chain(out.output.warnings).collect();
             let too_many = too_many_pages(page_count(&out.output.pdf), doc.max_pages);

@@ -4,6 +4,7 @@
 //! a removal goes through the window's own trash (VAULT-017), which the settings tab carries out.
 
 use super::catalogue;
+use super::addon::Addon;
 use super::compile::{CompileError, Options};
 use super::engine::{Engine, TexConfig};
 use super::import::{self, Request, What};
@@ -163,13 +164,17 @@ fn import_notice(r: Result<import::Imported, String>) -> Notice {
 }
 
 /// Compile the test page of a set; the window opens the PDF (the notice carries it), or say what went wrong.
-fn test_page_notice(engine: &Engine, set: &SetInfo) -> Notice {
+fn test_page_notice(engine: &Engine, addon: &Addon, set: &SetInfo) -> Notice {
     let fail = |text: String, e: Option<CompileError>| Notice { details: e.map(|e| e.log_tail.clone()).filter(|t| !t.is_empty()), ..Notice::new(text, false) };
     let Some((id, kind)) = sets::test_kind(set) else {
         return fail(format!("“{}” has no document kind to make a test page of: add one as a file in the folder kinds of the set (see its README.md)", set.meta.name), None);
     };
     let source = sets::sample_document(kind, &set.settings, set.department_logo.is_some());
-    match sets::compile_with_set(engine, set, "test-page.tex", &source, &[], Options::default()) {
+    let compiler = match addon.compiler(engine) {
+        Ok(compiler) => compiler,
+        Err(why) => return fail(format!("The test page of “{}” could not be made: the LaTeX add-on could not be started ({why})", set.meta.name), None),
+    };
+    match sets::compile_with_set(set, &source, &[], &Options { compiler, ..Options::default() }) {
         Ok(out) => {
             let logo = if out.placeholder_logo { " It has a placeholder logo, so it is not CI-conformant." } else { "" };
             let text = format!("The test page of “{}” (kind {id}) compiled to a PDF of {} KB.{logo}", set.meta.name, out.output.pdf.len().div_ceil(1024));
@@ -180,11 +185,17 @@ fn test_page_notice(engine: &Engine, set: &SetInfo) -> Notice {
 }
 
 impl TexState {
-    /// Start importing a set.
-    // (the LaTeX add-on's engine that builds the set is not asked for yet: the window wiring is #1239's lane L4, EXT-275, so the import has no helper until then)
-    pub(super) fn start_import(&mut self, ctx: &Context, _cfg: &TexConfig, what: What) {
+    /// Start importing a set. The LaTeX add-on builds it (EXT-273): one builder for each try the import may need, made here with the TeX in use (docstrip runs it); without the add-on
+    /// only Shale's own thesis set can be imported (EXT-275), and the import says so.
+    pub(super) fn start_import(&mut self, ctx: &Context, cfg: &TexConfig, what: What) {
         let Some(vault) = self.sets.vault.clone() else { return };
-        let req = Request { vault: vault.root, what, helpers: Vec::new(), tree: vault.tree, tree_wait: import::TREE_WAIT };
+        let tex = self.detection.as_ref().and_then(|d| d.selected(cfg.engine).ok());
+        let tries = if what == What::Ctan { super::install::MIRROR_TRIES } else { 1 };
+        let helpers = match &self.latex {
+            Ok(addon) => (0..tries).filter_map(|_| addon.builder(tex).ok()).collect(),
+            Err(_) => Vec::new(),
+        };
+        let req = Request { vault: vault.root, what, helpers, tree: vault.tree, tree_wait: import::TREE_WAIT };
         self.start(ctx, TaskKind::Import, "Importing the template set…", move |h, n| import_notice(import::import(req, h, n)));
         self.sets.form = Form::None;
     }
@@ -196,6 +207,7 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &TexConfig) {
     st.sets.refresh();
     theme::section(ui, "Template sets");
     crate::theme::hint(ui, "The templates a PDF is made with live in your vault, in templates/tex, so they are synced and backed up with your notes. TeX Live supplies only the engine and the generic packages.");
+
     if st.sets.vault.is_none() {
         ui.label("Open a vault to import template sets.");
         return;
@@ -331,20 +343,23 @@ fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, entries: &[SetEntry]
         }
         SetAction::TestPage => {
             let Some(set) = info.cloned() else { return };
-            match st.detection.as_ref().map(|d| d.selected(cfg.engine)) {
-                Some(Ok(engine)) => {
+            match (st.detection.as_ref().map(|d| d.selected(cfg.engine)), st.latex.clone()) {
+                (_, Err(_)) => st.notice = Some(Notice::new("The test page needs the LaTeX add-on: install it and switch it on in Settings → Add-ons.", false)),
+                (Some(Ok(engine)), Ok(addon)) => {
                     let engine = engine.clone();
                     let label = format!("Compiling the test page of “{}”…", set.meta.name);
-                    st.start(ctx, TaskKind::TestPage, label, move |_, _| test_page_notice(&engine, &set));
+                    st.start(ctx, TaskKind::TestPage, label, move |_, _| test_page_notice(&engine, &addon, &set));
                 }
-                Some(Err(why)) => st.notice = Some(Notice::new(format!("No TeX can be used for the test page: {why}"), false)),
-                None => st.notice = Some(Notice::new("Shale is still looking for a TeX: try again in a moment.", false)),
+                (Some(Err(why)), _) => st.notice = Some(Notice::new(format!("No TeX can be used for the test page: {why}"), false)),
+                (None, _) => st.notice = Some(Notice::new("Shale is still looking for a TeX: try again in a moment.", false)),
             }
         }
     }
 }
 
 fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig, idle: bool) {
+    // the sets that are in the vault stay as files; the add-on builds, imports and compiles them (EXT-275)
+    super::settings_ui::addon_note(ui, st);
     ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(idle, egui::Button::new("Import thesis templates (KOMA-Script)")).on_hover_text("Shale's own set for a thesis: scrbook and scrreprt, nothing is downloaded").clicked() {
             st.start_import(ctx, cfg, What::Thesis);
@@ -364,8 +379,10 @@ fn import_buttons(ui: &mut Ui, st: &mut TexState, ctx: &Context, cfg: &TexConfig
     });
     // the catalogue (TEX-082): TU Darmstadt first, every entry the same way; closed until opened, so the page stays short
     egui::CollapsingHeader::new("Template catalogue").id_salt("tex-catalogue").show_pointer(ui, |ui| {
-        if let Some(note) = catalogue::missing_note() {
-            crate::theme::hint(ui, note);
+        if st.latex.is_ok() {
+            if let Some(note) = catalogue::missing_note() {
+                crate::theme::hint(ui, note);
+            }
         }
         for e in catalogue::entries() {
             ui.horizontal_wrapped(|ui| {

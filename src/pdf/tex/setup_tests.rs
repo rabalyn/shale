@@ -95,7 +95,7 @@ fn the_details_are_kept_when_the_set_is_imported_again() {
         let (launcher, _) = launcher(answering(done_value(summary_of(&good_files())), good_files()));
         crate::extension::engine::call::Ticket::new(latex_engine(600, 100, 1 << 20), folder, launcher).with_latex(LatexOptions::new(&data.join("tex-bin").display().to_string()))
     };
-    let request = || Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), helpers: vec![helper()], tree: TreeLock::default(), tree_wait: Duration::from_secs(5) };
+    let request = || Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), helpers: vec![crate::latex_engine::builder_of(helper())], tree: TreeLock::default(), tree_wait: Duration::from_secs(5) };
     let first = import(request(), &Handle::default(), &|| {}).unwrap();
     assert_eq!((first.id.as_str(), first.kinds, first.replaced), ("uni-test", 1, false));
     let set = read_set("uni-test", &sets_root(&v).join("uni-test")).unwrap();

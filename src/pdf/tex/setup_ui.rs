@@ -85,6 +85,8 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &TexConfig, acts: &mut Vec<Act>
         st.check_again(&ctx);
     }
     indicator(ui, st, cfg);
+    // the templates, the import and the test page are the LaTeX add-on's (EXT-275)
+    super::settings_ui::addon_note(ui, st);
     match st.setup.step {
         Step::Tex => tex_step(ui, st, cfg, acts),
         Step::Templates => templates_step(ui, st, acts),

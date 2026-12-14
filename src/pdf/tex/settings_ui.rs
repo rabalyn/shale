@@ -3,7 +3,8 @@
 //! state is one small struct of the window; every slow thing (finding a TeX, the install, the
 //! test, an import) is a background job.
 
-use super::compile::compile_test_document;
+use super::addon::{self, Addon, Ready};
+use super::compile::{compile_test_document, CompileError};
 use super::engine::{self, Detection, Engine, Kind, TexChoice, TexConfig};
 use super::install::{self, Env, Handle, DISK_MB, DOWNLOAD_MB};
 use crate::busy::{self, Key};
@@ -99,6 +100,13 @@ pub struct TexState {
     pub setup: super::setup::TexSetup,
     /// "Set up LaTeX export…" was pressed: the window opens the guided setup.
     pub setup_requested: bool,
+    /// The LaTeX add-on that compiles and builds, or the note that says it is not installed or is switched off (EXT-275); the window keeps it up to date every frame.
+    pub latex: Ready,
+    /// The button of that note was pressed: the window opens the page of this add-on (EXT-187, EXT-235).
+    pub open_addon_asked: Option<String>,
+    /// Tests: `latex` is what the test made it and the window does not look at the add-ons.
+    #[cfg(test)]
+    pub(crate) latex_fixed: bool,
 }
 
 impl TexState {
@@ -113,7 +121,7 @@ impl TexState {
             let fake = std::env::var_os("SHALE_FAKE_DATA_DIR").map(PathBuf::from);
             (Some(fake.unwrap_or_else(|| crate::userdirs::temp_dir().join(format!("shale-texdata-{tag}-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))))), None)
         };
-        TexState { data, path_var, detection: None, detecting: None, busy: Default::default(), task: None, consent: false, confirm_remove: false, notice: None, sets: Default::default(), setup: Default::default(), setup_requested: false }
+        TexState { data, path_var, detection: None, detecting: None, busy: Default::default(), task: None, consent: false, confirm_remove: false, notice: None, sets: Default::default(), setup: Default::default(), setup_requested: false, latex: Err(addon::not_installed()), open_addon_asked: None, #[cfg(test)] latex_fixed: false }
     }
 
     /// Take what the jobs have finished; call it every frame.
@@ -219,7 +227,7 @@ impl TexState {
     }
 
     fn env(&self, cfg: &TexConfig) -> Option<Env> {
-        Some(Env { data: self.data.clone()?, repository: cfg.repository.clone() })
+        Some(Env { data: self.data.clone()?, repository: cfg.repository.clone(), latex: self.latex.clone().ok() })
     }
 
     /// Start installing the managed TeX Live (TEX-002) once the person has agreed: Settings and
@@ -262,9 +270,10 @@ pub fn consent_text(repository: &str, folder: &str) -> String {
     format!("Shale will download about {DOWNLOAD_MB} MB from {repository} and install TeX Live into {folder}, which takes about {DISK_MB} MB on disk. Nothing is downloaded before you agree, and nothing outside that folder is changed.")
 }
 
-/// What the test compile says.
-fn test_notice(engine: &Engine) -> Notice {
-    match compile_test_document(engine) {
+/// What the test compile says: the test document compiled by the LaTeX add-on with `engine`.
+fn test_notice(engine: &Engine, addon: &Addon) -> Notice {
+    let compiled = addon.compiler(engine).map_err(|why| CompileError::said(format!("The LaTeX add-on could not be started ({why})"))).and_then(compile_test_document);
+    match compiled {
         Ok(o) => Notice::new(
             format!(
                 "The test document compiled to a PDF of {} KB in {} run{}{}.",
@@ -276,6 +285,15 @@ fn test_notice(engine: &Engine) -> Notice {
             true,
         ),
         Err(e) => Notice { details: Some(e.log_tail.clone()), ..Notice::new(format!("The test document did not compile: {e}"), false) },
+    }
+}
+
+/// The note that the LaTeX add-on is not installed or is switched off, with the button that opens its page (EXT-275, EXT-187): the LaTeX export and the templates need it.
+/// Nothing when the add-on is there.
+pub(super) fn addon_note(ui: &mut Ui, st: &mut TexState) {
+    let Err(note) = st.latex.clone() else { return };
+    if crate::pdf::export_dialog::engine_note_row(ui, &note, "latex-addon", true, &mut |_, r| r) {
+        st.open_addon_asked = Some(note.addon);
     }
 }
 
@@ -294,6 +312,7 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &mut TexConfig) -> bool {
         st.check_again(&ctx);
     }
     crate::theme::hint(ui, "Notes can be exported to PDF through LaTeX templates. That needs LuaLaTeX and biber: Shale uses the ones of this computer when they are new enough, or installs its own TeX Live.");
+    addon_note(ui, st);
     crate::settings::anchor::anchor(ui, "tex.setup", |ui| {
         ui.horizontal(|ui| {
             if ui.button("Set up LaTeX export…").on_hover_text("A guided setup: TeX, the templates, the logo and your details, step by step").clicked() {
@@ -358,11 +377,12 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &mut TexConfig) -> bool {
                 st.check_again(&ctx);
             }
             let engine = st.detection.as_ref().and_then(|d| d.selected(cfg.engine).ok()).cloned();
-            let can_test = engine.is_some();
+            let addon = st.latex.clone().ok();
+            let can_test = engine.is_some() && addon.is_some();
             let test = ui.add_enabled_ui(can_test, |ui| busy::ui::button(ui, &st.busy, &[&TEX_JOB], egui::Button::new("Test")).on_hover_text("Compile a small document with the chosen TeX: fonts, packages and the bibliography")).inner;
             if test.clicked() {
-                if let Some(e) = engine {
-                    st.start(&ctx, TaskKind::Test, "Compiling the test document…", move |_, _| test_notice(&e));
+                if let (Some(e), Some(a)) = (engine, addon) {
+                    st.start(&ctx, TaskKind::Test, "Compiling the test document…", move |_, _| test_notice(&e, &a));
                 }
             }
         });

@@ -16,14 +16,14 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-/// The folder the container mounts: the temporary root of the compiles. The vault lives in it
-/// too, so the container sees the set's files at the same path.
-/// Options for a compile in the container: a fresh container builds the font database before it
-/// starts, which takes long when the machine is busy, so a run may take much longer than in a window.
-pub(super) fn patient() -> Options {
-    Options { timeout: Duration::from_secs(900), ..Options::default() }
+/// Options for a compile in the container, through the LaTeX add-on in process (`test_addon`) with the TeX of `engine`: a fresh container builds the font database before it starts,
+/// which takes long when the machine is busy, so a run may take much longer than in a window.
+pub(super) fn patient(engine: &Engine) -> Options {
+    Options { timeout: Duration::from_secs(900), compiler: super::test_addon::compiler(&mounted_root(), engine), ..Options::default() }
 }
 
+/// The folder the container mounts: the temporary root of the compiles. The vault lives in it
+/// too, so the container sees the set's files at the same path.
 pub(super) fn mounted_root() -> PathBuf {
     crate::fsutil::private_temp_root("shale-tex").unwrap()
 }
@@ -137,7 +137,7 @@ fn compile_every_kind_with(set: &SetInfo, expect_placeholder: bool, department_l
     let mut failed = vec![];
     for (id, kind) in &set.kinds {
         let doc = sample_document(kind, &set.settings, department_logo);
-        match compile_with_set(&engine, set, "page.tex", &doc, &[], patient()) {
+        match compile_with_set(set, &doc, &[], &patient(&engine)) {
             Err(e) => failed.push(format!("{id}: {e}\n{}\n--- the document:\n{doc}", e.log_tail)),
             Ok(out) => {
                 if out.placeholder_logo != expect_placeholder {
@@ -206,7 +206,7 @@ fn tex_env_every_kind_with_a_department_logo_compiles_and_the_pdf_shows_the_logo
     for (id, kind) in &set.kinds {
         let pictures = |department_logo: bool| {
             let doc = sample_document(kind, &set.settings, department_logo);
-            match compile_with_set(&engine, &set, "page.tex", &doc, &[], patient()) {
+            match compile_with_set(&set, &doc, &[], &patient(&engine)) {
                 Ok(out) => Ok(pictures_drawn(out.output.pdf)),
                 Err(e) => Err(format!("{id} (department logo {department_logo}): {e}\n{}\n--- the document:\n{doc}", e.log_tail)),
             }
@@ -283,7 +283,7 @@ fn tex_import_the_newest_tuda_ci_from_ctan_is_imported_and_its_test_page_compile
     assert_eq!(set.meta.source, Source::Ctan { url: CTAN_URL.into() });
     assert_eq!(super::sets_ui::what_for(&set.meta), Some(What::Ctan));
     let (id, kind) = test_kind(&set).unwrap();
-    let out = compile_with_set(&engine, &set, "page.tex", &sample_document(kind, &set.settings, false), &[], patient()).unwrap_or_else(|e| panic!("kind {id}: {e}\n{}", e.log_tail));
+    let out = compile_with_set(&set, &sample_document(kind, &set.settings, false), &[], &patient(&engine)).unwrap_or_else(|e| panic!("kind {id}: {e}\n{}", e.log_tail));
     assert!(out.placeholder_logo && out.output.pdf.starts_with(b"%PDF"));
 }
 
@@ -302,7 +302,7 @@ fn tex_env_the_doctoral_cover_of_the_imported_tuda_set_is_english_for_an_english
     let engine = container_engine(&mounted_root());
     let cover = |language: Language| -> String {
         let settings = SetSettings { language, ..set.settings.clone() };
-        let out = compile_with_set(&engine, &set, "page.tex", &sample_document(kind, &settings, false), &[], patient()).unwrap_or_else(|e| panic!("{e}\n{}", e.log_tail));
+        let out = compile_with_set(&set, &sample_document(kind, &settings, false), &[], &patient(&engine)).unwrap_or_else(|e| panic!("{e}\n{}", e.log_tail));
         super::pdf_text::page_texts(out.output.pdf).into_iter().next().unwrap().chars().filter(|c| !c.is_whitespace()).collect()
     };
     let english = cover(Language::En);

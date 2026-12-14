@@ -63,7 +63,7 @@ fn tex_env_the_setup_imports_the_cached_archive_takes_a_logo_and_the_details_and
         let (kind, doc) = test_page(&vault, &set).unwrap();
         assert_eq!(kind, "thesis", "a department is shown by the thesis");
         let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-        let out = compile_with_set(&engine, &set, "main.tex", &doc.tex, &files, patient()).unwrap_or_else(|e| panic!("the test page failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
+        let out = compile_with_set(&set, &doc.tex, &files, &patient(&engine)).unwrap_or_else(|e| panic!("the test page failed: {e}\n{}\n--- main.tex:\n{}", e.log_tail, doc.tex));
         assert!(!out.placeholder_logo, "the logo is the one that was chosen");
         let pages = page_texts(out.output.pdf.clone());
         assert!(!pages.is_empty(), "the PDF has pages");

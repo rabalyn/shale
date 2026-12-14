@@ -385,7 +385,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
     const GOOD_TLMGR: &str = "echo '[1/2, ??:??/??:??] install: koma-script [1k]'\necho '[2/2, ??:??/??:??] install: biber [1k]'";
 
     fn env(data: &Path, repository: &str) -> Env {
-        Env { data: data.to_path_buf(), repository: repository.to_string() }
+        Env { data: data.to_path_buf(), repository: repository.to_string(), latex: None }
     }
 
     // spec: TEX-002
@@ -991,7 +991,7 @@ fn tex_install_the_managed_tex_live_installs_is_found_compiles_and_is_removed() 
     let data = temp("real tex test");
     // the default repository, what a person gets; SHALE_TEX_INSTALL_REPOSITORY tries another one
     let repository = std::env::var("SHALE_TEX_INSTALL_REPOSITORY").unwrap_or_else(|_| super::engine::DEFAULT_REPOSITORY.to_string());
-    let env = Env { data: data.to_path_buf(), repository };
+    let env = Env { data: data.to_path_buf(), repository, latex: None };
     let handle = Handle::default();
     let started = std::time::Instant::now();
     let h = handle.clone();
@@ -1022,7 +1022,8 @@ fn tex_install_the_managed_tex_live_installs_is_found_compiles_and_is_removed() 
     assert!(e.missing.is_empty(), "missing: {:?}", e.missing);
     assert!(d.selected(super::engine::TexChoice::Auto).is_ok());
     // a small document compiles (the install already ran the test document once; this is the fast second run)
-    let out = super::compile::compile_test_document(e).unwrap_or_else(|e| panic!("{e}\n{}\n({mirrors})", e.log_tail));
+    let compiled = test_dir::TestDir::new("tex-install-compile");
+    let out = super::compile::compile_test_document(super::test_addon::compiler(&compiled, e)).unwrap_or_else(|e| panic!("{e}\n{}\n({mirrors})", e.log_tail));
     assert!(out.pdf.starts_with(b"%PDF") && out.runs >= 2, "{mirrors}");
     assert!(!out.font_cache_built, "the font cache was built by the install, not by this run ({mirrors})");
     // and it is removed

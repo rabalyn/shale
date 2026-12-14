@@ -1,18 +1,14 @@
-//! What the programs of a compile may use and touch (SEC-037, TEX-004). A document, a template or a bibliography
-//! can carry Lua that LuaLaTeX runs (`\directlua`, the Lua of a package, the text biber writes into the `.bbl`), so
-//! a compile (1) names no bibliography biber would fetch or take from outside the work folder, (2) works on a
-//! **private copy of the font cache** (`TEXMFVAR`, `TEXMFCACHE`, `TMPDIR` below the work folder) instead of the
-//! one the next compile, and every other TeX of the user, would read, and (3) where the system can (Linux:
-//! Landlock, [`crate::sandbox`]) runs with only the folders of TeX and the fonts readable, only the work folder
-//! writable, and no network.
+//! What the TeX programs of the host may use and touch (SEC-037, TEX-004, EXT-269, EXT-280). The compile itself is the LaTeX add-on's (`crates/shale-addon-latex`: the private copy
+//! of the font cache, the clean environment, the bibliographies biber may read, ADR-0078); what stays here is what only the host can do: asking `kpsewhich` where the TeX trees
+//! are, the read set of the add-on's sandbox ([`engine_read`], [`latex_options`]), building the font names database where the add-on's sandbox cannot write
+//! ([`ensure_font_names`]), and the environment names the host's own TeX tools keep ([`KEEP_ENV`], `tool_policy`).
 
 use super::compile::SEARCH_PATH_SEP;
 use super::engine::Engine;
 use super::tool_policy::Tool;
 use crate::proc_run as proc;
-use crate::sandbox::{Env, Policy};
 use shale_source_protocol::{LatexOptions, MAX_TEX_TREES};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -21,10 +17,6 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long building the font names database of a TeX that has none may take.
 const FONTS_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// The most bytes of the font cache that are copied for a compile; a bigger cache is left out (luaotfload builds
-/// what it needs again).
-const CACHE_LIMIT: u64 = 1 << 30;
 
 /// Folders below the home of the user that TeX may read: the fonts of the user (the TeX trees are named by `kpsewhich`).
 pub(crate) const HOME_READ: [&str; 4] = [".fonts", ".local/share/fonts", ".config/fontconfig", ".cache/fontconfig"];
@@ -57,35 +49,6 @@ pub(crate) const KEEP_ENV: [&str; 22] = [
     "USERPROFILE",
 ];
 
-/// Whether the name of a bibliography in a `.bcf` is a file below the folders biber searches: no web address, no
-/// absolute path, no drive, no folder up, nothing that is not a plain character of a file name.
-pub fn plain_data_file(name: &str) -> bool {
-    let ok_char = |c: char| c.is_alphanumeric() || " _-.,+()@=/".contains(c);
-    !name.is_empty() && !name.starts_with(['/', '-', ' ']) && name.chars().all(ok_char) && name.split('/').all(|part| part != "..")
-}
-
-/// The first bibliography of a `.bcf` (biblatex's control file) that biber should not be given: the name of
-/// a `bcf:datasource` that is no [`plain_data_file`] (a web address, an absolute path, a folder up).
-pub fn unsafe_datasource(bcf: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(bcf);
-    let mut rest: &str = &text;
-    while let Some(at) = rest.find("<bcf:datasource") {
-        rest = &rest[at + "<bcf:datasource".len()..];
-        let Some(open) = rest.find('>') else { return Some(rest.chars().take(40).collect()) };
-        if rest[..open].ends_with('/') {
-            continue;
-        }
-        let body = &rest[open + 1..];
-        let Some(close) = body.find("</bcf:datasource>") else { return Some(body.chars().take(40).collect()) };
-        let name = body[..close].trim();
-        if !plain_data_file(name) {
-            return Some(name.chars().take(80).collect());
-        }
-        rest = &body[close..];
-    }
-    None
-}
-
 /// Where TeX keeps its files, as `kpsewhich` expands the variables (`name`, the folders). Empty when it cannot be asked.
 pub(crate) fn trees(engine: &Engine, work: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
     const NAMES: [&str; 9] = ["TEXMFROOT", "TEXMFHOME", "TEXMFLOCAL", "TEXMFVAR", "TEXMFSYSVAR", "TEXMFCONFIG", "TEXMFSYSCONFIG", "SELFAUTOPARENT", "TEXMFCACHE"];
@@ -105,14 +68,13 @@ pub(crate) fn trees(engine: &Engine, work: &Path) -> Vec<(&'static str, Vec<Path
 }
 
 /// The folders of the TeX trees that a confined program reads, from what [`trees`] found: every tree but the two that hold the font cache (a compile has its own copy of
-/// that, below its work folder).
+/// that, in its scratch folder).
 pub(crate) fn read_trees(known: &[(&'static str, Vec<PathBuf>)]) -> Vec<PathBuf> {
     known.iter().filter(|(name, _)| !matches!(*name, "TEXMFVAR" | "TEXMFCACHE")).flat_map(|(_, folders)| folders.iter().cloned()).collect()
 }
 
 /// What a confined TeX program reads of TeX itself: the `trees`, the TeX Live the programs are in (the folder above `bin/<platform>`, only where that is a TeX Live tree: for
-/// `/usr/bin` it would be `/`, and nothing would be kept from the programs) and the folder of the programs. Used by [`setup`] and, for the helper of an engine add-on, by
-/// [`engine_read`].
+/// `/usr/bin` it would be `/`, and nothing would be kept from the programs) and the folder of the programs. Used by [`engine_read`].
 pub(crate) fn read_set(bin_dir: &Path, trees: &[PathBuf]) -> Vec<PathBuf> {
     let mut read = trees.to_vec();
     if let Some(root) = bin_dir.ancestors().nth(2).filter(|r| r.join("texmf-dist").is_dir()) {
@@ -142,40 +104,33 @@ pub(crate) fn tex_bin(engine: &Engine, path_var: Option<&OsStr>) -> Result<Strin
     bin.to_str().filter(|b| bin.is_absolute() && !b.contains(char::is_control)).map(String::from).ok_or_else(|| format!("the folder of the TeX programs, {}, is not an absolute path", bin.display()))
 }
 
-/// The options a `latex` engine is given for the TeX `engine` (EXT-268, EXT-280): the absolute folder of its programs (the folder of the managed TeX Live, or, for the TeX of the
-/// computer, the folder of the `lualatex` that `path_var` finds) and the TeX trees `kpsewhich` names, which the confined programs read ([`read_trees`]). Runs `kpsewhich` in `work`
-/// (a folder it may write), so call it from a job. `Err` says in words why the TeX cannot be named: no `lualatex` in `path_var`, or a folder that is not an absolute path.
-pub(crate) fn latex_options(engine: &Engine, work: &Path, path_var: Option<&OsStr>) -> Result<LatexOptions, String> {
-    let mut latex = LatexOptions::new(&tex_bin(engine, path_var)?);
+/// The TeX trees of `engine` that the add-on's helper may read, as `kpsewhich` names them ([`read_trees`]), in the form of [`LatexOptions::tex_trees`]: absolute, without `..` or
+/// a control character, each once and at most [`MAX_TEX_TREES`]. Runs `kpsewhich` in `work` (a folder it may write), so call it from a job; the look for a TeX keeps the answer in
+/// [`Engine::tex_trees`], so that a window that makes a compile does not run a program.
+pub(crate) fn tex_trees(engine: &Engine, work: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     for tree in read_trees(&trees(engine, work)) {
         let plain = tree.is_absolute() && !tree.components().any(|c| c == Component::ParentDir);
         let Some(text) = tree.to_str().filter(|t| plain && !t.contains(char::is_control)) else { continue };
-        if latex.tex_trees.len() < MAX_TEX_TREES && !latex.tex_trees.iter().any(|t| t == text) {
-            latex.tex_trees.push(text.to_string());
+        if out.len() < MAX_TEX_TREES && !out.iter().any(|t| t == text) {
+            out.push(text.to_string());
         }
     }
+    out
+}
+
+/// The options a `latex` engine is given for the TeX `engine` (EXT-268, EXT-280) with the TeX trees `trees` ([`tex_trees`]): the absolute folder of its programs (the folder of the
+/// managed TeX Live, or, for the TeX of the computer, the folder of the `lualatex` that `path_var` finds) and the trees the confined programs read. Runs no program. `Err` says in
+/// words why the TeX cannot be named: no `lualatex` in `path_var`, or a folder that is not an absolute path.
+pub(crate) fn latex_options_with(engine: &Engine, trees: &[String], path_var: Option<&OsStr>) -> Result<LatexOptions, String> {
+    let mut latex = LatexOptions::new(&tex_bin(engine, path_var)?);
+    latex.tex_trees = trees.to_vec();
     Ok(latex)
 }
 
-/// Copy a folder with its files and sub folders (links are left out) into `to`; stops without an error when more than `left` bytes would be copied.
-fn copy_tree(from: &Path, to: &Path, left: &mut u64) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        let target = to.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(&entry.path(), &target, left)?;
-        } else if kind.is_file() {
-            let size = entry.metadata()?.len();
-            if size > *left {
-                return Ok(());
-            }
-            *left -= size;
-            crate::fsutil::copy_new(&entry.path(), &target)?;
-        }
-    }
-    Ok(())
+/// [`latex_options_with`] for the trees `kpsewhich` names now: runs `kpsewhich` in `work`, so call it from a job.
+pub(crate) fn latex_options(engine: &Engine, work: &Path, path_var: Option<&OsStr>) -> Result<LatexOptions, String> {
+    latex_options_with(engine, &tex_trees(engine, work), path_var)
 }
 
 /// The cache folder of this TeX that holds a font names database (`luaotfload-names.*`), the first of `sources`.
@@ -214,47 +169,7 @@ fn font_names_cache(engine: &Engine, work: &Path, sources: &[PathBuf], cancel: O
 /// (`confine::prepare` of the add-on). Cheap when the database is there (`kpsewhich` and a look at the cache folders); builds it otherwise, which takes minutes, so call it from a job.
 /// `work` is a folder the programs may write. Whether the database is there afterwards: a TeX with no cache folder to name, or a failed build, leaves the compile to build a private
 /// one (slower, and the same result).
-///
-/// *Gated for tests until the LaTeX export calls it before the first compile of a session (lane L4b of #1239 removes the gate with its call, so that the build has no dead code before).*
-#[cfg(test)]
 pub(crate) fn ensure_font_names(engine: &Engine, work: &Path, cancel: Option<&std::sync::atomic::AtomicBool>) -> bool {
     let sources = cache_folders(&trees(engine, work));
     font_names_cache(engine, work, &sources, cancel).is_some()
-}
-
-/// What a compile is started with besides the engine's own folder.
-#[derive(Debug, Default)]
-pub struct Setup {
-    /// environment variables for `lualatex` and `biber`
-    pub env: Vec<(&'static str, OsString)>,
-    /// the sandbox policy, when the engine is to run in one
-    pub policy: Option<Policy>,
-}
-
-/// Prepare a compile in `work`: the private font cache (a copy of the cache of this TeX, which stays as it is), the
-/// temporary folder and, when the engine is confined, the policy for the sandbox. `tex_inputs`: the template
-/// folders, which are read.
-pub fn setup(engine: &Engine, work: &Path, tex_inputs: &[PathBuf], cancel: Option<&std::sync::atomic::AtomicBool>) -> std::io::Result<Setup> {
-    let known = trees(engine, work);
-    // the private cache: what luaotfload built in this TeX (the font names and the fonts it read before), copied
-    let private = work.join("texmf-var");
-    std::fs::create_dir_all(&private)?;
-    let sources = cache_folders(&known);
-    // a TeX that never built its font names database gets it built once here (a private copy would be built again by every compile), and what it made is then copied like any other cache
-    let shared = font_names_cache(engine, work, &sources, cancel);
-    if let Some(shared) = shared.or_else(|| sources.iter().map(|d| d.join("luatex-cache")).find(|d| d.is_dir())) {
-        let mut left = CACHE_LIMIT;
-        copy_tree(&shared, &private.join("luatex-cache"), &mut left)?;
-    }
-    let temp = work.join("tmp");
-    std::fs::create_dir_all(&temp)?;
-    let env = vec![("TEXMFVAR", private.clone().into_os_string()), ("TEXMFCACHE", private.into_os_string()), ("TMPDIR", temp.clone().into_os_string()), ("TEMP", temp.clone().into_os_string()), ("TMP", temp.into_os_string())];
-    let policy = engine.confine.then(|| {
-        let mut read = crate::sandbox::policies::system_read();
-        read.extend(read_set(&engine.bin_dir, &read_trees(&known)));
-        read.extend(tex_inputs.iter().cloned());
-        read.extend(home_read());
-        Policy { read, write: vec![work.to_path_buf(), PathBuf::from("/dev/null")], env: Env::Clean(KEEP_ENV.iter().map(std::ffi::OsString::from).collect()), ..Policy::default() }
-    });
-    Ok(Setup { env, policy })
 }
