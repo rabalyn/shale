@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The template catalogue test ground (TEX-061, TEX-062, #706): exports one thesis-shaped note through
 # real-world LaTeX templates with Shale's real writer and compile path, in the podman TeX image.
-# See tests/tex-catalogue/README.md.
+# The fixtures are the sets of the LaTeX add-on's package (crates/shale-addon-latex/sets/, EXT-272). See tests/tex-catalogue/README.md.
 #
 #   scripts/tex-catalogue.sh fetch [id…]   fetch the pinned upstream files of the fixtures and assemble target/tex-catalogue/<id>/
 #   scripts/tex-catalogue.sh image         build the image shale-tex-catalogue: shale-tex-env plus the fixtures' TeX Live packages
@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)
 engine=${SHALE_TEX_ENV_ENGINE:-podman}
-fixtures=$root/tests/tex-catalogue
+fixtures=$root/crates/shale-addon-latex/sets
 src_root=$root/target/tex-catalogue-src
 assembled=$root/target/tex-catalogue
 image_name=shale-tex-catalogue
@@ -28,11 +28,12 @@ usage() {
 ids_of() {
   if [ $# -gt 0 ]; then
     for id in "$@"; do
-      [ -f "$fixtures/$id/upstream.toml" ] || { echo "no fixture $id (tests/tex-catalogue/$id/upstream.toml)" >&2; exit 1; }
+      [ -f "$fixtures/$id/set.toml" ] || { echo "no fixture $id (crates/shale-addon-latex/sets/$id/set.toml)" >&2; exit 1; }
       echo "$id"
     done
   else
-    for f in "$fixtures"/*/upstream.toml; do
+    # a fixture has a set.toml; the entry of TU Darmstadt has none and is no fixture
+    for f in "$fixtures"/*/set.toml; do
       [ -e "$f" ] || continue
       basename "$(dirname "$f")"
     done

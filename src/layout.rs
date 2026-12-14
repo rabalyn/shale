@@ -1153,6 +1153,16 @@ impl ShaleApp {
         }
     }
 
+    /// The shortcuts the find bar of a note shows (EDIT-135).
+    fn find_bar_keys(&self) -> crate::find_bar::Keys {
+        crate::find_bar::Keys {
+            find: self.keymap.display(crate::keys::Action::NoteFind),
+            replace: self.keymap.display(crate::keys::Action::NoteReplace),
+            next: self.keymap.display(crate::keys::Action::NoteFindNext),
+            prev: self.keymap.display(crate::keys::Action::NoteFindPrev),
+        }
+    }
+
     fn note_view(&mut self, ui: &mut Ui, rel: PathBuf) {
         if !self.notes.contains_key(&rel) {
             self.actions.push(Action::Open { rel, new_tab: false });
@@ -1177,12 +1187,7 @@ impl ShaleApp {
         // the find bar, between the toolbars and the text (EDIT-135); over the reading view it says what the reader is to search for (EDIT-138)
         let mut reader_search = None;
         if self.notes.get(&rel).is_some_and(|d| d.unreadable.is_none()) {
-            let keys = crate::find_bar::Keys {
-                find: self.keymap.display(crate::keys::Action::NoteFind),
-                replace: self.keymap.display(crate::keys::Action::NoteReplace),
-                next: self.keymap.display(crate::keys::Action::NoteFindNext),
-                prev: self.keymap.display(crate::keys::Action::NoteFindPrev),
-            };
+            let keys = self.find_bar_keys();
             let keys_on = !self.shortcuts_blocked();
             if self.tabbar.tabs[active].reading {
                 reader_search = self.tabbar.tabs[active].editor.reader_find_bar(ui, &keys, keys_on);
@@ -1283,7 +1288,8 @@ impl ShaleApp {
                         }
                     } else {
                         tab.editor.apply_settings(&self.cfg, &self.vdata.settings, &self.media);
-                        note_aids(&mut tab.editor, &thesis, &rel, &vault.root);
+                        self.front_hub.tick(vault, &mut self.search_worker);
+                        note_aids(&mut tab.editor, &thesis, &rel, &vault.root, &self.front_hub);
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);
                         }
@@ -1484,10 +1490,11 @@ fn sidebar_width(stored: Option<u32>, default: f32, range: std::ops::RangeInclus
 }
 
 /// The note's own aids of the editor, set each frame: the thesis view, and for a template note the `{{` list and the keys of its `template:`
-/// block, which also marks what is no placeholder (#1207).
-fn note_aids(editor: &mut crate::editor::NoteEditor, thesis: &std::sync::Arc<crate::thesis::View>, rel: &std::path::Path, root: &std::path::Path) {
+/// block, which also marks what is no placeholder (#1207), and for every note the lists of its front matter (#1295).
+fn note_aids(editor: &mut crate::editor::NoteEditor, thesis: &std::sync::Arc<crate::thesis::View>, rel: &std::path::Path, root: &std::path::Path, front: &crate::front_assist::Hub) {
     editor.thesis = thesis.clone();
     editor.assist.template.set(crate::templates::is_template_note(rel).then_some(root), crate::templates::aid);
+    editor.assist.front.set_with(Some(&root.join(rel)), || front.aid(root, rel));
 }
 
 #[cfg(test)]

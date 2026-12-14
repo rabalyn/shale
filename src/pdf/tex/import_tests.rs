@@ -1,20 +1,33 @@
-//! Importing template sets (TEX-006): sources, the build in a temporary folder, docstrip, the
-//! layout in the vault, a re-import that keeps the person's files, cancel and failure that leave
-//! the vault as it was. docstrip is a fake LuaLaTeX here (Unix); the real one runs against the
-//! cached pinned archive in the container tests (`env_tests`) and against GitHub in `tex_import_*`.
+//! Importing template sets (TEX-006, TEX-081, EXT-273, EXT-274): the sources (the download and its checksum, the person's file or folder), what the helper is given, what the host
+//! checks of what the helper proposes, the placing in the vault, a re-import that keeps the person's files, cancel and failure that leave the vault as it was. The helper is the
+//! test engine of `extension/engine/testkit.rs` that proposes a set; the building itself (unpacking, docstrip, the layout) is tested in the LaTeX add-on's crate
+//! (`crates/shale-addon-latex/src/templates_tests.rs`). The env tests (`sets_env_tests.rs`, `setup_env_tests.rs`) run the add-on's real helper in process with the container's TeX
+//! ([`real_helper`]).
 
 use super::import::*;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-#[cfg(unix)]
-mod fake {
+/// The LaTeX add-on's helper run in process, whose programs run through the test wrapper of `engine` (the TeX of the container, `tex-env.sh exec`), as the builder of the import
+/// (`test_addon::ticket`). `work` is the folder the container mounts: the run's folders are made below it.
+pub(super) fn real_helper(work: &Path, engine: &super::engine::Engine) -> Box<dyn super::addon::Builder> {
+    crate::latex_engine::builder_of(super::test_addon::ticket(work, engine))
+}
+
+mod helper {
     use super::super::install::Handle;
-    use super::super::sets::{scan, Language, LogoStatus, Source};
+    use super::super::sets::{scan, Language, LogoStatus};
     use super::super::sets_tests::vault;
     use super::*;
+    use crate::extension::engine::call::Ticket;
+    use crate::extension::engine::folder::InputFolder;
+    use crate::extension::engine::templates_tests::{answering, done_value, good_files, summary_of, KIND};
+    use crate::extension::engine::testkit::{latex_engine, launcher as fake, Act, Script, Seen};
     use crate::git::TreeLock;
-    use crate::pdf::tex::compile_tests::fake::{script, Fake};
     use crate::unpack_tests::{tar_entry, tar_gz, z, zip};
+    use serde_json::json;
+    use shale_source_protocol::{LatexOptions, TemplateInput, TemplateSource, TemplatesResult, INPUT_FOLDER};
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
     use std::time::Duration;
 
     /// Every file below `dir`, relative, sorted, folders with a trailing `/`.
@@ -37,335 +50,243 @@ mod fake {
         out
     }
 
-    fn request(vault: &Path, what: What, engine: Option<crate::pdf::tex::engine::Engine>) -> Request {
-        Request { vault: vault.to_path_buf(), what, engine, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) }
+    /// A ticket whose helper is the test engine with `script`; its folders are below the returned folder, which stays until the test ends.
+    fn with_script(tag: &str, script: Script) -> (Ticket, Arc<Seen>, test_dir::TestDir) {
+        let dir = test_dir::TestDir::new(&format!("imp-{tag}-data"));
+        let folder = InputFolder::create(&dir.join("data")).unwrap().with_scratch().unwrap();
+        let (launcher, seen) = fake(script);
+        let latex = LatexOptions::new(&dir.join("tex-bin").display().to_string());
+        (Ticket::new(latex_engine(600, 100, 1 << 20), folder, launcher).with_latex(latex), seen, dir)
     }
 
-    fn run(req: &Request) -> Result<Imported, String> {
+    /// A helper that proposes the good set of the tests.
+    fn proposing(tag: &str) -> (Ticket, Arc<Seen>, test_dir::TestDir) {
+        with_script(tag, answering(done_value(summary_of(&good_files())), good_files()))
+    }
+
+    fn request(vault: &Path, what: What, helper: Option<Ticket>) -> Request {
+        requests(vault, what, helper.into_iter().collect())
+    }
+
+    /// A request with one ticket per try (the newest tuda-ci from CTAN is fetched again from another mirror when the helper cannot read the archive of the first).
+    fn requests(vault: &Path, what: What, helpers: Vec<Ticket>) -> Request {
+        Request { vault: vault.to_path_buf(), what, helpers: helpers.into_iter().map(crate::latex_engine::builder_of).collect(), tree: TreeLock::default(), tree_wait: Duration::from_millis(200) }
+    }
+
+    fn run(req: Request) -> Result<Imported, String> {
         import(req, &Handle::default(), &|| {})
-    }
-
-    /// The sources of a "tuda-ci" that has only .dtx and .ins: no class file until docstrip has run.
-    fn tuda_sources(dir: &Path) {
-        for (name, text) in [
-            ("tex/tuda-ci.ins", "\\input docstrip.tex"),
-            ("tex/tuda-ci.dtx", "% the sources"),
-            ("tex/tudacolors.def", "\\colors"),
-            ("tex/beamerthemeTUDa.sty", "\\theme"),
-            ("tex/tuda-a4paper.clo", "\\clo"),
-            ("tex/notes.log", "a log"),
-            ("examples/DEMO-TUDaPub.tex", "\\documentclass{tudapub}"),
-            ("doc/manual.pdf", "%PDF"),
-            ("README.md", "# tuda"),
-            ("build.lua", "-- build"),
-        ] {
-            let p = dir.join(name);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, text).unwrap();
-        }
-    }
-
-    /// A LuaLaTeX that, given an `.ins`, records where and how it ran and makes the class files.
-    fn docstrip_engine(f: &Fake) -> crate::pdf::tex::engine::Engine {
-        let st = f.state();
-        script(
-            &f.dir.join("bin"),
-            "lualatex",
-            &format!(
-                "S='{}'\npwd >> \"$S/pwd\"\necho \"$@\" >> \"$S/args\"\nenv >> \"$S/env\"\nif [ -f \"$S/sleep\" ]; then touch \"$S/started\"; sleep 30; fi\nif [ -f \"$S/exit\" ]; then echo 'docstrip says: bad' ; exit 1; fi\necho '\\ProvidesExplClass{{tudapub}}{{2026-06-08}}{{4.06}}{{Publications}}' > tudapub.cls\necho x > tudaletter.cls\necho x > tudafonts.sty",
-                st.display()
-            ),
-        );
-        f.engine()
-    }
-
-    fn tuda_folder(tag: &str) -> test_dir::TestDir {
-        let d = vault(tag);
-        tuda_sources(&d);
-        d
     }
 
     fn unchanged(before: &[String], v: &Path) {
         assert_eq!(listing(v), before, "the vault is as it was");
     }
 
-    /// The value of one variable in the environment a fake program wrote down (`env`), as a path.
-    fn env_path(f: &Fake, name: &str) -> PathBuf {
-        let prefix = format!("{name}=");
-        PathBuf::from(f.get("env").lines().find_map(|l| l.strip_prefix(prefix.as_str())).unwrap_or_else(|| panic!("{name} is set: {}", f.get("env"))))
+    fn good_imported() -> Imported {
+        Imported { id: "uni-test".into(), name: "Uni Test".into(), version: None, kinds: 1, replaced: false, logo_needed: false, packages: vec![] }
     }
 
-    // spec: TEX-112, SEC-060
-    #[test]
-    fn tex_112_docstrip_gets_a_private_font_cache_in_a_writable_folder_beside_the_set() {
-        use crate::pdf::tex::engine::private_font_cache;
-        use crate::pdf::tex::tool_policy::{engine_tool, Tool};
-        let f = Fake::new("imp-cache");
-        let src = tuda_folder("imp-cache-src");
-        let v = vault("imp-cache");
-        run(&request(&v, What::Local(src.to_path_buf()), Some(docstrip_engine(&f)))).unwrap();
-        // the cache and the temporary folder are in one scratch folder, the same for the three variables
-        let (var, cache, tmp) = (env_path(&f, "TEXMFVAR"), env_path(&f, "TEXMFCACHE"), env_path(&f, "TMPDIR"));
-        assert_eq!(var, cache);
-        let scratch = var.parent().unwrap();
-        assert!(var.ends_with(Path::new("docstrip").join("var")) && tmp == scratch.join("tmp"), "{} {}", var.display(), tmp.display());
-        // the scratch folder is a writable folder of the sandbox policy of that run
-        let (write, v_dir, t_dir) = docstrip_folders(Path::new("work/src/tex"), scratch);
-        assert_eq!((v_dir.as_path(), t_dir.as_path()), (var.as_path(), tmp.as_path()));
-        let engine = f.engine();
-        let policy = engine_tool(&engine, &Tool { write: &write, tmp: Some(&t_dir), ..Tool::default() }, None);
-        for folder in [&v_dir, &t_dir] {
-            assert!(policy.write.iter().any(|w| folder.starts_with(w)), "{} is written in: {:?}", folder.display(), policy.write);
-        }
-        let mut probe = std::process::Command::new("true");
-        private_font_cache(&mut probe, &v_dir);
-        let mut set: Vec<_> = probe.get_envs().filter_map(|(k, v)| v.map(|v| (k.to_string_lossy().into_owned(), PathBuf::from(v)))).collect();
-        set.sort();
-        assert_eq!(set, [("TEXMFCACHE".to_string(), v_dir.clone()), ("TEXMFVAR".to_string(), v_dir)]);
-        // nothing of it is in the set that was copied into the vault, nor in the source folder
-        for l in listing(&v).into_iter().chain(listing(&src)) {
-            assert!(!l.split('/').any(|part| matches!(part, "var" | "tmp" | "docstrip" | "luatex-cache")), "{l} is a cache or temporary file");
-        }
+    /// The templates of a person's folder.
+    fn folder_of_templates(tag: &str) -> test_dir::TestDir {
+        let d = vault(tag);
+        std::fs::create_dir_all(d.join("tex")).unwrap();
+        std::fs::write(d.join("uni.cls"), "\\ProvidesClass{uni}").unwrap();
+        std::fs::write(d.join("tex/extra.sty"), "x").unwrap();
+        d
     }
 
-    // spec: TEX-006
+    // spec: TEX-006, EXT-274
     #[test]
-    fn the_tuda_templates_are_built_with_docstrip_and_laid_out_in_the_vault() {
-        let f = Fake::new("imp-tuda");
-        let src = tuda_folder("imp-tuda-src");
-        let v = vault("imp-tuda");
-        let got = run(&request(&v, What::Local(src.to_path_buf()), Some(docstrip_engine(&f)))).unwrap();
-        assert_eq!(got, Imported { id: "tuda".into(), name: "TU Darmstadt (tuda-ci)".into(), version: Some("4.06".into()), kinds: 11, replaced: false, logo_needed: true, packages: vec![] });
-        let l = listing(&v.join("templates/tex/tuda"));
-        let kinds: Vec<&String> = l.iter().filter(|n| n.starts_with("kinds/") && n.ends_with(".toml")).collect();
-        assert_eq!(kinds.len(), 11, "{l:?}");
-        for want in [
-            "README.md",
-            "set.toml",
-            "settings.toml",
-            "tex/",
-            "tex/tudapub.cls",
-            "tex/tudaletter.cls",
-            "tex/tudafonts.sty",
-            "tex/tudacolors.def",
-            "tex/beamerthemeTUDa.sty",
-            "tex/tuda-a4paper.clo",
-            "kinds/pub.toml",
-            "kinds/announcement.toml",
-        ] {
-            assert!(l.contains(&want.to_string()), "{want} in {l:?}");
-        }
-        // sources, logs, examples, docs and build scripts are not part of the set; the logo slot is made by "Choose logo"
-        for not in ["tex/tuda-ci.ins", "tex/tuda-ci.dtx", "tex/notes.log", "examples/", "doc/", "build.lua", "logo/"] {
-            assert!(!l.iter().any(|n| n.starts_with(not)), "{not} in {l:?}");
-        }
-        // docstrip ran on the .ins, in its folder, without a shell escape, and nothing but the work folder was written to
-        assert_eq!(f.get("args").trim(), "-interaction=nonstopmode -halt-on-error -no-shell-escape tuda-ci.ins");
-        assert!(f.get("pwd").trim().ends_with("/src/tex"), "{}", f.get("pwd"));
-        assert!(f.get("env").lines().any(|l| l == "openout_any=p"));
-        assert!(!src.join("tex/tudapub.cls").exists(), "the source folder is left alone");
-        // what was written
+    fn the_set_the_helper_proposes_is_checked_and_laid_out_in_the_vault() {
+        let (ticket, seen, _data) = proposing("folder");
+        let src = folder_of_templates("imp-folder-src");
+        let v = vault("imp-folder");
+        let got = run(request(&v, What::Local(src.to_path_buf()), Some(ticket))).unwrap();
+        assert_eq!(got, good_imported());
+        let dir = v.join("templates/tex/uni-test");
+        assert_eq!(listing(&dir), ["README.md", "kinds/", "kinds/thesis.toml", "set.toml", "settings.toml", "starters/", "starters/thesis.md", "tex/", "tex/img/", "tex/img/logo.png", "tex/uni.cls"]);
+        // the helper was given the person's folder, hard-linked into its input folder, and was told where it came from
+        let asked = seen.templates.lock().unwrap().clone().expect("templates/build came");
+        assert_eq!(asked.input, TemplateInput::Folder);
+        assert_eq!((asked.entry, asked.single_root, asked.imported_at), (None, false, crate::today::today_string()));
+        // the helper has no catalogue: a set that is no entry gets the recipes it may be recognised as (the entries with a signature), the first being TU Darmstadt
+        assert_eq!(asked.recipe, None);
+        assert_eq!(asked.known.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["tuda"]);
+        assert_eq!(asked.known[0].signature.as_deref(), Some("tudapub.cls"));
+        assert_eq!(asked.source, TemplateSource::Local { path: src.to_string_lossy().into_owned() });
+        assert_eq!(asked.name, src.file_name().map(|n| n.to_string_lossy().into_owned()));
+        assert_eq!(seen.input.lock().unwrap().as_slice(), [format!("{INPUT_FOLDER}/tex/extra.sty"), format!("{INPUT_FOLDER}/uni.cls")]);
+        assert!(!src.join("README.md").exists(), "the source folder is left alone");
+        // what was written is a set the app reads
         let found = scan(&v);
         let s = found[0].info.as_ref().unwrap();
-        assert_eq!((s.meta.name.as_str(), s.meta.version.as_deref(), s.meta.logo_file.as_deref()), ("TU Darmstadt (tuda-ci)", Some("4.06"), Some("tuda_logo")));
-        assert_eq!(s.meta.source, Source::Local { path: src.to_string_lossy().into_owned() });
-        assert_eq!(s.meta.imported_at, crate::today::today_string());
-        assert_eq!((s.settings.accent.as_str(), s.settings.language, s.kinds.len(), s.problems.len()), ("9c", Language::En, 11, 0));
-        assert_eq!(s.logo, LogoStatus::Missing);
-        assert!(std::fs::read_to_string(v.join("templates/tex/tuda/README.md")).unwrap().contains("corporate design portal"));
-        assert!(got.notice().contains("imported: 11 document kinds") && got.notice().contains("logo is missing") && got.notice().contains("4.06"), "{}", got.notice());
-        // nothing is left in the folder of the sets
+        assert_eq!((s.meta.name.as_str(), s.kinds.len(), s.problems.len(), &s.logo), ("Uni Test", 1, 0, &LogoStatus::NotNeeded));
+        assert!(got.notice().contains("imported: 1 document kinds"), "{}", got.notice());
+        // nothing is left in the folder of the sets, and the run's folders are gone
         assert_eq!(std::fs::read_dir(v.join("templates/tex")).unwrap().count(), 1);
     }
 
-    // spec: TEX-006
+    // spec: TEX-006, EXT-273, EXT-274
     #[test]
-    fn a_zip_and_a_tar_gz_with_a_folder_around_everything_are_imported_like_a_folder() {
-        let f = Fake::new("imp-zip");
-        let engine = docstrip_engine(&f);
-        let files: [(&str, &[u8]); 4] = [("tuda-ci-4.06/tex/tuda-ci.ins", b"\\input docstrip.tex"), ("tuda-ci-4.06/tex/tuda-ci.dtx", b"x"), ("tuda-ci-4.06/tex/tudacolors.def", b"c"), ("tuda-ci-4.06/examples/e.tex", b"e")];
+    fn a_zip_and_a_tar_gz_of_the_person_go_to_the_helper_as_the_archive_and_are_not_read_by_the_host() {
         let dl = vault("imp-zip-dl");
-        let mut zentries = vec![z("tuda-ci-4.06/", b"")];
-        zentries.extend(files.iter().map(|(n, d)| z(n, d)));
-        std::fs::write(dl.join("tuda.zip"), zip(&zentries)).unwrap();
-        let tentries: Vec<Vec<u8>> = files.iter().map(|(n, d)| tar_entry(n, b'0', d)).collect();
-        std::fs::write(dl.join("tuda.tar.gz"), tar_gz(&tentries)).unwrap();
-        for archive in ["tuda.zip", "tuda.tar.gz"] {
+        std::fs::write(dl.join("tuda.zip"), zip(&[z("tuda-ci-4.06/tex/a.cls", b"x")])).unwrap();
+        std::fs::write(dl.join("tuda.tar.gz"), tar_gz(&[tar_entry("tuda-ci-4.06/tex/a.cls", b'0', b"x")])).unwrap();
+        // not even an archive: the host does not look inside (the helper says what is wrong with it)
+        std::fs::write(dl.join("junk.zip"), b"not an archive at all").unwrap();
+        for archive in ["tuda.zip", "tuda.tar.gz", "junk.zip"] {
+            let (ticket, seen, _data) = proposing("zip");
             let v = vault("imp-zip");
-            let got = run(&request(&v, What::Local(dl.join(archive)), Some(engine.clone()))).unwrap_or_else(|e| panic!("{archive}: {e}"));
-            assert_eq!((got.id.as_str(), got.kinds), ("tuda", 11), "{archive}");
-            let l = listing(&v.join("templates/tex/tuda/tex"));
-            assert_eq!(l, ["tudacolors.def", "tudafonts.sty", "tudaletter.cls", "tudapub.cls"], "{archive}");
+            run(request(&v, What::Local(dl.join(archive)), Some(ticket))).unwrap_or_else(|e| panic!("{archive}: {e}"));
+            let asked = seen.templates.lock().unwrap().clone().unwrap();
+            assert_eq!((asked.input, asked.single_root), (TemplateInput::Archive { file: "archive".into() }, true), "{archive}");
+            assert_eq!(seen.input.lock().unwrap().as_slice(), ["archive"], "{archive}");
         }
     }
 
-    // spec: TEX-006
-    #[test]
-    fn a_set_without_manifests_is_imported_with_no_kinds_and_the_notice_says_so() {
-        let src = vault("imp-unknown-src");
-        let src = src.join("My Fancy Templates.git");
-        std::fs::create_dir_all(src.join("sty/more")).unwrap();
-        std::fs::create_dir_all(src.join("examples")).unwrap();
-        std::fs::write(src.join("fancy.cls"), "\\ProvidesClass{fancy}").unwrap();
-        std::fs::write(src.join("sty/fancy-extra.sty"), "x").unwrap();
-        std::fs::write(src.join("sty/more/deep.def"), "x").unwrap();
-        std::fs::write(src.join("sty/logo.png"), "png").unwrap();
-        std::fs::write(src.join("examples/e.cls"), "no").unwrap();
-        let v = vault("imp-unknown");
-        // no TeX is needed: the class file is there
-        let got = run(&request(&v, What::Local(src.to_path_buf()), None)).unwrap();
-        assert_eq!((got.id.as_str(), got.name.as_str(), got.kinds, got.version.clone(), got.logo_needed), ("my-fancy-templates", "My Fancy Templates", 0, None, false));
-        let dir = v.join("templates/tex/my-fancy-templates");
-        assert_eq!(listing(&dir), ["README.md", "set.toml", "settings.toml", "tex/", "tex/fancy.cls", "tex/sty/", "tex/sty/fancy-extra.sty", "tex/sty/more/", "tex/sty/more/deep.def"], "the examples and the logo picture are left out");
-        assert!(!dir.join("kinds").exists());
-        let n = got.notice();
-        assert!(n.contains("no document kinds") && n.contains("added by hand") && n.contains("README"), "{n}");
-        let readme = std::fs::read_to_string(dir.join("README.md")).unwrap();
-        assert!(readme.contains("Add\na kind by hand") && readme.contains("kinds/<kind>.toml"), "{readme}");
-        let s = scan(&v).remove(0).info.unwrap();
-        assert!(s.kinds.is_empty() && s.settings.accent.is_empty() && s.logo == LogoStatus::NotNeeded);
-    }
-
-    // spec: TEX-006, TEX-035
+    // spec: TEX-006, TEX-035, EXT-274
     #[test]
     fn a_re_import_updates_the_files_keeps_settings_and_logo_and_trashes_the_old_set() {
-        let f = Fake::new("imp-again");
-        let engine = docstrip_engine(&f);
-        let src = tuda_folder("imp-again-src");
+        let src = folder_of_templates("imp-again-src");
         let v = vault("imp-again");
-        assert!(!run(&request(&v, What::Local(src.to_path_buf()), Some(engine.clone()))).unwrap().replaced);
-        let dir = v.join("templates/tex/tuda");
+        let (first, _, _d1) = proposing("again-1");
+        assert!(!run(request(&v, What::Local(src.to_path_buf()), Some(first))).unwrap().replaced);
+        let dir = v.join("templates/tex/uni-test");
         // the person's work: settings, a logo, a changed kind, a changed class file
-        let mine = "accent = \"3b\"\nlanguage = \"de\"\ndepartment = \"Mathematik\"\nlogo = \"tuda_logo.pdf\"\ndepartment_logo = \"department_logo.png\"\n# my note\n";
+        let mine = "accent = \"3b\"\nlanguage = \"de\"\ndepartment = \"Mathematik\"\nlogo = \"uni_logo.pdf\"\ndepartment_logo = \"department_logo.png\"\n# my note\n";
         std::fs::write(dir.join("settings.toml"), mine).unwrap();
         std::fs::create_dir_all(dir.join("logo")).unwrap();
-        std::fs::write(dir.join("logo/tuda_logo.pdf"), "my logo").unwrap();
+        std::fs::write(dir.join("logo/uni_logo.pdf"), "my logo").unwrap();
         std::fs::write(dir.join("logo/department_logo.png"), "my department logo").unwrap();
-        std::fs::write(dir.join("kinds/pub.toml"), "# edited by hand\nname = \"Mine\"\nmapping = \"article\"\nclass = \"tudapub\"\n").unwrap();
-        std::fs::write(dir.join("tex/tudapub.cls"), "edited class").unwrap();
-        // the source has a new file
-        std::fs::write(src.join("tex/tudacolors.def"), "\\new colors").unwrap();
-        let got = run(&request(&v, What::Local(src.to_path_buf()), Some(engine))).unwrap();
-        assert!(got.replaced && got.kinds == 11, "{got:?}");
+        std::fs::write(dir.join("kinds/thesis.toml"), format!("# edited by hand\n{KIND}")).unwrap();
+        std::fs::write(dir.join("tex/uni.cls"), "edited class").unwrap();
+        let (second, _, _d2) = proposing("again-2");
+        let got = run(request(&v, What::Local(src.to_path_buf()), Some(second))).unwrap();
+        assert!(got.replaced && got.kinds == 1, "{got:?}");
         assert!(got.notice().contains("updated") && got.notice().contains("settings and logo were kept"), "{}", got.notice());
         assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), mine, "settings.toml is kept byte for byte");
-        assert_eq!(std::fs::read(dir.join("logo/tuda_logo.pdf")).unwrap(), b"my logo");
-        assert_eq!(std::fs::read_to_string(dir.join("tex/tudacolors.def")).unwrap(), "\\new colors", "the files are the new ones");
-        assert!(std::fs::read_to_string(dir.join("kinds/pub.toml")).unwrap().contains("Publication"), "the shipped kinds are back");
-        assert_eq!(scan(&v)[0].info.as_ref().unwrap().logo, LogoStatus::Present("tuda_logo.pdf".into()));
-        // the department logo is kept too (TEX-035)
+        assert_eq!(std::fs::read(dir.join("logo/uni_logo.pdf")).unwrap(), b"my logo");
         assert_eq!(std::fs::read(dir.join("logo/department_logo.png")).unwrap(), b"my department logo");
-        assert_eq!(scan(&v)[0].info.as_ref().unwrap().department_logo.as_deref(), Some("department_logo.png"));
+        assert_eq!(std::fs::read_to_string(dir.join("tex/uni.cls")).unwrap(), "\\ProvidesClass{uni}", "the files are the new ones");
+        assert!(!std::fs::read_to_string(dir.join("kinds/thesis.toml")).unwrap().contains("edited by hand"), "the proposed kinds are back");
         // the old set, with the hand edits, is in the trash and nothing is lost
         let day = std::fs::read_dir(v.join(".trash")).unwrap().next().unwrap().unwrap().path();
-        let old = day.join("templates/tex/tuda");
-        assert!(std::fs::read_to_string(old.join("kinds/pub.toml")).unwrap().contains("edited by hand"));
-        assert_eq!(std::fs::read_to_string(old.join("tex/tudapub.cls")).unwrap(), "edited class");
-        assert_eq!(std::fs::read(old.join("logo/tuda_logo.pdf")).unwrap(), b"my logo");
+        let old = day.join("templates/tex/uni-test");
+        assert!(std::fs::read_to_string(old.join("kinds/thesis.toml")).unwrap().contains("edited by hand"));
+        assert_eq!(std::fs::read_to_string(old.join("tex/uni.cls")).unwrap(), "edited class");
+        assert_eq!(std::fs::read(old.join("logo/uni_logo.pdf")).unwrap(), b"my logo");
         assert_eq!(std::fs::read_dir(v.join("templates/tex")).unwrap().count(), 1, "no staging folder is left");
         // a second update the same day does not replace what is in the trash
-        run(&request(&v, What::Local(src.to_path_buf()), Some(docstrip_engine(&f)))).unwrap();
-        assert!(day.join("templates/tex/tuda (2)").is_dir() && old.is_dir());
+        let (third, _, _d3) = proposing("again-3");
+        run(request(&v, What::Local(src.to_path_buf()), Some(third))).unwrap();
+        assert!(day.join("templates/tex/uni-test (2)").is_dir() && old.is_dir());
     }
 
-    // spec: TEX-006
+    // spec: TEX-006, EXT-225, EXT-274
     #[test]
-    fn cancel_stops_docstrip_and_leaves_the_vault_and_an_existing_set_as_they_were() {
-        let f = Fake::new("imp-cancel");
-        let engine = docstrip_engine(&f);
-        let src = tuda_folder("imp-cancel-src");
+    fn cancel_stops_the_helper_and_leaves_the_vault_and_an_existing_set_as_they_were() {
+        let src = folder_of_templates("imp-cancel-src");
         let v = vault("imp-cancel");
         // a vault with a note and nothing else: it stays so, down to the folders
         std::fs::write(v.join("note.md"), "# n").unwrap();
         let before = listing(&v);
-        f.put("sleep", "");
-        let handle = Handle::default();
-        let req = request(&v, What::Local(src.to_path_buf()), Some(engine.clone()));
-        let h = handle.clone();
-        let job = std::thread::spawn(move || import(&req, &h, &|| {}));
-        for _ in 0..500 {
-            if f.state().join("started").exists() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(f.state().join("started").exists(), "docstrip started");
-        let t = std::time::Instant::now();
-        handle.cancel();
-        let r = job.join().unwrap();
-        assert_eq!(r, Err("cancelled".into()));
-        assert!(t.elapsed() < Duration::from_secs(10), "docstrip was killed, not waited for");
+        let hang = || Script { act: Act::AnswerAfterCancel(json!({"outcome": "cancelled"})), ..Script::default() };
+        let cancelled_import = |v: &Path, tag: &str| {
+            let (ticket, seen, _data) = with_script(tag, hang());
+            let handle = Handle::default();
+            let req = request(v, What::Local(src.to_path_buf()), Some(ticket));
+            let h = handle.clone();
+            let job = std::thread::spawn(move || import(req, &h, &|| {}));
+            crate::ui_test_support::poll_until("the helper is building", || seen.compiling.load(Ordering::SeqCst));
+            handle.cancel();
+            assert_eq!(job.join().unwrap(), Err("cancelled".into()));
+            assert_eq!(seen.got_cancel.load(Ordering::SeqCst), 1, "tasks/cancel was sent once");
+        };
+        cancelled_import(&v, "cancel-1");
         unchanged(&before, &v);
         // the same for an update: the set that is there is not touched
-        std::fs::remove_file(f.state().join("sleep")).unwrap();
-        run(&request(&v, What::Local(src.to_path_buf()), Some(engine.clone()))).unwrap();
+        let (good, _, _d) = proposing("cancel-set");
+        run(request(&v, What::Local(src.to_path_buf()), Some(good))).unwrap();
         let with_set = listing(&v);
-        let dir = v.join("templates/tex/tuda");
-        let settings = std::fs::read(dir.join("settings.toml")).unwrap();
-        f.put("sleep", "");
-        let _ = std::fs::remove_file(f.state().join("started"));
-        let handle = Handle::default();
-        let req = request(&v, What::Local(src.to_path_buf()), Some(engine));
-        let h = handle.clone();
-        let job = std::thread::spawn(move || import(&req, &h, &|| {}));
-        while !f.state().join("started").exists() {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        handle.cancel();
-        assert_eq!(job.join().unwrap(), Err("cancelled".into()));
+        let settings = std::fs::read(v.join("templates/tex/uni-test/settings.toml")).unwrap();
+        cancelled_import(&v, "cancel-2");
         assert_eq!(listing(&v), with_set);
-        assert_eq!(std::fs::read(dir.join("settings.toml")).unwrap(), settings);
+        assert_eq!(std::fs::read(v.join("templates/tex/uni-test/settings.toml")).unwrap(), settings);
     }
 
-    // spec: TEX-006
+    // spec: TEX-006, EXT-274
     #[test]
-    fn a_failing_docstrip_a_missing_tex_and_a_hostile_archive_leave_the_vault_as_it_was() {
-        let f = Fake::new("imp-fail");
-        let engine = docstrip_engine(&f);
-        let src = tuda_folder("imp-fail-src");
+    fn a_failing_helper_a_missing_add_on_and_a_set_that_fails_the_check_leave_the_vault_as_it_was() {
+        let src = folder_of_templates("imp-fail-src");
         let v = vault("imp-fail");
         let before = listing(&v);
-        f.put("exit", "1");
-        let e = run(&request(&v, What::Local(src.to_path_buf()), Some(engine.clone()))).unwrap_err();
-        assert!(e.contains("docstrip on tuda-ci.ins failed") && e.contains("docstrip says: bad"), "{e}");
+        // the helper could not build it: its message is the error
+        let failed = serde_json::to_value(TemplatesResult::failed("docstrip on tuda-ci.ins failed:\npdftex says: bad")).unwrap();
+        let (ticket, _, _d) = with_script("fail-1", answering(failed, vec![]));
+        let e = run(request(&v, What::Local(src.to_path_buf()), Some(ticket))).unwrap_err();
+        assert!(e.contains("docstrip on tuda-ci.ins failed") && e.contains("pdftex says: bad"), "{e}");
         unchanged(&before, &v);
-        let e = run(&request(&v, What::Local(src.to_path_buf()), None)).unwrap_err();
-        assert!(e.contains("need docstrip") && e.contains("no TeX is usable"), "{e}");
+        // no add-on: nothing is fetched, nothing is done
+        let e = run(request(&v, What::Local(src.to_path_buf()), None)).unwrap_err();
+        assert!(e.contains("LaTeX add-on"), "{e}");
         unchanged(&before, &v);
+        // a set with a program in it, a file at the top, a set that lacks its README: the host does not place it
+        for (tag, bad) in [("exe", ("tex/run.exe", b"MZ".to_vec())), ("top", ("extra.txt", b"x".to_vec()))] {
+            let mut files = good_files();
+            files.push((bad.0, bad.1));
+            let (ticket, _, _d) = with_script(&format!("fail-{tag}"), answering(done_value(summary_of(&files)), files));
+            let e = run(request(&v, What::Local(src.to_path_buf()), Some(ticket))).unwrap_err();
+            assert!(e.contains("was not taken") && e.contains(bad.0), "{tag}: {e}");
+            unchanged(&before, &v);
+        }
+        let mut files = good_files();
+        files.retain(|(n, _)| *n != "README.md");
+        let (ticket, _, _d) = with_script("fail-readme", answering(done_value(summary_of(&files)), files));
+        assert!(run(request(&v, What::Local(src.to_path_buf()), Some(ticket))).unwrap_err().contains("lacks"));
+        unchanged(&before, &v);
+        // a file that is not there, and no vault
         let dl = vault("imp-fail-dl");
-        std::fs::write(dl.join("evil.zip"), zip(&[z("pkg/a.cls", b"x"), z("pkg/../../escape.cls", b"evil")])).unwrap();
-        let e = run(&request(&v, What::Local(dl.join("evil.zip")), None)).unwrap_err();
-        assert!(e.contains("climbs out"), "{e}");
-        assert!(!dl.parent().unwrap().join("escape.cls").exists());
+        let (ticket, seen, _d) = proposing("fail-missing");
+        assert!(run(request(&v, What::Local(dl.join("missing.zip")), Some(ticket))).unwrap_err().contains("cannot be read"));
+        assert!(seen.templates.lock().unwrap().is_none(), "the helper was not asked");
         unchanged(&before, &v);
-        std::fs::write(dl.join("empty.zip"), zip(&[z("pkg/readme.md", b"nothing here")])).unwrap();
-        assert!(run(&request(&v, What::Local(dl.join("empty.zip")), None)).unwrap_err().contains("no class or package files"));
-        assert!(run(&request(&v, What::Local(dl.join("missing.zip")), None)).unwrap_err().contains("cannot be read"));
-        unchanged(&before, &v);
-        assert!(run(&request(&dl.join("no-vault"), What::Catalogue(tuda()), None)).unwrap_err().contains("no vault"));
+        assert!(run(request(&dl.join("no-vault"), What::Thesis, None)).unwrap_err().contains("no vault"));
     }
 
     // spec: TEX-006
     #[test]
     fn a_set_folder_that_is_a_file_or_a_held_tree_lock_stops_the_import_without_a_trace() {
-        let src = vault("imp-lock-src");
-        std::fs::write(src.join("a.cls"), "x").unwrap();
+        let src = folder_of_templates("imp-lock-src");
         let v = vault("imp-lock");
         let before = listing(&v);
-        let req = request(&v, What::Local(src.to_path_buf()), None);
-        let _held = req.tree.try_hold().unwrap();
-        let e = run(&req).unwrap_err();
+        let (ticket, _, _d) = proposing("lock-1");
+        let req = request(&v, What::Local(src.to_path_buf()), Some(ticket));
+        let held = req.tree.try_hold().unwrap();
+        let e = run(req).unwrap_err();
         assert!(e.contains("sync is still changing files"), "{e}");
         unchanged(&before, &v);
-        drop(_held);
+        drop(held);
         // "templates/tex/<id>" is a file
-        let id = src.file_name().unwrap().to_string_lossy().to_lowercase();
         std::fs::create_dir_all(v.join("templates/tex")).unwrap();
-        std::fs::write(v.join("templates/tex").join(&id), "i am a file").unwrap();
+        std::fs::write(v.join("templates/tex/uni-test"), "i am a file").unwrap();
         let before = listing(&v);
-        let e = run(&request(&v, What::Local(src.to_path_buf()), None)).unwrap_err();
+        let (ticket, _, _d2) = proposing("lock-2");
+        let e = run(request(&v, What::Local(src.to_path_buf()), Some(ticket))).unwrap_err();
         assert!(e.contains("is not a set folder"), "{e}");
         unchanged(&before, &v);
+    }
+
+    // spec: SEC-047, SEC-056, SEC-079
+    #[test]
+    fn sec_056_a_linked_templates_folder_gets_no_set_placed_behind_it() {
+        let src = folder_of_templates("imp-link-src");
+        let v = vault("imp-link");
+        let behind = vault("imp-link-behind");
+        if !crate::test_links::link_dir(&behind, &v.join("templates")) {
+            return;
+        }
+        let (ticket, _, _d) = proposing("link");
+        assert!(run(request(&v, What::Local(src.to_path_buf()), Some(ticket))).is_err());
+        assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0, "nothing was made behind the link");
     }
 
     // ------------------------------------------------------------ the catalogue (TEX-081)
@@ -427,155 +348,137 @@ mod fake {
 
     const UNI_COPY: [[&str; 2]; 3] = [["templates", "tex/uni"], ["figures/logo.png", "tex/figures/logo.png"], ["docs/uni.ins", "tex/gen/uni.ins"]];
 
-    /// A plain `pdftex` that records where and how it ran and makes the class file the `.ins` makes.
-    fn pdftex_engine(f: &Fake) -> crate::pdf::tex::engine::Engine {
-        let st = f.state();
-        script(
-            &f.dir.join("bin"),
-            "pdftex",
-            &format!("S='{}'\npwd >> \"$S/pwd\"\necho \"$@\" >> \"$S/args\"\nenv >> \"$S/env\"\nif [ -f \"$S/exit\" ]; then echo 'pdftex says: bad'; exit 1; fi\necho '\\ProvidesClass{{uni-gen}}' > uni-gen.cls", st.display()),
-        );
-        f.engine()
-    }
-
-    // spec: TEX-081, TEX-006
+    // spec: TEX-081, EXT-273
     #[test]
-    fn tex_081_an_entry_is_downloaded_checked_copied_wrapped_and_its_ins_files_are_run() {
-        let f = Fake::new("imp-entry");
-        let engine = pdftex_engine(&f);
+    fn tex_081_an_entry_is_downloaded_checked_and_given_to_the_helper_with_its_id_and_its_source() {
         let bytes = uni_zip();
         let (url, server) = serve(bytes.clone());
         let entry = uni_entry(&url, &bytes, &UNI_COPY, &["tex/gen/uni.ins"]);
+        let (ticket, seen, _data) = proposing("entry");
         let v = vault("imp-entry");
-        let got = run(&request(&v, What::Catalogue(entry), Some(engine.clone()))).unwrap();
+        let got = run(request(&v, What::Catalogue(entry), Some(ticket))).unwrap();
         server.join().unwrap();
-        assert_eq!(got, Imported { id: "uni-test".into(), name: "Uni Test: Thesis".into(), version: None, kinds: 1, replaced: false, logo_needed: false, packages: vec!["setspace".into(), "glossaries".into()] });
-        let dir = v.join("templates/tex/uni-test");
-        let l = listing(&dir);
-        for want in [
-            "README.md",
-            "set.toml",
-            "settings.toml",
-            "kinds/thesis.toml",
-            "tex/uni-wrap.sty",
-            "tex/uni/uni.cls",
-            "tex/uni/sub/uni-extra.sty",
-            "tex/figures/logo.png",
-            "tex/gen/uni.ins",
-            "tex/gen/uni-gen.cls",
-            "starters/thesis.md",
-            "starters/refs.bib",
-        ] {
-            assert!(l.contains(&want.to_string()), "{want} in {l:?}");
-        }
-        for not in ["tex/gen/uni.dtx", "tex/docs", "logo/"] {
-            assert!(!l.iter().any(|n| n.starts_with(not)), "{not} is not copied: {l:?}");
-        }
-        assert_eq!(std::fs::read(dir.join("tex/figures/logo.png")).unwrap(), b"\x89PNG logo", "an image is copied as it is");
-        assert_eq!(f.get("args").trim(), "-interaction=nonstopmode -halt-on-error -no-shell-escape uni.ins");
-        assert!(f.get("pwd").trim().ends_with("/out/tex/gen"), "docstrip ran in the folder of the .ins: {}", f.get("pwd"));
-        assert!(f.get("env").lines().any(|l| l == "openout_any=p"));
-        assert!(env_path(&f, "TEXMFVAR").ends_with(Path::new("docstrip").join("var")), "the catalogue's docstrip has the private cache too (TEX-112)");
-        // what is written down
-        let s = scan(&v).remove(0).info.unwrap();
-        assert_eq!(s.meta.catalogue.as_deref(), Some("uni-test"));
-        assert_eq!(s.meta.packages, ["setspace", "glossaries"]);
-        assert_eq!(s.meta.accent.as_ref().map(|a| (a.label.as_str(), a.options.len())), Some(("Faculty", 2)));
-        assert_eq!(s.meta.source, Source::Archive { url: url.clone(), sha256: entry.upstream.sha256.clone().unwrap() });
-        assert_eq!((s.settings.accent.as_str(), s.settings.language, s.settings.author.as_str(), s.kinds.len(), s.problems.len(), s.logo), ("2", Language::De, "", 1, 0, LogoStatus::NotNeeded));
-        // the wizard finds the set's own starter and the file next to it (TEX-074)
-        let set = scan(&v).remove(0).info.unwrap();
-        let starter = crate::pdf::tex::newdoc::starter(&set, "thesis", &set.kinds[0].1, &Default::default());
-        assert!(starter.hand_written && starter.text.contains("# Mine") && starter.files == vec![("refs.bib".to_string(), b"@book{a}".to_vec())], "{starter:?}");
-        let readme = std::fs::read_to_string(dir.join("README.md")).unwrap();
-        assert!(readme.contains("A made-up thesis") && readme.contains("MIT") && readme.contains("faculty"), "{readme}");
-        let n = got.notice();
-        assert!(n.contains("imported: 1 document kinds") && n.contains("setspace, glossaries") && n.contains("Install its TeX packages"), "{n}");
-        // the same entry again updates it and keeps the person's settings
-        std::fs::write(dir.join("settings.toml"), "accent = \"1\"\n").unwrap();
-        let (url2, server2) = serve(bytes.clone());
-        let again = Entry { upstream: Upstream { zip: Some(url2), ..entry.upstream.clone() }, ..entry.clone() };
-        let got = run(&request(&v, What::Catalogue(Box::leak(Box::new(again))), Some(engine))).unwrap();
-        server2.join().unwrap();
-        assert!(got.replaced && got.notice().contains("updated"), "{}", got.notice());
-        assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = \"1\"\n");
+        assert_eq!(got.id, "uni-test");
+        let asked = seen.templates.lock().unwrap().clone().unwrap();
+        // the pinned zip has no folder around it; the helper is told the entry, the archive and where it came from
+        assert_eq!((asked.entry.as_deref(), asked.single_root, asked.input.clone()), (Some("uni-test"), false, TemplateInput::Archive { file: "archive".into() }));
+        // the recipe is what the entry says, field for field: its files and settings as texts, `copy` and `ins`, the logo, the accent and the packages
+        let recipe = asked.recipe.clone().expect("the recipe of the entry goes with the request");
+        assert_eq!(recipe, entry.recipe().unwrap());
+        assert_eq!((recipe.id.as_str(), recipe.name.as_str(), recipe.adapter, recipe.copy.len(), recipe.ins.as_slice()), ("uni-test", "Uni Test: Thesis", true, 3, ["tex/gen/uni.ins".to_string()].as_slice()));
+        assert_eq!((recipe.kinds.len(), recipe.wrappers.len(), recipe.starters.len(), recipe.packages.len()), (1, 1, 2, 2));
+        assert_eq!(recipe.accent.as_ref().map(|a| (a.label.as_str(), a.options.len())), Some(("Faculty", 2)));
+        assert!(recipe.settings.contains("accent = \"2\"") && recipe.settings.contains("language = \"de\""), "{}", recipe.settings);
+        assert!(asked.known.is_empty(), "an entry carries no candidates");
+        assert_eq!(asked.source, TemplateSource::Archive { url: url.clone(), sha256: entry.upstream.sha256.clone().unwrap() });
+        assert_eq!(seen.input.lock().unwrap().as_slice(), ["archive"]);
     }
 
-    // spec: TEX-081
+    // spec: TEX-081, EXT-274
     #[test]
-    fn tex_081_an_entry_that_cannot_be_laid_out_leaves_the_vault_as_it_was() {
-        let f = Fake::new("imp-entry-fail");
-        let engine = pdftex_engine(&f);
+    fn tex_081_an_archive_with_another_checksum_is_refused_before_the_helper_is_asked_and_a_tex_live_entry_fetches_nothing() {
         let bytes = uni_zip();
         let v = vault("imp-entry-fail");
         let before = listing(&v);
-        let fails = |entry: &'static Entry, engine: Option<crate::pdf::tex::engine::Engine>, serve_bytes: &[u8]| {
-            let (url, server) = serve(serve_bytes.to_vec());
-            let entry: &'static Entry = Box::leak(Box::new(Entry { upstream: Upstream { zip: Some(url), ..entry.upstream.clone() }, ..entry.clone() }));
-            let e = run(&request(&v, What::Catalogue(entry), engine)).unwrap_err();
-            server.join().unwrap();
-            e
-        };
-        // an archive with another checksum than the pinned one
-        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &UNI_COPY, &[]), None, b"another archive");
+        let (url, server) = serve(b"another archive".to_vec());
+        let entry = uni_entry(&url, &bytes, &UNI_COPY, &[]);
+        let (ticket, seen, _data) = proposing("entry-sha");
+        let e = run(request(&v, What::Catalogue(entry), Some(ticket))).unwrap_err();
+        server.join().unwrap();
         assert!(e.contains("checksum") && e.contains("was expected") && e.contains("not imported"), "{e}");
+        assert!(seen.templates.lock().unwrap().is_none());
         unchanged(&before, &v);
-        // a path that is not in the archive
-        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &[["templates/none.cls", "tex/none.cls"]], &[]), None, &bytes);
-        assert!(e.contains("templates/none.cls is not in the templates of “Uni Test: Thesis”"), "{e}");
-        unchanged(&before, &v);
-        // no TeX for the .ins files
-        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &UNI_COPY, &["tex/gen/uni.ins"]), None, &bytes);
-        assert!(e.contains("no TeX is usable"), "{e}");
-        unchanged(&before, &v);
-        // an .ins that is not in the set, and one that fails
-        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &UNI_COPY, &["tex/gen/other.ins"]), Some(engine.clone()), &bytes);
-        assert!(e.contains("tex/gen/other.ins cannot be run through docstrip"), "{e}");
-        f.put("exit", "1");
-        let e = fails(uni_entry("http://unused.test/x.zip", &bytes, &UNI_COPY, &["tex/gen/uni.ins"]), Some(engine), &bytes);
-        assert!(e.contains("docstrip on uni.ins failed") && e.contains("pdftex says: bad"), "{e}");
-        unchanged(&before, &v);
-        // a wrapper that clashes with a file of the archive
-        let clash = uni_entry("http://unused.test/x.zip", &bytes, &[["templates", "tex"]], &[]);
-        let clash: &'static Entry = Box::leak(Box::new(Entry { wrappers: vec![("uni.cls", "x")], ..clash.clone() }));
-        let e = fails(clash, None, &bytes);
-        assert!(e.contains("uni.cls could not be written"), "{e}");
+        // a TeX Live package: no download, the helper gets no input
+        let base = uni_entry("http://unused.test/x.zip", &bytes, &[], &[]);
+        let tl = Entry { upstream: Upstream { zip: None, sha256: None, ctan: Some("uni".into()), ..base.upstream.clone() }, ..base.clone() };
+        let (ticket, seen, _data) = proposing("entry-tl");
+        run(request(&v, What::Catalogue(Box::leak(Box::new(tl))), Some(ticket))).unwrap();
+        let asked = seen.templates.lock().unwrap().clone().unwrap();
+        assert_eq!((asked.input, asked.entry.as_deref(), asked.recipe.map(|r| r.adapter)), (TemplateInput::Empty, Some("uni-test"), Some(true)));
+        assert!(matches!(asked.source, TemplateSource::Ctan { .. }));
+        assert!(seen.input.lock().unwrap().is_empty());
+    }
+
+    // ------------------------------------------------------------ a mirror that sends a broken archive (TEX-006, EXT-273)
+
+    /// The helper says the archive it was given is broken.
+    fn saying_broken(tag: &str) -> (Ticket, Arc<Seen>, test_dir::TestDir) {
+        with_script(tag, answering(serde_json::to_value(TemplatesResult::broken("the zip file is damaged")).unwrap(), vec![]))
+    }
+
+    // spec: TEX-006, EXT-273, EXT-274
+    #[test]
+    fn a_broken_archive_of_the_person_is_the_error_and_no_other_copy_is_fetched() {
+        let dl = vault("imp-broken-dl");
+        std::fs::write(dl.join("cut.zip"), b"PK this is cut off").unwrap();
+        let v = vault("imp-broken");
+        let before = listing(&v);
+        let (ticket, seen, _d) = saying_broken("broken-local");
+        let (spare, spare_seen, _d2) = proposing("broken-local-spare");
+        let e = run(requests(&v, What::Local(dl.join("cut.zip")), vec![ticket, spare])).unwrap_err();
+        assert!(e.contains("the zip file is damaged"), "{e}");
+        assert!(seen.templates.lock().unwrap().is_some() && spare_seen.templates.lock().unwrap().is_none(), "only one build was asked: a file of the person has no other mirror");
         unchanged(&before, &v);
     }
 
-    // spec: TEX-081
-    #[test]
-    fn tex_081_an_entry_without_copy_finds_its_class_files_and_a_tex_live_entry_fetches_nothing() {
-        let f = Fake::new("imp-entry-find");
-        let engine = docstrip_engine(&f);
-        // like tuda-ci: only .dtx and .ins in the archive, the class files are made and found
-        let src = tuda_folder("imp-entry-find-src");
-        let mut entries = vec![];
-        let mut texts: Vec<(String, Vec<u8>)> = vec![];
-        for rel in ["tex/tuda-ci.ins", "tex/tuda-ci.dtx", "tex/tudacolors.def", "tex/beamerthemeTUDa.sty", "tex/tuda-a4paper.clo"] {
-            texts.push((rel.to_string(), std::fs::read(src.join(rel)).unwrap()));
+    #[cfg(unix)]
+    mod ctan_mirrors {
+        use super::*;
+        use crate::pdf::tex::ctan_tests::mirrors::{mirror, redirector, serve, Reply};
+
+        fn pointed_at(url: Option<String>) {
+            CTAN_AT.with(|at| *at.borrow_mut() = url);
         }
-        for (n, d) in &texts {
-            entries.push(z(n, d));
+
+        // spec: TEX-006, EXT-273, EXT-274
+        #[test]
+        fn a_mirror_whose_archive_the_helper_cannot_read_is_left_for_the_next_mirror_and_the_helper_is_asked_again() {
+            let (broken, _) = serve(|| Reply::Body(b"PK this is cut off".to_vec()));
+            let (good, good_log) = mirror();
+            let (red, red_log) = redirector(vec![broken, good]);
+            pointed_at(Some(format!("{red}/macros/tuda-ci.zip")));
+            // the helper of the first try says the archive is broken, the one of the second proposes a set
+            let (first, seen_first, _d1) = saying_broken("ctan-1");
+            let (second, seen_second, _d2) = proposing("ctan-2");
+            let v = vault("imp-ctan-retry");
+            let got = run(requests(&v, What::Ctan, vec![first, second]));
+            pointed_at(None);
+            assert_eq!(got.unwrap().id, "uni-test");
+            // both got the archive as a file the host did not read, in the folder of their own run
+            assert_eq!(seen_first.input.lock().unwrap().as_slice(), ["archive"]);
+            assert_eq!(seen_second.input.lock().unwrap().as_slice(), ["archive"]);
+            let asked = seen_second.templates.lock().unwrap().clone().expect("the second helper was asked");
+            assert_eq!((asked.input, asked.single_root), (TemplateInput::Archive { file: "archive".into() }, true), "the helper steps into the folder around CTAN's archive");
+            assert!(matches!(asked.source, TemplateSource::Ctan { .. }));
+            assert_eq!((red_log.lock().unwrap().len(), good_log.lock().unwrap().len()), (2, 1), "the redirector once per try, the good mirror once");
         }
-        let bytes = zip(&entries);
-        let (url, server) = serve(bytes.clone());
-        let base = uni_entry(&url, &bytes, &[], &[]);
-        let finds = Entry { offer: Offer { signature: Some("tudapub.cls".into()), version_class: Some("tudapub".into()), logo_file: Some("tuda_logo".into()), ..base.offer.clone() }, wrappers: vec![], ..base.clone() };
-        let v = vault("imp-entry-find");
-        let got = run(&request(&v, What::Catalogue(Box::leak(Box::new(finds))), Some(engine))).unwrap();
-        server.join().unwrap();
-        assert_eq!((got.id.as_str(), got.version.as_deref(), got.logo_needed), ("uni-test", Some("4.06"), true), "the version is read from the class the entry names");
-        let l = listing(&v.join("templates/tex/uni-test/tex"));
-        assert_eq!(l, ["beamerthemeTUDa.sty", "tuda-a4paper.clo", "tudacolors.def", "tudafonts.sty", "tudaletter.cls", "tudapub.cls"]);
-        assert_eq!(scan(&v).remove(0).info.unwrap().meta.logo_file.as_deref(), Some("tuda_logo"));
-        // a TeX Live package: no download, only the wrapper and the kinds
-        let tl = Entry { upstream: Upstream { zip: None, sha256: None, ctan: Some("uni".into()), ..base.upstream.clone() }, ..base.clone() };
-        let v = vault("imp-entry-ctan");
-        let got = run(&request(&v, What::Catalogue(Box::leak(Box::new(tl))), None)).unwrap();
-        assert_eq!((got.id.as_str(), got.kinds, got.packages.len()), ("uni-test", 1, 2));
-        assert_eq!(listing(&v.join("templates/tex/uni-test")), ["README.md", "kinds/", "kinds/thesis.toml", "set.toml", "settings.toml", "starters/", "starters/refs.bib", "starters/thesis.md", "tex/", "tex/uni-wrap.sty"]);
-        assert!(matches!(scan(&v).remove(0).info.unwrap().meta.source, Source::Ctan { .. }));
+
+        // spec: TEX-006, EXT-273, EXT-274
+        #[test]
+        fn mirrors_that_all_send_broken_archives_end_the_import_with_every_mirror_named_and_the_vault_as_it_was() {
+            let (a, _) = serve(|| Reply::Body(b"PK cut".to_vec()));
+            let (b, _) = serve(|| Reply::Body(b"PK cut".to_vec()));
+            let (c, _) = serve(|| Reply::Body(b"PK cut".to_vec()));
+            let (red, red_log) = redirector(vec![a.clone(), b.clone(), c.clone()]);
+            pointed_at(Some(format!("{red}/macros/tuda-ci.zip")));
+            let v = vault("imp-ctan-all-broken");
+            let before = listing(&v);
+            let helpers: Vec<Ticket> = (0..3).map(|n| saying_broken(&format!("ctan-all-{n}")).0).collect();
+            let e = run(requests(&v, What::Ctan, helpers)).unwrap_err();
+            for m in [&a, &b, &c] {
+                assert!(e.contains(m.as_str()) && e.contains("it sent a broken archive"), "{e}");
+            }
+            assert_eq!(red_log.lock().unwrap().len(), 3, "no try beyond the three");
+            unchanged(&before, &v);
+            // with a run for the first mirror only, the second try cannot be made and the person is told why
+            let (red, _) = redirector(vec![a, b]);
+            pointed_at(Some(format!("{red}/macros/tuda-ci.zip")));
+            let (only, _, _d) = saying_broken("ctan-only");
+            let e = run(requests(&v, What::Ctan, vec![only])).unwrap_err();
+            pointed_at(None);
+            assert!(e.contains("another run"), "{e}");
+            unchanged(&before, &v);
+        }
     }
 }
 
@@ -651,85 +554,4 @@ fn github_addresses_and_references_are_checked() {
         assert!(parse_github("https://github.com/o/r", bad).is_err(), "{bad}");
     }
     assert_eq!(github_archive_url("o/r", "main"), "https://github.com/o/r/archive/main.tar.gz");
-}
-
-// spec: TEX-110
-#[test]
-fn tex_110_plain_templates_without_class_or_package_are_imported_with_the_images_they_name() {
-    use super::install::Handle;
-    use super::sets::sets_root;
-    use super::sets_tests::vault;
-    use crate::git::TreeLock;
-    use std::time::Duration;
-    let src = vault("imp-plain-src");
-    let put = |rel: &str, bytes: &[u8]| {
-        let path = src.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes).unwrap();
-    };
-    put("main.tex", b"\\graphicspath{{img/}}\n\\includegraphics[width=3cm]{hsh/Logo}\n\\includegraphics*{pic.png}\n\\includegraphics{sub/../secret.png}\n\\includegraphics{/etc/hostname}\n\\includegraphics{\\macro}\n");
-    put("hsh/Logo.pdf", b"%PDF-1.4");
-    put("img/pic.png", b"png");
-    put("img/unused.png", b"png");
-    put("secret.png", b"png");
-    let v = vault("imp-plain");
-    let req = Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), engine: None, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) };
-    let made = import(&req, &Handle::default(), &|| {}).unwrap();
-    let tex = sets_root(&v).join(&made.id).join("tex");
-    assert!(tex.join("main.tex").is_file(), "the .tex file is the template");
-    assert!(tex.join("hsh").join("Logo.pdf").is_file(), "a name without extension finds its file");
-    assert!(tex.join("img").join("pic.png").is_file(), "a name is also looked up in the folders of \\graphicspath");
-    assert!(!tex.join("img").join("unused.png").exists(), "an image that nothing names is left out");
-    assert!(!tex.join("secret.png").exists(), "a name with .. is not followed");
-    // nothing .tex, .cls or .sty at all is still refused
-    let empty = vault("imp-plain-none");
-    std::fs::write(empty.join("readme.md"), b"x").unwrap();
-    let req = Request { what: What::Local(empty.to_path_buf()), ..req };
-    assert!(import(&req, &Handle::default(), &|| {}).unwrap_err().contains("no class or package files"));
-}
-
-// spec: SEC-047, SEC-056, SEC-079
-#[test]
-fn sec_056_a_linked_templates_folder_gets_no_set_placed_behind_it() {
-    use super::install::Handle;
-    use super::sets_tests::vault;
-    use crate::git::TreeLock;
-    use std::time::Duration;
-    let src = vault("imp-link-src");
-    std::fs::write(src.join("main.tex"), b"\\documentclass{article}\n").unwrap();
-    let v = vault("imp-link");
-    let behind = vault("imp-link-behind");
-    if !crate::test_links::link_dir(&behind, &v.join("templates")) {
-        return;
-    }
-    let req = Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), engine: None, tree: TreeLock::default(), tree_wait: Duration::from_millis(200) };
-    assert!(import(&req, &Handle::default(), &|| {}).is_err());
-    assert_eq!(std::fs::read_dir(&*behind).unwrap().count(), 0, "nothing was made behind the link");
-}
-
-/// The real LuaLaTeX of the container, started as the sandbox of SEC-060 starts it: a read-only system, one writable folder.
-fn read_only_container_engine(work: &Path) -> crate::pdf::tex::engine::Engine {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tex-env/tex-env.sh");
-    let mut e = crate::pdf::tex::engine::Engine::new(crate::pdf::tex::engine::Kind::System, PathBuf::new());
-    e.wrapper = vec!["sh".into(), script.to_string_lossy().into_owned(), "exec-ro".into(), work.to_string_lossy().into_owned(), "--".into()];
-    e
-}
-
-// spec: TEX-112, SEC-060
-#[test]
-#[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
-fn tex_env_tex_112_docstrip_runs_in_a_read_only_container_with_a_private_font_cache() {
-    use crate::pdf::tex::install::Handle;
-    crate::env_lock::hold();
-    // the folder the container mounts: the sources and the scratch folder of docstrip are in it, nothing else is writable
-    let root = crate::fsutil::private_temp_root("shale-tex").unwrap();
-    let work = test_dir::TestDir::new_in(&root, "docstrip-ro");
-    let (src, scratch) = (work.join("src"), work.join("docstrip"));
-    std::fs::create_dir_all(&src).unwrap();
-    std::fs::write(src.join("t.ins"), "\\input docstrip.tex\n\\keepsilent\n\\generate{\\file{t.sty}{\\from{t.dtx}{package}}}\n\\endbatchfile\n").unwrap();
-    std::fs::write(src.join("t.dtx"), "% \\iffalse\n%<*package>\n\\ProvidesPackage{t}[2026/01/01 test]\n%</package>\n% \\fi\n").unwrap();
-    docstrip(&read_only_container_engine(&work), "lualatex", &Handle::default(), &src, &scratch, "t.ins").unwrap_or_else(|e| panic!("docstrip failed in the read-only container: {e}"));
-    let sty = std::fs::read_to_string(src.join("t.sty")).expect("docstrip made t.sty");
-    assert!(sty.contains("\\ProvidesPackage{t}"), "{sty}");
-    assert!(scratch.join("var").is_dir() && scratch.join("tmp").is_dir(), "the private folders were made");
 }

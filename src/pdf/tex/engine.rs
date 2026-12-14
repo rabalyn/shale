@@ -2,11 +2,11 @@
 //! Shale installs itself (`install.rs`, TEX-002). Detection runs programs (a probe document, `biber`,
 //! `kpsewhich`), so it belongs in a background job and never in a frame.
 
-use super::compile::WorkDir;
-use super::proc;
 use super::tool_policy::{self, Tool};
 pub use crate::exe_paths::{exe_name, find_in_path, folder_bytes, path_with};
+use crate::proc_run as proc;
 use crate::sandbox::Policy;
+use crate::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -79,8 +79,12 @@ pub struct Engine {
     pub kernel: String,
     /// The TeX Live packages (of `assets/tex/packages.txt`) whose files it lacks.
     pub missing: Vec<String>,
+    /// The TeX trees the add-on's sandbox may read for this TeX ([`super::confine::tex_trees`]), asked of `kpsewhich` by the look for the TeX, so that making a compile runs no
+    /// program (EXT-268).
+    pub tex_trees: Vec<String>,
     /// Whether the compile runs the programs in the sandbox of the system where there is one (SEC-037). Off in
     /// a test build unless a test turns it on: the stand-ins of the tests keep their notes outside the work folder.
+    #[cfg(test)]
     pub confine: bool,
     /// Tests: the programs run through this command (the TeX of the container, `tex-env.sh exec`).
     #[cfg(test)]
@@ -95,8 +99,10 @@ impl Engine {
             bin_dir,
             kernel: String::new(),
             missing: vec![],
-            // pattern-ok: a deliberate seam: a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see confined_command)
-            confine: !cfg!(test),
+            tex_trees: vec![],
+            // a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see `start`)
+            #[cfg(test)]
+            confine: false,
             #[cfg(test)]
             wrapper: vec![],
         }
@@ -108,15 +114,8 @@ impl Engine {
         self.bin_dir.parent().filter(|p| p.file_name().is_some_and(|n| n == "bin")).and_then(Path::parent).map(Path::to_path_buf)
     }
 
-    /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX:
-    /// no shell, the engine's folder first in `PATH` so that programs find each other, and in the sandbox of the system
-    /// (SEC-060) that reads the system and the TeX trees, writes nothing and has no network. A program that writes
-    /// or connects is started with [`Engine::tool`].
-    pub fn command(&self, program: &str) -> Command {
-        self.tool(program, &Tool::default())
-    }
-
-    /// Like [`Engine::command`], with the folders it writes in and the ports it connects to (SEC-060).
+    /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX: no shell, the engine's folder first in `PATH` so that programs find each
+    /// other, and in the sandbox of the system (SEC-060) that reads the system and the TeX trees, with the folders `tool` writes in and the ports it connects to.
     pub fn tool(&self, program: &str, tool: &Tool) -> Command {
         let policy = tool_policy::engine_tool(self, tool, crate::userdirs::home_dir().as_deref());
         let mut c = self.start(program, &policy);
@@ -124,11 +123,6 @@ impl Engine {
             c.env("TMPDIR", tmp).env("TEMP", tmp).env("TMP", tmp);
         }
         c
-    }
-
-    /// Like [`Engine::command`], inside the sandbox of `policy` (SEC-037, SEC-060).
-    pub fn confined_command(&self, program: &str, policy: &Policy) -> Command {
-        self.start(program, policy)
     }
 
     fn start(&self, program: &str, policy: &Policy) -> Command {
@@ -339,6 +333,8 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     }
     // the packages
     engine.missing = missing_in(&engine, work.path())?;
+    // where the add-on's helper may read the TeX trees: asked here, in the job, and not when a compile is made
+    engine.tex_trees = super::confine::tex_trees(&engine, work.path());
     Ok(engine)
 }
 

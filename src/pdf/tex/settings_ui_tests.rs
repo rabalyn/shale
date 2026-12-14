@@ -40,6 +40,10 @@ impl T {
         // the window opens the first note of the vault; these tests start on a note without words that the checks look for
         app.open(std::path::Path::new("Blank.md"), false);
         app.tex.detection = Some(detection);
+        // the LaTeX add-on is there (the helper of the add-on in process, on the fake TeX of the test) and the window does not look at the add-ons: a test of the missing add-on says so
+        let data = app.tex.data.clone().expect("the test data folder");
+        app.tex.latex = Ok(super::test_addon::addon(&data));
+        app.tex.latex_fixed = true;
         // the guided setup does not open by itself unless a test asks for it (TEX-017)
         app.vdata.state.latex_export.setup_seen = true;
         app.open_settings(SettingsTab::Latex);
@@ -466,4 +470,24 @@ fn the_look_for_tex_is_a_task_that_ends_with_the_look_and_never_runs_twice() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(t.app.tex.detection.is_some() && !t.app.busy.is_running(&TEX_PROBE), "the task is gone when the answer is in");
+}
+
+// spec: EXT-275
+#[test]
+fn ext_275_settings_latex_shows_the_note_of_the_missing_add_on_and_turns_the_test_and_the_test_page_off() {
+    let mut t = T::new("no-addon-settings", found(Ok(good(Kind::System, &[])), Err("not installed"), None));
+    assert!(!t.shows("need the LaTeX add-on"), "no note while the add-on is there");
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
+    // the test compile needs the add-on: nothing starts
+    t.click("Test");
+    assert!(t.app.tex.task.is_none(), "no job was started");
+    // an add-on that is installed and switched off: the other words
+    t.app.tex.latex = super::export_ui_tests::no_add_on(true);
+    assert!(t.shows("which is switched off"), "{:?}", t.painted());
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    // the button of the note asks the window to open the page of the add-on
+    t.click("Click here to open the install and setup of LaTeX");
+    t.hl.frames(&mut t.app, 3);
+    assert!(t.app.tex.open_addon_asked.is_none(), "the window took the request");
 }

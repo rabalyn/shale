@@ -699,9 +699,35 @@ fn tpl_092_the_created_and_modified_of_the_template_are_never_copied() {
 fn tpl_092_a_capture_into_a_new_note_keeps_its_properties_as_before() {
     let mut w = W::new("props-new-note", &[("templates/notes/Meeting.md", NEW_WITH_PROPS), ("Host.md", HOST)]);
     w.capture("n", &["Standup"]);
-    assert!(w.shown().is_some_and(|t| t.starts_with("---\n") && t.contains("tags: [meeting]")), "the new note's text keeps its properties");
+    assert!(w.shown().is_some_and(|t| !t.contains("---") && !t.contains("tags: [meeting]")), "the window does not show the front matter (TPL-093)");
     w.click_text("Done");
     w.settle();
     let (front, body) = w.parts("Standup.md");
     assert!(front.contains("tags: [meeting]") && body.contains("Notes"), "{front:?} {body:?}");
+}
+
+// spec: TPL-095
+#[test]
+fn tpl_095_a_new_note_capture_hides_its_front_matter_and_writes_it_unchanged_in_front_of_the_text() {
+    let mut w = W::new("hidden-front", &[("templates/notes/Meeting.md", NEW_WITH_PROPS)]);
+    w.capture("n", &["Standup"]);
+    w.type_text(" typed");
+    w.click_text("Done");
+    w.settle();
+    let note = w.read("Standup.md");
+    assert!(note.starts_with("---\n") && note.contains("tags: [meeting]\n---\n"), "the front matter is written as the template has it: {note:?}");
+    assert!(note.contains("typed"), "what was typed is in the body: {note:?}");
+    assert_eq!(note.matches("---\n").count(), 2, "the front matter once: {note:?}");
+}
+
+// spec: TPL-093
+#[test]
+fn tpl_093_the_question_of_a_template_is_the_title_of_the_window() {
+    let mut w = W::new("question-title", &[("templates/notes/Todo.md", TODO)]);
+    w.app.capture_open();
+    w.hl.frames(&mut w.app, 3);
+    w.type_text("t");
+    assert!(w.asking());
+    assert!(w.painted("What"), "the question is the title: {:?}", w.hl.text);
+    assert!(!w.painted("Command palette"), "{:?}", w.hl.text);
 }

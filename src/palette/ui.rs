@@ -57,6 +57,14 @@ impl Active {
         }
     }
 
+    /// The title of the box while the step is asked (TPL-093): the header of a merge question, else the question itself.
+    pub(crate) fn title(&self) -> String {
+        match &self.step {
+            Step::Choice { header, .. } if !header.is_empty() => header.clone(),
+            step => step.label().to_string(),
+        }
+    }
+
     /// The labels of [`Active::lines`] (tests).
     #[cfg(test)]
     pub(crate) fn lines_for_test(&self, text: &str) -> Vec<String> {
@@ -154,7 +162,8 @@ pub fn show(ctx: &Context, p: &mut Palette, keymap: &Keymap, setup: Option<Setup
     let mut open = p.open.take()?;
     let mut outcome = Outcome::Stay;
     let mut lines = vec![];
-    let resp = Dialog::new("command-palette", crate::i18n::tr("palette-title")).width(560.0).show(ctx, |ui| {
+    let title = open.step.as_ref().map_or_else(|| crate::i18n::tr("palette-title"), Active::title);
+    let resp = Dialog::new("command-palette", title).width(560.0).show(ctx, |ui| {
         let (o, l) = body(ui, p, &mut open, keymap, setup);
         (outcome, lines) = (o, l);
     });
@@ -294,12 +303,10 @@ fn open_planner(open: &mut Open) -> bool {
 /// "as of" (PAL-042).
 fn step_header(ui: &mut Ui, open: &Open) {
     let Some(a) = &open.step else { return };
-    if let Step::Choice { header, .. } = &a.step {
-        if !header.is_empty() {
-            theme::hint(ui, header.clone());
-        }
+    // the title of the box is the header of a merge question or else the question (TPL-093); the question is said once
+    if matches!(&a.step, Step::Choice { header, .. } if !header.is_empty()) {
+        ui.label(egui::RichText::new(a.step.label()).strong());
     }
-    ui.label(egui::RichText::new(a.step.label()).strong());
     match &a.step {
         Step::Person { picked, .. } => {
             theme::hint(ui, if picked.is_empty() { crate::i18n::tr("palette-person-none") } else { crate::i18n::tr_args("palette-person-picked", &[("names", picked.join(", ").as_str())]) });

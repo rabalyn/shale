@@ -14,6 +14,7 @@ pub mod look;
 mod package;
 mod reference;
 mod thesis;
+mod webp;
 mod xml;
 
 #[cfg(test)]
@@ -25,9 +26,9 @@ mod schema_check;
 #[cfg(test)]
 mod thesis_tests;
 
-use crate::pdf::tex::compile::WorkDir;
-use crate::pdf::tex::proc::{self, Ending};
+use crate::proc_run::{self, Ending};
 use crate::vault::{rel_to_string, Vault};
+use crate::work_dir::WorkDir;
 pub use look::PrintLook;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -303,7 +304,7 @@ impl Job {
 }
 
 /// What pandoc's ending says about a run that has not succeeded; `Ok` for one that has.
-fn ended(run: &proc::Run, timeout: Duration) -> Result<(), String> {
+fn ended(run: &proc_run::Run, timeout: Duration) -> Result<(), String> {
     match run.ending {
         Ending::Exited(Some(0)) => Ok(()),
         Ending::TimedOut => Err(format!("pandoc needed more than {} seconds and was stopped", timeout.as_secs_f64())),
@@ -341,20 +342,23 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     let width = reference::text_width(&template, &job.look);
     // the diagrams of the note as pictures of the work folder (MERM-013), then the text pandoc reads
     let note = diagram::embed(&note, &job.note, &work, width, &mut outside, &job.web_warnings);
+    // the WebP pictures as PNG files of the work folder, which pandoc searches before the vault (DOCX-025)
+    let note = webp::as_png(&note, &job.root, &work);
     write("note.md", note.as_bytes())?;
     // the vault for its pictures (vetted by the filter, SEC-038), the folder of the web pictures Shale wrote, and the work folder, the only one pandoc writes in (SEC-060)
     let home = work.path().join("home");
     std::fs::create_dir(&home).map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let policy = crate::sandbox::policies::pandoc_export(&job.pandoc, &job.root, &[crate::web_images::job_dir()], work.path(), job.timeout);
+    let resources = std::env::join_paths([work.path(), job.root.as_path()]).unwrap_or_else(|_| job.root.clone().into_os_string());
     let setup = |cmd: &mut std::process::Command| {
         crate::sandbox::policies::private_home(cmd, &home);
-        cmd.args(args(&work.path().join("note.md"), &work.path().join("filter.lua"), &job.root, &work.path().join("reference.docx"), width, &out, job.toc)).current_dir(work.path());
+        cmd.args(args(&work.path().join("note.md"), &work.path().join("filter.lua"), Path::new(&resources), &work.path().join("reference.docx"), width, &out, job.toc)).current_dir(work.path());
         cmd.args(media_args(&outside));
         if let Some(t) = &job.thesis {
             cmd.args(thesis::args(t, work.path()));
         }
     };
-    let run = crate::pandoc_limit::run(&job.pandoc, &policy, setup, |cmd| proc::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
+    let run = crate::pandoc_limit::run(&job.pandoc, &policy, setup, |cmd| proc_run::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
     ended(&run, job.timeout)?;
     let made = crate::fsutil::read(&out).map_err(|e| format!("pandoc made no file: {e}"))?;
     finish::finish(&made, &job.look)

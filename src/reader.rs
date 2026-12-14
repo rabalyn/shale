@@ -266,6 +266,7 @@ fn inline_note_spans(text: &str, notes: &markdown::Footnotes) -> Vec<(LinkSpan, 
                     alias: Some(n.number.to_string()),
                     embed: false,
                     markdown_style: false,
+                    title: None,
                 },
                 true,
             )
@@ -277,7 +278,7 @@ const FOOT_REF: &str = "\u{1}footnote-reference";
 const FOOT_DEF: &str = "\u{1}footnote-definition";
 
 fn footnote_span(range: Range<usize>, label: &str, kind: Foot) -> LinkSpan {
-    LinkSpan { target_range: range.clone(), range, target: label.to_string(), heading: Some(if kind == Foot::Reference { FOOT_REF } else { FOOT_DEF }.to_string()), alias: None, embed: false, markdown_style: false }
+    LinkSpan { target_range: range.clone(), range, target: label.to_string(), heading: Some(if kind == Foot::Reference { FOOT_REF } else { FOOT_DEF }.to_string()), alias: None, embed: false, markdown_style: false, title: None }
 }
 
 /// The footnote a link span of [`inline_painted`] stands for: what it is and its label.
@@ -506,7 +507,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
     };
     // web links ride along as link spans whose target is the URL
     let web: Vec<(LinkSpan, bool)> =
-        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true }, true)).collect();
+        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true, title: None }, true)).collect();
     let b = line.as_bytes();
     let mut i = 0;
     // the text appended since the last look and the colours it was given

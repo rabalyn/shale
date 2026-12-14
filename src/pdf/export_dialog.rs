@@ -104,6 +104,10 @@ pub struct ExportDialog {
     /// What the note's own `numbered-headings:` says, for the dialog of a single note: it decides the numbering of the note, whatever the setting says
     /// (a book's is not read, BOOK-006); none for a folder, a board and a note that has no such property (BOOK-033)
     pub numbering_property: Option<bool>,
+    /// what the dialog says before the export about the book properties of the note or the folder (BOOK-034, BOOK-035); the window fills it
+    pub book_warnings: Vec<crate::pdf::book::Warning>,
+    /// the button "Make it the folder's note" of a warning was pressed: the note to mark with `folder-note: true` (BOOK-034), for the window to write
+    pub folder_note_asked: Option<PathBuf>,
     /// screen rect of every control (used by the UI tests)
     pub rects: Vec<(String, Rect)>,
 }
@@ -231,6 +235,8 @@ impl ExportDialog {
             open_addon_asked: None,
             open_setting_asked: None,
             numbering_property: None,
+            book_warnings: Vec::new(),
+            folder_note_asked: None,
             rects: vec![],
         }
     }
@@ -366,6 +372,20 @@ fn top_notes(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui::Ri
         note_book_choice(ui, d, &nb, muted, rec);
     }
     numbering_note(ui, d, muted, rec);
+    book_warnings(ui, d, rec);
+}
+
+/// A line for every warning about the book properties of the note or the folder; the one about a note that is not its folder's note has the
+/// button that marks it as the folder note (BOOK-034, BOOK-035).
+fn book_warnings(ui: &mut Ui, d: &mut ExportDialog, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
+    for (n, w) in d.book_warnings.clone().iter().enumerate() {
+        rec(&format!("book-warning:{n}"), crate::theme::problem(ui, w.text()));
+        if let crate::pdf::book::Warning::NotFolderNote { note, .. } = w {
+            if rec(&format!("book-warning:{n}:folder-note"), crate::clickable::pointer(ui.button("Make it the folder's note"))).on_hover_text("Adds folder-note: true to the note").clicked() {
+                d.folder_note_asked = Some(note.clone());
+            }
+        }
+    }
 }
 
 /// The id of the setting "Number headings" in the table of the settings (CFG-042).
@@ -453,19 +473,27 @@ fn typst_choices(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> egui
 /// switched on without the click, and the export stays off until the add-on is there.
 fn engine_note(ui: &mut Ui, d: &mut ExportDialog, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
     let Some(missing) = d.typst_missing.clone() else { return };
-    let args = [("name", missing.name.as_str())];
+    if engine_note_row(ui, &missing, "typst-addon", false, rec) {
+        d.open_addon_asked = Some(missing.addon);
+    }
+}
+
+/// The note of an engine add-on that is missing (`note`) and its button, whose control is recorded as `id`; whether the button was pressed. The words are the ones of EXT-187
+/// with the add-on's name: `latex` says that it is the note of the LaTeX add-on, which Typst's words do not fit (EXT-275).
+pub fn engine_note_row(ui: &mut Ui, note: &EngineNote, id: &str, latex: bool, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) -> bool {
+    let args = [("name", note.name.as_str())];
     // (the keys are written out where they are asked for: tests/i18n_keys.rs reads them there)
-    let (note, button) = if missing.off {
-        (crate::i18n::tr_args("engine-off-note", &args), crate::i18n::tr_args("engine-off-button", &args))
-    } else {
-        (crate::i18n::tr_args("engine-missing-note", &args), crate::i18n::tr_args("engine-missing-button", &args))
+    let (text, button) = match (note.off, latex) {
+        (true, false) => (crate::i18n::tr_args("engine-off-note", &args), crate::i18n::tr_args("engine-off-button", &args)),
+        (false, false) => (crate::i18n::tr_args("engine-missing-note", &args), crate::i18n::tr_args("engine-missing-button", &args)),
+        (true, true) => (crate::i18n::tr_args("latex-off-note", &args), crate::i18n::tr_args("engine-off-button", &args)),
+        (false, true) => (crate::i18n::tr_args("latex-missing-note", &args), crate::i18n::tr_args("engine-missing-button", &args)),
     };
     ui.horizontal_wrapped(|ui| {
-        crate::theme::problem(ui, note);
-        if rec("typst-addon", crate::clickable::pointer(ui.button(button))).clicked() {
-            d.open_addon_asked = Some(missing.addon.clone());
-        }
-    });
+        crate::theme::problem(ui, text);
+        rec(id, crate::clickable::pointer(ui.button(button))).clicked()
+    })
+    .inner
 }
 
 /// The lines under the template list for a template of the catalogue (TYP-012): what it is, what installing it downloads and the button;
@@ -815,6 +843,21 @@ mod tests {
         fn click(&mut self, d: &mut ExportDialog, key: &str) {
             let r = d.rects.iter().find(|(k, _)| k == key).map(|r| r.1).unwrap_or_else(|| panic!("no control {key}: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>()));
             self.click_at(d, r.center());
+        }
+        /// Press at `from`, move to `to` in steps and release there: the drag of a handle.
+        fn drag(&mut self, d: &mut ExportDialog, from: Pos2, to: Pos2) {
+            let b = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(d, vec![Event::PointerMoved(from)]);
+            self.frame(d, vec![b(from, true)]);
+            for i in 1..=4 {
+                self.frame(d, vec![Event::PointerMoved(from + (to - from) * (i as f32 / 4.0))]);
+            }
+            self.frame(d, vec![b(to, false)]);
+            self.frame(d, vec![]);
+        }
+        fn key(&mut self, d: &mut ExportDialog, key: egui::Key, modifiers: Modifiers) {
+            self.frame(d, vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+            self.frame(d, vec![]);
         }
         fn click_at(&mut self, d: &mut ExportDialog, p: Pos2) {
             let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
@@ -1187,6 +1230,124 @@ mod tests {
         h.frame(&mut d, vec![]);
         h.frame(&mut d, vec![]);
         assert!(!has(&d, "include-books"));
+    }
+
+    /// The dialog of the folder `dir` of the vault, with its warnings as the window makes them.
+    fn folder_dialog(vault: &crate::vault::Vault, dir: &str, busy: &Busy) -> ExportDialog {
+        let mut d = ExportDialog::new(PathBuf::from(dir), false, dir.into(), ExportOptions::for_note(), PathBuf::from("/tmp/g.pdf")).with_book(BookExport::new(vault, std::path::Path::new(dir), busy));
+        d.book_warnings = crate::pdf::book::warnings(vault, std::path::Path::new(dir), None);
+        d
+    }
+
+    fn write_files(tag: &str, files: &[(&str, &str)]) -> test_dir::TestDir {
+        let dir = test_dir::TestDir::new(tag);
+        for (name, text) in files {
+            std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        dir
+    }
+
+    // spec: BOOK-034, BOOK-035
+    #[test]
+    fn book_034_the_dialog_has_a_line_for_a_note_that_is_not_its_folders_note_with_a_button_and_one_for_a_missing_bibliography() {
+        let note = "261213_Abschlussarbeit (HsH).md";
+        let dir = write_files(
+            "dialog-folder-note",
+            &[
+                ("T/261213_Abschlussarbeit (HsH).md", "---\norder: [01 Einleitung]\n---\nx\n"),
+                ("T/01 Einleitung.md", "# a\n"),
+                ("U/U.md", "---\nbibliography: refs.bib\n---\nx\n"),
+                ("U/a.md", "# a\n"),
+                ("U/literatur.bib", "@book{a, title = {A}}\n"),
+                ("V/V.md", "x\n"),
+                ("V/a.md", "# a\n"),
+            ],
+        );
+        let vault = crate::vault::Vault::open(&dir).unwrap();
+        let busy = Busy::default();
+        let has = |d: &ExportDialog, key: &str| d.rects.iter().any(|r| r.0 == key);
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
+        // the folder's dialog
+        let mut d = folder_dialog(&vault, "T", &busy);
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(has(&d, "book-warning:0") && has(&d, "book-warning:0:folder-note") && !has(&d, "book-warning:1"), "{:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+        h.click(&mut d, "book-warning:0:folder-note");
+        assert_eq!(d.folder_note_asked.take(), Some(PathBuf::from("T").join(note)), "the window is told which note to mark");
+        // the note's dialog says the same
+        let mut n = ExportDialog::new(PathBuf::from("T").join(note), false, "n".into(), ExportOptions::for_note(), PathBuf::from("/tmp/n.pdf"));
+        n.book_warnings = crate::pdf::book::warnings(&vault, std::path::Path::new("T"), Some(&PathBuf::from("T").join(note)));
+        h.frame(&mut n, vec![]);
+        h.frame(&mut n, vec![]);
+        assert!(has(&n, "book-warning:0:folder-note"));
+        // a bibliography without its file: a line that names the .bib files, no button
+        let mut d = folder_dialog(&vault, "U", &busy);
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(has(&d, "book-warning:0") && !has(&d, "book-warning:0:folder-note"));
+        assert_eq!(d.book_warnings[0].text(), "The bibliography “refs.bib” is not a file of the vault. The .bib files here: literatur.bib.");
+        // nothing to say: no line
+        let mut d = folder_dialog(&vault, "V", &busy);
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(d.book_warnings.is_empty() && !has(&d, "book-warning:0"));
+    }
+
+    // spec: BOOK-037, BOOK-038
+    #[test]
+    fn book_037_dragging_a_handle_and_alt_up_move_a_line_among_its_siblings_and_the_export_follows() {
+        let dir = write_files(
+            "dialog-order",
+            &[("B/index.md", "x\n"), ("B/a.md", "# a\n"), ("B/b.md", "# b\n"), ("B/c.md", "# c\n"), ("B/Hidden.md", "---\nexport: false\n---\nh\n"), ("B/Sub/Sub.md", "x\n"), ("B/Sub/s1.md", "# s1\n"), ("B/Sub/s2.md", "# s2\n")],
+        );
+        let vault = crate::vault::Vault::open(&dir).unwrap();
+        let busy = Busy::default();
+        let mut d = folder_dialog(&vault, "B", &busy);
+        let mut h = H { ctx: egui::Context::default(), t: 0.0, last: DialogResult::Open };
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        h.click(&mut d, "order");
+        let titles = |d: &ExportDialog| d.book.as_ref().unwrap().plan.as_ref().unwrap().lines().iter().map(|l| format!("{}{}", l.number.clone().unwrap_or_else(|| "-".into()), l.title)).collect::<Vec<_>>();
+        let center = |d: &ExportDialog, key: &str| d.rects.iter().find(|r| r.0 == key).unwrap_or_else(|| panic!("no {key}")).1.center();
+        assert_eq!(titles(&d), ["1a", "2b", "3c", "-Hidden", "4Sub", "4.1s1", "4.2s2"]);
+        assert!(!d.book.as_ref().unwrap().order_changed() && !d.rects.iter().any(|r| r.0 == "order-save"), "nothing moved, nothing to save");
+        // the handle of c dragged onto a
+        let (from, to) = (center(&d, "order:2:grip"), center(&d, "order:0"));
+        h.drag(&mut d, from, to);
+        assert_eq!(titles(&d), ["1c", "2a", "3b", "-Hidden", "4Sub", "4.1s1", "4.2s2"], "the numbers follow at once");
+        assert!(d.book.as_ref().unwrap().order_changed());
+        let order = d.book.as_ref().unwrap().order.clone();
+        assert_eq!(order.0[std::path::Path::new("B")], ["c", "a", "b", "Hidden", "Sub"]);
+        // what the export reads is the plan of the folder with that order
+        let plan = crate::pdf::book::plan_ordered(&vault, std::path::Path::new("B"), false, &order).unwrap();
+        assert_eq!(&plan, d.book.as_ref().unwrap().plan.as_ref().unwrap());
+        // a line is not moved into another folder: s1 dropped on a stays where it is
+        let (from, to) = (center(&d, "order:5:grip"), center(&d, "order:1"));
+        h.drag(&mut d, from, to);
+        assert_eq!(titles(&d), ["1c", "2a", "3b", "-Hidden", "4Sub", "4.1s1", "4.2s2"]);
+        // Alt+Up on the selected line: b moves above a; Alt+Down on Hidden (left out, greyed) moves it down
+        h.click(&mut d, "order:2");
+        h.key(&mut d, egui::Key::ArrowUp, Modifiers::ALT);
+        assert_eq!(titles(&d), ["1c", "2b", "3a", "-Hidden", "4Sub", "4.1s1", "4.2s2"]);
+        h.click(&mut d, "order:3");
+        h.key(&mut d, egui::Key::ArrowDown, Modifiers::ALT);
+        assert_eq!(titles(&d), ["1c", "2b", "3a", "4Sub", "4.1s1", "4.2s2", "-Hidden"], "its place is part of the order");
+        // the top line cannot go further up
+        h.click(&mut d, "order:0");
+        h.key(&mut d, egui::Key::ArrowUp, Modifiers::ALT);
+        assert_eq!(titles(&d)[0], "1c");
+        // a part moves among its siblings, its chapters with it
+        h.click(&mut d, "order:3");
+        h.key(&mut d, egui::Key::ArrowUp, Modifiers::ALT);
+        assert_eq!(titles(&d), ["1c", "2b", "3Sub", "3.1s1", "3.2s2", "4a", "-Hidden"]);
+        // Save and Reset are there while the order differs; Save asks the window, Reset goes back
+        assert!(d.rects.iter().any(|r| r.0 == "order-save"));
+        h.click(&mut d, "order-save");
+        assert!(d.book.as_ref().unwrap().save_order_asked);
+        h.click(&mut d, "order-reset");
+        assert_eq!(titles(&d), ["1a", "2b", "3c", "-Hidden", "4Sub", "4.1s1", "4.2s2"]);
+        assert!(!d.book.as_ref().unwrap().order_changed() && !d.rects.iter().any(|r| r.0 == "order-save"));
     }
 
     // spec: JOB-005, JOB-010, JOB-017

@@ -7,7 +7,7 @@
 //! * [`VaultTargets`]: the targets of a vault and the plan of a run.
 
 use crate::markdown;
-use crate::pdf::blocks::{self, Block, Item, ListLine, QuoteLine};
+use crate::pdf::blocks::{self, Block, Item, ListLine, ParaLine, QuoteLine};
 use crate::vault::{rel_to_string, FileKind, Shown, Vault};
 use shale_source_protocol::doc::{Align, Block as B, Cell, Definition, Doc, FileRef, Footnote, Inline, ListItem, PropValue, Property, Row, DOC_VERSION};
 use std::collections::{HashMap, HashSet};
@@ -98,26 +98,7 @@ struct Ctx<'a> {
     used: Vec<String>,
     opened: HashSet<String>,
     files: Vec<FileRef>,
-    /// the lines of the note that end with two spaces: a hard line break
-    hard: HashSet<String>,
     diagrams: u32,
-    /// the titles of the pictures `![alt](target "title")` of the note, by target: the core's block parser keeps a picture alone on its line without its title
-    titles: HashMap<String, String>,
-}
-
-/// The titles of the pictures of a note, by target (the first title of a target wins).
-fn picture_titles(text: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for line in text.lines() {
-        let mut rest = line;
-        while let Some(at) = rest.find("](") {
-            rest = &rest[at + 2..];
-            if let Some((src, Some(title), _)) = split_target(rest) {
-                out.entry(src.to_string()).or_insert(title);
-            }
-        }
-    }
-    out
 }
 
 /// Pushes text, joining it to the text before it.
@@ -190,12 +171,12 @@ impl Ctx<'_> {
 
     fn embed_inline(&mut self, link: &markdown::LinkSpan) -> Inline {
         if link.target.starts_with("http://") || link.target.starts_with("https://") {
-            return Inline::Embed { key: String::new(), url: Some(link.target.clone()), alt: String::new(), title: String::new(), width: None };
+            return Inline::Embed { key: String::new(), url: Some(link.target.clone()), alt: String::new(), title: link.title.clone().unwrap_or_default(), width: None };
         }
         if let Some(f) = self.file(&link.target) {
             let (alt, width) = split_alias(link.alias.as_deref());
             return if f.image {
-                Inline::Embed { key: f.key, url: None, alt, title: String::new(), width }
+                Inline::Embed { key: f.key, url: None, alt, title: link.title.clone().unwrap_or_default(), width }
             } else {
                 Inline::Link { key: Some(f.key), url: None, colour: None, anchor: None, content: vec![Inline::Text { text: link.display() }] }
             };
@@ -301,11 +282,11 @@ impl Ctx<'_> {
 
     // ------------------------------------------------------------ blocks
 
-    fn paragraph(&mut self, lines: &[&str]) -> B {
+    fn paragraph(&mut self, lines: &[(&str, bool)]) -> B {
         let mut content: Vec<Inline> = Vec::new();
-        for (k, line) in lines.iter().enumerate() {
+        for (k, (line, marked)) in lines.iter().enumerate() {
             let backslash = line.ends_with('\\') && !line.ends_with("\\\\");
-            let hard = k + 1 < lines.len() && (backslash || self.hard.contains(*line));
+            let hard = k + 1 < lines.len() && (backslash || *marked);
             let shown = if backslash { line.trim_end_matches('\\').trim_end() } else { *line };
             content.extend(self.inlines(shown));
             if k + 1 < lines.len() {
@@ -316,16 +297,16 @@ impl Ctx<'_> {
     }
 
     /// `Term` and `: definition` lines as a definition list; a line that is neither is a paragraph.
-    fn definitions(&mut self, lines: &[String], out: &mut Vec<B>) {
+    fn definitions(&mut self, lines: &[ParaLine], out: &mut Vec<B>) {
         let mut items: Vec<Definition> = Vec::new();
-        for (i, line) in lines.iter().enumerate() {
+        for (i, line) in lines.iter().map(|l| l.text.as_str()).enumerate() {
             if let Some(d) = line.strip_prefix(": ") {
                 let blocks = vec![B::Paragraph { content: self.inlines(d) }];
                 match items.last_mut() {
                     Some(item) => item.definitions.push(blocks),
                     None => out.push(B::Paragraph { content: self.inlines(line) }),
                 }
-            } else if lines.get(i + 1).is_some_and(|n| n.starts_with(": ")) {
+            } else if lines.get(i + 1).is_some_and(|n| n.text.starts_with(": ")) {
                 items.push(Definition { term: self.inlines(line), definitions: Vec::new() });
             } else {
                 if !items.is_empty() {
@@ -339,20 +320,20 @@ impl Ctx<'_> {
         }
     }
 
-    fn para(&mut self, lines: &[String], out: &mut Vec<B>) {
+    fn para(&mut self, lines: &[ParaLine], out: &mut Vec<B>) {
         if lines.is_empty() {
             return;
         }
-        if !lines[0].starts_with(": ") && lines.iter().skip(1).any(|l| l.starts_with(": ")) {
+        if !lines[0].text.starts_with(": ") && lines.iter().skip(1).any(|l| l.text.starts_with(": ")) {
             return self.definitions(lines, out);
         }
-        let mut text: Vec<&str> = Vec::new();
+        let mut text: Vec<(&str, bool)> = Vec::new();
         let mut i = 0;
         while i < lines.len() {
-            let line = lines[i].as_str();
+            let line = lines[i].text.as_str();
             // a picture alone on its line with an italic line below it is a figure with that caption
             if let Some((Inline::Embed { key, url, alt, title, .. }, _)) = self.picture(line).filter(|(_, used)| *used == line.len()) {
-                if let Some(c) = lines.get(i + 1).and_then(|l| italic_only(l)) {
+                if let Some(c) = lines.get(i + 1).and_then(|l| italic_only(&l.text)) {
                     if !text.is_empty() {
                         out.push(self.paragraph(&text));
                         text.clear();
@@ -363,7 +344,7 @@ impl Ctx<'_> {
                     continue;
                 }
             }
-            text.push(line);
+            text.push((line, lines[i].hard));
             i += 1;
         }
         if !text.is_empty() {
@@ -373,7 +354,7 @@ impl Ctx<'_> {
 
     fn quote(&mut self, lines: &[QuoteLine], depth: usize) -> Vec<B> {
         let mut out = Vec::new();
-        let mut text: Vec<&str> = Vec::new();
+        let mut text: Vec<(&str, bool)> = Vec::new();
         let mut i = 0;
         while i < lines.len() {
             let l = &lines[i];
@@ -391,7 +372,7 @@ impl Ctx<'_> {
                     out.push(self.paragraph(&std::mem::take(&mut text)));
                 }
             } else {
-                text.push(l.text.as_str());
+                text.push((l.text.as_str(), false));
             }
             i += 1;
         }
@@ -448,10 +429,7 @@ impl Ctx<'_> {
 
     /// An embed alone on its line: a picture is a figure (with the caption lines that follow), a file a link, a pushed note an include.
     fn embed_block(&mut self, link: &markdown::LinkSpan) -> B {
-        if let Inline::Embed { key, url, alt, mut title, width } = self.embed_inline(link) {
-            if title.is_empty() && link.markdown_style {
-                title = self.titles.get(&link.target).cloned().unwrap_or_default();
-            }
+        if let Inline::Embed { key, url, alt, title, width } = self.embed_inline(link) {
             return B::Figure { key, url, alt, title, caption: Vec::new(), width };
         }
         if self.t.file(&link.target).is_none() && link.heading.is_none() {
@@ -496,7 +474,7 @@ impl Ctx<'_> {
                     let mut b = self.embed_block(link);
                     // an italic line directly below a picture is its caption
                     if let (B::Figure { caption, .. }, Some(Node { block: Block::Para(lines), .. })) = (&mut b, nodes.get(at + 1)) {
-                        if let Some(c) = lines.first().and_then(|l| italic_only(l)) {
+                        if let Some(c) = lines.first().and_then(|l| italic_only(&l.text)) {
                             *caption = self.inlines(c);
                             skip_caption = true;
                         }
@@ -594,8 +572,7 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
     let parsed = blocks::parse_anchored(text, &Default::default());
     let fm = markdown::front_matter_values(text);
     let nodes = tag(&crate::callout::model::find(text), parsed);
-    let hard: HashSet<String> = text.lines().filter(|l| l.ends_with("  ") && !l.trim().is_empty()).map(|l| l.trim().to_string()).collect();
-    let mut cx = Ctx { t: targets, warnings: Vec::new(), notes: blocks::footnote_texts(text), used: Vec::new(), opened: HashSet::new(), files: Vec::new(), hard, diagrams: 0, titles: picture_titles(text) };
+    let mut cx = Ctx { t: targets, warnings: Vec::new(), notes: blocks::footnote_texts(text), used: Vec::new(), opened: HashSet::new(), files: Vec::new(), diagrams: 0 };
     let body = cx.blocks(&nodes);
     // the title: the `title` property, else the first level-1 heading
     let heading = nodes.iter().find_map(|n| match &n.block {
