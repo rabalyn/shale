@@ -360,8 +360,10 @@ fn limit_reason_of(signal: Option<i32>, stderr: &str, cpu_limit: bool, memory_li
     let (cpu_signal, crash) = (signal.is_some() && cpu_limit, false);
     if cpu_signal {
         Some("ffmpeg was stopped: it used more than its CPU time budget. The file may be damaged or too demanding.".into())
-    } else if memory_limit && (out_of_memory || crash) {
+    } else if memory_limit && out_of_memory {
         Some("ffmpeg was stopped: it used more than its memory budget. The file may be damaged or too demanding.".into())
+    } else if memory_limit && crash {
+        Some("ffmpeg stopped: it crashed, possibly at its memory budget. The file may be damaged or too demanding.".into())
     } else {
         None
     }
@@ -639,7 +641,8 @@ mod tests {
         assert_eq!(cpu(kill, false), None, "a playback has no CPU limit: a kill is not blamed on one");
         let memory = limit_reason_of(None, "[h264 @ 0x1] Cannot allocate memory\n", false, true).unwrap();
         assert!(memory.contains("memory budget"), "{memory}");
-        assert!(limit_reason_of(Some(segv), "", false, true).unwrap().contains("memory budget"), "a crash under the address-space limit");
+        let crash = limit_reason_of(Some(segv), "", false, true).unwrap();
+        assert!(crash.contains("crashed, possibly at its memory budget"), "a crash under the address-space limit is not claimed for sure: {crash}");
         assert_eq!(limit_reason_of(Some(segv), "", false, false), None, "no memory limit, no blame on it");
         assert_eq!(limit_reason_of(None, "Moov atom not found", true, true), None, "an ordinary failure keeps ffmpeg's words");
         assert_eq!(limit_reason_of(Some(libc::SIGTERM), "", true, true), None, "another signal is not a limit");
