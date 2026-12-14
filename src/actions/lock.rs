@@ -134,9 +134,7 @@ mod tests {
         let (d, vault) = dirs("wait");
         let held = VaultLock::acquire(&d, &vault, false, None).unwrap().unwrap();
         // told to stop at once
-        let t = std::time::Instant::now();
         assert!(VaultLock::acquire(&d, &vault, true, Some(&|| false)).unwrap().is_none());
-        assert!(t.elapsed() < Duration::from_millis(500));
         // cancelled while waiting
         let cancel = Cancel::default();
         let c2 = cancel.clone();

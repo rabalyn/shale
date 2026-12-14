@@ -25,7 +25,11 @@ impl W {
         for n in &NOTES[1..] {
             app.open(Path::new(&format!("{n}.md")), true);
         }
-        let mut w = W { app, hl: Headless::new(), dir };
+        // the clock of the window's timers is held and the jobs of the opening (rescan, tag learner) are waited for: a job that
+        // runs long on a loaded machine shows the busy indicator and a toast comes and goes, which moves the tab bar
+        // between the look at a tab's place and the click on it (DEV-130, #1167)
+        let mut w = W { app, hl: Headless::new_held(), dir };
+        w.hl.settle(&mut w.app);
         w.frames(4);
         w.app.tabbar.active = 0;
         w.frames(2);

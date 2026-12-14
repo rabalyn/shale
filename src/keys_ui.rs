@@ -813,15 +813,16 @@ mod tests {
             w.frame(vec![]);
         }
         // a search on the worker (QUERY-014) is waited for
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while w.app.search_worker.busy() {
-            assert!(std::time::Instant::now() < end, "the search worker never answered");
-            std::thread::sleep(std::time::Duration::from_millis(2));
+        crate::ui_test_support::poll_until("the search worker answered", || {
+            if !w.app.search_worker.busy() {
+                return true;
+            }
             w.frame(vec![]);
-        }
+            false
+        });
     }
 
-    /// `settle`, then more frames until `done` holds (at most 10 s, `poll_until`). `settle` alone
+    /// `settle`, then more frames until `done` holds (`poll_until`). `settle` alone
     /// is not enough for a search: the worker only gets the query after the debounce, measured
     /// from the last list made, and on a slow or loaded machine (CI, #659) the answer can still
     /// be on its way when `settle` sees the worker idle.
@@ -1791,14 +1792,10 @@ mod tests {
         w.app.cfg.mail_accounts = vec![crate::config::MailAccount { id: "acct".into(), name: "Acct".into(), host: "localhost".into(), user: "u".into(), ..Default::default() }];
         w.app.mail.root = root;
         w.app.show_view(View::mail(), false);
-        for _ in 0..200 {
+        crate::ui_test_support::poll_until("the mail store opened", || {
             w.frame(vec![]);
-            if w.app.mail.index().is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-        assert!(w.app.mail.index().is_some(), "the mail store opened");
+            w.app.mail.index().is_some()
+        });
         w.app.open(Path::new("A.md"), false);
         w.app.focus_editor();
         settle(w);
