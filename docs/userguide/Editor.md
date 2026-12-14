@@ -133,10 +133,13 @@ is not settled yet) is left as it is and a message says that the property was no
 ### Completing properties
 
 While you type in the properties of a note, the editor lists what fits, in the same small list as for tags and citations
-(↓ ↑ or Ctrl+J / Ctrl+K choose, **Enter**, **Tab** or a click pick, **Esc** closes it and Enter is a new line again; in
+(↓ ↑ or Ctrl+J / Ctrl+K choose, **Enter**, **Tab** or a click pick, **Esc** closes it, and it stays closed on that line; in
 vim-style editing it works in insert mode). Nothing is listed in the text of the note.
 
-- **Property names**, from the first letter on: the ones used in your vault (the most used first), the properties of a
+- **Property names** are listed as soon as you are on an empty line of the properties, before you type anything, so you
+  can see what is there; the list scrolls, and typing narrows it (the letters need not be next to each other: `ltp`
+  finds `latex-template`). Enter on that empty line is still a new line, and Tab still indents, until you choose an entry
+  with the arrows or type a letter. The list has the ones used in your vault (the most used first), the properties of a
   book and of the exports (`order`, `folder-note`, `export`, `thesis-part`, `latex-template`, `bibliography`,
   `citation-style`, `language`, `float-numbering`, ...) and, when the note has a `latex-template:`, the fields of that
   template, with their labels. Names the note already has are not offered. A pick writes `name: `.
