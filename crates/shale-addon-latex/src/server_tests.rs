@@ -168,7 +168,7 @@ fn ext_225_a_cancel_answers_the_compile_once_and_the_next_compile_still_works() 
     thread.join().unwrap().unwrap();
 }
 
-// spec: EXT-252, EXT-254
+// spec: EXT-252, EXT-254, EXT-277
 #[test]
 fn ext_254_latex_conforms() {
     let mut manifest: Manifest = toml::from_str(crate::MANIFEST).expect("manifest.toml is a manifest");
@@ -223,6 +223,8 @@ fn ext_225_a_cancel_that_follows_the_request_answers_it_cancelled_once_though_it
     while let Some(m) = read_message(&mut reader).unwrap() {
         sent.push(m);
     }
+    // (the second compile, which ran, said its steps as progress; the cancelled one is answered once and says nothing)
+    sent.retain(|m| !matches!(m, Message::Notification(n) if n.method == methods::PROGRESS));
     assert_eq!(sent.len(), 1, "exactly one message: {sent:?}");
     let Message::Response(r) = &sent[0] else { panic!("an answer") };
     assert_eq!(r.id, Id::Number(7));

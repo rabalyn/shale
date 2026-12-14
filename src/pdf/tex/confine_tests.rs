@@ -68,7 +68,7 @@ mod options {
         assert!(latex_options(&Engine::new(Kind::Managed, std::path::PathBuf::from("texlive/bin")), &work, None).unwrap_err().contains("not an absolute path"));
     }
 
-    // spec: EXT-280
+    // spec: EXT-280, SEC-037
     #[test]
     fn ext_280_the_font_names_database_is_built_once_where_it_is_missing_and_left_alone_where_it_is() {
         let f = Fake::new("font-names");

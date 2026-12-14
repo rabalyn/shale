@@ -5,6 +5,12 @@
 use super::ShaleApp;
 
 impl ShaleApp {
+    /// The tick of the LaTeX export: its tasks, and the state of the add-on.
+    pub(crate) fn tex_tick(&mut self, ctx: &eframe::egui::Context) {
+        self.tex.poll(ctx);
+        self.latex_engine_tick();
+    }
+
     /// Keep the state of the LaTeX add-on up to date and open its page when the button of a note was pressed. Made from what the add-ons keep, so it reads no file and runs no program.
     pub(crate) fn latex_engine_tick(&mut self) {
         if let Some(id) = self.tex.open_addon_asked.take() {

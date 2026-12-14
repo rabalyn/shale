@@ -294,7 +294,9 @@ fn ext_274_a_good_set_passes_and_each_refusal_names_what_is_wrong() {
     assert!(check("check-kind-text", |f| f[5].1 = b"not toml at all [[".to_vec()).unwrap_err().contains("kinds/thesis.toml"));
     // a file of kinds/ that is no kind
     assert!(check("check-kind-name", |f| f.push(("kinds/readme.md", b"x".to_vec()))).unwrap_err().contains("not a document kind"));
-    assert!(check("check-kind-deep", |f| f.push(("kinds/sub/a.toml", KIND.as_bytes().to_vec()))).unwrap_err().contains("not a document kind"));
+    let deep = check("check-kind-deep", |f| f.push(("kinds/sub/a.toml", KIND.as_bytes().to_vec()))).unwrap_err();
+    // (the summary that names "sub/a" as a kind is already refused by its own check)
+    assert!(deep.contains("sub/a"), "{deep}");
 }
 
 // spec: EXT-274

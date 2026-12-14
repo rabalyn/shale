@@ -184,7 +184,7 @@ fn no_tex() -> Fake {
     Fake::scripted(vec![])
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-112, TEX-006
 #[test]
 fn ext_273_the_tuda_templates_are_built_with_docstrip_and_laid_out_as_a_set() {
     let s = Setup::new("tuda");
@@ -232,7 +232,7 @@ fn ext_273_the_tuda_templates_are_built_with_docstrip_and_laid_out_as_a_set() {
     assert_eq!(steps, ["Reading the templates", "Making the class files with docstrip"]);
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-006
 #[test]
 fn ext_273_a_zip_and_a_tar_gz_with_a_folder_around_everything_are_built_like_a_folder() {
     let files: [(&str, &[u8]); 4] = [("tuda-ci-4.06/tex/tuda-ci.ins", b"\\input docstrip.tex"), ("tuda-ci-4.06/tex/tuda-ci.dtx", b"x"), ("tuda-ci-4.06/tex/tudacolors.def", b"c"), ("tuda-ci-4.06/examples/e.tex", b"e")];
@@ -249,7 +249,7 @@ fn ext_273_a_zip_and_a_tar_gz_with_a_folder_around_everything_are_built_like_a_f
     }
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-006
 #[test]
 fn ext_273_a_set_without_manifests_has_no_kinds_and_its_name_comes_from_the_source() {
     let s = Setup::new("unknown");
@@ -276,7 +276,7 @@ fn ext_273_a_set_without_manifests_has_no_kinds_and_its_name_comes_from_the_sour
     assert_eq!(strip_archive_ext("a.tar.gz"), "a");
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-110
 #[test]
 fn ext_273_plain_templates_without_class_or_package_are_built_with_the_images_they_name() {
     let s = Setup::new("plain");
@@ -317,7 +317,7 @@ fn ext_273_the_graphics_a_template_names_are_read_from_its_text() {
     assert_eq!(graphics_names("no pictures here"), (vec![], vec![]));
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-081
 #[test]
 fn ext_273_an_entry_is_copied_wrapped_and_its_ins_files_are_run_with_pdftex() {
     let s = Setup::new("entry");
@@ -365,7 +365,7 @@ fn ext_273_an_entry_is_copied_wrapped_and_its_ins_files_are_run_with_pdftex() {
     assert!(std::fs::read_to_string(s.set().join("README.md")).unwrap().contains("Uni Test"));
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-081
 #[test]
 fn ext_273_an_entry_without_copy_finds_its_class_files_and_a_tex_live_entry_needs_no_archive() {
     // like tuda-ci: only .dtx and .ins in the archive, the class files are made and found; the version is read from the class the entry names
@@ -392,7 +392,7 @@ fn ext_273_an_entry_without_copy_finds_its_class_files_and_a_tex_live_entry_need
     assert_eq!(listing(&s.set()), ["README.md", "kinds/", "kinds/thesis.toml", "set.toml", "settings.toml", "tex/", "tex/mit.sty"]);
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-081
 #[test]
 fn ext_273_an_entry_that_cannot_be_laid_out_fails_and_says_why() {
     let fails = |tag: &str, recipe: Recipe, fake: &Fake| -> String {
@@ -442,7 +442,7 @@ fn ext_273_a_set_is_recognised_from_the_recipes_the_request_carries_and_the_firs
     assert_eq!((set.id.as_str(), set.kinds.len(), s.set().join("settings.toml").exists()), ("templates", 0, false));
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-006
 #[test]
 fn ext_273_a_hostile_archive_a_missing_archive_and_a_linked_folder_fail_without_a_set() {
     let s = Setup::new("hostile");
@@ -494,7 +494,7 @@ fn ext_273_a_hostile_archive_a_missing_archive_and_a_linked_folder_fail_without_
     assert!(error_text(&res).contains("an odd file name"), "{}", error_text(&res));
 }
 
-// spec: EXT-273
+// spec: EXT-273, TEX-006
 #[test]
 fn ext_273_cancel_and_the_time_limit_stop_docstrip_and_leave_no_set_behind() {
     // the cancel flag is set while docstrip runs

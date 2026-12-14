@@ -504,15 +504,20 @@ impl TexExport {
         });
     }
 
-    /// Show the choices: set, kind, fields, contents, the state of TeX and of the export.
-    pub fn show(&mut self, ui: &mut Ui, opts: &mut ExportOptions, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
-        let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    /// The notes above the choices: the LaTeX add-on is missing (EXT-275), there is no set yet.
+    fn notes(&mut self, ui: &mut Ui, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
         if let Some(note) = self.addon.clone() {
             if engine_note_row(ui, &note, "latex-addon", true, rec) {
                 self.open_addon_asked = Some(note.addon);
             }
         }
         self.no_sets_note(ui, rec);
+    }
+
+    /// Show the choices: set, kind, fields, contents, the state of TeX and of the export.
+    pub fn show(&mut self, ui: &mut Ui, opts: &mut ExportOptions, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+        let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+        self.notes(ui, rec);
         if let Some(w) = &self.template_warning {
             rec("template-warning", crate::theme::problem(ui, w));
         }

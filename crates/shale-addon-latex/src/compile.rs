@@ -92,6 +92,8 @@ pub struct Context<'a> {
     pub env: Vec<(OsString, OsString)>,
     pub deadline: Instant,
     pub cancel: &'a AtomicBool,
+    /// Says which step the compile is at ("LuaLaTeX run 2 of up to 4", "biber"), for the task the person sees (JOB-041).
+    pub progress: &'a dyn Fn(&str),
 }
 
 impl Context<'_> {
@@ -169,6 +171,7 @@ fn biber_step(ctx: &Context, ran: &mut Ran, bcf: &[u8]) -> BiberStep {
     let Some(limit) = ctx.limit() else {
         return BiberStep::Stop(Ending::Limit, "the compile reached its time limit".into(), vec![]);
     };
+    (ctx.progress)("biber");
     let b = match ctx.run("biber", &[ctx.stem().to_string()], limit) {
         Ok(b) => b,
         Err(e) => {
@@ -218,6 +221,7 @@ pub fn run_loop(ctx: &Context) -> Ran {
             return ran.end(Ending::Limit, "the compile reached its time limit", vec![]);
         };
         ran.runs += 1;
+        (ctx.progress)(&format!("LuaLaTeX run {} of up to {}", ran.runs, max_runs));
         let watched_before = ctx.watched_state();
         let run = match ctx.run("lualatex", &args, limit) {
             Ok(run) => run,
@@ -287,11 +291,20 @@ pub fn run_loop(ctx: &Context) -> Ran {
 
 /// Compile under the limits of the run: its own wall time from now, and `cancel` (set by `tasks/cancel`).
 pub fn compile(req: &EngineCompile, cancel: Arc<AtomicBool>, programs: &dyn Programs) -> EngineResult {
-    compile_until(req, Instant::now() + Duration::from_secs(req.wall_seconds), &cancel, programs)
+    compile_with(req, cancel, programs, &|_| {})
+}
+
+/// [`compile`] that says each step it comes to (`progress`, JOB-041).
+pub fn compile_with(req: &EngineCompile, cancel: Arc<AtomicBool>, programs: &dyn Programs, progress: &dyn Fn(&str)) -> EngineResult {
+    compile_steps(req, Instant::now() + Duration::from_secs(req.wall_seconds), &cancel, programs, progress)
 }
 
 /// [`compile`] with the `deadline` it has to be over at (a test gives one that has passed already, so that no test waits for the clock).
 pub fn compile_until(req: &EngineCompile, deadline: Instant, cancel: &AtomicBool, programs: &dyn Programs) -> EngineResult {
+    compile_steps(req, deadline, cancel, programs, &|_| {})
+}
+
+fn compile_steps(req: &EngineCompile, deadline: Instant, cancel: &AtomicBool, programs: &dyn Programs, progress: &dyn Fn(&str)) -> EngineResult {
     if let Err(e) = req.validate_for(&EngineAccepts::Latex) {
         return refused(&format!("the compile request is refused: {e}"));
     }
@@ -324,7 +337,7 @@ pub fn compile_until(req: &EngineCompile, deadline: Instant, cancel: &AtomicBool
         Ok(env) => env,
         Err(e) => return refused(&format!("the scratch folder could not be prepared ({e})")),
     };
-    let ctx = Context { programs, work: &scratch, main_tex: &req.entry, opts, env, deadline, cancel };
+    let ctx = Context { programs, work: &scratch, main_tex: &req.entry, opts, env, deadline, cancel, progress };
     let ran = run_loop(&ctx);
     finish(&ctx, &ran, req, out_dir)
 }

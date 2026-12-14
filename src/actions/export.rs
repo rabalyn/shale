@@ -590,7 +590,11 @@ mod tests {
     #[test]
     fn cli_037_the_engine_latex_without_a_tex_fails_with_the_reason() {
         let d = vault("cli-engine-latex-missing");
-        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "latex"], at(&d));
+        // the add-on is there (in process), the TeX is not
+        let mut env = at(&d);
+        let data = d.join("addon-data");
+        env.latex_addon = Some(std::sync::Arc::new(move || Ok(crate::pdf::tex::test_addon::addon(&data))));
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "latex"], env);
         assert_eq!(code, 1);
         assert!(err.contains("No TeX can be used for --engine latex") && err.contains("no lualatex in PATH"), "{err}");
         assert!(!d.join("c.pdf").exists());

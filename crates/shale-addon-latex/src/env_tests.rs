@@ -61,7 +61,7 @@ fn run(d: &TestDir) -> EngineResult {
     result
 }
 
-// spec: EXT-277
+// spec: EXT-277, TEX-020
 #[test]
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_a_small_article_compiles_to_a_pdf_with_its_log() {

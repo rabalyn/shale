@@ -215,7 +215,7 @@ impl Peer<'_> {
         };
         *self.seen.input.lock().unwrap() = input_names(&p.in_dir);
         *self.seen.params.lock().unwrap() = Some(p.clone());
-        self.job(r.id, script, &p.out_dir, format!("{ADDON}/{}-compile", p.engine))
+        self.job(r.id, script, &p.out_dir, (format!("{ADDON}/{}-compile", p.engine), "Compiling"))
     }
 
     /// `templates/build` (EXT-273): the params are kept, and the files of the script's `set` are left in `set/` of the output folder.
@@ -226,14 +226,15 @@ impl Peer<'_> {
         };
         *self.seen.input.lock().unwrap() = input_names(&p.in_dir);
         *self.seen.templates.lock().unwrap() = Some(p.clone());
-        self.job(r.id, script, &p.out_dir, format!("{ADDON}/{}-templates", p.engine))
+        self.job(r.id, script, &p.out_dir, (format!("{ADDON}/{}-templates", p.engine), "Working"))
     }
 
-    /// What a helper does with a job it was given: the script's `act`, with `progress` under `key`.
-    fn job(&mut self, id: Id, script: &Script, out_dir: &str, key: String) -> bool {
+    /// What a helper does with a job it was given: the script's `act`, with `progress` under the key and the label of `task`.
+    fn job(&mut self, id: Id, script: &Script, out_dir: &str, task: (String, &str)) -> bool {
+        let (key, label) = task;
         self.seen.compiling.store(true, Ordering::SeqCst);
         if script.progress {
-            self.send(&Message::notification(methods::PROGRESS, TaskProgress { key, label: "Working".into(), step: None, cancellable: true }));
+            self.send(&Message::notification(methods::PROGRESS, TaskProgress { key, label: label.into(), step: None, cancellable: true }));
         }
         match &script.act {
             Act::Answer(value) => {

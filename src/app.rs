@@ -4469,8 +4469,7 @@ impl ShaleApp {
         self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
-        self.tex.poll(&ctx);
-        self.latex_engine_tick();
+        self.tex_tick(&ctx);
         self.git_tick(&ctx);
         self.update_tick(&ctx);
         self.release_notes_tick();

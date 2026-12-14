@@ -305,6 +305,12 @@ fn test_notice(engine: &Engine, addon: &Addon) -> Notice {
     }
 }
 
+/// What the page says first: what the export needs, and the note of the missing add-on (EXT-275).
+fn intro(ui: &mut Ui, st: &mut TexState) {
+    crate::theme::hint(ui, "Notes can be exported to PDF through LaTeX templates. That needs LuaLaTeX and biber: Shale uses the ones of this computer when they are new enough, or installs its own TeX Live.");
+    addon_note(ui, st);
+}
+
 /// The note that the LaTeX add-on is not installed or is switched off, with the button that opens its page (EXT-275, EXT-187): the LaTeX export and the templates need it.
 /// Nothing when the add-on is there.
 pub(super) fn addon_note(ui: &mut Ui, st: &mut TexState) {
@@ -328,8 +334,7 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &mut TexConfig) -> bool {
     if st.detection.is_none() && st.detecting.is_none() && st.task.is_none() {
         st.check_again(&ctx);
     }
-    crate::theme::hint(ui, "Notes can be exported to PDF through LaTeX templates. That needs LuaLaTeX and biber: Shale uses the ones of this computer when they are new enough, or installs its own TeX Live.");
-    addon_note(ui, st);
+    intro(ui, st);
     crate::settings::anchor::anchor(ui, "tex.setup", |ui| {
         ui.horizontal(|ui| {
             if ui.button("Set up LaTeX export…").on_hover_text("A guided setup: TeX, the templates, the logo and your details, step by step").clicked() {
@@ -393,12 +398,11 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &mut TexConfig) -> bool {
             if again.on_hover_text("Look for a TeX again").clicked() {
                 st.check_again(&ctx);
             }
-            let engine = st.detection.as_ref().and_then(|d| d.selected(cfg.engine).ok()).cloned();
-            let addon = st.latex.clone().ok();
-            let can_test = engine.is_some() && addon.is_some();
-            let test = ui.add_enabled_ui(can_test, |ui| busy::ui::button(ui, &st.busy, &[&TEX_JOB], egui::Button::new("Test")).on_hover_text("Compile a small document with the chosen TeX: fonts, packages and the bibliography")).inner;
+            let tools = st.detection.as_ref().and_then(|d| d.selected(cfg.engine).ok()).cloned().zip(st.latex.clone().ok());
+            let test =
+                ui.add_enabled_ui(tools.is_some(), |ui| busy::ui::button(ui, &st.busy, &[&TEX_JOB], egui::Button::new("Test")).on_hover_text("Compile a small document with the chosen TeX: fonts, packages and the bibliography")).inner;
             if test.clicked() {
-                if let (Some(e), Some(a)) = (engine, addon) {
+                if let Some((e, a)) = tools {
                     st.start(&ctx, TaskKind::Test, "Compiling the test document…", move |_, _| test_notice(&e, &a));
                 }
             }

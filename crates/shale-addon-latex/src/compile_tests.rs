@@ -1,7 +1,7 @@
-//! The compile of the LaTeX engine (EXT-268, EXT-277): the run loop with a fake that replays the logs LuaLaTeX really wrote (`testdata/`), what the
+//! The compile of the LaTeX engine (EXT-268, EXT-277, TEX-004, TEX-043, TEX-057): the run loop with a fake that replays the logs LuaLaTeX really wrote (`testdata/`), what the
 //! answer says (runs, limit, cancel, the cap of the log, the missing file), and the folders. No TeX is needed; the real LuaLaTeX is `env_tests.rs`.
 
-use crate::compile::{compile, compile_until};
+use crate::compile::{compile, compile_until, compile_with};
 use crate::fake_tests::{biber, exited, good, lua, Fake, Step, GOOD_LOG};
 use shale_source_protocol::{EngineAccepts, EngineCompile, EngineLimits, EngineOutcome, EngineResult, LatexOptions, Ran, RanEnding, LOG_FILE, MAX_LOG_BYTES, OUT_FILE};
 use std::path::Path;
@@ -160,6 +160,19 @@ fn ext_277_biber_runs_when_the_bcf_has_citations_and_runs_follow_it() {
     assert_eq!(fake.calls().iter().find(|c| c.program == "biber").unwrap().args, ["main"]);
     assert_eq!(r.runs, Some(2));
     assert!(texts(&r).iter().any(|t| t == "citation key 'nokey' was not found in the bibliography"), "{:?}", texts(&r));
+}
+
+// spec: EXT-277, JOB-041
+#[test]
+fn job_041_the_compile_says_each_lualatex_run_and_biber_as_a_step() {
+    let s = setup("steps", "x\n");
+    const BCF: &str = "<bcf:citekey order=\"1\">shale</bcf:citekey><bcf:datasource type=\"file\" datatype=\"bibtex\">lit.bib</bcf:datasource>";
+    let fake = Fake::scripted(vec![lua(GOOD_LOG, &[PDF, ("main.bcf", BCF)], 0), biber(0, ""), good()]);
+    let heard = std::sync::Mutex::new(Vec::new());
+    let r = compile_with(&s.req, Arc::new(AtomicBool::new(false)), &fake, &|step| heard.lock().unwrap().push(step.to_string()));
+    assert_eq!(r.outcome, EngineOutcome::Done, "{:?}", r.diagnostics);
+    let max = s.req.latex.as_ref().unwrap().runs();
+    assert_eq!(heard.into_inner().unwrap(), [format!("LuaLaTeX run 1 of up to {max}"), "biber".to_string(), format!("LuaLaTeX run 2 of up to {max}")]);
 }
 
 // spec: EXT-277

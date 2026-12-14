@@ -7,7 +7,7 @@
 //! options of the request, so a test serves with programs that replay logs. A set build (`templates/build`) is a job of the same kind: one job at a time, a second one is busy, and
 //! the cancel of its key ends it with the outcome `cancelled`.
 
-use crate::compile::compile;
+use crate::compile::compile_with;
 use crate::runner::StdPrograms;
 use crate::templates::{self, Job};
 use crate::{ENGINE, ID};
@@ -200,7 +200,9 @@ impl Compiler {
             Claim::Mine(cancel) => cancel,
         };
         let programs = (self.starter)(req.latex.as_ref().expect("validate_for checked the latex options"));
-        let mut done = catch_unwind(AssertUnwindSafe(|| compile(&req, cancel, &*programs))).unwrap_or_else(|_| EngineResult::failed("the compiler stopped unexpectedly"));
+        let key = compile_task_key(ID, ENGINE);
+        let progress = |step: &str| self.out.notify(methods::PROGRESS, TaskProgress { key: key.clone(), label: "Compiling".into(), step: Some(step.to_string()), cancellable: true });
+        let mut done = catch_unwind(AssertUnwindSafe(|| compile_with(&req, cancel, &*programs, &progress))).unwrap_or_else(|_| EngineResult::failed("the compiler stopped unexpectedly"));
         if !self.release(&call.id) {
             return Handled::Replied;
         }

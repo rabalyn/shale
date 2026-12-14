@@ -1,4 +1,4 @@
-//! The folders of a compile (EXT-276, EXT-277): the layout of the input folder and the search paths TeX gets from it, the staging into the scratch
+//! The folders of a compile (EXT-276, EXT-277, SEC-037): the layout of the input folder and the search paths TeX gets from it, the staging into the scratch
 //! folder, and the scratch folder of a request.
 
 use crate::confine::SEARCH_PATH_SEP;
@@ -51,7 +51,7 @@ fn ext_276_the_separator_is_the_one_of_the_system_and_a_folder_with_it_is_refuse
     assert_eq!(search_path(&[], ';').unwrap(), "", "only TeX's own path");
 }
 
-// spec: EXT-277
+// spec: EXT-277, TEX-004
 #[test]
 fn ext_277_the_main_file_name_cannot_be_a_command() {
     for ok in ["main.tex", "a_b-1.tex", "Thesis.2.tex"] {

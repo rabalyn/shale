@@ -482,11 +482,12 @@ fn ext_275_settings_latex_shows_the_note_of_the_missing_add_on_and_turns_the_tes
     // the test compile needs the add-on: nothing starts
     t.click("Test");
     assert!(t.app.tex.task.is_none(), "no job was started");
+    // an add-on that is installed and switched off: the other words
+    t.app.tex.latex = super::export_ui_tests::no_add_on(true);
+    assert!(t.shows("which is switched off"), "{:?}", t.painted());
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
     // the button of the note asks the window to open the page of the add-on
     t.click("Click here to open the install and setup of LaTeX");
     t.hl.frames(&mut t.app, 3);
     assert!(t.app.tex.open_addon_asked.is_none(), "the window took the request");
-    // the sets that are in the vault stay as files
-    t.app.tex.latex = super::export_ui_tests::no_add_on(true);
-    assert!(t.shows("which is switched off"), "{:?}", t.painted());
 }

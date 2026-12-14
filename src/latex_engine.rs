@@ -145,7 +145,7 @@ impl Compiler for AddonCompiler {
         if let Ok(work) = WorkDir::new() {
             ensure_font_names(&tex, work.path(), opts.cancel.as_deref());
         }
-        fill(ticket.folder(), job).map_err(|e| CompileError::said(format!("The files of the compile could not be put together ({e})")))?;
+        tracing::info_span!("flow.tex_export.stage", peer = "disk").in_scope(|| fill(ticket.folder(), job)).map_err(|e| CompileError::said(format!("The files of the compile could not be put together ({e})")))?;
         let prepared = ticket.folder().prepared();
         tracing::info!(linked = prepared.linked, copied = prepared.copied, bytes_copied = prepared.bytes_copied, written = prepared.written, "latex input folder");
         if let Some(latex) = ticket.latex_mut() {
@@ -216,7 +216,7 @@ mod tests {
         out
     }
 
-    // spec: EXT-276
+    // spec: EXT-276, TEX-043
     #[test]
     fn ext_276_the_folder_of_a_compile_holds_main_tex_the_files_the_bibliography_the_set_and_the_placeholder_logo() {
         let dir = test_dir::TestDir::new("latex-engine-fill");
@@ -245,7 +245,7 @@ mod tests {
         assert!(fill(&mut InputFolder::create(&dir.join("data")).unwrap(), &bad).is_err());
     }
 
-    // spec: EXT-268
+    // spec: EXT-268, TEX-004
     #[test]
     fn ext_268_a_failed_compile_is_the_headline_the_problems_with_the_missing_file_and_the_end_of_the_log() {
         let error = |text: &str, file: Option<&str>, line: Option<u32>, missing: Option<&str>| Diagnostic { level: DiagnosticLevel::Error, file: file.map(String::from), line, text: text.into(), missing: missing.map(String::from) };

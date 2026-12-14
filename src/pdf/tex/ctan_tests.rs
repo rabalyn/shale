@@ -141,7 +141,7 @@ pub(in crate::pdf::tex) mod mirrors {
         assert_eq!(r, Ok(format!("{good}/x.zip")));
     }
 
-    // spec: TEX-006, EXT-273
+    // spec: TEX-006, EXT-273, EXT-274
     #[test]
     fn a_mirror_whose_archive_the_helper_cannot_read_is_a_failure_of_that_mirror_and_the_next_one_is_fetched() {
         // the host does not look at what a mirror sends: it is the helper that says the archive is broken
@@ -160,7 +160,7 @@ pub(in crate::pdf::tex) mod mirrors {
         assert_eq!(std::fs::read(d.join("archive")).unwrap(), good_zip());
     }
 
-    // spec: TEX-006, EXT-273
+    // spec: TEX-006, EXT-273, EXT-274
     #[test]
     fn mirrors_that_all_send_broken_archives_end_after_the_tries_and_name_every_mirror() {
         let (broken, asked_broken) = serve(|| Reply::Body(b"PK cut".to_vec()));
@@ -184,7 +184,7 @@ pub(in crate::pdf::tex) mod mirrors {
         assert_eq!(asked(&asked_red), MIRROR_TRIES);
     }
 
-    // spec: TEX-006, EXT-273
+    // spec: TEX-006, EXT-273, EXT-274
     #[test]
     fn an_address_that_does_not_redirect_has_no_other_mirror_for_a_broken_archive() {
         let (direct, _) = serve(|| Reply::Body(b"PK cut".to_vec()));

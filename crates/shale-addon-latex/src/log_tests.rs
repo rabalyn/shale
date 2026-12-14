@@ -1,4 +1,4 @@
-//! The log of LuaLaTeX and the output of biber turned into problems (EXT-268, EXT-277), tested with logs LuaLaTeX really wrote (`testdata/`): moved from
+//! The log of LuaLaTeX and the output of biber turned into problems (EXT-268, EXT-277, TEX-004, TEX-057), tested with logs LuaLaTeX really wrote (`testdata/`): moved from
 //! the host's `compile_tests.rs` and `confine_tests.rs`.
 
 use crate::confine::{plain_data_file, unsafe_datasource};
@@ -94,7 +94,7 @@ fn ext_277_the_page_count_is_the_one_of_the_last_output_line() {
     assert_eq!(pages_of("No pages of output.\n"), None);
 }
 
-// spec: EXT-277
+// spec: EXT-277, TEX-094
 #[test]
 fn ext_277_dimension_too_large_says_the_note_is_probably_too_long_for_the_kind() {
     let p = problems("./main.tex:1171: Dimension too large.\n");

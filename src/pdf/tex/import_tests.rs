@@ -125,7 +125,7 @@ mod helper {
         assert_eq!(std::fs::read_dir(v.join("templates/tex")).unwrap().count(), 1);
     }
 
-    // spec: TEX-006, EXT-273
+    // spec: TEX-006, EXT-273, EXT-274
     #[test]
     fn a_zip_and_a_tar_gz_of_the_person_go_to_the_helper_as_the_archive_and_are_not_read_by_the_host() {
         let dl = vault("imp-zip-dl");
@@ -181,7 +181,7 @@ mod helper {
         assert!(day.join("templates/tex/uni-test (2)").is_dir() && old.is_dir());
     }
 
-    // spec: TEX-006, EXT-225
+    // spec: TEX-006, EXT-225, EXT-274
     #[test]
     fn cancel_stops_the_helper_and_leaves_the_vault_and_an_existing_set_as_they_were() {
         let src = folder_of_templates("imp-cancel-src");
@@ -374,7 +374,7 @@ mod helper {
         assert_eq!(seen.input.lock().unwrap().as_slice(), ["archive"]);
     }
 
-    // spec: TEX-081
+    // spec: TEX-081, EXT-274
     #[test]
     fn tex_081_an_archive_with_another_checksum_is_refused_before_the_helper_is_asked_and_a_tex_live_entry_fetches_nothing() {
         let bytes = uni_zip();
@@ -406,7 +406,7 @@ mod helper {
         with_script(tag, answering(serde_json::to_value(TemplatesResult::broken("the zip file is damaged")).unwrap(), vec![]))
     }
 
-    // spec: TEX-006, EXT-273
+    // spec: TEX-006, EXT-273, EXT-274
     #[test]
     fn a_broken_archive_of_the_person_is_the_error_and_no_other_copy_is_fetched() {
         let dl = vault("imp-broken-dl");
@@ -430,7 +430,7 @@ mod helper {
             CTAN_AT.with(|at| *at.borrow_mut() = url);
         }
 
-        // spec: TEX-006, EXT-273
+        // spec: TEX-006, EXT-273, EXT-274
         #[test]
         fn a_mirror_whose_archive_the_helper_cannot_read_is_left_for_the_next_mirror_and_the_helper_is_asked_again() {
             let (broken, _) = serve(|| Reply::Body(b"PK this is cut off".to_vec()));
@@ -453,7 +453,7 @@ mod helper {
             assert_eq!((red_log.lock().unwrap().len(), good_log.lock().unwrap().len()), (2, 1), "the redirector once per try, the good mirror once");
         }
 
-        // spec: TEX-006, EXT-273
+        // spec: TEX-006, EXT-273, EXT-274
         #[test]
         fn mirrors_that_all_send_broken_archives_end_the_import_with_every_mirror_named_and_the_vault_as_it_was() {
             let (a, _) = serve(|| Reply::Body(b"PK cut".to_vec()));

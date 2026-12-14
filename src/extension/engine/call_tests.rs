@@ -73,7 +73,7 @@ fn ext_269_a_latex_ticket_has_a_scratch_folder_that_goes_with_it_and_a_typst_tic
     assert_eq!(plain.folder().scratch(), None);
 }
 
-// spec: EXT-268
+// spec: EXT-268, EXT-221
 #[test]
 fn ext_268_a_latex_engine_is_checked_against_the_tex_in_use_and_is_not_asked_without_one() {
     use crate::pdf::tex::engine::{Engine, Kind};

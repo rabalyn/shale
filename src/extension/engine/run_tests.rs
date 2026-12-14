@@ -147,7 +147,7 @@ fn ext_221_engine_check_asks_for_the_version_and_the_fonts_and_cleans_their_text
     assert_eq!(got.fonts, ["Sans \\[[x]]", "Serif"]);
 }
 
-// spec: EXT-268
+// spec: EXT-268, EXT-221
 #[test]
 fn ext_268_engine_check_of_a_latex_engine_is_told_the_tex_folder_and_one_of_another_engine_is_not() {
     let bin = std::env::temp_dir().join("texlive-bin").display().to_string();
@@ -294,7 +294,7 @@ fn ext_269_a_latex_compile_names_main_tex_the_tex_options_and_a_scratch_folder_t
     drop(dir);
 }
 
-// spec: EXT-268
+// spec: EXT-268, EXT-269
 #[test]
 fn ext_268_a_failed_latex_compile_brings_its_log_and_a_log_over_the_limit_is_not_read() {
     let value = serde_json::to_value(EngineResult { files: vec![LOG_FILE.into()], ..EngineResult::failed("Undefined control sequence") }).unwrap();
@@ -319,7 +319,7 @@ fn ext_268_a_failed_latex_compile_brings_its_log_and_a_log_over_the_limit_is_not
     drop(dir);
 }
 
-// spec: EXT-268
+// spec: EXT-268, EXT-269
 #[test]
 fn ext_268_the_options_and_the_result_must_fit_the_kind_of_the_engine() {
     // a latex engine without the options, and a Typst engine with them, are not started

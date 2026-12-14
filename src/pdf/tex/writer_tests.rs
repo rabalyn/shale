@@ -1309,7 +1309,7 @@ fn tex_054_a_font_name_that_could_end_the_command_is_not_written() {
     assert!(f.tex(&font_note(&[])).contains("\\setmainfont{Source Serif 4 (Display)-1.0_b:x}"));
 }
 
-// spec: TEX-055
+// spec: TEX-055, TEX-057
 #[test]
 fn tex_055_a_family_of_the_vault_is_copied_once_and_written_with_path_and_its_faces() {
     let mut f = Fonts::new();

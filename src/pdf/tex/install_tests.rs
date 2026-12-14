@@ -385,7 +385,8 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
     const GOOD_TLMGR: &str = "echo '[1/2, ??:??/??:??] install: koma-script [1k]'\necho '[2/2, ??:??/??:??] install: biber [1k]'";
 
     fn env(data: &Path, repository: &str) -> Env {
-        Env { data: data.to_path_buf(), repository: repository.to_string(), latex: None }
+        // the test document is compiled by the LaTeX add-on, in process, on the fake TeX the install made
+        Env { data: data.to_path_buf(), repository: repository.to_string(), latex: Some(super::super::test_addon::addon(&data.join("addon-data"))) }
     }
 
     // spec: TEX-002
@@ -631,7 +632,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let f = Fake::new("update");
         let data = f.dir.join("data");
         let bin = managed_root(&data).join("bin").join("x86_64-linux");
-        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF' > $stem.pdf");
+        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF-1.5 pretend' > $stem.pdf");
         script(&bin, "biber", "exit 0");
         script(&bin, "tlmgr", &format!("echo \"$@\" > '{}/tlmgr.args'\necho '[1/3, ??:??/??:??] update: pdftex [5k]'\necho '[2/3, ??:??/??:??] update: biber [5k]'", f.dir.display()));
         let handle = Handle::default();
@@ -655,7 +656,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
     fn lacking_geometry(f: &Fake) -> PathBuf {
         let data = f.dir.join("data");
         let bin = managed_root(&data).join("bin").join("x86_64-linux");
-        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF' > $stem.pdf");
+        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF-1.5 pretend' > $stem.pdf");
         script(&bin, "biber", "exit 0");
         script(&bin, "kpsewhich", &format!("for a; do [ \"$a\" = geometry.sty ] && [ ! -f '{0}/installed' ] || echo /texmf/$a; done", f.dir.display()));
         script(&bin, "tlmgr", &format!("echo \"$@\" >> '{0}/calls'\ncase \"$*\" in *' install '*) touch '{0}/installed' ;; esac", f.dir.display()));
@@ -828,7 +829,7 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let f = Fake::new("older-update");
         let data = f.dir.join("data");
         let bin = managed_root(&data).join("bin").join("x86_64-linux");
-        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF' > $stem.pdf");
+        script(&bin, "lualatex", "for a; do last=$a; done\nstem=${last%.tex}\necho ok > $stem.log\necho '%PDF-1.5 pretend' > $stem.pdf");
         script(&bin, "biber", "exit 0");
         let (new, _) = serve(vec![]);
         let (old, _) = serve(vec![]);
