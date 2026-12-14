@@ -149,9 +149,13 @@ fn sec_098_text_far_outside_the_page_is_drawn_without_a_panic() {
     // 2147483647 is i32::MAX in x; 2147483760 puts the baseline below i32::MIN in device space
     let far = ["10 2147483760 Td", "10 -2147483760 Td", "2147483647 10 Td", "-2147483647 10 Td", "1000000000000 1000000000000 Td", "-1000000000000 -1000000000000 Td"];
     for td in far {
-        let content = format!("BT /F1 24 Tf {td} (Hello jWQ) Tj ET");
-        let r = render_pages(raw_pdf(content.as_bytes(), "", font, &[]), 1, 1.0);
-        assert!(r.is_ok(), "{td}");
+        // a rectangle after the text: the far glyphs must not stop the rest of the page from being drawn
+        let content = format!("BT /F1 24 Tf {td} (Hello jWQ) Tj ET 40 40 20 20 re f");
+        let r = render_pages(raw_pdf(content.as_bytes(), "", font, &[]), 1, 1.0).unwrap_or_else(|e| panic!("{td}: {e}"));
+        assert!(has_ink(&r.images[0]), "{td}: the content after the far text is drawn");
+        // the far glyphs draw nothing on the page itself: the only ink is the rectangle (20 x 20 points, a little over 400 pixels)
+        let dark = r.images[0].pixels.iter().filter(|p| p.r() < 128).count();
+        assert!((300..=500).contains(&dark), "{td}: {dark} dark pixels");
     }
 }
 
@@ -208,7 +212,7 @@ fn sec_045_a_flate_stream_within_the_cap_is_inflated_and_one_over_it_is_refused(
     assert_eq!(decoded_len(raw_pdf(&deflated, "/Filter /FlateDecode", "", &[])), Some(small));
 
     let cap: usize = 128 << 20;
-    let over = 1 + 258 * (cap / 258);
+    let over = 1 + 258 * (cap / 258 + 1);
     assert!(over > cap && over - cap < 258);
     let bomb = zeros_deflated(over);
     assert!(bomb.len() < 2 << 20, "the stream in the file is small: {} bytes", bomb.len());
