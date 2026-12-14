@@ -246,6 +246,10 @@ mod events_tests;
 pub(crate) mod export_fonts;
 mod formula_pick;
 mod git_ask;
+mod group_insert;
+mod group_update;
+#[cfg(test)]
+mod group_update_tests;
 #[cfg(test)]
 mod git_ask_tests;
 mod graph_left_out;
@@ -761,6 +765,8 @@ pub struct ShaleApp {
     pub sync: sync::SyncState,
     /// The file history of the open vault: snapshots and restore (ADR-0028).
     pub history: history::HistoryState,
+    /// The update of the group blocks after a save of a person or a group (PPL-044 to PPL-046).
+    pub(crate) groups: group_update::GroupWatch,
     /// the thread overview (NAV-070)
     pub thread: thread_ui::ThreadState,
     pub vault: Option<Vault>,
@@ -1252,6 +1258,7 @@ impl ShaleApp {
             config_kept,
             vdata: crate::vault_state::VaultData::default(),
             history: Default::default(),
+            groups: Default::default(),
             thread: Default::default(),
             sync: sync::SyncState::with_managed(crate::git::install_ui::ManagedState::new(persist, &tag)),
             vault: None,
@@ -2518,6 +2525,8 @@ impl ShaleApp {
     /// change made by another program is saved as a copy and the buffer takes the other
     /// version; a failure keeps the buffer dirty, marks the tab and is shown once.
     pub fn save_note(&mut self, rel: &Path) {
+        // a note of an address book: what is on disk before the save says what really changed (PPL-044)
+        let before = self.groups_before_save(rel);
         let (Some(v), Some(doc)) = (self.vault.as_mut(), self.notes.get_mut(rel)) else { return };
         if !doc.dirty {
             return;
@@ -2541,6 +2550,9 @@ impl ShaleApp {
                 doc.save_error = None;
                 doc.retry.clear();
                 self.history.note_saved(rel);
+                if let Some(before) = before {
+                    self.groups.note_saved(rel, before, doc.text.to_string());
+                }
                 None
             }
             Ok(Saved::Conflict { copy, theirs }) => {
@@ -2562,6 +2574,7 @@ impl ShaleApp {
         if let Some(m) = msg {
             self.toast(m);
         }
+        self.groups_saved();
     }
 
     /// Like [`ShaleApp::save_note`], for an open drawing.
@@ -4406,6 +4419,7 @@ impl ShaleApp {
         self.sink_marks_tick(&ctx);
         self.vault_leave_tick();
         self.history_tick(&ctx);
+        self.groups_tick(&ctx);
         self.trash_tick(&ctx);
         self.mail_tick(&ctx);
         self.addons_tick(&ctx);
