@@ -158,16 +158,16 @@ mod tests {
 
     // spec: SEC-100
     #[test]
-    fn sec_080_a_secret_service_that_never_answers_means_no_keyring_and_the_program_is_killed() {
-        let (_dir, tool, pid) = hanging("sec080-available", Duration::from_millis(50));
+    fn sec_100_a_secret_service_that_never_answers_means_no_keyring_and_the_program_is_killed() {
+        let (_dir, tool, pid) = hanging("sec100-available", Duration::from_millis(50));
         assert!(!tool.available());
         assert!(gone(&pid), "the search was killed at the timeout");
     }
 
     // spec: SEC-100
     #[test]
-    fn sec_080_lookup_store_and_clear_end_at_the_same_timeout() {
-        let (_dir, tool, pid) = hanging("sec080-calls", Duration::from_millis(50));
+    fn sec_100_lookup_store_and_clear_end_at_the_same_timeout() {
+        let (_dir, tool, pid) = hanging("sec100-calls", Duration::from_millis(50));
         assert!(tool.lookup("shale-test", "server", "user").is_none());
         assert!(gone(&pid));
         assert!(!tool.store("shale-test", "server", "user", "pw"));
@@ -178,7 +178,7 @@ mod tests {
 
     // spec: SEC-100
     #[test]
-    fn sec_080_a_missing_secret_tool_is_not_available() {
+    fn sec_100_a_missing_secret_tool_is_not_available() {
         let tool = Tool { program: "/nonexistent/secret-tool".into(), timeout: ANSWER_TIMEOUT };
         assert!(!tool.available());
     }
