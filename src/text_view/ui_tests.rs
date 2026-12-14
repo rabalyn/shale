@@ -549,3 +549,19 @@ fn data_008_both_answers_of_the_banner_of_a_note_and_a_note_changed_on_disk_befo
     assert_eq!(trashed(&w.dir).len(), trash_before, "nothing was kept");
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("changed on disk") && t.contains("nothing was written")), "{:?}", w.app.toasts);
 }
+
+// spec: DATA-008
+#[test]
+fn data_008_a_utf8_note_with_a_stray_byte_stays_unreadable_and_is_never_written() {
+    let mut w = W::new("note-damaged", "# Host\n");
+    let bytes = [&"# Größe\n\nÜber Äpfel ".as_bytes()[..], &[0xff][..], " und Birnen\n".as_bytes()].concat();
+    open_note(&mut w, "Dam.md", &bytes);
+    let doc = &w.app.notes[Path::new("Dam.md")];
+    assert!(doc.unreadable.as_deref().is_some_and(|why| why.contains("damaged UTF-8")), "{:?}", doc.unreadable);
+    assert!(!w.painted("Convert to UTF-8"), "no banner: it would turn “Ã¤” into text");
+    type_text(&mut w, "Dam.md", "# Changed\n");
+    w.app.autosave();
+    w.app.flush_all();
+    w.app.save_note(Path::new("Dam.md"));
+    assert_eq!(w.on_disk("Dam.md"), bytes, "never written");
+}

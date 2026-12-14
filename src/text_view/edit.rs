@@ -104,7 +104,14 @@ impl TextDoc {
         let binary = || "it is binary (NUL bytes) or UTF-32".to_string();
         let set = match force {
             Some(set) => set,
-            None => Charset::detect(bytes).ok_or_else(binary)?,
+            None => {
+                let found = Charset::detect(bytes).ok_or_else(binary)?;
+                // a few bad bytes in a UTF-8 text are damage, not Windows-1252: the umlauts would show as “Ã¤” (DATA-008)
+                match Charset::damaged_utf8(bytes).filter(|_| found.is_single_byte()) {
+                    Some(at) => return Err(format!("damaged UTF-8 (byte {at})")),
+                    None => found,
+                }
+            }
         };
         let utf16 = matches!(set, Charset::Utf16Le | Charset::Utf16Be);
         if force.is_some() && !utf16 && bytes[..bytes.len().min(file::SNIFF_BYTES)].contains(&0) {

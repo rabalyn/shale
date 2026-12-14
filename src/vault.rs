@@ -237,19 +237,23 @@ pub enum Saved {
 /// The text of the bytes of a note (DATA-008, EDIT-308, ADR-0078): UTF-8 as it is; bytes that are not UTF-8 as the single-byte set that fits
 /// them (`Charset::detect_single`), which is then the note's encoding. Not read, as before: NUL bytes, UTF-16, UTF-32, a file over 2 MiB, and
 /// control or invisible characters in what the set makes of them.
-pub fn decode_note(bytes: &[u8]) -> Result<(String, Option<Charset>), &'static str> {
+pub fn decode_note(bytes: &[u8]) -> Result<(String, Option<Charset>), String> {
     use crate::text_view::file::{is_inert_char, MAX_BYTES, SNIFF_BYTES};
     if let Ok(text) = std::str::from_utf8(bytes) {
         return Ok((text.to_string(), None));
     }
     let binary = bytes.len() > MAX_BYTES || bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) || bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
     if binary {
-        return Err("not valid UTF-8 text");
+        return Err("not valid UTF-8 text".to_string());
+    }
+    // a few bad bytes in a UTF-8 text: damaged, never read as another encoding (the umlauts would turn into “Ã¤”)
+    if let Some(at) = Charset::damaged_utf8(bytes) {
+        return Err(format!("damaged UTF-8 (byte {at})"));
     }
     let set = Charset::detect_single(bytes);
     let text = set.decode_single(bytes);
     if text.chars().any(|c| c != '\r' && is_inert_char(c)) {
-        return Err("not valid UTF-8 text");
+        return Err("not valid UTF-8 text".to_string());
     }
     Ok((text, Some(set)))
 }
@@ -270,6 +274,16 @@ pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<Vec<u8>> 
     })
 }
 
+// Every writer of an existing note goes through here (`Vault::save_checked`, `edit_note`, `write_rewrite`, `write_note_file`) or fails on a note that
+// is not UTF-8; audited in #1320 (every non-test call of `write_atomic*`, `fs::write`, `File::create`, `OpenOptions` and `create_new*` in `src/` and `crates/`):
+// - through the chokepoint: editor save, autosave, stamps, task and property edits, link rewrites on rename and move, refactors (`vault.rs`), and the update
+//   of the groups of an address book (`app/group_update.rs`, rerouted in #1320);
+// - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): `sinks/new_note.rs` (after-create properties),
+//   `contacts/engine.rs`, `addons/layout_note/write.rs`, `chat/archive/purge.rs` (copies in the trash), the add-on migrations that read notes as text;
+// - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
+//   deleted note (a new file at a free name from the text of git), the trash;
+// - new files only (`create_new*`): note creation, templates, imports, the clipper, recovery, add-on and chat archives; and files that are no notes (state,
+//   settings, manifests, pictures, exports).
 /// Write the note text `text` over the file `abs` in `charset` through the safe write: the one write of an existing note's text for code
 /// that does not go through a [`Vault`] (the update of the groups of an address book).
 pub fn write_note_file(root: &Path, abs: &Path, text: &str, charset: Option<Charset>) -> io::Result<()> {

@@ -64,7 +64,8 @@ reader's decoding now calls the same tables (one table of each set in the progra
 **Notes in a supported single-byte encoding are read and written in it** (owner decision of 2026-12-14, replacing the first idea of a read-only note
 with a convert button). DATA-008 was written so that Shale never overwrites bytes it could not read; Shale reads these encodings exactly
 now (the tables round-trip all 256 bytes), so that reason does not hold for them. DATA-008 keeps protecting what Shale still cannot read:
-NUL bytes, UTF-32, invalid UTF-16, control characters and every encoding that is not supported. UTF-8 stays the default for every new file.
+**damaged UTF-8** (valid multi-byte sequences that cover most of the non-ASCII bytes, with a few bad bytes: read as Windows-1252 its umlauts would
+become “Ã¤”, and Convert would write that mojibake as UTF-8; it stays unreadable, `damaged UTF-8 (byte N)`), NUL bytes, UTF-32, invalid UTF-16, control characters and every encoding that is not supported. UTF-8 stays the default for every new file.
 The encoding found when a note is read is stored with the note (`NoteIndex::charset`) and is applied in **one place, the vault's write path**
 (`Vault::save_checked`, `edit_note`, `write_rewrite` through `encode_note`), so the editor, the autosave, the stamps, task toggles, property
 edits, link rewrites on rename and every refactor write the note back in its encoding without any caller knowing. A character that the

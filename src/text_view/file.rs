@@ -140,6 +140,8 @@ pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     match std::str::from_utf8(bytes) {
         Ok(t) => Loaded::Text(TextFile::new(t, size, cut)),
         Err(e) if cut && e.error_len().is_none() => Loaded::Text(TextFile::new(std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or_default(), size, true)),
+        // a few bad bytes in a UTF-8 text are damage, not another encoding (DATA-008)
+        Err(_) if Charset::damaged_utf8(bytes).is_some() => Loaded::NotText,
         // not UTF-8 and no NUL: Western text of Windows, as browsers read it (VAULT-062)
         Err(_) => Loaded::Text(TextFile::new(&Charset::detect_single(bytes).decode_single(bytes), size, cut)),
     }

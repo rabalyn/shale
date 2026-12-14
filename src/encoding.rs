@@ -288,6 +288,23 @@ impl Charset {
         best.0
     }
 
+    /// Is `bytes` damaged UTF-8 rather than a single-byte text: it is not valid UTF-8, but valid multi-byte sequences are in it and cover most of
+    /// its non-ASCII bytes (a few bad bytes in a text with umlauts)? Read as Windows-1252 such a file shows “Ã¤” for “ä”, and converting it would
+    /// make that into real UTF-8 text and destroy it, so it is never read as a single-byte set. The place of the first bad byte.
+    pub fn damaged_utf8(bytes: &[u8]) -> Option<usize> {
+        let (mut at, mut good, mut non_ascii, mut first_bad) = (0, 0, 0, None);
+        for chunk in bytes.utf8_chunks() {
+            let multi = chunk.valid().bytes().filter(|b| *b >= 0x80).count();
+            (good, non_ascii, at) = (good + multi, non_ascii + multi, at + chunk.valid().len());
+            if !chunk.invalid().is_empty() {
+                first_bad.get_or_insert(at);
+                non_ascii += chunk.invalid().len();
+                at += chunk.invalid().len();
+            }
+        }
+        first_bad.filter(|_| good > 0 && good * 2 > non_ascii)
+    }
+
     /// Does a character belong to the text this set is for?
     fn likes(self, c: char) -> bool {
         match self {
@@ -429,6 +446,19 @@ pub(crate) mod charset_tests {
             Utf16Le | Utf16Be => Charset::encode_utf16(text, set == Utf16Le, false),
             single => single.encode_single(text).unwrap_or_else(|c| panic!("{}: {c:?} is not in it", set.name())),
         }
+    }
+
+    // spec: VAULT-062, DATA-008, EDIT-308
+    #[test]
+    fn data_008_utf8_with_a_few_bad_bytes_is_damaged_utf8_and_a_single_byte_text_is_not() {
+        let damaged = [&"Größe, Übergröße, Äpfel ".as_bytes()[..], &[0xff][..], " und mehr".as_bytes()].concat();
+        assert_eq!(Charset::damaged_utf8(&damaged), Some("Größe, Übergröße, Äpfel ".len()));
+        for text in ["Café, naïve, déjà vu, “quotes” – 5 €", "Größe Äpfel Übermut", "plain ascii"] {
+            assert_eq!(Charset::damaged_utf8(&Windows1252.encode_single(text).unwrap()), None, "{text:?} is Windows-1252");
+        }
+        assert_eq!(Charset::damaged_utf8("Größe".as_bytes()), None, "valid UTF-8 is not damaged");
+        assert_eq!(Charset::damaged_utf8(&bytes(Windows1250, "Zażółć gęślą jaźń. Wielkie żółwie łączą się")), None);
+        assert_eq!(Charset::damaged_utf8(&bytes(Windows1251, "Съешь ещё этих мягких французских булок")), None);
     }
 
     // spec: VAULT-062, EDIT-308
