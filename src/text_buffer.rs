@@ -23,25 +23,33 @@ pub struct NoteText<'a> {
     end: Option<usize>,
     /// the edits the box made to the note, in the order they were made, for the table of blocks: the byte, the bytes removed and inserted
     edits: Vec<(usize, usize, usize)>,
+    /// counts every edit the box makes, for a layout that is kept until the text changes (EDIT-315)
+    count: Option<&'a std::cell::Cell<u64>>,
 }
 
 impl<'a> NoteText<'a> {
     /// The whole note.
     #[cfg(test)]
     pub fn whole(note: &'a mut String) -> Self {
-        NoteText { note, base: 0, end: None, edits: Vec::new() }
+        NoteText { note, base: 0, end: None, edits: Vec::new(), count: None }
     }
 
     /// The note from the byte `base` on (a char boundary).
     #[cfg(test)]
     pub fn from(note: &'a mut String, base: usize) -> Self {
-        NoteText { note, base, end: None, edits: Vec::new() }
+        NoteText { note, base, end: None, edits: Vec::new(), count: None }
     }
 
     /// The note from the byte `base` to the byte `end` (both char boundaries); `usize::MAX` is the end of the note.
     pub fn between(note: &'a mut String, base: usize, end: usize) -> Self {
         let end = (end < note.len()).then_some(end);
-        NoteText { note, base, end, edits: Vec::new() }
+        NoteText { note, base, end, edits: Vec::new(), count: None }
+    }
+
+    /// The same text, with every edit of the box counted in `count`.
+    pub fn counting(mut self, count: &'a std::cell::Cell<u64>) -> Self {
+        self.count = Some(count);
+        self
     }
 
     /// Where the text of the box ends in the note now (the end of the note for `usize::MAX`).
@@ -64,6 +72,9 @@ impl<'a> NoteText<'a> {
             *e = *e + inserted - removed;
         }
         self.edits.push((at, removed, inserted));
+        if let Some(count) = self.count {
+            count.set(count.get() + 1);
+        }
     }
 
     /// The bytes of the chars `chars` of the text of the box, in the text of the box.

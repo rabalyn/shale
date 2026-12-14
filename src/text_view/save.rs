@@ -11,12 +11,17 @@ impl ShaleApp {
     /// another program is a conflict as for a note: the buffer is saved as a copy and takes the other version; a failure keeps
     /// the buffer dirty and is shown once. After a `.bib` the bibliography is read again (its modified time moved, JOB-039).
     pub fn save_text(&mut self, rel: &Path) {
+        // the first write of a file: what is on disk now is its first version, kept before it is written over (EDIT-315, SYNC-034)
+        if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()).filter(|d| d.dirty && !d.original_kept) {
+            doc.original_kept = true;
+            self.history_keep_original(rel);
+        }
         let (Some(v), Some(doc)) = (self.vault.as_mut(), self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut())) else { return };
         if !doc.dirty {
             return;
         }
         let name = rel_to_string(rel);
-        let mut reload = None;
+        let (mut reload, mut snapshot) = (None, false);
         let rendered = match doc.render() {
             Ok(r) => r,
             Err((c, line)) => {
@@ -34,6 +39,8 @@ impl ShaleApp {
         let msg = match v.save_bytes_checked(rel, &rendered.bytes, doc.base) {
             Ok(Saved::Written(stamp)) => {
                 doc.settle(&rendered, stamp);
+                // a saved text file is kept in the history like a note, up to the size limit (SYNC-033, EDIT-315)
+                snapshot = rendered.bytes.len() <= crate::limits::MAX_TEXT_FILE_BYTES;
                 None
             }
             Ok(Saved::Conflict { copy, .. }) => {
@@ -52,6 +59,9 @@ impl ShaleApp {
             if let Some(tab) = self.text_tabs.get_mut(rel) {
                 tab.take_disk(&abs);
             }
+        }
+        if snapshot {
+            self.history.note_saved(rel);
         }
         if let Some(m) = msg {
             self.toast(m);

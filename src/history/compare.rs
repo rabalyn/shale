@@ -38,8 +38,7 @@ impl Loaded {
     pub fn of(path: &Path, binary: bool, old: Vec<u8>, new: Vec<u8>, labels: (&str, &str)) -> Loaded {
         let (before, after) = (old.len(), new.len());
         // a note is read as the vault reads it (an old version in Windows-1252 is text), the rest as UTF-8 (HIST-015, EDIT-315)
-        let note = crate::vault::kind_of(path) == FileKind::Note;
-        let text = |b: Vec<u8>| if note { crate::vault::decode_note(b).map(|(t, _)| t).ok() } else { String::from_utf8(b).ok() };
+        let text = |b: Vec<u8>| crate::vault::decode_file_text(path, b).ok();
         let (Some(old), Some(new), false) = (text(old), text(new), binary) else {
             return Loaded::Binary { before, after };
         };

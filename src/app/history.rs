@@ -277,7 +277,8 @@ impl ShaleApp {
         if self.history.job.is_none() && self.history.thin.is_none() && !sync_busy && now >= self.history.not_before {
             let cfg: HistoryConfig = self.cfg.history.clone();
             let (notes, drawings) = (&self.notes, &self.drawings);
-            let editing = |p: &Path| notes.get(p).is_some_and(|d| d.dirty) || drawings.get(p).is_some_and(|d| d.dirty);
+            let texts = &self.text_tabs;
+            let editing = |p: &Path| notes.get(p).is_some_and(|d| d.dirty) || drawings.get(p).is_some_and(|d| d.dirty) || texts.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty);
             let mut due: Vec<(Reason, Vec<PathBuf>)> = vec![];
             for (path, reason) in self.history.sched.due(now, &cfg, editing) {
                 match due.iter_mut().find(|(r, _)| *r == reason) {
@@ -555,9 +556,9 @@ impl ShaleApp {
 
     /// A text read from the history arrived: copy it, show it or put it back.
     fn history_use_text(&mut self, what: Use, bytes: Vec<u8>, path: &Path) {
-        // a note's version is decoded as the vault decodes a note (a version in Windows-1252 is text, damaged UTF-8 and NUL bytes are not, DATA-008)
-        let decoded = if crate::vault::kind_of(path) == crate::vault::FileKind::Note { crate::vault::decode_note(bytes.clone()).map(|(t, _)| t) } else { String::from_utf8(bytes.clone()).map_err(|_| "it is not text".to_string()) };
-        let text = match decoded {
+        // a version is decoded as the vault reads the file: a note by `decode_note` (a version in Windows-1252 is text, damaged UTF-8 and NUL bytes are
+        // not, DATA-008), a text file as its tab reads it, in its encoding (EDIT-315)
+        let text = match crate::vault::decode_file_text(path, bytes.clone()) {
             Ok(text) => text,
             Err(why) => {
                 self.toast(format!("This version cannot be read ({why}), so it can't be shown or restored"));
@@ -573,6 +574,8 @@ impl ShaleApp {
                 None => self.toast("Could not copy: there is no window"),
             },
             Use::View(title) => self.history.changes.alone = Some((title, text)),
+            // a text file is put back as the bytes of the version: its encoding, line ends and mark stay (EDIT-315)
+            Use::Restore { rel, commit } if crate::vault::kind_of(&rel) == crate::vault::FileKind::Text => self.history_apply_restore_text(&rel, &commit, &bytes),
             Use::Restore { rel, commit } => self.history_apply_restore(&rel, &commit, text),
             Use::RestoreDeleted(d) => self.history_apply_restore_deleted(&d, &bytes),
         }
@@ -725,6 +728,43 @@ impl ShaleApp {
         let mut req = Request::new(Reason::Restore, vec![rel.to_path_buf()]);
         req.restored = Some(commit.to_string());
         self.history.queue.push_back(Queued { req, then: None, scheduled: false });
+    }
+
+    /// Put the bytes of an old version over the text file `rel` (SYNC-038, EDIT-315): written through the vault's safe write as they are, then the
+    /// open tab reads the file again; a snapshot with reason `restore` names the version. What was on the screen was saved before (`flush_all`).
+    fn history_apply_restore_text(&mut self, rel: &Path, commit: &str, bytes: &[u8]) {
+        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(v) = self.vault.as_mut() else { return };
+        let (name, abs) = (rel_to_string(rel), v.abs(rel));
+        let base = crate::fsutil::read(&abs).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default();
+        match v.save_bytes_checked(rel, bytes, base) {
+            Ok(crate::vault::Saved::Written(_)) => {}
+            Ok(crate::vault::Saved::Conflict { .. }) => return self.toast(format!("“{name}” could not be saved yet; the old text stays in it until it is")),
+            Err(e) => return self.toast(format!("Could not restore “{name}”: {e}")),
+        }
+        if let Some(tab) = self.text_tabs.get_mut(rel) {
+            tab.take_disk(&abs);
+        }
+        let at = self.history.panel.versions.iter().find(|v| v.commit == commit).map(|v| format!(" of {}", when(v.time))).unwrap_or_default();
+        self.toast(format!("Restored “{name}” to the version{at}"));
+        self.history.sched.forget(rel);
+        let mut req = Request::new(Reason::Restore, vec![rel.to_path_buf()]);
+        req.restored = Some(commit.to_string());
+        self.history.queue.push_back(Queued { req, then: None, scheduled: false });
+    }
+
+    /// The first save of a text file that Shale edits (EDIT-315), the caller holding the tree lock: the file as it is on disk, before this save writes
+    /// it, becomes its first version when the history does not hold it, so the first edit has something to go back to. It is made now, not
+    /// queued (a queued one could run after the write and keep the edited text), as the one before a trash is (SYNC-046). Viewing a file makes none.
+    pub(crate) fn history_keep_original(&mut self, rel: &Path) {
+        if !self.history_active() {
+            return;
+        }
+        let Some((git, root, hist, opts)) = self.history_job_data() else { return };
+        let result = history::locate(&git, &root, &hist).and_then(|repo| history::snapshot_held(&repo, &opts, &Request::new(Reason::Save, vec![rel.to_path_buf()])));
+        if let Err(e) = result {
+            self.toast(format!("Could not keep the history: {e}"));
+        }
     }
 
     /// Write a deleted note back (SYNC-040): at its path, or at a free name when that is taken.

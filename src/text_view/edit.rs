@@ -81,6 +81,8 @@ pub struct TextDoc {
     /// the first character the file's character set cannot hold, and its line (counted from 1): the save is stopped
     pub blocked: Option<(char, usize)>,
     pub retry: Retry,
+    /// the file as it was read is in the history (or the history is off): the first save does not keep it again (EDIT-315)
+    pub original_kept: bool,
 }
 
 /// A buffer as it is written: the bytes, and the end of each line of the text.
@@ -163,6 +165,7 @@ impl TextDoc {
             save_error: None,
             blocked: None,
             retry: Retry::default(),
+            original_kept: false,
         })
     }
 

@@ -3752,7 +3752,7 @@ impl ShaleApp {
             // the last tab of a graph view: it is written and leaves memory, its file stays (LINK-070)
             self.graph_tab_closed(&closed.view);
             // the last tab of a note or drawing: its saved changes are snapshotted (SYNC-033)
-            if let View::Note(rel) | View::Drawing(rel) = &closed.view {
+            if let View::Note(rel) | View::Drawing(rel) | View::Text(rel) = &closed.view {
                 if !self.all_tabs().any(|t| t.view == closed.view) {
                     self.history_tab_closed(rel);
                 }

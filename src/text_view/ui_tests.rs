@@ -133,7 +133,7 @@ fn edit_202_the_tab_shows_line_numbers_and_the_status_line_and_typing_without_th
     w.shows("fn f1()");
     assert!(w.painted("Text · 200 lines") && w.painted("Saved"), "the status line: {:?}", w.hl.text);
     assert!(w.hl.text.iter().any(|(t, p)| in_main(p) && t.starts_with("  1\n  2\n  3\n")), "line numbers: {:?}", w.hl.text);
-    // typing changes nothing while no text box has the keyboard, and the file on disk is as it was
+    // typing goes into the box (it has the keyboard) but nothing is written before the autosave: the file on disk is as it was
     let keys: Vec<egui::Event> = "xyz".chars().map(|c| egui::Event::Text(c.to_string())).collect();
     w.hl.frame(&mut w.app, keys);
     w.hl.frames(&mut w.app, 3);
@@ -572,4 +572,45 @@ fn data_008_a_utf8_note_with_a_stray_byte_stays_unreadable_and_is_never_written(
     w.app.flush_all();
     w.app.save_note(Path::new("Dam.md"));
     assert_eq!(w.on_disk("Dam.md"), bytes, "never written");
+}
+
+// spec: EDIT-315, DEV-130
+#[test]
+fn edit_315_a_frame_without_an_edit_lays_nothing_out_and_a_key_lays_out_a_few_times() {
+    use super::cache::layouts;
+    let mut w = W::new("layouts", "# Host\n");
+    w.open_text("script.rs");
+    w.shows("fn f1()");
+    w.hl.frames(&mut w.app, 10);
+    let settled = layouts();
+    assert!(settled >= 1, "the text and the numbers were laid out");
+    w.hl.frames(&mut w.app, 30);
+    assert_eq!(layouts(), settled, "thirty frames without an edit lay nothing out: the layouts are kept (counted, not timed)");
+    // one key: the layout of the edit, and one more for the colours moved by it and one for the colours of the new text
+    let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("fn f1()")).unwrap().1 + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.hl.frames(&mut w.app, 5);
+    let before = layouts();
+    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("x".into())]);
+    w.hl.frames(&mut w.app, 10);
+    let after = layouts();
+    assert!((1..=6).contains(&(after - before)), "a key lays out a few times, not once a frame: {}", after - before);
+    w.hl.frames(&mut w.app, 30);
+    assert_eq!(layouts(), after, "and then nothing again");
+}
+
+// spec: EDIT-315, DEV-130, PERF-020
+#[test]
+fn edit_315_an_idle_dirty_text_tab_asks_for_no_frames() {
+    let mut w = W::new("idle-dirty", "# Host\n");
+    w.open_text("script.rs");
+    w.shows("fn f1()");
+    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("x".into())]);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.doc("script.rs").dirty, "the key was typed into the box and the file is not saved yet");
+    // the window runs only at the frames it asks for: a dirty tab with nobody typing asks for the autosave and nothing else
+    let asked = w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(10), |_| {});
+    assert!(asked.frames <= 6, "{} frames in ten idle seconds, asked by {:?}", asked.frames, asked.causes);
+    let later = w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(60), |_| {});
+    assert!(later.frames <= 3, "{} frames in a idle minute, asked by {:?}", later.frames, later.causes);
 }

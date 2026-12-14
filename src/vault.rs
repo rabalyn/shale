@@ -261,6 +261,16 @@ pub fn decode_note(bytes: Vec<u8>) -> Result<(String, Option<Charset>), String> 
     Ok((text, Some(set)))
 }
 
+/// The text of a version or file of the vault in the way its kind is read (the history, EDIT-315): a note as [`decode_note`], a text file as the
+/// text tab reads it (its encoding, line ends and mark taken off), anything else as UTF-8. The reason when it cannot be read.
+pub fn decode_file_text(path: &Path, bytes: Vec<u8>) -> Result<String, String> {
+    match kind_of(path) {
+        FileKind::Note => decode_note(bytes).map(|(text, _)| text),
+        FileKind::Text => crate::text_view::edit::TextDoc::parse(&bytes, None).map(|doc| doc.text),
+        _ => String::from_utf8(bytes).map_err(|_| "it is not text".to_string()),
+    }
+}
+
 /// A note file as text, and its encoding when it is not UTF-8 (see [`decode_note`]); the error says which file.
 pub fn read_note_file(abs: &Path) -> io::Result<(String, Option<Charset>)> {
     let bytes = fsutil::read(abs)?;

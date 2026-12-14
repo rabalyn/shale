@@ -35,6 +35,10 @@ Some files stay **read-only**, and the line above the text says why: a file **ov
 
 A `.bib` file you save is read again at once: a new entry can be cited with `[@` in a note ([[Editor]], the bibliography).
 
+# History
+
+A text file you edit has a history like a note ([[File history]]): the file as it was before your first edit is the first version, every save is kept (looking at a file adds nothing) (at most one every few minutes while you type), and the version panel and **Restore** work for it. A restore writes the old file back exactly as it was, with its line endings and encoding. A file over 2 MiB is read-only and has no history.
+
 # A text file in a note
 
 `![[tool.rs]]` on a line of its own draws the file as a code block with line numbers, in a frame, with its name above it as a link that opens the tab. In the editor the block stands in place of the link while the cursor is elsewhere, as pictures do (the link is its caption). A part after the `#` chooses lines, as on GitHub:

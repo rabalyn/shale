@@ -8,6 +8,7 @@
 //! * [`edit`] is the buffer of a file that is edited and [`save`] writes it (EDIT-315).
 //! * [`paint`] draws code with line numbers; [`ui`] is the tab (EDIT-202, EDIT-203).
 
+pub mod cache;
 pub mod edit;
 pub mod embed;
 pub mod export;

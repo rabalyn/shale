@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How much of a file is read and shown; a longer one shows its start with a note (EDIT-204).
-pub const MAX_BYTES: usize = 2 << 20;
+pub const MAX_BYTES: usize = crate::limits::MAX_TEXT_FILE_BYTES;
 /// How much of the start of a file the content check looks at (VAULT-062).
 pub const SNIFF_BYTES: usize = 8 << 10;
 /// A file is looked at again after this long.
