@@ -193,6 +193,7 @@ site_export feature
 social feature
 source_folders shared
 stitch shared
+svg_safe base
 syntax base
 table shared
 table_grid shared
