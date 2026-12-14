@@ -244,7 +244,7 @@ impl NoteScope {
 /// What [`search_scope`] is made from, as text without a read of the disk: the same while the vault, the addons folder and the folders as the
 /// settings name them are (EXT-282), so the window makes the scope again only when this changes.
 pub fn search_key(root: &Path, scope: &Scope) -> String {
-    let typed: Vec<(String, Vec<(String, String, String, Vec<String>)>)> = scope
+    let typed: Vec<_> = scope
         .families
         .names()
         .into_iter()
