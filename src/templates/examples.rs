@@ -136,7 +136,7 @@ fn meeting(n: &Names) -> String {
     // the calendar event fills the name, the properties, the callout and the notes (TPL-085); with "No event" the name is the date and "Meeting"
     let block = new_and_capture(&n.meetings, "{{event:date}} {{event:title}}", "m");
     let body = format!(
-        "> [!info] {{{{event:title}}}}\n> {{{{event:start:HH:mm}}}} – {{{{event:end:HH:mm}}}} · {{{{event:location}}}}\n\n## {attendees}\n\n- {{{{event:attendees}}}}\n\n## {agenda}\n\n## {notes}\n\n{{{{event:description}}}}\n\n## {decisions}\n\n## {actions}\n\n- [ ] {{{{cursor}}}}\n",
+        "# {{{{event:title}}}}\n\n> [!info] {{{{event:title}}}}\n> {{{{event:start:HH:mm}}}} – {{{{event:end:HH:mm}}}} · {{{{event:location}}}}\n\n## {attendees}\n\n- {{{{event:attendees}}}}\n\n## {agenda}\n\n## {notes}\n\n{{{{event:description}}}}\n\n## {decisions}\n\n## {actions}\n\n- [ ] {{{{cursor}}}}\n",
         attendees = n.attendees,
         agenda = n.agenda,
         notes = n.notes,

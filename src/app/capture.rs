@@ -124,18 +124,23 @@ impl ShaleApp {
             (Goal::NewNote, _) => return,
         };
         let name = flow.template.name.clone();
-        let Dest::Note { rel, .. } = &dest else { return self.capture_window(name, dest, made.text, made.cursor, None) };
+        let Dest::Note { rel, .. } = &dest else {
+            // a new note: the window shows only the body, the front matter is kept aside and written in front of it unchanged (TPL-093)
+            let (front, body) = merge::split(&made.text);
+            let (front, body, cursor) = (front.to_string(), body.to_string(), made.cursor.saturating_sub(front.len()));
+            return self.capture_window(name, dest, body, cursor, None, front);
+        };
         // a capture into a note merges the template's properties into the note's; the window shows only the body (TPL-092)
         let (front, body) = merge::split(&made.text);
         if front.is_empty() {
-            return self.capture_window(name, dest, made.text, made.cursor, None);
+            return self.capture_window(name, dest, made.text, made.cursor, None, String::new());
         }
         let note = self.capture_target_text(rel);
         let plan = merge::plan(&note, front, &self.merge_owned());
         let (body, cursor) = (body.to_string(), made.cursor.saturating_sub(front.len()));
         let title = tr_args("tpl-merge-title-capture", &[("template", name.as_str())]);
         let (questions, summary) = (plan.questions(), plan.summary());
-        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.capture_window(name, dest, body, cursor, Some((plan, decisions)))));
+        self.ask_differing_keys(title, questions, summary, Box::new(move |app, decisions| app.capture_window(name, dest, body, cursor, Some((plan, decisions)), String::new())));
     }
 
     /// The text of the target note as it is now: the buffer of an open note, else the file; empty for a note that is not there yet.
@@ -147,12 +152,14 @@ impl ShaleApp {
         abs.and_then(|a| crate::fsutil::read_to_string(&a).ok()).unwrap_or_default()
     }
 
-    /// Open the capture window with `text` (its cursor at the byte `cursor`) and the merge of the properties that Done writes with it.
-    fn capture_window(&mut self, name: String, dest: Dest, text: String, cursor: usize, props: Option<(Plan, Vec<Decision>)>) {
+    /// Open the capture window with `text` (its cursor at the byte `cursor`), the merge of the properties that Done writes with it, and the
+    /// `front` matter of a new note, which the window does not show and Done writes in front of the text (TPL-093).
+    fn capture_window(&mut self, name: String, dest: Dest, text: String, cursor: usize, props: Option<(Plan, Vec<Decision>)>, front: String) {
         let at = crate::markdown::byte_to_char(&text, cursor);
         let back = self.capture_here();
         let mut window = Window::new(name, dest, text, at, back);
         window.props = props;
+        window.front = front;
         self.modal = Some(Modal::Capture(Box::new(window)));
     }
 
@@ -192,7 +199,7 @@ impl ShaleApp {
         }
         match &w.dest {
             Dest::NewNote { folder, name, prefix } => {
-                let rel = self.make_note_as(folder, name, Some(&w.text), *prefix).ok_or("The note could not be made")?;
+                let rel = self.make_note_as(folder, name, Some(&format!("{}{}", w.front, w.text)), *prefix).ok_or("The note could not be made")?;
                 self.toast(format!("Captured into the new note “{}”", crate::vault::rel_to_string(&rel)));
                 Ok(None)
             }

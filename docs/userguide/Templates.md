@@ -100,7 +100,7 @@ In `templates/notes/Examples/` (the group **Examples** of **New note from templa
 - **Person** (capture key `p`): a person note with the properties of a contact left empty. Its folder rule is `Addressbook`,
   the vault's first address book, so Ctrl+N in that folder makes a person.
 - **Meeting** (key `m`): it asks which calendar event the meeting is (`{{event:…}}`, see below) and fills the title, the place
-  and the date as properties, a callout with the time and the place, the attendees with their replies, the agenda, the notes
+  and the date as properties, the title as the heading, a callout with the time and the place, the attendees with their replies, the agenda, the notes
   (with the description of the event), decisions and action items. It is made in `Meetings`, named by the date and the title of
   the event; with "No event" the name is the date and "Meeting" and the lists are empty.
 - **Daily** (folder `Journal/Daily`, named by the date): Plan, Log and Done. **Journal entry** (key `j`) adds a line with the
@@ -243,7 +243,8 @@ the new text, and are back where you were. Make a template of `kind: capture` wi
 its `capture:` block. Then give the action **Capture** a key in
 Settings → Keybindings (it has none by default). A small menu lists the capture templates as "key  name": press the
 key, answer the questions the template asks, and a small window shows **only the new text**. **Done** (or Ctrl+Enter)
-writes it and takes you back to the note and the cursor you were in; **Cancel** or Esc writes nothing and changes
+writes it and takes you back to the note and the cursor you were in (for a new note the window does not show its
+front matter, the properties; they are written with the text as the template has them); **Cancel** or Esc writes nothing and changes
 nothing, not even the note it was meant for. The text box completes as a note does: `[[` and `![[` list the notes and
 files of the vault (also by alias), `[[Note#` its headings and `#` the tags, with the same keys. With a list open the
 first Esc closes only the list; the next Esc cancels the capture.

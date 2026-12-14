@@ -119,6 +119,11 @@ fn tpl_072_each_example_expands_without_leftover_placeholders() {
             let with_event = Context { event: Some(event), ..ctx.clone() };
             let made = expand(&t, mode, &answers, &with_event);
             assert!(!made.text.contains("{{") && !made.file_name.contains("{{"), "{tag} {} with an event: {}", f.id, made.text);
+            // spec: TPL-094 a note made from an example never shows the "no level 1 heading" bar at once
+            if mode == Mode::NewNote {
+                let levels: Vec<usize> = crate::markdown::find_headings(&made.text).iter().map(|h| h.1).collect();
+                assert!(levels.is_empty() || levels.contains(&1), "{tag} {}: {}", f.id, made.text);
+            }
             for pattern in t.capture.values() {
                 assert!(!expand_pattern(&t, mode, &answers, &ctx, pattern).contains("{{"), "{tag} {}: {pattern}", f.id);
             }
@@ -148,6 +153,7 @@ fn tpl_072_the_examples_name_the_keys_p_m_j_t_q_and_the_capture_help_lists_them(
     let meeting = find("Examples/Meeting").text.clone();
     assert!(meeting.contains("\n- {{event:attendees}}\n") && !meeting.contains("{{people:"), "the attendees come from the event (TPL-082)");
     assert!(meeting.contains("title: {{event:title}}\nlocation: {{event:location}}\ndate: {{event:date}}\n") && meeting.contains("> [!info] {{event:title}}\n"), "TPL-085: properties and callout: {meeting}");
+    assert!(meeting.contains("\n---\n# {{event:title}}\n\n> [!info]"), "TPL-094: a level 1 heading from the title of the event: {meeting}");
     assert!(meeting.contains("\n## Notes\n\n{{event:description}}\n"), "the description under Notes: {meeting}");
     let person = find("Examples/Person").text.clone();
     let order: Vec<usize> = ["type: person", "created:", "email:", "phone:", "organization:", "role:"].iter().map(|k| person.find(k).unwrap()).collect();
