@@ -93,6 +93,7 @@ base and shared, never another feature.
 - `grant` the hosts and ports a connection may reach (the account's own server and the hosts it names), pure data and matching; `connect::Grant` is the same type, re-exported; used by `http_redirect`, `http_curl` and `download`.
 - `netguard` classifies addresses only this computer or its network can reach and pins a request to the checked address; use it before a request to a server name a stranger supplied.
 - `netlimits` the numbers of one connection and one run (connect, idle and handshake timeouts, the 2 GiB byte budget, 8 connections at once) that the broker and the host-opened streams of extensions share; use them, never a number of your own.
+- `eyeballs` connects to a list of checked addresses like Happy Eyeballs (families interleaved, a new attempt every 250 ms, the first to connect wins, SEC-099); use it for every connection to resolved addresses, never a loop of `connect_timeout`.
 - `broker` the connection broker for confined programs (`shale --broker`, `shale --relay`): a SOCKS5 endpoint per sandbox run that checks the peer, the grant, the addresses and the first bytes (SNI or Host), splices the bytes and logs each connection; talk to it only through `BrokerSpec`, `write_spec`, `read_ready` and `write_peer`.
 - `oauth_loopback` the generic half of a browser sign-in: loopback listener, check of the answer and PKCE; use it for any OAuth2 sign-in.
 - `secret` `Secret`: a password or token wiped from memory when dropped and locked out of swap; use it for every secret in memory.
@@ -151,7 +152,7 @@ base and shared, never another feature.
 - `people` the people of the address books beyond one note each: which notes are in an address book (`people::books::in_books`, the one comparison of a path with the book folders) and contact groups (`people::groups`: what a group note is, the group block with its markers, what changed in a save, the update of the notes that hold a block); use it to ask whether a note is in a book or a group, never compare book folders yourself.
 - `properties` the display model of a note's front matter (summary line, typed card, which keys are technical); no UI.
 - `properties_ui` draws the front matter in the reading view from the `properties` model.
-- `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents) and finding web links in text.
+- `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents; `take_key_edit` is the key handling of the note editor and the capture window text box) and finding web links in text.
 - `format` the text transforms of the formatting toolbar, pure functions on a string and selection.
 - `format_bar` the formatting toolbar above a note; it returns the command of a click.
 - `heading_levels` the bar that warns when headings skip levels and moves them.
