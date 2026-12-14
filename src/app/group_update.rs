@@ -66,7 +66,8 @@ impl GroupWatch {
         self.saved.push(Saved { rel: rel.to_path_buf(), before, after });
     }
 
-    /// A job runs or a batch waits for one.
+    /// A job runs or a batch waits for one (the tests wait for it, DEV-041).
+    #[cfg(test)]
     pub fn running(&self) -> bool {
         self.job.is_some() || !self.waiting.is_empty()
     }

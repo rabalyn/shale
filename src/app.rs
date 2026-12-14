@@ -246,13 +246,13 @@ mod events_tests;
 pub(crate) mod export_fonts;
 mod formula_pick;
 mod git_ask;
+#[cfg(test)]
+mod git_ask_tests;
+mod graph_left_out;
 mod group_insert;
 mod group_update;
 #[cfg(test)]
 mod group_update_tests;
-#[cfg(test)]
-mod git_ask_tests;
-mod graph_left_out;
 mod heading_jump;
 mod importer;
 #[cfg(all(test, target_os = "linux"))]

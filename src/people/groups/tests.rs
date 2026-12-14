@@ -251,7 +251,7 @@ fn ppl_045_a_person_without_a_line_is_not_written_again_unless_added_and_a_line_
     assert_eq!(apply("no block here [[Team A]]\n", &added, &english()), None);
 }
 
-// spec: PPL-045
+// spec: PPL-042, PPL-045
 #[test]
 fn ppl_045_every_block_of_the_group_is_updated_and_the_blocks_of_other_groups_are_not() {
     let two = format!("{NOTE}\n> [!group] [[Team B]]\n> - [[Anna]]\n\nmiddle\n\n> [!group] [[Team A]]\n> - [[Anna]]\n");
@@ -370,7 +370,7 @@ fn ppl_046_the_notes_to_update_are_found_by_the_backlinks_of_the_group_and_hold_
     let (v, _d) =
         vault("plan", &[("Meeting.md", MEETING), ("Folder/Other.md", "> [!group] [[Team A]]\n> - [[Ben]]\n"), ("Links only.md", "see [[Team A]]\n"), ("Unrelated.md", "> [!group] [[Team B]]\n> - [[Anna]]\n"), ("Mentions.md", "Team A\n")]);
     let c = Change { added: vec![p("Cara")], ..change("Team A") };
-    let plans = update::plan(&v, &[c.clone()]);
+    let plans = update::plan(&v, std::slice::from_ref(&c));
     let names: Vec<PathBuf> = plans.iter().map(|n| n.rel.clone()).collect();
     assert_eq!(names, [PathBuf::from("Folder").join("Other.md"), PathBuf::from("Meeting.md")], "a note that links the group without a block, one of another group and one that only names it are not in the plan");
     assert_eq!(plans[1].links[&p("Cara")], "[[Cara]]", "the link of an added person as the note writes it");

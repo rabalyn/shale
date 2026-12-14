@@ -231,7 +231,7 @@ fn ppl_041_the_command_insert_group_asks_the_group_then_the_link_or_the_people_a
     assert!(w.buffer("Host.md").contains("> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]"), "{}", w.buffer("Host.md"));
 }
 
-// spec: PPL-041
+// spec: PPL-039, PPL-041
 #[test]
 fn ppl_041_the_template_question_lists_the_groups_marked_as_groups_and_no_group_is_a_person() {
     let w = W::new("listed");
