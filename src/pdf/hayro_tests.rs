@@ -1,4 +1,4 @@
-//! The vendored `hayro` 0.10 and Shale's changes to it (SEC-045, SEC-097, BUILD-071, #1278). Each case is a small PDF made in the
+//! The vendored `hayro` 0.10 and Shale's changes to it (SEC-045, SEC-098, BUILD-071, #1278). Each case is a small PDF made in the
 //! test, one per hang or crash that upstream fixed (the issue numbers are LaurenzV/hayro's): a test that needs the fix ends,
 //! the unfixed code runs for ever or panics. Nothing is timed; the work is counted.
 
@@ -51,9 +51,9 @@ fn has_ink(img: &eframe::egui::ColorImage) -> bool {
     img.pixels.iter().any(|p| p.r() < 128 && p.g() < 128 && p.b() < 128)
 }
 
-// spec: SEC-097
+// spec: SEC-098
 #[test]
-fn sec_097_a_dash_pattern_with_a_negative_length_is_drawn_solid_and_the_page_ends() {
+fn sec_098_a_dash_pattern_with_a_negative_length_is_drawn_solid_and_the_page_ends() {
     // hayro#1971: the lengths of `[-3 2]` sum to a negative number and kurbo never came back. The pattern is dropped, the line is solid.
     for content in ["[-3 2] 0 d 4 w 0 50 m 100 50 l S", "[3 -2] 0 d 4 w 0 50 m 100 50 l S", "[-5 -5] 2 d 4 w 0 50 m 100 50 l S"] {
         let r = render_pages(raw_pdf(content.as_bytes(), "", "", &[]), 1, 1.0).unwrap();
@@ -65,16 +65,16 @@ fn sec_097_a_dash_pattern_with_a_negative_length_is_drawn_solid_and_the_page_end
     }
 }
 
-// spec: SEC-097
+// spec: SEC-098
 #[test]
-fn sec_097_a_negative_dash_pattern_of_a_graphics_state_dictionary_ends_too() {
+fn sec_098_a_negative_dash_pattern_of_a_graphics_state_dictionary_ends_too() {
     let r = render_pages(raw_pdf(b"/G gs 4 w 0 50 m 100 50 l S", "", "/ExtGState << /G << /D [[-3 2] 0] >> >>", &[]), 1, 1.0).unwrap();
     assert!(has_ink(&r.images[0]));
 }
 
-// spec: SEC-097
+// spec: SEC-098
 #[test]
-fn sec_097_an_ordinary_dash_pattern_still_draws_dashes() {
+fn sec_098_an_ordinary_dash_pattern_still_draws_dashes() {
     let r = render_pages(raw_pdf(b"[10 10] 0 d 4 w 0 50 m 100 50 l S", "", "", &[]), 1, 1.0).unwrap();
     let img = &r.images[0];
     let row = img.size[1] / 2;
@@ -82,9 +82,9 @@ fn sec_097_an_ordinary_dash_pattern_still_draws_dashes() {
     assert!((20..80).contains(&dark), "a dashed line has gaps and dashes, {dark} dark pixels of 100");
 }
 
-// spec: SEC-097
+// spec: SEC-098
 #[test]
-fn sec_097_inline_images_each_followed_by_a_comment_with_ei_are_read_in_one_pass() {
+fn sec_098_inline_images_each_followed_by_a_comment_with_ei_are_read_in_one_pass() {
     // hayro#1610: the end of an inline image was looked for by reading the rest of the content, which holds more inline images,
     // so the time doubled with each of them and a long chain overflowed the stack. 3000 images, each with a comment that holds `EI`.
     let line = "q BI /W 1 /H 1 /BPC 8 /CS /G ID x EI Q %EI\n";
@@ -97,9 +97,9 @@ fn sec_097_inline_images_each_followed_by_a_comment_with_ei_are_read_in_one_pass
     assert!(render_pages(raw_pdf(content.as_bytes(), "", "", &[]), 1, 1.0).is_ok());
 }
 
-// spec: SEC-097
+// spec: SEC-098
 #[test]
-fn sec_097_inline_image_data_made_of_ei_words_is_read_in_a_time_that_does_not_grow_with_the_square_of_its_size() {
+fn sec_098_inline_image_data_made_of_ei_words_is_read_in_a_time_that_does_not_grow_with_the_square_of_its_size() {
     // hayro#1610 (3): one image whose data is `EI ` 20000 times, then a byte, then the real end. Every false end used to start a new walk
     // over all that follows (a quadratic time). What matters is that the reading ends and gives instructions.
     let mut content = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID ".to_vec();
@@ -108,9 +108,9 @@ fn sec_097_inline_image_data_made_of_ei_words_is_read_in_a_time_that_does_not_gr
     assert!(instruction_count(&content) >= 1);
 }
 
-// spec: SEC-097
+// spec: SEC-098
 #[test]
-fn sec_097_an_inline_image_without_any_valid_end_gives_no_image_and_stops_the_reading() {
+fn sec_098_an_inline_image_without_any_valid_end_gives_no_image_and_stops_the_reading() {
     let mut content = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID ".to_vec();
     content.extend(b"xEIx".repeat(50_000));
     // no `EI` is followed by white space: the data runs to the end of the content and the BI gives no instruction
@@ -134,9 +134,9 @@ fn lattice_pdf(vertices_per_row: u32) -> Vec<u8> {
     raw_pdf(b"/Sh0 sh", "", "/Shading << /Sh0 5 0 R >>", &[shading])
 }
 
-// spec: SEC-097
+// spec: SEC-098
 #[test]
-fn sec_097_a_lattice_mesh_with_zero_vertices_per_row_is_drawn_as_nothing_and_the_page_ends() {
+fn sec_098_a_lattice_mesh_with_zero_vertices_per_row_is_drawn_as_nothing_and_the_page_ends() {
     // hayro#1749: zero vertices per row never advanced the reader and appended empty rows for ever (memory and time without bound)
     let pdf = lattice_pdf(0);
     assert!(render_pages(pdf, 1, 1.0).is_ok());
@@ -144,9 +144,9 @@ fn sec_097_a_lattice_mesh_with_zero_vertices_per_row_is_drawn_as_nothing_and_the
     assert!(render_pages(lattice_pdf(2), 1, 1.0).is_ok());
 }
 
-// spec: SEC-097
+// spec: SEC-098
 #[test]
-fn sec_097_text_far_outside_the_page_is_drawn_without_a_panic() {
+fn sec_098_text_far_outside_the_page_is_drawn_without_a_panic() {
     // hayro#1864: the position of a cached glyph was added in 32 bits and overflowed for a glyph far off the page (a panic with overflow
     // checks, a wrong place without). The font is one of the 14 that hayro embeds.
     let font = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>";

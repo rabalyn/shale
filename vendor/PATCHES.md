@@ -33,7 +33,7 @@ the zero-window pass. Tests: `src/pdf/hayro_tests.rs::sec_045_a_flate_stream_*`.
 Not in 0.10.0, merged upstream on 2026-12-12. A dash array with a negative length made kurbo run for ever. `src/convert.rs` gets
 `convert_dash_array` (an array with a negative length is dropped, a zero becomes 0.01, as before), `src/interpret/mod.rs` and
 `src/interpret/state.rs` call it for `d` and for `/D` of an ExtGState, and `hayro/src/path.rs` sums the lengths without `abs()`. Comments:
-"Shale: from upstream PR #1974, drop at hayro 0.10.1". Tests: `src/pdf/hayro_tests.rs::sec_097_*dash*`.
+"Shale: from upstream PR #1974, drop at hayro 0.10.1". Tests: `src/pdf/hayro_tests.rs::sec_098_*dash*`.
 
 ### hayro-syntax: the end of an inline image (upstream PR #1979, fixes LaurenzV/hayro#1610)
 
@@ -41,7 +41,7 @@ Not in 0.10.0, merged upstream on 2026-12-13. The end of inline image data was l
 more inline images: the time doubled per image and a long chain overflowed the stack. `src/content/mod.rs`: `read_inline_image` calls
 `image_end` (one pass over the data; `InlineImageState` remembers that no later `EI` is followed by content), `is_image_end` and
 `follows_content` replace `starts_with_content`, and `UntypedIter` carries the state. Comments: "Shale: from upstream PR #1979, drop at
-hayro 0.10.1". The three PDFs of the upstream tests are not vendored. Tests: `src/pdf/hayro_tests.rs::sec_097_*inline*`.
+hayro 0.10.1". The three PDFs of the upstream tests are not vendored. Tests: `src/pdf/hayro_tests.rs::sec_098_*inline*`.
 
 ### read-fonts 0.47.0
 

@@ -1,4 +1,4 @@
-//! The vendored `hayro` and the watch over it (BUILD-071, SEC-045, SEC-097, #1278). The behaviour of the patches is tested in
+//! The vendored `hayro` and the watch over it (BUILD-071, SEC-045, SEC-098, #1278). The behaviour of the patches is tested in
 //! `src/pdf/hayro_tests.rs`; here the files are: every patch is marked where it is made and written in `vendor/PATCHES.md`, and a
 //! release reminds of the issues that upstream closes without an advisory.
 

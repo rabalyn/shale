@@ -6,9 +6,9 @@
 #   ruma-events-0.36.0   src/relation/rel_serde.rs: one type argument spelled out
 #   read-fonts-0.46.0    src/tables/name/language.rs: line endings only
 #   read-fonts-0.47.0    src/tables/name/language.rs: line endings only
-#   hayro-interpret-0.10.0 src/interpret/mod.rs: a render deadline (`set_deadline`, checked at each instruction; SEC-046); src/convert.rs, src/interpret/mod.rs, src/interpret/state.rs: negative dash lengths (upstream PR #1974, drop at 0.10.1; SEC-097)
-#   hayro-0.10.0         src/path.rs: the dash period without `abs()` (upstream PR #1974, drop at 0.10.1; SEC-097)
-#   hayro-syntax-0.10.0  src/filter/lzw_flate.rs: an inflate output cap of 128 MiB in both inflate loops (SEC-045); src/content/mod.rs: the end of an inline image (upstream PR #1979, drop at 0.10.1; SEC-097)
+#   hayro-interpret-0.10.0 src/interpret/mod.rs: a render deadline (`set_deadline`, checked at each instruction; SEC-046); src/convert.rs, src/interpret/mod.rs, src/interpret/state.rs: negative dash lengths (upstream PR #1974, drop at 0.10.1; SEC-098)
+#   hayro-0.10.0         src/path.rs: the dash period without `abs()` (upstream PR #1974, drop at 0.10.1; SEC-098)
+#   hayro-syntax-0.10.0  src/filter/lzw_flate.rs: an inflate output cap of 128 MiB in both inflate loops (SEC-045); src/content/mod.rs: the end of an inline image (upstream PR #1979, drop at 0.10.1; SEC-098)
 #   biblatex-0.12.0      src/macros.rs, src/lib.rs, Cargo.toml: no `paste` (RUSTSEC-2024-0436; #681): the setter names are an argument of the macros, the docs `concat!`
 #   hayagriva-0.10.1     src/lib.rs, Cargo.toml: no `paste` (#681), the same; the two `[[test]]` entries of Cargo.toml are removed (tests/ is left out); `styles/` is left out
 #   oauth2-5.0.0         src/client.rs: `'_` in ten return types (the lifetime lint of rustc 1.100, no warning in `cargo build`; #853); src/devicecode.rs, src/introspection.rs, Cargo.toml: `jiff` instead of `chrono` (RUSTSEC-2026-0543; #853), after ramosbugs/oauth2-rs pull request 355; the public time type is `jiff::Timestamp`
@@ -16,7 +16,7 @@
 #   syntect-5.3.0       src/wire.rs (new), src/dumps.rs, src/lib.rs, src/parsing/yaml_load.rs (also `Parser<'_>` in `Parser::new`, the lifetime lint of rustc 1.100), Cargo.toml: no `bincode` (RUSTSEC-2025-0141; #267), a private module reads and writes its default byte format; `yaml-rust2` 0.13.2 for `yaml-rust` (RUSTSEC-2024-0320; #850); `assets/` is left out (only the features `default-syntaxes` and `default-themes` read it, no build of Shale turns them on); the `[[example]]`, `[[test]]` and `[[bench]]` entries and the dev-dependencies of Cargo.toml are removed (examples/, tests/, benches/ are left out)
 #   mermaid-rs-renderer-0.3.1 src/font_metrics.rs (new), src/text_metrics.rs, src/lib.rs, Cargo.toml: no `ttf-parser` (RUSTSEC-2026-0192; #268), the text widths are read with `skrifa` by the rules of ttf-parser 0.25, and `fontdb` 0.24 for 0.23; tests/, benches/, examples/, flake.nix and clippy.toml are left out and their Cargo.toml entries removed
 #   sctk-adwaita-0.10.1  src/title/skrifa_renderer.rs (new, from sctk-adwaita 0.12.0), src/title/ab_glyph_renderer.rs (removed), src/title.rs, src/parts.rs and src/theme.rs (`'_` in six return types, the lifetime lint of rustc 1.100), Cargo.toml: the title text on `skrifa` 0.49 instead of `ab_glyph` and `owned_ttf_parser` (RUSTSEC-2026-0192; #268), the feature `ab_glyph` keeps its name; examples/ and the CI folder are left out
-1e348cc1415179b748901e46883d25dd17bdd5efeef7fc2bfd27071feca99fb3  vendor/PATCHES.md
+a80bc59451f02c25abb046265b86d932f1c48c17b0f99caa7a086e7ea00d2f09  vendor/PATCHES.md
 afbf9d0f3560b0fd7795e81c42a0a79ee6b6fc67e064f77826aee642cad28d91  vendor/biblatex-0.12.0/.cargo-ok
 faef4fc343fd431d712cb6bb6d99510751ad3aa9d38b67b3d7cbdd15a0d0c71c  vendor/biblatex-0.12.0/Cargo.toml
 d57636ab28c265b20fdb423d1dd3b6875ffcc553d84133990b85e1866935bfaf  vendor/biblatex-0.12.0/Cargo.toml.orig
