@@ -76,6 +76,16 @@ impl ShaleApp {
                             self.actions.push(Action::open_feed_post(feed, post));
                         }
                     }
+                    // a click on a repository's entry opens its list in a forge tab (FRG-132)
+                    Pane::Forge => {
+                        let out = self.side.panes.forge.show(ui, &mut self.forge);
+                        if let Some(p) = out.pick {
+                            self.forge_ask(crate::forge::view::Ask::Open { r: p.r, new_tab: p.new_tab });
+                        }
+                        if let Some(addon) = out.open_addon {
+                            self.open_addon_page(&addon, None);
+                        }
+                    }
                     // a click on a room opens it in a chat tab (CHAT-109)
                     Pane::Chat => {
                         if let Some(p) = self.side.panes.chat.show(ui, &mut self.chat, &self.cfg.chat_accounts, self.cfg.chat_archive_attachments) {

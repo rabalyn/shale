@@ -427,7 +427,9 @@ impl Wired {
                             Incoming::Timeline(c) => self.chat.push(Inbound::Timeline(c.clone())),
                             Incoming::ChatRooms(r) => self.chat.push(Inbound::Rooms(r.clone())),
                             Incoming::Chat(n) => self.chat.push(Inbound::Notice(n.clone())),
-                            Incoming::Changes(_) | Incoming::Progress(_) | Incoming::Notify(_) => {}
+                            // what the forge add-on refreshed waits for the source of the forge views (EXT-304)
+                            Incoming::Forge(c) if self.id == crate::forge::ADDON => crate::extension::forge::push_changed(c.clone()),
+                            Incoming::Changes(_) | Incoming::Progress(_) | Incoming::Notify(_) | Incoming::Forge(_) => {}
                         }
                     }
                     self.dirty |= changed;

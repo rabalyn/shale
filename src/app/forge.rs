@@ -1,0 +1,130 @@
+//! The forge views in the app: showing the tab, what a click in it asks for, the frame's work and the made-up accounts of `--view forge` (FRG-130, FRG-132,
+//! FRG-135, FRG-139). The accounts are the ones of the forge add-on in the settings (`[[addons.forge.accounts]]`, EXT-104); the source is the add-on's helper
+//! through `extension::forge`, started when there is an account and the add-on is installed and on.
+
+use super::{ShaleApp, View};
+use crate::forge::view::{self, Ask};
+use crate::forge::{fake, AccountEntry, AddonNote, ForgeRef, ItemKind, Kind, ADDON};
+use crate::i18n::{tr, tr_args};
+use eframe::egui::{Context, Ui};
+use std::time::Duration;
+
+/// The repositories of an account's `repos` value: a list of names, or one text with a name on each line or between commas.
+fn repos_of(value: Option<&serde_json::Value>) -> Vec<String> {
+    let names: Vec<String> = match value {
+        Some(serde_json::Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        Some(serde_json::Value::String(s)) => s.split(|c: char| c == ',' || c.is_whitespace()).map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
+    names.into_iter().map(|n| crate::forge::text::line(&n)).filter(|n| !n.is_empty()).take(200).collect()
+}
+
+/// The accounts of the forge add-on as the settings hold them.
+pub(crate) fn forge_accounts(addons: &serde_json::Map<String, serde_json::Value>) -> Vec<AccountEntry> {
+    crate::extension::accounts::model::read(addons, ADDON)
+        .into_iter()
+        .map(|a| AccountEntry { kind: Kind::parse(a.values.get("kind").and_then(|v| v.as_str()).unwrap_or_default()), repos: repos_of(a.values.get("repos")), name: crate::forge::text::line(&a.name), url: a.url.clone(), id: a.id })
+        .collect()
+}
+
+/// The note and the button for the forge add-on when it cannot be used: none when it can (the Matrix precedent, EXT-186).
+pub(crate) fn forge_note(down: Option<crate::extension::app::runs::Down>) -> Option<AddonNote> {
+    use crate::extension::app::runs::Down;
+    let name = crate::extension::app::page::name_of(ADDON);
+    let args = [("name", name.as_str())];
+    let (note, button) = match down? {
+        Down::NotInstalled => (tr_args("forge-addon-missing", &args), tr_args("addon-page-missing-button", &args)),
+        Down::Off => (tr_args("forge-addon-off", &args), tr_args("addon-page-off-button", &args)),
+    };
+    Some(AddonNote { note, button, addon: ADDON.to_string() })
+}
+
+impl ShaleApp {
+    /// The forge tab on screen: `r` is the list its view says.
+    pub fn forge_view(&mut self, ui: &mut Ui, r: Option<ForgeRef>) {
+        let font = self.fonts.area(crate::fonts::Area::Social);
+        let asks = crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.forge, r.as_ref()));
+        for a in asks {
+            self.forge_ask(a);
+        }
+    }
+
+    /// Do what the forge view or the sidebar's Forges section asked for.
+    pub fn forge_ask(&mut self, a: Ask) {
+        match a {
+            Ask::Open { r, new_tab } => self.open_forge(r, new_tab),
+            Ask::OpenUrl(url) => crate::ui_text::open_web(&url),
+            // following writes a note into the vault: lane L9's (FRG-200); until it is there the button says so
+            Ask::Follow(_) => self.toast(tr("forge-follow-later")),
+            Ask::OpenAddon(id) => self.open_addon_page(&id, None),
+        }
+    }
+
+    /// Show a list: in the active tab when it is a forge tab, else in a forge tab that already shows it, else in a new tab.
+    pub fn open_forge(&mut self, r: ForgeRef, new_tab: bool) {
+        let same = self.tabbar.tabs.iter().position(|t| t.view == View::forge(Some(r.clone())));
+        let active_is_forge = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.is_forge());
+        match (new_tab, same) {
+            (_, Some(i)) => self.tabbar.active = i,
+            (false, None) if active_is_forge => self.show_view(View::forge(Some(r)), false),
+            _ => self.show_view(View::forge(Some(r)), true),
+        }
+        self.remember_open_files();
+    }
+
+    /// Every frame: the accounts of the settings, the source, and what the source delivered; its messages are shown as toasts.
+    pub fn forge_tick(&mut self, ctx: &Context) {
+        self.forge.set_ctx(ctx);
+        if self.forge.demo {
+            self.forge.now = fake::NOW;
+        } else {
+            self.forge.now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            self.forge.addon_note = forge_note(self.addons_app.runner().down(ADDON));
+            let entries = forge_accounts(&self.cfg.addons);
+            self.forge.sync_accounts(&entries);
+            if !entries.is_empty() {
+                let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+                crate::extension::forge::allow_accounts(&ids);
+                if !self.forge.has_source() {
+                    self.forge.set_source(crate::extension::forge::start(self.forge.waker()));
+                }
+                // the first account brings the Forges icon to the ribbon, once (a person who takes it off does not get it back)
+                if !std::mem::replace(&mut self.forge.accounts_seen, true) && self.side.layout.restore(crate::sidebar::Item::FORGE) {
+                    self.side.layout.store(&mut self.cfg);
+                    self.save_config();
+                }
+            }
+        }
+        if self.forge.tick() {
+            ctx.request_repaint();
+        }
+        if self.forge.waiting() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        for m in std::mem::take(&mut self.forge.messages) {
+            self.toast(m);
+        }
+    }
+
+    /// `--view forge…`: the made-up accounts (a Forgejo one and a GitHub one) with a list and its detail: `forge` (issues), `forge-hostile` (the issue with hostile
+    /// text), `forge-pulls` (pull requests with CI) and `forge-commits`.
+    pub(crate) fn show_forge_demo(&mut self, view: &str) {
+        self.forge = crate::forge::state::ForgeState::new();
+        self.forge.demo = true;
+        self.forge.now = fake::NOW;
+        self.forge.sync_accounts(&fake::accounts());
+        self.forge.set_source(Box::new(fake::FakeSource::new(self.forge.waker())));
+        self.side.layout.restore(crate::sidebar::Item::FORGE);
+        let (kind, sel) = match view {
+            "forge-hostile" => (ItemKind::Issue, fake::HOSTILE),
+            "forge-pulls" => (ItemKind::Pull, "101"),
+            "forge-commits" => (ItemKind::Commit, ""),
+            _ => (ItemKind::Issue, "1"),
+        };
+        let r = ForgeRef::new(fake::FORGEJO, fake::MAIN_REPO, kind);
+        if !sel.is_empty() {
+            self.forge.ui_of(&r).sel = Some(sel.to_string());
+        }
+        self.show_view(View::forge(Some(r)), false);
+    }
+}

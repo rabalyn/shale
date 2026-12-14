@@ -47,6 +47,8 @@ impl Item {
     pub const SOCIAL: Item = Item::Source(SidebarSource::SOCIAL);
     /// the Matrix chat, read-only (CHAT-109); hidden until an account is added
     pub const CHAT: Item = Item::Source(SidebarSource::CHAT);
+    /// the forge accounts' views (FRG-132); hidden until an account is added
+    pub const FORGE: Item = Item::Source(SidebarSource::FORGE);
 
     /// All items in their default order: the ribbon's, then the panels'.
     pub fn all() -> Vec<Item> {
@@ -568,9 +570,9 @@ mod tests {
         Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], hidden: Layout::default().hidden }
     }
 
-    /// What is hidden besides the Chat icon, which is hidden until an account is added (CHAT-109).
+    /// What is hidden besides the Chat and Forges icons, which are hidden until an account is added (CHAT-109, FRG-132).
     fn hidden_of(l: &Layout) -> Vec<Item> {
-        l.hidden.iter().copied().filter(|i| *i != Item::CHAT).collect()
+        l.hidden.iter().copied().filter(|i| *i != Item::CHAT && *i != Item::FORGE).collect()
     }
 
     fn cfg_with(ribbon: &[&str], views: &[(&[&str], &str)]) -> Config {
@@ -593,7 +595,7 @@ mod tests {
         assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (16, 1, 8, p(Backlinks)), "default: all eight panels in one view");
         let l = Layout::from_config(&cfg_with(&["mail", "bogus", "files", "mail", "", "new-note", "panel:outline"], &[]));
         assert_eq!(&l.ribbon[..4], [Item::MAIL, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
-        let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
+        let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && *i != Item::FORGE && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
         assert_eq!(&l.ribbon[4..], rest.as_slice(), "icons the list lacks come at the end in default order");
         assert_eq!(l.views, vec![view(&[Backlinks, Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], "missing panels make a view, in default order");
         let mut c = Config::default();
@@ -1099,10 +1101,10 @@ mod tests {
     #[test]
     fn chat_109_the_chat_icon_waits_hidden_until_an_account_is_added() {
         let d = Layout::default();
-        assert!(!d.on_left(Item::CHAT) && d.hidden == [Item::CHAT], "the default layout does not show it");
+        assert!(!d.on_left(Item::CHAT) && d.hidden == [Item::CHAT, Item::FORGE], "the default layout does not show it");
         // a layout saved before the icon existed does not get it in the ribbon either
         let old = Layout::from_config(&cfg_with(&["files", "mail"], &[]));
-        assert!(!old.on_left(Item::CHAT) && old.hidden == [Item::CHAT]);
+        assert!(!old.on_left(Item::CHAT) && old.hidden == [Item::CHAT, Item::FORGE]);
         every_icon_once(&old);
         // restoring it (the first account) puts it at the end of the ribbon, and it is stored so
         let mut l = old;

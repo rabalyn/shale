@@ -81,7 +81,7 @@ pub fn notifications(extension: &str, incoming: &[Incoming], index: &mut Index) 
             Incoming::Notify(n) => out.extend(build(extension, n, index)),
             // the rooms of a chat add-on are searched while it is stopped; the timelines and the other notices are the chat's (EXT-177)
             Incoming::ChatRooms(rooms) => index.apply(&crate::extension::chat::rooms_index_changes(rooms)),
-            Incoming::Progress(_) | Incoming::Timeline(_) | Incoming::Chat(_) => {}
+            Incoming::Progress(_) | Incoming::Timeline(_) | Incoming::Chat(_) | Incoming::Forge(_) => {}
         }
     }
     out

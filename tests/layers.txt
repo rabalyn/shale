@@ -82,6 +82,7 @@ fold shared
 fold_ui shared
 font_list shared
 fonts shared
+forge feature
 format shared
 format_bar shared
 formula_builder shared
@@ -325,6 +326,7 @@ extension -> chat
 extension -> connect
 extension -> contacts
 extension -> data_usage
+extension -> forge
 extension -> import
 extension -> notify
 extension -> open_sources

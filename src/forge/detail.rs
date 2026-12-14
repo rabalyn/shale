@@ -1,0 +1,186 @@
+//! The detail pane of a forge tab (FRG-135, FRG-136, FRG-137): the title, the state, the labels, the people, one chip per CI check, the body through Shale's
+//! Markdown after it was made inert ([`text`]), the comments in pages and the buttons. Links of a body and of a check open only through `opener::check_url`.
+//! Nothing here writes to the forge (the composer is another lane's, FRG-180).
+
+use super::list::{ci_chip, label_chips, state_text};
+use super::state::{DetailData, ForgeState};
+use super::text::{self, ago};
+use super::view::Ask;
+use super::*;
+use crate::theme;
+use eframe::egui::{self, RichText, Sense, Ui, Vec2};
+
+/// Opens an address a forge gave: only what `check_url` lets through becomes an ask; why a refused one was refused is said in a toast.
+pub fn open_checked(st: &mut ForgeState, asks: &mut Vec<Ask>, url: &str) {
+    match crate::opener::check_url(url) {
+        Ok(checked) => asks.push(Ask::OpenUrl(checked)),
+        Err(why) => st.messages.push(why),
+    }
+}
+
+/// `[label](address)` for a link of a note: the label's brackets are escaped and the address cannot end the link early.
+pub fn markdown_link(label: &str, url: &str) -> String {
+    let label = text::line(label).replace('\\', "\\\\").replace('[', "\\[").replace(']', "\\]");
+    format!("[{label}]({})", url.replace(')', "%29").replace('(', "%28"))
+}
+
+/// What a link to the item is called: `repo#12 Title`, or `repo@abc1234 Title` for a commit.
+fn link_label(r: &ForgeRef, d: &Detail) -> String {
+    match r.kind {
+        ItemKind::Commit => format!("{}@{} {}", r.repo, d.item.id.chars().take(7).collect::<String>(), d.item.title),
+        ItemKind::Run => format!("{} {}", r.repo, d.item.title),
+        _ => format!("{}#{} {}", r.repo, d.item.id, d.item.title),
+    }
+}
+
+/// Draws the detail of `key` in the space of `ui`.
+pub fn show(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, asks: &mut Vec<Ask>) {
+    st.want_detail(key);
+    let data = st.details.get(key).cloned();
+    let pal = theme::palette();
+    egui::ScrollArea::vertical().id_salt(("forge-detail", key.r.account.as_str(), key.r.repo.as_str(), key.r.kind)).auto_shrink([false, false]).show(ui, |ui| {
+        let Some(data) = data else {
+            let cmd = ForgeCommand::Item(key.clone());
+            match st.failure(&cmd).map(str::to_string) {
+                Some(why) => {
+                    ui.label(RichText::new(crate::i18n::tr_args("forge-failed", &[("why", why.as_str())])).color(pal.link_missing));
+                    let retry = ui.button(crate::i18n::tr("forge-retry"));
+                    st.rects.push(("forge:retry".into(), retry.rect));
+                    if retry.clicked() {
+                        st.refresh_item(key);
+                    }
+                }
+                None => {
+                    ui.label(RichText::new(crate::i18n::tr("forge-loading")).color(pal.muted));
+                }
+            }
+            return;
+        };
+        header(ui, st, key, &data);
+        checks(ui, st, &data, asks);
+        buttons(ui, st, key, &data, asks);
+        ui.separator();
+        if key.r.kind == ItemKind::Commit && !data.detail.message.is_empty() {
+            ui.add(egui::Label::new(RichText::new(text::multiline(&data.detail.message)).monospace().size(13.0)).wrap());
+        } else if let Some(url) = text::draw_body(ui, &data.detail.body, data.detail.body_truncated) {
+            open_checked(st, asks, &url);
+        }
+        comments(ui, st, key, &data, asks);
+    });
+}
+
+fn header(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData) {
+    let pal = theme::palette();
+    let d = &data.detail;
+    ui.add(egui::Label::new(RichText::new(&d.item.title).strong().size(18.0).color(pal.text_strong)).wrap());
+    ui.horizontal_wrapped(|ui| {
+        if matches!(key.r.kind, ItemKind::Issue | ItemKind::Pull) {
+            ui.label(RichText::new(state_text(d.item.state)).strong());
+        }
+        let name = match key.r.kind {
+            ItemKind::Commit => format!("{}@{}", key.r.repo, d.item.id.chars().take(7).collect::<String>()),
+            ItemKind::Run => format!("{} · {}", key.r.repo, d.item.id),
+            _ => format!("{}#{}", key.r.repo, d.item.id),
+        };
+        ui.label(RichText::new(name).color(pal.muted));
+        if data.fetched > 0 {
+            let age = ago(st.now, data.fetched);
+            ui.label(RichText::new(crate::i18n::tr_args("forge-updated", &[("age", age.as_str())])).color(pal.muted).size(12.0));
+        }
+        if data.stale {
+            ui.label(RichText::new(crate::i18n::tr("forge-stale")).color(pal.warn));
+        }
+    });
+    let opened = ago(st.now, d.created);
+    ui.label(RichText::new(crate::i18n::tr_args("forge-opened-by", &[("author", d.item.author.as_str()), ("age", opened.as_str())])).color(pal.muted).size(12.5));
+    if !d.item.labels.is_empty() {
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+        label_chips(ui, rect, &d.item.labels);
+    }
+    if !d.item.assignees.is_empty() {
+        ui.label(RichText::new(crate::i18n::tr_args("forge-assigned", &[("names", d.item.assignees.join(", ").as_str())])).size(12.5));
+    }
+    if !d.milestone.is_empty() {
+        ui.label(RichText::new(crate::i18n::tr_args("forge-milestone", &[("name", d.milestone.as_str())])).size(12.5));
+    }
+    if !d.item.head.is_empty() && key.r.kind == ItemKind::Pull {
+        ui.label(RichText::new(crate::i18n::tr_args("forge-branch", &[("name", d.item.head.as_str())])).size(12.5).monospace());
+    }
+}
+
+/// The CI row: one chip per check, with its words, linking to the run (FRG-135). Without checks, the one state of the item.
+fn checks(ui: &mut Ui, st: &mut ForgeState, data: &DetailData, asks: &mut Vec<Ask>) {
+    let d = &data.detail;
+    let shown: Vec<Check> = if d.checks.is_empty() && d.item.ci != Ci::None { vec![Check { name: crate::i18n::tr("forge-ci-overall"), ci: d.item.ci, url: d.item.url.clone() }] } else { d.checks.clone() };
+    if shown.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(crate::i18n::tr("forge-ci")).strong().size(12.5));
+        for c in &shown {
+            let Some((words, fg, _)) = ci_chip(c.ci) else { continue };
+            let text = RichText::new(format!("{} · {words}", c.name)).color(fg).size(12.5);
+            if c.url.is_empty() {
+                ui.label(text);
+            } else if crate::clickable::pointer(ui.add(egui::Button::new(text).small())).on_hover_text(c.url.as_str()).clicked() {
+                open_checked(st, asks, &c.url);
+            }
+        }
+    });
+}
+
+fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
+    let url = data.detail.item.url.clone();
+    let checked = crate::opener::check_url(&url);
+    ui.horizontal_wrapped(|ui| {
+        let open = ui.add_enabled(checked.is_ok(), egui::Button::new(crate::i18n::tr("forge-open-browser")));
+        st.rects.push(("forge:open-browser".into(), open.rect));
+        let copy = ui.add_enabled(checked.is_ok(), egui::Button::new(crate::i18n::tr("forge-copy-link")));
+        st.rects.push(("forge:copy-link".into(), copy.rect));
+        let md = ui.add_enabled(checked.is_ok(), egui::Button::new(crate::i18n::tr("forge-copy-md-link")));
+        st.rects.push(("forge:copy-md-link".into(), md.rect));
+        // Following writes a note in the vault; that is another lane's (FRG-200): the button asks, the window says it is not there yet
+        let follow = ui.button(crate::i18n::tr("forge-follow"));
+        st.rects.push(("forge:follow".into(), follow.rect));
+        if let Ok(u) = &checked {
+            if open.clicked() {
+                asks.push(Ask::OpenUrl(u.clone()));
+            }
+            if copy.clicked() {
+                ui.ctx().copy_text(u.clone());
+            }
+            if md.clicked() {
+                ui.ctx().copy_text(markdown_link(&link_label(&key.r, &data.detail), u));
+            }
+        }
+        if follow.clicked() {
+            asks.push(Ask::Follow(key.clone()));
+        }
+    });
+}
+
+/// The comment timeline: the comments that arrived, then the button for the next page (FRG-136).
+fn comments(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, asks: &mut Vec<Ask>) {
+    let pal = theme::palette();
+    if data.comments.is_empty() && data.next_page.is_none() {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.label(RichText::new(crate::i18n::tr_count("forge-comments-title", data.detail.item.comments as usize)).strong());
+    for c in &data.comments {
+        ui.separator();
+        let when = ago(st.now, c.created);
+        ui.label(RichText::new(format!("{} · {when}", c.author)).color(pal.muted).size(12.5));
+        if let Some(url) = text::draw_body(ui, &c.body, c.body_truncated) {
+            open_checked(st, asks, &url);
+        }
+    }
+    if data.next_page.is_some() {
+        let label = if data.more_asked { crate::i18n::tr("forge-loading") } else { crate::i18n::tr("forge-more-comments") };
+        let more = ui.add_enabled(!data.more_asked, egui::Button::new(label));
+        st.rects.push(("forge:more-comments".into(), more.rect));
+        if more.clicked() {
+            st.more_comments(key);
+        }
+    }
+}
