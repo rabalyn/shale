@@ -1,6 +1,6 @@
 //! Text encodings every part of Shale shares: base64 (standard and URL alphabet), the percent and
 //! form encoding of OAuth requests, and the character sets of text (UTF-8, UTF-16, Windows-1252, ISO-8859-1, -2 and -15, Windows-1250 and
-//! -1251, KOI8-R) with the detector that finds which one a file is in (ADR-0079, VAULT-062, EDIT-308). Core service, EXT-040: mail, the clipper, update checks and the
+//! -1251, KOI8-R) with the detector that finds which one a file is in (ADR-0079, VAULT-062, EDIT-315). Core service, EXT-040: mail, the clipper, update checks and the
 //! sign-ins use them, and none of them belongs to a source.
 
 use std::sync::OnceLock;
@@ -175,8 +175,8 @@ fn tables() -> &'static [[char; 128]; 7] {
     })
 }
 
-/// How often the detector (`detect_single`) and the single-byte encoder ran on this thread (DEV-130: counted work, never time): a UTF-8 note must
-/// cost neither.
+// How often the detector (`detect_single`) and the single-byte encoder ran on this thread (DEV-130: counted work, never time): a UTF-8 note must
+// cost neither.
 #[cfg(test)]
 thread_local! {
     static CALLS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
@@ -258,7 +258,7 @@ impl Charset {
         if bytes.len() & 1 == 1 {
             return None;
         }
-        let units = bytes.chunks_exact(2).map(|p| if le { u16::from_le_bytes([p[0], p[1]]) } else { u16::from_be_bytes([p[0], p[1]]) });
+        let units = bytes.as_chunks::<2>().0.iter().map(|p| if le { u16::from_le_bytes(*p) } else { u16::from_be_bytes(*p) });
         char::decode_utf16(units).collect::<Result<String, _>>().ok()
     }
 
@@ -374,7 +374,7 @@ impl Charset {
 /// places (LE) or at the even ones (BE) are NUL in a third of the pairs or more, and the others hardly ever. `Some(true)` for LE.
 fn utf16_pattern(head: &[u8]) -> Option<bool> {
     let pairs = head.len() / 2;
-    if pairs < 2 {
+    if pairs < 4 {
         return None;
     }
     let zeros = |from: usize| head.iter().skip(from).step_by(2).filter(|b| **b == 0).count();
@@ -415,9 +415,9 @@ pub(crate) mod charset_tests {
     use super::Charset::{self, *};
     use super::{ALL, SINGLE};
 
-    // spec: VAULT-062, EDIT-308
+    // spec: VAULT-062, EDIT-315
     #[test]
-    fn edit_308_every_byte_of_a_single_byte_set_is_a_character_and_comes_back_as_the_same_byte() {
+    fn edit_315_every_byte_of_a_single_byte_set_is_a_character_and_comes_back_as_the_same_byte() {
         let all: Vec<u8> = (0..=255).collect();
         for set in SINGLE {
             let text = set.decode_single(&all);
@@ -437,9 +437,9 @@ pub(crate) mod charset_tests {
         }
     }
 
-    // spec: EDIT-308
+    // spec: EDIT-315
     #[test]
-    fn edit_308_a_character_the_set_cannot_hold_is_named() {
+    fn edit_315_a_character_the_set_cannot_hold_is_named() {
         assert_eq!(Latin1.encode_single("a€b"), Err('€'));
         assert_eq!(Windows1252.encode_single("ok “x” 日"), Err('日'));
         assert_eq!(Latin9.encode_single("€é"), Ok(vec![0xA4, 0xE9]));
@@ -448,9 +448,9 @@ pub(crate) mod charset_tests {
         assert_eq!(Windows1251.encode_single("Привет é"), Err('é'));
     }
 
-    // spec: VAULT-062, EDIT-308
+    // spec: VAULT-062, EDIT-315
     #[test]
-    fn edit_308_utf16_round_trips_in_both_orders_and_refuses_a_lone_surrogate_or_an_odd_length() {
+    fn edit_315_utf16_round_trips_in_both_orders_and_refuses_a_lone_surrogate_or_an_odd_length() {
         for le in [true, false] {
             let bytes = Charset::encode_utf16("hi \u{1f600}\n", le, true);
             assert_eq!(&bytes[..2], if le { &[0xff, 0xfe] } else { &[0xfe, 0xff] });
@@ -470,10 +470,10 @@ pub(crate) mod charset_tests {
         }
     }
 
-    // spec: VAULT-062, DATA-008, EDIT-308
+    // spec: VAULT-062, DATA-008, EDIT-315
     #[test]
     fn data_008_utf8_with_a_few_bad_bytes_is_damaged_utf8_and_a_single_byte_text_is_not() {
-        let damaged = [&"Größe, Übergröße, Äpfel ".as_bytes()[..], &[0xff][..], " und mehr".as_bytes()].concat();
+        let damaged = ["Größe, Übergröße, Äpfel ".as_bytes(), &[0xff][..], " und mehr".as_bytes()].concat();
         assert_eq!(Charset::damaged_utf8(&damaged), Some("Größe, Übergröße, Äpfel ".len()));
         for text in ["Café, naïve, déjà vu, “quotes” – 5 €", "Größe Äpfel Übermut", "plain ascii"] {
             assert_eq!(Charset::damaged_utf8(&Windows1252.encode_single(text).unwrap()), None, "{text:?} is Windows-1252");
@@ -483,9 +483,9 @@ pub(crate) mod charset_tests {
         assert_eq!(Charset::damaged_utf8(&bytes(Windows1251, "Съешь ещё этих мягких французских булок")), None);
     }
 
-    // spec: VAULT-062, EDIT-308
+    // spec: VAULT-062, EDIT-315
     #[test]
-    fn edit_308_a_sample_text_of_each_set_is_detected_as_its_set() {
+    fn edit_315_a_sample_text_of_each_set_is_detected_as_its_set() {
         let polish = "Zażółć gęślą jaźń. Wielkie żółwie łączą się w ósemki.";
         let czech = "Příliš žluťoučký kůň úpěl ďábelské ódy.";
         let russian = "Съешь ещё этих мягких французских булок, да выпей чаю.";

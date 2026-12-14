@@ -76,7 +76,7 @@ impl GroupWatch {
 /// The job: every note of the batch read, changed and written once, while the tree lock keeps a sync out.
 fn run_batch(root: &Path, tree: &TreeLock, batch: &Batch) -> Result<update::Done, String> {
     let Some(_held) = tree.hold_for(TREE_WAIT) else { return Err("the sync was still changing files".to_string()) };
-    // a note in another encoding is read and written back in it, as everywhere (EDIT-308)
+    // a note in another encoding is read and written back in it, as everywhere (EDIT-315)
     let sets = std::cell::RefCell::new(std::collections::HashMap::new());
     let mut read = |rel: &Path| {
         let (text, set) = crate::vault::read_note_file(&root.join(rel)).map_err(|e| e.to_string())?;

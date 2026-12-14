@@ -1,4 +1,4 @@
-//! A text file as it is edited (EDIT-308): the buffer, and how it is turned back into the bytes of the file. The buffer holds
+//! A text file as it is edited (EDIT-315): the buffer, and how it is turned back into the bytes of the file. The buffer holds
 //! the text with line feeds only and without the byte order mark; the file's character set, its line ends line by line and its mark
 //! are remembered and put back when it is written, so a save writes the file as it was found plus what was typed, and nothing else.
 
@@ -13,7 +13,7 @@ use std::time::Instant;
 /// The UTF-8 byte order mark.
 const BOM: &str = "\u{feff}";
 
-/// A kind of line end (EDIT-308): Unix, Windows, or classic Mac (a lone carriage return).
+/// A kind of line end (EDIT-315): Unix, Windows, or classic Mac (a lone carriage return).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Eol {
     Lf,
@@ -90,7 +90,7 @@ pub struct Rendered {
 }
 
 impl TextDoc {
-    /// The buffer of the file `abs` read in the character set that fits it, or the reason it is read-only (EDIT-308).
+    /// The buffer of the file `abs` read in the character set that fits it, or the reason it is read-only (EDIT-315).
     pub fn open(abs: &Path, force: Option<Charset>) -> Result<TextDoc, String> {
         let file = crate::fsutil::open_read(abs).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();

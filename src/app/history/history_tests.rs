@@ -788,7 +788,7 @@ fn dev_055_the_history_read_is_a_busy_job_until_its_answer_is_taken() {
     assert!(t.app.busy_jobs().is_empty(), "{:?}", t.app.busy_jobs());
 }
 
-// spec: SYNC-040, SYNC-038, SYNC-039, DATA-008, EDIT-308
+// spec: SYNC-040, SYNC-038, SYNC-039, DATA-008, EDIT-315
 #[test]
 fn a_windows_1252_note_deleted_comes_back_byte_identical_and_an_old_version_of_it_is_shown_and_restored_in_windows_1252() {
     use crate::encoding::Charset::Windows1252;
@@ -834,14 +834,14 @@ fn a_windows_1252_note_deleted_comes_back_byte_identical_and_an_old_version_of_i
     assert_eq!(std::fs::read(t.vault.join("Gone.md")).unwrap(), original, "byte-identical");
 }
 
-// spec: SYNC-039, DATA-008
+// spec: SYNC-039, DATA-008, EDIT-315
 #[test]
 fn a_version_that_cannot_be_decoded_is_not_shown_or_restored() {
     let mut t = setup("history-damaged", false);
-    let damaged = [&"# Größe Über ".as_bytes()[..], &[0xff][..], " Äpfel\n".as_bytes()].concat();
+    let damaged = ["# Größe Über ".as_bytes(), &[0xff][..], " Äpfel\n".as_bytes()].concat();
     t.app.history_use_text_for_test(Use::View("v".into()), damaged.clone(), Path::new("Old.md"));
     assert!(t.app.history.changes.alone.is_none() && t.toasted("cannot be read"), "{:?}", t.app.toasts);
     t.app.toasts.clear();
-    t.app.history_use_text_for_test(Use::View("v".into()), b"a\0b".to_vec(), Path::new("Old.md"));
+    t.app.history_use_text_for_test(Use::View("v".into()), b"a\0\xe9b".to_vec(), Path::new("Old.md"));
     assert!(t.app.history.changes.alone.is_none() && t.toasted("cannot be read"));
 }

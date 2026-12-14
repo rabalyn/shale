@@ -1,4 +1,4 @@
-//! The tab of a text file (EDIT-202, EDIT-203, EDIT-204, EDIT-308): line numbers, coloured by the language of the file's
+//! The tab of a text file (EDIT-202, EDIT-203, EDIT-204, EDIT-315): line numbers, coloured by the language of the file's
 //! extension, edited in place (a file over the limit, in UTF-16 or with characters that are not shown as they are stays
 //! read-only and says why). A link with `#L10` scrolls to the line (LINK-026).
 
@@ -20,11 +20,11 @@ pub struct TextTab {
     spans: Option<Arc<Spans>>,
     /// the line (counted from 0) to bring into view when the tab is drawn next (LINK-026)
     pub scroll_to: Option<usize>,
-    /// the buffer, when the file can be edited (EDIT-308)
+    /// the buffer, when the file can be edited (EDIT-315)
     pub doc: Option<TextDoc>,
     /// why the file is read-only, when it is
     why: Option<String>,
-    /// the character set the person chose to reopen the file in (EDIT-308)
+    /// the character set the person chose to reopen the file in (EDIT-315)
     forced: Option<Charset>,
     /// the colours of the buffer, and the hash of the text they were made for
     colours: Option<(u64, Arc<Spans>)>,
@@ -32,7 +32,7 @@ pub struct TextTab {
 
 impl TextTab {
     /// Take in a new read of the file: a buffer without unsaved edits becomes what is on disk now (an outside change is handled
-    /// as a note's: reloaded, or a conflict at the save when there are edits, EDIT-308).
+    /// as a note's: reloaded, or a conflict at the save when there are edits, EDIT-315).
     fn sync(&mut self, abs: &Path, loaded: &Arc<Loaded>) {
         if self.loaded.as_ref().is_some_and(|l| Arc::ptr_eq(l, loaded)) {
             return;
@@ -132,7 +132,7 @@ fn rows(ui: &mut Ui, file: &TextFile, spans: &Spans, size: f32, scroll_to: Optio
     });
 }
 
-/// The menu of the character set and line ends: reopen the file in another set, or write it as UTF-8 (EDIT-308).
+/// The menu of the character set and line ends: reopen the file in another set, or write it as UTF-8 (EDIT-315).
 fn charset_menu(ui: &mut Ui, tab: &TextTab) -> Option<Act> {
     let (label, dirty) = match &tab.doc {
         Some(d) => (format!("{}{} · {}", d.charset.name(), if d.detected { " (detected)" } else { "" }, d.eol_words()), d.dirty),
@@ -191,7 +191,7 @@ fn question(ui: &mut Ui, words: String, buttons: [String; 2]) -> Option<usize> {
     answer
 }
 
-/// The question about the line ends (EDIT-308): convert, or keep them for good.
+/// The question about the line ends (EDIT-315): convert, or keep them for good.
 fn ends_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
     let to = doc.convert_offer()?;
     let (uses, keep) = match doc.foreign_kind() {
@@ -204,7 +204,7 @@ fn ends_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
     }
 }
 
-/// The banner that asks whether to convert a file or note that is not UTF-8 (EDIT-308, ADR-0079): `Some(true)` for Convert to UTF-8, `Some(false)`
+/// The banner that asks whether to convert a file or note that is not UTF-8 (EDIT-315, ADR-0079): `Some(true)` for Convert to UTF-8, `Some(false)`
 /// for Keep. `what` is “file” or “note”.
 pub(super) fn ask_convert_utf8(ui: &mut Ui, what: &str, name: &str, detected: bool) -> Option<bool> {
     let found = if detected { " (detected)" } else { "" };
@@ -220,7 +220,7 @@ fn encoding_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
 }
 
 /// The bars above the text: a character the file's set cannot hold stopped the save (offer: UTF-8); else the questions about the
-/// encoding and about the line ends, which may both show (a kept answer is not asked again, EDIT-308).
+/// encoding and about the line ends, which may both show (a kept answer is not asked again, EDIT-315).
 fn bars(ui: &mut Ui, doc: &TextDoc, (kept_ends, kept_encoding): (bool, bool)) -> Option<Act> {
     if let Some((c, line)) = doc.blocked {
         let words = format!("“{c}” on line {line} is not in {}, so the file is not saved.", doc.charset.name());
@@ -272,7 +272,7 @@ fn editor(ui: &mut Ui, text: &mut String, colours: Option<&(u64, Arc<Spans>)>, s
     changed
 }
 
-/// The tab of a file that is edited (EDIT-308).
+/// The tab of a file that is edited (EDIT-315).
 fn edit_tab(ui: &mut Ui, tab: &mut TextTab, word: &str, size: f32, id: egui::Id) {
     let TextTab { doc: Some(doc), colours, scroll_to, .. } = tab else { return };
     if colours.is_none() {
@@ -302,7 +302,7 @@ impl crate::app::ShaleApp {
         }
     }
 
-    /// Remember (or forget, `None`) the character set chosen for the file `rel`, in the vault's state (EDIT-308).
+    /// Remember (or forget, `None`) the character set chosen for the file `rel`, in the vault's state (EDIT-315).
     fn remember_charset(&mut self, rel: &Path, set: Option<Charset>) {
         let key = crate::vault::rel_to_string(rel);
         match set {
@@ -314,7 +314,7 @@ impl crate::app::ShaleApp {
         }
     }
 
-    /// Do what the status line or the bar asked for the text file `rel` (EDIT-308).
+    /// Do what the status line or the bar asked for the text file `rel` (EDIT-315).
     fn text_act(&mut self, rel: &Path, abs: &Path, act: Act) {
         match act {
             Act::Reopen(set) => {
@@ -354,7 +354,7 @@ impl crate::app::ShaleApp {
         }
     }
 
-    /// The tab of the text file `rel`: its lines, edited in place (EDIT-308) or, for a file that cannot be edited, read-only
+    /// The tab of the text file `rel`: its lines, edited in place (EDIT-315) or, for a file that cannot be edited, read-only
     /// (EDIT-202). A file that is no text any more, or cannot be read, says so.
     pub(crate) fn text_view(&mut self, ui: &mut Ui, rel: PathBuf) {
         let Some(vault) = &self.vault else { return };
@@ -372,7 +372,7 @@ impl crate::app::ShaleApp {
         let asked = tab.doc.as_ref().and_then(|doc| bars(ui, doc, kept));
         ui.add_space(4.0);
         let word = super::kind::language_of(&rel.to_string_lossy());
-        let id = ui.id().with(("text-edit", &rel));
+        let id = ui.scope_id().with(("text-edit", &rel));
         match &*loaded {
             _ if tab.doc.is_some() => edit_tab(ui, tab, &word, size, id),
             Loaded::Text(text) => read_only_tab(ui, tab, text, &word, size),

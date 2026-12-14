@@ -125,7 +125,7 @@ fn a_note_that_becomes_readable_again_is_shown() {
     assert!(doc.unreadable.is_none());
     assert_eq!(doc.text, "now text\n");
     // and the other way: the other program writes bytes that are not text
-    crate::fsutil::write_atomic(&d.join("N.md"), b"\xff\xff").unwrap();
+    crate::fsutil::write_atomic(&d.join("N.md"), b"\xff\xff\0").unwrap();
     app.rescan();
     assert!(app.notes[Path::new("N.md")].unreadable.is_some());
     assert_eq!(app.notes[Path::new("N.md")].text, "");

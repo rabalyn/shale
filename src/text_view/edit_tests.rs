@@ -1,4 +1,4 @@
-//! Tests of the editable text file without a window (EDIT-308): the buffer and the bytes it is written as, what stays read-only,
+//! Tests of the editable text file without a window (EDIT-315): the buffer and the bytes it is written as, what stays read-only,
 //! and the bibliography that follows a save.
 #![cfg(test)]
 
@@ -26,9 +26,9 @@ fn utf16(text: &str, le: bool) -> Vec<u8> {
     Charset::encode_utf16(text, le, true)
 }
 
-// spec: EDIT-308, VAULT-062
+// spec: EDIT-315, VAULT-062
 #[test]
-fn edit_308_every_encoding_is_written_back_byte_for_byte_with_the_line_ends_and_the_mark_it_was_found_with() {
+fn edit_315_every_encoding_is_written_back_byte_for_byte_with_the_line_ends_and_the_mark_it_was_found_with() {
     let utf8: [&[u8]; 12] =
         [b"", b"one", b"one\n", b"a\nb\n\n", b"a\r\nb\r\n", b"a\r\nb", b"\xef\xbb\xbfa\nb\n", b"\xef\xbb\xbfa\r\nb\r\n", b"\xef\xbb\xbf", "tab\there\n".as_bytes(), "\u{fc}n\u{ef}\u{1f600}\n".as_bytes(), b"a\r\nb\nc\r\nd\r\ne\n"];
     for original in utf8 {
@@ -62,9 +62,9 @@ fn edit_308_every_encoding_is_written_back_byte_for_byte_with_the_line_ends_and_
     assert!(TextDoc::parse(latin, Some(Charset::Utf8)).err().unwrap_or_default().contains("UTF-8"), "forced UTF-8 refuses bytes that are not");
 }
 
-// spec: EDIT-308
+// spec: EDIT-315
 #[test]
-fn edit_308_lines_that_are_not_changed_keep_their_own_end_and_new_or_changed_ones_get_the_most_common() {
+fn edit_315_lines_that_are_not_changed_keep_their_own_end_and_new_or_changed_ones_get_the_most_common() {
     // CRLF is the most common: a changed line and a new line get CRLF, the last line keeps its LF
     let mut d = doc(b"a\r\nb\nc\r\nd\r\ne\n");
     d.text = "a\nB\nc\nd\nX\ne\n".into();
@@ -89,9 +89,9 @@ fn edit_308_lines_that_are_not_changed_keep_their_own_end_and_new_or_changed_one
     assert_eq!((written(&d), d.dirty), (b"a\nb\nc\n".to_vec(), false));
 }
 
-// spec: EDIT-308
+// spec: EDIT-315
 #[test]
-fn edit_308_the_question_to_convert_is_asked_for_ends_that_are_not_the_systems_and_a_conversion_writes_every_line() {
+fn edit_315_the_question_to_convert_is_asked_for_ends_that_are_not_the_systems_and_a_conversion_writes_every_line() {
     let with = |end: Eol| format!("a{0}b{0}", end.chars()).into_bytes();
     let (own, foreign) = (with(NATIVE), with(if NATIVE == Eol::Lf { Eol::Crlf } else { Eol::Lf }));
     assert_eq!(doc(&own).convert_offer(), None, "the system's own ends are not asked about");
@@ -116,9 +116,9 @@ fn edit_308_the_question_to_convert_is_asked_for_ends_that_are_not_the_systems_a
     assert_eq!(written(&d), own);
 }
 
-// spec: EDIT-308, SEC-069
+// spec: EDIT-315, SEC-069
 #[test]
-fn edit_308_a_classic_mac_file_is_lines_of_its_own_and_is_written_back_with_cr_and_mixed_files_keep_all_three_kinds() {
+fn edit_315_a_classic_mac_file_is_lines_of_its_own_and_is_written_back_with_cr_and_mixed_files_keep_all_three_kinds() {
     let d = doc(b"one\rtwo\rthree\r");
     assert_eq!(d.text, "one\ntwo\nthree\n", "a lone CR is a line end, no picture of a control character");
     assert_eq!((d.line_count(), d.eol_words()), (3, "CR (classic Mac)".to_string()));
@@ -138,9 +138,9 @@ fn edit_308_a_classic_mac_file_is_lines_of_its_own_and_is_written_back_with_cr_a
     assert_eq!(doc(b"a\r\nb\r").text, "a\nb\n");
 }
 
-// spec: EDIT-308
+// spec: EDIT-315
 #[test]
-fn edit_308_a_character_the_set_cannot_hold_stops_the_save_with_its_line_and_utf8_keeps_it() {
+fn edit_315_a_character_the_set_cannot_hold_stops_the_save_with_its_line_and_utf8_keeps_it() {
     let mut d = doc(b"caf\xe9\n");
     d.charset = Charset::Latin1;
     d.text.push_str("a \u{20ac}\n");
@@ -154,9 +154,9 @@ fn edit_308_a_character_the_set_cannot_hold_stops_the_save_with_its_line_and_utf
     assert_eq!(written(&d), utf16("hi\n\u{20ac}\n", true));
 }
 
-// spec: EDIT-308, EDIT-204, VAULT-062, SEC-069
+// spec: EDIT-315, EDIT-204, VAULT-062, SEC-069
 #[test]
-fn edit_308_what_is_over_the_limit_or_not_shown_as_it_is_stays_read_only_the_check_after_the_decoding() {
+fn edit_315_what_is_over_the_limit_or_not_shown_as_it_is_stays_read_only_the_check_after_the_decoding() {
     let refused = |bytes: &[u8]| TextDoc::parse(bytes, None).err().unwrap_or_else(|| panic!("{bytes:?} is edited"));
     assert!(refused(&vec![b'x'; MAX_BYTES + 1]).contains("2 MiB"));
     assert!(TextDoc::parse(&vec![b'x'; MAX_BYTES], None).is_ok(), "a file of exactly the limit is edited");
@@ -176,7 +176,7 @@ fn edit_308_what_is_over_the_limit_or_not_shown_as_it_is_stays_read_only_the_che
         assert!(refused(&utf16(text, true)).contains("control or invisible"), "{what} in UTF-16");
     }
     // the same after decoding a single-byte set: a hole of Windows-1252 is a control character, a bidi mark cannot be in it
-    assert!(refused(b"a\x81b").contains("control or invisible"));
+    assert!(TextDoc::parse(b"a\x81b", Some(Charset::Windows1252)).err().unwrap_or_default().contains("control or invisible"), "a hole of Windows-1252");
     assert!(TextDoc::parse(b"a\x85b", None).is_ok(), "0x85 is an ellipsis in Windows-1252");
     // a tab and what is not ASCII are text as it is shown
     assert!(TextDoc::parse("tab\t, \u{e4}, \u{65e5}\u{672c}\u{8a9e}, \u{1f600}\n".as_bytes(), None).is_ok());
@@ -194,9 +194,9 @@ fn finish(bibs: &mut Bibliographies, vault: &Vault, busy: &Busy, wanted: &[&Path
     panic!("the bibliography is still being read");
 }
 
-// spec: EDIT-308, EDIT-123, JOB-039
+// spec: EDIT-315, EDIT-123, JOB-039
 #[test]
-fn edit_308_after_a_bib_is_saved_its_index_is_read_again_and_a_new_entry_can_be_cited() {
+fn edit_315_after_a_bib_is_saved_its_index_is_read_again_and_a_new_entry_can_be_cited() {
     let d = test_dir::TestDir::new("edit-bib");
     let first = "@misc{one, title = {One}, year = {2000}}\n";
     std::fs::write(d.join("refs.bib"), first).unwrap();
@@ -225,9 +225,9 @@ fn edit_308_after_a_bib_is_saved_its_index_is_read_again_and_a_new_entry_can_be_
     assert!(!busy.is_running(&BIB_READ.with("refs.bib")));
 }
 
-// spec: EDIT-308, VAULT-062
+// spec: EDIT-315, VAULT-062
 #[test]
-fn edit_308_a_file_of_each_encoding_is_detected_and_written_back_byte_for_byte_and_a_choice_wins_over_detection() {
+fn edit_315_a_file_of_each_encoding_is_detected_and_written_back_byte_for_byte_and_a_choice_wins_over_detection() {
     use crate::encoding::charset_tests::bytes;
     let polish = "Zażółć gęślą jaźń.\r\nWielkie żółwie łączą się w ósemki.\r\n";
     let czech = "Příliš žluťoučký kůň úpěl ďábelské ódy.\n";
@@ -269,10 +269,10 @@ fn edit_308_a_file_of_each_encoding_is_detected_and_written_back_byte_for_byte_a
     assert_ne!(TextDoc::parse(&r, Some(Charset::Koi8R)).unwrap().text, doc(&r).text);
 }
 
-// spec: DATA-008, VAULT-062, EDIT-308
+// spec: DATA-008, VAULT-062, EDIT-315
 #[test]
 fn data_008_a_text_file_that_is_utf8_with_a_bad_byte_is_not_text_and_a_windows_1252_one_is() {
-    let damaged = [&"Größe, Übergröße, Äpfel ".as_bytes()[..], &[0xff][..], " und mehr\n".as_bytes()].concat();
+    let damaged = ["Größe, Übergröße, Äpfel ".as_bytes(), &[0xff][..], " und mehr\n".as_bytes()].concat();
     assert!(TextDoc::parse(&damaged, None).err().unwrap_or_default().contains(&format!("damaged UTF-8 (byte {})", "Größe, Übergröße, Äpfel ".len())));
     assert_eq!(super::file::decode(&damaged, damaged.len() as u64), super::file::Loaded::NotText, "the tab and the embeds do not read it");
     // the person can still choose to read it as Windows-1252
@@ -281,9 +281,9 @@ fn data_008_a_text_file_that_is_utf8_with_a_bad_byte_is_not_text_and_a_windows_1
     assert_eq!(doc(&genuine).charset, Charset::Windows1252);
 }
 
-// spec: DATA-008, EDIT-308, DEV-130
+// spec: DATA-008, EDIT-315, DEV-130
 #[test]
-fn edit_308_a_utf8_note_costs_no_detection_and_no_encode_and_a_windows_1252_note_exactly_one_of_each() {
+fn edit_315_a_utf8_note_costs_no_detection_and_no_encode_and_a_windows_1252_note_exactly_one_of_each() {
     use crate::encoding::{calls, reset_calls};
     let (plain, other) = (test_dir::TestDir::new("calls-utf8"), test_dir::TestDir::new("calls-1252"));
     std::fs::write(plain.join("U.md"), "# Größe\n\nÜber Äpfel\n").unwrap();

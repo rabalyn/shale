@@ -176,7 +176,7 @@ pub struct NoteIndex {
     /// the file is never written (DATA-008).
     pub unreadable: Option<String>,
     /// The single-byte set the note is in when it is not UTF-8 (`None`: UTF-8): `text` is decoded from it, and every write of the note
-    /// goes back through it (DATA-008, EDIT-308, ADR-0079).
+    /// goes back through it (DATA-008, EDIT-315, ADR-0079).
     pub charset: Option<Charset>,
 }
 
@@ -234,7 +234,7 @@ pub enum Saved {
     Conflict { copy: PathBuf, theirs: Result<String, String> },
 }
 
-/// The text of the bytes of a note (DATA-008, EDIT-308, ADR-0079): UTF-8 as it is; bytes that are not UTF-8 as the single-byte set that fits
+/// The text of the bytes of a note (DATA-008, EDIT-315, ADR-0079): UTF-8 as it is; bytes that are not UTF-8 as the single-byte set that fits
 /// them (`Charset::detect_single`), which is then the note's encoding. Not read, as before: NUL bytes, UTF-16, UTF-32, a file over 2 MiB, and
 /// control or invisible characters in what the set makes of them.
 pub fn decode_note(bytes: Vec<u8>) -> Result<(String, Option<Charset>), String> {
@@ -268,7 +268,7 @@ pub fn read_note_file(abs: &Path) -> io::Result<(String, Option<Charset>)> {
 }
 
 /// The bytes of the note text `text` in the note's encoding: a character that the encoding cannot hold fails the write, naming it and its line,
-/// so a file is never written with two encodings (EDIT-308).
+/// so a file is never written with two encodings (EDIT-315).
 pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<std::borrow::Cow<'_, [u8]>> {
     // UTF-8: the text's own bytes, no encode pass and no buffer
     let Some(set) = charset else { return Ok(std::borrow::Cow::Borrowed(text.as_bytes())) };
@@ -1098,8 +1098,7 @@ impl Vault {
             entry.mtime = read.stamp;
             if differs {
                 entry.set_text(text);
-                entry.unreadable = unreadable;
-                entry.charset = charset;
+                (entry.unreadable, entry.charset) = (unreadable, charset);
                 changed.push(f.rel.clone());
                 self.refresh_type(&f.rel);
             }
@@ -2097,7 +2096,7 @@ impl Vault {
     pub fn save_checked(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
         let abs = self.abs_checked(rel)?;
         let disk = Self::read_disk(&abs)?;
-        // a note that is not UTF-8 is written in its own encoding, whoever writes it: the stamps of a note are over its text (EDIT-308)
+        // a note that is not UTF-8 is written in its own encoding, whoever writes it: the stamps of a note are over its text (EDIT-315)
         let charset = self.note_charset(rel);
         let disk_text: Option<std::borrow::Cow<str>> = disk.as_deref().and_then(|b| match charset {
             Some(set) => Some(std::borrow::Cow::Owned(set.decode_single(b))),
@@ -2116,7 +2115,7 @@ impl Vault {
         Ok(Saved::Written(Stamp::of(text)))
     }
 
-    /// Convert the note `rel` that is not UTF-8 to UTF-8 (the person's click on the banner, DATA-008, EDIT-308): `text` is written as UTF-8 through the safe
+    /// Convert the note `rel` that is not UTF-8 to UTF-8 (the person's click on the banner, DATA-008, EDIT-315): `text` is written as UTF-8 through the safe
     /// write after the original bytes were put in the trash. Nothing is written when the file is not what `base` (the stamp of its text when it was
     /// opened or saved) says. The trash path of the original.
     pub fn convert_note_to_utf8(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<PathBuf> {
@@ -2142,7 +2141,7 @@ impl Vault {
     }
 
     /// [`Vault::save_checked`] for a file that is not UTF-8 text or whose bytes are the person's own (a text file in another
-    /// encoding, EDIT-308): the same check against `base`, the same conflict copy and the same safe write, with `bytes` written as they
+    /// encoding, EDIT-315): the same check against `base`, the same conflict copy and the same safe write, with `bytes` written as they
     /// are and no note's stamp.
     pub fn save_bytes_checked(&mut self, rel: &Path, bytes: &[u8], base: Stamp) -> io::Result<Saved> {
         let abs = self.abs_checked(rel)?;
@@ -2213,7 +2212,7 @@ impl Vault {
     pub fn index_written(&mut self, rel: &Path, text: &str) {
         match kind_of(rel) {
             FileKind::Note => {}
-            // a text file has no index of its text, but its modified time moves: a `.bib` is read again (JOB-039, EDIT-308)
+            // a text file has no index of its text, but its modified time moves: a `.bib` is read again (JOB-039, EDIT-315)
             FileKind::Text => return self.refresh_times(rel),
             _ => return,
         }

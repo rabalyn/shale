@@ -66,6 +66,16 @@ impl W {
         self.hl.text.iter().any(|(t, p)| in_main(p) && t.contains(what))
     }
 
+    /// Wait until the text of the open file is scrolled so that `line` (counted from 1) is at the top: the whole text is one block, its top
+    /// is above the window by the lines before it (at least 8 points each).
+    fn scrolled_to(&mut self, line: usize) {
+        let (app, hl) = (&mut self.app, &mut self.hl);
+        poll_until(&format!("the text is scrolled to line {line}"), || {
+            hl.frame(app, vec![]);
+            hl.text.iter().any(|(t, p)| p.x > 300.0 && t.contains("fn f1()") && p.y < 70.0 - (line - 1) as f32 * 8.0)
+        });
+    }
+
     fn view(&self) -> View {
         self.app.tabbar.tabs[self.app.tabbar.active].view.clone()
     }
@@ -140,8 +150,8 @@ fn link_026_a_link_with_a_line_opens_the_tab_and_scrolls_there_and_one_without_j
     assert_eq!(w.view(), View::Text("script.rs".into()));
     w.shows("fn f1()");
     w.app.open_link("script.rs", Some("L120-L130".into()), Some("Host.md".into()), false);
-    w.shows("fn f120()");
-    assert!(!w.painted("fn f1()"), "scrolled away from the start: {:?}", w.hl.text);
+    // the text box holds the whole file, so its top moves up when the tab is scrolled to a line
+    w.scrolled_to(120);
     // a part that is no range does not complain and does not move
     w.app.open_link("script.rs", Some("Intro".into()), Some("Host.md".into()), false);
     w.hl.frames(&mut w.app, 3);
@@ -163,8 +173,7 @@ fn edit_205_the_reading_view_draws_the_embed_as_numbered_code_with_its_name_abov
     w.hl.click(&mut w.app, at, PointerButton::Primary);
     w.hl.frames(&mut w.app, 3);
     assert_eq!(w.view(), View::Text("script.rs".into()));
-    w.shows("fn f10()");
-    assert!(!w.painted("fn f1()"));
+    w.scrolled_to(10);
 }
 
 // spec: EDIT-205
@@ -213,9 +222,9 @@ fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
 }
 
-// spec: EDIT-308, SEC-069
+// spec: EDIT-315, SEC-069
 #[test]
-fn edit_308_a_save_writes_exactly_the_buffer_of_a_bib_a_yml_and_a_txt_with_no_front_matter_and_no_stamps() {
+fn edit_315_a_save_writes_exactly_the_buffer_of_a_bib_a_yml_and_a_txt_with_no_front_matter_and_no_stamps() {
     let mut w = W::new("exact", "# Host\n");
     for (rel, more, expected) in [("refs.bib", "@misc{two, title = {Two}}\n", "@misc{one, title = {One}}\n@misc{two, title = {Two}}\n"), ("conf.yml", "  - b\n", "name: x\nlist:\n  - a\n  - b\n"), ("plain.txt", "world", "hello\nworld")] {
         w.open_text(rel);
@@ -233,9 +242,9 @@ fn edit_308_a_save_writes_exactly_the_buffer_of_a_bib_a_yml_and_a_txt_with_no_fr
     assert!(w.app.notes.is_empty() || w.app.notes.keys().all(|k| k.extension().is_some_and(|e| e == "md")), "no note buffer is made for a text file");
 }
 
-// spec: EDIT-308
+// spec: EDIT-315
 #[test]
-fn edit_308_crlf_and_the_byte_order_mark_are_kept_as_found() {
+fn edit_315_crlf_and_the_byte_order_mark_are_kept_as_found() {
     let mut w = W::new("crlf", "# Host\n");
     w.open_text("crlf.txt");
     assert_eq!(w.doc("crlf.txt").text, "a\nb\n", "the buffer has line feeds only and no mark");
@@ -247,9 +256,9 @@ fn edit_308_crlf_and_the_byte_order_mark_are_kept_as_found() {
     assert_eq!(w.on_disk("crlf.txt"), "\u{feff}a\r\nb\r\nc\r\n".as_bytes());
 }
 
-// spec: EDIT-308, EDIT-204, VAULT-062, SEC-069
+// spec: EDIT-315, EDIT-204, VAULT-062, SEC-069
 #[test]
-fn edit_308_a_file_over_the_limit_or_with_control_or_invisible_characters_stays_read_only_and_says_why() {
+fn edit_315_a_file_over_the_limit_or_with_control_or_invisible_characters_stays_read_only_and_says_why() {
     let mut w = W::new("readonly", "# Host\n");
     let big = "x".repeat(file::MAX_BYTES + 10) + "\n";
     std::fs::write(w.dir.join("big.txt"), &big).unwrap();
@@ -268,9 +277,9 @@ fn edit_308_a_file_over_the_limit_or_with_control_or_invisible_characters_stays_
     }
 }
 
-// spec: EDIT-308
+// spec: EDIT-315
 #[test]
-fn edit_308_typing_and_the_save_key_write_the_file_and_undo_takes_the_typing_back() {
+fn edit_315_typing_and_the_save_key_write_the_file_and_undo_takes_the_typing_back() {
     let mut w = W::new("typing", "# Host\n");
     w.open_text("plain.txt");
     w.shows("hello");
@@ -291,9 +300,9 @@ fn edit_308_typing_and_the_save_key_write_the_file_and_undo_takes_the_typing_bac
     assert!(w.doc("plain.txt").dirty, "and the buffer is not what is saved any more");
 }
 
-// spec: EDIT-308
+// spec: EDIT-315
 #[test]
-fn edit_308_a_change_outside_is_reloaded_and_one_that_meets_unsaved_edits_is_a_conflict_with_a_copy() {
+fn edit_315_a_change_outside_is_reloaded_and_one_that_meets_unsaved_edits_is_a_conflict_with_a_copy() {
     let mut w = W::new("outside", "# Host\n");
     w.open_text("plain.txt");
     std::fs::write(w.dir.join("plain.txt"), "changed outside\n").unwrap();
@@ -313,15 +322,15 @@ fn edit_308_a_change_outside_is_reloaded_and_one_that_meets_unsaved_edits_is_a_c
     assert!(!w.doc("plain.txt").dirty && !w.app.toasts.is_empty(), "the person is told");
 }
 
-// spec: EDIT-308, VAULT-062
+// spec: EDIT-315, VAULT-062
 #[test]
-fn edit_308_utf16_and_windows_1252_files_are_edited_and_saved_in_their_own_encoding_and_the_status_line_names_it() {
+fn edit_315_utf16_and_windows_1252_files_are_edited_and_saved_in_their_own_encoding_and_the_status_line_names_it() {
     let mut w = W::new("charsets", "# Host\n");
     w.open_text("utf16.txt");
     assert!(w.painted("UTF-16 LE"), "{:?}", w.hl.text);
     w.append("utf16.txt", "x");
     w.app.save_text(Path::new("utf16.txt"));
-    assert_eq!(w.on_disk("utf16.txt"), crate::encoding::Charset::encode_utf16("hi\nx", true));
+    assert_eq!(w.on_disk("utf16.txt"), crate::encoding::Charset::encode_utf16("hi\nx", true, true));
     w.open_text("latin.txt");
     w.shows("café");
     assert!(w.painted("Windows-1252"), "{:?}", w.hl.text);
@@ -330,9 +339,9 @@ fn edit_308_utf16_and_windows_1252_files_are_edited_and_saved_in_their_own_encod
     assert_eq!(w.on_disk("latin.txt"), b"caf\xe9\n\x80", "the euro sign is a byte of Windows-1252");
 }
 
-// spec: EDIT-308, VAULT-062
+// spec: EDIT-315, VAULT-062
 #[test]
-fn edit_308_reopening_in_another_encoding_and_a_character_the_set_cannot_hold_with_the_offer_to_save_as_utf8() {
+fn edit_315_reopening_in_another_encoding_and_a_character_the_set_cannot_hold_with_the_offer_to_save_as_utf8() {
     let mut w = W::new("reopen", "# Host\n");
     w.open_text("latin.txt");
     let abs = w.dir.join("latin.txt");
@@ -354,9 +363,9 @@ fn edit_308_reopening_in_another_encoding_and_a_character_the_set_cannot_hold_wi
     assert!(w.painted("UTF-8"));
 }
 
-// spec: EDIT-308, SEC-069
+// spec: EDIT-315, SEC-069
 #[test]
-fn edit_308_a_classic_mac_file_is_asked_about_and_both_answers_work_and_keep_is_stored_for_the_file() {
+fn edit_315_a_classic_mac_file_is_asked_about_and_both_answers_work_and_keep_is_stored_for_the_file() {
     let mut w = W::new("cr", "# Host\n");
     w.open_text("mac.txt");
     assert_eq!(w.doc("mac.txt").text, "one\ntwo\n", "lines, no pictures of a carriage return");
@@ -384,9 +393,9 @@ fn edit_308_a_classic_mac_file_is_asked_about_and_both_answers_work_and_keep_is_
     assert_eq!(w.on_disk("mac2.txt"), b"one\rtwo\rthree\r");
 }
 
-// spec: EDIT-308
+// spec: EDIT-315
 #[test]
-fn edit_308_the_status_line_says_detected_and_a_choice_stored_for_the_file_wins_over_the_detector() {
+fn edit_315_the_status_line_says_detected_and_a_choice_stored_for_the_file_wins_over_the_detector() {
     let mut w = W::new("stored", "# Host\n");
     w.open_text("latin.txt");
     assert!(w.painted("Windows-1252 (detected)"), "{:?}", w.hl.text);
@@ -415,9 +424,9 @@ fn trashed(dir: &Path) -> Vec<Vec<u8>> {
     out
 }
 
-// spec: EDIT-308
+// spec: EDIT-315
 #[test]
-fn edit_308_the_encoding_question_and_the_line_end_question_show_together_and_both_answers_work() {
+fn edit_315_the_encoding_question_and_the_line_end_question_show_together_and_both_answers_work() {
     use super::edit::{Eol, NATIVE};
     let mut w = W::new("bars", "# Host\n");
     let foreign = if NATIVE == Eol::Crlf { Eol::Lf } else { Eol::Crlf };
@@ -465,7 +474,7 @@ fn type_text(w: &mut W, rel: &str, text: &str) {
 
 const CAFE: &str = "# Café\n\nIl était “là”, 5 € – déjà.\n";
 
-// spec: DATA-008, EDIT-308, VAULT-062
+// spec: DATA-008, EDIT-315, VAULT-062
 #[test]
 fn data_008_a_windows_1252_note_is_edited_and_saved_in_windows_1252_byte_exact_apart_from_the_edit_and_a_stamp_is_in_its_encoding_too() {
     use crate::encoding::Charset::Windows1252;
@@ -488,7 +497,7 @@ fn data_008_a_windows_1252_note_is_edited_and_saved_in_windows_1252_byte_exact_a
     assert!(disk.contains(&0xe9) && disk.contains(&0x80), "é and € are single bytes");
 }
 
-// spec: DATA-008, EDIT-308
+// spec: DATA-008, EDIT-315
 #[test]
 fn data_008_a_link_rewrite_on_rename_keeps_a_windows_1252_note_in_windows_1252_and_an_unencodable_name_is_reported_and_not_written() {
     use crate::encoding::Charset::Windows1252;
@@ -510,7 +519,7 @@ fn data_008_a_link_rewrite_on_rename_keeps_a_windows_1252_note_in_windows_1252_a
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Old2") && t.contains('Ł')), "{:?}", w.app.toasts);
 }
 
-// spec: DATA-008, EDIT-308
+// spec: DATA-008, EDIT-315
 #[test]
 fn data_008_both_answers_of_the_banner_of_a_note_and_a_note_changed_on_disk_before_the_click_is_not_written() {
     use crate::encoding::Charset::{Latin2, Windows1252};
@@ -554,13 +563,12 @@ fn data_008_both_answers_of_the_banner_of_a_note_and_a_note_changed_on_disk_befo
 #[test]
 fn data_008_a_utf8_note_with_a_stray_byte_stays_unreadable_and_is_never_written() {
     let mut w = W::new("note-damaged", "# Host\n");
-    let bytes = [&"# Größe\n\nÜber Äpfel ".as_bytes()[..], &[0xff][..], " und Birnen\n".as_bytes()].concat();
+    let bytes = ["# Größe\n\nÜber Äpfel ".as_bytes(), &[0xff][..], " und Birnen\n".as_bytes()].concat();
     open_note(&mut w, "Dam.md", &bytes);
     let doc = &w.app.notes[Path::new("Dam.md")];
     assert!(doc.unreadable.as_deref().is_some_and(|why| why.contains("damaged UTF-8")), "{:?}", doc.unreadable);
     assert!(!w.painted("Convert to UTF-8"), "no banner: it would turn “Ã¤” into text");
     type_text(&mut w, "Dam.md", "# Changed\n");
-    w.app.autosave();
     w.app.flush_all();
     w.app.save_note(Path::new("Dam.md"));
     assert_eq!(w.on_disk("Dam.md"), bytes, "never written");

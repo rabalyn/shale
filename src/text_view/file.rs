@@ -81,7 +81,7 @@ fn is_hidden(c: char) -> bool {
 }
 
 /// Would [`inert`] show `c` as something else than itself, apart from the line end and the tab (which the editor shows as they are)?
-/// A file with such a character is not edited: what is shown would not be what is saved (EDIT-308).
+/// A file with such a character is not edited: what is shown would not be what is saved (EDIT-315).
 pub fn is_inert_char(c: char) -> bool {
     c != '\n' && c != '\t' && ((c as u32) < 0x20 || c == '\u{7f}' || is_hidden(c))
 }
@@ -107,7 +107,7 @@ pub fn inert(text: &str) -> String {
 }
 
 /// The text of `bytes`, the start of a file of `size` bytes on disk, if it is text (VAULT-062): valid UTF-8 (a mark
-/// at the start is dropped), UTF-16 with a mark, or any other bytes read in the single-byte set that fits them (Windows-1252 first, EDIT-308), and no NUL byte in the first [`SNIFF_BYTES`] (UTF-16 has them
+/// at the start is dropped), UTF-16 with a mark, or any other bytes read in the single-byte set that fits them (Windows-1252 first, EDIT-315), and no NUL byte in the first [`SNIFF_BYTES`] (UTF-16 has them
 /// by its nature). A cut in the middle of a character at the end of a file that was cut is no fault.
 pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     let cut = (bytes.len() as u64) < size;
@@ -128,7 +128,7 @@ pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     if bytes.starts_with(&[0xfe, 0xff]) {
         return utf16(false);
     }
-    // UTF-16 without a mark, found by its NUL bytes (EDIT-308)
+    // UTF-16 without a mark, found by its NUL bytes (EDIT-315)
     if let Some(le @ (Charset::Utf16Le | Charset::Utf16Be)) = Charset::detect(&bytes[..bytes.len().min(SNIFF_BYTES)]) {
         let even = &bytes[..bytes.len() & !1];
         return Charset::decode_utf16(even, le == Charset::Utf16Le).map_or(Loaded::NotText, |t| Loaded::Text(TextFile::new(&t, size, cut)));

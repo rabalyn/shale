@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-12-14, the owner, on #1320)
 - **Date**: 2026-12-14
-- **Specs**: EDIT-308, EDIT-202 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), VAULT-062 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md)), SEC-069 ([`docs/spec/features.md`](../spec/features.md))
+- **Specs**: EDIT-315, EDIT-202 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), VAULT-062 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md)), SEC-069 ([`docs/spec/features.md`](../spec/features.md))
 - **Issues**: #1320 (editing text files), #1002 (text files, read-only), #1118 (size goal)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), the size goal of #1118 (base Shale as small as possible)
 - **Amends**: DATA-008 (a note in a supported single-byte encoding is read and written in it)
@@ -47,7 +47,7 @@ over the detection from then on. The status line says what was found ("Windows-1
 
 A save writes the file in the encoding it was read in, byte for byte where nothing was edited: UTF-8 with or without its mark, UTF-16
 with or without its mark, the single-byte sets through the same table in the other direction. Line ends (LF, CRLF, lone CR) are kept
-line by line (EDIT-308). A character that the encoding cannot hold stops the save, names the character and its line, and offers to
+line by line (EDIT-315). A character that the encoding cannot hold stops the save, names the character and its line, and offers to
 save as UTF-8. The write is the vault's safe write (`Vault::save_bytes_checked`), the same check and conflict copy as for a note.
 
 ### No crate

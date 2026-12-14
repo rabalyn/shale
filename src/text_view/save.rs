@@ -1,4 +1,4 @@
-//! Saving the text files that are open for editing (EDIT-308): the same safe write, conflict rule, autosave timing and
+//! Saving the text files that are open for editing (EDIT-315): the same safe write, conflict rule, autosave timing and
 //! exit rescue as a note, and none of a note's own steps (no front matter, no stamps, no rules). What is written is the buffer.
 
 use crate::app::{conflict_message, ShaleApp};
@@ -20,7 +20,7 @@ impl ShaleApp {
         let rendered = match doc.render() {
             Ok(r) => r,
             Err((c, line)) => {
-                // the character set cannot hold it: nothing is written, and the tab offers UTF-8 (EDIT-308)
+                // the character set cannot hold it: nothing is written, and the tab offers UTF-8 (EDIT-315)
                 let m = format!("“{name}” was not saved: “{c}” on line {line} is not in {}. Save as UTF-8 to keep it.", doc.charset.name());
                 let first = doc.blocked.is_none();
                 (doc.blocked, doc.save_error) = (Some((c, line)), Some(m.clone()));

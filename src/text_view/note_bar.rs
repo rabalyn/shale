@@ -1,4 +1,4 @@
-//! The banner of a note (`.md`) that is not UTF-8 (DATA-008, EDIT-308, ADR-0079): the note is read and edited as the single-byte set it is in and
+//! The banner of a note (`.md`) that is not UTF-8 (DATA-008, EDIT-315, ADR-0079): the note is read and edited as the single-byte set it is in and
 //! written back in it by the vault's write path, whoever writes it; the banner names the encoding and asks whether to **convert it to UTF-8**
 //! (the original goes to the trash) or to keep it. UTF-8 stays the default for every new file.
 

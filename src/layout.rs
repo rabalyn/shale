@@ -882,6 +882,8 @@ impl ShaleApp {
             }
         }
         self.template_banner(ui, rel);
+        // a note in another encoding: the banner asks whether to convert it to UTF-8 (EDIT-315, ADR-0079)
+        self.note_encoding_bar(ui, rel);
         self.sink_note_bar(ui, rel);
     }
 
@@ -1203,8 +1205,6 @@ impl ShaleApp {
             }
         }
         self.note_notices(ui, &rel);
-        // a note in another encoding: the banner asks whether to convert it to UTF-8 (EDIT-308, ADR-0079)
-        self.note_encoding_bar(ui, &rel);
         let mut area = egui::ScrollArea::vertical().id_salt(("note-scroll", self.tabbar.tabs[active].id)).auto_shrink([false, false]);
         // a restored tab is scrolled where it was left, when it is first shown (NAV-038)
         if let Some(y) = self.tabbar.tabs[active].place.restore_scroll.take() {
