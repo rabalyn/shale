@@ -147,6 +147,9 @@ fi
 printf 'ELF\000%s/crates/shale-addon-latex\000https://example.org/blob/main/crates/shale-x\000../../crates/shale-y\000\n' "$GROOT" > "$GUARD/strings-bin"
 printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$GUARD/strings-bin" > "$GUARD/strings-bin.json"
 if sh "$SCRIPT" check-binaries "$GUARD/strings-bin.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: a URL or a relative path that ends in crates/shale-x is no other checkout"; else echo "not ok - dev_011: a URL or relative path was taken for another checkout"; FAILED=1; fi
+printf 'ELF\000x//%s/crates/shale-addon-latex\000\n' "${GROOT#/}" > "$GUARD/slashes-bin"
+printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$GUARD/slashes-bin" > "$GUARD/slashes-bin.json"
+if sh "$SCRIPT" check-binaries "$GUARD/slashes-bin.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: the path of this checkout after a slash of the string before it is still this checkout"; else echo "not ok - dev_011: extra slashes before the path made it another checkout"; FAILED=1; fi
 printf 'no json here\n' > "$GUARD/none.json"
 if sh "$SCRIPT" check-binaries "$GUARD/none.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: no executable in the cargo output, nothing to refuse"; else echo "not ok - dev_011: an output without executables was refused"; FAILED=1; fi
 

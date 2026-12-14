@@ -285,7 +285,7 @@ check_binaries() {
   while IFS= read -r _cb_exe; do
     [ -f "$_cb_exe" ] || continue
     _cb_other=$(LC_ALL=C grep -a -o -E '/[A-Za-z0-9_./ -]*/(crates/shale-[a-z_-]+|docs/(userguide|screenshots|addons))' "$_cb_exe" 2>/dev/null \
-      | sed -E 's#/(crates/shale-[a-z_-]+|docs/(userguide|screenshots|addons))$##' | sort -u \
+      | sed -E 's#/(crates/shale-[a-z_-]+|docs/(userguide|screenshots|addons))$##; s#^/+#/#' | sort -u \
       | while IFS= read -r _cb_p; do
           # only a folder that is a checkout (it has a Cargo.toml) is a hazard: other strings of the binary end in the same words (a URL, a
           # relative `../` path, a file name) and name no folder whose files a test could read or write
