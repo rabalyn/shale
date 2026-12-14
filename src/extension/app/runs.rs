@@ -157,7 +157,7 @@ impl Runner {
         let told = logins::resolve(&account, &registry);
         let record = super::target::record_of(&told, Some(&installed.manifest));
         let net = Arc::new(NetService::new());
-        net.set_built(HashMap::from([(account.id.clone(), credential::builder(addon, decl, &told, login))]));
+        net.set_built(HashMap::from([(account.id.clone(), credential::run_builder(addon, decl, &told, login))]));
         let launcher = (self.launch)(addon, installed.helper, installed.manifest.capabilities.clone()).map_err(|e| format!("{name} could not be started: {e}"))?;
         // an answer over one line of the add-on's request is kept in a folder of this call and read by the add-on in chunks (EXT-110)
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -214,8 +214,9 @@ pub struct RunCall {
 
 impl Drop for RunCall {
     fn drop(&mut self) {
-        // (the host is ended with the call; what it kept for big answers goes after it)
+        // (the host is ended with the call; the secret the run read goes with the connection maker, then what it kept for big answers)
         self.host = None;
+        self.net.set_built(HashMap::new());
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

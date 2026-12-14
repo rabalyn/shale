@@ -9,7 +9,7 @@ use crate::connect::{ConnectAccount, Credentials, Grant};
 use crate::extension::net::{Builder, NetAccount};
 use crate::logins::Login;
 use shale_source_protocol::{CredentialDecl, CredentialScheme};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
 /// What a request says when the keyring has no secret for the account.
@@ -41,9 +41,36 @@ pub fn clear(addon: &str, account: &str, fields: &[String]) {
 
 type TokenSource = Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>;
 
-fn token_source(addon: &str, account: &str, field: &str) -> TokenSource {
+/// The secret of one run of an add-on's request chain (a sync, an action), kept in memory only (EXT-094): the first request of the run
+/// reads the keyring, the others of the run reuse it, and it is zeroed when the run's connection service is dropped (SEC-017). It is
+/// never written anywhere and never sent to the add-on.
+#[derive(Default)]
+struct RunSecret(Mutex<Option<Zeroizing<String>>>);
+
+impl RunSecret {
+    /// The secret: the one this run has read already, else the one the keyring has now (and kept for the rest of the run).
+    fn get(&self, addon: &str, account: &str, field: &str) -> Result<Zeroizing<String>, String> {
+        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(secret) = kept.as_ref() {
+            return Ok(secret.clone());
+        }
+        let secret = lookup(addon, account, field)?;
+        *kept = Some(secret.clone());
+        Ok(secret)
+    }
+}
+
+fn lookup(addon: &str, account: &str, field: &str) -> Result<Zeroizing<String>, String> {
+    crate::secrets::addon_secret(addon, account, field).map(|s| Zeroizing::new(s.expose().to_string())).ok_or_else(|| NOT_STORED.to_string())
+}
+
+/// The secret asked for at each request, or, with a `run`, read once for that run.
+fn token_source(addon: &str, account: &str, field: &str, run: Option<Arc<RunSecret>>) -> TokenSource {
     let (addon, account, field) = (addon.to_string(), account.to_string(), field.to_string());
-    Arc::new(move || crate::secrets::addon_secret(&addon, &account, &field).map(|s| Zeroizing::new(s.expose().to_string())).ok_or_else(|| NOT_STORED.to_string()))
+    match run {
+        Some(run) => Arc::new(move || run.get(&addon, &account, &field)),
+        None => Arc::new(move || lookup(&addon, &account, &field)),
+    }
 }
 
 /// The key the person's answers about redirects of an add-on's account are kept under (`connector_hosts`, SEC-066).
@@ -70,6 +97,11 @@ pub fn grant(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<Gr
 /// exactly as for the account's own secret; a login with no user name is a server that needs none. `Basic` reads its password from the keyring
 /// now, so this runs on the thread that answers a request, not the UI's.
 pub fn net_account(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<&Login>) -> Result<NetAccount, String> {
+    net_account_for(addon, decl, account, login, None)
+}
+
+/// `net_account`, with the account's own secret read once for the run `run` stands for, or at each request without one.
+fn net_account_for(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<&Login>, run: Option<&Arc<RunSecret>>) -> Result<NetAccount, String> {
     let grant = grant(addon, decl, account)?;
     let credentials = match (&decl.scheme, login) {
         (CredentialScheme::Basic, Some(login)) if login.user.trim().is_empty() => Credentials::None,
@@ -77,12 +109,15 @@ pub fn net_account(addon: &str, decl: &CredentialDecl, account: &Account, login:
             let password = crate::logins::secret(&login.id).ok_or(LOGIN_NOT_STORED)?;
             Credentials::Basic { user: login.user.trim().to_string(), password }
         }
-        (CredentialScheme::Token, _) => Credentials::Token(token_source(addon, &account.id, &decl.field)),
-        (CredentialScheme::Bearer, _) => Credentials::Bearer(token_source(addon, &account.id, &decl.field)),
+        (CredentialScheme::Token, _) => Credentials::Token(token_source(addon, &account.id, &decl.field, run.cloned())),
+        (CredentialScheme::Bearer, _) => Credentials::Bearer(token_source(addon, &account.id, &decl.field, run.cloned())),
         (CredentialScheme::Basic, None) => {
             let user_field = decl.user_field.as_deref().ok_or("the manifest's basic credential names no user field")?;
             let user = account.values.get(user_field).and_then(|v| v.as_str()).map(str::trim).filter(|u| !u.is_empty()).ok_or_else(|| format!("the account has no {user_field}"))?;
-            let password = crate::secrets::addon_secret(addon, &account.id, &decl.field).ok_or(NOT_STORED)?;
+            let password = match run {
+                Some(run) => crate::secret::Secret::new(run.get(addon, &account.id, &decl.field)?.as_str()),
+                None => crate::secrets::addon_secret(addon, &account.id, &decl.field).ok_or(NOT_STORED)?,
+            };
             Credentials::Basic { user: user.to_string(), password }
         }
         (CredentialScheme::Other(s), _) => return Err(format!("the credential scheme {s:?} is not one this Shale knows")),
@@ -95,4 +130,12 @@ pub fn net_account(addon: &str, decl: &CredentialDecl, account: &Account, login:
 pub fn builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<Login>) -> Builder {
     let (addon, decl, account) = (addon.to_string(), decl.clone(), account.clone());
     Arc::new(move || net_account(&addon, &decl, &account, login.as_ref()))
+}
+
+/// The service's maker of the connection for one run of the add-on's request chain (a sync, an action; `RunCall`): as [`builder`], but the account's secret is
+/// read from the keyring once, by the run's first request, and kept in memory for the rest of the run (EXT-094). It goes with the maker, so
+/// when the run ends and its service is dropped the secret is zeroed; a secret typed again during a run is used from the next run on.
+pub fn run_builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<Login>) -> Builder {
+    let (addon, decl, account, run) = (addon.to_string(), decl.clone(), account.clone(), Arc::new(RunSecret::default()));
+    Arc::new(move || net_account_for(&addon, &decl, &account, login.as_ref(), Some(&run)))
 }
