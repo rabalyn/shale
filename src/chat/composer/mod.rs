@@ -250,6 +250,14 @@ pub struct Taken {
     pub reply: Option<reply::ReplyOf>,
 }
 
+impl Draft {
+    /// Whether the box of this draft takes files (CHAT-524): the text of an edit is never given files (a message that is edited
+    /// is a text), nor is a reply's or a thread's (CHAT-523, CHAT-536).
+    fn takes_files(&self, b: &BoxRef) -> bool {
+        self.editing.is_none() && self.reply.is_none() && b.thread.is_none()
+    }
+}
+
 impl Composer {
     /// The draft of a room, made when it is first asked for.
     pub fn draft(&mut self, chat: impl Into<BoxRef>) -> &mut Draft {
@@ -274,8 +282,7 @@ impl Composer {
     pub fn take(&mut self, chat: impl Into<BoxRef>) -> Option<Taken> {
         let chat = &chat.into();
         let draft = self.drafts.get_mut(chat)?;
-        // (the text of an edit is never given files: a message that is edited is a text, CHAT-523)
-        let current = draft.links.text == draft.text && draft.editing.is_none() && draft.reply.is_none() && chat.thread.is_none();
+        let current = draft.links.text == draft.text && draft.takes_files(chat);
         let ranges: Vec<_> = if current { draft.links.items.iter().filter(|r| matches!(r.link, attach::Link::Attach(_))).map(|r| r.range.clone()).collect() } else { vec![] };
         let rest = if ranges.is_empty() { draft.text.clone() } else { markdown::without(&draft.text, &ranges) };
         let message = markdown::convert(&rest).map(|c| Outgoing { body: c.body, html: c.html });
@@ -313,13 +320,17 @@ impl Composer {
     }
 
     /// The links of a room's draft as they were resolved for its text now (CHAT-524): the chips under the box.
-    pub fn links(&self, chat: &ChatRef) -> &[attach::Resolved] {
-        self.drafts.get(&BoxRef::from(chat)).filter(|d| d.links.text == d.text).map_or(&[], |d| d.links.items.as_slice())
+    /// A box that takes no file (a thread's, one with a reply strip or editing a message) has none: its links go as the plain
+    /// text of their names, so it shows no chips (#1299).
+    pub fn links(&self, b: impl Into<BoxRef>) -> &[attach::Resolved] {
+        let b = b.into();
+        self.drafts.get(&b).filter(|d| d.links.text == d.text && d.takes_files(&b)).map_or(&[], |d| d.links.items.as_slice())
     }
 
     /// Remove a link from a room's text, from the cross of its chip (CHAT-524). The text goes with its link, nothing else.
-    pub fn remove_link(&mut self, chat: &ChatRef, index: usize) {
-        let Some(d) = self.drafts.get_mut(&BoxRef::from(chat)).filter(|d| d.links.text == d.text) else { return };
+    pub fn remove_link(&mut self, b: impl Into<BoxRef>, index: usize) {
+        let b = b.into();
+        let Some(d) = self.drafts.get_mut(&b).filter(|d| d.links.text == d.text && d.takes_files(&b)) else { return };
         let Some(r) = d.links.items.get(index) else { return };
         d.text = markdown::without(&d.text, std::slice::from_ref(&r.range.clone()));
         d.links = attach::Links::default();
