@@ -14,7 +14,7 @@ section of Settings → Keybindings that holds them.
 - `[[Note]]` links are **blue** when the note exists and **red** when it doesn't. Click a blue
   link to open the note, or a red one to create it.
 - Pictures (`![[photo.png]]`), drawings (`![[Sketch.excalidraw]]`) and PDFs are shown inside the
-  editor. Pictures and videos have draggable edges and corners (the width goes into the link,
+  editor. A PDF is drawn in the background within limits (PDF-045, PDF-048): `#page=N` draws that page alone, at most two documents render at a time, a document keeps at most 256 MB of pages and gets 60 s, and what is left out is said in a line. Pictures and videos have draggable edges and corners (the width goes into the link,
   `![[photo.png|300]]`), a round **100%** button for the natural size and a round fullscreen button.
   Every shown embed has its link as a one-line caption below it (the words of an alias,
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
@@ -48,6 +48,7 @@ section of Settings → Keybindings that holds them.
   colours of its type (one light print palette, the same in every theme), with its title in bold and its body laid out as text; a
   folded callout is printed open. The PDF and the site draw the icon; the site uses the classes of Obsidian Publish and `<details>`
   for a callout with a fold mark.
+- **The LaTeX export is an add-on** (#1239, ADR-0078, EXT-267 to EXT-280): the compile and the template sets are made by the LaTeX add-on in a sandbox (no network, no vault access); without it the LaTeX places show a note with a button to its page, and the command line exits 1 with a hint.
 - **Callouts in the LaTeX export** (#730, TEX-068): a box of the style of its type in every set (`tcolorbox`, the print palette, the icon as a
   TikZ path in the title), a nested callout a box in the box, a folded callout printed open.
 ![Callouts in the reading view, one folded](userguide/z_media/screenshots/callouts-reading.webp)
@@ -462,7 +463,7 @@ section of Settings → Keybindings that holds them.
 - **Template sets** (Settings → LaTeX) are the templates a LaTeX export is made with, kept in your vault
   (`templates/tex/<set>/`: the class files, one small manifest per document kind, your settings and the
   logo), so they are synced and backed up with your notes and a TeX Live update cannot change a document.
-  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data (the
+  The **template catalogue** (#703, TEX-080 to TEX-083) lists one-click sets, each an entry of data that comes with the LaTeX add-on (its package carries the sets and Shale reads them only while the add-on is installed and switched on, EXT-272; without it the list is empty) (the
   pinned commit of the upstream repository and its checksum when it has one, what to copy, the TeX Live packages it
   needs, the document kinds and the wrapper Shale adds, the licence): **Import TU Darmstadt (tuda-ci)**
   downloads the tested tuda-ci (checked by its checksum) and builds the
@@ -979,6 +980,14 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **A question for people** (TPL-089, TPL-067 to TPL-069, PAL-041, #1203): `{{people:Label}}` asks "Who?" with a fuzzy list of the person
   notes of every address book (or a typed name), again and again until Enter on an empty field; a person picked once is not offered again,
   and the answer is one line per person, the template line's prefix (`- `) repeated, each a link to the person note.
+- **Contact groups** (PPL-039 to PPL-046, #1314, #1183): a note in an address book with `type: group` or a `members` list of links to person notes
+  is a group, not a person. A person's card lists their groups as links (PPL-040). **Insert group…** (command palette) and the question for
+  people of a template (groups are listed marked "(group)") ask whether to insert the link or all its people, which is a **group block**
+  `> [!group] [[Team A]]` with a `> - [[Person]]` line for each member (PPL-041, PPL-042). When the members of a group change, or a member's
+  note really changes (not a `created`, `modified`, `updated` or `synced` stamp), the blocks in the notes that link to the group are marked:
+  `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
+  latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
+  job, only notes the vault's backlinks name (PPL-046).
 - **Meeting notes from calendar events** (TPL-081 to TPL-088, PAL-042, PAL-043, CAL-043 to CAL-047, #1215): `{{event:title}}`,
   `{{event:start:HH:mm}}`, `{{event:attendees}}`, `{{event:description}}` and their kin ask once for an event of today (on now or next
   first; Tab opens a planner by day, week or month, and a search finds events a year back and ahead), read from the calendars as Shale has

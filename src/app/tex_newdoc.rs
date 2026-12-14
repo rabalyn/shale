@@ -19,6 +19,7 @@ impl ShaleApp {
 
     /// The dialog of the wizard, one frame. Returns whether it stays open.
     pub(crate) fn new_tex_document_dialog(&mut self, ctx: &egui::Context, w: &mut Wizard) -> bool {
+        w.addon = self.tex.latex.as_ref().err().cloned();
         match newdoc_ui::show(ctx, w) {
             Some(Act::Create) => {
                 if let Some(starter) = w.starter() {
@@ -29,6 +30,12 @@ impl ShaleApp {
             }
             Some(Act::SetUp) => {
                 self.open_tex_setup(Some(Step::Templates), Return::Nothing);
+                false
+            }
+            Some(Act::OpenAddon) => {
+                if let Some(note) = w.addon.take() {
+                    self.open_addon_page(&note.addon, None);
+                }
                 false
             }
             Some(Act::Cancel) => false,

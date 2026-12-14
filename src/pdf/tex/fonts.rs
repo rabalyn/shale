@@ -1,7 +1,7 @@
 //! The fonts of the LaTeX export (TEX-054 to TEX-057, TEX-059, BOOK-022, ADR-0040 §7): the three
 //! roles of the shared resolver (`fonts::resolve`) turned into `\setmainfont`, `\setsansfont` and
 //! `\setmonofont`, the font files of the vault and of a set copied into the work folder, and what
-//! the compile needs to take an override out again when TeX cannot find its font.
+//! the add-on needs to take an override out again when TeX cannot find its font (TEX-057).
 
 use super::sets::{SetInfo, EMOJI_FONT_FILE};
 use crate::fonts::resolve::{self, Chosen, Engine, FaceKind, Family, Role, Values};
@@ -17,15 +17,10 @@ pub struct FontInput {
     pub vault: Values,
 }
 
-/// One `\setmainfont`, `\setsansfont` or `\setmonofont` line of a document, with what the compile
-/// needs to take it out again (TEX-057).
+/// One `\setmainfont`, `\setsansfont` or `\setmonofont` line of a document. The add-on is given these lines with the compile and takes the ones out whose font TeX cannot find
+/// (TEX-057, EXT-268).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FontOverride {
-    /// The font as the person named it, for the warning.
-    pub label: String,
-    /// The names this line gives fontspec: the font and its faces. A "cannot be found" for one of
-    /// them belongs to this line.
-    pub names: Vec<String>,
     /// The line, without its line end.
     pub line: String,
 }
@@ -93,7 +88,7 @@ fn by_name(role: Role, name: &str) -> Result<FontOverride, String> {
     if let Some(bad) = name.chars().find(|c| MARKUP.contains(c)) {
         return Err(format!("the font name “{name}” has the character {bad:?}, which cannot be passed to TeX"));
     }
-    Ok(FontOverride { label: name.to_string(), names: vec![name.to_string()], line: format!("{}{{{name}}}", command(role)) })
+    Ok(FontOverride { line: format!("{}{{{name}}}", command(role)) })
 }
 
 /// The files of a family of the vault or a set, copied into the work folder, as one line with `Path=./`
@@ -119,7 +114,7 @@ pub(super) fn from_files(role: Role, family: &Family, copies: &mut Copies) -> Re
     let mut options = vec!["Path=./".to_string()];
     options.extend(named.iter().filter_map(|(k, n)| option(*k).map(|o| format!("{o}={n}"))));
     let line = format!("{}{{{regular}}}[{}]", command(role), options.join(", "));
-    Ok(FontOverride { label: family.name.clone(), names: named.iter().map(|(_, n)| n.clone()).collect(), line })
+    Ok(FontOverride { line })
 }
 
 /// The font files copied into the work folder: each file once, under a name that TeX can take
@@ -164,48 +159,4 @@ impl Copies {
         }
         name
     }
-}
-
-/// The longest line of a TeX log (`max_print_line`): a longer line is broken there, also inside a
-/// font name.
-pub(super) const LOG_LINE: usize = 79;
-
-/// The font names of fontspec's "The font "X" cannot be found" in the log of a compile, each once.
-/// fontspec says it on the lines after "Package fontspec Error:", and TeX breaks a long line where
-/// the log has [`LOG_LINE`] characters, so the log is put together again first.
-pub fn missing_fonts(log: &str) -> Vec<String> {
-    let mut text = String::new();
-    for line in log.lines() {
-        text.push_str(line);
-        if line.chars().count() != LOG_LINE {
-            text.push('\n');
-        }
-    }
-    let mut found: Vec<String> = Vec::new();
-    let mut rest = text.as_str();
-    while let Some((_, after)) = rest.split_once("The font \"") {
-        rest = after;
-        let Some((name, tail)) = after.split_once('"') else { break };
-        if tail.trim_start().starts_with("cannot be found") && !name.contains('\n') && !found.iter().any(|f| f == name) {
-            found.push(name.to_string());
-        }
-    }
-    found
-}
-
-/// Take the lines of the overrides whose font TeX could not find out of the text of `main.tex`
-/// (TEX-057). Returns the new text, the warnings for the fonts taken out, and the lines that
-/// stay; none when the error names none of the overrides (the template's own font, say).
-pub fn without_missing(source: &str, overrides: &[FontOverride], missing: &[String]) -> Option<(String, Vec<String>)> {
-    let hit = |o: &FontOverride| o.names.iter().any(|n| missing.iter().any(|m| m.eq_ignore_ascii_case(n) || m.trim_start_matches("./").eq_ignore_ascii_case(n)));
-    let gone: Vec<&FontOverride> = overrides.iter().filter(|o| hit(o)).collect();
-    if gone.is_empty() {
-        return None;
-    }
-    let mut text = source.to_string();
-    for o in &gone {
-        text = text.replacen(&format!("{}\n", o.line), "", 1);
-    }
-    let warnings = gone.iter().map(|o| format!("the font “{}” was not found by TeX; the template's font is used", o.label)).collect();
-    Some((text, warnings))
 }

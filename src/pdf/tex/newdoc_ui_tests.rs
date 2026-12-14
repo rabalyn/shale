@@ -146,3 +146,12 @@ fn tex_074_a_file_next_to_the_starter_that_cannot_be_made_is_said_and_no_note_is
     assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Could not create refs.bib")), "{:?}", t.app.toasts.iter().map(|t| &t.0).collect::<Vec<_>>());
     assert!(!t.dir.join("blocker/sub").exists());
 }
+
+// spec: EXT-275
+#[test]
+fn ext_275_the_new_document_wizard_shows_the_note_of_the_missing_add_on() {
+    let mut t = window("newdoc-no-addon");
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    t.app.open_new_tex_document(std::path::Path::new(""));
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
+}

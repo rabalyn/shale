@@ -7,9 +7,9 @@ use crate::extension::engine::catalog::Engine;
 use crate::extension::engine::run::Clock;
 use crate::extension::launch::{InProcessLauncher, Launcher};
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{Message, Request, RpcError, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{Id, Message, Request, RpcError, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::PipeEndpoint;
-use shale_source_protocol::{feature, methods, Capabilities, EngineChecked, EngineCompile, EngineDecl, ExtensionInfo, Hello, ProtocolVersion, TaskProgress, ENGINE_CHECK, ENGINE_COMPILE};
+use shale_source_protocol::{feature, methods, Capabilities, EngineChecked, EngineCompile, EngineDecl, ExtensionInfo, Hello, ProtocolVersion, TaskProgress, TemplatesBuild, ENGINE_CHECK, ENGINE_COMPILE, TEMPLATES_BUILD};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,8 +19,19 @@ pub(crate) const ADDON: &str = "testengine";
 
 /// The engine the tests run: its limits are the ones of `wall_seconds`, `max_pages` and `max_bytes`.
 pub(crate) fn engine(wall_seconds: u64, max_pages: u64, max_bytes: u64) -> Engine {
+    engine_accepting("typst", wall_seconds, max_pages, max_bytes)
+}
+
+/// The same engine for a LaTeX document (EXT-267): it accepts `latex` and its manifest asks for `programs` as well.
+pub(crate) fn latex_engine(wall_seconds: u64, max_pages: u64, max_bytes: u64) -> Engine {
+    let mut engine = engine_accepting("latex", wall_seconds, max_pages, max_bytes);
+    engine.capabilities.programs = true;
+    engine
+}
+
+fn engine_accepting(accepts: &str, wall_seconds: u64, max_pages: u64, max_bytes: u64) -> Engine {
     let decl: EngineDecl = serde_json::from_value(json!({
-        "id": "typst", "name": "Test engine", "output": "pdf", "accepts": "typst",
+        "id": accepts, "name": "Test engine", "output": "pdf", "accepts": accepts,
         "limits": {"wall_seconds": wall_seconds, "max_pages": max_pages, "max_bytes": max_bytes}
     }))
     .unwrap();
@@ -35,6 +46,10 @@ pub(crate) enum Out {
     Bytes(Vec<u8>),
     /// `out.pdf` is a symbolic link to a file that is a PDF.
     Link,
+    /// `out.pdf` and `main.log` (EXT-268), with these bytes.
+    PdfAndLog(Vec<u8>, Vec<u8>),
+    /// Only `main.log`, with these bytes: the compile failed.
+    LogOnly(Vec<u8>),
 }
 
 /// What the helper does with `engine/compile`.
@@ -56,11 +71,13 @@ pub(crate) struct Script {
     /// It sends one `progress` notification when it gets `engine/compile`.
     pub progress: bool,
     pub checked: EngineChecked,
+    /// The files it leaves in `set/` of its output folder before it answers `templates/build` (EXT-273): `(relative path with /, bytes)`.
+    pub set: Vec<(String, Vec<u8>)>,
 }
 
 impl Default for Script {
     fn default() -> Script {
-        Script { features: vec![feature::ENGINES], act: Act::Hang, out: Out::Nothing, progress: false, checked: EngineChecked { version: "Test 1.0".into(), fonts: vec!["Test Sans".into()] } }
+        Script { features: vec![feature::ENGINES], act: Act::Hang, out: Out::Nothing, progress: false, checked: EngineChecked { version: "Test 1.0".into(), fonts: vec!["Test Sans".into()] }, set: Vec::new() }
     }
 }
 
@@ -68,10 +85,14 @@ impl Default for Script {
 #[derive(Default)]
 pub(crate) struct Seen {
     pub params: Mutex<Option<EngineCompile>>,
+    /// The params of `templates/build` when one came.
+    pub templates: Mutex<Option<TemplatesBuild>>,
     /// The names of the files below the input folder when the compile came, sorted, with `/`.
     pub input: Mutex<Vec<String>>,
     pub got_cancel: AtomicUsize,
     pub checks: AtomicUsize,
+    /// The params of the last `engine/check`.
+    pub check_params: Mutex<Option<Value>>,
     /// `engine/compile` has come: the helper is working.
     pub compiling: AtomicBool,
     /// The host is gone: the helper's connection ended.
@@ -139,6 +160,11 @@ fn leave(out: &Out, out_dir: &str) {
     match out {
         Out::Nothing => {}
         Out::Bytes(bytes) => std::fs::write(&path, bytes).unwrap(),
+        Out::PdfAndLog(pdf, log) => {
+            std::fs::write(&path, pdf).unwrap();
+            std::fs::write(Path::new(out_dir).join("main.log"), log).unwrap();
+        }
+        Out::LogOnly(log) => std::fs::write(Path::new(out_dir).join("main.log"), log).unwrap(),
         Out::Link => {
             let target = Path::new(out_dir).join("decoy.pdf");
             std::fs::write(&target, b"%PDF-1.7 decoy").unwrap();
@@ -189,25 +215,52 @@ impl Peer<'_> {
         };
         *self.seen.input.lock().unwrap() = input_names(&p.in_dir);
         *self.seen.params.lock().unwrap() = Some(p.clone());
+        self.job(r.id, script, &p.out_dir, (format!("{ADDON}/{}-compile", p.engine), "Compiling"))
+    }
+
+    /// `templates/build` (EXT-273): the params are kept, and the files of the script's `set` are left in `set/` of the output folder.
+    fn templates(&mut self, r: Request, script: &Script) -> bool {
+        let Ok(p) = serde_json::from_value::<TemplatesBuild>(r.params.clone()) else {
+            self.send(&Message::err(r.id, RpcError::new(shale_source_protocol::framing::INVALID_PARAMS, "bad params")));
+            return true;
+        };
+        *self.seen.input.lock().unwrap() = input_names(&p.in_dir);
+        *self.seen.templates.lock().unwrap() = Some(p.clone());
+        self.job(r.id, script, &p.out_dir, (format!("{ADDON}/{}-templates", p.engine), "Working"))
+    }
+
+    /// What a helper does with a job it was given: the script's `act`, with `progress` under the key and the label of `task`.
+    fn job(&mut self, id: Id, script: &Script, out_dir: &str, task: (String, &str)) -> bool {
+        let (key, label) = task;
         self.seen.compiling.store(true, Ordering::SeqCst);
         if script.progress {
-            self.send(&Message::notification(methods::PROGRESS, TaskProgress { key: format!("{ADDON}/{}-compile", p.engine), label: "Compiling".into(), step: None, cancellable: true }));
+            self.send(&Message::notification(methods::PROGRESS, TaskProgress { key, label: label.into(), step: None, cancellable: true }));
         }
         match &script.act {
             Act::Answer(value) => {
-                leave(&script.out, &p.out_dir);
-                self.send(&Message::ok(r.id, value));
+                leave(&script.out, out_dir);
+                leave_set(&script.set, out_dir);
+                self.send(&Message::ok(id, value));
                 true
             }
             Act::AnswerAfterCancel(value) => {
                 if !self.read_until(|s| s.got_cancel.load(Ordering::SeqCst) > 0) {
                     return false;
                 }
-                self.send(&Message::ok(r.id, value));
+                self.send(&Message::ok(id, value));
                 true
             }
             Act::Hang => self.read_until(|_| false),
         }
+    }
+}
+
+/// The files of a proposed set, below `set/` of the output folder.
+fn leave_set(files: &[(String, Vec<u8>)], out_dir: &str) {
+    for (rel, bytes) in files {
+        let path = rel.split('/').fold(Path::new(out_dir).join("set"), |p, part| p.join(part));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
     }
 }
 
@@ -223,10 +276,16 @@ fn serve(end: PipeEndpoint, script: &Script, seen: &Arc<Seen>) {
             }
             ENGINE_CHECK => {
                 seen.checks.fetch_add(1, Ordering::SeqCst);
+                *seen.check_params.lock().unwrap() = Some(r.params.clone());
                 peer.send(&Message::ok(r.id, &script.checked));
             }
             ENGINE_COMPILE => {
                 if !peer.compile(r, script) {
+                    break;
+                }
+            }
+            TEMPLATES_BUILD => {
+                if !peer.templates(r, script) {
                     break;
                 }
             }

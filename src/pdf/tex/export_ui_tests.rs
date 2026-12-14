@@ -1356,3 +1356,38 @@ fn save_the_tex_says_when_the_folder_cannot_be_made_and_a_note_names_its_templat
     assert_eq!(note_choice(&props("---\nlatex-template: tuda\n---\n")), None, "a set with no kind is no choice");
     assert_eq!(note_choice(&props("---\nauthor: x\n---\n")), None);
 }
+
+/// The LaTeX add-on that is not installed (`off`: switched off), as the window keeps it (EXT-275).
+pub(super) fn no_add_on(off: bool) -> super::addon::Ready {
+    let missing = if off { crate::extension::engine::catalog::Missing::Off { addon: "latex".into(), addon_name: "LaTeX".into() } } else { crate::extension::engine::catalog::Missing::NotInstalled };
+    Err(crate::latex_engine::note_of(&missing))
+}
+
+// spec: EXT-275
+#[test]
+fn ext_275_the_export_dialog_with_the_engine_latex_shows_the_note_of_the_missing_add_on_and_the_button_opens_its_page() {
+    let mut t = T::new("dlg-no-addon", usable());
+    put_set(&t);
+    open_on(&mut t, "Plan.md", "# Plan\n");
+    click(&mut t, "engine:latex");
+    assert!(!has(&t, "latex-addon"), "no note while the add-on is there");
+    t.app.tex.latex = no_add_on(false);
+    t.hl.frames(&mut t.app, 3);
+    assert!(has(&t, "latex-addon") && t.shows("need the LaTeX add-on, which is not installed"), "the note and its button: {:?}", t.painted());
+    assert!(dialog(&t).tex.as_ref().is_some_and(|x| !x.can_export(&crate::busy::Busy::default())), "Export is off until the add-on is there");
+    // Export does nothing, and the choices stay
+    click(&mut t, "export");
+    assert!(matches!(&t.app.modal, Some(Modal::Export(_))) && !dialog(&t).tex.as_ref().unwrap().working());
+    // an add-on that is installed and switched off: the other words, the same button
+    t.app.tex.latex = no_add_on(true);
+    t.hl.frames(&mut t.app, 3);
+    assert!(t.shows("which is switched off"), "{:?}", t.painted());
+    // the built-in engine does not need it
+    click(&mut t, "engine:builtin");
+    assert!(!has(&t, "latex-addon"));
+    click(&mut t, "engine:latex");
+    // the button opens the page of the add-on in Settings
+    click(&mut t, "latex-addon");
+    t.hl.frames(&mut t.app, 3);
+    assert!(matches!(&t.app.modal, Some(Modal::Settings { .. })), "Settings opens on the page of the add-on");
+}

@@ -233,7 +233,7 @@ mod fake {
 #[ignore = "needs the container: tests/tex-env/tex-env.sh build"]
 fn tex_env_the_real_tex_passes_the_probe_with_every_package() {
     crate::env_lock::hold();
-    let work = super::compile::WorkDir::new().unwrap();
+    let work = crate::work_dir::WorkDir::new().unwrap();
     let mut e = Engine::new(Kind::System, PathBuf::new());
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tex-env/tex-env.sh");
     e.wrapper = vec!["sh".into(), script.to_string_lossy().into_owned(), "exec".into(), work.path().to_string_lossy().into_owned(), "--".into()];
@@ -251,7 +251,8 @@ fn the_pretend_tex_of_the_screenshots_is_found_as_the_managed_one_and_makes_a_pd
     let e = d.managed.unwrap_or_else(|e| panic!("the pretend TeX Live is not usable: {e}"));
     assert_eq!((e.kind, e.kernel.as_str()), (Kind::Managed, "2025-11-01"));
     assert!(e.missing.is_empty(), "every package is there: {:?}", e.missing);
-    let out = super::compile::compile_test_document(&e).unwrap_or_else(|e| panic!("{}", e.headline));
+    let data = test_dir::TestDir::new("pretend-tex-compile");
+    let out = super::compile::compile_test_document(super::test_addon::compiler(&data, &e)).unwrap_or_else(|e| panic!("{}", e.headline));
     assert!(out.pdf.starts_with(b"%PDF"));
     // the screenshots' PATH has an xdg-open that opens nothing, so the test page starts no viewer
     let opener = std::process::Command::new(fixtures.join("path/xdg-open")).arg("x.pdf").status().unwrap();

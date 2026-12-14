@@ -40,6 +40,7 @@ macro_rules! open_enum {
     };
 }
 
+mod catalogue;
 mod chat;
 mod chat_cmd;
 mod chat_session;
@@ -56,14 +57,17 @@ mod model;
 mod net;
 mod note_types;
 mod panel;
+mod programs;
 mod schema;
 mod services;
 mod sink;
 mod sync;
+mod template_build;
 mod templates;
 mod vault;
 mod write;
 
+pub use catalogue::*;
 pub use chat::*;
 pub use chat_cmd::*;
 pub use chat_session::*;
@@ -78,10 +82,12 @@ pub use model::*;
 pub use net::*;
 pub use note_types::*;
 pub use panel::*;
+pub use programs::*;
 pub use schema::*;
 pub use services::*;
 pub use sink::*;
 pub use sync::*;
+pub use template_build::*;
 pub use templates::*;
 pub use vault::*;
 pub use write::*;

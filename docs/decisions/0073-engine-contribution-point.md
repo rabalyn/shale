@@ -84,7 +84,7 @@ The decision has these parts.
    **in process** on Windows and macOS, as Zammad does. The helper ships inside the app bundle on macOS
    (EXT-083), so the size win there is the gzip split only. Whether the size goal is Linux only is for
    the owner (it is measured on Linux x86-64).
-9. **LaTeX stays in core for now** (owner decision T4, 2026-12-12; a separate issue covers the later
+9. **LaTeX stays in core for now** (*superseded by [ADR-0078](0078-latex-engine-addon.md): LaTeX moved into an engine add-on, #1239*) (owner decision T4, 2026-12-12; a separate issue covers the later
    move). It has no size gain (a managed 330 MB TeX
    Live outside the binary, no crate), about 24k lines tangled with the Word export, the updater and
    the settings, and the host already confines LuaLaTeX per ADR-0055. If it moves later, it is a copy

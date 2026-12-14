@@ -38,7 +38,7 @@ pub struct Source {
 
 enum Backend {
     Symphonia { format: Box<dyn FormatReader + 'static>, decoder: Box<dyn AudioDecoder>, track_id: u32 },
-    Ffmpeg(Fallback),
+    Ffmpeg(Box<Fallback>),
 }
 
 /// The sound of a file as raw f32 samples from an ffmpeg process.
@@ -117,7 +117,7 @@ fn open_ffmpeg(tools: Tools, path: &Path) -> Option<Source> {
     };
     let proc = tools.sound(path, 0.0, FALLBACK_RATE, FALLBACK_CHANNELS).ok()?;
     let fallback = Fallback { tools, path: path.to_path_buf(), proc, got: false, carry: Vec::new(), bytes: vec![0u8; 16 * 1024] };
-    Some(Source { backend: Backend::Ffmpeg(fallback), duration, visuals: Vec::new() })
+    Some(Source { backend: Backend::Ffmpeg(Box::new(fallback)), duration, visuals: Vec::new() })
 }
 
 fn open_symphonia(path: &Path) -> Result<Source, Failure> {

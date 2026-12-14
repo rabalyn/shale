@@ -531,7 +531,8 @@ impl Supervisor {
                         Ok(Some(_)) => break,
                         Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
                         _ => {
-                            let _ = child.kill();
+                            // the helper and everything it started (EXT-270, #1308)
+                            crate::proc_run::kill_tree(&mut child);
                             let _ = child.wait();
                             break;
                         }

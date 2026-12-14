@@ -8,7 +8,7 @@ use super::compile::Options;
 use super::compile_tests::container_engine;
 use super::engine::Engine;
 use super::import::*;
-use super::install::Handle;
+use super::install::{Handle, MIRROR_TRIES};
 use super::pdf_text::pictures_drawn;
 use super::sets::*;
 use crate::git::TreeLock;
@@ -16,14 +16,14 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-/// The folder the container mounts: the temporary root of the compiles. The vault lives in it
-/// too, so the container sees the set's files at the same path.
-/// Options for a compile in the container: a fresh container builds the font database before it
-/// starts, which takes long when the machine is busy, so a run may take much longer than in a window.
-pub(super) fn patient() -> Options {
-    Options { timeout: Duration::from_secs(900), ..Options::default() }
+/// Options for a compile in the container, through the LaTeX add-on in process (`test_addon`) with the TeX of `engine`: a fresh container builds the font database before it starts,
+/// which takes long when the machine is busy, so a run may take much longer than in a window.
+pub(super) fn patient(engine: &Engine) -> Options {
+    Options { timeout: Duration::from_secs(900), compiler: super::test_addon::compiler(&mounted_root(), engine), ..Options::default() }
 }
 
+/// The folder the container mounts: the temporary root of the compiles. The vault lives in it
+/// too, so the container sees the set's files at the same path.
 pub(super) fn mounted_root() -> PathBuf {
     crate::fsutil::private_temp_root("shale-tex").unwrap()
 }
@@ -34,8 +34,11 @@ pub(super) fn cached_archive() -> PathBuf {
     path
 }
 
+/// The import of `what` into `vault`, built by the real helper of the LaTeX add-on in process with the TeX of the container (`import_tests::real_helper`, EXT-273).
 pub(super) fn request(vault: &Path, what: What, engine: Engine) -> Request {
-    Request { vault: vault.to_path_buf(), what, engine: Some(engine), tree: TreeLock::default(), tree_wait: Duration::from_secs(5) }
+    // (one run per try: the newest tuda-ci from CTAN may be fetched again from another mirror when the helper cannot read the archive of the first)
+    let tries = if what == What::Ctan { MIRROR_TRIES } else { 1 };
+    Request { vault: vault.to_path_buf(), what, helpers: (0..tries).map(|_| super::import_tests::real_helper(&mounted_root(), &engine)).collect(), tree: TreeLock::default(), tree_wait: Duration::from_secs(5) }
 }
 
 /// The vault with the imported set, made once for all tests of the run.
@@ -45,7 +48,7 @@ pub(super) fn imported_vault() -> &'static (PathBuf, Imported) {
         let root = mounted_root();
         let vault = test_dir::TestDir::new_in(&root, "vault");
         let archive = cached_archive();
-        let got = import(&request(&vault, What::Local(archive), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
+        let got = import(request(&vault, What::Local(archive), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the import failed: {e}"));
         (vault.keep(), got)
     })
 }
@@ -134,7 +137,7 @@ fn compile_every_kind_with(set: &SetInfo, expect_placeholder: bool, department_l
     let mut failed = vec![];
     for (id, kind) in &set.kinds {
         let doc = sample_document(kind, &set.settings, department_logo);
-        match compile_with_set(&engine, set, "page.tex", &doc, &[], patient()) {
+        match compile_with_set(set, &doc, &[], &patient(&engine)) {
             Err(e) => failed.push(format!("{id}: {e}\n{}\n--- the document:\n{doc}", e.log_tail)),
             Ok(out) => {
                 if out.placeholder_logo != expect_placeholder {
@@ -203,7 +206,7 @@ fn tex_env_every_kind_with_a_department_logo_compiles_and_the_pdf_shows_the_logo
     for (id, kind) in &set.kinds {
         let pictures = |department_logo: bool| {
             let doc = sample_document(kind, &set.settings, department_logo);
-            match compile_with_set(&engine, &set, "page.tex", &doc, &[], patient()) {
+            match compile_with_set(&set, &doc, &[], &patient(&engine)) {
                 Ok(out) => Ok(pictures_drawn(out.output.pdf)),
                 Err(e) => Err(format!("{id} (department logo {department_logo}): {e}\n{}\n--- the document:\n{doc}", e.log_tail)),
             }
@@ -233,13 +236,13 @@ fn tex_env_a_re_import_of_the_cached_archive_keeps_the_logo_and_the_settings() {
     crate::env_lock::hold();
     let root = mounted_root();
     let vault = test_dir::TestDir::new_in(&root, "vault-again");
-    let req = request(&vault, What::Local(cached_archive()), container_engine(&root));
-    import(&req, &Handle::default(), &|| {}).unwrap();
+    let req = || request(&vault, What::Local(cached_archive()), container_engine(&root));
+    import(req(), &Handle::default(), &|| {}).unwrap();
     let dir = vault.join("templates/tex/tuda");
     std::fs::write(dir.join("settings.toml"), "accent = \"4c\"\nlanguage = \"de\"\n").unwrap();
     std::fs::create_dir_all(dir.join("logo")).unwrap();
     std::fs::write(dir.join("logo/tuda_logo.pdf"), a_real_logo()).unwrap();
-    let again = import(&req, &Handle::default(), &|| {}).unwrap();
+    let again = import(req(), &Handle::default(), &|| {}).unwrap();
     assert!(again.replaced && again.kinds == 11);
     assert_eq!(std::fs::read_to_string(dir.join("settings.toml")).unwrap(), "accent = \"4c\"\nlanguage = \"de\"\n");
     assert_eq!(std::fs::read(dir.join("logo/tuda_logo.pdf")).unwrap(), a_real_logo());
@@ -253,7 +256,7 @@ fn tex_import_the_pinned_preset_is_downloaded_from_github_checked_by_its_sha_and
     crate::env_lock::hold();
     let root = mounted_root();
     let vault = test_dir::TestDir::new_in(&root, "vault-github");
-    let got = import(&request(&vault, What::Catalogue(tuda()), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the preset import failed: {e}"));
+    let got = import(request(&vault, What::Catalogue(tuda()), container_engine(&root)), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the preset import failed: {e}"));
     assert_eq!((got.id.as_str(), got.kinds, got.version.as_deref()), ("tuda", 11, Some("4.06")));
     let set = scan(&vault).remove(0).info.unwrap();
     assert_eq!(set.meta.source, tuda().source());
@@ -273,14 +276,14 @@ fn tex_import_the_newest_tuda_ci_from_ctan_is_imported_and_its_test_page_compile
     let root = mounted_root();
     let vault = test_dir::TestDir::new_in(&root, "vault-ctan");
     let engine = container_engine(&root);
-    let got = import(&request(&vault, What::Ctan, engine.clone()), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the CTAN import failed: {e}"));
+    let got = import(request(&vault, What::Ctan, engine.clone()), &Handle::default(), &|| {}).unwrap_or_else(|e| panic!("the CTAN import failed: {e}"));
     assert_eq!((got.id.as_str(), got.kinds), ("tuda", 11));
     eprintln!("CTAN has tuda-ci {:?}", got.version);
     let set = scan(&vault).remove(0).info.unwrap();
     assert_eq!(set.meta.source, Source::Ctan { url: CTAN_URL.into() });
     assert_eq!(super::sets_ui::what_for(&set.meta), Some(What::Ctan));
     let (id, kind) = test_kind(&set).unwrap();
-    let out = compile_with_set(&engine, &set, "page.tex", &sample_document(kind, &set.settings, false), &[], patient()).unwrap_or_else(|e| panic!("kind {id}: {e}\n{}", e.log_tail));
+    let out = compile_with_set(&set, &sample_document(kind, &set.settings, false), &[], &patient(&engine)).unwrap_or_else(|e| panic!("kind {id}: {e}\n{}", e.log_tail));
     assert!(out.placeholder_logo && out.output.pdf.starts_with(b"%PDF"));
 }
 
@@ -299,7 +302,7 @@ fn tex_env_the_doctoral_cover_of_the_imported_tuda_set_is_english_for_an_english
     let engine = container_engine(&mounted_root());
     let cover = |language: Language| -> String {
         let settings = SetSettings { language, ..set.settings.clone() };
-        let out = compile_with_set(&engine, &set, "page.tex", &sample_document(kind, &settings, false), &[], patient()).unwrap_or_else(|e| panic!("{e}\n{}", e.log_tail));
+        let out = compile_with_set(&set, &sample_document(kind, &settings, false), &[], &patient(&engine)).unwrap_or_else(|e| panic!("{e}\n{}", e.log_tail));
         super::pdf_text::page_texts(out.output.pdf).into_iter().next().unwrap().chars().filter(|c| !c.is_whitespace()).collect()
     };
     let english = cover(Language::En);
@@ -335,7 +338,7 @@ fn tex_env_every_kind_of_the_imported_tuda_set_compiles_a_small_note_with_only_t
             }
         };
         let files: Vec<(&str, &[u8])> = doc.files.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
-        match compile_with_set(&engine, &set, "main.tex", &doc.tex, &files, patient()) {
+        match compile_with_set(&set, &doc.tex, &files, &patient(&engine)) {
             Err(e) => failed.push(format!("{id}: LuaLaTeX stopped: {e}\n{}\n--- the required fields of the kind: {:?}\n--- main.tex:\n{}", e.log_tail, given.keys().collect::<Vec<_>>(), doc.tex)),
             Ok(out) => {
                 let (_, pages) = pdf_title_and_pages(out.output.pdf);

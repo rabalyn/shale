@@ -214,6 +214,9 @@ engine-missing-note = Typst needs the { $name } add-on, which is not installed.
 engine-missing-button = Click here to open the install and setup of { $name }
 engine-off-note = Typst needs the { $name } add-on, which is switched off.
 engine-off-button = Click here to enable { $name }
+# the LaTeX export and the LaTeX templates are an add-on too (EXT-275, #1239)
+latex-missing-note = The LaTeX export and the LaTeX templates need the { $name } add-on, which is not installed.
+latex-off-note = The LaTeX export and the LaTeX templates need the { $name } add-on, which is switched off.
 addon-page-engine-line = { $name }: { $version }, fonts: { $fonts }
 addon-page-engine-checking = { $name }: checking...
 addon-page-engine-disabled = { $name } is disabled: { $reason }
@@ -561,3 +564,30 @@ event-people-no-book =
        *[other] There is no address book to add { $shown } new attendees to: no person notes were made.
     }
 event-people-failed = Could not make the person note for { $name }: { $why }
+
+# Contact groups (PPL-039 to PPL-046): the words of the markers in a group block, the card, the questions of an insert.
+group-marker-removed = removed
+group-marker-added = added
+group-marker-changed = changed
+group-card-label = Groups
+group-list-suffix = group
+group-insert-pick = Group to insert
+group-insert-how = Insert the group
+group-insert-link = Insert the link to the group
+group-insert-people = Insert all its people
+group-insert-none = There is no group in the address books
+palette-insert-group = Insert group…
+group-update-failed = The group lists in the notes were not updated: { $why }
+group-update-note-failed = Could not update the group list in “{ $name }”: { $why }
+
+# A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).
+pdf-rest-not-shown-memory =
+    { $count ->
+        [one] { $shown } more page is not shown: this PDF has reached its memory limit. Open the PDF to see it.
+       *[other] { $shown } more pages are not shown: this PDF has reached its memory limit. Open the PDF to see them.
+    }
+pdf-rest-not-shown-time =
+    { $count ->
+        [one] { $shown } more page is not shown: drawing this PDF took too long. Open the PDF to see it.
+       *[other] { $shown } more pages are not shown: drawing this PDF took too long. Open the PDF to see them.
+    }

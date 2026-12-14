@@ -249,6 +249,10 @@ mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
 mod graph_left_out;
+mod group_insert;
+mod group_update;
+#[cfg(test)]
+mod group_update_tests;
 mod heading_jump;
 mod importer;
 #[cfg(all(test, target_os = "linux"))]
@@ -280,6 +284,7 @@ pub(crate) mod ignore_ui;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;
+mod latex_engine;
 mod lfs_convert;
 mod link_preview;
 mod mail;
@@ -347,6 +352,8 @@ mod template_event_people_tests;
 mod template_merge;
 mod template_people;
 pub(crate) mod templates;
+#[cfg(test)]
+mod templates_catalogue_tests;
 mod tex_newdoc;
 mod tex_setup;
 mod thesis_bar;
@@ -2518,6 +2525,8 @@ impl ShaleApp {
     /// change made by another program is saved as a copy and the buffer takes the other
     /// version; a failure keeps the buffer dirty, marks the tab and is shown once.
     pub fn save_note(&mut self, rel: &Path) {
+        // a note of an address book: what is on disk before the save says what really changed (PPL-044)
+        let before = self.groups_before_save(rel);
         let (Some(v), Some(doc)) = (self.vault.as_mut(), self.notes.get_mut(rel)) else { return };
         if !doc.dirty {
             return;
@@ -2541,6 +2550,9 @@ impl ShaleApp {
                 doc.save_error = None;
                 doc.retry.clear();
                 self.history.note_saved(rel);
+                if let Some(before) = before {
+                    self.history.groups.note_saved(rel, before, doc.text.to_string());
+                }
                 None
             }
             Ok(Saved::Conflict { copy, theirs }) => {
@@ -2562,6 +2574,7 @@ impl ShaleApp {
         if let Some(m) = msg {
             self.toast(m);
         }
+        self.groups_saved();
     }
 
     /// Like [`ShaleApp::save_note`], for an open drawing.
@@ -3607,8 +3620,14 @@ impl ShaleApp {
         let board = d.book.as_ref().is_some_and(|b| b.board);
         let bibliography = self.vdata.settings.bibliography.clone();
         let installing = self.tex.task.as_ref().filter(|t| t.kind == crate::pdf::tex::settings_ui::TaskKind::Packages).map(|t| t.handle.progress().text());
+        let addon = self.tex.latex.as_ref().err().cloned();
         let tex = d.tex.as_mut()?;
         tex.status = status;
+        tex.addon = addon;
+        if let Some(id) = tex.open_addon_asked.take() {
+            // the button of the note of the missing add-on was pressed (EXT-275)
+            self.open_addon_page(&id, None);
+        }
         tex.vault_bibliography = !bibliography.trim().is_empty();
         (tex.managed, tex.missing) = (managed, missing);
         tex.needs = if board { crate::pdf::tex::engine::BOARD_NEEDS.iter().map(|n| n.to_string()).collect() } else { vec![] };
@@ -3649,6 +3668,8 @@ impl ShaleApp {
             Some(Err(why)) => return Err(format!("No TeX can be used: {why}")),
             None => return Err("Shale is still looking for a TeX: try again in a moment".into()),
         };
+        // the add-on makes the PDF; without it nothing starts and the dialog shows the note (EXT-275)
+        let addon = self.tex.latex.clone().map_err(|note| latex_engine::missing_text(&note))?;
         let text = self.note_text(&d.rel);
         let column = self.editor_column(&d.rel);
         // the fonts the window knows and the vault's own choice (TEX-059)
@@ -3680,7 +3701,7 @@ impl ShaleApp {
             }
         };
         let ctx = ctx.clone();
-        if !tex.start(&busy, engine, doc, move || ctx.request_repaint()) {
+        if !tex.start(&busy, engine, addon, doc, move || ctx.request_repaint()) {
             return Err("Another LaTeX export is still running".into());
         }
         self.remember_export_engine(true, d);
@@ -4458,7 +4479,7 @@ impl ShaleApp {
         self.media_index_tick(&ctx);
         self.clip_import_tick(&ctx);
         self.outside_open_tick();
-        self.tex.poll(&ctx);
+        self.tex_tick(&ctx);
         self.git_tick(&ctx);
         self.update_tick(&ctx);
         self.release_notes_tick();

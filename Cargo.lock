@@ -2256,11 +2256,16 @@ checksum = "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
 
 [[package]]
 name = "fearless_simd"
-version = "0.7.0"
+version = "1.2.0"
 
 [[package]]
-name = "fearless_simd"
-version = "1.2.0"
+name = "fearless_simd_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "fiat-crypto"
@@ -2701,7 +2706,7 @@ dependencies = [
 
 [[package]]
 name = "glifo"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bytemuck",
  "foldhash 0.2.0",
@@ -2709,9 +2714,9 @@ dependencies = [
  "log",
  "peniko",
  "png",
- "skrifa 0.44.0",
+ "skrifa 0.49.0",
  "smallvec",
- "vello_common 0.3.0",
+ "vello_common 0.4.0",
 ]
 
 [[package]]
@@ -2981,17 +2986,16 @@ dependencies = [
 
 [[package]]
 name = "hayro"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "bytemuck",
  "fearless_simd 1.2.0",
- "hayro-interpret 0.9.0",
- "image",
+ "hayro-interpret 0.10.0",
  "kurbo",
  "pic-scale",
  "rustc-hash 2.1.3",
- "vello_cpu 0.3.0",
+ "vello_cpu 0.4.0",
 ]
 
 [[package]]
@@ -3008,11 +3012,11 @@ checksum = "2866f0d976e76497480b853d5e258dab6e4b89ecfe991124e08f15dfa8fd03ad"
 
 [[package]]
 name = "hayro-ccitt"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "hayro-cmap"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "brotli",
  "hayro-postscript",
@@ -3020,16 +3024,16 @@ dependencies = [
 
 [[package]]
 name = "hayro-font"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
- "hayro-syntax 0.9.0",
+ "hayro-syntax 0.10.0",
  "kurbo",
  "phf 0.13.1",
  "rustc-hash 2.1.3",
  "siphasher",
- "skrifa 0.49.0",
+ "skrifa 0.50.0",
 ]
 
 [[package]]
@@ -3053,12 +3057,13 @@ dependencies = [
 
 [[package]]
 name = "hayro-interpret"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bitflags 2.13.2",
  "hayro-cmap",
  "hayro-font",
- "hayro-syntax 0.9.0",
+ "hayro-postscript",
+ "hayro-syntax 0.10.0",
  "kurbo",
  "moxcms",
  "rustc-hash 2.1.3",
@@ -3078,10 +3083,10 @@ dependencies = [
 
 [[package]]
 name = "hayro-jbig2"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "fearless_simd 1.2.0",
- "hayro-ccitt 0.5.0",
+ "hayro-ccitt 0.6.0",
 ]
 
 [[package]]
@@ -3095,7 +3100,7 @@ dependencies = [
 
 [[package]]
 name = "hayro-jpeg2000"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "fearless_simd 1.2.0",
 ]
@@ -3136,15 +3141,16 @@ dependencies = [
 
 [[package]]
 name = "hayro-syntax"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
- "flate2",
- "hayro-ccitt 0.5.0",
- "hayro-jbig2 0.4.0",
- "hayro-jpeg2000 0.5.0",
+ "hayro-ccitt 0.6.0",
+ "hayro-jbig2 0.5.0",
+ "hayro-jpeg2000 0.6.0",
  "memchr",
+ "miniz_oxide 0.8.9",
  "rustc-hash 2.1.3",
  "smallvec",
+ "zlib-rs",
  "zune-jpeg",
 ]
 
@@ -6267,6 +6273,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "read-fonts"
+version = "0.47.0"
+dependencies = [
+ "bytemuck",
+ "foldhash 0.2.0",
+ "font-types 0.12.7",
+ "once_cell",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
 name = "readlock"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7207,7 +7225,7 @@ dependencies = [
  "fluent-bundle",
  "fontdb 0.24.0",
  "hayagriva",
- "hayro 0.9.0",
+ "hayro 0.10.0",
  "idna",
  "image",
  "jiff-tzdb",
@@ -7237,6 +7255,7 @@ dependencies = [
  "serde_yaml",
  "shale-addon-caldav",
  "shale-addon-dokuwiki",
+ "shale-addon-latex",
  "shale-addon-matrix",
  "shale-addon-typst",
  "shale-addon-xwiki",
@@ -7297,6 +7316,20 @@ dependencies = [
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
+]
+
+[[package]]
+name = "shale-addon-latex"
+version = "0.9.0"
+dependencies = [
+ "libc",
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
+ "shale-addon-sdk",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
@@ -7509,6 +7542,17 @@ dependencies = [
  "bytemuck",
  "once_cell",
  "read-fonts 0.46.0",
+ "smallvec",
+ "yoke",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.50.0"
+dependencies = [
+ "bytemuck",
+ "once_cell",
+ "read-fonts 0.47.0",
  "smallvec",
  "yoke",
 ]
@@ -9219,10 +9263,11 @@ dependencies = [
 
 [[package]]
 name = "vello_common"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
- "fearless_simd 0.7.0",
+ "fearless_simd 1.2.0",
+ "fearless_simd_macros",
  "guillotiere",
  "log",
  "peniko",
@@ -9259,13 +9304,15 @@ dependencies = [
 
 [[package]]
 name = "vello_cpu"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
- "glifo 0.4.0",
+ "fearless_simd 1.2.0",
+ "fearless_simd_macros",
+ "glifo 0.5.0",
  "hashbrown 0.17.1",
  "png",
- "vello_common 0.3.0",
+ "vello_common 0.4.0",
 ]
 
 [[package]]
