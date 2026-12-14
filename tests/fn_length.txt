@@ -23,7 +23,7 @@ src/app/sync.rs | sync_settings_ui | 156
 src/bases/eval.rs | method | 154
 src/bases/expr.rs | tokenize | 112
 src/bench/compare.rs | compare | 137
-src/calendar/dialog.rs | show_event | 249
+src/calendar/dialog.rs | show_event | 223
 src/calendar/ui.rs | month | 136
 src/calendar/ui.rs | popup_ui | 159
 src/calendar/ui.rs | show | 134

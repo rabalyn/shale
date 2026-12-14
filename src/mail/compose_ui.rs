@@ -225,27 +225,8 @@ pub fn mailbox_text(name: &str, addr: &str) -> String {
 
 /// The best candidates for what is typed: names and addresses that contain every word, those that start with it first.
 pub fn suggestions(contacts: &[(String, String)], typed: &str, already: &str, limit: usize) -> Vec<(String, String)> {
-    let q = typed.trim().to_lowercase();
-    if q.chars().count() < 2 {
-        return vec![];
-    }
-    let words: Vec<&str> = q.split_whitespace().collect();
     let have: Vec<String> = crate::mail::compose::split_list(already).iter().filter_map(|p| crate::mail::compose::bare_address(p)).collect();
-    let mut scored: Vec<(u8, usize, &(String, String))> = contacts
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, a))| !have.contains(&a.to_lowercase()))
-        .filter_map(|(i, c)| {
-            let hay = format!("{} {}", c.0.to_lowercase(), c.1.to_lowercase());
-            if !words.iter().all(|w| hay.contains(w)) {
-                return None;
-            }
-            let starts = c.0.to_lowercase().starts_with(&q) || c.1.to_lowercase().starts_with(&q);
-            Some((if starts { 0 } else { 1 }, i, c))
-        })
-        .collect();
-    scored.sort_by_key(|(s, i, _)| (*s, *i));
-    scored.into_iter().take(limit).map(|(_, _, c)| c.clone()).collect()
+    shale_people::suggest(contacts, typed, limit, |c| have.contains(&c.1.to_lowercase()))
 }
 
 fn rec(rects: &mut Vec<(String, Rect)>, key: impl Into<String>, r: &egui::Response) {

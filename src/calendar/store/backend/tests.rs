@@ -632,3 +632,14 @@ fn ext_199_the_calendars_an_account_offers_are_asked_of_its_add_on_as_a_task() {
     *link.down.lock().unwrap() = Some(Unavailable { note: "CalDAV is switched off.".into(), addon: "caldav".into(), button: "Enable".into() });
     assert_eq!(store.find_calendars(key, "caldav", "acct", "Looking…".into()).err().unwrap(), "CalDAV is switched off.");
 }
+
+// spec: CAL-049, EXT-195
+#[test]
+fn cal_049_the_attendees_of_a_saved_event_go_to_the_add_on_as_attendee_lines_with_no_answer() {
+    let link = fake::link();
+    let (store, _dir) = store_with("attendees", &link);
+    let invite = Event { uid: "invite".into(), summary: "Invite".into(), start: 1_800_000_000, end: 1_800_003_600, attendees: vec!["Jane Roe <jane@example.org>".into()], ..Default::default() };
+    wait(&store.save_event(ADDON_ID, invite, None, None).unwrap()).unwrap();
+    let text = link.text("new-1.ics").expect("the add-on got the event");
+    assert!(text.lines().any(|l| l == "ATTENDEE;CN=Jane Roe;PARTSTAT=NEEDS-ACTION:mailto:jane@example.org"), "{text}");
+}

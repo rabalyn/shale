@@ -548,3 +548,15 @@ secrets-no-keyring-macos = The macOS Keychain cannot be reached: passwords are s
 secrets-no-keyring-windows = The Windows Credential Manager cannot be used: passwords are stored in the settings file, readable only by you.
 secrets-no-keyring-other = This system has no keyring support in Shale: passwords are stored in the settings file, readable only by you.
 secrets-lock-failed = The system would not lock typed passwords into memory ({ $limit }), so they could end up in swap; use encrypted swap.
+
+event-people-added =
+    { $count ->
+        [one] Added { $shown } new person to the address book.
+       *[other] Added { $shown } new people to the address book.
+    }
+event-people-no-book =
+    { $count ->
+        [one] There is no address book to add { $shown } new attendee to: no person note was made.
+       *[other] There is no address book to add { $shown } new attendees to: no person notes were made.
+    }
+event-people-failed = Could not make the person note for { $name }: { $why }
