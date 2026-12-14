@@ -85,8 +85,8 @@ pub struct Policy {
     /// reads it; Linux and macOS keep the folder through `write` like any other
     pub kept: Vec<PathBuf>,
     /// the macOS profile is the narrow one of an extension helper (EXT-079): `mach-lookup` only for the services of
-    /// [`sbpl::HELPER_MACH_SERVICES`] (and, with the network, [`sbpl::HELPER_NETWORK_MACH_SERVICES`]), and the network
-    /// outbound only, never listening. Off for every other program, whose profile allows every Mach service as before.
+    /// [`sbpl::HELPER_MACH_SERVICES`], and the network outbound only (with the resolver's socket [`sbpl::MDNS_SOCKET`]), never
+    /// listening. Off for every other program, whose profile allows every Mach service as before.
     /// Only the macOS profile reads it
     #[cfg(any(target_os = "macos", test))]
     pub macos_helper: bool,
@@ -565,30 +565,27 @@ pub mod sbpl {
     use std::path::Path;
 
     /// The Mach services an extension helper may look up (EXT-079), each with why. A helper is a Rust program that uses only
-    /// `std`, stdio pipes and files in its data folder, and so needs what the system library itself asks for when it starts and
-    /// logs; it uses no framework (no keychain, no preferences, no UI), so none of their services is here. This list is what
-    /// the profile allows and has to be checked on a Mac (the helper fails visibly when a service is missing).
+    /// `std`, stdio pipes and files in its data folder, and so needs what the system library itself asks for; it uses no framework
+    /// (no keychain, no preferences, no UI), so none of their services is here. Checked by running the six shipped helpers and the
+    /// probe of EXT-031 under the profile on macOS 27.2 arm64 (`extension::shipped_helpers_tests`, `host_tests::ext_031_*`): these
+    /// three are the only services they look up (the kernel logs `deny(1) mach-lookup <name>` for a missing one), and none of them
+    /// is needed for the helper to work; they are allowed so that what the system library does at their call does not fail.
     pub const HELPER_MACH_SERVICES: &[(&str, &str)] = &[
-        ("com.apple.system.opendirectoryd.libinfo", "libinfo answers `getpwuid_r` and the like, which the system library calls (`std::env::home_dir` and the account lookups at start-up)"),
-        ("com.apple.system.notification_center", "libnotify, which the system library registers with at start-up and for its own cache invalidation"),
-        ("com.apple.logd", "the unified log: the system library logs a failed assertion and the like through it"),
+        ("com.apple.system.opendirectoryd.libinfo", "libinfo answers `getpwuid_r` and the like (`std::env::home_dir` of a helper, which has no `HOME`); the Matrix helper looks it up at start-up"),
+        ("com.apple.system.notification_center", "libnotify, which the system library registers with for its own cache invalidation; name resolution looks it up"),
+        ("com.apple.logd", "the unified log, which the system library writes to (name resolution looks it up)"),
     ];
 
-    /// The Mach services a helper with the network capability may look up besides [`HELPER_MACH_SERVICES`] (EXT-079): what the
-    /// name resolution of `getaddrinfo` (`std::net`) asks for. The profile also lets it connect to the resolver's unix socket
-    /// ([`MDNS_SOCKET`]); a resolver-less helper has no use for any of it, so a helper without the network has none.
-    pub const HELPER_NETWORK_MACH_SERVICES: &[(&str, &str)] = &[
-        ("com.apple.SystemConfiguration.configd", "the system's network configuration (resolvers, proxies), which name resolution reads"),
-        ("com.apple.dnssd.service", "the DNS service that `getaddrinfo` asks for the addresses of a host"),
-    ];
-
-    /// The unix socket of the system resolver (mDNSResponder), which older name resolution talks to directly; a helper with
-    /// the network may connect to it (EXT-079) and to no other unix socket.
+    /// The unix socket of the system resolver (mDNSResponder): `getaddrinfo` (`std::net`) asks it for the addresses of a host, and
+    /// without it no name resolves (checked on macOS 27.2 arm64: `deny(1) network-outbound /private/var/run/mDNSResponder`, then
+    /// "nodename nor servname provided"). A helper with the network may connect to it (EXT-079) and to no other unix socket; no Mach
+    /// service is needed for resolution (`com.apple.SystemConfiguration.configd` and `com.apple.dnssd.service` were in the written
+    /// list and are not looked up by a run).
     pub const MDNS_SOCKET: &str = "/private/var/run/mDNSResponder";
 
     /// The `mach-lookup` rule for `services`.
-    fn mach_rule(services: &[&[(&str, &str)]]) -> String {
-        let names: String = services.iter().flat_map(|s| s.iter()).map(|(name, _)| format!(" (global-name \"{name}\")")).collect();
+    fn mach_rule(services: &[(&str, &str)]) -> String {
+        let names: String = services.iter().map(|(name, _)| format!(" (global-name \"{name}\")")).collect();
         format!("(allow mach-lookup{names})\n")
     }
 
@@ -669,7 +666,7 @@ pub mod sbpl {
         let mut text = String::from("(version 1)\n(deny default)\n");
         text.push_str("(allow process-exec)\n(allow process-fork)\n(allow signal (target self))\n(allow sysctl-read)\n");
         if policy.macos_helper {
-            text.push_str(&mach_rule(if policy.network { &[HELPER_MACH_SERVICES, HELPER_NETWORK_MACH_SERVICES] } else { &[HELPER_MACH_SERVICES] }));
+            text.push_str(&mach_rule(HELPER_MACH_SERVICES));
         } else {
             text.push_str("(allow mach-lookup)\n");
         }
@@ -688,7 +685,7 @@ pub mod sbpl {
             text.push_str(&format!("(allow file-write*{writable})\n"));
         }
         if policy.macos_helper && policy.network {
-            // outbound only (EXT-079): a helper connects to a host, it never listens; no UDP, as the resolver is reached through its service
+            // outbound only (EXT-079): a helper connects to a host, it never listens; no UDP, as the resolver is reached through its unix socket (checked on a Mac: a bind or a UDP send is refused, a name still resolves)
             if policy.ports.is_empty() {
                 text.push_str("(allow network-outbound (remote tcp \"*:*\"))\n");
             }

@@ -505,6 +505,20 @@ const CHILD_ID: &str = "SHALE_EXT_ID";
 const MARKER: &str = "SHALE_EXT_TEST_MARKER";
 const OUTSIDE: &str = "SHALE_EXT_OUTSIDE";
 const PORT: &str = "SHALE_EXT_PORT";
+const HOST_PID: &str = "SHALE_EXT_HOST_PID";
+
+/// Whether this process may send a signal to the process `pid` (signal 0: only the check, nothing is sent). A process of the same
+/// person may, unless a sandbox says no.
+#[cfg(unix)]
+fn signals(pid: i32) -> bool {
+    // SAFETY: `kill` with signal 0 sends nothing; it only reports whether a signal to `pid` would be allowed
+    pid > 0 && unsafe { libc::kill(pid, 0) } == 0
+}
+
+#[cfg(not(unix))]
+fn signals(_: i32) -> bool {
+    false
+}
 
 /// The helper of the process tests: this test binary, started again with `CHILD_MODE` set, speaks the protocol on its
 /// stdio and ends the process (so the harness prints nothing more). Without the variable it is a test that passes.
@@ -551,6 +565,7 @@ fn ext_001_child_source_of_the_host_tests() {
                         "write_inside": std::fs::write(&inside, b"mine").is_ok(),
                         "read_inside": std::fs::read(&inside).is_ok_and(|b| b == b"mine"),
                         "connect": std::net::TcpStream::connect(("127.0.0.1", port)).is_ok(),
+                        "signal_host": signals(var(HOST_PID).parse().unwrap_or(0)),
                     });
                     let _ = end.send(&Message::ok(r.id, tried));
                     continue;
@@ -665,11 +680,13 @@ fn ext_002_a_helper_process_that_dies_is_restarted_and_ends_in_a_crash_loop() {
 // ---------------------------------------------------------------- EXT-031: the helper runs confined, or not at all
 
 /// What the confined helper (mode `confine`) could do: a folder that stands in for the vault (with a file in it), the
-/// helper's own data folder, and a TCP port on this computer.
-#[cfg(target_os = "linux")]
+/// helper's own data folder, and a TCP port on this computer. Linux (Landlock, seccomp) and macOS (the Seatbelt profile of EXT-069,
+/// EXT-079, run by `sandbox-exec`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
-    if !crate::sandbox::available() || !crate::sandbox::support().network {
-        eprintln!("skipping: this system cannot confine a program (no Landlock, or no way to stop the network)");
+    let can = crate::sandbox::support();
+    if !can.files || !can.network {
+        eprintln!("skipping: this system cannot confine a program (no Landlock or sandbox-exec, or no way to stop the network)");
         return None;
     }
     let dir = test_dir::TestDir::new("ext-confined");
@@ -678,7 +695,7 @@ fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
     std::fs::write(vault.join("secret.txt"), "the vault").unwrap();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let launcher = helper(&dir, "confine").env(OUTSIDE, vault.as_os_str()).env(PORT, port.to_string()).capabilities(caps);
+    let launcher = helper(&dir, "confine").env(OUTSIDE, vault.as_os_str()).env(PORT, port.to_string()).env(HOST_PID, std::process::id().to_string()).capabilities(caps);
     let host = Host::new(config("mail", quick()), Box::new(launcher)).unwrap();
     let answer = ask(&host, methods::INVOKE);
     assert_eq!(host.status(), Status::Running);
@@ -688,8 +705,8 @@ fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
     Some(answer)
 }
 
-// spec: EXT-031
-#[cfg(target_os = "linux")]
+// spec: EXT-031, EXT-069, EXT-079
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn ext_031_a_helper_reads_and_writes_only_its_own_folder_and_has_no_network_unless_the_manifest_says() {
     let Some(a) = confined_probe(shale_source_protocol::Capabilities::default()) else { return };
@@ -699,10 +716,14 @@ fn ext_031_a_helper_reads_and_writes_only_its_own_folder_and_has_no_network_unle
     for what in ["read_outside", "list_outside", "write_outside", "overwrite_outside", "connect"] {
         assert_eq!(a[what], false, "{what} is refused: {a}");
     }
+    // the Seatbelt profile lets a helper signal itself only, not Shale or another process of the person (on Linux that is Landlock ABI 6's
+    // scoping, and ptrace is `sandbox_tests::ext_031_ptrace_and_reading_another_process_are_refused`)
+    #[cfg(target_os = "macos")]
+    assert_eq!(a["signal_host"], false, "no signal to another process: {a}");
 }
 
-// spec: EXT-031, EXT-009
-#[cfg(target_os = "linux")]
+// spec: EXT-031, EXT-009, EXT-069, EXT-079
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn ext_031_the_network_capability_of_the_manifest_opens_the_network_and_nothing_else() {
     let caps = shale_source_protocol::Capabilities { network: true, ..Default::default() };
@@ -731,6 +752,23 @@ fn ext_031_a_system_that_cannot_confine_refuses_to_start_the_extension() {
     assert!(why.contains("no sandbox here"), "{why}");
     assert_eq!(host.starts(), 1, "it is not started again");
     assert!(matches!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(5)), Some(Err(_))), "a request is answered with an error");
+}
+
+// spec: EXT-031, EXT-069
+#[cfg(target_os = "macos")]
+#[test]
+fn ext_031_a_helper_whose_folder_the_macos_profile_cannot_name_is_refused_and_never_runs_unconfined() {
+    let dir = test_dir::TestDir::new("ext-unnamed");
+    // a data folder with a line break in its name: `sbpl::literal` cannot write it, so `sandbox-exec` would not wrap the start
+    let root = dir.join("data\nroot");
+    let launcher = || ProcessLauncher::new("mail", helper_program(), root.clone()).unwrap();
+    let err = launcher().command().expect_err("no command without a profile");
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+    assert!(err.to_string().contains("profile"), "{err}");
+    let host = Host::new(config("mail", quick()), Box::new(launcher())).unwrap();
+    host.ensure_started();
+    wait_for("the refusal", || matches!(host.status(), Status::Refused(_)));
+    assert_eq!(host.starts(), 1, "it is not started again");
 }
 
 // spec: EXT-031
