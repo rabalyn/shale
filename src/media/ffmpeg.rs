@@ -4,6 +4,8 @@
 //! stderr captured. Shale links no video library (ADR-0015), so without these programs a video
 //! is opened by the system's player instead.
 
+use crate::sandbox::policies::MediaRun;
+use crate::sandbox::Policy;
 use eframe::egui;
 use std::ffi::OsString;
 use std::io::Read;
@@ -253,30 +255,41 @@ pub fn parse_probe(json: &str) -> Result<Info, String> {
 
 impl Tools {
     /// The command for `program` on the one file `input`: it reads that file and the system and writes nothing (SEC-060).
-    fn command(program: &Path, input: &Path, args: &[OsString]) -> Command {
-        let mut c = crate::program::confined(program, &crate::sandbox::policies::media(program, input));
+    fn command(program: &Path, input: &Path, args: &[OsString], run: MediaRun) -> Command {
+        Self::command_with(program, &crate::sandbox::policies::media(program, input, run), args)
+    }
+
+    /// The command for `program` under `policy`, with the pipes of every run.
+    fn command_with(program: &Path, policy: &Policy, args: &[OsString]) -> Command {
+        let mut c = crate::program::confined(program, policy);
         c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         c
     }
 
     /// Run to the end and return stdout; the error is a sentence with ffmpeg's last words.
-    fn capture(program: &Path, input: &Path, args: &[OsString]) -> Result<Vec<u8>, String> {
-        let mut cmd = Self::command(program, input, args);
+    fn capture(program: &Path, input: &Path, args: &[OsString], run: MediaRun) -> Result<Vec<u8>, String> {
+        Self::capture_with(program, &crate::sandbox::policies::media(program, input, run), args, run)
+    }
+
+    /// [`Self::capture`] under the given policy (a test gives a budget that a small program exceeds).
+    fn capture_with(program: &Path, policy: &Policy, args: &[OsString], run: MediaRun) -> Result<Vec<u8>, String> {
+        let mut cmd = Self::command_with(program, policy, args);
         let started = crate::program::spawn(&mut cmd).map_err(|e| format!("{} could not be started: {e}", program.display()))?;
         let o = started.wait_with_output().map_err(|e| format!("{} could not be read: {e}", program.display()))?;
         if o.status.success() {
             Ok(o.stdout)
         } else {
-            Err(last_words(&String::from_utf8_lossy(&o.stderr)))
+            let stderr = String::from_utf8_lossy(&o.stderr);
+            Err(limit_reason(&o.status, &stderr, run).unwrap_or_else(|| last_words(&stderr)))
         }
     }
 
     /// Length, size, frame rate and sound of a video file.
     pub fn probe(&self, file: &Path) -> Result<Info, String> {
         check_input(file)?;
-        let out = match Self::capture(&self.ffprobe, file, &probe_args(file)) {
+        let out = match Self::capture(&self.ffprobe, file, &probe_args(file), MediaRun::Probe) {
             // an older ffprobe refuses the entry list itself, before it looks at the file (#299)
-            Err(e) if e.contains("'show_entries'") => Self::capture(&self.ffprobe, file, &probe_args_with(file, PROBE_ENTRIES_OLD)),
+            Err(e) if e.contains("'show_entries'") => Self::capture(&self.ffprobe, file, &probe_args_with(file, PROBE_ENTRIES_OLD), MediaRun::Probe),
             r => r,
         }
         .map_err(|e| if e.contains("could not be started") { e } else { "The file is damaged or not a video that ffmpeg can read.".to_string() })?;
@@ -287,14 +300,14 @@ impl Tools {
     /// ffprobe cannot read the file or it has no sound (MEDIA-026).
     pub fn audio_length(&self, file: &Path) -> Result<Option<f64>, String> {
         check_input(file)?;
-        parse_audio_probe(&String::from_utf8_lossy(&Self::capture(&self.ffprobe, file, &audio_probe_args(file))?))
+        parse_audio_probe(&String::from_utf8_lossy(&Self::capture(&self.ffprobe, file, &audio_probe_args(file), MediaRun::Probe)?))
     }
 
     /// The first frame of the file, at the size the player will show.
     pub fn thumbnail(&self, file: &Path, info: &Info) -> Result<egui::ColorImage, String> {
         check_input(file)?;
         let (w, h) = info.picture_size();
-        let png = Self::capture(&self.ffmpeg, file, &thumbnail_args(file, w, h))?;
+        let png = Self::capture(&self.ffmpeg, file, &thumbnail_args(file, w, h), MediaRun::Thumbnail)?;
         super::cover::decode(&png).ok_or_else(|| "The first picture of the video can't be read.".to_string())
     }
 
@@ -302,13 +315,13 @@ impl Tools {
     pub fn frames(&self, file: &Path, start: f64, info: &Info) -> Result<Proc, String> {
         check_input(file)?;
         let (w, h) = info.picture_size();
-        Proc::spawn(Self::command(&self.ffmpeg, file, &video_args(file, start, w, h, info.play_fps())), &self.ffmpeg)
+        Proc::spawn(Self::command(&self.ffmpeg, file, &video_args(file, start, w, h, info.play_fps()), MediaRun::Playback), &self.ffmpeg, MediaRun::Playback)
     }
 
     /// Start ffmpeg on the sound from `start` seconds, in the output's rate and channel count.
     pub fn sound(&self, file: &Path, start: f64, rate: u32, channels: usize) -> Result<Proc, String> {
         check_input(file)?;
-        Proc::spawn(Self::command(&self.ffmpeg, file, &audio_args(file, start, rate, channels)), &self.ffmpeg)
+        Proc::spawn(Self::command(&self.ffmpeg, file, &audio_args(file, start, rate, channels), MediaRun::Playback), &self.ffmpeg, MediaRun::Playback)
     }
 }
 
@@ -320,16 +333,51 @@ fn last_words(stderr: &str) -> String {
     }
 }
 
+/// Why a run that a limit of its budget (MEDIA-032) stopped says so, in words for the person: `None` when the run did not end
+/// that way. The CPU limit ends a run with `SIGKILL` (Linux: the soft and the hard limit are one) or `SIGXCPU` (macOS); a run
+/// without a CPU budget (`Playback`) that is killed is not blamed on one. The address-space limit shows as ffmpeg's own
+/// "Cannot allocate memory" (every system) or as the crash of a program that did not check an allocation. Windows ends a
+/// run at the job's limits with an exit code and no signal, so there only the words of ffmpeg tell the memory.
+fn limit_reason(status: &std::process::ExitStatus, stderr: &str, run: MediaRun) -> Option<String> {
+    let budget = crate::sandbox::policies::media_budget(run);
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(status);
+    #[cfg(not(unix))]
+    let signal: Option<i32> = {
+        let _ = status;
+        None
+    };
+    limit_reason_of(signal, stderr, budget.cpu_secs.is_some(), budget.address_space.is_some())
+}
+
+/// [`limit_reason`] for the signal that ended the run, whether its budget has a CPU limit and an address-space limit.
+fn limit_reason_of(signal: Option<i32>, stderr: &str, cpu_limit: bool, memory_limit: bool) -> Option<String> {
+    let lower = stderr.to_lowercase();
+    let out_of_memory = lower.contains("cannot allocate memory") || lower.contains("out of memory");
+    #[cfg(unix)]
+    let (cpu_signal, crash) = (signal.is_some_and(|s| s == libc::SIGXCPU || (s == libc::SIGKILL && cpu_limit)), signal.is_some_and(|s| [libc::SIGSEGV, libc::SIGABRT, libc::SIGBUS].contains(&s)));
+    #[cfg(not(unix))]
+    let (cpu_signal, crash) = (signal.is_some() && cpu_limit, false);
+    if cpu_signal {
+        Some("ffmpeg was stopped: it used more than its CPU time budget. The file may be damaged or too demanding.".into())
+    } else if memory_limit && (out_of_memory || crash) {
+        Some("ffmpeg was stopped: it used more than its memory budget. The file may be damaged or too demanding.".into())
+    } else {
+        None
+    }
+}
+
 /// A running ffmpeg. Dropping it kills the process and waits for it, so none is left behind.
 pub struct Proc {
     child: Child,
     stdout: ChildStdout,
     tail: Arc<Mutex<String>>,
+    run: MediaRun,
 }
 
 impl Proc {
     /// `program` is the program's name for the message: the command's own may be the sandbox's wrapper.
-    fn spawn(mut cmd: Command, program: &Path) -> Result<Proc, String> {
+    fn spawn(mut cmd: Command, program: &Path, run: MediaRun) -> Result<Proc, String> {
         let program = program.display();
         let mut child = crate::program::spawn(&mut cmd).map_err(|e| format!("{program} could not be started: {e}"))?;
         let stdout = child.stdout.take().ok_or("ffmpeg has no output")?;
@@ -355,7 +403,7 @@ impl Proc {
                 }
             });
         }
-        Ok(Proc { child, stdout, tail })
+        Ok(Proc { child, stdout, tail, run })
     }
 
     pub fn stdout(&mut self) -> &mut ChildStdout {
@@ -368,10 +416,13 @@ impl Proc {
     }
 
     /// What ffmpeg said last, as a sentence (after its output ended without any data).
-    pub fn last_words(&self) -> String {
+    /// A budget that stopped it (MEDIA-032) is named instead.
+    pub fn last_words(&mut self) -> String {
         // the process is ending: give the reader of its stderr a moment to catch up
         std::thread::sleep(std::time::Duration::from_millis(30));
-        last_words(&self.tail.lock().unwrap_or_else(|e| e.into_inner()))
+        let tail = self.tail.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let reason = self.child.try_wait().ok().flatten().and_then(|status| limit_reason(&status, &tail, self.run));
+        reason.unwrap_or_else(|| last_words(&tail))
     }
 }
 
@@ -566,7 +617,7 @@ mod tests {
         // a program that would run for a minute
         let mut c = Command::new("sleep");
         c.arg("60").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let p = Proc::spawn(c, Path::new("sleep")).unwrap();
+        let p = Proc::spawn(c, Path::new("sleep"), MediaRun::Playback).unwrap();
         let pid = p.pid();
         let proc_dir = PathBuf::from(format!("/proc/{pid}"));
         if proc_dir.exists() {
@@ -575,5 +626,42 @@ mod tests {
         drop(p);
         // reaped: not even a zombie is left
         assert!(!proc_dir.exists(), "the process {pid} is gone");
+    }
+
+    // spec: MEDIA-032
+    #[cfg(unix)]
+    #[test]
+    fn media_032_the_signals_of_the_limits_and_the_words_of_a_failed_allocation_are_named_and_others_are_not() {
+        let (xcpu, kill, segv) = (libc::SIGXCPU, libc::SIGKILL, libc::SIGSEGV);
+        let cpu = |signal: i32, cpu_limit: bool| limit_reason_of(Some(signal), "", cpu_limit, true);
+        assert!(cpu(xcpu, true).unwrap().contains("CPU time budget"), "macOS sends SIGXCPU");
+        assert!(cpu(kill, true).unwrap().contains("CPU time budget"), "Linux kills a run at its CPU limit");
+        assert_eq!(cpu(kill, false), None, "a playback has no CPU limit: a kill is not blamed on one");
+        let memory = limit_reason_of(None, "[h264 @ 0x1] Cannot allocate memory\n", false, true).unwrap();
+        assert!(memory.contains("memory budget"), "{memory}");
+        assert!(limit_reason_of(Some(segv), "", false, true).unwrap().contains("memory budget"), "a crash under the address-space limit");
+        assert_eq!(limit_reason_of(Some(segv), "", false, false), None, "no memory limit, no blame on it");
+        assert_eq!(limit_reason_of(None, "Moov atom not found", true, true), None, "an ordinary failure keeps ffmpeg's words");
+        assert_eq!(limit_reason_of(Some(libc::SIGTERM), "", true, true), None, "another signal is not a limit");
+    }
+
+    // spec: MEDIA-032
+    #[cfg(unix)]
+    #[test]
+    fn media_032_a_run_over_its_cpu_budget_ends_with_the_words_for_it() {
+        let dir = test_dir::TestDir::new("media-cpu-budget");
+        let input = dir.join("a.mp4");
+        std::fs::write(&input, b"x").unwrap();
+        let sh = Path::new("/bin/sh");
+        let mut policy = crate::sandbox::policies::media(sh, &input, MediaRun::Probe);
+        // the real budget is 10 s; a shell that only loops reaches one second at once, whatever the machine
+        policy.budget.cpu_secs = Some(1);
+        let args = [OsString::from("-c"), OsString::from("while :; do :; done")];
+        let err = Tools::capture_with(sh, &policy, &args, MediaRun::Probe).unwrap_err();
+        assert!(err.contains("CPU time budget"), "{err}");
+        // the same shell under the budget ends with its own words, not with the budget's
+        let args = [OsString::from("-c"), OsString::from("echo 'Moov atom not found' >&2; exit 1")];
+        let err = Tools::capture_with(sh, &policy, &args, MediaRun::Probe).unwrap_err();
+        assert_eq!(err, "ffmpeg says: Moov atom not found");
     }
 }
