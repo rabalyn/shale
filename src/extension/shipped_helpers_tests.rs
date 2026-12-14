@@ -18,8 +18,16 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use test_dir::TestDir;
 
-/// Every first-party add-on with a helper of its own.
-const ADDONS: [&str; 6] = ["zammad", "caldav", "dokuwiki", "typst", "xwiki", "matrix"];
+/// The id of every first-party add-on with a helper of its own: the `manifest.toml` of each crate of the workspace that has one
+/// (the add-on crates; the SDK and the protocol have none). Read from the files, so a new add-on is tested without naming it here.
+fn addons() -> Vec<String> {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
+    let mut ids: Vec<String> =
+        std::fs::read_dir(&crates).unwrap().filter_map(|e| std::fs::read_to_string(e.ok()?.path().join("manifest.toml")).ok()).map(|text| toml::from_str::<Manifest>(&text).expect("an add-on's manifest.toml is a manifest").id).collect();
+    ids.sort();
+    assert!(ids.len() >= 6, "the add-ons of the workspace are found: {ids:?}");
+    ids
+}
 
 /// The built helper of `id` and the manifest shipped beside it.
 fn shipped(id: &str) -> (PathBuf, Manifest) {
@@ -61,23 +69,23 @@ fn ends_cleanly(id: &str, wire: Wire, mut child: std::process::Child) {
 // spec: EXT-031, EXT-069, EXT-079, EXT-252
 #[test]
 fn ext_069_every_shipped_helper_conforms_under_its_macos_profile() {
-    for id in ADDONS {
+    for id in addons() {
         let root = TestDir::new(&format!("helper-conforms-{id}"));
-        let (_, mut manifest) = shipped(id);
+        let (_, mut manifest) = shipped(&id);
         // the packaging names the targets; the file does not
         if manifest.targets.is_empty() {
             manifest.targets.push("aarch64-apple-darwin".into());
         }
-        let data_root = root.to_path_buf();
+        let (data_root, helper_id) = (root.to_path_buf(), id.clone());
         let start = move || {
-            let link = launcher(id, &data_root).launch().unwrap_or_else(|e| panic!("{id}: the helper did not start: {e}"));
-            let mut child = link.process.expect("a child process");
+            let link = launcher(&helper_id, &data_root).launch().unwrap_or_else(|e| panic!("{helper_id}: the helper did not start: {e}"));
+            let (mut child, id) = (link.process.expect("a child process"), helper_id.clone());
             Helper::new(link.reader, link.writer).on_close(move || {
                 let status = child.wait().unwrap();
                 assert!(status.success(), "{id}: the helper ended with {status:?}");
             })
         };
-        assert_conforms(&Subject { id: id.into(), start: Box::new(start), manifest, retry: RetryPolicy::DEFAULT });
+        assert_conforms(&Subject { id, start: Box::new(start), manifest, retry: RetryPolicy::DEFAULT });
     }
 }
 
