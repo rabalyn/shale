@@ -127,7 +127,7 @@ fn dev_114_the_mail_stack_forwards_localhost_18080_to_its_provider_and_nothing_e
 // spec: DEV-085
 #[test]
 fn dev_085_the_certificates_of_the_stacks_name_the_hosts_and_keep_localhost() {
-    for (stack, names) in [("mail", &["dovecot", "mailpit", "oauth"][..]), ("caldav", &["radicale"][..])] {
+    for (stack, names) in [("mail", &["dovecot", "mailpit", "oauth"][..]), ("caldav", &["radicale"][..]), ("forgejo", &["forgejo"][..])] {
         let dir = TestDir::new(&format!("ui-env-certs-{stack}"));
         let script = dir.join("setup-certs.sh");
         std::fs::copy(root().join(format!("tests/{stack}-env/setup-certs.sh")), &script).unwrap();
