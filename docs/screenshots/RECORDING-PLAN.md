@@ -34,12 +34,14 @@ These must be done, or decided, before the unattended days start. Without them a
 |---|------|-------|
 | #1347 | `guide-video.sh` records inside the fence. Recipe keys `stacks`, `config`, `secrets`, `fence`; ffmpeg in the ui-env image; the fonts of a fenced take match those of a host take. | open |
 | #1348 | `guide-video.sh --coverage` and `--stale` | open |
-| #1349 | a local Matrix homeserver stack. **Owner decision** | open |
-| #1350 | a local Mastodon-API and Bluesky stack. **Owner decision** | open |
+| #1349 | a local Matrix homeserver stack (decided: local stack) | open |
+| #1350 | a local Mastodon-API and Bluesky stack (decided: GoToSocial plus a Bluesky stub) | open |
 | — | the open #1315 and #1320 lanes compiled and ready (the `tuda-thesis` clip needs #1320) | waiting for the build turn |
 | — | release binary of the branch that is recorded, built once per day after fixes merged | — |
 
-### Decisions needed from the owner (ask before leaving)
+### Decisions of the owner
+
+**All five were accepted as recommended on 2026-12-14.** Added that day: every finding is classified by kind and root cause in a ledger in git, for a pattern review after the recordings (see "The findings ledger").
 
 1. **Matrix.** A local homeserver stack (#1349), or record chat on the host against the existing test homeserver (accounts in `~/.config/shale-test`)? Recommended: the local stack. A guide video should not show a real server, and the fence cannot reach the external one.
 2. **Feeds.** Real small servers (GoToSocial, a Bluesky PDS), or a stub that replays recorded API answers (#1350)? Recommended: GoToSocial plus a stub for Bluesky. A full PDS is heavy.
@@ -83,7 +85,7 @@ These must be done, or decided, before the unattended days start. Without them a
   - the frame (from `events.jsonl`);
   - what was expected (spec row or guide note).
 
-  Label it `found-by-recording` (create the label once). Comment the issue number into the Progress table.
+  Label it `found-by-recording` and `kind:<code>` (see "The findings ledger"). Add its row to the ledger and its number to the Progress table.
 - **Fix or file:**
   - A clear defect in code that a lane can own (small, inside one feature) gets a Sonnet lane. Its branch is `claude/<topic>-<N>`, from `dev/recording-session`.
   - A design question, a spec change of meaning, a new crate, a security relevant change or anything touching sync, mail sending or data loss only gets the issue, marked "needs owner".
@@ -94,6 +96,59 @@ These must be done, or decided, before the unattended days start. Without them a
 - **Checks per lane** (never `land.sh`): `cargo fmt --check`, then clippy with `-D warnings`, then targeted nextest through `scripts/test-lock.sh` after `--no-run`, then `scripts/cross-check.sh`. Before every check, review the diffstat: the files must belong to that issue only.
 - **Ready.** At the end of each day (or after about five fixes), send the main orchestrator `ready: dev/recording-session at <sha>, issues #…`. Then record with a binary built from that sha.
 - **Re-record** the clips whose feature a fix touched, and the clips `--stale` names.
+
+## The findings ledger (owner request 2026-12-14)
+
+Every finding is classified so that, after the recordings, we can see recurring kinds of bugs and add the test cases or tooling that would have caught them.
+
+**Where it lives.** `docs/screenshots/recording-findings.md`, in git on `dev/recording-session`.
+- It has one table row per finding, written when the issue is opened.
+- The row is completed when the fix is merged.
+- The ledger is committed with each domain, like the Progress table.
+- Each issue also gets the GitHub labels `found-by-recording` and `kind:<code>` (create the labels once), so `gh issue list -l kind:state` works as well.
+
+**Columns:**
+
+| Column | What goes in it |
+|--------|-----------------|
+| Issue | `#N` |
+| Domain | 1 to 15, as in this plan |
+| Recipe / step | the recipe name and the step that showed it |
+| Kind | one code from the list below; a second one only if it really has two |
+| Severity | `blocker` (the feature cannot be used), `major` (wrong result, or a workaround is needed), `minor` (looks or reads wrong) |
+| Symptom | one line: what a person sees |
+| Area | the module or feature folder of the cause (`src/…`), once known |
+| Root cause | one line, once known (for example "state not refreshed after an async job", "egui id clash", "key consumed by a parent") |
+| Why tests missed it | one code: `no-test`, `unit-only` (logic tested, the UI path not), `fake-server` (a stub answered what the real server does not), `spec-gap` (no rule said it), `test-shallow` (a test was there but asserted too little), `platform` (only on one system or display), `timing` (depends on order or speed) |
+| Guard | the test or check that would have caught it: `ui-scenario`, `env-test`, `unit`, `property/fuzz`, `lint-test` (a repository check like fn_length or layers), `spec-row`, or `none` |
+| Fixed in | commit sha, or `needs owner` |
+
+**Kinds:**
+
+| Code | Kind | Examples |
+|------|------|----------|
+| `crash` | a panic, a hang or an exit | a panic on an empty list; a dialog that never returns |
+| `data` | data lost, damaged or written where it should not be | a save drops a line; front matter rewritten |
+| `state` | stale or wrong UI state | a list not refreshed after a sync; a counter off after a delete |
+| `focus` | keyboard and focus | a key that does nothing; focus lost after a dialog; a shortcut eaten by another widget |
+| `layout` | drawing and layout | clipped text; overlapping panels; a dialog that jumps; wrong scroll position |
+| `text` | wording, labels, translations | a wrong or untranslated label; a raw error string; a missing key name in a tooltip |
+| `feedback` | busy state and feedback | no spinner; no toast after an action; a double trigger possible |
+| `error` | error handling | a silent failure; an unclear error; no way to retry |
+| `perf` | slow or laggy | typing lag; slow open; a frame stall during sync |
+| `server` | server interop | a protocol detail the real server handles differently from our tests |
+| `config` | settings | a setting not saved, not applied, or applied to the wrong vault |
+| `reach` | discoverability | a feature with no menu entry or key; a guide step that cannot be done as written |
+| `docs` | guide or spec does not match the program | the guide names a button that is not there |
+| `privacy` | a leak of personal data, or a security rule broken | a path or account name in a log or an export |
+
+**Pattern review** (step 4 of domain 16, written into `~/Videos/shale/REVIEW.md` and as a comment on #1351):
+1. Counts by kind × domain, by kind × "why tests missed it", and by area.
+2. A pattern is three or more findings with the same kind and the same root cause or the same "why missed" code. For each pattern:
+   - name it;
+   - list its issues;
+   - propose the guard that catches the whole class (for example "every dialog closes with Escape and gives focus back: one UI scenario per dialog, generated from a list", "every async job ends in a toast or an error line: a lint test over the job types", "every protocol call has an env-test against the real server").
+3. Open one issue per proposed guard, labelled `test-guard` and referring to the pattern's issues. Do not build them in this session unless they are small. The owner decides the order (CLAUDE.md: tooling for hard tests is proposed as a side track first).
 
 ## Stacks and memory
 
@@ -246,6 +301,7 @@ Clip names are recipe names. "Story" marks a long video meant for publishing. Th
   - an entry in the "not showable" list with a reason.
 - Record the clips that `--stale` names after the day's fixes.
 - Write the owner's review list: per domain, the clip files, the issues found, what was fixed, and what waits for the owner.
+- Complete the findings ledger (root cause, why missed, guard for every row), then do the pattern review described in "The findings ledger".
 
 ## What "done" means
 
@@ -255,6 +311,7 @@ Clip names are recipe names. "Story" marks a long video meant for publishing. Th
   - fixed ones are in `dev/recording-session`, sent `ready` to main;
   - the rest are marked "needs owner" or have a plan comment.
 - The guide notes match what the takes show.
+- The findings ledger is complete, and the pattern review is written, with a `test-guard` issue per pattern.
 - The owner gets one report, `~/Videos/shale/REVIEW.md` (outside git), linking every take and issue. A summary goes on #1351.
 
 ## Re-recording later
