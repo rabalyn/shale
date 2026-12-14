@@ -287,7 +287,9 @@ check_binaries() {
     _cb_other=$(LC_ALL=C grep -a -o -E '/[A-Za-z0-9_./ -]*/(crates/shale-[a-z_-]+|docs/(userguide|screenshots|addons))' "$_cb_exe" 2>/dev/null \
       | sed -E 's#/(crates/shale-[a-z_-]+|docs/(userguide|screenshots|addons))$##' | sort -u \
       | while IFS= read -r _cb_p; do
-          if [ "$_cb_p" != "$_cb_root" ] && [ "$_cb_p" != "$_cb_real" ]; then printf '%s\n' "$_cb_p"; break; fi
+          # only a folder that is a checkout (it has a Cargo.toml) is a hazard: other strings of the binary end in the same words (a URL, a
+          # relative `../` path, a file name) and name no folder whose files a test could read or write
+          if [ "$_cb_p" != "$_cb_root" ] && [ "$_cb_p" != "$_cb_real" ] && [ -f "$_cb_p/Cargo.toml" ]; then printf '%s\n' "$_cb_p"; break; fi
         done)
     if [ -n "$_cb_other" ]; then
       echo "REFUSED: the test binary $_cb_exe was built from another checkout: $_cb_other" >&2

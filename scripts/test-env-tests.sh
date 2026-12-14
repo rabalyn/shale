@@ -126,6 +126,8 @@ fi
 # the JSON that `cargo test --no-run --message-format=json` prints for it
 GUARD="$TMP/guard"
 mkdir -p "$GUARD/this checkout" "$GUARD/other checkout"
+# a checkout has a Cargo.toml: the guard ignores other strings that end in the same words (a URL, a relative path)
+: > "$GUARD/other checkout/Cargo.toml"
 GROOT="$GUARD/this checkout"
 guard_bin() { # <file> <root it was built from>
   printf 'ELF\000junk\000%s/crates/shale-addon-latex\000more\000%s/docs/userguide\000tail\n' "$2" "$2" > "$1"
@@ -142,6 +144,9 @@ if [ "$GOT" = 1 ] && printf '%s' "$OUT" | grep -Fq "REFUSED: the test binary $GU
 else
   echo "not ok - dev_011: foreign binary (exit $GOT): $OUT"; FAILED=1
 fi
+printf 'ELF\000%s/crates/shale-addon-latex\000https://example.org/blob/main/crates/shale-x\000../../crates/shale-y\000\n' "$GROOT" > "$GUARD/strings-bin"
+printf '{"reason":"compiler-artifact","executable":"%s"}\n' "$GUARD/strings-bin" > "$GUARD/strings-bin.json"
+if sh "$SCRIPT" check-binaries "$GUARD/strings-bin.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: a URL or a relative path that ends in crates/shale-x is no other checkout"; else echo "not ok - dev_011: a URL or relative path was taken for another checkout"; FAILED=1; fi
 printf 'no json here\n' > "$GUARD/none.json"
 if sh "$SCRIPT" check-binaries "$GUARD/none.json" "$GROOT" >/dev/null 2>&1; then echo "ok - dev_011: no executable in the cargo output, nothing to refuse"; else echo "not ok - dev_011: an output without executables was refused"; FAILED=1; fi
 
@@ -747,10 +752,11 @@ check "run: a failing warm-up fails the run, names the warm-up, shows its log an
 check "run: and the stacks are taken down after a failing warm-up" '[ "$(grep -c "^begin caldav reset" "$EVENTS")" = 2 ] && [ "$(grep -c "^begin mail reset" "$EVENTS")" = 2 ]'
 
 # the guard (#1362): a test binary built from another checkout stops the run before any suite, and says so
-printf 'ELF\000%s/crates/shale-addon-latex\000\n' "/somewhere/else/worktree" > "$TMP/foreign-test-bin"
+mkdir -p "$TMP/somewhere/else/worktree" && : > "$TMP/somewhere/else/worktree/Cargo.toml"
+printf 'ELF\000%s/crates/shale-addon-latex\000\n' "$TMP/somewhere/else/worktree" > "$TMP/foreign-test-bin"
 par_run "foreign binary" FAKE_FOREIGN_BIN="$TMP/foreign-test-bin"
 check "run: a test binary of another checkout is refused with the other checkout named, and no suite starts" '
-  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -Fq "REFUSED: the test binary $TMP/foreign-test-bin was built from another checkout: /somewhere/else/worktree" &&
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -Fq "REFUSED: the test binary $TMP/foreign-test-bin was built from another checkout: $TMP/somewhere/else/worktree" &&
   printf "%s\n" "$OUT" | grep -Fq "no suite was started" && ! grep -q "^start " "$EVENTS"'
 
 # the seeding tool of the Matrix suite (CHAT-240) is built once before the suites, so the verification test does not say SKIPPED
