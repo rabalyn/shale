@@ -19,7 +19,7 @@ const SET: &str = "name = \"My set\"\nversion = \"1.0\"\nimported_at = \"2026-12
 fn write(dir: &Path, rel: &str, text: &str) {
     let path = rel.split('/').fold(dir.to_path_buf(), |p, part| p.join(part));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
+    crate::fsutil::write_atomic(&path, text.as_bytes()).unwrap();
 }
 
 /// A vault: notes with properties, a book folder, two `.bib` files and a LaTeX template set.
