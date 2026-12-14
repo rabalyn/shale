@@ -111,7 +111,8 @@ mod tests {
         // the work is the characters read for all ids: counted for n and 2n references, never timed (DEV-130)
         let work = |n: usize| cid_refs(&"cid:".repeat(n)).iter().map(|(id, _)| id.len()).sum::<usize>();
         let (one, two) = (work(4_000), work(8_000));
-        assert!(two <= 2 * one + MAX_CID * 2, "reading {one} characters for n and {two} for 2n is not linear");
+        // (the last references are cut short by the end of the text: at most MAX_CID / 4 of them, MAX_CID characters each)
+        assert!(two <= 2 * one + MAX_CID * MAX_CID / 4, "reading {one} characters for n and {two} for 2n is not linear");
         assert!(one <= 4_000 * MAX_CID);
         let refs = cid_refs(&"cid:".repeat(2_000));
         assert_eq!(refs.len(), 2_000);

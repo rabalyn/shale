@@ -287,16 +287,16 @@ impl ShaleApp {
         g
     }
 
-    /// A sync that only waits `run` and then reports `ok` (a panic when not), for the tests of the
-    /// waits for a sync.
+    /// A sync that runs until `gate` gets a message (or its sender is dropped) and then reports `ok` (a panic
+    /// when not), for the tests of the waits for a sync: it ends when the test says so, not after a time (DEV-130).
     #[cfg(test)]
-    pub(crate) fn sync_test_job(&mut self, run: Duration, ok: bool) {
+    pub(crate) fn sync_test_job(&mut self, gate: std::sync::mpsc::Receiver<()>, ok: bool) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let job = self.busy.spawn(
             GIT_SYNC,
             "Syncing with git…",
             move || {
-                std::thread::sleep(run);
+                let _ = gate.recv();
                 assert!(ok, "the sync of the test dies");
                 Ok(Report::default())
             },

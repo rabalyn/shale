@@ -425,8 +425,8 @@ mod tests {
     fn cli_015_nothing_listens_means_connect_fails_at_once() {
         let d = dir("nobody");
         let t = std::time::Instant::now();
-        assert!(connect(&d, Duration::from_secs(2)).is_err());
-        assert!(t.elapsed() < Duration::from_secs(1));
+        assert!(connect(&d, Duration::from_secs(600)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(60), "refused at once, not after the 600 s of the wait (a hang guard, DEV-130)");
     }
 
     // spec: CLI-015

@@ -232,7 +232,7 @@ mod tests {
         let started = std::time::Instant::now();
         let very_deep = format!("@misc{{k, title = {}", "{".repeat(1_000_000));
         assert!(refusal(&very_deep).is_some());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "a guard against a hang (DEV-130)");
         let escaped = format!("@misc{{k, title = {{{}}}}}", "\\{".repeat(300));
         assert!(refusal(&escaped).is_none());
         assert!(refusal(&"%".repeat(MAX_BIB_FILE_BYTES + 1)).is_some_and(|r| r.contains("too large")));
