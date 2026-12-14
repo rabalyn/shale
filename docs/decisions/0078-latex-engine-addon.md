@@ -10,7 +10,7 @@ Issue: #1239. Follows [ADR-0073](0073-engine-contribution-point.md) (decision 9)
 2. **The templates move too** (owner: "Templates too"). The catalogue data is in the add-on's package (`[catalogue]`, EXT-272); building a set from an archive, including docstrip, runs in the helper (`templates/build`, EXT-273).
 3. **Shale downloads** (owner B2): the host fetches and checks the SHA-256, the helper (no network) parses the archive as hostile input, the host checks what it proposes again and places it in the vault (EXT-274).
 4. **The writer stays in the host.** It reads the vault (notes, pictures, bibliographies, the person's fonts) and an add-on must never see the vault; the host hands over only the prepared folder.
-5. **Keep the sandbox** (owner A): where the add-on runs in process (Windows and macOS until #1046) it gets the host's confined starter for the TeX programs (`ConfinedPrograms`, EXT-271, EXT-279), never its own plain one. The shipped Linux build links no add-on crate.
+5. **Keep the sandbox** (owner A): where the add-on runs in process (Windows until #1046; macOS until #1046, which now runs the helper in its Seatbelt sandbox, whose profile the TeX programs inherit) it gets the host's confined starter for the TeX programs (`ConfinedPrograms`, EXT-271, EXT-279), never its own plain one. The shipped Linux build links no add-on crate.
 6. **The `Programs` trait lives in the protocol crate**, because the host never names the SDK (EXT-250). This bends EXT-253's "wire contract only". Decided by the orchestrator, owner to confirm.
 7. **The process-group kill** of what a run started is the helper's (#1308, EXT-270).
 8. **Typst's templates follow the same way in #1310** (owner B1, "Move Typst's too"), so the two engines match.

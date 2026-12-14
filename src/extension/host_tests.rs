@@ -550,8 +550,8 @@ fn ext_001_child_source_of_the_host_tests() {
             methods::HELLO => Message::ok(r.id, hello_of(&id, &[(1, 0)], &[])),
             #[cfg(unix)]
             methods::INVOKE if mode == "spawn" => {
-                // (the helper's environment has no PATH: the program is looked for where Shale looks)
-                let sleep = crate::program::find_in("sleep", &crate::program::search_dirs(&[])).expect("sleep is installed");
+                // (the helper's environment has no PATH: the program is looked for where Shale looks, and in `/bin`, its only place on macOS)
+                let sleep = crate::program::find_in("sleep", &crate::program::search_dirs(&[std::path::PathBuf::from("/bin")])).expect("sleep is installed");
                 let mut cmd = crate::program::unconfined(sleep, crate::program::Why::TestOnly);
                 let child = crate::program::spawn(cmd.arg("300")).expect("sleep starts");
                 let id = child.id();
@@ -704,7 +704,7 @@ fn alive(pid: i32) -> bool {
 
 // spec: EXT-270
 // Unix only: the helper leads a process group (`process_group`) and the host kills the group (`kill(-pgid)`); Windows ends the tree with `taskkill /T` and the job of the sandbox,
-// and macOS and Windows run the first add-ons in process (EXT-107, #1046), so the check has no process there to look at.
+// and Windows runs the first add-ons in process (EXT-107, #1046). Run on macOS 27.2 arm64 (#1046): the helper there runs under its Seatbelt profile.
 #[cfg(unix)]
 #[test]
 fn ext_270_a_helper_that_is_killed_takes_the_programs_it_started_with_it() {

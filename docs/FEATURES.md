@@ -1833,7 +1833,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 Matrix chat in one feature: sign in (any homeserver with a browser login, OAuth or older single sign-on), verify the
 device and unlock the old encrypted history with the recovery key, read spaces, rooms, threads, pictures and files,
 save messages and archive rooms into the vault, and search them, and write: messages, replies, thread replies, reactions, edits and deletions of your own messages, with guards against sending by accident. It is the Matrix add-on
-(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180; on Linux it runs in the sandbox behind the connection broker, on Windows and macOS in process; without it Settings → Matrix shows a note and a button to the add-on's page, EXT-186; accounts and stores of earlier versions are moved over at the start, EXT-174; a redirect to another server asks first, with "This is the new address of my server"). The guide has a walk-through for
+(a helper program that Shale starts and talks to through the protocol, installed and switched on in Settings → Add-ons; there is no cargo feature, EXT-180; on Linux and macOS it runs in the sandbox behind the connection broker (macOS since #1046), on Windows in process; without it Settings → Matrix shows a note and a button to the add-on's page, EXT-186; accounts and stores of earlier versions are moved over at the start, EXT-174; a redirect to another server asks first, with "This is the new address of my server"). The guide has a walk-through for
 a made-up university, Northfield University (`matrix.northfield.example`, login through `login.northfield.example`): *Matrix at Northfield University*.
 
 ![The rooms of a Matrix account](userguide/z_media/screenshots/chat-rooms.webp)
@@ -1998,7 +1998,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
 
 ## Zammad: tickets of your helpdesk as notes
 
-Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Zammad, #1020): it runs as the helper `shale-source-zammad` next to the `shale` program in the sandbox of EXT-031 without any network of its own (it reaches Zammad only through the host's `http/request`, which adds the token), on Windows and macOS inside the program until their sandboxes are verified (#1046). An install of the built-in Zammad moves over by itself at the first start (accounts, tokens, data files, retention settings; the notes stay where they are, EXT-108), and the first note it writes into a vault asks you once (Allow or Not now, EXT-020).
+Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Zammad, #1020): it runs as the helper `shale-source-zammad` next to the `shale` program in the sandbox of EXT-031 without any network of its own (it reaches Zammad only through the host's `http/request`, which adds the token), on Windows inside the program until its sandbox is verified (#1046); macOS runs the helper in its Seatbelt sandbox like Linux. An install of the built-in Zammad moves over by itself at the first start (accounts, tokens, data files, retention settings; the notes stay where they are, EXT-108), and the first note it writes into a vault asks you once (Allow or Not now, EXT-020).
 
 ![Settings, Add-ons, Zammad](userguide/z_media/screenshots/settings-zammad.webp)
 
