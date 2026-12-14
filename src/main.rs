@@ -115,6 +115,7 @@ mod env_lock;
 mod env_lock_tests;
 mod events;
 mod exe_paths;
+mod eyeballs;
 mod field_select;
 mod file_drag;
 // the host of the extension API (EXT-001, ADR-0056): the app starts the add-ons that are enabled (EXT-086); what it does not

@@ -32,7 +32,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use std::collections::HashSet;
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{IpAddr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
@@ -1162,22 +1162,17 @@ pub(crate) fn server_addresses(s: &ConnectSettings) -> Result<Vec<IpAddr>> {
     Ok(addrs)
 }
 
-/// Connect to the first of `addrs` that answers, at the port of `s`: exactly the addresses that were resolved and
+/// Connect to the first of `addrs` that answers (SEC-099), at the port of `s`: exactly the addresses that were resolved and
 /// checked (SEC-066); the name of `s` is only for the certificate (`tls_stream`).
 pub(crate) fn tcp_connect(s: &ConnectSettings, addrs: &[IpAddr]) -> Result<TcpStream> {
-    let mut last = None;
-    for ip in addrs {
-        match TcpStream::connect_timeout(&SocketAddr::new(*ip, s.port), s.limits.connect_timeout) {
-            Ok(t) => {
-                let _ = t.set_nodelay(true);
-                t.set_read_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
-                t.set_write_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
-                return Ok(t);
-            }
-            Err(e) => last = Some(e),
-        }
+    if addrs.is_empty() {
+        return Err(ImapError::Connection(format!("no address for {}", s.host)));
     }
-    Err(last.map(io_error).unwrap_or_else(|| ImapError::Connection(format!("no address for {}", s.host))))
+    let t = crate::eyeballs::connect(addrs, s.port, s.limits.connect_timeout).map_err(io_error)?;
+    let _ = t.set_nodelay(true);
+    t.set_read_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
+    t.set_write_timeout(Some(s.limits.io_timeout)).map_err(io_error)?;
+    Ok(t)
 }
 
 pub(crate) fn tls_stream(cfg: Arc<ClientConfig>, host: &str, tcp: TcpStream) -> Result<Io> {
