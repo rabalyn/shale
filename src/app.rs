@@ -277,6 +277,9 @@ mod handover_tests;
 pub(crate) mod history;
 mod history_ui;
 pub(crate) mod ignore_ui;
+mod book_asks;
+#[cfg(test)]
+mod book_asks_tests;
 mod include_books;
 #[cfg(test)]
 mod include_books_tests;
@@ -3393,6 +3396,7 @@ impl ShaleApp {
         if !drawing {
             // the note's own `numbered-headings:` decides for the note, and the dialog says so (BOOK-033)
             dialog.numbering_property = crate::markdown::numbered_headings_property(&self.note_text(rel));
+            dialog.book_warnings = crate::pdf::book::warnings(v, rel.parent().unwrap_or(Path::new("")), Some(rel));
         }
         if !drawing {
             // the dialog says which fonts the note gets (PDF-019), so the fonts are looked up (JOB-040)
@@ -3465,7 +3469,10 @@ impl ShaleApp {
         let engine = if noted.is_some() || last.latex { ExportEngine::Latex } else { ExportEngine::Builtin };
         let prefer = noted.or_else(|| (!last.set.is_empty()).then(|| (last.set.clone(), last.kind.clone())));
         let tex = crate::pdf::tex::dialog::TexExport::for_folder(&v.root, title, &text, prefer);
-        Some(crate::pdf::export_dialog::ExportDialog::new(dir.to_path_buf(), false, name, opts, path).with_book(book).with_latex(tex, engine).with_busy(&self.busy))
+        let warnings = crate::pdf::book::warnings(v, dir, None);
+        let mut d = crate::pdf::export_dialog::ExportDialog::new(dir.to_path_buf(), false, name, opts, path).with_book(book).with_latex(tex, engine).with_busy(&self.busy);
+        d.book_warnings = warnings;
+        Some(d)
     }
 
     /// Lay a folder's book out as a job (BOOK-010).
@@ -3670,7 +3677,7 @@ impl ShaleApp {
                 crate::pdf::tex::board::write_board(&crate::pdf::tex::board::BoardRequest { vault: v, board: &board, opts: &d.opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
             }
             Some(book) => {
-                let plan = crate::pdf::book::plan_with(v, &book.folder, d.opts.include_books)?;
+                let plan = crate::pdf::book::plan_ordered(v, &book.folder, d.opts.include_books, &book.order)?;
                 let opts = crate::pdf::export::ExportOptions { thesis: crate::pdf::tex::thesis::Choices { default_bibliography: self.vdata.settings.bibliography.clone(), ..d.opts.thesis.clone() }, ..d.opts.clone() };
                 crate::pdf::tex::book::write_book(&crate::pdf::tex::book::BookRequest { vault: v, plan: &plan, opts: &opts, set, kind, fields: &tex.values, fonts: Some(&fonts) })?
             }
