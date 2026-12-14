@@ -12,6 +12,12 @@
 //!   account, `addon/matrix/<id>` (`credential::redirect_key`): each entry is put under the new key and only then taken off the old one, so nothing is lost
 //!   and a second run has nothing left to move.
 //!
+//! * **the add-on is switched on** (#1359, like EXT-196 and EXT-108): a profile that had Matrix accounts, in the old list or in the add-on's, gets `matrix` in
+//!   `enabled_addons` ([`enable_once`]), because the chat worked before and must work after. It is written **once**: `addons.matrix.migrated` records that the
+//!   step ran, so a person who switches the add-on off later is not overruled at the next start. Shale keeps no other record of a switch-off (the id just leaves
+//!   `enabled_addons`), so the mark is also what makes the repair for profiles moved by an earlier build safe: that build left `matrix` out and set no mark, so the
+//!   first start with this one enables it (when accounts are there) and sets the mark, and every later start leaves the list alone.
+//!
 //! A step that fails leaves what it was working on where it was: an account whose store cannot be renamed stays in the old list with its old folder and its old
 //! secrets, and the next run tries again. The device keys, and so the verification, survive because the store is the same files.
 
@@ -94,6 +100,32 @@ fn move_secrets(id: &str) -> Result<(), String> {
         crate::secrets::move_legacy_addon_secret(ADDON, id, field, "shale-matrix", id, field, "")?;
     }
     Ok(())
+}
+
+/// The value of `addons.matrix.migrated`: the version of the step that switches the add-on on.
+pub const VERSION: u64 = 1;
+
+/// Whether the step that switches the add-on on has run for these settings.
+pub fn is_done(cfg: &crate::config::Config) -> bool {
+    cfg.addons.get(ADDON).and_then(|t| t.get("migrated")).and_then(Value::as_u64).is_some_and(|v| v >= VERSION)
+}
+
+/// Switches the Matrix add-on on, once (#1359): when the person had Matrix accounts (in the old list `<data>/shale/matrix/accounts.json` or in the add-on's own),
+/// `matrix` goes into `enabled_addons`. Either way the mark `addons.matrix.migrated` is set, so a later switch-off stays (see the module). `available`: the
+/// add-on is installed; without it nothing happens and the step waits. Whether the settings changed.
+pub fn enable_once(cfg: &mut crate::config::Config, data: &Path, available: bool) -> bool {
+    if !available || is_done(cfg) {
+        return false;
+    }
+    let had_accounts = [old_root(data), new_root(data)].iter().any(|root| read_list(&root.join("accounts.json")).is_ok_and(|l| !l.is_empty()));
+    if had_accounts && !cfg.enabled_addons.iter().any(|e| e == ADDON) {
+        cfg.enabled_addons.push(ADDON.to_string());
+        cfg.enabled_addons.sort();
+    }
+    if let Some(t) = cfg.addons.entry(ADDON.to_string()).or_insert_with(|| Value::Object(Default::default())).as_object_mut() {
+        t.insert("migrated".into(), json!(VERSION));
+    }
+    true
 }
 
 /// Runs the move under `data` (`userdirs::data_dir()`); `is_open(id)` says whether a client of the account is open now.
@@ -323,5 +355,55 @@ mod tests {
         std::fs::write(old_root(&data).join("accounts.json"), b"not json").unwrap();
         assert!(run(&data, &|_| false, &Memory::default()).unwrap_err().contains("damaged"));
         assert!(old_root(&data).join("accounts.json").is_file());
+    }
+
+    fn available_cfg(enabled: &[&str]) -> crate::config::Config {
+        crate::config::Config { enabled_addons: enabled.iter().map(|e| e.to_string()).collect(), ..Default::default() }
+    }
+
+    // spec: EXT-174
+    #[test]
+    fn ext_174_old_matrix_accounts_switch_the_add_on_on_once_and_no_accounts_do_not() {
+        let with = TestDir::new("migrate-matrix-enable-with");
+        old_install(&with, &["ena1"]);
+        let mut cfg = available_cfg(&["zammad"]);
+        assert!(enable_once(&mut cfg, &with, true));
+        assert_eq!(cfg.enabled_addons, ["matrix", "zammad"]);
+        assert!(is_done(&cfg));
+        // the accounts in the add-on's own list count as well
+        let moved = TestDir::new("migrate-matrix-enable-moved");
+        std::fs::create_dir_all(new_root(&moved)).unwrap();
+        write_list(&new_root(&moved).join("accounts.json"), &[record("ena2")]).unwrap();
+        let mut cfg = available_cfg(&[]);
+        assert!(enable_once(&mut cfg, &moved, true));
+        assert_eq!(cfg.enabled_addons, ["matrix"]);
+        // no accounts: the list stays, the mark is set so a later sign-in and switch-off are not overruled
+        let none = TestDir::new("migrate-matrix-enable-none");
+        let mut cfg = available_cfg(&[]);
+        assert!(enable_once(&mut cfg, &none, true));
+        assert!(cfg.enabled_addons.is_empty() && is_done(&cfg));
+        // the add-on is not installed: nothing happens, no mark
+        let mut cfg = available_cfg(&[]);
+        assert!(!enable_once(&mut cfg, &with, false));
+        assert!(cfg.enabled_addons.is_empty() && !is_done(&cfg));
+    }
+
+    // spec: EXT-174
+    #[test]
+    fn ext_174_a_profile_moved_before_without_the_switch_gets_it_once_and_a_later_switch_off_stays() {
+        let data = TestDir::new("migrate-matrix-repair");
+        // moved by the earlier build: accounts in the add-on's list, `matrix` not enabled, no mark
+        std::fs::create_dir_all(new_root(&data)).unwrap();
+        write_list(&new_root(&data).join("accounts.json"), &[record("rep1")]).unwrap();
+        let mut cfg = available_cfg(&["caldav", "zammad"]);
+        assert!(enable_once(&mut cfg, &data, true), "the repair enables it");
+        assert_eq!(cfg.enabled_addons, ["caldav", "matrix", "zammad"]);
+        // the person switches it off (Settings → Add-ons removes the id), and the next start leaves it off
+        cfg.enabled_addons.retain(|e| e != "matrix");
+        assert!(!enable_once(&mut cfg, &data, true));
+        assert_eq!(cfg.enabled_addons, ["caldav", "zammad"]);
+        // the mark survives the settings file
+        let again: crate::config::Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert!(is_done(&again));
     }
 }

@@ -1062,6 +1062,8 @@ impl ShaleApp {
         app.install_calendar_link();
         // the CalDAV calendars of an older Shale move to the add-on, once (EXT-196)
         app.migrate_caldav();
+        // the Matrix add-on is switched on for a profile that had Matrix accounts, once (#1359)
+        app.migrate_matrix();
         // a screenshot run keeps the layout it starts with, so the pictures do not depend on what the keyboard is set to
         app.layout_follow = persist.then(|| crate::keymap_view::Follower::new(app.default_layout));
         if scripted {
