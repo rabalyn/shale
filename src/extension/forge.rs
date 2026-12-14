@@ -19,7 +19,8 @@ use shale_source_protocol::{
     feature, ForgeChanged, ForgeCiState, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemAnswer, ForgeItemKind, ForgeItemParams, ForgeItemState, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer,
     ForgeReposParams, ForgeRun, ForgeRunsAnswer, ForgeRunsParams, ForgeStateFilter, ForgeViewParams, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUNS, FORGE_VIEW,
 };
-use std::collections::HashMap;
+use shale_source_protocol::{methods, AccountRecord, InvokeParams};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
@@ -34,6 +35,8 @@ pub trait ForgeLink: Send + Sync {
     /// Sends a request; the add-on is started first when it is not running. The answer is in the [`Pending`].
     fn request(&self, method: &str, params: Value) -> Pending;
     fn status(&self) -> Status;
+    /// How many times the add-on was started: a new number means it knows nothing of the accounts any more.
+    fn generation(&self) -> u64;
     /// An account the window made: the host takes the add-on's messages about it (EXT-005), and the add-on is started while there is one.
     fn allow_account(&self, id: &str);
 }
@@ -47,9 +50,27 @@ impl ForgeLink for AddonLink {
         ChatLink::status(self)
     }
 
+    fn generation(&self) -> u64 {
+        ChatLink::generation(self)
+    }
+
     fn allow_account(&self, id: &str) {
         ChatLink::allow_account(self, id)
     }
+}
+
+/// The records (EXT-104: the settings, never a secret) of the forge accounts, by account id: the window sets them every frame from the settings
+/// ([`set_records`]) and the source tells the helper when they differ from what it told (FRG-114).
+pub type Records = Arc<Mutex<BTreeMap<String, AccountRecord>>>;
+
+fn records_cell() -> &'static Records {
+    static RECORDS: OnceLock<Records> = OnceLock::new();
+    RECORDS.get_or_init(Default::default)
+}
+
+/// Sets the records of the accounts the settings have now.
+pub fn set_records(records: BTreeMap<String, AccountRecord>) {
+    *lock(records_cell()) = records;
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -89,7 +110,7 @@ fn put(inbox: &Inbox, c: ForgeChanged) {
 pub fn start(wake: Waker) -> Box<dyn ForgeSource> {
     let link = link_for(ADDON);
     link.set_waker(wake);
-    Box::new(ProtocolForgeSource::new(link, Arc::clone(changed_inbox())))
+    Box::new(ProtocolForgeSource::new(link, Arc::clone(changed_inbox()), Arc::clone(records_cell())))
 }
 
 /// The accounts the window shows are told to the link: the add-on is started for them and the host takes its messages about them.
@@ -129,6 +150,10 @@ pub struct ProtocolForgeSource {
     /// Whether the last status the views were told was "running".
     told: Option<bool>,
     inbox: Inbox,
+    records: Records,
+    /// The records the helper was told, by account, and the start of the helper they were told to.
+    sent_records: HashMap<String, AccountRecord>,
+    generation: u64,
 }
 
 fn kind_out(kind: ItemKind) -> ForgeItemKind {
@@ -247,8 +272,39 @@ fn unreadable() -> String {
 }
 
 impl ProtocolForgeSource {
-    pub fn new(link: Arc<dyn ForgeLink>, inbox: Inbox) -> ProtocolForgeSource {
-        ProtocolForgeSource { link, flights: Vec::new(), out: Vec::new(), runs: HashMap::new(), told: None, inbox }
+    pub fn new(link: Arc<dyn ForgeLink>, inbox: Inbox, records: Records) -> ProtocolForgeSource {
+        ProtocolForgeSource { link, flights: Vec::new(), out: Vec::new(), runs: HashMap::new(), told: None, inbox, records, sent_records: HashMap::new(), generation: 0 }
+    }
+
+    /// Tells the helper the settings of `account` when it does not have these (the first time, after a change, after it started again): an `invoke` with the action
+    /// `account` and the record, which goes out before the request that needs it (FRG-114).
+    fn tell(&mut self, account: &str) {
+        let Some(record) = lock(&self.records).get(account).cloned() else { return };
+        if self.sent_records.get(account) == Some(&record) {
+            return;
+        }
+        let p = InvokeParams { account: account.to_string(), action: "account".into(), items: Vec::new(), params: Value::Null, record: Some(record.clone()) };
+        self.sent_records.insert(account.to_string(), record);
+        self.send(methods::INVOKE, &p, What::Quiet);
+    }
+
+    /// The helper is told every account's settings when it started (a new start is a new generation) and whenever they changed, and that an account is gone.
+    fn sync_records(&mut self) {
+        let generation = self.link.generation();
+        if generation != self.generation {
+            self.generation = generation;
+            self.sent_records.clear();
+        }
+        let ids: Vec<String> = lock(&self.records).keys().cloned().collect();
+        for id in &ids {
+            self.tell(id);
+        }
+        let gone: Vec<String> = self.sent_records.keys().filter(|k| !ids.contains(k)).cloned().collect();
+        for id in gone {
+            self.sent_records.remove(&id);
+            let p = InvokeParams { account: id, action: methods::ACCOUNT_REMOVED.into(), items: Vec::new(), params: Value::Null, record: None };
+            self.send(methods::INVOKE, &p, What::Quiet);
+        }
     }
 
     fn send<P: serde::Serialize>(&mut self, method: &str, params: &P, what: What) {
@@ -275,6 +331,15 @@ impl ProtocolForgeSource {
 
     /// Does what the window asked: one request, or an answer from what the source holds.
     fn handle(&mut self, cmd: ForgeCommand) {
+        let account = match &cmd {
+            ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } => Some(account.clone()),
+            ForgeCommand::List(k) => Some(k.r.account.clone()),
+            ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } => Some(k.r.account.clone()),
+            ForgeCommand::View { .. } => None,
+        };
+        if let Some(a) = account {
+            self.tell(&a);
+        }
         match cmd {
             ForgeCommand::Repos { account, page } => self.send(FORGE_REPOS, &ForgeReposParams { account: account.clone(), page }, What::Repos(account)),
             ForgeCommand::List(key) if key.r.kind == ItemKind::Run => {
@@ -401,6 +466,7 @@ impl ForgeSource for ProtocolForgeSource {
 
     fn poll(&mut self) -> Vec<ForgeUpdate> {
         self.watch();
+        self.sync_records();
         self.settle();
         for c in std::mem::take(&mut *lock(&self.inbox)) {
             self.out.push(ForgeUpdate::Changed { account: c.account, keys: c.keys });
@@ -427,6 +493,7 @@ pub(crate) mod testing {
         open: Mutex<Vec<Reply>>,
         pub status: Mutex<Option<Status>>,
         pub accounts: Mutex<Vec<String>>,
+        pub generation: Mutex<u64>,
     }
 
     impl RecordingLink {
@@ -458,6 +525,10 @@ pub(crate) mod testing {
 
         fn status(&self) -> Status {
             lock(&self.status).clone().unwrap_or(Status::Running)
+        }
+
+        fn generation(&self) -> u64 {
+            *lock(&self.generation)
         }
 
         fn allow_account(&self, id: &str) {

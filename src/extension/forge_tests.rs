@@ -11,8 +11,12 @@ use std::collections::HashSet;
 
 fn rig() -> (Arc<RecordingLink>, ProtocolForgeSource) {
     let link = Arc::new(RecordingLink::default());
-    let source = ProtocolForgeSource::new(link.clone(), Arc::default());
+    let source = ProtocolForgeSource::new(link.clone(), Arc::default(), Arc::default());
     (link, source)
+}
+
+fn record(url: &str, kind: &str) -> shale_source_protocol::AccountRecord {
+    shale_source_protocol::AccountRecord { name: "Home".into(), url: url.into(), folder: String::new(), values: json!({"kind": kind, "repos": [{"name": "o/n"}]}).as_object().unwrap().clone() }
 }
 
 fn repo(kind: ItemKind) -> forge::ForgeRef {
@@ -195,7 +199,7 @@ fn frg_130_the_views_are_told_once_when_the_helper_cannot_run_and_once_when_it_c
 fn frg_130_what_the_add_on_says_changed_reaches_the_views_and_the_inbox_is_capped() {
     let inbox: Inbox = Arc::default();
     let link = Arc::new(RecordingLink::default());
-    let mut source = ProtocolForgeSource::new(link, Arc::clone(&inbox));
+    let mut source = ProtocolForgeSource::new(link, Arc::clone(&inbox), Arc::default());
     put(&inbox, ForgeChanged { account: "a1".into(), keys: vec!["a1/o/n/issue/".into()] });
     assert_eq!(polled(&mut source), [ForgeUpdate::Changed { account: "a1".into(), keys: vec!["a1/o/n/issue/".into()] }]);
     for _ in 0..MAX_CHANGED + 5 {
@@ -241,4 +245,34 @@ fn frg_026_only_the_forge_add_on_is_offered_the_feature_and_the_link_starts_it_f
 fn frg_130_the_colour_of_the_protocol_becomes_plain_values() {
     assert_eq!(colour_in("0075ca"), Some([0, 0x75, 0xca]));
     assert_eq!((colour_in(""), colour_in("zzzzzz"), colour_in("fff")), (None, None, None));
+}
+
+// spec: FRG-114, FRG-130
+#[test]
+fn frg_114_the_helper_is_told_the_account_before_its_first_request_again_after_a_change_and_after_a_start_and_when_it_is_removed() {
+    let link = Arc::new(RecordingLink::default());
+    let records: Records = Arc::default();
+    let mut source = ProtocolForgeSource::new(link.clone(), Arc::default(), records.clone());
+    records.lock().unwrap().insert("a1".into(), record("https://git.example.test", "forgejo"));
+    source.command(ForgeCommand::List(list_key(1)));
+    let order: Vec<String> = link.requests.lock().unwrap().iter().map(|(m, _)| m.clone()).collect();
+    assert_eq!(order, [methods::INVOKE, FORGE_LIST], "the account comes before the first request");
+    let told = &link.sent(methods::INVOKE)[0];
+    assert_eq!((told["account"].as_str(), told["action"].as_str(), told["record"]["url"].as_str(), told["record"]["repos"][0]["name"].as_str()), (Some("a1"), Some("account"), Some("https://git.example.test"), Some("o/n")));
+    assert!(told["record"].get("token").is_none(), "the settings only");
+    source.command(ForgeCommand::List(list_key(2)));
+    source.poll();
+    assert_eq!(link.sent(methods::INVOKE).len(), 1, "told once while nothing changed");
+    records.lock().unwrap().insert("a1".into(), record("https://git2.example.test", "forgejo"));
+    source.poll();
+    assert_eq!(link.sent(methods::INVOKE).len(), 2, "a change sends it again");
+    *link.generation.lock().unwrap() = 1;
+    source.poll();
+    assert_eq!(link.sent(methods::INVOKE).len(), 3, "so does a new start of the helper");
+    records.lock().unwrap().clear();
+    source.poll();
+    let all = link.sent(methods::INVOKE);
+    assert_eq!((all.len(), all[3]["action"].as_str(), all[3]["account"].as_str()), (4, Some("account_removed"), Some("a1")));
+    source.poll();
+    assert_eq!(link.sent(methods::INVOKE).len(), 4, "removed once");
 }
