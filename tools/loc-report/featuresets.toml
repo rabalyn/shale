@@ -18,7 +18,7 @@ features = ["board"]
 
 [[set]]
 name = "Drawing & media"
-features = ["drawing", "media"]
+features = ["drawing", "media", "svg_safe"]
 
 [[set]]
 name = "Vault & files"
@@ -29,7 +29,7 @@ features = [
 
 [[set]]
 name = "Sync & sharing"
-features = ["git", "gitsync", "history", "conflict", "contacts", "dms"]
+features = ["git", "gitsync", "history", "conflict", "contacts", "people", "dms"]
 
 [[set]]
 name = "Search & navigation"

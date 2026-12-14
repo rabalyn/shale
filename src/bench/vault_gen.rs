@@ -346,7 +346,7 @@ pub fn lines_note(root: &Path, name: &str, lines: usize) -> io::Result<PathBuf> 
 /// against the number of links, #399).
 pub fn linked_lines_note(root: &Path, name: &str, lines: usize, links: usize) -> io::Result<PathBuf> {
     let mut r = Rng::new(0x5EED_0399);
-    let every = if links == 0 { usize::MAX } else { (lines / links).max(1) };
+    let every = lines.checked_div(links).map_or(usize::MAX, |n| n.max(1));
     let titles: Vec<String> = (0..50).map(|i| title(i, &mut r)).collect();
     let mut out = String::with_capacity(lines * 80);
     for i in 0..lines {

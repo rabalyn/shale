@@ -252,6 +252,7 @@ mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
 mod pdf;
+mod people;
 mod personal_data;
 mod picker;
 #[cfg(test)]
@@ -322,6 +323,7 @@ mod start_dialog_tests;
 mod stitch;
 #[cfg(test)]
 mod stitch_tests;
+mod svg_safe;
 mod syntax;
 #[cfg(test)]
 mod tab_keys_ui_tests;

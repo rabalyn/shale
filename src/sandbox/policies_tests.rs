@@ -61,11 +61,11 @@ fn sec_060_the_export_to_a_word_file_reads_the_vault_and_its_work_folder_and_wri
 fn sec_060_ffmpeg_and_ffprobe_read_the_one_file_and_write_nothing_and_the_recorder_writes_in_the_folder_of_its_clip() {
     let dir = test_dir::TestDir::new("policy-media");
     let video = dir.join("clips/a.mp4");
-    let m = media(Path::new("/usr/bin/ffmpeg"), &video);
+    let m = media(Path::new("/usr/bin/ffmpeg"), &video, MediaRun::Playback);
     assert!(m.read.contains(&video) && reads(&m, "/usr"));
     assert!(!m.read.contains(&dir.join("clips")), "only the file, not its folder");
     assert_eq!(writes(&m), [Path::new("/dev/null")]);
-    assert!(!m.network && is_clean(&m) && m.budget == Budget::default(), "a long clip may play for hours: no CPU budget");
+    assert!(!m.network && is_clean(&m) && m.budget.cpu_secs.is_none(), "a long clip may play for hours: no CPU budget");
     let out = dir.join("out");
     let r = recorder(Path::new("/usr/bin/ffmpeg"), &out);
     assert_eq!(writes(&r), [Path::new("/dev/null"), out.as_path()]);
@@ -214,7 +214,7 @@ fn sec_060_a_folder_allowed_for_a_stand_in_is_gone_from_the_policies_built_after
     assert!(pandoc_query(Path::new("/usr/bin/pandoc")).write.contains(&folder), "while the guard lives");
     drop(guard);
     assert!(!pandoc_query(Path::new("/usr/bin/pandoc")).write.contains(&folder), "after it, no policy has the folder");
-    assert!(!media(Path::new("/usr/bin/ffmpeg"), &dir.join("a.mp4")).write.contains(&folder));
+    assert!(!media(Path::new("/usr/bin/ffmpeg"), &dir.join("a.mp4"), MediaRun::Probe).write.contains(&folder));
 }
 
 // spec: SEC-060, SEC-062
@@ -227,7 +227,7 @@ fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
     assert!(pandoc_query(p).unix_sockets.is_empty(), "pandoc, asked a question");
     assert!(pandoc_import(p, Path::new("a.docx"), f, w, d).unix_sockets.is_empty(), "pandoc, import");
     assert!(pandoc_export(p, v, &[], w, d).unix_sockets.is_empty(), "pandoc, export");
-    assert!(media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4")).unix_sockets.is_empty(), "ffmpeg and ffprobe");
+    assert!(media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4"), MediaRun::Probe).unix_sockets.is_empty(), "ffmpeg and ffprobe");
     assert!(recorder(Path::new("/usr/bin/ffmpeg"), w).unix_sockets.is_empty(), "the recorder");
     // gpg talks to gpg-agent over a socket, in a throw-away home too; asking gpgconf a question does not
     let dir = test_dir::TestDir::new("policy-sockets");
@@ -389,11 +389,11 @@ mod real {
             cmd.args(&args).stdin(std::process::Stdio::null());
             cmd.output().unwrap()
         };
-        let mut open = media(&ffmpeg, &list);
+        let mut open = media(&ffmpeg, &list, MediaRun::Probe);
         open.read.push(canary.clone());
         let free = go(&open);
         assert!(free.status.success() && free.stdout.len() > 1000, "the control run follows the list: {}", String::from_utf8_lossy(&free.stderr));
-        let closed = go(&media(&ffmpeg, &list));
+        let closed = go(&media(&ffmpeg, &list, MediaRun::Probe));
         assert!(!closed.status.success(), "{}", String::from_utf8_lossy(&closed.stderr));
         assert!(closed.stdout.is_empty() || closed.stdout.len() < 100, "no sound of the file came out: {} bytes", closed.stdout.len());
     }

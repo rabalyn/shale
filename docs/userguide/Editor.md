@@ -606,7 +606,7 @@ reading view; videos work the same way. All about them is in [[Sounds and videos
 Move the mouse over a picture or a video in the editor: its edges and corners
 become handles, and a drag changes the size (the proportions stay). The width is written into
 the link when you let go: `![[photo.png|300]]` (points; this is also what Obsidian writes), and
-the reading view shows the embed at that width. A link with both, `![[photo.png|300x200]]`, draws the picture exactly that size, as Obsidian does (a drag writes a width only). A PDF embed takes `![[paper.pdf#page=3]]` (that page alone) and `#height=400` (at most that high), also together as `#page=3&height=400`. Two round buttons sit in the corner of the
+the reading view shows the embed at that width. A link with both, `![[photo.png|300x200]]`, draws the picture exactly that size, as Obsidian does (a drag writes a width only). A PDF embed takes `![[paper.pdf#page=3]]` (that page alone: only that page is drawn, not the ones before it). A PDF in a note draws at most two documents at a time (the others wait), keeps at most 256 MB of pages and spends at most a minute on one document; a PDF that goes over says how many pages are not shown, and opening it in your PDF viewer shows them all and `#height=400` (at most that high), also together as `#page=3&height=400`. Two round buttons sit in the corner of the
 picture, looking like the play button of the sound player: **100%** sets the natural size, and the
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.

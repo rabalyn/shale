@@ -563,3 +563,30 @@ event-people-no-book =
        *[other] Es gibt kein Adressbuch für { $shown } neue Teilnehmer: Es wurden keine Personennotizen angelegt.
     }
 event-people-failed = Die Personennotiz für { $name } konnte nicht angelegt werden: { $why }
+
+# Kontaktgruppen (PPL-039 bis PPL-046): die Wörter der Markierungen im Gruppenblock, die Karte, die Fragen beim Einfügen.
+group-marker-removed = entfernt
+group-marker-added = hinzugefügt
+group-marker-changed = geändert
+group-card-label = Gruppen
+group-list-suffix = Gruppe
+group-insert-pick = Einzufügende Gruppe
+group-insert-how = Die Gruppe einfügen
+group-insert-link = Den Link zur Gruppe einfügen
+group-insert-people = Alle Personen der Gruppe einfügen
+group-insert-none = In den Adressbüchern gibt es keine Gruppe
+palette-insert-group = Gruppe einfügen…
+group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert: { $why }
+group-update-note-failed = Die Gruppenliste in „{ $name }“ konnte nicht aktualisiert werden: { $why }
+
+# Ein PDF in einer Notiz: Seiten, die die Grenzen eines Dokuments auslassen (PDF-048, #1277).
+pdf-rest-not-shown-memory =
+    { $count ->
+        [one] { $shown } weitere Seite wird nicht angezeigt: Dieses PDF hat sein Speicherlimit erreicht. Öffne das PDF, um sie zu sehen.
+       *[other] { $shown } weitere Seiten werden nicht angezeigt: Dieses PDF hat sein Speicherlimit erreicht. Öffne das PDF, um sie zu sehen.
+    }
+pdf-rest-not-shown-time =
+    { $count ->
+        [one] { $shown } weitere Seite wird nicht angezeigt: Das Zeichnen dieses PDFs hat zu lange gedauert. Öffne das PDF, um sie zu sehen.
+       *[other] { $shown } weitere Seiten werden nicht angezeigt: Das Zeichnen dieses PDFs hat zu lange gedauert. Öffne das PDF, um sie zu sehen.
+    }

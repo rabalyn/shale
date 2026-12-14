@@ -1,0 +1,128 @@
+//! What a group note is and who is in it (PPL-039), and the index of the groups of every person (PPL-040).
+
+use crate::markdown;
+use crate::people::books::in_books;
+use crate::vault::{name_key, Vault};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// The value of `type` that makes a note a group.
+const GROUP_TYPE: &str = "group";
+/// The front matter key that lists the members.
+const MEMBERS: &str = "members";
+
+/// Is this the text of a group note (PPL-039): `type: group`, or a `members` key. The one function that decides it; whether the
+/// note is in an address book is the caller's question ([`is_group_note`]).
+pub fn is_group(text: &str) -> bool {
+    if !text.starts_with("---") {
+        return false;
+    }
+    markdown::front_matter_values(text).iter().any(|(k, v)| k == MEMBERS || (k == "type" && v.first().is_some_and(|t| t.trim().eq_ignore_ascii_case(GROUP_TYPE))))
+}
+
+/// The members as written in the `members` list of a group note, in the order written: the target of each link, or an entry
+/// that is no link as the name it is. An empty entry is left out.
+pub fn member_targets(text: &str) -> Vec<String> {
+    let values = markdown::front_matter_values(text);
+    let Some((_, list)) = values.iter().find(|(k, _)| k == MEMBERS) else { return vec![] };
+    list.iter().filter_map(|v| link_target(v).or_else(|| Some(v.trim().to_string()).filter(|n| !n.is_empty()))).collect()
+}
+
+/// The target of the first link written in a `members` entry (`[[Anna]]`, `[[People/Anna|Anna B.]]`).
+fn link_target(entry: &str) -> Option<String> {
+    markdown::find_links(entry).into_iter().find(|l| !l.embed).map(|l| l.target)
+}
+
+/// Is the note `rel` a group note: in one of the address books `books` and a group by its text in the index (PPL-039).
+pub fn is_group_note(vault: &Vault, books: &[String], rel: &Path) -> bool {
+    in_books(rel, books) && vault.notes.get(rel).is_some_and(|n| is_group(&n.text))
+}
+
+/// Is the note `rel` a person: a note of an address book that is no group.
+pub fn is_person_note(vault: &Vault, books: &[String], rel: &Path) -> bool {
+    in_books(rel, books) && vault.notes.get(rel).is_some_and(|n| !is_group(&n.text))
+}
+
+/// The person notes the members of the group note `group` (written `text`) resolve to, in the order written, each once; an entry
+/// that resolves to no person note is ignored (PPL-039).
+pub fn person_notes(vault: &Vault, books: &[String], group: &Path, text: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = vec![];
+    for target in member_targets(text) {
+        if let Some(rel) = vault.resolve(&target, Some(group)).filter(|r| is_person_note(vault, books, r)) {
+            if !out.contains(&rel) {
+                out.push(rel);
+            }
+        }
+    }
+    out
+}
+
+/// The groups of the vault and their people, for the card of a person (PPL-040) and for the update after a change of a person.
+#[derive(Debug, Default)]
+pub struct Index {
+    /// every group note with its people, in path order
+    members: BTreeMap<PathBuf, Vec<PathBuf>>,
+    of: HashMap<PathBuf, Vec<PathBuf>>,
+}
+
+impl Index {
+    /// The groups among the notes of the address books `books`, read from the notes of the index (no file is read).
+    pub fn build(vault: &Vault, books: &[String]) -> Index {
+        let mut index = Index::default();
+        for (rel, n) in vault.notes.iter().filter(|(rel, _)| in_books(rel, books)) {
+            if is_group(&n.text) {
+                index.members.insert(rel.clone(), person_notes(vault, books, rel, &n.text));
+            }
+        }
+        for (group, people) in &index.members {
+            for p in people {
+                index.of.entry(p.clone()).or_default().push(group.clone());
+            }
+        }
+        let by_name = |p: &PathBuf| p.file_stem().map(|s| name_key(&s.to_string_lossy())).unwrap_or_default();
+        for list in index.of.values_mut() {
+            list.sort_by_cached_key(|g| (by_name(g), g.clone()));
+        }
+        index
+    }
+
+    /// The group notes whose members include `person`, sorted by name (PPL-040).
+    pub fn groups_of(&self, person: &Path) -> &[PathBuf] {
+        self.of.get(person).map_or(&[], Vec::as_slice)
+    }
+}
+
+thread_local! {
+    /// The address books of the open vault, as the window says each frame ([`set_books`]), for the views that have no settings at hand.
+    static BOOKS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The window tells the address books of the open vault (`VaultSettings::book_folders`): the card of a person is drawn far from the settings.
+pub fn set_books(books: &[String]) {
+    BOOKS.with_borrow_mut(|b| {
+        if b.as_slice() != books {
+            *b = books.to_vec();
+        }
+    });
+}
+
+/// The index of the vault, made again only when its index changes (`index_epoch`) or the address books do: the notes are looked at once per
+/// state, not once per frame (PPL-040).
+pub fn of_vault(vault: &Vault) -> Arc<Index> {
+    /// (vault uid, index epoch, books) and the index made for that state
+    type Cached = ((u64, u64, Vec<String>), Arc<Index>);
+    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+    let books = BOOKS.with_borrow(Clone::clone);
+    let state = (vault.uid, vault.index_epoch(), books);
+    let mut slot = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((s, v)) = slot.as_ref() {
+        if *s == state {
+            return v.clone();
+        }
+    }
+    let index = Arc::new(Index::build(vault, &state.2));
+    *slot = Some((state, index.clone()));
+    index
+}

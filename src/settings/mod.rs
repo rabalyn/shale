@@ -409,15 +409,18 @@ impl ShaleApp {
         find.show(ui, &self.keymap, tab, keys, locked, &extras);
         find.start_pending(ui.ctx());
         let tab = *tab;
-        ui.horizontal(|ui| {
-            crate::theme::hint(ui, tab.about());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // the button first, then the line about the tab wraps in what is left, so a long one never makes the dialog wider
+        // than a short window (NAV-027)
+        egui::Sides::new().shrink_left().wrap().show(
+            ui,
+            |ui| crate::theme::hint(ui, tab.about()),
+            |ui| {
                 if ui.button("Open settings file").on_hover_text("Edit all settings as text, with a description of each").clicked() {
                     self.open_settings_file();
                     asks.close = true;
                 }
-            });
-        });
+            },
+        );
         ui.separator();
     }
 }
