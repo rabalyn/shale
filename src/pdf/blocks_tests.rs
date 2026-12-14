@@ -35,3 +35,12 @@ fn pdf_048_a_hard_break_inside_a_callout_body_is_kept() {
     let blocks = parse("> [!note]\n> one  \n> two\n");
     assert!(blocks.contains(&para(&[("one", true), ("two", false)])), "{blocks:?}");
 }
+
+// spec: TEX-068
+#[test]
+fn tex_068_a_quote_inside_a_callout_keeps_its_depth() {
+    let blocks = parse("> [!note]\n> > quoted\n> > > deeper\n");
+    let quote = blocks.iter().find_map(|b| if let Block::Quote(lines) = b { Some(lines.clone()) } else { None }).unwrap_or_else(|| panic!("a quote: {blocks:?}"));
+    assert_eq!(quote.iter().map(|q| (q.depth, q.text.as_str())).collect::<Vec<_>>(), [(1, "quoted"), (2, "deeper")], "{blocks:?}");
+    assert!(matches!(blocks.first(), Some(Block::CalloutStart { .. })) && matches!(blocks.last(), Some(Block::CalloutEnd(_))), "{blocks:?}");
+}
