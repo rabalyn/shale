@@ -586,12 +586,13 @@ mod tests {
 
     fn wait(app: &mut ShaleApp) {
         let ctx = egui::Context::default();
-        let t = Instant::now();
-        while app.sync.running() || app.sync.lfs_job_running() {
-            assert!(t.elapsed() < Duration::from_secs(30), "sync did not finish");
-            std::thread::sleep(Duration::from_millis(10));
+        crate::ui_test_support::poll_until("the sync finished", || {
+            if !(app.sync.running() || app.sync.lfs_job_running()) {
+                return true;
+            }
             app.sync_tick(&ctx);
-        }
+            false
+        });
     }
 
     // spec: SYNC-002
@@ -1204,15 +1205,10 @@ mod tests {
     /// Frames until no download runs and none waits.
     fn wait_pulls(app: &mut ShaleApp) {
         let ctx = egui::Context::default();
-        let t = Instant::now();
-        loop {
+        crate::ui_test_support::poll_until("the download finished", || {
             app.lfs_pull_tick(&ctx);
-            if app.sync.pull.is_none() && app.sync.pulls.is_empty() {
-                return;
-            }
-            assert!(t.elapsed() < Duration::from_secs(30), "the download did not finish");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+            app.sync.pull.is_none() && app.sync.pulls.is_empty()
+        });
     }
 
     // spec: SYNC-020
@@ -1287,6 +1283,9 @@ mod tests {
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
         git::known::trust(&root).unwrap();
         let mut app = app_on(&root);
+        // the jobs of the opening (rescan, tag learner) take a while on a loaded machine, and one that has run for
+        // JOB-022's time is listed and may hold the tree lock: they are waited for, so that the lists and the lock below are the download's alone (#1167)
+        crate::ui_test_support::Headless::new().settle(&mut app);
         let ctx = egui::Context::default();
         // the download waits for the tree lock, so it runs as long as the test wants
         let guard = app.sync.tree.try_hold().expect("the lock is free");
@@ -1302,7 +1301,7 @@ mod tests {
         assert!(shown.iter().any(|t| t == "Downloading Song.mp3 from Git LFS…"), "{shown:?}");
         drop(guard);
         wait_pulls(&mut app);
-        assert!(app.busy.list().is_empty(), "no task is left");
+        assert!(!app.busy.is_running(&LFS_DOWNLOAD), "no download task is left");
         // the whole vault has its own text
         let guard = app.sync.tree.try_hold().expect("the lock is free");
         app.sync.pulls.push_back(None);
@@ -1317,6 +1316,6 @@ mod tests {
         assert!(app.sync.pull.is_none() && app.sync.pulls.len() == 1);
         drop(held);
         wait_pulls(&mut app);
-        assert!(app.busy.list().is_empty());
+        assert!(!app.busy.is_running(&LFS_DOWNLOAD));
     }
 }

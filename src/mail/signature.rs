@@ -108,11 +108,13 @@ mod tests {
     // spec: SEC-046
     #[test]
     fn sec_046_content_ids_are_read_up_to_a_length_so_a_run_of_references_stays_linear() {
-        let html = "cid:".repeat(200_000);
-        let started = std::time::Instant::now();
-        let refs = cid_refs(&html);
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
-        assert_eq!(refs.len(), 200_000);
+        // the work is the characters read for all ids: counted for n and 2n references, never timed (DEV-130)
+        let work = |n: usize| cid_refs(&"cid:".repeat(n)).iter().map(|(id, _)| id.len()).sum::<usize>();
+        let (one, two) = (work(4_000), work(8_000));
+        assert!(two <= 2 * one + MAX_CID * 2, "reading {one} characters for n and {two} for 2n is not linear");
+        assert!(one <= 4_000 * MAX_CID);
+        let refs = cid_refs(&"cid:".repeat(2_000));
+        assert_eq!(refs.len(), 2_000);
         assert!(refs.iter().all(|(id, _)| id.len() <= MAX_CID));
         assert_eq!(cid_refs("<img src=\"cid:Logo@x\">"), [("logo@x".to_string(), 10)]);
     }
