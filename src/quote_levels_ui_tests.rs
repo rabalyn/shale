@@ -114,3 +114,54 @@ fn zam_020_the_bars_repeat_their_colours_after_six_levels_and_stop_after_twelve(
     let deep = by_line(&bars(&format!("{} deep\n", ">".repeat(2 * CYCLE + 3))));
     assert_eq!(deep[0].len(), 2 * CYCLE, "{deep:?}");
 }
+
+/// Everything the reading view paints as text.
+fn texts(text: &str) -> String {
+    fn walk(s: &Shape, out: &mut String) {
+        match s {
+            Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            Shape::Text(t) => out.push_str(&t.galley.text()),
+            _ => {}
+        }
+    }
+    let d = test_dir::TestDir::new("quote-reader-text");
+    crate::userguide::write_demo_vault(&d).unwrap();
+    let v = Vault::open(&d).unwrap();
+    let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
+    let ctx = egui::Context::default();
+    crate::theme::apply(&ctx);
+    let mut all = String::new();
+    for i in 0..6 {
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::Vec2::new(700.0, 500.0))), time: Some(0.05 * f64::from(i + 1)), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                show(ui, text, &v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &Extras::default());
+            });
+        });
+        out.textures_delta.clear();
+        all.clear();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut all));
+    }
+    all
+}
+
+// spec: EDIT-309
+#[test]
+fn edit_309_a_quote_in_a_callout_is_drawn_with_one_bar_per_level_in_the_box_and_no_mark_shows() {
+    let note = "> [!note] Mail\n> body\n> > Am Freitag schrieb er:\n> > > Hallo\n> > > > Tiefer\n";
+    let lines = by_line(&bars(note));
+    assert_eq!(lines.iter().map(Vec::len).collect::<Vec<_>>(), vec![1, 2, 3], "one bar per level of the quote, none for the callout: {lines:?}");
+    let p = crate::theme::palette();
+    for line in &lines {
+        for (k, b) in line.iter().enumerate() {
+            assert_eq!(b.colour, bar_colour(&p, k + 1));
+            assert_eq!(b.width, bar_width(k + 1));
+        }
+    }
+    // the same level is at the same place in each line, the levels go to the right
+    assert!((lines[1][0].x - lines[0][0].x).abs() < 0.01 && (lines[2][0].x - lines[0][0].x).abs() < 0.01 && (lines[2][1].x - lines[1][1].x).abs() < 0.01, "{lines:?}");
+    assert!(lines[2].windows(2).all(|w| w[0].x < w[1].x), "{lines:?}");
+    let shown = texts(note);
+    assert!(!shown.contains('>'), "no mark shows as text: {shown:?}");
+    assert!(shown.contains("Am Freitag") && shown.contains("Hallo") && shown.contains("Tiefer"), "{shown:?}");
+}
