@@ -19,7 +19,7 @@ const SET: &str = "name = \"My set\"\nversion = \"1.0\"\nimported_at = \"2026-12
 fn write(dir: &Path, rel: &str, text: &str) {
     let path = rel.split('/').fold(dir.to_path_buf(), |p, part| p.join(part));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
+    crate::fsutil::write_atomic(&path, text.as_bytes()).unwrap();
 }
 
 /// A vault: notes with properties, a book folder, two `.bib` files and a LaTeX template set.
@@ -86,6 +86,7 @@ fn at(text: &str) -> Option<Typing> {
 #[test]
 fn edit_310_the_cursor_is_found_in_a_name_a_value_a_flow_list_and_a_list_item() {
     assert_eq!(at("---\nor"), Some(Typing { start: 4, typed: "or".into(), spot: Spot::Key }));
+    assert_eq!(at("---\nstatus: x\n"), Some(Typing { start: 14, typed: String::new(), spot: Spot::Key }), "an empty line is a place for a name");
     assert_eq!(at("---\norder: "), Some(Typing { start: 11, typed: String::new(), spot: Spot::Value("order".into()) }));
     assert_eq!(at("---\norder: [").map(|t| (t.start, t.typed)), Some((12, String::new())));
     assert_eq!(at("---\norder: [a, In").map(|t| (t.start, t.typed)), Some((15, "In".into())));
@@ -108,7 +109,7 @@ fn edit_310_the_cursor_is_found_in_a_name_a_value_a_flow_list_and_a_list_item() 
 fn edit_310_nothing_is_suggested_outside_the_front_matter() {
     let (v, _d) = vault("outside");
     let (keys, values) = lists(&v, "book/index.md");
-    for text in ["order: [", "or", "# Title\n\norder: [", "---\ntitle: x\n---\norder: [", "---\ntitle: x\n---\nlat", "text\n---\nstatus: dr", "```\n---\nor"] {
+    for text in ["order: [", "or", "# Title\n\norder: [", "---\ntitle: x\n---\norder: [", "---\ntitle: x\n---\nlat", "text\n---\nstatus: dr", "```\n---\nor", "# Title\n", "---\ntitle: x\n---\n"] {
         assert_eq!(keys.query(text, text.len()), None, "{text:?}");
         assert_eq!(values.query(text, text.len()), None, "{text:?}");
     }
@@ -135,7 +136,6 @@ fn edit_310_the_names_are_the_vaults_most_used_first_then_the_book_keys_and_not_
     assert_eq!(labels(&keys, "---\nlatex"), ["latex-template"]);
     assert_eq!(pick(&keys, "---\nlatex", "latex-template"), "---\nlatex-template: ");
     assert_eq!(labels(&keys, "---\nstat"), ["status", "status_note"]);
-    assert_eq!(keys.query("---\n", 4), None, "an empty line lists nothing");
     assert!(labels(&keys, "---\ntags: [a]\nthesis-p").contains(&"thesis-part".to_string()));
     // without the vocabulary nothing is listed yet (the list opens when it has come)
     let wait = Keys(Ctx { root: v.root.clone(), rel: "a.md".into(), shared: Arc::new(Shared::default()) });
@@ -266,4 +266,48 @@ fn edit_314_the_known_words_are_the_words_the_readers_know() {
     for key in BOOK_KEYS {
         assert!(specs.contains(&format!("`{key}:")) || specs.contains(&format!("`{key}`")), "{key} is in no spec of the book or the exports");
     }
+}
+
+// spec: EDIT-310
+#[test]
+fn edit_310_an_empty_line_lists_every_name_with_no_letter_typed_and_the_note_s_own_are_left_out() {
+    let (v, _d) = vault("empty-line");
+    let (keys, values) = lists(&v, "a.md");
+    let text = "---\ntitle: x\n";
+    assert_eq!(keys.query(text, text.len()), Some((text.len(), String::new())), "the list opens at once");
+    assert_eq!(values.query(text, text.len()), None);
+    let shown = labels(&keys, text);
+    assert_eq!(shown.len(), keys.load_in(text, text.len()).len(), "all of them, none cut: the list scrolls");
+    assert!(shown.len() > 10, "more names than the ten of a list of values: {shown:?}");
+    assert_eq!(&shown[..2], ["status", "author"], "the vault's, most used first");
+    for name in ["priority", "order", "latex-template", "bibliography"] {
+        assert!(shown.contains(&name.to_string()), "{name}");
+    }
+    assert!(!shown.contains(&"title".to_string()), "the note has it");
+    // not in front of a word that is written already, and not at the closing line
+    assert_eq!(keys.query("---\ntitle: x\n---\n", 14), None, "the closing line");
+    assert_eq!(keys.query("---\ntitle: x\n", 4), None, "a line that has its name");
+    assert_eq!(keys.query("---\n\ntitle: x\n", 4).map(|q| q.0), Some(4), "an empty line above one");
+    // a pick of a name writes it with its colon
+    assert_eq!(pick(&keys, "---\n", "order"), "---\norder: ");
+}
+
+// spec: EDIT-310
+#[test]
+fn edit_310_typing_filters_the_names_fuzzily_best_first() {
+    let (v, _d) = vault("fuzzy");
+    let (keys, _) = lists(&v, "a.md");
+    assert!(labels(&keys, "---\nltp").contains(&"latex-template".to_string()), "the letters in order");
+    assert_eq!(labels(&keys, "---\nstat")[0], "status", "a prefix before a match inside a name");
+    assert_eq!(labels(&keys, "---\ntexpl")[0], "latex-template");
+    assert!(labels(&keys, "---\nzzzz").is_empty());
+}
+
+// spec: EDIT-310, EDIT-313
+#[test]
+fn edit_313_an_empty_line_lists_the_fields_of_the_kind_first() {
+    let (v, _d) = vault("empty-fields");
+    let (keys, _) = lists(&v, "book/index.md");
+    let shown = labels(&keys, "---\nlatex-template: mine/thesis\n");
+    assert_eq!(&shown[..2], ["degree", "supervisor"]);
 }
