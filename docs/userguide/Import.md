@@ -151,7 +151,7 @@ starts the run, which shows its steps and can be cancelled; **Cancel** clears th
 says what was made and has **Open the report**. Without an open vault the form is off, and while the add-on is switched off the page
 says so and offers to switch it on.
 
-![[settings-addon-dokuwiki.webp]]
+![Settings, Add-ons, DokuWiki: the add-on's page with its state and the import form](z_media/screenshots/settings-addon-dokuwiki.webp)
 
 The same from the command line:
 

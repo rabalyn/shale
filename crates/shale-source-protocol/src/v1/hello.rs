@@ -73,11 +73,49 @@ pub struct Hello {
     pub features: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension: Option<ExtensionInfo>,
+    /// The build id of a development build (EXT-281): a hash of the protocol crate's sources. A release build leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<String>,
 }
 
 impl Hello {
     pub fn new(protocol: Vec<ProtocolVersion>, features: &[&str]) -> Hello {
-        Hello { protocol, features: features.iter().map(|f| (*f).to_string()).collect(), extension: None }
+        Hello { protocol, features: features.iter().map(|f| (*f).to_string()).collect(), extension: None, build_id: build_id().map(str::to_string) }
+    }
+}
+
+/// The build id of this build (EXT-281): in a development build the hash of the protocol crate's sources, made by `build.rs`; in a
+/// release build none, because the helpers shipped with a release come from the same build.
+pub fn build_id() -> Option<&'static str> {
+    if cfg!(debug_assertions) {
+        Some(env!("SHALE_SSP_BUILD_ID"))
+    } else {
+        None
+    }
+}
+
+/// The two sides of a handshake come from different sources of the protocol (EXT-281).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildMismatch {
+    pub ours: String,
+    pub theirs: String,
+}
+
+impl fmt::Display for BuildMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "this add-on's program was built from other sources than Shale (build {} here, {} there): rebuild it so both come from the same checkout", self.ours, self.theirs)
+    }
+}
+
+impl std::error::Error for BuildMismatch {}
+
+/// EXT-281: in a development build (`dev`) two `hello`s that both carry a build id must carry the same one. A side without an id (a release
+/// build, or a program from before the id) is not refused, because it cannot be told from a release helper; in a release build (`dev` false)
+/// nothing is checked: the version and the features are enough.
+pub fn check_build_id(ours: &Hello, theirs: &Hello, dev: bool) -> Result<(), BuildMismatch> {
+    match (dev, &ours.build_id, &theirs.build_id) {
+        (true, Some(a), Some(b)) if a != b => Err(BuildMismatch { ours: a.clone(), theirs: b.clone() }),
+        _ => Ok(()),
     }
 }
 
@@ -249,6 +287,39 @@ mod tests {
         assert_eq!(h2.protocol, vec![ProtocolVersion::new(1, 2)]);
         assert!(h2.features.is_empty());
         assert_eq!(h2.extension.unwrap().manifest_hash, "");
+    }
+
+    // spec: EXT-281
+    #[test]
+    fn ext_281_a_different_build_id_is_refused_in_a_dev_build_only() {
+        let mut ours = hello(&[(1, 0)], &[]);
+        let mut theirs = hello(&[(1, 0)], &[]);
+        ours.build_id = Some("aaaa".into());
+        theirs.build_id = Some("bbbb".into());
+        let e = check_build_id(&ours, &theirs, true).unwrap_err();
+        assert!(e.to_string().contains("built from other sources than Shale") && e.to_string().contains("rebuild"), "{e}");
+        assert!(check_build_id(&ours, &theirs, false).is_ok(), "a release build checks no id");
+        theirs.build_id = Some("aaaa".into());
+        assert!(check_build_id(&ours, &theirs, true).is_ok(), "an equal id passes");
+        theirs.build_id = None;
+        assert!(check_build_id(&ours, &theirs, true).is_ok(), "a helper without an id (a release build) is not refused");
+        assert!(check_build_id(&theirs, &ours, true).is_ok());
+    }
+
+    // spec: EXT-281
+    #[test]
+    fn ext_281_a_dev_hello_carries_the_build_id_and_it_is_optional_on_the_wire() {
+        let h = hello(&[(1, 0)], &[]);
+        assert_eq!(h.build_id.as_deref(), build_id(), "Hello::new sends this build's id");
+        if cfg!(debug_assertions) {
+            let id = build_id().unwrap();
+            assert_eq!(id.len(), 16);
+            assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(serde_json::to_string(&h).unwrap().contains("build_id"));
+        }
+        let old: Hello = serde_json::from_str(r#"{"protocol":["1.0"]}"#).unwrap();
+        assert_eq!(old.build_id, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("build_id"));
     }
 
     // spec: EXT-111

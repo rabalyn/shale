@@ -160,6 +160,7 @@ macro_rules! both {
             #[test]
             #[ignore = "needs the containers: tests/caldav-env/caldav-env.sh up"]
             fn in_process() {
+                crate::env_lock::hold(); // the machine-wide lock of the podman stacks (DEV-034)
                 super::$name(Mode::InProcess);
             }
 
@@ -168,6 +169,7 @@ macro_rules! both {
             #[test]
             #[ignore = "needs the containers: tests/caldav-env/caldav-env.sh up and cargo build -p shale-addon-caldav"]
             fn in_the_sandbox() {
+                crate::env_lock::hold(); // the machine-wide lock of the podman stacks (DEV-034)
                 super::$name(Mode::Sandbox);
             }
         }

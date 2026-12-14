@@ -223,11 +223,8 @@ fn ext_093_the_scanner_finds_the_git_service_naming_an_add_on_and_site_publish_n
     let fixture = "use crate::chat::archive::notes::kind_of;\nuse crate::{addon_zammad::account, history::Reason};\nlet p = crate::gitsync::wizard::CONNECT;\nuse crate::git::history;\nuse crate::registry;\n// crate::mail::x in a comment\n";
     assert_eq!(
         core_git_uses("git/purge.rs", fixture),
-        [
-            "git/purge.rs: the core git service uses the add-on git-sync: crate::gitsync::wizard::CONNECT",
-            "git/purge.rs: the core git service uses the add-on matrix-chat: crate::chat::archive::notes::kind_of",
-            "git/purge.rs: the core git service uses the add-on zammad: crate::addon_zammad::account",
-        ]
+        ["git/purge.rs: the core git service uses the add-on git-sync: crate::gitsync::wizard::CONNECT", "git/purge.rs: the core git service uses the add-on zammad: crate::addon_zammad::account",],
+        "the chat is core (EXT-161, EXT-180), so the git service may name it"
     );
     assert!(core_git_uses("git.rs", "use crate::mail::db;\n").len() == 1, "the file of the module is checked too");
     assert!(core_git_uses("history/state.rs", fixture).is_empty(), "other core files are not checked");

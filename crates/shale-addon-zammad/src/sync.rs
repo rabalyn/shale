@@ -231,7 +231,7 @@ impl People<'_> {
     /// The contacts the run did not read for a ticket are brought up to date, so that a change in Zammad that moves no ticket's
     /// `updated_at` (a phone number, a department, a deactivation) reaches the note (ZAM-062). **Not one request per contact per run:**
     /// the users changed since the last pass (and `margin` seconds before it, for a clock that is off) are asked for by one search
-    /// (`Client::users_since`), and only those that have a contact note (`vault/list` of the family, once) get a proposal. A server that
+    /// (`Client::users_since`), and only those that have a contact note (`vault/list` of the family, once, and only when a user changed or the pass over every contact runs) get a proposal. A server that
     /// refuses that search gets the pass over every known contact instead, at most once a day (`contacts_full`); the first pass of a
     /// device is that one. A token that may not read users changes nothing; a user that is gone (404) keeps the note.
     fn refresh(&mut self, client: &Client, host: &mut dyn Host, run: &Run, state: &mut AccountState, result: &mut RunResult) -> Result<(), Error> {
@@ -239,12 +239,17 @@ impl People<'_> {
         if self.contacts.is_none() {
             return Ok(());
         }
-        // (a host that cannot list the contacts has nothing the run could bring up to date)
-        let Ok(listed) = list_family(host, account, Some(FAMILY)) else { return Ok(()) };
-        let known = user_ids(&listed);
         if state.contacts_ok > 0 {
             match client.users_since(host, state.contacts_ok - margin, USERS_PER_PAGE) {
                 Ok(list) => {
+                    // (the host's list of the contacts is read only when a user changed: a run that finds nothing scans no folder, #1077)
+                    let known = if list.is_empty() {
+                        BTreeSet::new()
+                    } else {
+                        // (a host that cannot list the contacts has nothing the run could bring up to date)
+                        let Ok(listed) = list_family(host, account, Some(FAMILY)) else { return Ok(()) };
+                        user_ids(&listed)
+                    };
                     for v in list {
                         if host.cancelled() {
                             result.cancelled = true;
@@ -268,7 +273,8 @@ impl People<'_> {
         if state.contacts_ok > 0 && state.contacts_full > 0 && now - state.contacts_full < FULL_PASS_SECS {
             return Ok(());
         }
-        let todo: Vec<u64> = known.into_iter().filter(|id| !self.names.contains_key(id)).collect();
+        let Ok(listed) = list_family(host, account, Some(FAMILY)) else { return Ok(()) };
+        let todo: Vec<u64> = user_ids(&listed).into_iter().filter(|id| !self.names.contains_key(id)).collect();
         for id in todo {
             if host.cancelled() {
                 result.cancelled = true;

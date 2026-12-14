@@ -57,15 +57,34 @@ fn ext_277_the_environment_is_cleaned_the_tex_folder_leads_the_path_and_the_job_
 #[test]
 fn ext_277_a_program_that_runs_too_long_is_ended_with_everything_it_started() {
     let (d, programs) = bin("limit", "lualatex", "sleep 30 & echo $! > child.pid; wait");
-    let started = Instant::now();
-    let ran = programs.run("lualatex", &[], &d, &[], Duration::from_millis(500), &AtomicBool::new(false)).unwrap();
-    assert_eq!(ran.ending, RanEnding::TimedOut);
-    assert!(started.elapsed() < Duration::from_secs(20));
+    // the program writes its child's pid first and then blocks. A limit that ends it before it has written (a loaded machine starts the shell late)
+    // proves nothing about the child, so that run is tried again with a limit twice as long, a counted number of times (DEV-130: no assertion on time)
+    let mut limit = Duration::from_millis(500);
+    let mut written = false;
+    for _ in 0..8 {
+        let _ = std::fs::remove_file(d.join("child.pid"));
+        let ran = programs.run("lualatex", &[], &d, &[], limit, &AtomicBool::new(false)).unwrap();
+        assert_eq!(ran.ending, RanEnding::TimedOut);
+        let pid_text = std::fs::read_to_string(d.join("child.pid")).unwrap_or_default();
+        if pid_text.trim().parse::<i32>().is_ok() {
+            written = true;
+            break;
+        }
+        limit *= 2;
+    }
+    assert!(written, "the program wrote the pid of its child before a limit of {limit:?}");
     let pid: i32 = std::fs::read_to_string(d.join("child.pid")).unwrap().trim().parse().unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    // `run` has waited for the program, and the kill of the group is a signal: the child is gone as soon as the system has handled it, which is
+    // polled for a counted number of times, not slept for a set time
+    let alive = || std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success();
+    for _ in 0..2000 {
+        if !alive() {
+            break;
+        }
+        std::thread::yield_now();
+    }
     // the child of the script is gone with its group: `kill -0` finds no such process
-    let alive = std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success();
-    assert!(!alive, "the child of the program was ended too");
+    assert!(!alive(), "the child of the program was ended too");
 }
 
 // spec: EXT-277

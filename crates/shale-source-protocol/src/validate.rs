@@ -140,6 +140,9 @@ impl Validate for Hello {
         }
         check_len("hello.protocol", self.protocol.len(), MAX_SMALL_LIST)?;
         check_texts("hello.features", &self.features, MAX_SMALL_LIST)?;
+        if let Some(b) = &self.build_id {
+            check_text("hello.build_id", b, MAX_ID)?;
+        }
         if let Some(e) = &self.extension {
             check_id("hello.extension.id", &e.id)?;
             check_text("hello.extension.version", &e.version, MAX_ID)?;
@@ -403,7 +406,7 @@ mod tests {
             families: vec![],
             capabilities: Capabilities::default(),
             settings_schema: None,
-            actions: vec![Action { id: "a".into(), label: "A".into(), applies_to: Default::default(), params_schema: None, destructive: false, undoable: false }],
+            actions: vec![Action { id: "a".into(), label: "A".into(), applies_to: Default::default(), params_schema: None, destructive: false, undoable: false, account: false }],
             targets: vec![],
             link_assist: Some("mail".into()),
             search_prefix: None,

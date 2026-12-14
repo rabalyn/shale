@@ -4,7 +4,7 @@
 //! writes ours, so a slow or hung extension blocks none of them but its own two. The waker (as in `chat/`) is called
 //! when there is something to read.
 
-use super::check::{admit_features, check, check_hello, refusal, Checked, Incoming};
+use super::check::{admit_features, check, check_build, check_hello, refusal, Checked, Incoming};
 use super::launch::{Launcher, Link};
 use super::net::NetService;
 use super::services::ServiceHandler;
@@ -609,6 +609,9 @@ impl Supervisor {
             Err(e) => return self.refuse(format!("the add-on refused the hello: {e}")),
         };
         if let Err(why) = check_hello(&theirs, &self.cfg.id) {
+            return self.refuse(why);
+        }
+        if let Err(why) = check_build(&self.ours, &theirs, &self.cfg.id, cfg!(debug_assertions)) {
             return self.refuse(why);
         }
         let mut agreed = match negotiate(&self.ours, &theirs) {

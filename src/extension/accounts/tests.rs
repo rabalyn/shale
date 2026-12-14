@@ -363,6 +363,74 @@ fn ext_094_an_http_request_of_the_add_on_gets_the_token_added_by_the_host_and_th
     assert!(answer["error"]["message"].as_str().unwrap().contains("no connection"), "{answer}");
 }
 
+// spec: EXT-094
+#[test]
+fn ext_094_a_run_reads_the_secret_once_and_the_next_run_reads_the_changed_one() {
+    let addon = "ext094run";
+    let a = account("acct-run", "https://helpdesk.example.com/");
+    let decl = manifest("token").credential.unwrap();
+    assert!(crate::secrets::set_addon_secret(addon, "acct-run", "token", "first"));
+    let lookups = || crate::secrets::addon_secret_lookups(addon, "acct-run", "token");
+    let token_of = |build: &crate::extension::net::Builder| match build().unwrap().connect.credentials {
+        Credentials::Token(secret) => secret().unwrap().to_string(),
+        other => panic!("{other:?}"),
+    };
+    // a run that makes five requests: one lookup, and the secret retyped during the run is not used before the next one
+    let run = credential::run_builder(addon, &decl, &a, None);
+    assert_eq!(token_of(&run), "first");
+    assert!(crate::secrets::set_addon_secret(addon, "acct-run", "token", "second"));
+    for _ in 0..4 {
+        assert_eq!(token_of(&run), "first");
+    }
+    assert_eq!(lookups(), 1, "the keyring is asked once for the run");
+    // the next run asks again and gets the changed secret; the run before it is not asked again
+    let next = credential::run_builder(addon, &decl, &a, None);
+    assert_eq!(token_of(&next), "second");
+    assert_eq!(token_of(&next), "second");
+    assert_eq!(lookups(), 2, "two runs, two lookups");
+    // the connection of the app's own host (not a run) still asks at each request
+    let plain = credential::builder(addon, &decl, &a, None);
+    assert_eq!(token_of(&plain), "second");
+    assert_eq!(token_of(&plain), "second");
+    assert_eq!(lookups(), 4);
+    // a secret that is not there is an error in words, and is not kept as one
+    crate::secrets::clear_addon_secret(addon, "acct-run", "token");
+    let missing = credential::run_builder(addon, &decl, &a, None);
+    match missing().unwrap().connect.credentials {
+        Credentials::Token(secret) => assert!(secret().unwrap_err().contains("no credential is stored")),
+        other => panic!("{other:?}"),
+    }
+    assert!(crate::secrets::set_addon_secret(addon, "acct-run", "token", "third"));
+    assert_eq!(token_of(&missing), "third", "a failed lookup is asked again");
+}
+
+// spec: EXT-094
+#[test]
+fn ext_094_a_sync_run_of_many_http_requests_looks_the_token_up_once() {
+    if !has_curl() {
+        return;
+    }
+    let addon = "ext094runhttp";
+    let (base, _server) = mock_http(3, |_m, _path, headers, _body| {
+        assert!(headers.to_ascii_lowercase().contains("authorization: token token=tok-run"), "{headers}");
+        (200, "{}".into())
+    });
+    let a = account("acct-runhttp", &base);
+    let decl = manifest("token").credential.unwrap();
+    assert!(crate::secrets::set_addon_secret(addon, "acct-runhttp", "token", "tok-run"));
+    let net = Arc::new(NetService::new());
+    net.set_built(std::collections::HashMap::from([("acct-runhttp".to_string(), credential::run_builder(addon, &decl, &a, None))]));
+    let script = Script::new(&FEATURES);
+    let host = testkit::host("ext094runhttp", &script, Some(net));
+    host.set_accounts(HashSet::from(["acct-runhttp".to_string()]));
+    let ask = json!({"send": {"method": "http/request", "params": {"account": "acct-runhttp", "method": "GET", "url": format!("{base}/api/v1/tickets")}}});
+    for _ in 0..3 {
+        let answer = testkit::invoke(&host, ask.clone());
+        assert_eq!(answer["ok"]["status"], 200, "{answer}");
+    }
+    assert_eq!(crate::secrets::addon_secret_lookups(addon, "acct-runhttp", "token"), 1, "three requests of one run, one keyring lookup");
+}
+
 // spec: EXT-104, EXT-062
 #[test]
 fn ext_104_the_registration_lists_the_accounts_and_makes_a_connection_for_each_only_with_a_credential() {

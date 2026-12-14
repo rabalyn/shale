@@ -453,6 +453,37 @@ fn request_bytes_opts(method: &str, url: &str, headers: &[&str], body: &str, acc
     http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send).map(|(r, _)| r)
 }
 
+/// The lines of curl's configuration that name what is sent: the body (in the line itself, or the file `body_file`) and the file or form of an upload.
+fn push_payload(cfg: &mut String, body: &str, body_file: Option<&BodyFile>, upload: Option<Upload>) {
+    if let Some(file) = body_file {
+        cfg.push_str("data-binary = ");
+        quote_into(cfg, &["@", &file.0.to_string_lossy()]);
+        cfg.push('\n');
+    } else if !body.is_empty() {
+        cfg.push_str("data-binary = ");
+        quote_into(cfg, &[body]);
+        cfg.push('\n');
+    }
+    match upload {
+        Some(Upload::Raw { path }) => {
+            cfg.push_str("data-binary = ");
+            quote_into(cfg, &["@", &path.to_string_lossy()]);
+            cfg.push('\n');
+        }
+        Some(Upload::Form { field, path, mime, fields }) => {
+            cfg.push_str("form = ");
+            quote_into(cfg, &[field, "=@", &path.to_string_lossy(), ";type=", mime]);
+            cfg.push('\n');
+            for (k, v) in fields {
+                cfg.push_str("form-string = ");
+                quote_into(cfg, &[k, "=", v]);
+                cfg.push('\n');
+            }
+        }
+        None => {}
+    }
+}
+
 /// One request to `url`, no redirect followed, the kind of address in `pin`; the answer and the address its `Location` header names.
 pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64) -> Result<(BytesResponse, Option<String>), String> {
     let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
@@ -478,29 +509,10 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
         quote_into(&mut cfg, &[&acct.username, ":", acct.password.expose()]);
         cfg.push('\n');
     }
-    if !body.is_empty() {
-        cfg.push_str("data-binary = ");
-        quote_into(&mut cfg, &[body]);
-        cfg.push('\n');
-    }
-    match upload {
-        Some(Upload::Raw { path }) => {
-            cfg.push_str("data-binary = ");
-            quote_into(&mut cfg, &["@", &path.to_string_lossy()]);
-            cfg.push('\n');
-        }
-        Some(Upload::Form { field, path, mime, fields }) => {
-            cfg.push_str("form = ");
-            quote_into(&mut cfg, &[field, "=@", &path.to_string_lossy(), ";type=", mime]);
-            cfg.push('\n');
-            for (k, v) in fields {
-                cfg.push_str("form-string = ");
-                quote_into(&mut cfg, &[k, "=", v]);
-                cfg.push('\n');
-            }
-        }
-        None => {}
-    }
+    // a body that is more than a line of curl's configuration can hold (an older curl takes about 100 KB) is read by curl from a private
+    // file that is gone when this function ends, however it ends
+    let body_file = if body.len() > CONFIG_BODY_MAX { Some(BodyFile::new(body.as_bytes())?) } else { None };
+    push_payload(&mut cfg, body, body_file.as_ref(), upload);
     for h in headers {
         cfg.push_str("header = ");
         quote_into(&mut cfg, &[h]);
@@ -509,9 +521,11 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     // a local http server may redirect to http; the final address is checked below
     let protos = if origin.scheme == "http" { "=http,https" } else { "=https" };
     let max_time = if max_bytes > 10_000_000 || upload.is_some() { "300" } else { "30" };
-    let upload_file = upload.map(|u| match u {
-        Upload::Raw { path } | Upload::Form { path, .. } => path,
-    });
+    let upload_file = upload
+        .map(|u| match u {
+            Upload::Raw { path } | Upload::Form { path, .. } => path,
+        })
+        .or(body_file.as_ref().map(|f| f.0.as_path()));
     // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084)
     let mut again = repeatable(method);
     let out = loop {
@@ -590,6 +604,48 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     ))
 }
 
+/// The most of a request body that goes into curl's configuration as a line of its own: a longer one goes through a file.
+/// Escaping can double it, and curl 7.88 (Debian 12) refuses a line of more than about 100,000 bytes (exit 26).
+const CONFIG_BODY_MAX: usize = 32 << 10;
+
+/// A request body that is too long for a line of curl's configuration, in a file that only this user can read, in a folder only
+/// this user can enter, and removed when this is dropped. Not a second pipe: a
+/// pipe that a sandboxed curl inherits is not the same on every system (Windows), and curl reads this file itself.
+struct BodyFile(std::path::PathBuf);
+
+impl BodyFile {
+    fn new(bytes: &[u8]) -> Result<BodyFile, String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        #[cfg(test)]
+        let own = BODY_DIR_OF_TEST.with(|d| d.borrow().clone());
+        #[cfg(not(test))]
+        let own: Option<std::path::PathBuf> = None;
+        let dir = match own {
+            Some(dir) => dir,
+            None => crate::fsutil::private_temp_root(BODY_DIR).map_err(|e| format!("could not prepare the request ({e})"))?,
+        };
+        let path = dir.join(format!("{}-{}.body", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        crate::fsutil::create_new_private(&path, bytes).map_err(|e| format!("could not prepare the request ({e})"))?;
+        Ok(BodyFile(path))
+    }
+}
+
+impl Drop for BodyFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The prefix of the private folder of [`BodyFile`]s.
+const BODY_DIR: &str = "shale-body";
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the folder the [`BodyFile`]s of requests made on this thread go to, so that a test counts exactly its own files.
+    static BODY_DIR_OF_TEST: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Give `input` to the standard input of `child` and read its answer. A curl that stops reading before the end (it ended
 /// with an error of its own, which can come before it has read a large configuration) closes the pipe, and the failed write
 /// is not the result: curl's exit and its words are (EXT-084). Any other failed write stops curl and is the error; and
@@ -650,10 +706,10 @@ fn repeatable(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "OPTIONS" | "PROPFIND" | "REPORT" | "DELETE")
 }
 
-/// Whether curl failed with a reset or an empty answer (exit 52, 55 or 56) and no status line had come: the connection was
-/// dropped before any answer.
+/// Whether curl failed with a reset or an empty answer (exit 52, 55 or 56), or with a secure connection that was cut off
+/// while it was set up (exit 35, a busy server drops it), and no status line had come: the connection was dropped before any answer.
 fn lost_without_answer(code: i32, stdout: &[u8]) -> bool {
-    if !matches!(code, 52 | 55 | 56) {
+    if !matches!(code, 35 | 52 | 55 | 56) {
         return false;
     }
     let Some(pos) = stdout.windows(MARK.len()).rposition(|w| w == MARK.as_bytes()) else {
@@ -735,7 +791,8 @@ fn curl_failure(code: i32, max_bytes: u64) -> String {
         26 => "curl could not read the request it was given (a request body of more than about 100 KB is more than an older curl takes)".into(),
         18 => "the answer was cut short — the server stopped sending before it was complete".into(),
         28 => "the server took too long to answer".into(),
-        35 | 60 => "the secure connection failed — the server's certificate is not trusted or does not match the address".into(),
+        35 => "the secure connection could not be set up — the server closed it, or does not speak TLS at this address; trying again may help (curl error 35)".into(),
+        60 => "the secure connection failed — the server's certificate is not trusted or does not match the address (curl error 60)".into(),
         47 => "the server sent the request on too many times (a redirect loop) — check the address".into(),
         52 => LOST_52.into(),
         55 => LOST_55.into(),
@@ -853,8 +910,10 @@ pub(crate) mod tests {
             (18, "cut short"),
             (26, "could not read the request"),
             (28, "took too long"),
-            (35, "certificate is not trusted"),
+            (35, "trying again may help"),
+            (35, "(curl error 35)"),
             (60, "certificate is not trusted"),
+            (60, "(curl error 60)"),
             (47, "redirect loop"),
             (52, "closed the connection without an answer"),
             (56, "connection broke"),
@@ -866,6 +925,8 @@ pub(crate) mod tests {
             assert!(text.contains(words), "{code}: {text}");
             assert!(!text.contains("status"), "{code}: {text}");
         }
+        assert!(!curl_failure(35, 1000).contains("certificate"), "a cut-off handshake is not a certificate problem");
+        assert!(!curl_failure(60, 1000).contains("trying again"));
         assert!(curl_failure(63, 20_000_000).contains("20 MB"));
     }
 
@@ -1610,6 +1671,67 @@ pub(crate) mod tests {
         assert_eq!(h.join().unwrap().len(), 2);
     }
 
+    /// A server that closes each of `n` connections at once, without a word; its answer is how many it took.
+    fn closes_every_connection(n: usize) -> (String, std::thread::JoinHandle<usize>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = l.local_addr().unwrap();
+        let h = std::thread::spawn(move || (0..n).take_while(|_| crate::test_net::accept(&l).is_ok()).count());
+        (format!("https://{address}"), h)
+    }
+
+    // spec: CAL-030, EXT-084
+    #[test]
+    fn cal_030_a_secure_connection_cut_off_is_tried_once_more_for_a_read_and_named_and_not_a_certificate_problem() {
+        if !has_curl() {
+            return;
+        }
+        let acct = Account { url: String::new(), username: String::new(), password: Default::default() };
+        // a read is sent twice (counted: the server took two connections), and the words of the second failure are the ones of exit 35
+        let (base, h) = closes_every_connection(2);
+        let e = request_with("PROPFIND", &format!("{base}/"), &["Depth: 0"], "<x/>", &acct).unwrap_err();
+        assert_eq!(h.join().unwrap(), 2, "tried once more, not more");
+        assert!(e.contains("trying again may help") && e.contains("(curl error 35)") && !e.contains("certificate"), "{e}");
+        // a write is told the same way (whether it is sent again is `repeatable`'s, tested above)
+        let (base, h) = closes_every_connection(1);
+        let e = request_with("PUT", &format!("{base}/e.ics"), &[], "BEGIN:VCALENDAR", &acct).unwrap_err();
+        assert_eq!(h.join().unwrap(), 1);
+        assert!(e.contains("trying again may help"), "{e}");
+    }
+
+    // spec: SEC-002, EXT-084
+    #[test]
+    fn ext_084_a_body_of_more_than_300_kb_reaches_the_server_byte_for_byte_and_leaves_no_file() {
+        if !crate::test_net::curl_usable() {
+            return;
+        }
+        // text with the characters that curl's configuration escapes, so that the body is more than 300 KB and not one line of it
+        let body: String = "BEGIN:VEVENT\r\nSUMMARY:a \"quoted\" \\ text ü\r\n".repeat(8000);
+        assert!(body.len() > 300_000);
+        let acct = Account { url: String::new(), username: "u".into(), password: crate::secret::Secret::new("p") };
+        // the body files of this test go to a folder of its own, so that they are counted exactly
+        let dir = test_dir::TestDir::new("body-file");
+        BODY_DIR_OF_TEST.with(|d| *d.borrow_mut() = Some(dir.to_path_buf()));
+        let (expected, during) = (body.clone(), dir.to_path_buf());
+        let (base, h) = mock_http(1, move |_, _, _, got| {
+            // while the request runs the body is one file that only this user can read
+            let files: Vec<_> = std::fs::read_dir(&during).unwrap().map(|e| e.unwrap().path()).collect();
+            assert_eq!(files.len(), 1, "{files:?}");
+            #[cfg(unix)]
+            assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&files[0]).unwrap().permissions()) & 0o777, 0o600);
+            (200, if got == expected { "same".into() } else { format!("different, {} bytes", got.len()) })
+        });
+        let r = request_with("PUT", &format!("{base}/big.ics"), &["Content-Type: text/calendar"], &body, &acct).unwrap();
+        h.join().unwrap();
+        assert_eq!(r.body, "same");
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0, "no body file is left after an answer");
+        // and after a failure (nothing listens at a closed port)
+        let closed = closed_port();
+        let e = request_with("PUT", &format!("http://127.0.0.1:{}/big.ics", closed.port), &[], &body, &acct).unwrap_err();
+        assert!(!e.is_empty());
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0, "no body file is left after a failure");
+        BODY_DIR_OF_TEST.with(|d| *d.borrow_mut() = None);
+    }
+
     // spec: EXT-084
     #[test]
     fn ext_084_which_requests_are_safe_to_repeat_and_which_failures_are_a_lost_connection() {
@@ -1617,6 +1739,8 @@ pub(crate) mod tests {
         assert!(!repeatable("PUT") && !repeatable("PROPPATCH") && !repeatable("POST"), "a write is read back by its caller, never sent blindly again");
         let none = b"\n__SHALE__000\t0";
         assert!(lost_without_answer(52, none) && lost_without_answer(56, none) && lost_without_answer(55, b""));
+        assert!(lost_without_answer(35, none), "a secure connection cut off while it was set up is tried again");
+        assert!(!lost_without_answer(60, none), "an untrusted certificate is not a lost connection");
         assert!(!lost_without_answer(7, none) && !lost_without_answer(28, none), "no connection, or too slow: not a lost one");
         assert!(!lost_without_answer(56, b"HTTP/1.1 201 Created\r\n\r\n\n__SHALE__201\t30"), "an answer that came is not lost");
     }

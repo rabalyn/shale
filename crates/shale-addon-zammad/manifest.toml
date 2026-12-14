@@ -32,14 +32,17 @@ field = "token"
 scheme = "token"
 
 # The actions of the account form (EXT-059): the check of the account (ZAM-002), the example queries (ZAM-014) and the preview of a
-# query before it is saved (ZAM-015, params: `text`). Each is an `invoke` of the add-on with the account's settings.
+# query (ZAM-015, params: `text`). Each is an `invoke` of the add-on with the account's settings. The check and the examples are
+# buttons of the form (`account`, EXT-104); the preview is the button of each query's row (see `row_action` below).
 [[actions]]
 id = "check"
 label = "Check the account"
+account = true
 
 [[actions]]
 id = "examples"
-label = "Example queries"
+label = "Add an example"
+account = true
 
 [[actions]]
 id = "preview"

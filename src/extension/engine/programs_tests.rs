@@ -105,3 +105,58 @@ fn ext_271_the_program_cannot_write_outside_the_folder_of_its_run_where_the_syst
     assert!(work.join("inside.txt").is_file(), "the folder of the run is written");
     assert!(!outside.join("leak.txt").exists(), "nothing else is");
 }
+
+// spec: EXT-271
+#[cfg(target_os = "linux")]
+#[test]
+fn ext_271_the_program_reads_the_tex_trees_and_not_a_file_outside_them_where_the_system_confines() {
+    if !crate::sandbox::support().files {
+        return;
+    }
+    let dir = TestDir::new("engine-programs-read");
+    let (tree, outside) = (dir.join("texmf"), dir.join("outside"));
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(tree.join("tree.txt"), b"SHALE-TREE\n").unwrap();
+    std::fs::write(outside.join("secret.txt"), b"SHALE-SECRET\n").unwrap();
+    let body = "for f in \"$TREE/tree.txt\" \"$OUTSIDE/secret.txt\"; do if read -r l < \"$f\"; then echo \"R:$l\"; else echo D; fi; done 2>/dev/null";
+    let mut latex = tex_bin(&dir, "lualatex", body);
+    latex.tex_trees = vec![tree.display().to_string()];
+    let work = dir.join("scratch");
+    std::fs::create_dir_all(&work).unwrap();
+    // the test proves itself: the policy of this very starter lists the tree and not the file's folder, and the run reads the tree file in the same run as the refused one
+    let policy = ConfinedPrograms::new(&latex).policy(&work);
+    let inside = |p: &Path| policy.read.iter().any(|r| crate::known_vaults::canonical(p).starts_with(crate::known_vaults::canonical(r)));
+    assert!(inside(&tree.join("tree.txt")) && !inside(&outside.join("secret.txt")), "read set: {:?}", policy.read);
+    let env = [pair("TREE", tree.as_os_str()), pair("OUTSIDE", outside.as_os_str())];
+    let ran = run_in(&ConfinedPrograms::new(&latex), "lualatex", &work, &env, Duration::from_secs(60)).unwrap();
+    let lines: Vec<&str> = ran.tail.lines().filter(|l| *l == "D" || l.starts_with("R:")).collect();
+    assert_eq!(lines, ["R:SHALE-TREE", "D"], "the TeX tree is read and a file beside it is not: {}", ran.tail);
+}
+
+// spec: EXT-271
+#[cfg(target_os = "linux")]
+#[test]
+fn ext_271_the_program_has_no_network_and_a_listener_sees_no_connection_where_the_system_confines() {
+    let support = crate::sandbox::support();
+    if !support.files || !support.network {
+        return;
+    }
+    let Some(curl) = crate::program::find_in("curl", &crate::program::search_dirs(&[])) else {
+        eprintln!("skipping: curl is not installed here");
+        return;
+    };
+    let dir = TestDir::new("engine-programs-net");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+    // the control: a connection from outside the sandbox is queued, and it is taken off the queue
+    drop(std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+    listener.accept().expect("the control connection is queued");
+    let latex = tex_bin(&dir, "lualatex", &format!("if {} -sS -4 \"$1\" >/dev/null 2>&1; then echo reached; else echo refused; fi", curl.display()));
+    let work = dir.join("scratch");
+    std::fs::create_dir_all(&work).unwrap();
+    let ran = ConfinedPrograms::new(&latex).run("lualatex", &[OsString::from(&url)], &work, &[], Duration::from_secs(60), &AtomicBool::new(false)).unwrap();
+    assert!(ran.tail.contains("refused") && !ran.tail.contains("reached"), "{}", ran.tail);
+    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "the listener saw no connection from the program");
+}

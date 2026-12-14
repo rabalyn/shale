@@ -30,6 +30,8 @@ pub mod templates;
 mod call_tests;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod confinement_tests;
 #[cfg(test)]
 mod folder_tests;
 #[cfg(all(test, unix))]

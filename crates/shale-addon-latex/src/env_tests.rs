@@ -36,7 +36,11 @@ fn folder(tag: &str, main: &str) -> TestDir {
     std::fs::write(d.join("in").join("main.tex"), main).unwrap();
     for program in ["lualatex", "biber", "kpsewhich"] {
         // the helper cleans the environment: podman needs to find its runtime folder again
-        let script = format!("#!/bin/sh\nXDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\nexport XDG_RUNTIME_DIR\nexec sh '{}' exec '{}' -- {program} \"$@\"\n", tex_env_sh().display(), d.display());
+        // the helper's runner cleans the environment, which also drops the token of the machine-wide lock of the stacks (tests/env-lock.sh) that a
+        // holder above this test (env-tests.sh) exports: without it `tex-env.sh exec` waits for that very holder for ever. So the script names it.
+        let token = std::env::var("SHALE_ENV_LOCK_TOKEN").map(|t| format!("SHALE_ENV_LOCK_TOKEN='{t}'\nexport SHALE_ENV_LOCK_TOKEN\n")).unwrap_or_default();
+        let lock_file = std::env::var("SHALE_ENV_LOCK_FILE").map(|f| format!("SHALE_ENV_LOCK_FILE='{f}'\nexport SHALE_ENV_LOCK_FILE\n")).unwrap_or_default();
+        let script = format!("#!/bin/sh\nXDG_RUNTIME_DIR=${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\nexport XDG_RUNTIME_DIR\n{token}{lock_file}exec sh '{}' exec '{}' -- {program} \"$@\"\n", tex_env_sh().display(), d.display());
         let path = d.join("bin").join(program);
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
