@@ -9,7 +9,7 @@
 #            before the file (the tuda-ci demos get graphicx' `demo` option this way)
 #   exec     run <cmd> inside the image with the absolute folder <dir> mounted at the same path and as
 #            the working directory (the folder this script was started in, when that is inside <dir>);
-#            TEXINPUTS, BIBINPUTS, openout_any and shell_escape are passed on when set (Shale's compile tests put this in front of lualatex and biber)
+#            TEXINPUTS, BIBINPUTS, openout_any, max_print_line and shell_escape are passed on when set (Shale's compile tests put this in front of lualatex and biber)
 #   reset    remove the image and the cache (the next build starts again)
 #   SHALE_TEX_ENV_REPOSITORY=<url> makes `build` take TeX Live from that tlnet mirror (`--build-arg TL_REPO=<url>`) instead of the default repository; scripts/land.sh sets it from a local, uncommitted setting (DEV-025, #371)
 # build, compile, exec and reset take the machine-wide lock of the podman stacks (tests/env-lock.sh, DEV-034): one checkout cannot rebuild the image under another one's run; two checkouts take turns. A caller that holds it already (env-tests.sh, a Rust env test) passes it on.
@@ -83,7 +83,7 @@ case "${1:-}" in
     dir=$(cd "$2" && pwd)
     shift 3
     case "$caller/" in "$dir"/*) wd=$caller ;; *) wd=$dir ;; esac
-    "$ENGINE" run --rm -v "$dir:$dir:Z" -w "$wd" -e TEXINPUTS -e BIBINPUTS -e openout_any -e shell_escape "$IMAGE" "$@"
+    "$ENGINE" run --rm -v "$dir:$dir:Z" -w "$wd" -e TEXINPUTS -e BIBINPUTS -e openout_any -e max_print_line -e shell_escape "$IMAGE" "$@"
     ;;
   exec-ro)
     # like `exec`, but as the sandbox of the program (SEC-060) runs a TeX: the whole container is read-only and only <dir> is writable;
@@ -92,7 +92,7 @@ case "${1:-}" in
     dir=$(cd "$2" && pwd)
     shift 3
     case "$caller/" in "$dir"/*) wd=$caller ;; *) wd=$dir ;; esac
-    "$ENGINE" run --rm --read-only -v "$dir:$dir:Z" -w "$wd" -e TEXMFVAR -e TEXMFCACHE -e TMPDIR -e TEXINPUTS -e BIBINPUTS -e openout_any -e shell_escape "$IMAGE" "$@"
+    "$ENGINE" run --rm --read-only -v "$dir:$dir:Z" -w "$wd" -e TEXMFVAR -e TEXMFCACHE -e TMPDIR -e TEXINPUTS -e BIBINPUTS -e openout_any -e max_print_line -e shell_escape "$IMAGE" "$@"
     ;;
   reset)
     "$ENGINE" rmi -f "$IMAGE" >/dev/null 2>&1 || true

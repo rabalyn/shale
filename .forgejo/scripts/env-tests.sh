@@ -17,7 +17,7 @@
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
 #       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
 #       `addon_caldav::env_tests` (the CalDAV add-on and the calendar store over it, against Radicale in a podman stack, in process and as the real helper in the sandbox, EXT-198, EXT-199: the helper built first by `cargo build -p shale-addon-caldav`) for `src/calendar/`, `src/addon_caldav/`, `crates/shale-addon-caldav/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
-#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
+#       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `src/latex_engine.rs`, `crates/shale-addon-latex/`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright and geckodriver tests of the browser extension, CLIP-016 to CLIP-031 and CLIP-076, Chromium and Firefox, in the pinned image with no network:
 #       `run` calls `tests/ext-env/ext-env.sh setup`, which fetches the image and the one npm package on the first run only, then
 #       `ext-suite`), not part of the "all" of the CI (on the Forgejo runner 71 of its 72 tests passed and one flaked, #872, so it stays out until that is fixed; a manual CI run names it in its input `env_suites`; land.sh runs it
@@ -48,7 +48,7 @@
 #       repository, minutes, `tex_install`); the weekly run and release tags of the CI job set it too, not check tags (ADR-0021)
 #   env-tests.sh import-wanted <base> <head>
 #       prints "yes" or "no": whether the change touches the template import from the network
-#       (`assets/tex/sets/`, `src/pdf/tex/import*`, `archive*`, `sets*`, `tests/tex-env/`); only then
+#       (`assets/tex/sets/`, `crates/shale-addon-latex/sets/`, `src/pdf/tex/import*`, `archive*`, `sets*`, `tests/tex-env/`); only then
 #       scripts/land.sh sets SHALE_ENV_TESTS_TEX_IMPORT=yes, which makes `run` also download the
 #       pinned tuda-ci from GitHub and the newest from CTAN (`tex_import`, a few MB, seconds); only the
 #       weekly run and release tags of the CI job set it too, not check tags (ADR-0021)
@@ -227,7 +227,7 @@ case "${1:-}" in
     out=""
     if printf '%s\n' "$files" | grep -Eq '^(src/calendar/|src/addon_caldav/|tests/caldav-env/)'; then out="$out addon_caldav::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/mail|tests/mail-env/)'; then out="$out mail_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|src/latex_engine|crates/shale-addon-latex/|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
@@ -288,7 +288,7 @@ EOF
 
   import-wanted)
     files=$(git diff --name-only "$2" "$3")
-    if printf '%s\n' "$files" | grep -Eq '^(assets/tex/sets/|src/pdf/tex/(import|archive|sets)|tests/tex-env/|\.forgejo/scripts/env-tests\.sh)'; then
+    if printf '%s\n' "$files" | grep -Eq '^(assets/tex/sets/|crates/shale-addon-latex/sets/|src/pdf/tex/(import|archive|sets)|tests/tex-env/|\.forgejo/scripts/env-tests\.sh)'; then
       echo yes
     else
       echo no

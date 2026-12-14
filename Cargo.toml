@@ -13,9 +13,9 @@ default-run = "shale"
 # tests; it stays out of the workspace (`exclude`), so `cargo fmt --check` keeps skipping it as before.
 # `tools/matrix-seed` has a workspace of its own.
 [workspace]
-members = ["crates/shale-source-protocol", "crates/shale-tzrule", "crates/shale-ical", "crates/shale-dav", "crates/shale-people", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/shale-addon-sdk", "crates/serde_yaml"]
+members = ["crates/shale-source-protocol", "crates/shale-tzrule", "crates/shale-ical", "crates/shale-dav", "crates/shale-people", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-latex", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/shale-addon-sdk", "crates/serde_yaml"]
 exclude = ["crates/test-dir"]
-default-members = [".", "crates/shale-source-protocol", "crates/shale-tzrule", "crates/shale-ical", "crates/shale-dav", "crates/shale-people", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/shale-addon-sdk", "crates/serde_yaml"]
+default-members = [".", "crates/shale-source-protocol", "crates/shale-tzrule", "crates/shale-ical", "crates/shale-dav", "crates/shale-people", "crates/shale-addon-zammad", "crates/shale-addon-caldav", "crates/shale-addon-dokuwiki", "crates/shale-addon-typst", "crates/shale-addon-latex", "crates/shale-addon-xwiki", "crates/shale-addon-matrix", "crates/shale-addon-sdk", "crates/serde_yaml"]
 
 # The one version of Shale and of every first-class add-on (FORGE-038, #1270): `version.workspace = true` in each shipped crate,
 # the same `version` in each `crates/*/manifest.toml`; `scripts/make-tag.sh` and `scripts/make-release.sh` bump it.
@@ -128,6 +128,8 @@ shale-addon-typst = { path = "crates/shale-addon-typst" }
 # the Typst add-on, run in process by the tests of the export (src/pdf/typst/test_engine.rs): they compile what the writer makes, as Typst reads it; a dev-dependency only,
 # so the compiler is in the test build and not in `shale` (EXT-229)
 shale-addon-typst = { path = "crates/shale-addon-typst" }
+# the LaTeX add-on, run in process by the env tests of the template import (`src/pdf/tex/import_tests.rs`, EXT-273): its helper builds the set; a dev-dependency only (BUILD-056 allows this direction only)
+shale-addon-latex = { path = "crates/shale-addon-latex" }
 # the parser of Typst, for the tests that check that no text of a note becomes Typst code (SEC-086); tests only
 typst-syntax = "0.15"
 # the address type of the headless browser of the Matrix env suite, a file of the add-on's crate that the host's tests include (`src/extension/chat/env_tests.rs`); tests only
@@ -241,6 +243,9 @@ shale-addon-xwiki = { path = "crates/shale-addon-xwiki" }
 # and the Matrix add-on (EXT-178, owner 2026-12-12): linked in and served in process on Windows and macOS until #1046, #1019 and #1031; Linux runs the helper
 # `shale-source-matrix` out of process behind the broker and links none of it, so `shale` has no Matrix SDK there (`tests/matrix_feature.rs`)
 shale-addon-matrix = { path = "crates/shale-addon-matrix" }
+# and the LaTeX add-on's engine (EXT-279, owner 2026-12-13, "keep the sandbox"): served in process on Windows and macOS with the host's confined starter for LuaLaTeX and biber
+# (`extension/engine/programs.rs`); Linux runs the helper `shale-source-latex` out of process in its sandbox and links none of it (`tests/latex_engine.rs`)
+shale-addon-latex = { path = "crates/shale-addon-latex" }
 # the thread that resolves a name for the in-process route without holding up the add-on's runtime (`extension::chat::inproc`)
 tokio = { version = "1", default-features = false, features = ["rt"] }
 

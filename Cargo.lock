@@ -7255,6 +7255,7 @@ dependencies = [
  "serde_yaml",
  "shale-addon-caldav",
  "shale-addon-dokuwiki",
+ "shale-addon-latex",
  "shale-addon-matrix",
  "shale-addon-sdk",
  "shale-addon-typst",
@@ -7316,6 +7317,20 @@ dependencies = [
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
+]
+
+[[package]]
+name = "shale-addon-latex"
+version = "0.9.0"
+dependencies = [
+ "libc",
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
+ "shale-addon-sdk",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]

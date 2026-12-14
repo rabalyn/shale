@@ -492,7 +492,7 @@ struct Expander<'a> {
     prompts: Vec<Prompt>,
     answers: &'a [String],
     ctx: &'a Context,
-    /// the file name pattern is being expanded: with no event `{{event:date}}` is today and `{{event:title}}` the word for a meeting (TPL-081)
+    /// the file name pattern is being expanded: with no event `{{event:date}}` is today (TPL-081)
     name: bool,
 }
 
@@ -521,14 +521,14 @@ impl Expander<'_> {
         })
     }
 
-    /// The value of `field` of the event: empty with no event, except in the file name, where the date is today's and the title "Meeting".
+    /// The value of `field` of the event: empty with no event, except the title, which is the word for a meeting everywhere (TPL-094), and the date in the file name, which is today's.
     /// `flat`: on one line, for a place that cannot hold a line break.
     fn event_text(&self, field: &Field, flat: bool) -> String {
         match (&self.ctx.event, field) {
             (Some(e), f) if flat => e.flat(f),
             (Some(e), f) => e.value(f),
             (None, Field::Date) if self.name => format_date("YYYY-MM-DD", &self.ctx.now),
-            (None, Field::Title) if self.name => crate::i18n::tr("tpl-event-fallback-title"),
+            (None, Field::Title) => crate::i18n::tr("tpl-event-fallback-title"),
             (None, _) => String::new(),
         }
     }

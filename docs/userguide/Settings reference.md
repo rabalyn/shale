@@ -354,7 +354,7 @@ never written into a vault. Settings → Web clipper (its own page below Add-ons
 
 ## LaTeX ([[PDF]])
 
-Settings → LaTeX is the table `[tex]` in the settings file.
+Settings → LaTeX is the table `[tex]` in the settings file. The page needs the LaTeX add-on (Settings → Add-ons) for its test and for the template sets; without it the page says so and has a button to the add-on's page.
 
 | Key | Default | Where |
 |---|---|---|

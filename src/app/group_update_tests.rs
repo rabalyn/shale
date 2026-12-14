@@ -1,6 +1,6 @@
 //! The update of the group blocks through the whole window (PPL-044 to PPL-046, PPL-041, #1314), headless: a save of a group or a person
 //! looked at, the open note changed in its buffer, the closed notes written by the job, and the insert of a group at the cursor. The
-//! decisions are tested without the window in `people/groups/tests.rs`; work is counted, nothing is timed (DEV-130).
+//! decisions are tested without the window in `people/groups/groups_tests.rs`; work is counted, nothing is timed (DEV-130).
 
 use crate::app::{Options, ShaleApp};
 use crate::palette::{Answer, Context, Flow};
