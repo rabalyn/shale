@@ -1,0 +1,152 @@
+// spec: FRG-100
+//! The tests of the engine: the answers of the reads as the protocol shapes them, what it does with an account it knows nothing of, and the drops after a write (FRG-100,
+//! FRG-104, FRG-010). Each answer is checked with the protocol's own `validate`, as the host does.
+
+use super::*;
+use crate::fake_server::{HEAD_SHA, REPO};
+use crate::testkit::{config, item_params, list_params, rig, ACCOUNT};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{ForgeCiState, ForgeItemState, ForgeListFilter, ForgeStateFilter};
+
+#[test]
+fn frg_100_an_issue_with_comments_is_the_detail_of_its_page_and_one_request_for_the_first_page_of_comments() {
+    let r = rig();
+    r.engine.list(&r.net, list_params(ForgeItemKind::Issue, 2)).unwrap();
+    let before = r.fake.count();
+    let item = r.engine.item(&r.net, item_params(ForgeItemKind::Issue, "33")).unwrap();
+    item.validate().unwrap();
+    assert_eq!((item.detail.item.id.as_str(), item.detail.item.kind, item.comments.len(), item.comments_next_page), ("33", ForgeItemKind::Issue, 3, None));
+    assert_eq!(r.fake.count(), before + 1, "the body came with the list, the comments are the one request");
+    assert!(r.fake.requests().last().unwrap().contains("/issues/33/comments?per_page=30&page=1"));
+    // a thread of 35 comments: the first page of 30 and the number of the next
+    let long = r.engine.item(&r.net, item_params(ForgeItemKind::Issue, "20")).unwrap();
+    long.validate().unwrap();
+    assert_eq!((long.comments.len(), long.comments_next_page), (30, Some(2)));
+    // an issue the list says has no comments is not asked for them
+    let quiet = r.engine.item(&r.net, item_params(ForgeItemKind::Issue, "34")).unwrap();
+    assert!(quiet.comments.is_empty() && quiet.detail.item.comment_count == 0);
+    assert!(!r.fake.requests().iter().any(|q| q.contains("/issues/34/comments")));
+}
+
+#[test]
+fn frg_100_an_item_that_was_on_no_page_is_asked_for_by_itself_and_a_pull_request_always_asks_for_its_comments() {
+    let r = rig();
+    let pull = r.engine.item(&r.net, item_params(ForgeItemKind::Pull, "155")).unwrap();
+    pull.validate().unwrap();
+    assert_eq!((pull.detail.item.kind, pull.detail.item.head.as_deref(), pull.detail.item.base.as_deref(), pull.detail.item.state), (ForgeItemKind::Pull, Some("feature-5"), Some("main"), ForgeItemState::Open));
+    assert_eq!(r.fake.requests(), ["GET /repos/labowner/forge-lab/pulls/155", "GET /repos/labowner/forge-lab/issues/155/comments?per_page=30&page=1"]);
+    let commit = r.engine.item(&r.net, item_params(ForgeItemKind::Commit, HEAD_SHA)).unwrap();
+    commit.validate().unwrap();
+    let info = commit.detail.commit.as_ref().unwrap();
+    assert_eq!((commit.detail.item.title.as_str(), commit.detail.body_markdown.as_str()), ("Change 60: adjust src.txt for measurement", "Body of commit 60. Refs #61"));
+    assert_eq!((info.additions, info.deletions, info.files_changed), (1, 0, 1));
+    assert!(info.message.starts_with("Change 60") && commit.comments.is_empty());
+    // a missing item is said in the forge's words, a malformed id is refused without a request
+    let before = r.fake.count();
+    let gone = r.engine.item(&r.net, item_params(ForgeItemKind::Issue, "9999")).unwrap_err();
+    assert_eq!(gone, ForgeError::NotFound("Not Found".into()));
+    let bad = r.engine.item(&r.net, item_params(ForgeItemKind::Issue, "12/../x")).unwrap_err();
+    assert!(matches!(bad, ForgeError::Setup(_)), "{bad}");
+    assert_eq!(r.fake.count(), before + 1, "only the missing one went out");
+    let run = r.engine.item(&r.net, item_params(ForgeItemKind::Run, "1")).unwrap_err();
+    assert!(matches!(run, ForgeError::NotBuilt(_)), "{run}");
+}
+
+#[test]
+fn frg_100_commits_runs_statuses_repos_and_searches_answer_with_checked_typed_data() {
+    let r = rig();
+    let commits = r.engine.list(&r.net, list_params(ForgeItemKind::Commit, 1)).unwrap();
+    commits.validate().unwrap();
+    assert_eq!((commits.items.len(), commits.next_page, commits.items[0].id.as_str()), (30, Some(2), HEAD_SHA), "a page of commits with the next page from the Link header");
+    let runs = r.engine.runs(&r.net, shale_source_protocol::ForgeRunsParams { account: ACCOUNT.into(), repo: REPO.into(), branch: None, page: 1 }).unwrap();
+    runs.validate().unwrap();
+    assert_eq!((runs.runs.len(), runs.runs[0].status, runs.runs[0].branch.as_str(), runs.next_page), (6, ForgeCiState::Success, "feature-5", None));
+    let as_list = r.engine.list(&r.net, list_params(ForgeItemKind::Run, 1)).unwrap();
+    as_list.validate().unwrap();
+    assert_eq!((as_list.items.len(), as_list.items[0].kind, as_list.items[0].ci), (6, ForgeItemKind::Run, ForgeCiState::Success));
+    let statuses = r.engine.statuses(&r.net, shale_source_protocol::ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into() }).unwrap();
+    statuses.validate().unwrap();
+    let names: Vec<&str> = statuses.statuses.iter().map(|s| s.context.as_str()).collect();
+    assert_eq!((names, statuses.state), (vec!["lab/build", "lab/lint", "check"], ForgeCiState::Pending), "a pending status keeps the commit pending");
+    let repos = r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap();
+    repos.validate().unwrap();
+    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].open_issues, repos.repos[0].private), (1, REPO, 105, true));
+    let found = r.engine.search(&r.net, shale_source_protocol::ForgeSearchParams { account: ACCOUNT.into(), query: "hostile".into(), kind: None, page: 1 }).unwrap();
+    found.validate().unwrap();
+    assert_eq!((found.items.len(), found.total, found.items[0].repo.as_str()), (4, Some(4), REPO));
+    assert!(r.fake.requests().iter().any(|q| q.starts_with("GET /search/issues?q=hostile&per_page=30&page=1")));
+}
+
+#[test]
+fn frg_100_the_repositories_the_person_follows_are_asked_for_one_by_one_and_one_that_is_gone_is_left_out() {
+    let r = rig();
+    let mut followed = config(ACCOUNT);
+    followed.repos = vec![REPO.to_string(), "labowner/gone".to_string()];
+    r.engine.set_account(followed);
+    let repos = r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap();
+    assert_eq!(repos.repos.iter().map(|x| x.full_name.as_str()).collect::<Vec<_>>(), [REPO]);
+    assert_eq!(r.fake.requests(), ["GET /repos/labowner/forge-lab", "GET /repos/labowner/gone"]);
+    // new settings drop what the account had cached: its entries were of the old settings
+    assert!(r.engine.cached(&Req::Repos(shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).key()));
+    r.engine.set_account(config(ACCOUNT));
+    assert!(!r.engine.cached(&Req::Repos(shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).key()));
+    // the same settings again keep them
+    r.engine.repos(&r.net, shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).unwrap();
+    r.engine.set_account(config(ACCOUNT));
+    assert!(r.engine.cached(&Req::Repos(shale_source_protocol::ForgeReposParams { account: ACCOUNT.into(), page: 1 }).key()));
+}
+
+#[test]
+fn frg_100_a_filter_that_the_list_endpoint_cannot_do_is_asked_of_the_search_with_the_repository_in_it() {
+    let r = rig();
+    let mut p = list_params(ForgeItemKind::Pull, 1);
+    p.filter = ForgeListFilter { state: ForgeStateFilter::All, mine: true, review_requested: true, labels: vec!["bug".into()], query: "table".into(), ..ForgeListFilter::default() };
+    let answer = r.engine.list(&r.net, p).unwrap();
+    answer.validate().unwrap();
+    let asked = r.fake.requests().pop().unwrap();
+    let expected = format!("GET /search/issues?q={}", crate::client::encode("repo:labowner/forge-lab is:pr author:@me review-requested:@me label:\"bug\" table"));
+    assert!(asked.starts_with(&expected), "{asked}");
+    assert!(answer.items.is_empty(), "the search of the fixtures finds issues only, and a list of pull requests keeps pull requests");
+}
+
+#[test]
+fn frg_100_a_request_for_an_account_the_host_did_not_describe_is_an_error_in_words_and_sends_nothing() {
+    let r = rig();
+    let mut p = list_params(ForgeItemKind::Issue, 1);
+    p.account = "nobody".into();
+    let e = r.engine.list(&r.net, p).unwrap_err();
+    assert!(matches!(&e, ForgeError::Setup(m) if m.contains("\"nobody\"") && m.contains("`account`")), "{e}");
+    assert_eq!(r.fake.count(), 0);
+    // an account of a kind with no backend yet says so (FRG-027)
+    r.engine.set_account(AccountConfig::from_record("fj", &crate::testkit::record("https://codeberg.org", "forgejo")).unwrap());
+    let mut q = list_params(ForgeItemKind::Issue, 1);
+    q.account = "fj".into();
+    let e = r.engine.list(&r.net, q).unwrap_err();
+    assert!(matches!(&e, ForgeError::NotBuilt(m) if m.contains("not supported yet")), "{e}");
+    assert_eq!(r.fake.count(), 0);
+}
+
+#[test]
+fn frg_104_a_confirmed_write_drops_the_item_with_its_comments_and_the_list_of_its_kind_and_no_other() {
+    let r = rig();
+    r.engine.list(&r.net, list_params(ForgeItemKind::Issue, 2)).unwrap();
+    r.engine.list(&r.net, list_params(ForgeItemKind::Pull, 1)).unwrap();
+    r.engine.item(&r.net, item_params(ForgeItemKind::Issue, "33")).unwrap();
+    r.engine.item(&r.net, item_params(ForgeItemKind::Issue, "330")).unwrap_err();
+    let key = |req: Req| r.engine.cached(&req.key());
+    let (issues, pulls) = (Req::List(list_params(ForgeItemKind::Issue, 2)), Req::List(list_params(ForgeItemKind::Pull, 1)));
+    let (detail, comments) =
+        (Req::Detail(item_params(ForgeItemKind::Issue, "33")), Req::Comments(shale_source_protocol::ForgeCommentsParams { account: ACCOUNT.into(), repo: REPO.into(), kind: ForgeItemKind::Issue, id: "33".into(), page: 1 }));
+    let other = Req::Detail(item_params(ForgeItemKind::Issue, "30"));
+    assert!(key(issues.clone()) && key(pulls.clone()) && key(detail.clone()) && key(comments.clone()) && key(other.clone()));
+    r.engine.after_write(ACCOUNT, &ForgeAction::Comment { repo: REPO.into(), kind: ForgeItemKind::Issue, number: 33, body: "x".into() });
+    assert!(!key(detail) && !key(comments) && !key(issues), "the item, its comments and the list of its kind");
+    assert!(key(pulls) && key(other), "the other kind's list and another item stay");
+    // a created issue drops the list of issues; a reaction only the item
+    r.engine.list(&r.net, list_params(ForgeItemKind::Issue, 2)).unwrap();
+    r.engine.after_write(ACCOUNT, &ForgeAction::CreateIssue { repo: REPO.into(), title: "t".into(), body: String::new(), labels: vec![] });
+    assert!(!key(Req::List(list_params(ForgeItemKind::Issue, 2))));
+    r.engine.list(&r.net, list_params(ForgeItemKind::Issue, 2)).unwrap();
+    r.engine.after_write(ACCOUNT, &ForgeAction::React { repo: REPO.into(), target: shale_source_protocol::ForgeTarget::Item { kind: ForgeItemKind::Issue, number: 30 }, content: "+1".into(), remove: false });
+    assert!(key(Req::List(list_params(ForgeItemKind::Issue, 2))) && !key(Req::Detail(item_params(ForgeItemKind::Issue, "30"))));
+}

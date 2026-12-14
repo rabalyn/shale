@@ -224,6 +224,8 @@ jobs:
           test -s dist/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-xwiki
           test -s dist/Shale.app/Contents/MacOS/shale-source-xwiki.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-forge
+          test -s dist/Shale.app/Contents/MacOS/shale-source-forge.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-typst
           test -s dist/Shale.app/Contents/MacOS/shale-source-typst.toml
           codesign --force --deep --sign - dist/Shale.app
@@ -252,6 +254,8 @@ jobs:
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-forge"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-forge.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst.toml"
           test -L "$MOUNT/Applications"

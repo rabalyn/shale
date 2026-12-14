@@ -452,7 +452,7 @@ mod tests {
         assert!(m.validate().is_ok());
         let v = serde_json::to_value(&m).unwrap();
         assert!(v.get("credential").is_none() && v.get("note_layout").is_none() && v.get("account_schema").is_none(), "a 1.0 manifest is unchanged on the wire");
-        m.credential = Some(CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec![] });
+        m.credential = Some(CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec![], own_hosts: Default::default() });
         m.note_layout = Some(serde_json::from_value::<NoteLayout>(serde_json::json!({"identity_keys": ["zammad-id"], "hash_key": "zammad-hash", "block_info": "zammad-article"})).unwrap());
         m.account_schema =
             Some(AccountSchema { fields: vec![SchemaField { id: "token".into(), label: "Token".into(), kind: FieldKind::Secret, required: true, default: None, help: None, fields: vec![], max_records: None, row_action: None }] });

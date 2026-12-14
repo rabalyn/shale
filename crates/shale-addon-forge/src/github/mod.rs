@@ -1,0 +1,330 @@
+//! The GitHub backend (FRG-108): GitHub's REST API as the plain types of the protocol. It sends `Accept: application/vnd.github+json` and `X-GitHub-Api-Version: 2022-11-28`
+//! on every request (`client`), lists issues without the pull requests GitHub mixes into them and pull requests from `/pulls`, pages by number (`page.rs`), sends the `ETag`
+//! it has with `If-None-Match` (FRG-107) and reads the CI state of a commit from its statuses and its check runs. GitHub's list of issues and of pull requests holds each
+//! item's body, so the details of a page come with it ([`Listed`]).
+
+mod map;
+
+use crate::account::Checked;
+use crate::backend::{Backend, Cx, Fetch, Listed};
+use crate::client::{encode, Reply};
+use crate::error::ForgeError;
+use crate::page::next_page;
+use map::Ctx;
+use serde_json::Value;
+use shale_source_protocol::{
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer,
+    ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
+};
+
+/// The GitHub backend: no state, everything it needs is in the [`Cx`].
+pub struct Github;
+
+/// The items per page of the comments (FRG-019: views take 30).
+const COMMENTS_PER_PAGE: u32 = 30;
+
+fn state_word(filter: ForgeStateFilter) -> &'static str {
+    match filter {
+        ForgeStateFilter::Closed => "closed",
+        ForgeStateFilter::All => "all",
+        ForgeStateFilter::Open | ForgeStateFilter::Unknown => "open",
+    }
+}
+
+/// The JSON array of an answer.
+fn array(reply: &Reply) -> Result<Vec<Value>, ForgeError> {
+    match reply.json()? {
+        Value::Array(a) => Ok(a),
+        _ => Err(ForgeError::Parse("a list was expected".into())),
+    }
+}
+
+/// The next page of an answer, by `Link` and the short page (FRG-019).
+fn next_of(reply: &Reply, page: u32, per_page: u32, raw: usize) -> Option<u32> {
+    next_page(page, per_page, raw, reply.header("link"), None)
+}
+
+fn number_id(id: &str) -> Result<&str, ForgeError> {
+    if !id.is_empty() && id.len() <= 12 && id.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(id)
+    } else {
+        Err(ForgeError::Setup("an issue or pull request is named by its number".into()))
+    }
+}
+
+fn sha_id(id: &str) -> Result<&str, ForgeError> {
+    if (4..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(id)
+    } else {
+        Err(ForgeError::Setup("a commit is named by its sha".into()))
+    }
+}
+
+/// Whether a list is asked of the search (the account's own items, a free text, labels of pull requests), which the list endpoints cannot narrow.
+fn wants_search(kind: ForgeItemKind, f: &ForgeListFilter) -> bool {
+    f.mine || f.assigned || f.review_requested || !f.query.trim().is_empty() || (kind == ForgeItemKind::Pull && !f.labels.is_empty())
+}
+
+/// The search text of a narrowed list of issues or pull requests of `repo`.
+fn search_text(repo: &str, kind: ForgeItemKind, f: &ForgeListFilter) -> String {
+    let mut q = vec![format!("repo:{repo}"), if kind == ForgeItemKind::Pull { "is:pr".to_string() } else { "is:issue".to_string() }];
+    match f.state {
+        ForgeStateFilter::Closed => q.push("is:closed".into()),
+        ForgeStateFilter::All => {}
+        ForgeStateFilter::Open | ForgeStateFilter::Unknown => q.push("is:open".into()),
+    }
+    for (on, term) in [(f.mine, "author:@me"), (f.assigned, "assignee:@me"), (f.review_requested && kind == ForgeItemKind::Pull, "review-requested:@me")] {
+        if on {
+            q.push(term.to_string());
+        }
+    }
+    q.extend(f.labels.iter().map(|l| format!("label:\"{}\"", l.replace('"', ""))));
+    let free: String = f.query.chars().filter(|c| !c.is_control()).collect();
+    if !free.trim().is_empty() {
+        q.push(free.trim().to_string());
+    }
+    q.join(" ")
+}
+
+/// Rows and details of the items of one page of issues, pull requests or a search; an item that cannot be read is a row of its own (FRG-015). `kind_of` says which kind an
+/// element is, `None` leaves it out (a pull request among the issues).
+fn rows(ctx: Ctx, page: u32, list: &[Value], kind_of: impl Fn(&Value) -> Option<ForgeItemKind>) -> (Vec<shale_source_protocol::ForgeItem>, Vec<ForgeItemDetail>) {
+    let (mut items, mut details) = (Vec::new(), Vec::new());
+    for (index, v) in list.iter().enumerate() {
+        let Some(kind) = kind_of(v) else { continue };
+        match map::item(ctx, v, kind) {
+            Ok(item) => {
+                items.push(item);
+                details.extend(map::detail(ctx, v, kind).ok());
+            }
+            Err(_) => items.push(map::unreadable(ctx, kind, page, index)),
+        }
+    }
+    (items, details)
+}
+
+fn fetched<T>(reply: &Reply, value: impl FnOnce() -> Result<T, ForgeError>) -> Result<Fetch<T>, ForgeError> {
+    if reply.not_modified() {
+        return Ok(Fetch::NotModified);
+    }
+    Ok(Fetch::Fresh { value: value()?, etag: reply.etag() })
+}
+
+/// A page of the search: the text, the page, and what the items belong to when the caller knows it (`repo`) or which kind only is wanted (`kind`).
+struct Search<'a> {
+    text: String,
+    page: u32,
+    per_page: u32,
+    repo: Option<&'a str>,
+    kind: Option<ForgeItemKind>,
+}
+
+impl Github {
+    fn search_page(&self, cx: &Cx, q: &Search, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
+        let Search { page, per_page, repo, kind, .. } = *q;
+        let reply = cx.get(&format!("/search/issues?q={}&per_page={per_page}&page={page}&sort=updated&order=desc", encode(&q.text)), etag)?;
+        fetched(&reply, || {
+            let v = reply.json()?;
+            let list = v.get("items").and_then(Value::as_array).ok_or_else(|| ForgeError::Parse("a search answer has no items".into()))?;
+            let mut items = Vec::new();
+            let mut details = Vec::new();
+            for (index, el) in list.iter().enumerate() {
+                let item_kind = if el.get("pull_request").is_some() { ForgeItemKind::Pull } else { ForgeItemKind::Issue };
+                let Some(item_repo) = repo.map(str::to_string).or_else(|| map::repo_of_url(el)) else { continue };
+                if kind.is_some_and(|k| k != item_kind) {
+                    continue;
+                }
+                let ctx = Ctx { account: &cx.account.id, repo: &item_repo };
+                match map::item(ctx, el, item_kind) {
+                    Ok(item) => {
+                        items.push(item);
+                        details.extend(map::detail(ctx, el, item_kind).ok());
+                    }
+                    Err(_) => items.push(map::unreadable(ctx, item_kind, page, index)),
+                }
+            }
+            let total = v.get("total_count").and_then(Value::as_u64);
+            let next_page = next_of(&reply, page, per_page, list.len());
+            Ok(Listed { answer: ForgeListAnswer { items, next_page, total, stale: false, fetched_at: String::new() }, details })
+        })
+    }
+
+    fn list_endpoint(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
+        let repo = cx.account.repo_path(&p.repo);
+        let (state, n, page) = (state_word(p.filter.state), p.per_page, p.page);
+        let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
+        let target = match p.kind {
+            ForgeItemKind::Issue => {
+                let labels = if p.filter.labels.is_empty() { String::new() } else { format!("&labels={}", p.filter.labels.iter().map(|l| encode(l)).collect::<Vec<_>>().join("%2C")) };
+                format!("/repos/{repo}/issues?state={state}&per_page={n}&page={page}&sort=updated&direction=desc{labels}")
+            }
+            ForgeItemKind::Pull => format!("/repos/{repo}/pulls?state={state}&per_page={n}&page={page}&sort=updated&direction=desc"),
+            _ => format!("/repos/{repo}/commits?per_page={n}&page={page}"),
+        };
+        let reply = cx.get(&target, etag)?;
+        fetched(&reply, || {
+            let list = array(&reply)?;
+            let (items, details) = match p.kind {
+                ForgeItemKind::Issue => rows(ctx, page, &list, |v| v.get("pull_request").is_none().then_some(ForgeItemKind::Issue)),
+                ForgeItemKind::Pull => rows(ctx, page, &list, |_| Some(ForgeItemKind::Pull)),
+                _ => (list.iter().enumerate().map(|(i, v)| map::commit_item(ctx, v).unwrap_or_else(|_| map::unreadable(ctx, ForgeItemKind::Commit, page, i))).collect(), vec![]),
+            };
+            let next_page = next_of(&reply, page, n, list.len());
+            Ok(Listed { answer: ForgeListAnswer { items, next_page, total: None, stale: false, fetched_at: String::new() }, details })
+        })
+    }
+
+    fn runs_as_list(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
+        let runs = ForgeRunsParams { account: p.account.clone(), repo: p.repo.clone(), branch: None, page: p.page };
+        Ok(match self.runs(cx, &runs, etag)? {
+            Fetch::NotModified => Fetch::NotModified,
+            Fetch::Fresh { value, etag } => {
+                let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
+                let items = value.runs.iter().map(|r| map::run_item(ctx, r)).collect();
+                Fetch::Fresh { value: Listed { answer: ForgeListAnswer { items, next_page: value.next_page, total: None, stale: false, fetched_at: String::new() }, details: vec![] }, etag }
+            }
+        })
+    }
+}
+
+impl Backend for Github {
+    fn repos(&self, cx: &Cx, p: &ForgeReposParams, etag: Option<&str>) -> Result<Fetch<ForgeReposAnswer>, ForgeError> {
+        if !cx.account.repos.is_empty() {
+            // the repositories the person follows, one request each; one that is gone is left out
+            let mut repos = Vec::new();
+            for name in cx.account.repos.iter().skip((p.page.saturating_sub(1) as usize) * 30).take(30) {
+                match cx.get(&format!("/repos/{}", cx.account.repo_path(name)), None) {
+                    Ok(reply) => repos.extend(map::repo(&p.account, &reply.json()?).ok()),
+                    Err(ForgeError::NotFound(_)) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            let next_page = (cx.account.repos.len() > p.page as usize * 30).then_some(p.page + 1);
+            return Ok(Fetch::Fresh { value: ForgeReposAnswer { repos, next_page }, etag: None });
+        }
+        let reply = cx.get(&format!("/user/repos?per_page=30&page={}&sort=updated", p.page), etag)?;
+        fetched(&reply, || {
+            let list = array(&reply)?;
+            let repos = list.iter().filter_map(|v| map::repo(&p.account, v).ok()).collect();
+            Ok(ForgeReposAnswer { repos, next_page: next_of(&reply, p.page, 30, list.len()) })
+        })
+    }
+
+    fn list(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
+        match p.kind {
+            ForgeItemKind::Issue | ForgeItemKind::Pull if wants_search(p.kind, &p.filter) => {
+                self.search_page(cx, &Search { text: search_text(&p.repo, p.kind, &p.filter), page: p.page, per_page: p.per_page, repo: Some(&p.repo), kind: Some(p.kind) }, etag)
+            }
+            ForgeItemKind::Issue | ForgeItemKind::Pull | ForgeItemKind::Commit => self.list_endpoint(cx, p, etag),
+            ForgeItemKind::Run => self.runs_as_list(cx, p, etag),
+            ForgeItemKind::Unknown => Err(ForgeError::Setup("a list of a kind this add-on does not know".into())),
+        }
+    }
+
+    fn detail(&self, cx: &Cx, p: &ForgeItemParams, etag: Option<&str>) -> Result<Fetch<ForgeItemDetail>, ForgeError> {
+        let repo = cx.account.repo_path(&p.repo);
+        let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
+        let (target, kind) = match p.kind {
+            ForgeItemKind::Issue => (format!("/repos/{repo}/issues/{}", number_id(&p.id)?), ForgeItemKind::Issue),
+            ForgeItemKind::Pull => (format!("/repos/{repo}/pulls/{}", number_id(&p.id)?), ForgeItemKind::Pull),
+            ForgeItemKind::Commit => (format!("/repos/{repo}/commits/{}", sha_id(&p.id)?), ForgeItemKind::Commit),
+            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is not built yet: the runs are listed.".into())),
+            ForgeItemKind::Unknown => return Err(ForgeError::Setup("an item of a kind this add-on does not know".into())),
+        };
+        let reply = cx.get(&target, etag)?;
+        fetched(&reply, || {
+            let v = reply.json()?;
+            let detail = if kind == ForgeItemKind::Commit { map::commit_detail(ctx, &v) } else { map::detail(ctx, &v, kind) };
+            detail.map_err(ForgeError::Parse)
+        })
+    }
+
+    fn comments(&self, cx: &Cx, p: &ForgeCommentsParams, etag: Option<&str>) -> Result<Fetch<ForgeCommentsAnswer>, ForgeError> {
+        let repo = cx.account.repo_path(&p.repo);
+        let target = match p.kind {
+            ForgeItemKind::Issue | ForgeItemKind::Pull => format!("/repos/{repo}/issues/{}/comments?per_page={COMMENTS_PER_PAGE}&page={}", number_id(&p.id)?, p.page),
+            ForgeItemKind::Commit => format!("/repos/{repo}/commits/{}/comments?per_page={COMMENTS_PER_PAGE}&page={}", sha_id(&p.id)?, p.page),
+            ForgeItemKind::Run | ForgeItemKind::Unknown => return Ok(Fetch::Fresh { value: ForgeCommentsAnswer::default(), etag: None }),
+        };
+        let reply = cx.get(&target, etag)?;
+        fetched(&reply, || {
+            let list = array(&reply)?;
+            let comments = list.iter().filter_map(|v| map::comment(v).ok()).collect();
+            Ok(ForgeCommentsAnswer { comments, next_page: next_of(&reply, p.page, COMMENTS_PER_PAGE, list.len()), stale: false, fetched_at: String::new() })
+        })
+    }
+
+    fn runs(&self, cx: &Cx, p: &ForgeRunsParams, etag: Option<&str>) -> Result<Fetch<ForgeRunsAnswer>, ForgeError> {
+        let repo = cx.account.repo_path(&p.repo);
+        let branch = p.branch.as_deref().filter(|b| !b.is_empty()).map(|b| format!("&branch={}", encode(b))).unwrap_or_default();
+        let reply = match cx.get(&format!("/repos/{repo}/actions/runs?per_page=30&page={}{branch}", p.page), etag) {
+            Ok(reply) => reply,
+            // a repository without Actions (or a token that cannot see them) has no runs, not an error (FRG-021)
+            Err(ForgeError::NotFound(_)) => return Ok(Fetch::Fresh { value: ForgeRunsAnswer::default(), etag: None }),
+            Err(e) => return Err(e),
+        };
+        fetched(&reply, || {
+            let v = reply.json()?;
+            let list = v.get("workflow_runs").and_then(Value::as_array).ok_or_else(|| ForgeError::Parse("a runs answer has no workflow_runs".into()))?;
+            let runs = list.iter().filter_map(|r| map::run(r).ok()).collect();
+            Ok(ForgeRunsAnswer { runs, next_page: next_of(&reply, p.page, 30, list.len()), stale: false, fetched_at: String::new() })
+        })
+    }
+
+    fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, _etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {
+        let repo = cx.account.repo_path(&p.repo);
+        let sha = sha_id(&p.sha)?;
+        let mut statuses = Vec::new();
+        let combined = cx.get(&format!("/repos/{repo}/commits/{sha}/status"), None)?.json()?;
+        for s in combined.get("statuses").and_then(Value::as_array).into_iter().flatten() {
+            statuses.extend(map::status(crate::parse::text(s, "context"), map::ci_of_status(crate::parse::text(s, "state")), crate::parse::text(s, "description"), crate::parse::text(s, "target_url")));
+        }
+        // a token that cannot read check runs has the statuses alone
+        match cx.get(&format!("/repos/{repo}/commits/{sha}/check-runs?per_page=100"), None) {
+            Ok(reply) => {
+                let v = reply.json()?;
+                for c in v.get("check_runs").and_then(Value::as_array).into_iter().flatten() {
+                    let ci = map::ci_of_run(crate::parse::text(c, "status"), crate::parse::text(c, "conclusion"));
+                    statuses.extend(map::status(crate::parse::text(c, "name"), ci, "", crate::parse::text(c, "html_url")));
+                }
+            }
+            Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
+            Err(e) => return Err(e),
+        }
+        statuses.truncate(shale_source_protocol::MAX_FORGE_PAGE);
+        let state = map::combined(&statuses);
+        Ok(Fetch::Fresh { value: ForgeStatusesAnswer { state, statuses, stale: false, fetched_at: String::new() }, etag: None })
+    }
+
+    fn search(&self, cx: &Cx, p: &ForgeSearchParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
+        let kind_term = match p.kind {
+            Some(ForgeItemKind::Issue) => " is:issue",
+            Some(ForgeItemKind::Pull) => " is:pr",
+            _ => "",
+        };
+        let q: String = p.query.chars().filter(|c| !c.is_control()).collect();
+        let kind = p.kind.filter(|k| matches!(k, ForgeItemKind::Issue | ForgeItemKind::Pull));
+        self.search_page(cx, &Search { text: format!("{}{kind_term}", q.trim()), page: p.page, per_page: 30, repo: None, kind }, etag)
+    }
+
+    fn act(&self, _cx: &Cx, _action: &ForgeAction) -> Result<ForgeActResult, ForgeError> {
+        Err(ForgeError::NotBuilt("Writing to GitHub is not built yet: this version of the add-on only reads.".into()))
+    }
+
+    fn check(&self, cx: &Cx) -> Result<Checked, ForgeError> {
+        let v = cx.get("/user", None)?.json()?;
+        let login = crate::sanitize::line(crate::parse::text(&v, "login"), 256);
+        let name = crate::sanitize::line(crate::parse::text(&v, "name"), 256);
+        if login.is_empty() {
+            return Err(ForgeError::Parse("no user in the answer of /user".into()));
+        }
+        let who = if name.is_empty() { login.clone() } else { format!("{name} ({login})") };
+        let mut lines = vec![format!("Signed in to GitHub as {who}."), format!("Shale talks to the GitHub REST API, version {}.", crate::client::GITHUB_API_VERSION)];
+        lines.push(if cx.account.write { "Shale may write with this account when you confirm it; the token needs write scopes for that.".into() } else { "Shale only reads with this account.".into() });
+        Ok(Checked { login, name, lines })
+    }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;
