@@ -265,7 +265,6 @@ biblatex = { path = "vendor/biblatex-0.12.0" }
 brotli = { path = "vendor/brotli-8.0.4" }
 # the CSL reader of hayagriva with quick-xml 0.41 for 0.38.4, which RUSTSEC-2026-0194 and RUSTSEC-2026-0195 hit (#646)
 citationberg = { path = "vendor/citationberg-0.7.0" }
-fearless_simd_07 = { path = "vendor/fearless_simd-0.7.0", package = "fearless_simd" }
 fearless_simd_12 = { path = "vendor/fearless_simd-1.2.0", package = "fearless_simd" }
 # the proc macros of fearless_simd that vello_cpu and vello_common 0.4 call (the one crate that came new with hayro 0.10, #1278)
 fearless_simd_macros = { path = "vendor/fearless_simd_macros-0.1.0" }
