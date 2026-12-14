@@ -24,7 +24,10 @@ fn thesis_set_in(language: Language) -> SetInfo {
     .unwrap();
     let meta = SetMeta { name: "Thesis".into(), version: None, imported_at: "2026-11-25".into(), source: Source::Local { path: "x".into() }, logo_file: None, catalogue: None, packages: vec![], accent: None };
     let settings = SetSettings { language, ..SetSettings::default() };
-    SetInfo { id: "thesis".into(), dir: std::env::temp_dir().join("shale-thesis-test-set-never-read"), meta, settings, kinds: vec![("book".into(), kind)], problems: vec![], logo: LogoStatus::NotNeeded, department_logo: None }
+    // the helper stages the folders of the set into its compile: a set with an empty `tex/` (the thesis class is the one of TeX Live)
+    let dir = super::sets_env_tests::mounted_root().join("thesis-test-set");
+    std::fs::create_dir_all(dir.join("tex")).unwrap();
+    SetInfo { id: "thesis".into(), dir, meta, settings, kinds: vec![("book".into(), kind)], problems: vec![], logo: LogoStatus::NotNeeded, department_logo: None }
 }
 
 /// What the PDF text of the sample thesis (squashed) says, whatever the class: the numbers per

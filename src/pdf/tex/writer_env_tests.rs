@@ -353,16 +353,10 @@ fn tex_env_media_cards_emoji_tags_and_quotes_compile_with_their_look() {
 fn font_test_set() -> SetInfo {
     let kind = KindManifest::parse("name = \"Article\"\nmapping = \"article\"\nclass = \"scrartcl\"\n[[fields]]\nkey = \"title\"\ncommand = \"title\"\nrequired = true\n[[fields]]\nkey = \"author\"\ncommand = \"author\"\n").unwrap();
     let meta = SetMeta { name: "Fonts".into(), version: None, imported_at: "2026-11-24".into(), source: Source::Local { path: "x".into() }, logo_file: None, catalogue: None, packages: vec![], accent: None };
-    SetInfo {
-        id: "fonts".into(),
-        dir: std::env::temp_dir().join("shale-font-test-set-never-read"),
-        meta,
-        settings: SetSettings::default(),
-        kinds: vec![("article".into(), kind)],
-        problems: vec![],
-        logo: LogoStatus::NotNeeded,
-        department_logo: None,
-    }
+    // the helper stages the folders of the set into its compile: a set with an empty `tex/`
+    let dir = super::sets_env_tests::mounted_root().join("font-test-set");
+    std::fs::create_dir_all(dir.join("tex")).unwrap();
+    SetInfo { id: "fonts".into(), dir, meta, settings: SetSettings::default(), kinds: vec![("article".into(), kind)], problems: vec![], logo: LogoStatus::NotNeeded, department_logo: None }
 }
 
 /// A vault with Liberation Serif in its `fonts/` (the font of `assets/fonts/`, with its licence file beside it),

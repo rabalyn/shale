@@ -8,7 +8,7 @@
 //!
 //! The names start with `tex_env`, so the filter of `.forgejo/scripts/env-tests.sh` (`cargo test -- --ignored tex_env`) runs them with the host's. Each
 //! test folder holds `in`, `out`, `scratch` and `bin`; `tex-env.sh exec` mounts the whole folder at the same path, takes the machine-wide lock of the
-//! stacks itself, and passes `TEXINPUTS`, `BIBINPUTS` and `openout_any` on.
+//! stacks itself, and passes `TEXINPUTS`, `BIBINPUTS`, `openout_any` and `max_print_line` on.
 
 #![cfg(unix)]
 

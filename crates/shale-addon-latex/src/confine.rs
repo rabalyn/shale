@@ -100,7 +100,7 @@ fn shared_cache(sources: &[PathBuf]) -> Option<PathBuf> {
 
 /// Prepare a compile in `work` (the scratch folder): the private font cache (a copy of the cache of this TeX, which stays as it is) and the temporary
 /// folder. The environment of the programs: where the private cache is, `openout_any=p` (a document writes only into its own folder, not into a
-/// parent or a dot file), and the template search paths `inputs` for `TEXINPUTS` and `bib` for `BIBINPUTS`.
+/// parent or a dot file), `max_print_line` (a log line is never broken), and the template search paths `inputs` for `TEXINPUTS` and `bib` for `BIBINPUTS`.
 pub fn prepare(programs: &dyn Programs, work: &Path, opts: &LatexOptions, inputs: OsString, bib: OsString, cancel: &AtomicBool) -> std::io::Result<Vec<(OsString, OsString)>> {
     let private = work.join("texmf-var");
     std::fs::create_dir_all(&private)?;
@@ -116,6 +116,8 @@ pub fn prepare(programs: &dyn Programs, work: &Path, opts: &LatexOptions, inputs
         (name("TEXINPUTS"), inputs),
         (name("BIBINPUTS"), bib),
         (name("openout_any"), name("p")),
+        // TeX breaks the lines of its log at 79 characters, and a file name of a long path would end up in two lines: the file and line of an error would be lost
+        (name("max_print_line"), name("10000")),
         (name("TEXMFVAR"), private.clone().into_os_string()),
         (name("TEXMFCACHE"), private.into_os_string()),
         (name("TMPDIR"), temp.clone().into_os_string()),

@@ -28,9 +28,10 @@ use std::time::{Duration, Instant};
 const WATCHED: [&str; 6] = ["toc", "lof", "lot", "out", "nav", "snm"];
 
 /// The arguments of every LuaLaTeX run: nothing stops for input, the first error stops the run, errors carry `file:line`, and no program can be started
-/// from the document.
+/// from the document. The file is named with its folder (`./main.tex`): TeX does not search for it, so it is the copy in the scratch folder that is read (the input folder is on
+/// `TEXINPUTS` before the working folder, and has a `main.tex` of its own, which the retry without a missing font, TEX-057, did not change).
 pub fn lualatex_args(main_tex: &str) -> Vec<String> {
-    ["-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-no-shell-escape", main_tex].map(String::from).to_vec()
+    ["-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-no-shell-escape"].into_iter().map(String::from).chain([format!("./{main_tex}")]).collect()
 }
 
 /// The text with every control character a space, at most `max` characters: what the host gets is the add-on's text (`remote_text`, EXT-017) and it

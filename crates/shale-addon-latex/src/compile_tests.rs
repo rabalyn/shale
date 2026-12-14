@@ -68,7 +68,7 @@ fn ext_277_one_good_run_makes_out_pdf_and_main_log_and_says_runs_and_pages() {
     assert_eq!(std::fs::read_to_string(s.d.join("out").join(LOG_FILE)).unwrap(), GOOD_LOG);
     assert_eq!(fake.programs(), ["lualatex"]);
     let call = fake.calls().into_iter().find(|c| c.program == "lualatex").unwrap();
-    assert_eq!(call.args, ["-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-no-shell-escape", "main.tex"]);
+    assert_eq!(call.args, ["-interaction=nonstopmode", "-halt-on-error", "-file-line-error", "-no-shell-escape", "./main.tex"]);
     assert_eq!(call.dir, s.d.join("scratch"), "the compile runs in the scratch folder next to the output folder");
     assert_eq!(std::fs::read_to_string(s.d.join("scratch").join("main.tex")).unwrap(), "\\documentclass{article}\n", "main.tex was copied");
 }
@@ -97,6 +97,7 @@ fn ext_277_the_programs_get_the_search_paths_and_a_private_cache_in_the_scratch_
     assert_eq!(call.var("TEXINPUTS").unwrap(), crate::folder::tex_inputs(&s.d.join("in")).unwrap().to_string_lossy());
     assert_eq!(call.var("BIBINPUTS").unwrap(), crate::folder::bib_inputs(&s.d.join("in")).unwrap().to_string_lossy());
     assert_eq!(call.var("openout_any").as_deref(), Some("p"));
+    assert_eq!(call.var("max_print_line").as_deref(), Some("10000"), "a log line with a long path is not broken in two");
     for name in ["TEXMFVAR", "TEXMFCACHE"] {
         assert_eq!(call.var(name).unwrap(), scratch.join("texmf-var").to_string_lossy(), "{name}");
     }
