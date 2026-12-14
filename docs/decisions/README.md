@@ -148,4 +148,4 @@ basis for the specs and ADRs.
 - **The lead's first draft** said rename at least handled path links. The second reviewer showed
   that it matches them but rewrites them wrongly (it drops the folder and picks links by name).
   That changed VAULT-013 into a documented defect.
-| [0078](0078-latex-engine-addon.md) | The LaTeX compile and the LaTeX templates move into the engine add-on `shale-addon-latex` (accepted 2026-12-13): the writer stays in the host, Shale downloads and the helper parses, the sandbox is kept in process, not installed by default (to confirm), Typst's templates follow in #1310 (#1239) | Accepted |
+| [0078](0078-latex-engine-addon.md) | The LaTeX compile and the LaTeX templates move into the engine add-on `shale-addon-latex` (accepted 2026-12-13): the writer stays in the host, Shale downloads and the helper parses, the sandbox is kept in process, not installed by default (confirmed by the owner 2026-12-14, with the rule that Shale never depends on the SDK), Typst's templates follow in #1310 (#1239) | Accepted |
