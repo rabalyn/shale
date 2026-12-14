@@ -280,3 +280,28 @@ fn data_008_a_text_file_that_is_utf8_with_a_bad_byte_is_not_text_and_a_windows_1
     let genuine = Charset::Windows1252.encode_single("Größe, Übergröße, Äpfel und mehr\n").unwrap();
     assert_eq!(doc(&genuine).charset, Charset::Windows1252);
 }
+
+// spec: DATA-008, EDIT-308, DEV-130
+#[test]
+fn edit_308_a_utf8_note_costs_no_detection_and_no_encode_and_a_windows_1252_note_exactly_one_of_each() {
+    use crate::encoding::{calls, reset_calls};
+    let (plain, other) = (test_dir::TestDir::new("calls-utf8"), test_dir::TestDir::new("calls-1252"));
+    std::fs::write(plain.join("U.md"), "# Größe\n\nÜber Äpfel\n").unwrap();
+    std::fs::write(other.join("W.md"), Charset::Windows1252.encode_single("# Größe\n\nÜber Äpfel\n").unwrap()).unwrap();
+    let rel = Path::new("U.md");
+    // UTF-8: open, save and edit with no detection and no encoder
+    reset_calls();
+    let mut v = Vault::open(&plain).unwrap();
+    let base = Stamp::of(&v.notes[rel].text);
+    assert!(matches!(v.save_checked(rel, "# Größe\n\nneu\n", base).unwrap(), Saved::Written(_)));
+    assert!(v.edit_note(rel, |t| Some(format!("{t}mehr\n"))).unwrap());
+    assert_eq!(calls(), (0, 0), "a UTF-8 note is never detected and never encoded");
+    // Windows-1252: one detection when it is read, one encode when it is saved
+    reset_calls();
+    let mut v = Vault::open(&other).unwrap();
+    let rel = Path::new("W.md");
+    assert_eq!((calls(), v.note_charset(rel)), ((1, 0), Some(Charset::Windows1252)));
+    let base = Stamp::of(&v.notes[rel].text);
+    assert!(matches!(v.save_checked(rel, "# Größe\n\nneu, Äpfel\n", base).unwrap(), Saved::Written(_)));
+    assert_eq!(calls(), (1, 1), "the save does not detect again and encodes once, the stamp included");
+}

@@ -175,6 +175,24 @@ fn tables() -> &'static [[char; 128]; 7] {
     })
 }
 
+/// How often the detector (`detect_single`) and the single-byte encoder ran on this thread (DEV-130: counted work, never time): a UTF-8 note must
+/// cost neither.
+#[cfg(test)]
+thread_local! {
+    static CALLS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The detections and the encodes of this thread since the last [`reset_calls`].
+#[cfg(test)]
+pub(crate) fn calls() -> (usize, usize) {
+    CALLS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_calls() {
+    CALLS.with(|c| c.set((0, 0)));
+}
+
 impl Charset {
     /// The single-byte or UTF set a charset label of a mail or page names (`iso-8859-2`, `cp1251`, …), in any case.
     pub fn from_label(label: &str) -> Option<Charset> {
@@ -229,6 +247,8 @@ impl Charset {
 
     /// The bytes of `text` in a single-byte set, or the first character the set cannot hold.
     pub fn encode_single(self, text: &str) -> Result<Vec<u8>, char> {
+        #[cfg(test)]
+        CALLS.with(|c| c.set((c.get().0, c.get().1 + 1)));
         let high = if self.is_single_byte() { self.high() } else { Charset::Windows1252.high() };
         text.chars().map(|c| if c.is_ascii() { Ok(c as u8) } else { high.iter().position(|h| *h == c).map(|i| 0x80 + i as u8).ok_or(c) }).collect()
     }
@@ -277,6 +297,8 @@ impl Charset {
 
     /// The single-byte set that reads `bytes` best: each set is scored over the first 64 KiB, and Windows-1252 wins a tie.
     pub fn detect_single(bytes: &[u8]) -> Charset {
+        #[cfg(test)]
+        CALLS.with(|c| c.set((c.get().0 + 1, c.get().1)));
         let sample = &bytes[..bytes.len().min(SAMPLE)];
         let mut best = (Charset::Windows1252, i64::MIN);
         for set in SINGLE {

@@ -237,11 +237,14 @@ pub enum Saved {
 /// The text of the bytes of a note (DATA-008, EDIT-308, ADR-0078): UTF-8 as it is; bytes that are not UTF-8 as the single-byte set that fits
 /// them (`Charset::detect_single`), which is then the note's encoding. Not read, as before: NUL bytes, UTF-16, UTF-32, a file over 2 MiB, and
 /// control or invisible characters in what the set makes of them.
-pub fn decode_note(bytes: &[u8]) -> Result<(String, Option<Charset>), String> {
+pub fn decode_note(bytes: Vec<u8>) -> Result<(String, Option<Charset>), String> {
     use crate::text_view::file::{is_inert_char, MAX_BYTES, SNIFF_BYTES};
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return Ok((text.to_string(), None));
-    }
+    // UTF-8 costs nothing more than the check: the bytes become the text, with no copy and no detection
+    let bytes = match String::from_utf8(bytes) {
+        Ok(text) => return Ok((text, None)),
+        Err(e) => e.into_bytes(),
+    };
+    let bytes = &bytes[..];
     let binary = bytes.len() > MAX_BYTES || bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) || bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
     if binary {
         return Err("not valid UTF-8 text".to_string());
@@ -261,14 +264,15 @@ pub fn decode_note(bytes: &[u8]) -> Result<(String, Option<Charset>), String> {
 /// A note file as text, and its encoding when it is not UTF-8 (see [`decode_note`]); the error says which file.
 pub fn read_note_file(abs: &Path) -> io::Result<(String, Option<Charset>)> {
     let bytes = fsutil::read(abs)?;
-    decode_note(&bytes).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", abs.display())))
+    decode_note(bytes).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", abs.display())))
 }
 
 /// The bytes of the note text `text` in the note's encoding: a character that the encoding cannot hold fails the write, naming it and its line,
 /// so a file is never written with two encodings (EDIT-308).
-pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<Vec<u8>> {
-    let Some(set) = charset else { return Ok(text.as_bytes().to_vec()) };
-    set.encode_single(text).map_err(|c| {
+pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<std::borrow::Cow<'_, [u8]>> {
+    // UTF-8: the text's own bytes, no encode pass and no buffer
+    let Some(set) = charset else { return Ok(std::borrow::Cow::Borrowed(text.as_bytes())) };
+    set.encode_single(text).map(std::borrow::Cow::Owned).map_err(|c| {
         let line = text[..text.find(c).unwrap_or(0)].matches('\n').count() + 1;
         io::Error::new(io::ErrorKind::InvalidData, format!("“{c}” (line {line}) is not in {}", set.name()))
     })
@@ -281,7 +285,10 @@ pub fn encode_note(text: &str, charset: Option<Charset>) -> io::Result<Vec<u8>> 
 // - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): `sinks/new_note.rs` (after-create properties),
 //   `contacts/engine.rs`, `addons/layout_note/write.rs`, `chat/archive/purge.rs` (copies in the trash), the add-on migrations that read notes as text;
 // - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
-//   deleted note (a new file at a free name from the text of git), the trash;
+//   deleted note (the blob's own bytes, a new file at a free name), the trash;
+// - history (SYNC-038 to SYNC-043): a version is read as bytes and decoded by `decode_note`, damaged UTF-8 included, in the panel, the comparison, the
+//   copy and the restore of an older version (which goes through `save_note` or `save_checked`, so the note keeps its encoding); a version that cannot be
+//   decoded is not shown or restored as text;
 // - new files only (`create_new*`): note creation, templates, imports, the clipper, recovery, add-on and chat archives; and files that are no notes (state,
 //   settings, manifests, pictures, exports).
 /// Write the note text `text` over the file `abs` in `charset` through the safe write: the one write of an existing note's text for code
@@ -2083,15 +2090,18 @@ impl Vault {
         let disk = Self::read_disk(&abs)?;
         // a note that is not UTF-8 is written in its own encoding, whoever writes it: the stamps of a note are over its text (EDIT-308)
         let charset = self.note_charset(rel);
-        let disk_text = disk.as_deref().and_then(|b| if charset.is_some() { decode_note(b).ok().map(|(t, _)| t) } else { std::str::from_utf8(b).ok().map(str::to_string) });
-        let mine = encode_note(text, charset)?;
-        if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), disk_text.as_deref()), (text, &mine[..]), base)? {
+        let disk_text: Option<std::borrow::Cow<str>> = disk.as_deref().and_then(|b| match charset {
+            Some(set) => Some(std::borrow::Cow::Owned(set.decode_single(b))),
+            None => std::str::from_utf8(b).ok().map(std::borrow::Cow::Borrowed),
+        });
+        let mine = || encode_note(text, charset);
+        if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), disk_text.as_deref()), text, &mine, base)? {
             return Ok(conflict);
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
         let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(rel, text, disk_text.as_deref(), crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
-        let bytes = if stamped.is_some() { encode_note(text, charset)? } else { mine };
+        let bytes = encode_note(text, charset)?;
         self.write_if_changed(&abs, disk.as_deref(), &bytes)?;
         self.index_written(rel, text);
         Ok(Saved::Written(Stamp::of(text)))
@@ -2103,7 +2113,7 @@ impl Vault {
     pub fn convert_note_to_utf8(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<PathBuf> {
         let abs = self.abs_checked(rel)?;
         let bytes = fsutil::read(&abs)?;
-        let (on_disk, charset) = decode_note(&bytes).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
+        let (on_disk, charset) = decode_note(bytes.clone()).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
         let Some(set) = charset else { return Err(io::Error::other("it is UTF-8 already")) };
         if Stamp::of(&on_disk) != base {
             return Err(io::Error::other("it was changed on disk since it was opened"));
@@ -2128,7 +2138,7 @@ impl Vault {
     pub fn save_bytes_checked(&mut self, rel: &Path, bytes: &[u8], base: Stamp) -> io::Result<Saved> {
         let abs = self.abs_checked(rel)?;
         let disk = Self::read_disk(&abs)?;
-        if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), None), ("", bytes), base)? {
+        if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), None), "", &|| Ok(std::borrow::Cow::Borrowed(bytes)), base)? {
             return Ok(conflict);
         }
         self.write_if_changed(&abs, disk.as_deref(), bytes)?;
@@ -2148,16 +2158,16 @@ impl Vault {
     /// A file changed by another program since `base` (and not already holding what is being saved) is a conflict: what is saved goes to a
     /// copy. `disk` is the file's bytes and its text when it has one (stamped over the text, else over the bytes); `mine` is the text being
     /// saved and its bytes.
-    fn check_conflict(&mut self, rel: &Path, disk: (Option<&[u8]>, Option<&str>), mine: (&str, &[u8]), base: Stamp) -> io::Result<Option<Saved>> {
+    fn check_conflict<'a>(&mut self, rel: &Path, disk: (Option<&[u8]>, Option<&str>), text: &str, mine: &dyn Fn() -> io::Result<std::borrow::Cow<'a, [u8]>>, base: Stamp) -> io::Result<Option<Saved>> {
         let (Some(on_disk), disk_text) = disk else { return Ok(None) };
         let (stamp, same) = match disk_text {
-            Some(t) => (Stamp::of(t), t == mine.0),
-            None => (Stamp::of_bytes(on_disk), on_disk == mine.1),
+            Some(t) => (Stamp::of(t), t == text),
+            None => (Stamp::of_bytes(on_disk), on_disk == &*mine()?),
         };
         if stamp == base || same {
             return Ok(None);
         }
-        let copy = write_conflict_copy(&self.root, rel, mine.1)?;
+        let copy = write_conflict_copy(&self.root, rel, &mine()?)?;
         let theirs = disk_text.map(str::to_string).ok_or_else(|| "it is not readable text".to_string());
         self.rescan();
         Ok(Some(Saved::Conflict { copy, theirs }))

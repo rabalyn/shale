@@ -538,17 +538,31 @@ impl ShaleApp {
                     ch.open_folds.clear();
                 }
             }
-            (Query::Content { then, .. }, Answer::Text(bytes)) => self.history_use_text(then, bytes),
-            (Query::DeletedContent(d), Answer::Text(bytes)) => self.history_use_text(Use::RestoreDeleted(d), bytes),
+            (Query::Content { then, path, .. }, Answer::Text(bytes)) => self.history_use_text(then, bytes, &path),
+            (Query::DeletedContent(d), Answer::Text(bytes)) => {
+                let path = d.path.clone();
+                self.history_use_text(Use::RestoreDeleted(d), bytes, &path)
+            }
             _ => {}
         }
     }
 
+    /// [`ShaleApp::history_use_text`] for the tests.
+    #[cfg(test)]
+    fn history_use_text_for_test(&mut self, what: Use, bytes: Vec<u8>, path: &Path) {
+        self.history_use_text(what, bytes, path);
+    }
+
     /// A text read from the history arrived: copy it, show it or put it back.
-    fn history_use_text(&mut self, what: Use, bytes: Vec<u8>) {
-        let Ok(text) = String::from_utf8(bytes) else {
-            self.toast("That version is not text, so it can't be shown or restored");
-            return;
+    fn history_use_text(&mut self, what: Use, bytes: Vec<u8>, path: &Path) {
+        // a note's version is decoded as the vault decodes a note (a version in Windows-1252 is text, damaged UTF-8 and NUL bytes are not, DATA-008)
+        let decoded = if crate::vault::kind_of(path) == crate::vault::FileKind::Note { crate::vault::decode_note(bytes.clone()).map(|(t, _)| t) } else { String::from_utf8(bytes.clone()).map_err(|_| "it is not text".to_string()) };
+        let text = match decoded {
+            Ok(text) => text,
+            Err(why) => {
+                self.toast(format!("This version cannot be read ({why}), so it can't be shown or restored"));
+                return;
+            }
         };
         match what {
             Use::Copy => match self.ctx.clone() {
@@ -560,7 +574,7 @@ impl ShaleApp {
             },
             Use::View(title) => self.history.changes.alone = Some((title, text)),
             Use::Restore { rel, commit } => self.history_apply_restore(&rel, &commit, text),
-            Use::RestoreDeleted(d) => self.history_apply_restore_deleted(&d, text),
+            Use::RestoreDeleted(d) => self.history_apply_restore_deleted(&d, &bytes),
         }
     }
 
@@ -686,7 +700,12 @@ impl ShaleApp {
             self.drawings.get(rel).is_some_and(|d| !d.dirty)
         } else {
             let Some(v) = self.vault.as_mut() else { return };
-            let base = crate::fsutil::read(v.abs(rel)).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default();
+            // the stamp of a note is over its text, in whatever encoding the file is
+            let base = if crate::vault::kind_of(rel) == crate::vault::FileKind::Note {
+                crate::vault::read_note_file(&v.abs(rel)).map(|(t, _)| crate::vault::Stamp::of(&t)).unwrap_or_default()
+            } else {
+                crate::fsutil::read(v.abs(rel)).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default()
+            };
             match v.save_checked(rel, &text, base) {
                 Ok(crate::vault::Saved::Written(_)) => true,
                 Ok(crate::vault::Saved::Conflict { .. }) => false,
@@ -709,12 +728,12 @@ impl ShaleApp {
     }
 
     /// Write a deleted note back (SYNC-040): at its path, or at a free name when that is taken.
-    fn history_apply_restore_deleted(&mut self, d: &Deleted, text: String) {
+    fn history_apply_restore_deleted(&mut self, d: &Deleted, original: &[u8]) {
         let Some(_tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
         let target = if v.abs(&d.path).symlink_metadata().is_ok() { history::restored_name(&d.path, |p| v.abs(p).symlink_metadata().is_ok()) } else { d.path.clone() };
         let abs = v.abs(&target);
-        let written = abs.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::fsutil::create_new(&abs, text.as_bytes()));
+        let written = abs.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::fsutil::create_new(&abs, original));
         if let Err(e) = written {
             self.toast(format!("Could not restore “{}”: {e}", rel_to_string(&d.path)));
             return;

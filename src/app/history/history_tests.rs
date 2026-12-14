@@ -787,3 +787,61 @@ fn dev_055_the_history_read_is_a_busy_job_until_its_answer_is_taken() {
     assert!(t.app.history.query.is_none());
     assert!(t.app.busy_jobs().is_empty(), "{:?}", t.app.busy_jobs());
 }
+
+// spec: SYNC-040, SYNC-038, SYNC-039, DATA-008, EDIT-308
+#[test]
+fn a_windows_1252_note_deleted_comes_back_byte_identical_and_an_old_version_of_it_is_shown_and_restored_in_windows_1252() {
+    use crate::encoding::Charset::Windows1252;
+    let _clock = crate::time::pin_now(1_795_000_000);
+    let mut t = setup("history-1252", false);
+    let original = Windows1252.encode_single("# Café\n\nIl était “là”, 5 € – déjà.\n").unwrap();
+    std::fs::write(t.vault.join("Old.md"), &original).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.open(Path::new("Old.md"), false);
+    assert_eq!(t.app.notes[Path::new("Old.md")].text, "# Café\n\nIl était “là”, 5 € – déjà.\n");
+    // an edit: a second version, saved in Windows-1252
+    t.at(2_000);
+    t.type_into("Old.md", "# Café\n\nNeu, Äpfel – ok.\n");
+    t.settle();
+    let versions = t.versions("Old.md");
+    let first = versions.last().unwrap().clone();
+    // the oldest version is shown as text, in the panel's own view
+    t.app.history_view_version(&first);
+    t.settle();
+    let (_, shown) = t.app.history.changes.alone.clone().unwrap();
+    assert_eq!(shown, "# Café\n\nIl était “là”, 5 € – déjà.\n", "the old version is read as Windows-1252");
+    // restoring it writes it in Windows-1252 again (the chokepoint), not as UTF-8
+    t.app.history_restore_version(Path::new("Old.md"), &first);
+    t.settle();
+    let disk = std::fs::read(t.vault.join("Old.md")).unwrap();
+    assert!(std::str::from_utf8(&disk).is_err(), "still Windows-1252");
+    assert_eq!(crate::note_props::unstamped(&Windows1252.decode_single(&disk)), "# Café\n\nIl était “là”, 5 € – déjà.\n");
+    // deleted and restored: the blob's own bytes
+    std::fs::write(t.vault.join("Gone.md"), &original).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.at(3_000);
+    t.app.history.note_saved(Path::new("Gone.md"));
+    t.settle();
+    t.app.trash(Path::new("Gone.md"));
+    t.settle();
+    assert!(!t.vault.join("Gone.md").exists());
+    t.app.open_history_deleted();
+    t.settle();
+    let gone = t.app.history.deleted.list.iter().find(|d| d.path == Path::new("Gone.md")).cloned().expect("listed as deleted");
+    t.app.history_restore_deleted(&gone);
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("Gone.md")).unwrap(), original, "byte-identical");
+}
+
+// spec: SYNC-039, DATA-008
+#[test]
+fn a_version_that_cannot_be_decoded_is_not_shown_or_restored() {
+    let mut t = setup("history-damaged", false);
+    let damaged = [&"# Größe Über ".as_bytes()[..], &[0xff][..], " Äpfel\n".as_bytes()].concat();
+    t.app.history_use_text_for_test(Use::View("v".into()), damaged.clone(), Path::new("Old.md"));
+    assert!(t.app.history.changes.alone.is_none() && t.toasted("cannot be read"), "{:?}", t.app.toasts);
+    t.app.toasts.clear();
+    t.app.history_use_text_for_test(Use::View("v".into()), b"a\0b".to_vec(), Path::new("Old.md"));
+    assert!(t.app.history.changes.alone.is_none() && t.toasted("cannot be read"));
+}
