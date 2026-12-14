@@ -403,7 +403,7 @@ mod tests {
             families: vec![],
             capabilities: Capabilities::default(),
             settings_schema: None,
-            actions: vec![Action { id: "a".into(), label: "A".into(), applies_to: Default::default(), params_schema: None, destructive: false, undoable: false }],
+            actions: vec![Action { id: "a".into(), label: "A".into(), applies_to: Default::default(), params_schema: None, destructive: false, undoable: false, account: false }],
             targets: vec![],
             link_assist: Some("mail".into()),
             search_prefix: None,

@@ -220,6 +220,7 @@ fn zam_002_the_check_the_example_queries_and_the_preview_are_actions_that_answer
     let examples = w.invoke("examples", json!({})).unwrap();
     assert_eq!(examples["examples"].as_array().unwrap().len(), 7);
     assert!(examples["examples"].as_array().unwrap().iter().any(|e| e["text"] == "owner.login:\"julia\""));
+    assert_eq!((examples["records"]["list"].as_str(), &examples["records"]["items"]), (Some("queries"), &examples["examples"]), "the host's button puts these records into the list of queries");
     let preview = w.invoke("preview", json!({"text": "tags:vpn"})).unwrap();
     assert_eq!(preview["total"], 4);
     assert_eq!(preview["titles"], json!(["Ticket 3 about printers", "Ticket 6 about printers", "Ticket 9 about printers", "Ticket 12 about printers"]));

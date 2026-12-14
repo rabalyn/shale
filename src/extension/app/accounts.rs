@@ -262,6 +262,17 @@ impl AddonsApp {
         Some((form.addon.clone(), invoke, asked))
     }
 
+    /// The request that a press of the button of account action `action` makes for the open form (EXT-104, #1101): the add-on's id and the `invoke`
+    /// of the manifest action (one with `account` set) with the account's record as the form holds it now (never a secret). None: no form, or no
+    /// such account action.
+    pub fn action_request(&self, action: &str) -> Option<(String, InvokeParams)> {
+        let form = self.form.as_ref()?;
+        let manifest = self.manifest(&form.addon)?;
+        manifest.actions.iter().find(|a| a.account && a.id == action)?;
+        let record = super::target::record_of(&accounts::logins::resolve(&form.account, &self.logins), Some(&manifest));
+        Some((form.addon.clone(), InvokeParams { account: form.account.id.clone(), action: action.to_string(), items: vec![], params: json!({}), record: Some(record) }))
+    }
+
     /// A form for a new account of add-on `id`; false when the add-on has no manifest that describes accounts.
     pub fn add_account(&mut self, id: &str) -> bool {
         match self.manifest(id).filter(has_accounts) {
