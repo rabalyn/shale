@@ -57,6 +57,42 @@ empty skips that step. A book that an add-on adds (Zammad contacts) has no such 
   people without a note one is made, and the imported note gets a `people` property, so each contact
   note's backlinks show every mail and meeting with that person.
 
+# Contact groups
+
+A **group** is a note in an address book with `type: group` or a `members` list of links to person notes:
+
+```
+---
+type: group
+members:
+  - "[[Anna]]"
+  - "[[Ben]]"
+---
+```
+
+A group is not a person: it is not offered as a person, not matched to mail senders and has no contact card of its own. A person's card
+shows a **Groups** line with a link to each group the person is in.
+
+- **Inserting a group**: **Insert group…** in the command palette ([[Command palette]]) puts a group at the cursor; the question for people of a
+  template ([[Templates]]) lists the groups too, marked "(group)". Shale asks **Insert the link to the group** (one `[[Team A]]` line) or
+  **Insert all its people**, which writes a **group block**, a callout with one line for each member in the order of `members`:
+
+```
+> [!group] [[Team A]]
+> - [[Anna]]
+> - [[Ben]]
+```
+
+  Use the group question on a line of its own in a template, not behind a prefix such as `- `.
+- **The block follows the group**: when the members of a group change, or the note of a member really changes, Shale marks the group blocks
+  in the notes that link to the group (the backlinks of the group), and nothing else in those notes:
+  `~~[[Anna]]~~ (removed 2026-12-14)` for a person who left, a green `(added 2026-12-14)` line at the end of the block for a new member, a
+  yellow `(changed 2026-12-14)` line for a member whose note changed. The word is in the language of the window, and a line shows only the
+  latest state; the earlier ones are in the file history ([[File history]]). A person you deleted from a block by hand is not written
+  again. A change is a real one only when the note differs in more than `created`, `modified`, `updated` and `synced` (and the `synced` of
+  an identity), so saving without an edit changes no note. A note that is open gets the change as one undo step (Ctrl+Z takes it back);
+  the other notes are updated in the background.
+
 ![[people-import.webp]]
 
 #userguide #tags #people
