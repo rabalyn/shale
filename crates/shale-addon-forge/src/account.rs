@@ -63,6 +63,20 @@ pub fn origin(url: &str) -> Result<String, ForgeError> {
     Ok(format!("{}://{}", scheme.to_ascii_lowercase(), authority.to_ascii_lowercase()))
 }
 
+/// The path of an address a GitLab may be served below (a relative URL root, FRG-176): `/gitlab` of `https://host/gitlab/?x#y`, empty for none. The segments are plain
+/// (letters, digits and `. _ ~ -`); a path that holds anything else is no prefix and is left out, so the credential's request cannot be steered by the typed address.
+fn path_prefix(url: &str) -> String {
+    let rest = url.trim().split_once("://").map_or("", |(_, r)| r);
+    let path = rest.split(['?', '#']).next().unwrap_or("").split_once('/').map_or("", |(_, p)| p);
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let plain = segments.iter().all(|s| !matches!(*s, "." | "..") && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'-')));
+    if plain && !segments.is_empty() {
+        format!("/{}", segments.join("/"))
+    } else {
+        String::new()
+    }
+}
+
 /// The host of `https://host[:port]`, without a port.
 fn host_of(origin: &str) -> &str {
     let rest = origin.split_once("://").map_or(origin, |(_, r)| r);
@@ -74,7 +88,7 @@ fn host_of(origin: &str) -> &str {
 }
 
 /// The address of the API of an account (FRG-004): `github.com` is served by `https://api.github.com`, any other GitHub (an Enterprise server) by `<url>/api/v3`;
-/// Gitea and Forgejo by `<url>/api/v1`, GitLab by `<url>/api/v4`.
+/// Gitea and Forgejo by `<url>/api/v1`, GitLab by `<url>/api/v4` below the path of its address, if it has one (FRG-176).
 pub fn api_base(kind: ForgeKind, url: &str) -> Result<String, ForgeError> {
     let origin = origin(url)?;
     let host = host_of(&origin).to_string();
@@ -82,7 +96,7 @@ pub fn api_base(kind: ForgeKind, url: &str) -> Result<String, ForgeError> {
         ForgeKind::Github if matches!(host.as_str(), "github.com" | "www.github.com" | "api.github.com") && origin.starts_with("https://") => Ok("https://api.github.com".into()),
         ForgeKind::Github => Ok(format!("{origin}/api/v3")),
         ForgeKind::Gitea | ForgeKind::Forgejo => Ok(format!("{origin}/api/v1")),
-        ForgeKind::Gitlab => Ok(format!("{origin}/api/v4")),
+        ForgeKind::Gitlab => Ok(format!("{origin}{}/api/v4", path_prefix(url))),
         ForgeKind::Unknown => Err(ForgeError::Setup("Say which kind of forge this is: github, gitea, forgejo or gitlab.".into())),
     }
 }

@@ -63,7 +63,7 @@ pub fn backend_for(kind: ForgeKind) -> Result<Arc<dyn Backend>, ForgeError> {
     match kind {
         ForgeKind::Github => Ok(Arc::new(crate::github::Github)),
         ForgeKind::Gitea | ForgeKind::Forgejo => Ok(Arc::new(crate::gitea::Gitea)),
-        ForgeKind::Gitlab => Err(ForgeError::NotBuilt("GitLab accounts are not supported yet: this version of the add-on reads GitHub, Gitea, Forgejo and Codeberg only.".into())),
+        ForgeKind::Gitlab => Ok(Arc::new(crate::gitlab::Gitlab)),
         ForgeKind::Unknown => Err(ForgeError::Setup("Say which kind of forge this is: github, gitea, forgejo or gitlab.".into())),
     }
 }

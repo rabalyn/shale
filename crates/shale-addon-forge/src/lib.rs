@@ -21,6 +21,7 @@ pub mod error;
 pub mod exec;
 pub mod gitea;
 pub mod github;
+pub mod gitlab;
 pub mod net;
 pub mod page;
 pub mod parse;

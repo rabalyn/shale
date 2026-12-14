@@ -6,11 +6,10 @@ use crate::testkit::{config, list_params, rig, ACCOUNT};
 use shale_source_protocol::ForgeItemKind;
 
 #[test]
-fn frg_001_one_backend_trait_is_chosen_by_the_kind_of_account_and_github_and_the_gitea_family_exist() {
-    for kind in [ForgeKind::Github, ForgeKind::Gitea, ForgeKind::Forgejo] {
+fn frg_001_one_backend_trait_is_chosen_by_the_kind_of_account_and_every_known_kind_has_one() {
+    for kind in [ForgeKind::Github, ForgeKind::Gitea, ForgeKind::Forgejo, ForgeKind::Gitlab] {
         assert!(backend_for(kind).is_ok(), "{kind:?}");
     }
-    assert!(matches!(backend_for(ForgeKind::Gitlab), Err(ForgeError::NotBuilt(_))));
     assert!(matches!(backend_for(ForgeKind::Unknown), Err(ForgeError::Setup(_))));
 }
 
@@ -20,8 +19,10 @@ fn frg_027_an_account_of_a_kind_without_a_backend_says_so_in_words_and_github_ac
         Err(e) => e.to_string(),
         Ok(_) => String::new(),
     };
-    assert!(words(ForgeKind::Gitlab).contains("GitLab accounts are not supported yet"));
-    assert_eq!(words(ForgeKind::Gitea), "", "the Gitea family has a backend");
+    for kind in [ForgeKind::Github, ForgeKind::Gitea, ForgeKind::Forgejo, ForgeKind::Gitlab] {
+        assert_eq!(words(kind), "", "{kind:?} has a backend");
+    }
+    assert!(words(ForgeKind::Unknown).contains("Say which kind of forge this is"));
     // two GitHub accounts, each with its own settings and its own entries, work before any other backend exists
     let r = rig();
     r.engine.set_account(config("work"));
