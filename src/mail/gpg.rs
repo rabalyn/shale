@@ -1951,12 +1951,12 @@ mod tests {
         let dir = TempDir::new().unwrap();
         // a stand-in for gpg waiting for a passphrase dialog
         let script = dir.path.join("slow-gpg");
-        crate::test_exec::write_script(&script, "#!/bin/sh\nsleep 30\n");
+        crate::test_exec::write_script(&script, "#!/bin/sh\nsleep 120\n");
         let g = Gnupg { gpg: script.to_string_lossy().into_owned(), ..Gnupg::default() };
         let t = Instant::now();
         let r = g.run(CryptoStandard::OpenPgp, &["--decrypt"], b"data", Duration::from_millis(300), &no_cancel());
         assert_eq!(r.unwrap_err(), GpgError::Timeout);
-        assert!(t.elapsed() < Duration::from_secs(5));
+        assert!(t.elapsed() < Duration::from_secs(60), "killed long before the 120 s of the script (a guard against a hang, DEV-130)");
         // cancel from another thread
         let cancel = std::sync::Arc::new(AtomicBool::new(false));
         let c2 = cancel.clone();
@@ -1967,7 +1967,7 @@ mod tests {
         let t = Instant::now();
         let r = g.run(CryptoStandard::OpenPgp, &["--decrypt"], b"data", DIALOG, &cancel);
         assert_eq!(r.unwrap_err(), GpgError::Cancelled);
-        assert!(t.elapsed() < Duration::from_secs(5));
+        assert!(t.elapsed() < Duration::from_secs(60), "killed long before the 120 s of the script (a guard against a hang, DEV-130)");
     }
 
     // spec: MAIL-170

@@ -8,6 +8,8 @@ services:
     ports:
       - "127.0.0.1:13000:3000"
       - "127.0.0.1:13022:2222"
+      # the TLS front below shares this container's network, so its port is published here
+      - "127.0.0.1:13443:3443"
     environment:
       FORGEJO__security__INSTALL_LOCK: "true"
       FORGEJO__database__DB_TYPE: sqlite3
@@ -33,6 +35,19 @@ services:
     volumes:
       - forgejodata:/var/lib/gitea
       - forgejoconf:/etc/gitea
+
+  # the TLS front (DEV-170, #1034): HTTPS on 3443 with the stack's own test CA (setup-certs.sh, certs/), forwarded to Forgejo's plain
+  # port 3000. It is in Forgejo's network namespace, so the UI tests' fence reaches it as forgejo:3443 and the plain port stays for the
+  # env tests. The image is pinned by the digest of its index.
+  tls:
+    image: docker.io/library/httpd:2.4.71-alpine@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c498565118b062a10d51e43a5c3a24
+    network_mode: "service:forgejo"
+    command: ["httpd", "-DFOREGROUND", "-f", "/conf/httpd.conf"]
+    volumes:
+      - ./httpd-tls.conf:/conf/httpd.conf:ro
+      - ./certs:/certs:ro
+    depends_on:
+      - forgejo
 
 volumes:
   forgejodata:

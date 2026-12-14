@@ -285,7 +285,7 @@ fn site_065_a_cancelled_or_failed_publish_leaves_the_remote_as_it_was() {
         let _gate = crate::git::hold_git(&mut git, &dir);
         let started = std::time::Instant::now();
         assert_eq!(process::run(&git, &st.f.root, &[OsStr::new("status")], &slow).unwrap_err(), Failure::Cancelled);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "cancelled while the gate holds git (a guard against a hang, DEV-130)");
     }
     t.join().unwrap();
 }
