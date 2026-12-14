@@ -575,3 +575,15 @@ group-insert-none = In den Adressbüchern gibt es keine Gruppe
 palette-insert-group = Gruppe einfügen…
 group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert: { $why }
 group-update-note-failed = Die Gruppenliste in „{ $name }“ konnte nicht aktualisiert werden: { $why }
+
+# Ein PDF in einer Notiz: Seiten, die die Grenzen eines Dokuments auslassen (PDF-048, #1277).
+pdf-rest-not-shown-memory =
+    { $count ->
+        [one] { $shown } weitere Seite wird nicht angezeigt: Dieses PDF hat sein Speicherlimit erreicht. Öffne das PDF, um sie zu sehen.
+       *[other] { $shown } weitere Seiten werden nicht angezeigt: Dieses PDF hat sein Speicherlimit erreicht. Öffne das PDF, um sie zu sehen.
+    }
+pdf-rest-not-shown-time =
+    { $count ->
+        [one] { $shown } weitere Seite wird nicht angezeigt: Das Zeichnen dieses PDFs hat zu lange gedauert. Öffne das PDF, um sie zu sehen.
+       *[other] { $shown } weitere Seiten werden nicht angezeigt: Das Zeichnen dieses PDFs hat zu lange gedauert. Öffne das PDF, um sie zu sehen.
+    }

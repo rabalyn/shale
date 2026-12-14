@@ -54,6 +54,6 @@ fn sec_059_a_picture_reference_in_the_svg_reads_no_file() {
     // the default options read the file, so the test sees the difference
     let read = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
     assert!(!read.root().children().is_empty(), "the default resolver reads a local file");
-    let refused = usvg::Tree::from_str(&svg, &options()).unwrap();
+    let refused = crate::svg_safe::parse(&svg, &options()).unwrap();
     assert!(refused.root().children().is_empty(), "no file is read for a diagram");
 }
