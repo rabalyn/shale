@@ -137,7 +137,7 @@ cannot show, the page says why and leaves what is written for it in the file as 
 # Accounts and syncing
 
 An add-on that works with a server (a helpdesk, for instance) has **accounts**. On the add-on's own page, below its settings, under **Accounts of** and its name,
-Shale lists them, and **Add account** opens the form. A chat add-on such as Matrix has no list or form here: its accounts are the chat's and are managed in Settings → Matrix, where this section says so. The form is the same for every add-on: **Name**, **Address** of
+Shale lists them, and **Add account** opens the form. A chat add-on such as Matrix has no list or form here: its accounts are the chat's and are managed in Settings → Chat (Matrix accounts and saving chats), where this section says so. The form is the same for every add-on: **Name**, **Address** of
 the server, **Folder** below the vault's addons folder (empty: the add-on's own folder), **Sync when Shale starts** and **Sync every**
 a number of hours (0: not regularly), then the fields the add-on asks for. A field may be a text, a number, a box, a **secret**, or a
 **list of entries** drawn as a small table with **Add entry** and **Remove entry** (the search queries of a helpdesk, for example).
