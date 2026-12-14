@@ -412,7 +412,21 @@ pub fn git_token_store(server: &str, user: &str, token: &str) -> bool {
 /// The secret `field` of account `account` of add-on `addon` (`shale-addon/<addon>/<account>/<field>`, EXT-049), if the
 /// keyring has it. Only the host reads it (EXT-018): it goes onto a connection, never to the add-on.
 pub fn addon_secret(addon: &str, account: &str, field: &str) -> Option<Secret> {
-    addon::get(&addon::Name::new(addon, account, field).ok()?, None)
+    let name = addon::Name::new(addon, account, field).ok()?;
+    #[cfg(test)]
+    ADDON_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner()).push(name.keyring_name());
+    addon::get(&name, None)
+}
+
+/// Tests: the keyring names of every add-on secret read with `addon_secret` (EXT-094: a run reads its secret once).
+#[cfg(test)]
+static ADDON_LOOKUPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Tests: how many times `addon_secret` read this secret (use an id of your own: tests run at the same time).
+#[cfg(test)]
+pub fn addon_secret_lookups(addon: &str, account: &str, field: &str) -> usize {
+    let Ok(name) = addon::Name::new(addon, account, field).map(|n| n.keyring_name()) else { return 0 };
+    ADDON_LOOKUPS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|n| **n == name).count()
 }
 
 /// Put the secret `field` of an add-on's account into the keyring (read back). False when that did not work (no keyring,
