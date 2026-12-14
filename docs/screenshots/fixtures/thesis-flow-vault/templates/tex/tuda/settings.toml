@@ -1,0 +1,10 @@
+# The choices for this template set. Shale keeps this file when the set is updated.
+# accent: the accent colour of the templates (tuda-ci: 0a to 9d); language: en or de;
+# department and author: used when a note does not name one; logo and department_logo: set by
+# "Choose logo…" and "Choose department logo…".
+accent = "2d"
+language = "en"
+department = "Physics"
+logo = "tuda_logo.pdf"
+department_logo = "department_logo.png"
+author = "Max Mustermann"

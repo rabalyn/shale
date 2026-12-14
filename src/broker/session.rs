@@ -21,7 +21,7 @@ use crate::grant::Grant;
 use crate::http_curl::normalize_host;
 use crate::netguard;
 use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::net::{IpAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -221,25 +221,24 @@ fn checked_addresses(ctx: &Context, host: &str, port: u16) -> Result<Vec<IpAddr>
     netguard::pin_public(host, port, resolve).map_err(|why| if why.contains("could not be found") { gone(why) } else { not_allowed(why) })
 }
 
-/// Connect to the first of `addrs` that answers within `timeout`, and to no other address.
+/// Connect to the first of `addrs` that answers within `timeout` for all attempts together, and to no other address
+/// (SEC-099: the addresses are tried with the families interleaved, a new attempt every 250 ms while the earlier ones
+/// run).
 fn connect_any(addrs: &[IpAddr], port: u16, timeout: Duration) -> Result<TcpStream, No> {
-    let mut last = None;
-    for ip in addrs {
-        match TcpStream::connect_timeout(&SocketAddr::new(*ip, port), timeout) {
-            Ok(stream) => {
-                let _ = stream.set_nodelay(true);
-                return Ok(stream);
-            }
-            Err(e) => last = Some(e),
+    let e = match crate::eyeballs::connect(addrs, port, timeout) {
+        Ok(stream) => {
+            let _ = stream.set_nodelay(true);
+            return Ok(stream);
         }
-    }
+        Err(e) => e,
+    };
     // the reply says what a curl exit code did before (7, 28): refused, no answer in time, or another failure to connect
-    let code = match last.as_ref().map(std::io::Error::kind) {
-        Some(std::io::ErrorKind::ConnectionRefused) => socks::REFUSED,
-        Some(std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => socks::TTL_EXPIRED,
+    let code = match e.kind() {
+        std::io::ErrorKind::ConnectionRefused => socks::REFUSED,
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => socks::TTL_EXPIRED,
         _ => socks::NETWORK_UNREACHABLE,
     };
-    Err(No { code, why: format!("the connection could not be made: {}", last.map_or_else(|| "no address".to_string(), |e| e.to_string())) })
+    Err(No { code, why: format!("the connection could not be made: {e}") })
 }
 
 /// The connection through the person's upstream proxy (ADR-0065 section 5.9): the proxy is checked like an own server,

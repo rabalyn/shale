@@ -1,4 +1,4 @@
-//! The Secret Service on Linux, through the `secret-tool` program (SEC-003, SEC-099). Every call of the
+//! The Secret Service on Linux, through the `secret-tool` program (SEC-003, SEC-100). Every call of the
 //! program ends after [`ANSWER_TIMEOUT`] at the latest: a Secret Service that never answers (an unlock
 //! prompt left open, a service that is not up yet after a boot) means "no keyring" or "no answer", never
 //! a hang. The module is compiled in test builds too, with a pretend `secret-tool` (`Tool::program`).
@@ -80,7 +80,7 @@ impl Tool {
     }
 
     /// Whether a Secret Service answers. A search that finds nothing still succeeds, but only with a
-    /// running Secret Service; one that does not answer in time is "not available" (SEC-099).
+    /// running Secret Service; one that does not answer in time is "not available" (SEC-100).
     pub fn available(&self) -> bool {
         let Ok(mut child) = crate::program::unconfined(&self.program, crate::program::Why::UsersOwnTool).args(["search", "application", "shale-caldav-probe"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
             return false;
@@ -156,7 +156,7 @@ mod tests {
         !std::path::Path::new("/proc").join(id).exists()
     }
 
-    // spec: SEC-099
+    // spec: SEC-100
     #[test]
     fn sec_080_a_secret_service_that_never_answers_means_no_keyring_and_the_program_is_killed() {
         let (_dir, tool, pid) = hanging("sec080-available", Duration::from_millis(50));
@@ -164,7 +164,7 @@ mod tests {
         assert!(gone(&pid), "the search was killed at the timeout");
     }
 
-    // spec: SEC-099
+    // spec: SEC-100
     #[test]
     fn sec_080_lookup_store_and_clear_end_at_the_same_timeout() {
         let (_dir, tool, pid) = hanging("sec080-calls", Duration::from_millis(50));
@@ -176,7 +176,7 @@ mod tests {
         assert!(gone(&pid));
     }
 
-    // spec: SEC-099
+    // spec: SEC-100
     #[test]
     fn sec_080_a_missing_secret_tool_is_not_available() {
         let tool = Tool { program: "/nonexistent/secret-tool".into(), timeout: ANSWER_TIMEOUT };
