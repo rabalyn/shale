@@ -26,4 +26,6 @@ mod compare_tests;
 #[cfg(test)]
 mod export_fonts_tests;
 #[cfg(test)]
+mod hayro_tests;
+#[cfg(test)]
 mod thesis_tests;
