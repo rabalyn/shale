@@ -273,7 +273,7 @@ fn edit_308_a_file_of_each_encoding_is_detected_and_written_back_byte_for_byte_a
 #[test]
 fn data_008_a_text_file_that_is_utf8_with_a_bad_byte_is_not_text_and_a_windows_1252_one_is() {
     let damaged = [&"Größe, Übergröße, Äpfel ".as_bytes()[..], &[0xff][..], " und mehr\n".as_bytes()].concat();
-    assert!(TextDoc::parse(&damaged, None).err().unwrap_or_default().contains("damaged UTF-8 (byte 26)"));
+    assert!(TextDoc::parse(&damaged, None).err().unwrap_or_default().contains(&format!("damaged UTF-8 (byte {})", "Größe, Übergröße, Äpfel ".len())));
     assert_eq!(super::file::decode(&damaged, damaged.len() as u64), super::file::Loaded::NotText, "the tab and the embeds do not read it");
     // the person can still choose to read it as Windows-1252
     assert!(TextDoc::parse(&damaged, Some(Charset::Windows1252)).is_ok());
