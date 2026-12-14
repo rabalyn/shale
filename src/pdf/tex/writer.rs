@@ -114,6 +114,23 @@ pub fn prefill(title: &str, props: &[(String, Vec<String>)], kind: &KindManifest
     kind.fields.iter().map(|f| (f.key.clone(), front_value(props, f).unwrap_or_else(|| if f.key == "title" { title.to_string() } else { String::new() }))).collect()
 }
 
+/// [`prefill`] for a note that is a chapter of a book and is exported on its own (BOOK-031): the
+/// note's own property first, else the book note's property of the same key, and for `title` the book's
+/// title, so the PDF has the book's title page; the third value is whether it came from the book.
+/// Only keys that are fields of the kind are taken from the book.
+pub fn prefill_in_book(props: &[(String, Vec<String>)], book_title: &str, book_props: &[(String, Vec<String>)], kind: &KindManifest) -> Vec<(String, String, bool)> {
+    kind.fields
+        .iter()
+        .map(|f| match front_value(props, f) {
+            Some(own) => (f.key.clone(), own, false),
+            None => match front_value(book_props, f).or_else(|| (f.key == "title").then(|| book_title.to_string())) {
+                Some(inherited) => (f.key.clone(), inherited, true),
+                None => (f.key.clone(), String::new(), false),
+            },
+        })
+        .collect()
+}
+
 /// How a kind's headings are written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Family {
@@ -165,9 +182,26 @@ fn rank_of(book: bool, level: usize) -> usize {
     level + usize::from(!book)
 }
 
+/// The nested levels of the headings of a note (LINK-014). It also tells the thesis syntax which headings have no number, so a reference to one prints
+/// its title (BOOK-032): that is known before the first reference is written.
+fn heading_levels(blocks: &[Block], thesis: &Thesis, numbered: bool) -> Vec<usize> {
+    let levels: Vec<usize> = blocks.iter().filter_map(|b| if let Block::Heading { level, .. } = b { Some(*level) } else { None }).collect();
+    for b in blocks {
+        if let Block::Heading { text, .. } = b {
+            let (class, text) = labels::heading_class(text);
+            if !(numbered && class.is_none_or(|c| c == labels::Part::Appendix)) {
+                thesis.mark_unnumbered(&text);
+            }
+        }
+    }
+    nested_levels(&levels)
+}
+
 /// A heading of the article or book family at a rank of [`COMMANDS`]: numbered, or starred and
 /// (when the table of contents is there) put into it by hand so it is still listed (TEX-009);
-/// `mark` is its anchor (TEX-032, a book's BOOK-016).
+/// `mark` is its anchor (TEX-032, a book's BOOK-016). A starred `\chapter*` sets no running head
+/// of its own, so the page would keep the one before it ("Inhaltsverzeichnis"): it sets the title as the
+/// head by `\markboth` (BOOK-032).
 pub(super) fn heading(rank: usize, numbered: bool, listed: bool, plain: &str, mark: &str) -> String {
     let name = COMMANDS[rank.min(COMMANDS.len() - 1)];
     // paragraphs have no star: the class does not number them anyway
@@ -175,7 +209,8 @@ pub(super) fn heading(rank: usize, numbered: bool, listed: bool, plain: &str, ma
         return format!("\\{name}{{{plain}}}{mark}\n\n");
     }
     let add = if listed { format!("\\addcontentsline{{toc}}{{{name}}}{{{plain}}}\n") } else { String::new() };
-    format!("\\{name}*{{{plain}}}{mark}\n{add}\n")
+    let head = if name == "chapter" { format!("\\markboth{{{plain}}}{{{plain}}}\n") } else { String::new() };
+    format!("\\{name}*{{{plain}}}{mark}\n{add}{head}\n")
 }
 
 /// A heading as a bold line with its anchor (TEX-032), for the places a kind has no headings of its own.
@@ -385,8 +420,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let mut main = String::new();
     match family {
         Family::Article | Family::Book | Family::Poster => {
-            let levels: Vec<usize> = blocks.iter().filter_map(|b| if let Block::Heading { level, .. } = b { Some(*level) } else { None }).collect();
-            let mut nested = nested_levels(&levels).into_iter();
+            let mut nested = heading_levels(&blocks, &thesis, numbered).into_iter();
             main.push_str("\\maketitle\n");
             if toc {
                 main.push_str("\\tableofcontents\n");

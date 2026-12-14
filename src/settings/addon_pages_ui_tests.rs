@@ -344,3 +344,60 @@ fn ext_221_the_page_of_an_add_on_with_an_engine_shows_the_engine_disabled_with_t
     let mut off = W::new("engine-off", with_manifest("pages-engine-off", "paper", "name = \"Paper\"", ENGINE), &[], SettingsTab::addon("paper"));
     assert!(off.shows("Paper is switched off") && !off.shows("Typst is disabled") && !off.shows("Check Typst"), "{:?}", off.hl.text);
 }
+
+// spec: BOOK-033
+#[test]
+fn book_033_open_setting_lands_on_the_tab_of_the_entry_and_pulses_its_row() {
+    let mut w = W::new("open-setting", with_settings("pages-book-033", &everything()), &["paper"], SettingsTab::Vault);
+    w.app.open_setting(crate::pdf::export_dialog::NUMBER_HEADINGS_SETTING);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.current(), Some(SettingsTab::Editor));
+    assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("editor.numbered_headings"), "the row pulses");
+}
+
+// spec: BOOK-033
+#[test]
+fn book_033_the_link_of_the_line_in_the_dialog_of_a_board_opens_settings_at_the_setting() {
+    let mut w = W::new("board-link", with_settings("pages-book-033-board", &everything()), &[], SettingsTab::Vault);
+    w.app.cfg.numbered_headings = false;
+    w.app.modal = None;
+    // the dialog of a board is made at another place than the others (`open_export_board_dialog`) and shown by the same frame as theirs
+    std::fs::write(w._dir.join("Sprint.md"), "---\ntype: board\nauthor: Ada\n---\n# Sprint\n\n## Todo\nquery: status:todo\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open_export_dialog(std::path::Path::new("Sprint.md"));
+    w.hl.frames(&mut w.app, 4);
+    assert!(matches!(&w.app.modal, Some(Modal::Export(d)) if d.book.as_ref().is_some_and(|b| b.board)), "the dialog of the board is open");
+    // the dialog is centred and sizes itself over a few frames, so every control moves for a while: wait until none has moved for several frames
+    let (mut last, mut still) = (None, 0);
+    for _ in 0..400 {
+        w.hl.frames(&mut w.app, 1);
+        let now = match &w.app.modal {
+            Some(Modal::Export(d)) if d.book.as_ref().is_none_or(|b| b.can_export()) => Some(d.rects.clone()),
+            _ => None,
+        };
+        still = if now.is_some() && now == last { still + 1 } else { 0 };
+        if still >= 8 {
+            break;
+        }
+        last = now;
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let link_rect = |w: &W| match &w.app.modal {
+        Some(Modal::Export(d)) => d.rects.iter().find(|r| r.0 == "numbering-setting").map(|r| r.1).unwrap_or_else(|| panic!("no link in the dialog: {:?}", d.rects.iter().map(|r| &r.0).collect::<Vec<_>>())),
+        _ => panic!("the export dialog is not open"),
+    };
+    // the pointer over the link first, then the click where the link is
+    let at = link_rect(&w).center();
+    w.hl.frame(&mut w.app, vec![eframe::egui::Event::PointerMoved(at)]);
+    w.hl.frames(&mut w.app, 3);
+    let link = link_rect(&w);
+    w.hl.click(&mut w.app, link.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 4);
+    let state = match &w.app.modal {
+        Some(Modal::Export(d)) => format!("the export dialog is still open, asked {:?}", d.open_setting_asked),
+        Some(_) => "another dialog".to_string(),
+        None => "no dialog".to_string(),
+    };
+    assert_eq!(w.current(), Some(SettingsTab::Editor), "Settings at the Editor tab: {state}");
+    assert_eq!(super::anchor::active(w.hl.ctx()).map(|a| a.0).as_deref(), Some("editor.numbered_headings"));
+}
