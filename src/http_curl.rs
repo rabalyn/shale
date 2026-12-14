@@ -418,7 +418,7 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     let (mut curl, endpoint) = crate::sandbox::curl::confined_curl(&fetch, target, "curl")?;
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
-    curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", "10", "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
+    curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args(["--connect-timeout", &crate::netlimits::CURL_CONNECT_TIMEOUT.as_secs().to_string(), "--max-time", max_time, "--max-filesize", &max_bytes.to_string()]);
     curl.args(crate::sandbox::curl::proxy_args(&endpoint));
     // tests only: trust the test environment's certificate authority (tests/caldav-env/, CALENV-002)
     #[cfg(test)]
