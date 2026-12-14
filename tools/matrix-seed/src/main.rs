@@ -35,8 +35,9 @@ struct Cli {
     /// the variable to the folder of the `matrix-seed.env` it sourced, in the CI job container `/etc/shale-test/seed`, #975)
     #[arg(long, global = true, env = "SHALE_MATRIX_TEST_CONFIG_DIR")]
     config_dir: Option<PathBuf>,
-    /// Per-user stores and sessions (default ~/.cache/shale-test/matrix-seed)
-    #[arg(long, global = true)]
+    /// Per-user stores and sessions (default ~/.cache/shale-test/matrix-seed; `env-tests.sh` sets the variable to a kept folder in the
+    /// CI job container, where the CI tenant's own sessions are, #1103)
+    #[arg(long, global = true, env = "SHALE_MATRIX_TEST_STATE_DIR")]
     state_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,

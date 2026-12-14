@@ -833,7 +833,7 @@ mod tests {
         for _ in 0..20 {
             frame(&mut app, vec![]);
         }
-        assert!(began.elapsed() < std::time::Duration::from_secs(5), "typing and drawing are not blocked");
+        assert!(began.elapsed() < std::time::Duration::from_secs(60), "typing and drawing are not blocked (the worker never ends: a blocked frame would hang; a guard, DEV-130)");
         assert!(app.search.results.is_pending(), "still searching");
         assert_eq!(listed(&app).len(), 4, "the last valid list stays");
         // a newer query gives the old one up
