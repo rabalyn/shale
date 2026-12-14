@@ -50,7 +50,6 @@ fn connect_with<T: Send + 'static>(addrs: &[IpAddr], port: u16, total: Duration,
     let (tx, rx) = mpsc::channel::<io::Result<T>>();
     let mut next = 0;
     let mut running = 0usize;
-    let mut last: Option<io::Error> = None;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -70,12 +69,11 @@ fn connect_with<T: Send + 'static>(addrs: &[IpAddr], port: u16, total: Duration,
                 Ok(Ok(stream)) => return Ok(stream),
                 Ok(Err(e)) => {
                     running -= 1;
-                    last = Some(e);
                     if next < order.len() {
                         break;
                     }
                     if running == 0 {
-                        return Err(last.take().expect("set above"));
+                        return Err(e);
                     }
                 }
                 Err(_) => {
