@@ -121,11 +121,7 @@ fn sec_098_an_inline_image_without_any_valid_end_gives_no_image_and_stops_the_re
 fn lattice_pdf(vertices_per_row: u32) -> Vec<u8> {
     let data: Vec<u8> = (0..64u8).collect();
     let shading = {
-        let mut s = format!(
-            "<< /ShadingType 5 /ColorSpace /DeviceGray /BitsPerCoordinate 8 /BitsPerComponent 8 /VerticesPerRow {vertices_per_row} /Decode [0 100 0 100 0 1] /Length {} >>\nstream\n",
-            data.len()
-        )
-        .into_bytes();
+        let mut s = format!("<< /ShadingType 5 /ColorSpace /DeviceGray /BitsPerCoordinate 8 /BitsPerComponent 8 /VerticesPerRow {vertices_per_row} /Decode [0 100 0 100 0 1] /Length {} >>\nstream\n", data.len()).into_bytes();
         s.extend_from_slice(&data);
         s.extend_from_slice(b"\nendstream");
         // the bytes are all below 0x80, so they are the same as characters
