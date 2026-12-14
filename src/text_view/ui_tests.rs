@@ -642,3 +642,26 @@ fn edit_315_a_key_at_the_end_of_a_long_file_scrolls_without_an_animation_that_re
     assert!(at_once <= 3, "{at_once} frames at once after one key: {:?}", asked.causes);
     assert!(steps == 0 && scrolling <= 2, "{steps} animation steps and {scrolling} frames asked for by the scroll area after one key: {:?}", asked.causes);
 }
+
+// spec: EDIT-315, DEV-130
+#[test]
+fn edit_315_one_key_in_a_long_file_makes_two_layouts_and_asks_for_the_colours_once() {
+    use super::cache::{asks, layouts};
+    let mut w = W::new("key-cost", "# Host\n");
+    std::fs::write(w.dir.join("long.rs"), code(10_000)).unwrap();
+    w.app.rescan();
+    w.open_text("long.rs");
+    w.shows("fn f1()");
+    let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("fn f1()")).unwrap().1 + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL)]);
+    w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(2), |_| {});
+    let (layouts_before, asks_before) = (layouts(), asks());
+    w.hl.frame(&mut w.app, vec![egui::Event::Text("x".into())]);
+    // the frames that follow, with the worker still at the colours of the new text or done: the layout of the key, and one more when the colours
+    // arrive; the worker is asked for the colours once, however many frames wait for it (each ask is a pass over the whole text)
+    w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(1), |_| {});
+    let (made, asked) = (layouts() - layouts_before, asks() - asks_before);
+    assert!(made <= 2, "{made} layouts for one key");
+    assert!(asked <= 2, "{asked} passes over the text for its colours for one key");
+}

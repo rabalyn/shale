@@ -17,6 +17,23 @@ pub(crate) fn layouts() -> usize {
     LAYOUTS.with(std::cell::Cell::get)
 }
 
+#[cfg(test)]
+thread_local! {
+    static ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times the colours of a whole text were asked for on this thread (each is a pass over the text: hashed, scanned, maybe copied).
+#[cfg(test)]
+pub(crate) fn asks() -> usize {
+    ASKS.with(std::cell::Cell::get)
+}
+
+/// A pass over the whole text for its colours is made.
+pub fn note_ask() {
+    #[cfg(test)]
+    ASKS.with(|c| c.set(c.get() + 1));
+}
+
 /// What a layout depends on: the colours (their generation), the edits the text box made, the length of the text, the font size, the scale
 /// of the screen and the theme. Equal keys are the same layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,13 +82,20 @@ pub struct Colours {
 }
 
 impl Colours {
+    /// The colours of the text as it is, after `after`: the same generation (and so the layout already made) when nothing changed in them.
     pub fn new(spans: Arc<Spans>, after: Option<&Colours>) -> Colours {
-        Colours { spans, generation: after.map_or(0, |c| c.generation) + 1, fresh: true }
+        let generation = match after {
+            Some(c) if *c.spans == *spans => c.generation,
+            Some(c) => c.generation + 1,
+            None => 1,
+        };
+        Colours { spans, generation, fresh: true }
     }
 
-    /// These colours moved by `edits` (byte, bytes removed, bytes inserted, as the text box made them): not fresh, and another generation.
+    /// These colours moved by `edits` (byte, bytes removed, bytes inserted, as the text box made them): not fresh. The generation stays, because the
+    /// layout of the edit was made with these very colours (the layouter moves them as it lays out), so the next frame finds it.
     pub fn shifted(&self, edits: &[(usize, usize, usize)]) -> Colours {
-        Colours { spans: Arc::new(shift_spans(&self.spans, edits)), generation: self.generation + 1, fresh: false }
+        Colours { spans: Arc::new(shift_spans(&self.spans, edits)), generation: self.generation, fresh: false }
     }
 }
 
@@ -155,6 +179,10 @@ mod tests {
         assert_eq!(shift_spans(&spans, &[(0, 0, 1), (20, 1, 0)]), vec![(1..5, Kind::Keyword), (7..11, Kind::String), (13..16, Kind::Comment)]);
         let c = Colours::new(Arc::new(spans), None);
         let moved = c.shifted(&[(5, 0, 2)]);
-        assert!(c.fresh && !moved.fresh && moved.generation > c.generation, "moved colours are another generation and not fresh");
+        assert!(c.fresh && !moved.fresh && moved.generation == c.generation, "moved colours are the layout's own colours and not fresh");
+        let again = Colours::new(Arc::new((*moved.spans).clone()), Some(&moved));
+        assert_eq!(again.generation, moved.generation, "colours that did not change keep the layout");
+        let changed = Colours::new(Arc::new(vec![(0..1, Kind::Number)]), Some(&moved));
+        assert!(changed.generation > moved.generation);
     }
 }

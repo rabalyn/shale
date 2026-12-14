@@ -34,6 +34,10 @@ pub struct TextTab {
     numbers_layout: Cache<Arc<egui::Galley>>,
     /// the box was asked for the keyboard when its text was first shown (EDIT-315): a file opened is typed into at once, as a note is
     focus_asked: bool,
+    /// how many edits the box made in this text since it was read: a layout is kept under it (EDIT-315)
+    edit_total: u64,
+    /// what the worker was last asked the colours of the text for: the edits and the blocks it had finished then; it is not asked again before one changes
+    asked: Option<(u64, u64)>,
 }
 
 impl TextTab {
@@ -54,8 +58,8 @@ impl TextTab {
     pub(crate) fn take_disk(&mut self, abs: &Path) {
         match TextDoc::open(abs, self.forced) {
             Ok(fresh) if self.doc.as_ref().is_some_and(|d| d.base == fresh.base) => {}
-            Ok(fresh) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout) = (Some(fresh), None, None, Cache::default(), Cache::default()),
-            Err(why) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout) = (None, Some(why), None, Cache::default(), Cache::default()),
+            Ok(fresh) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout, self.asked) = (Some(fresh), None, None, Cache::default(), Cache::default(), None),
+            Err(why) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout, self.asked) = (None, Some(why), None, Cache::default(), Cache::default(), None),
         }
     }
 
@@ -247,12 +251,16 @@ fn colours_of(ui: &Ui, word: &str, text: &str) -> Option<(u64, Arc<Spans>)> {
     Some((crate::fold_ui::hash_of(text), shown.spans))
 }
 
-/// The colours of the edited text: nothing to do while they are of the text as it is; else (the text was edited, the worker has been asked)
-/// they are looked for again, and the old ones, moved by the edits, stay until the new ones are there (EDIT-315).
-fn refresh_colours(ui: &Ui, colours: &mut Option<Colours>, word: &str, text: &str) {
-    if colours.as_ref().is_some_and(|c| c.fresh) {
+/// The colours of the edited text: nothing to do while they are of the text as it is; else (the text was edited) the grammar is asked, once for the
+/// text as it is and again only when the worker has finished a block since (it repaints the window when it does), and the old colours, moved by
+/// the edits, stay until the new ones are there. Each ask is a pass over the whole text, so a frame that waits makes none (EDIT-315).
+fn refresh_colours(ui: &Ui, colours: &mut Option<Colours>, asked: &mut Option<(u64, u64)>, edit_total: u64, word: &str, text: &str) {
+    let now = (edit_total, crate::syntax::generation());
+    if colours.as_ref().is_some_and(|c| c.fresh) || *asked == Some(now) {
         return;
     }
+    *asked = Some(now);
+    super::cache::note_ask();
     let shown = paint::spans(word, text);
     if shown.pending {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
@@ -261,12 +269,14 @@ fn refresh_colours(ui: &Ui, colours: &mut Option<Colours>, word: &str, text: &st
     }
 }
 
-/// What a frame of the edited text keeps: the layouts, the colours and how many edits the box made in it.
+/// What a frame of the edited text keeps: the layouts, the colours and the edits the box made in the frame.
 struct Layouts<'a> {
     text: &'a mut Cache<Arc<egui::Galley>>,
     numbers: &'a mut Cache<Arc<egui::Galley>>,
     colours: Option<&'a Colours>,
-    edits: &'a std::cell::Cell<u64>,
+    /// the edits the box made before this frame; the box adds its own to `made`
+    before: u64,
+    made: &'a std::cell::RefCell<Vec<(usize, usize, usize)>>,
 }
 
 /// The key of a layout of `len` bytes (or `len` lines, for the numbers) in this frame.
@@ -274,14 +284,13 @@ fn key_of(ui: &Ui, colours: u64, edits: u64, len: usize, size: f32) -> Key {
     Key { colours, edits, len, size: size.to_bits(), scale: ui.ctx().pixels_per_point().to_bits(), dark: ui.visuals().dark_mode }
 }
 
-/// The text box of a file that is edited: the numbers at the left, the text coloured by the colours (a part that is not of this very text is
-/// plain, never out of range), no wrapping, Tab typing a tab. Its layouts are kept while nothing changed, so a frame without an edit lays out
-/// nothing. What the box did to the text, in order (byte, removed, inserted); empty when it did nothing.
-fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: Option<usize>, id: egui::Id) -> Vec<(usize, usize, usize)> {
+/// The text box of a file that is edited: the numbers at the left, the text coloured by the colours (moved by the edits the box has made in this
+/// very frame, so one layout is the right one; a part that is not of this text is plain, never out of range), no wrapping, Tab typing a tab. Its
+/// layouts are kept while nothing changed, so a frame without an edit lays out nothing.
+fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: Option<usize>, id: egui::Id) {
     let row = ui.ctx().fonts_mut(|f| f.row_height(&FontId::new(size, FontFamily::Monospace)));
     let lines = text.matches('\n').count() + 1;
-    let Layouts { text: text_layout, numbers, colours, edits } = kept;
-    let mut made = Vec::new();
+    let Layouts { text: text_layout, numbers, colours, before, made } = kept;
     // the box scrolls the cursor into view at every key: in one step, never an animation that repaints every frame (as the note editor scrolls, and the
     // panels' scroll areas)
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]).animated(false);
@@ -296,38 +305,47 @@ fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: O
             ui.add(egui::Label::new(egui::WidgetText::Galley(gutter)).selectable(false));
             let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
                 let t = buf.as_str();
-                text_layout.get(key_of(ui, generation, edits.get(), t.len(), size), || {
-                    let spans: &[(std::ops::Range<usize>, crate::syntax::Kind)] = colours.map_or(&[], |c| c.spans.as_slice());
+                let edits = before + made.borrow().len() as u64;
+                text_layout.get(key_of(ui, generation, edits, t.len(), size), || {
+                    let moved;
+                    let spans: &[(std::ops::Range<usize>, crate::syntax::Kind)] = match (colours, made.borrow().as_slice()) {
+                        (None, _) => &[],
+                        (Some(c), []) => c.spans.as_slice(),
+                        (Some(c), edited) => {
+                            moved = super::cache::shift_spans(&c.spans, edited);
+                            moved.as_slice()
+                        }
+                    };
                     let mut job = paint::job(t, spans, 0..t.len(), size);
                     job.wrap.max_width = f32::INFINITY;
                     ui.painter().layout_job(job)
                 })
             };
             // (the text box edits through `NoteText`, which finds the byte of a char without walking the text from the start, PERF-075)
-            let mut buffer = crate::text_buffer::NoteText::between(text, 0, usize::MAX).counting(edits);
+            let mut buffer = crate::text_buffer::NoteText::between(text, 0, usize::MAX).logging(made);
             let edit = egui::TextEdit::multiline(&mut buffer).id(id).frame(egui::Frame::NONE).desired_width(f32::INFINITY).lock_focus(true).layouter(&mut layouter);
             ui.add(edit);
-            made = buffer.edits().to_vec();
         });
     });
-    made
 }
 
 /// The tab of a file that is edited (EDIT-315).
 fn edit_tab(ui: &mut Ui, tab: &mut TextTab, word: &str, size: f32, id: egui::Id) {
-    let TextTab { doc: Some(doc), colours, scroll_to, text_layout, numbers_layout, focus_asked, .. } = tab else { return };
+    let TextTab { doc: Some(doc), colours, scroll_to, text_layout, numbers_layout, focus_asked, edit_total, asked, .. } = tab else { return };
     // the keyboard goes to the text when it is first shown and nothing else has it, so a file that is opened is typed into at once
     if !std::mem::replace(focus_asked, true) && ui.memory(|m| m.focused().is_none()) {
         ui.memory_mut(|m| m.request_focus(id));
     }
-    refresh_colours(ui, colours, word, &doc.text);
-    let edits = std::cell::Cell::new(0);
-    let kept = Layouts { text: text_layout, numbers: numbers_layout, colours: colours.as_ref(), edits: &edits };
-    let made = editor(ui, &mut doc.text, kept, size, scroll_to.take(), id);
+    refresh_colours(ui, colours, asked, *edit_total, word, &doc.text);
+    let made = std::cell::RefCell::new(Vec::new());
+    let kept = Layouts { text: text_layout, numbers: numbers_layout, colours: colours.as_ref(), before: *edit_total, made: &made };
+    editor(ui, &mut doc.text, kept, size, scroll_to.take(), id);
+    let made = made.into_inner();
     if !made.is_empty() {
         doc.dirty = true;
         doc.last_edit = crate::scheduler::now();
-        // the colours of the text before, moved by the edits, until the grammar has looked at the new text
+        *edit_total += made.len() as u64;
+        // the colours of the text before, moved by the edits (as the layout of this frame moved them), until the grammar has looked at the new text
         *colours = colours.as_ref().map(|c| c.shifted(&made));
     }
 }
