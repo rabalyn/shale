@@ -247,6 +247,8 @@ impl Stack {
 struct Signed {
     window: Window,
     accounts: Vec<String>,
+    /// Every access token the helper handed to the host to keep (a refresh makes a new one), in the order they came.
+    saved: Arc<Mutex<Vec<String>>>,
 }
 
 /// A window on `dir` with the headless browser, over the sessions the host would hold (a second window on the same folder shares them).
@@ -260,7 +262,10 @@ fn new_sessions() -> Arc<Handover> {
 
 impl Signed {
     fn open(dir: &TestDir) -> Signed {
-        Signed { window: window_on(dir, new_sessions()), accounts: Vec::new() }
+        let saved = Arc::new(Mutex::new(Vec::new()));
+        let log = saved.clone();
+        let sessions = Arc::new(Handover::new(Box::new(move |_, _, session| log.lock().unwrap_or_else(|e| e.into_inner()).push(session.tokens.access_token.clone()))));
+        Signed { window: window_on(dir, sessions), accounts: Vec::new(), saved }
     }
 
     /// A new run of the program on the same folder: the thread ends and a new one starts, holding what the host held.
@@ -318,6 +323,48 @@ fn session_of(layout: &accounts::Layout, sessions: &Handover, id: &str) -> AuthS
         Method::OAuth => AuthSession::OAuth(Box::new(OAuthSession { client_id: ClientId::new(record.client_id.clone().unwrap()), user: UserSession { meta, tokens } })),
         Method::Sso => AuthSession::Matrix(MatrixSession { meta, tokens }),
     }
+}
+
+/// The same session with another access token (a token that an earlier refresh replaced).
+fn with_access(session: &AuthSession, access_token: &str) -> AuthSession {
+    let mut session = session.clone();
+    match &mut session {
+        AuthSession::OAuth(oauth) => oauth.user.tokens.access_token = access_token.to_string(),
+        AuthSession::Matrix(matrix) => matrix.tokens.access_token = access_token.to_string(),
+        _ => unreachable!("Shale signs in with OAuth or a login token only"),
+    }
+    session
+}
+
+fn access_of(session: &AuthSession) -> String {
+    match session {
+        AuthSession::OAuth(oauth) => oauth.user.tokens.access_token.clone(),
+        AuthSession::Matrix(matrix) => matrix.tokens.access_token.clone(),
+        _ => unreachable!("Shale signs in with OAuth or a login token only"),
+    }
+}
+
+/// After a sign-out the server accepts none of the access tokens the account ever had (CHAT-226, CHAT-562). The client renews its access
+/// token by itself (`handle_refresh_tokens`) and the server may keep an earlier one valid for a while, so the check covers the token read
+/// at the sign-in (`first`), the one read right before the sign-out (`last`) and every one the helper handed to the host in between.
+/// The message counts the refreshes, so a failure says whether a renewal was in the way.
+fn assert_all_tokens_revoked(homeserver: &str, signed: &Signed, first: &AuthSession, last: &AuthSession) {
+    let mut tokens = vec![access_of(first)];
+    let saved = signed.saved.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for token in saved.into_iter().chain([access_of(last)]) {
+        if !tokens.contains(&token) {
+            tokens.push(token);
+        }
+    }
+    let refreshes = tokens.len() - 1;
+    let last_token = access_of(last);
+    let accepted: Vec<String> = tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| token_works(homeserver, with_access(last, token)).unwrap())
+        .map(|(n, token)| format!("token {} of {}{}", n + 1, tokens.len(), if *token == last_token { " (the one read right before the sign-out)" } else { "" }))
+        .collect();
+    assert!(accepted.is_empty(), "the server still accepts after the sign-out: {accepted:?}; {refreshes} refresh(es) of the access token happened since the sign-in");
 }
 
 /// The client IDs in `clients.json`, one per account service.
@@ -506,11 +553,12 @@ fn matrix_env_legacy_single_sign_on_through_the_homeserver() {
     signed.window.handle.send(Command::WhoAmI { account: account.id.clone() });
     assert_eq!(signed.window.next(), Event::WhoAmI { account: account.id.clone(), user_id: account.user_id.clone(), device_id: account.device_id.clone() });
     // the server ends this one's device, and the token is dead
-    let session = session_of(&layout, &signed.window.sessions, &account.id);
-    assert!(token_works(&stack.env.homeserver, session.clone()).unwrap());
+    let first = session_of(&layout, &signed.window.sessions, &account.id);
+    assert!(token_works(&stack.env.homeserver, first.clone()).unwrap());
+    let last = session_of(&layout, &signed.window.sessions, &account.id);
     signed.sign_out(&account.id);
     assert_gone(&layout, &signed.window.sessions, &account.id);
-    assert!(!token_works(&stack.env.homeserver, session).unwrap(), "the server no longer accepts the token");
+    assert_all_tokens_revoked(&stack.env.homeserver, &signed, &first, &last);
 }
 
 // spec: CHAT-226
@@ -522,11 +570,13 @@ fn matrix_env_sign_out_revokes_the_session_on_the_server() {
     let mut signed = Signed::open(&dir);
     let layout = root_of(&dir);
     let account = stack.sign_in(&mut signed, &stack.env.alice, None, false);
-    let session = session_of(&layout, &signed.window.sessions, &account.id);
-    assert!(token_works(&stack.env.homeserver, session.clone()).unwrap(), "the token works before the sign-out");
+    let first = session_of(&layout, &signed.window.sessions, &account.id);
+    assert!(token_works(&stack.env.homeserver, first.clone()).unwrap(), "the token works before the sign-out");
+    // read the tokens again right before the sign-out: a refresh since the sign-in made the first ones the previous tokens
+    let last = session_of(&layout, &signed.window.sessions, &account.id);
     signed.sign_out(&account.id);
     assert_gone(&layout, &signed.window.sessions, &account.id);
-    assert!(!token_works(&stack.env.homeserver, session).unwrap(), "the server rejects the token after the sign-out");
+    assert_all_tokens_revoked(&stack.env.homeserver, &signed, &first, &last);
     signed.window.handle.send(Command::ListAccounts);
     assert_eq!(signed.window.next(), Event::Accounts(vec![]));
 }
