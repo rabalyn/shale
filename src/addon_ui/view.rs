@@ -133,17 +133,39 @@ struct TreeData {
     spec: Arc<Spec>,
 }
 
+/// The folders of the accounts of `addon` and its accounts, as the settings name them (EXT-119, EXT-281).
+fn folders_of(app: &ShaleApp, addon: &str, families: &crate::addons::layout_note::Families) -> (Arc<AccountFolders>, Vec<accounts::model::Account>) {
+    let folders = AccountFolders::new(&name_of(addon));
+    let accounts = accounts::model::read(&app.cfg.addons, addon);
+    folders.set(accounts.iter().map(|a| (a.id.clone(), a.folder.clone())).collect());
+    let books: Vec<_> = families.names().into_iter().filter_map(|n| families.get(Some(n)).ok()).filter(|l| l.address_book.is_some()).cloned().collect();
+    folders.set_families(matching::family_folders(&app.cfg.addons, addon, &books, &app.vdata.settings));
+    (folders, accounts)
+}
+
+/// Every frame: tells the search source of each layout-note add-on which notes it reads (EXT-281), the folders of its families for every
+/// account, checked on the resolved path. An add-on without a `note_layout`, and no open vault, have none.
+pub fn set_search_scopes(app: &ShaleApp) {
+    for id in app.addons_app.wired_ids() {
+        let Some(handle) = app.addons_app.index(&id) else { continue };
+        match app.addons_app.note_families(&id).zip(app.vault.as_ref()) {
+            Some(((families, _), vault)) => {
+                let (folders, accounts) = folders_of(app, &id, families);
+                let scope = family_notes::Scope { addon: &id, families, folders: &folders, accounts: &accounts, addons_folder: &app.vdata.settings.addons_folder };
+                handle.set_scope(family_notes::search_key(&vault.root, &scope), || Some(family_notes::search_scope(&vault.root, &scope)));
+            }
+            None => handle.set_scope(String::new(), || None),
+        }
+    }
+}
+
 /// The notes of the family that the view `family` of `addon` stands for (EXT-119); none when the add-on has no `note_layout` or the view stands
 /// for no note family (it lists the host index).
 fn family_rows(app: &mut ShaleApp, addon: &str, family: &str, key: &str) -> Option<Listed> {
     let (families, item_families) = app.addons_app.note_families(addon)?;
     let layout = family_notes::family_of(families, item_families, family)?;
     let Some(vault) = app.vault.as_ref() else { return Some(Listed { rows: Arc::default(), tree: None }) };
-    let folders = AccountFolders::new(&name_of(addon));
-    let accounts = accounts::model::read(&app.cfg.addons, addon);
-    folders.set(accounts.iter().map(|a| (a.id.clone(), a.folder.clone())).collect());
-    let books: Vec<_> = families.names().into_iter().filter_map(|n| families.get(Some(n)).ok()).filter(|l| l.address_book.is_some()).cloned().collect();
-    folders.set_families(matching::family_folders(&app.cfg.addons, addon, &books, &app.vdata.settings));
+    let (folders, accounts) = folders_of(app, addon, families);
     let scope = family_notes::Scope { addon, families, folders: &folders, accounts: &accounts, addons_folder: &app.vdata.settings.addons_folder };
     let cache = app.addon_ui.notes.entry(key.to_string()).or_default();
     let rows = family_notes::list(cache, vault, &scope, layout);

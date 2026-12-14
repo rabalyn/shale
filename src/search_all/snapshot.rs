@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// One file of the snapshot: its entry and, for a note, the index that holds its text; for a
 /// formula SVG, the formula and the notes that embed it (NAV-075).
+#[derive(Clone)]
 pub struct SnapNote {
     pub file: FileEntry,
     pub note: Option<Arc<NoteIndex>>,
@@ -59,6 +60,12 @@ impl Snapshot {
             .collect();
         let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).collect();
         Snapshot { notes, drawing_links, linkage: OnceLock::new(), source_folders: vault.source_folders().to_vec() }
+    }
+
+    /// The notes of this snapshot that `keep` takes, in the same order (EXT-281): what a search of one add-on's notes reads. The links of
+    /// drawings are left out; the linkage is made again from the notes that stay.
+    pub fn restricted(&self, keep: impl Fn(&SnapNote) -> bool) -> Snapshot {
+        Snapshot { notes: self.notes.iter().filter(|n| keep(n)).cloned().collect(), drawing_links: Vec::new(), linkage: OnceLock::new(), source_folders: self.source_folders.clone() }
     }
 
     /// Whether `rel` is below one of the vault's source folders (NAV-076), where the notes come from an outside source.

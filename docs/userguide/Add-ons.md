@@ -74,6 +74,9 @@ While an add-on is on, what it brings in shows up in the rest of Shale, whether 
 - **Search**: the things the add-on has brought in are found by the search over everything (see [[Search and pickers]]), in a group named like the
   add-on, from the copy Shale keeps on this computer, so they are found offline and while the add-on is stopped. A query that starts with
   the letter the add-on names (if it names one) and a colon looks only there. The button of the group can be switched off like the others.
+  An add-on that keeps its things as notes in your vault (Zammad does) is searched in those notes: the group lists the matches in the notes in its
+  folders, found the way the normal search finds notes (so `z: printer` finds a ticket note, and a note of the same name outside the add-on's folders is not
+  in the group, but in Notes).
 - **Notifications**: a notification of an add-on comes from its own source, with its own switch and quiet time (the table
   `[notifications.extensions."<add-on>/<name>"]` of the settings file, see [[Notifications]]); an urgent one is not held for the quiet time.
   Shale makes the text of it from its copy of the item: the add-on sends none.

@@ -117,6 +117,41 @@ fn ext_021_the_saved_index_is_searched_before_the_helper_ever_starts() {
     f.app.pump(&[]);
 }
 
+// spec: EXT-021, EXT-281
+#[test]
+fn ext_281_the_search_source_of_a_layout_add_on_searches_the_notes_of_its_family_folders_and_still_its_index() {
+    use crate::addon_ui::family_notes::{search_scope, Scope};
+    use crate::addons::layout_note::{contact_layout, zammad_layout, Families};
+    use crate::extension::accounts::model::Account;
+    use crate::extension::services::folders::AccountFolders;
+
+    let mut f = plain("wire-scope");
+    let enabled = started(&mut f, "wiref", vec![batch(vec![item("t1", "Printer broken")])]);
+    invoke(&mut f, "wiref", &enabled);
+    let vault = TestDir::new("wire-scope-vault");
+    let write = |rel: &str, title: &str, front: &str| {
+        let path = vault.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("---\n{front}---\n# {title}\n")).unwrap();
+    };
+    let ticket = "zammad-account: Work\nzammad-id: 7\n";
+    write("addons/Zammad/2026/10/in.md", "Printer inside", ticket);
+    write("addons/Zammad/2026/10/plain.md", "Printer without a ticket", "");
+    write("Other/out.md", "Printer outside", ticket);
+    assert_eq!(found_in(&vault, "printer", "Wiref"), ["Printer broken"], "no scope yet: the index alone, as before");
+    // the window hands the add-on's search the folders of its families
+    let families = Families::new(vec![zammad_layout(), contact_layout()]).unwrap();
+    let folders = AccountFolders::new("Zammad");
+    let accounts = [Account { id: "Work".into(), name: "Support".into(), url: String::new(), folder: String::new(), sync_on_start: true, sync_hours: 1, values: serde_json::Map::new() }];
+    let scope = search_scope(&vault, &Scope { addon: "wiref", families: &families, folders: &folders, accounts: &accounts, addons_folder: "addons" });
+    f.app.index("wiref").expect("the add-on is wired").set_scope("scope".into(), || Some(scope));
+    let mut found = found_in(&vault, "printer", "Wiref");
+    found.sort_unstable();
+    assert_eq!(found, ["# Printer inside", "Printer broken"], "the note of the family folder and the index entry, not the note outside nor the one without the identity keys");
+    assert!(found_in(&vault, "printer", "Notes").len() >= 3, "the normal search of notes still finds every note");
+    f.app.pump(&[]);
+}
+
 // spec: EXT-014, EXT-051, EXT-063, EXT-091
 #[test]
 fn ext_014_a_notification_of_a_running_add_on_goes_to_the_bus_with_its_source_target_and_policy() {
