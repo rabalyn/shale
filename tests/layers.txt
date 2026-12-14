@@ -149,6 +149,7 @@ panel_settle shared
 panel_sources shell
 panels shell
 pdf feature
+people shared
 personal_data feature
 picker shared
 proc_run base

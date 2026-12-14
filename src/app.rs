@@ -249,6 +249,10 @@ mod git_ask;
 #[cfg(test)]
 mod git_ask_tests;
 mod graph_left_out;
+mod group_insert;
+mod group_update;
+#[cfg(test)]
+mod group_update_tests;
 mod heading_jump;
 mod importer;
 #[cfg(all(test, target_os = "linux"))]
@@ -2518,6 +2522,8 @@ impl ShaleApp {
     /// change made by another program is saved as a copy and the buffer takes the other
     /// version; a failure keeps the buffer dirty, marks the tab and is shown once.
     pub fn save_note(&mut self, rel: &Path) {
+        // a note of an address book: what is on disk before the save says what really changed (PPL-044)
+        let before = self.groups_before_save(rel);
         let (Some(v), Some(doc)) = (self.vault.as_mut(), self.notes.get_mut(rel)) else { return };
         if !doc.dirty {
             return;
@@ -2541,6 +2547,9 @@ impl ShaleApp {
                 doc.save_error = None;
                 doc.retry.clear();
                 self.history.note_saved(rel);
+                if let Some(before) = before {
+                    self.history.groups.note_saved(rel, before, doc.text.to_string());
+                }
                 None
             }
             Ok(Saved::Conflict { copy, theirs }) => {
@@ -2562,6 +2571,7 @@ impl ShaleApp {
         if let Some(m) = msg {
             self.toast(m);
         }
+        self.groups_saved();
     }
 
     /// Like [`ShaleApp::save_note`], for an open drawing.
