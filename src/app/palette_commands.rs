@@ -25,6 +25,7 @@ fn commands() -> Vec<Command> {
         command("folder.new", "New folder", "Vault", When::FolderContext),
         command("settings.tab", "Open a tab of the settings", "Settings", When::Always),
         command("graph.new", &crate::i18n::tr("graph-view-new"), "Graph", When::Always),
+        command("group.insert", &crate::i18n::tr("palette-insert-group"), "Editor", When::EditorFocused),
         command("note.fold_all", "Fold every block of the note", "Editor", When::EditorFocused),
         command("note.unfold_all", "Unfold every block of the note", "Editor", When::EditorFocused),
         command("note.bold", "Bold the selection", "Editor", When::SelectionInEditor),
@@ -48,6 +49,7 @@ impl ShaleApp {
                     self.update_from_event(&rel);
                 }
             }
+            "group.insert" => self.palette_insert_group(flow),
             "folder.new" => self.palette_new_folder(flow),
             NEW_NOTE => self.palette_new_note(flow),
             "settings.tab" => self.palette_settings_tab(flow),

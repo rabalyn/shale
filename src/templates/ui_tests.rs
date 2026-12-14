@@ -914,3 +914,58 @@ fn tpl_088_a_dropped_person_whose_line_is_gone_is_named_under_the_questions_and_
     assert!(w.painted("Carl Jones is invited now: add them to the attendees?") && w.painted_part("person 1 of 1"), "Bob is not asked about: {:?}", w.hl.text);
     assert!(w.painted_part("Not in the note any more: Bob"), "{:?}", w.hl.text);
 }
+
+const TEAM: &str = "---\ntype: group\nmembers:\n  - \"[[Ada Lovelace]]\"\n  - \"[[Bob Stone]]\"\n---\n";
+const TEAM_NOTE: &str = "Adressbuch/Team A.md";
+const TEAM_TEMPLATE: &str = "---\ntemplate:\n  name: Team\n  folder: Meetings\n  filename: Meeting\n---\n## Team\n\n{{people:Who}}\n\nEnd\n";
+
+/// A window with the template `Team`, two people and a group of them in the address book, the question for people asked.
+fn asking_team(tag: &str) -> W {
+    let mut w = W::new(tag, &[("templates/notes/Team.md", TEAM_TEMPLATE), (ADA, "a\n"), (BOB, "b\n"), (TEAM_NOTE, TEAM)]);
+    w.app.new_from_template(Path::new(""), "Team");
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.asking() && w.painted("Who"), "{:?}", w.hl.text);
+    w
+}
+
+/// The lines of the step that is asked now.
+fn listed(w: &W) -> Vec<String> {
+    w.app.palette.open.as_ref().and_then(|o| o.step.as_ref()).map(|s| s.lines_for_test("")).unwrap_or_default()
+}
+
+// spec: PPL-041
+#[test]
+fn ppl_041_the_question_for_people_lists_the_groups_marked_as_groups() {
+    let w = asking_team("group-listed");
+    assert_eq!(listed(&w), ["Ada Lovelace", "Bob Stone", "Team A (group)"], "the group is listed, as a group, and is no person");
+}
+
+// spec: PPL-041
+#[test]
+fn ppl_041_a_picked_group_asks_for_the_link_or_the_people_and_the_link_answer_is_one_line() {
+    let mut w = asking_team("group-link");
+    w.type_text("team");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(w.asking(), "it asks on");
+    assert_eq!(listed(&w), ["Insert the link to the group", "Insert all its people"]);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(listed(&w), ["Ada Lovelace", "Bob Stone"], "back to the people, the group is picked once");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Team\n\n[[Team A]]\n\nEnd\n");
+}
+
+// spec: PPL-041, PPL-042
+#[test]
+fn ppl_041_the_people_answer_is_a_group_block_with_one_line_per_member_in_the_order_of_members() {
+    let mut w = asking_team("group-people");
+    w.type_text("team");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::ArrowDown, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert!(!w.asking());
+    w.settle();
+    assert_eq!(w.read("Meetings/Meeting.md"), "## Team\n\n> [!group] [[Team A]]\n> - [[Ada Lovelace]]\n> - [[Bob Stone]]\n\nEnd\n");
+}

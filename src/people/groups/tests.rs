@@ -1,0 +1,436 @@
+//! The contact groups (PPL-039 to PPL-046) without the window: the model, the block, the markers, the comparison of a save, the update of a
+//! text and the run over many notes. The window's part is tested in `app/group_update_tests.rs`, the card in `ui_tests.rs`.
+
+use super::block;
+use super::change::{self, Change, Lookup};
+use super::insert::{self, How};
+use super::markers::{self, Mark, Words};
+use super::model::{self, is_group, member_targets};
+use super::update::{self, NotePlan};
+use crate::import::people::Contacts;
+use crate::vault::Vault;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+const BOOK: &str = "Adressbuch";
+
+fn books() -> Vec<String> {
+    vec![BOOK.to_string()]
+}
+
+/// The note of a person or group of the address book.
+fn p(name: &str) -> PathBuf {
+    Path::new(BOOK).join(format!("{name}.md"))
+}
+
+fn english() -> Words {
+    Words { removed: "removed".into(), added: "added".into(), changed: "changed".into() }
+}
+
+fn german() -> Words {
+    Words { removed: "entfernt".into(), added: "hinzugefügt".into(), changed: "geändert".into() }
+}
+
+const DAY: &str = "2026-12-14";
+
+const GROUP_A: &str = "---\ntype: group\nmembers:\n  - \"[[Ben]]\"\n  - \"[[Anna]]\"\n  - \"[[Nobody]]\"\n---\n\n# Team A\n";
+const GROUP_B: &str = "---\nmembers: [\"[[Anna]]\"]\n---\n";
+const PERSON: &str = "---\ntype: person\n---\n\n# Anna\n";
+
+/// A vault with Anna, Ben and Cara, the groups Team A (Ben, Anna, and Nobody who has no note) and Team B (Anna) in the address book, and Team C,
+/// which has the keys of a group but is in no address book.
+fn vault(tag: &str, more: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
+    let d = test_dir::TestDir::new(&format!("groups-{tag}"));
+    let write = |rel: &str, text: &str| {
+        let path = d.join(Path::new(rel));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("Adressbuch/Anna.md", PERSON);
+    write("Adressbuch/Ben.md", "---\ntype: person\nemail: ben@example.org\n---\n\n# Ben\n");
+    write("Adressbuch/Cara.md", PERSON);
+    write("Adressbuch/Team A.md", GROUP_A);
+    write("Adressbuch/Team B.md", GROUP_B);
+    write("Notes/Team C.md", "---\ntype: group\nmembers: [\"[[Anna]]\"]\n---\n");
+    for (rel, text) in more {
+        write(rel, text);
+    }
+    (Vault::open(&d).unwrap(), d)
+}
+
+// spec: PPL-039
+#[test]
+fn ppl_039_a_type_group_or_a_members_key_makes_a_group_note() {
+    assert!(is_group(GROUP_A), "type and members");
+    assert!(is_group("---\ntype: Group\n---\n"), "type alone, in any case");
+    assert!(is_group(GROUP_B), "members alone");
+    assert!(!is_group(PERSON) && !is_group("# Plain\n") && !is_group("---\ntype: event\n---\n"));
+}
+
+// spec: PPL-039
+#[test]
+fn ppl_039_the_members_are_read_in_the_order_written_as_the_targets_of_their_links() {
+    assert_eq!(member_targets(GROUP_A), ["Ben", "Anna", "Nobody"]);
+    assert_eq!(member_targets("---\nmembers: [\"[[People/Dan|Daniel]]\", \"[[Eve]]\"]\n---\n"), ["People/Dan", "Eve"], "a flow list, a path, an alias");
+    assert_eq!(member_targets("---\nmembers:\n  - Frank\n  - \"\"\n---\n"), ["Frank"], "an entry that is no link is the name it is, an empty one is nothing");
+    assert!(member_targets("---\ntype: group\n---\n").is_empty() && member_targets(PERSON).is_empty());
+}
+
+// spec: PPL-039
+#[test]
+fn ppl_039_an_entry_that_resolves_to_no_person_note_is_kept_in_the_list_and_ignored() {
+    let (v, _d) = vault("unresolved", &[]);
+    let text = &v.notes[&p("Team A")].text;
+    assert!(member_targets(text).contains(&"Nobody".to_string()), "kept in the list of the note");
+    assert_eq!(model::person_notes(&v, &books(), &p("Team A"), text), [p("Ben"), p("Anna")], "ignored in the people, order written");
+    // a group among the members is no person either
+    let nested = "---\ntype: group\nmembers: [\"[[Team B]]\", \"[[Cara]]\"]\n---\n";
+    assert_eq!(model::person_notes(&v, &books(), &p("Team A"), nested), [p("Cara")]);
+}
+
+// spec: PPL-039
+#[test]
+fn ppl_039_a_group_is_a_note_of_an_address_book_and_is_no_person() {
+    let (v, _d) = vault("no-person", &[]);
+    let books = books();
+    assert!(model::is_group_note(&v, &books, &p("Team A")) && model::is_group_note(&v, &books, &p("Team B")));
+    assert!(!model::is_group_note(&v, &books, Path::new("Notes/Team C.md")), "the keys of a group outside an address book make no group note");
+    assert!(!model::is_group_note(&v, &books, &p("Anna")));
+    assert!(model::is_person_note(&v, &books, &p("Anna")) && !model::is_person_note(&v, &books, &p("Team A")));
+    // the matching and the lists of people leave the group out
+    let contacts = Contacts::index(&v, &books);
+    assert_eq!(contacts.find("Team A", ""), None);
+    assert_eq!(contacts.find("Anna", ""), Some(p("Anna")));
+    let names: Vec<String> = crate::import::people::people_list(&v, &books).into_iter().map(|(n, _)| n).collect();
+    assert!(names.contains(&"Ben".to_string()) && !names.iter().any(|n| n.starts_with("Team")), "{names:?}");
+}
+
+// spec: PPL-040
+#[test]
+fn ppl_040_the_index_gives_the_groups_of_a_person_sorted_by_name() {
+    let (v, _d) = vault("index", &[]);
+    let index = model::Index::build(&v, &books());
+    assert_eq!(index.groups_of(&p("Anna")), [p("Team A"), p("Team B")]);
+    assert_eq!(index.groups_of(&p("Ben")), [p("Team A")]);
+    assert!(index.groups_of(&p("Cara")).is_empty(), "no group, no row");
+    assert!(index.groups_of(Path::new("Nobody.md")).is_empty());
+    assert!(index.groups_of(Path::new("Notes/Team C.md")).is_empty() && index.groups_of(&p("Team A")).is_empty(), "the keys of a group outside an address book make no group, a group is in no group");
+}
+
+// spec: PPL-040
+#[test]
+fn ppl_040_the_index_of_the_vault_follows_its_notes() {
+    let (mut v, d) = vault("cached", &[]);
+    model::set_books(&books());
+    assert!(model::of_vault(&v).groups_of(&p("Cara")).is_empty());
+    std::fs::write(d.join(Path::new("Adressbuch/Team D.md")), "---\ntype: group\nmembers: [\"[[Cara]]\"]\n---\n").unwrap();
+    v.rescan();
+    assert_eq!(model::of_vault(&v).groups_of(&p("Cara")), [p("Team D")]);
+}
+
+// spec: PPL-041
+#[test]
+fn ppl_041_the_link_is_one_line_and_the_people_are_a_group_block_in_the_order_of_members() {
+    assert_eq!(insert::text(How::Link, "[[Team A]]", &["[[Ben]]".into()]), "[[Team A]]");
+    assert_eq!(insert::text(How::People, "[[Team A]]", &["[[Ben]]".into(), "[[Anna]]".into()]), "> [!group] [[Team A]]\n> - [[Ben]]\n> - [[Anna]]");
+    let (v, _d) = vault("insert", &[]);
+    let books = books();
+    assert_eq!(insert::for_group(&v, &books, &p("Team A"), None, How::Link).as_deref(), Some("[[Team A]]"));
+    assert_eq!(insert::for_group(&v, &books, &p("Team A"), None, How::People).as_deref(), Some("> [!group] [[Team A]]\n> - [[Ben]]\n> - [[Anna]]"), "Nobody has no note: no line, no marker");
+    assert_eq!(insert::for_group(&v, &books, &p("Missing"), None, How::Link), None);
+    // what is inserted is a block as PPL-042 finds it
+    let found = block::find(&insert::for_group(&v, &books, &p("Team B"), None, How::People).unwrap());
+    assert_eq!((found.len(), found[0].group.as_str(), found[0].items.len()), (1, "Team B", 1));
+}
+
+const NOTE: &str = "# Meeting\n\n> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]\n\nAfter the block.\n";
+
+// spec: PPL-042
+#[test]
+fn ppl_042_a_block_is_found_by_its_group_link_and_ends_at_the_first_line_that_is_not_quoted() {
+    let blocks = block::find(NOTE);
+    assert_eq!(blocks.len(), 1);
+    let b = &blocks[0];
+    assert_eq!(b.group, "Team A");
+    assert_eq!(&NOTE[b.lines.clone()], "> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]", "the blank line ends it");
+    assert_eq!(b.items.iter().map(|i| i.target.as_str()).collect::<Vec<_>>(), ["Anna", "Ben"]);
+    assert_eq!(&NOTE[b.items[1].link.clone()], "[[Ben]]");
+    assert_eq!(b.items[0].prefix, "> - ");
+    // the end of the text ends it too, with or without a line break; CRLF is kept apart from the lines
+    let b = &block::find("> [!group] [[Team A]]\n> - [[Anna]]")[0];
+    assert_eq!(b.lines.end, "> [!group] [[Team A]]\n> - [[Anna]]".len());
+    let b = &block::find("> [!GROUP]- [[Team A|the team]]\r\n> - [[Anna|A.]]\r\ntext\r\n")[0];
+    assert_eq!((b.group.as_str(), b.items[0].target.as_str()), ("Team A", "Anna"), "any case, a fold mark, an alias");
+}
+
+// spec: PPL-042
+#[test]
+fn ppl_042_a_callout_of_another_type_or_without_a_group_link_is_no_block_and_the_front_matter_holds_none() {
+    assert!(block::find("> [!note] [[Team A]]\n> - [[Anna]]\n").is_empty());
+    assert!(block::find("> [!group] Team A\n> - [[Anna]]\n").is_empty(), "no link, no group");
+    assert!(block::find("---\ntitle: x\nnote: |\n  > [!group] [[Team A]]\n---\ntext\n").is_empty());
+    // a line of a block without a link, or no list item, is no item but stays inside the block
+    let found = block::find("> [!group] [[Team A]]\n> some words\n> - no link here\n> - [[Anna]]\n");
+    assert_eq!((found[0].items.len(), found[0].items[0].target.as_str()), (1, "Anna"));
+}
+
+/// The names of the vault of these tests as the note `Note.md` writes its links.
+fn resolve_map() -> HashMap<String, PathBuf> {
+    ["Team A", "Team B", "Anna", "Ben", "Cara", "Dan"].iter().map(|n| (n.to_string(), p(n))).collect()
+}
+
+/// `text` after `change`, as a note that writes these links and says the day is [`DAY`].
+fn apply(text: &str, change: &Change, words: &Words) -> Option<String> {
+    let links = change.added.iter().map(|a| (a.clone(), format!("[[{}]]", a.file_stem().unwrap().to_string_lossy()))).collect();
+    NotePlan { rel: PathBuf::from("Note.md"), changes: vec![change.clone()], resolve: resolve_map(), links }.apply(text, DAY, words)
+}
+
+fn change(group: &str) -> Change {
+    Change { group: p(group), ..Change::default() }
+}
+
+const REMOVED_ANNA: &str = "> - ~~[[Anna]]~~ (removed 2026-12-14)";
+const ADDED_CARA: &str = "> - <mark style=\"background: #c6efce;\">[[Cara]] (added 2026-12-14)</mark>";
+const CHANGED_BEN: &str = "> - <mark style=\"background: #ffeb9c;\">[[Ben]] (changed 2026-12-14)</mark>";
+
+// spec: PPL-043
+#[test]
+fn ppl_043_each_marker_is_written_as_plain_markdown_with_the_word_and_the_date() {
+    let w = english();
+    assert_eq!(markers::content(Mark::Removed, "[[Anna]]", DAY, &w), "~~[[Anna]]~~ (removed 2026-12-14)");
+    assert_eq!(markers::content(Mark::Added, "[[Ben]]", DAY, &w), "<mark style=\"background: #c6efce;\">[[Ben]] (added 2026-12-14)</mark>");
+    assert_eq!(markers::content(Mark::Changed, "[[Cara]]", DAY, &w), "<mark style=\"background: #ffeb9c;\">[[Cara]] (changed 2026-12-14)</mark>");
+    assert_eq!(markers::content(Mark::Removed, "[[Anna]]", DAY, &german()), "~~[[Anna]]~~ (entfernt 2026-12-14)", "the word is the language's");
+    // a link with an alias is kept as it is written
+    assert_eq!(markers::content(Mark::Added, "[[Ben|B.]]", DAY, &w), "<mark style=\"background: #c6efce;\">[[Ben|B.]] (added 2026-12-14)</mark>");
+}
+
+// spec: PPL-043
+#[test]
+fn ppl_043_the_words_come_from_the_language_files() {
+    let en = markers::Words::current();
+    assert_eq!((en.removed.as_str(), en.added.as_str(), en.changed.as_str()), ("removed", "added", "changed"));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_a_removed_person_is_marked_on_their_line_and_nothing_else_changes() {
+    let c = Change { removed: vec![p("Anna")], ..change("Team A") };
+    assert_eq!(apply(NOTE, &c, &english()).unwrap(), NOTE.replace("> - [[Anna]]", REMOVED_ANNA));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_an_added_person_is_appended_at_the_end_of_the_block_marked_added() {
+    let c = Change { added: vec![p("Cara")], ..change("Team A") };
+    assert_eq!(apply(NOTE, &c, &english()).unwrap(), NOTE.replace("> - [[Ben]]\n", &format!("> - [[Ben]]\n{ADDED_CARA}\n")));
+    // at the end of a text with no line break after the block
+    let bare = "> [!group] [[Team A]]\n> - [[Anna]]";
+    assert_eq!(apply(bare, &c, &english()).unwrap(), format!("{bare}\n{ADDED_CARA}"));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_a_changed_member_is_marked_changed_on_their_line() {
+    let c = Change { changed: vec![p("Ben")], ..change("Team A") };
+    assert_eq!(apply(NOTE, &c, &english()).unwrap(), NOTE.replace("> - [[Ben]]", CHANGED_BEN));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_a_person_without_a_line_is_not_written_again_unless_added_and_a_line_of_a_non_member_stays() {
+    let by_hand = "> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Dan]]\n";
+    for c in [Change { removed: vec![p("Ben")], ..change("Team A") }, Change { changed: vec![p("Ben")], ..change("Team A") }] {
+        assert_eq!(apply(by_hand, &c, &english()), None, "Ben was deleted by hand: no line, nothing written");
+    }
+    let added = Change { added: vec![p("Ben")], ..change("Team A") };
+    let out = apply(by_hand, &added, &english()).unwrap();
+    assert!(out.contains("[[Ben]] (added 2026-12-14)") && out.contains("> - [[Dan]]\n"), "an added person is written, Dan (no member) stays: {out}");
+    // a note of another group, or without a block of this one, is left alone
+    assert_eq!(apply(NOTE, &Change { removed: vec![p("Anna")], ..change("Team B") }, &english()), None);
+    assert_eq!(apply("no block here [[Team A]]\n", &added, &english()), None);
+}
+
+// spec: PPL-042, PPL-045
+#[test]
+fn ppl_045_every_block_of_the_group_is_updated_and_the_blocks_of_other_groups_are_not() {
+    let two = format!("{NOTE}\n> [!group] [[Team B]]\n> - [[Anna]]\n\nmiddle\n\n> [!group] [[Team A]]\n> - [[Anna]]\n");
+    let c = Change { removed: vec![p("Anna")], ..change("Team A") };
+    let out = apply(&two, &c, &english()).unwrap();
+    assert_eq!(out.matches(REMOVED_ANNA).count(), 2, "both blocks of Team A");
+    assert!(out.contains("> [!group] [[Team B]]\n> - [[Anna]]\n"), "Team B keeps its line");
+    assert!(out.contains("\nmiddle\n\n") && out.contains("After the block.\n"), "the text around is as it was");
+}
+
+// spec: PPL-043
+#[test]
+fn ppl_043_a_line_keeps_only_its_latest_state_whatever_the_earlier_marker_or_language() {
+    let c = |removed: &[&str], added: &[&str], changed: &[&str]| Change { removed: removed.iter().map(|n| p(n)).collect(), added: added.iter().map(|n| p(n)).collect(), changed: changed.iter().map(|n| p(n)).collect(), ..change("Team A") };
+    // removed, then added again: added, on the same line, not a second one
+    let removed = apply(NOTE, &c(&["Anna"], &[], &[]), &german()).unwrap();
+    assert!(removed.contains("(entfernt 2026-12-14)"));
+    let again = apply(&removed, &c(&[], &["Anna"], &[]), &english()).unwrap();
+    assert_eq!(again, NOTE.replace("> - [[Anna]]", "> - <mark style=\"background: #c6efce;\">[[Anna]] (added 2026-12-14)</mark>"));
+    // added, then changed: changed
+    let added = apply(NOTE, &c(&[], &["Cara"], &[]), &english()).unwrap();
+    let changed = apply(&added, &c(&[], &[], &["Cara"]), &german()).unwrap();
+    assert!(changed.contains("<mark style=\"background: #ffeb9c;\">[[Cara]] (geändert 2026-12-14)</mark>") && !changed.contains("added"), "{changed}");
+    assert_eq!(changed.matches("[[Cara]]").count(), 1);
+    // the same state again on the same day changes nothing
+    assert_eq!(apply(&changed, &c(&[], &[], &["Cara"]), &german()), None);
+}
+
+const STAMPED: &str = "---\ntype: person\ncreated: 2026-01-01\nmodified: 2026-01-02T10:00:00Z\nsynced: 2026-01-03\nphone: 123\n---\n\nBody\n";
+
+// spec: PPL-044
+#[test]
+fn ppl_044_a_stamp_is_no_change_but_a_body_or_another_key_is() {
+    assert!(!change::is_real_change(STAMPED, STAMPED), "saved without edits");
+    let stamps = STAMPED.replace("2026-01-01", "2026-05-05").replace("2026-01-02T10:00:00Z", "2026-12-14T08:00:00Z").replace("2026-01-03", "2026-12-13");
+    assert!(!change::is_real_change(STAMPED, &stamps), "created, modified and synced alone");
+    assert!(!change::is_real_change(STAMPED, &STAMPED.replace("modified: 2026-01-02T10:00:00Z\n", "")), "a stamp that is gone");
+    assert!(!change::is_real_change(&STAMPED.replace("created: 2026-01-01\n", ""), STAMPED), "a stamp that is new");
+    assert!(!change::is_real_change(STAMPED, &STAMPED.replace("phone: 123", "phone: 123\nupdated: 2026-12-14")), "updated is a stamp too");
+    assert!(change::is_real_change(STAMPED, &STAMPED.replace("Body", "Body changed")), "the body");
+    assert!(change::is_real_change(STAMPED, &STAMPED.replace("phone: 123", "phone: 456")), "another key");
+    assert!(change::is_real_change(STAMPED, &STAMPED.replace("phone: 123\n", "")), "a key that is gone");
+    // the front matter's closing line and the text below stay as they are in the comparison
+    assert_eq!(change::without_stamps(STAMPED), "---\ntype: person\nphone: 123\n---\n\nBody\n");
+    assert_eq!(change::without_stamps("no front matter\n"), "no front matter\n");
+}
+
+const IDENTITIES: &str = "---\ntype: person\nidentities:\n  - source: carddav\n    id: abc\n    synced: 2026-01-01T00:00:00Z\n  - source: ldap\n    synced: 2026-01-01T00:00:00Z\n    dn: x\nname: Anna\n---\n";
+
+// spec: PPL-044
+#[test]
+fn ppl_044_the_synced_stamps_inside_identities_are_no_change_but_the_rest_of_an_identity_is() {
+    let later = IDENTITIES.replace("2026-01-01T00:00:00Z", "2026-12-14T09:00:00Z");
+    assert!(!change::is_real_change(IDENTITIES, &later));
+    assert!(change::is_real_change(IDENTITIES, &IDENTITIES.replace("id: abc", "id: abd")));
+    assert!(change::is_real_change(IDENTITIES, &IDENTITIES.replace("name: Anna", "name: Anne")), "a key after identities");
+}
+
+/// What the lookups of the window say for these tests: every member resolves to its note, Anna is in Team A and Team B.
+fn detect(rel: &str, before: &str, after: &str) -> Vec<Change> {
+    let members = |_: &Path, text: &str| member_targets(text).iter().map(|n| p(n)).collect::<Vec<_>>();
+    let groups_of = |person: &Path| if person == p("Anna") { vec![p("Team A"), p("Team B")] } else { vec![] };
+    change::detect(&p(rel), before, after, &Lookup { members: &members, groups_of: &groups_of })
+}
+
+// spec: PPL-044
+#[test]
+fn ppl_044_a_save_without_edits_or_with_a_stamp_only_changes_no_note() {
+    assert!(detect("Anna", PERSON, PERSON).is_empty(), "no edit");
+    let stamped = "---\ntype: person\nmodified: 2026-12-14\n---\n\n# Anna\n";
+    assert!(detect("Anna", PERSON, stamped).is_empty(), "a stamp added by the save");
+    assert!(detect("Anna", stamped, &stamped.replace("12-14", "12-15")).is_empty(), "a stamp changed");
+    let group = "---\ntype: group\nmodified: 2026-01-01\nmembers: [\"[[Ben]]\"]\n---\n";
+    assert!(detect("Team A", group, &group.replace("2026-01-01", "2026-12-14")).is_empty());
+}
+
+// spec: PPL-044
+#[test]
+fn ppl_044_a_real_change_of_a_person_is_a_change_for_each_group_the_person_is_in() {
+    let changes = detect("Anna", PERSON, &PERSON.replace("# Anna", "# Anna Lovelace"));
+    assert_eq!(changes, [Change { group: p("Team A"), changed: vec![p("Anna")], ..Change::default() }, Change { group: p("Team B"), changed: vec![p("Anna")], ..Change::default() }]);
+    assert!(detect("Ben", PERSON, &PERSON.replace("# Anna", "# B")).is_empty(), "a person in no group changes no block");
+}
+
+// spec: PPL-044
+#[test]
+fn ppl_044_the_members_of_a_group_are_compared_as_person_notes_not_as_written() {
+    let before = "---\ntype: group\nmembers:\n  - \"[[Ben]]\"\n  - \"[[Anna]]\"\n---\n";
+    let reordered = "---\ntype: group\nmembers: [\"[[Anna]]\", \"[[Ben]]\"]\n---\n";
+    assert!(detect("Team A", before, reordered).is_empty(), "order and form do not count");
+    let twice = "---\ntype: group\nmembers:\n  - \"[[Ben]]\"\n  - \"[[Ben]]\"\n  - \"[[Anna]]\"\n---\n";
+    assert!(detect("Team A", before, twice).is_empty(), "a person twice is one person");
+    let grown = "---\ntype: group\nmembers: [\"[[Anna]]\", \"[[Cara]]\"]\n---\n";
+    assert_eq!(detect("Team A", before, grown), [Change { group: p("Team A"), added: vec![p("Cara")], removed: vec![p("Ben")], changed: vec![] }]);
+    // a note made a group: all are added; a note that stops being one: all are removed
+    assert_eq!(detect("Team A", "# plain\n", before)[0].added, [p("Ben"), p("Anna")]);
+    assert_eq!(detect("Team A", before, "# plain\n")[0].removed, [p("Ben"), p("Anna")]);
+    // another change of the group note changes no block
+    assert!(detect("Team A", before, &format!("{before}\nA new text.\n")).is_empty());
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_the_changes_of_one_group_are_joined_so_that_a_note_is_written_once() {
+    let a = Change { added: vec![p("Cara")], ..change("Team A") };
+    let b = Change { added: vec![p("Cara")], changed: vec![p("Ben")], ..change("Team A") };
+    assert_eq!(change::merged(vec![a, b, change("Team B")]), [Change { added: vec![p("Cara")], changed: vec![p("Ben")], ..change("Team A") }, change("Team B")]);
+}
+
+/// The note `Meeting.md` with a block of Team A, for the plan.
+const MEETING: &str = "# Meeting\n\n> [!group] [[Team A]]\n> - [[Ben]]\n> - [[Anna]]\n";
+
+// spec: PPL-046
+#[test]
+fn ppl_046_the_notes_to_update_are_found_by_the_backlinks_of_the_group_and_hold_a_block_of_it() {
+    let (v, _d) =
+        vault("plan", &[("Meeting.md", MEETING), ("Folder/Other.md", "> [!group] [[Team A]]\n> - [[Ben]]\n"), ("Links only.md", "see [[Team A]]\n"), ("Unrelated.md", "> [!group] [[Team B]]\n> - [[Anna]]\n"), ("Mentions.md", "Team A\n")]);
+    let c = Change { added: vec![p("Cara")], ..change("Team A") };
+    let plans = update::plan(&v, std::slice::from_ref(&c));
+    let names: Vec<PathBuf> = plans.iter().map(|n| n.rel.clone()).collect();
+    assert_eq!(names, [PathBuf::from("Folder").join("Other.md"), PathBuf::from("Meeting.md")], "a note that links the group without a block, one of another group and one that only names it are not in the plan");
+    assert_eq!(plans[1].links[&p("Cara")], "[[Cara]]", "the link of an added person as the note writes it");
+    assert_eq!(plans[1].changes, [c]);
+    // nothing changed, nothing to update
+    assert!(update::plan(&v, &[change("Team A")]).is_empty());
+}
+
+// spec: PPL-046
+#[test]
+fn ppl_046_a_run_reads_each_note_once_and_writes_only_the_notes_that_change() {
+    let c = Change { removed: vec![p("Anna")], ..change("Team A") };
+    let plan = |rel: &str| NotePlan { rel: PathBuf::from(rel), changes: vec![c.clone()], resolve: resolve_map(), links: HashMap::new() };
+    let disk: HashMap<PathBuf, String> = [("Meeting.md", MEETING), ("Done.md", "> [!group] [[Team A]]\n> - [[Ben]]\n"), ("Gone.md", "")].iter().map(|(r, t)| (PathBuf::from(r), t.to_string())).collect();
+    let (mut reads, mut writes): (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
+    let done = update::run(
+        &[plan("Meeting.md"), plan("Done.md"), plan("Missing.md")],
+        DAY,
+        &english(),
+        &mut |rel| {
+            reads.push(rel.to_path_buf());
+            disk.get(rel).cloned().ok_or_else(|| "no such note".to_string())
+        },
+        &mut |rel, _| {
+            writes.push(rel.to_path_buf());
+            Ok(())
+        },
+    );
+    assert_eq!(reads.len(), 3, "each note read once");
+    assert_eq!(writes, [PathBuf::from("Meeting.md")], "Done.md has no line of Anna: not written");
+    assert_eq!((done.read, done.written.len(), done.failed.len()), (2, 1, 1));
+    assert!(done.written[0].1.contains(REMOVED_ANNA) && done.failed[0].0 == Path::new("Missing.md"));
+}
+
+// spec: PPL-046
+#[test]
+fn ppl_046_a_note_that_cannot_be_written_is_reported_and_the_others_go_on() {
+    let c = Change { changed: vec![p("Anna")], ..change("Team A") };
+    let plan = |rel: &str| NotePlan { rel: PathBuf::from(rel), changes: vec![c.clone()], resolve: resolve_map(), links: HashMap::new() };
+    let done = update::run(&[plan("a.md"), plan("b.md")], DAY, &english(), &mut |_| Ok(MEETING.to_string()), &mut |rel, _| if rel == Path::new("a.md") { Err("read-only".to_string()) } else { Ok(()) });
+    assert_eq!((done.written.len(), done.failed.len()), (1, 1));
+    assert_eq!(done.failed[0], (PathBuf::from("a.md"), "read-only".to_string()));
+}
+
+// spec: PPL-045
+#[test]
+fn ppl_045_an_added_line_keeps_the_crlf_of_the_note() {
+    let crlf = NOTE.replace('\n', "\r\n");
+    let c = Change { added: vec![p("Cara")], ..change("Team A") };
+    let out = apply(&crlf, &c, &english()).unwrap();
+    assert!(out.contains(&format!("> - [[Ben]]\r\n{}\r\n\r\nAfter", ADDED_CARA)), "{out:?}");
+    assert!(!out.replace("\r\n", "").contains('\n'), "no bare line break");
+}
+
+// spec: PPL-044
+#[test]
+fn ppl_044_a_change_inside_a_group_block_of_a_person_note_is_no_change() {
+    let before = format!("{PERSON}\n{NOTE}");
+    let after = before.replace("> - [[Ben]]", REMOVED_ANNA);
+    assert!(!change::is_real_change(&before, &after));
+    assert!(change::is_real_change(&before, &before.replace("After the block.", "After the blocks.")), "text outside a block still counts");
+    assert!(detect("Anna", &before, &after).is_empty());
+}
