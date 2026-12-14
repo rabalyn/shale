@@ -26,7 +26,7 @@
 # and passes it as `--deps`. The report is about every program that is shipped (BUILD-069): `shale` and
 # each helper program of an add-on, a workspace member with a binary `shale-source-*` (EXT-106), which
 # the example reads from that graph (`--list-programs`), so a new add-on needs no change here. Each
-# program has a map of its own (`cargo_map rustc --profile size-report --locked -p <package> --bin <name>`,
+# program has a map of its own (`cargo rustc --profile size-report --locked -p <package> --bin <name>`,
 # `<target>/size-report-files/<name>.map`) and a shipped file in the dist build, whose bytes are in the report.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -85,7 +85,9 @@ esac
 MAP_FLAGS="-C link-arg=-fuse-ld=lld"
 # the shipped build gets the linker that build.yml's build gets (rustc's default: lld on x86_64, the
 # system linker on aarch64), never one the caller's cargo config names (mold)
-cargo_map() { env "$FLAGS_VAR=$MAP_FLAGS" cargo "$@"; }
+# every cargo call of the script (metadata, the example, the map builds) gets these flags, so the
+# `[target.*]` flags of the caller (an exported CARGO_TARGET_*_RUSTFLAGS, a cargo config) reach none of them (#1319)
+export "$FLAGS_VAR=$MAP_FLAGS"
 cargo_dist() { env "$FLAGS_VAR=$DIST_FLAGS" cargo "$@"; }
 # the dependency graph of the build (BUILD-068): what each dependency of shale pulls in, and which helper
 # programs the workspace has (BUILD-069)
@@ -93,9 +95,9 @@ DEPS_FILE=$DIR/deps.json
 cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu > "$DEPS_FILE"
 [ -s "$DEPS_FILE" ] || { echo "size-report.sh: cargo metadata wrote no dependency graph $DEPS_FILE" >&2; exit 1; }
 # cargo does not link again when nothing changed, so a deleted map is not written again: make it
-[ -e "$MAP" ] || cargo_map clean -q -p shale --profile size-report
+[ -e "$MAP" ] || cargo clean -q -p shale --profile size-report
 echo "size report: building the profile size-report with a linker map ($MAP)"
-cargo_map rustc --profile size-report --locked --bin shale -- -C "link-arg=-Wl,-Map=$MAP"
+cargo rustc --profile size-report --locked --bin shale -- -C "link-arg=-Wl,-Map=$MAP"
 [ -s "$MAP" ] || { echo "size-report.sh: the linker made no map $MAP" >&2; exit 1; }
 STRIPPED=()
 if command -v strip >/dev/null 2>&1; then
@@ -109,9 +111,9 @@ HELPER_MAPS=()
 while IFS=$'\t' read -r PKG NAME; do
   [ -n "$NAME" ] || continue
   HMAP=$DIR/$NAME.map
-  [ -e "$HMAP" ] || cargo_map clean -q -p "$PKG" --profile size-report
+  [ -e "$HMAP" ] || cargo clean -q -p "$PKG" --profile size-report
   echo "size report: building the helper $NAME with a linker map ($HMAP)"
-  cargo_map rustc --profile size-report --locked -p "$PKG" --bin "$NAME" -- -C "link-arg=-Wl,-Map=$HMAP"
+  cargo rustc --profile size-report --locked -p "$PKG" --bin "$NAME" -- -C "link-arg=-Wl,-Map=$HMAP"
   [ -s "$HMAP" ] || { echo "size-report.sh: the linker made no map $HMAP" >&2; exit 1; }
   PROGRAMS+=("$NAME")
   HELPER_MAPS+=(--helper-map "$NAME=$HMAP")
