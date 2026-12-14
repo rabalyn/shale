@@ -246,7 +246,10 @@ key, answer the questions the template asks, and a small window shows **only the
 writes it and takes you back to the note and the cursor you were in; **Cancel** or Esc writes nothing and changes
 nothing, not even the note it was meant for. The text box completes as a note does: `[[` and `![[` list the notes and
 files of the vault (also by alias), `[[Note#` its headings and `#` the tags, with the same keys. With a list open the
-first Esc closes only the list; the next Esc cancels the capture.
+first Esc closes only the list; the next Esc cancels the capture. Lists are edited as in a note: Enter on a to-do, a
+bullet or a numbered item starts the next one (with its indent, a new to-do open), Enter on an empty item ends the list or
+outdents it, Shift+Enter is a plain new line, and Tab and Shift+Tab indent or outdent the line, or every line of the
+selection. With a list of links open, Enter and Tab pick from it. Ctrl+Z takes back one such step.
 
 There are three places a capture can go. In the first the text is a new note, as **New note from template** makes it
 (the `folder` and `filename` of the template). In the second it goes under a heading of a note. In the third it goes

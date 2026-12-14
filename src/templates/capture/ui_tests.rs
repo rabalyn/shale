@@ -523,6 +523,94 @@ fn tpl_035_esc_with_a_list_open_closes_only_the_list_and_the_next_esc_cancels() 
     assert!(w.app.modal.is_none() && !w.exists("Meetings"), "the second Esc cancels and writes nothing");
 }
 
+// ---- the text box edits lists as a note tab does (TPL-093, EDIT-005, #1315)
+
+impl W {
+    /// Put `text` into the open capture window with the selection `from..to` (chars) and settle.
+    fn set_text(&mut self, text: &str, from: usize, to: usize) {
+        let Some(Modal::Capture(w)) = &mut self.app.modal else { panic!("no capture window") };
+        w.text = text.to_string();
+        let id = eframe::egui::Id::unique("capture-text");
+        let mut state = eframe::egui::TextEdit::load_state(self.hl.ctx(), id).expect("the text box has a state");
+        state.cursor.set_char_range(Some(eframe::egui::text::CCursorRange::two(eframe::egui::text::CCursor::new(from), eframe::egui::text::CCursor::new(to))));
+        state.store(self.hl.ctx(), id);
+        self.hl.frames(&mut self.app, 2);
+    }
+}
+
+// spec: TPL-093, EDIT-005
+#[test]
+fn tpl_093_enter_continues_a_task_a_bullet_and_a_numbered_item_with_the_indent() {
+    let mut w = W::new("list-enter", &[("templates/notes/Meeting.md", MEETING), ("Host.md", HOST)]);
+    w.capture("m", &["Standup"]);
+    for (text, want) in
+        [("- [ ] Book the room", "- [ ] Book the room\n- [ ] "), ("- [x] Done", "- [x] Done\n- [ ] "), ("* bullet", "* bullet\n* "), ("1. first", "1. first\n2. "), ("    - nested", "    - nested\n    - "), ("plain", "plain\n")]
+    {
+        w.set_text(text, text.chars().count(), text.chars().count());
+        w.key(Key::Enter, Modifiers::NONE);
+        assert_eq!(w.shown().unwrap(), want, "Enter after {text:?}");
+        w.type_text("x");
+        assert_eq!(w.shown().unwrap(), format!("{want}x"), "the cursor is after the marker of {text:?}");
+    }
+}
+
+// spec: TPL-093, EDIT-005
+#[test]
+fn tpl_093_enter_on_an_empty_item_ends_the_list_and_shift_enter_is_a_plain_line() {
+    let mut w = W::new("list-empty", &[("templates/notes/Meeting.md", MEETING), ("Host.md", HOST)]);
+    w.capture("m", &["Standup"]);
+    w.set_text("- a\n- ", 6, 6);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.shown().unwrap(), "- a\n", "an empty item ends the list");
+    w.set_text("- a\n    - ", 11, 11);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.shown().unwrap(), "- a\n- ", "an indented empty item outdents");
+    w.set_text("- a", 3, 3);
+    w.key(Key::Enter, Modifiers::SHIFT);
+    assert_eq!(w.shown().unwrap(), "- a\n", "Shift+Enter is a plain new line");
+}
+
+// spec: TPL-093, EDIT-005
+#[test]
+fn tpl_093_tab_and_shift_tab_indent_one_line_or_every_line_of_the_selection() {
+    let mut w = W::new("list-tab", &[("templates/notes/Meeting.md", MEETING), ("Host.md", HOST)]);
+    w.capture("m", &["Standup"]);
+    w.set_text("- a\n- b\n- c", 5, 5);
+    w.key(Key::Tab, Modifiers::NONE);
+    assert_eq!(w.shown().unwrap(), "- a\n    - b\n- c", "Tab indents the cursor's line only");
+    w.key(Key::Tab, Modifiers::SHIFT);
+    assert_eq!(w.shown().unwrap(), "- a\n- b\n- c", "Shift+Tab takes it back");
+    w.set_text("1. a\n2. b\n3. c", 0, 10);
+    w.key(Key::Tab, Modifiers::NONE);
+    assert_eq!(w.shown().unwrap(), "    1. a\n    2. b\n3. c", "every line of the selection, renumbered");
+    w.key(Key::Tab, Modifiers::SHIFT);
+    assert_eq!(w.shown().unwrap(), "1. a\n2. b\n3. c");
+}
+
+// spec: TPL-093, TPL-035, EDIT-005
+#[test]
+fn tpl_093_with_the_list_open_enter_and_tab_pick_and_a_step_is_one_undo() {
+    let mut w = W::new("list-undo", &[("templates/notes/Meeting.md", MEETING), ("People/John Doe.md", "j\n"), ("Host.md", HOST)]);
+    w.capture("m", &["Standup"]);
+    w.set_text("- a", 3, 3);
+    w.type_text(" [[Joh");
+    assert!(w.listing());
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.shown().unwrap(), "- a [[John Doe]]", "Enter picks from the list and continues no list");
+    w.type_text(" [[Joh");
+    assert!(w.listing());
+    w.key(Key::Tab, Modifiers::NONE);
+    assert_eq!(w.shown().unwrap(), "- a [[John Doe]] [[John Doe]]", "Tab picks from the list and indents nothing");
+    w.set_text("- a", 3, 3);
+    w.key(Key::Enter, Modifiers::NONE);
+    w.key(Key::Tab, Modifiers::NONE);
+    assert_eq!(w.shown().unwrap(), "- a\n    - ");
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.shown().unwrap(), "- a\n- ", "one Ctrl+Z takes back the Tab");
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.shown().unwrap(), "- a", "the next one takes back the Enter");
+}
+
 // ---- the properties of a capture into a note are merged into it (TPL-092, #1311)
 
 const DECISION: &str =

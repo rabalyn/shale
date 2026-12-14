@@ -149,7 +149,7 @@ base and shared, never another feature.
 - `web_images` images from the web alone on a line of a note, shown from a cache file.
 - `properties` the display model of a note's front matter (summary line, typed card, which keys are technical); no UI.
 - `properties_ui` draws the front matter in the reading view from the `properties` model.
-- `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents) and finding web links in text.
+- `lists` smart editing of lists, to-dos and headings (Enter continues, Tab indents; `take_key_edit` is the key handling of the note editor and the capture window text box) and finding web links in text.
 - `format` the text transforms of the formatting toolbar, pure functions on a string and selection.
 - `format_bar` the formatting toolbar above a note; it returns the command of a click.
 - `heading_levels` the bar that warns when headings skip levels and moves them.

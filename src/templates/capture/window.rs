@@ -160,6 +160,27 @@ fn text_id() -> egui::Id {
 }
 
 impl Window {
+    /// Enter, Tab and Shift+Tab on lists as the note editor does them (TPL-035, EDIT-005: `lists::take_key_edit`, the same code). Each
+    /// step is an undo point of the text box before and after it, so one Ctrl+Z takes back one step. Before the text box, after the
+    /// completion took its keys.
+    fn list_keys(&mut self, ui: &egui::Ui, id: egui::Id) {
+        if self.cursor.is_some() || !ui.memory(|m| m.has_focus(id)) {
+            return;
+        }
+        let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) else { return };
+        let Some(range) = state.cursor.char_range() else { return };
+        let (a, b) = (crate::markdown::char_to_byte(&self.text, range.primary.index), crate::markdown::char_to_byte(&self.text, range.secondary.index));
+        let Some((text, sel)) = ui.input_mut(|i| crate::lists::take_key_edit(i, &self.text, a.min(b)..a.max(b), |_, _| None)) else { return };
+        let mut undoer = state.undoer();
+        undoer.add_undo(&(range, self.text.clone()));
+        self.text = text;
+        let now = CCursorRange::two(CCursor::new(crate::markdown::byte_to_char(&self.text, sel.start)), CCursor::new(crate::markdown::byte_to_char(&self.text, sel.end)));
+        undoer.add_undo(&(now, self.text.clone()));
+        state.set_undoer(undoer);
+        state.cursor.set_char_range(Some(now));
+        state.store(ui.ctx(), id);
+    }
+
     /// The window for `text` with the cursor at the char index `cursor`.
     pub fn new(title: String, dest: Dest, text: String, cursor: usize, back: Back) -> Window {
         Window { title, dest, text, back, props: None, error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()) }
@@ -187,6 +208,9 @@ impl Window {
             }
             let handled = setup.is_some_and(|s| self.assist.take_keys(ui, &mut self.text, s.vault).handled);
             self.assist.arm(&self.text, handled);
+            if !handled {
+                self.list_keys(ui, id);
+            }
             let mut out = egui::TextEdit::multiline(&mut self.text).id(id).desired_rows(8).desired_width(f32::INFINITY).lock_focus(true).show(ui);
             if let Some(at) = self.cursor.take() {
                 out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));

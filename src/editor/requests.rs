@@ -88,30 +88,8 @@ impl NoteEditor {
             let b = markdown::char_to_byte(text, range.secondary.index.0);
             let sel = a.min(b)..a.max(b);
             let (alt_up, alt_down) = ui.input_mut(|i| (i.consume_key(Modifiers::ALT, Key::ArrowUp), i.consume_key(Modifiers::ALT, Key::ArrowDown)));
-            let (enter, tab, shift_tab) = ui.input(|i| {
-                (
-                    i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. } if modifiers.is_none())),
-                    i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if modifiers.is_none())),
-                    i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if modifiers.shift_only())),
-                )
-            });
-            let mut result: Option<(String, std::ops::Range<usize>)> = None;
-            if alt_up || alt_down {
-                result = crate::lists::move_lines(text, sel.clone(), alt_up);
-            } else if enter && sel.is_empty() {
-                if let Some((t, c)) = crate::lists::continue_list(text, sel.start).or_else(|| crate::carousel::continue_slide(text, sel.start)) {
-                    ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-                    result = Some((t, c..c));
-                }
-            } else if tab || shift_tab {
-                if let Some(r) = crate::lists::indent(text, sel.clone(), shift_tab) {
-                    ui.input_mut(|i| {
-                        i.consume_key(Modifiers::NONE, Key::Tab);
-                        i.consume_key(Modifiers::SHIFT, Key::Tab);
-                    });
-                    result = Some(r);
-                }
-            }
+            let result: Option<(String, std::ops::Range<usize>)> =
+                if alt_up || alt_down { crate::lists::move_lines(text, sel.clone(), alt_up) } else { ui.input_mut(|i| crate::lists::take_key_edit(i, text, sel.clone(), crate::carousel::continue_slide)) };
             if let Some((t, r)) = result {
                 undo.of(rel).checkpoint(text);
                 let before = std::mem::replace(text, t);
