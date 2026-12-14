@@ -46,7 +46,7 @@ fluent-bundle = "0.16"
 sys-locale = "0.3"
 # the match engine of find and replace (EDIT-133): linear-time search, Unicode case folding
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
-hayro = "0.9"
+hayro = "0.10"
 epaint_default_fonts = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 miniz_oxide = "0.8"
 # the one crypto implementation (CHAT-002, ADR-0045): SHA-256/512 digests and the Ed25519 check of update signatures; rustls uses it too
@@ -265,19 +265,21 @@ biblatex = { path = "vendor/biblatex-0.12.0" }
 brotli = { path = "vendor/brotli-8.0.4" }
 # the CSL reader of hayagriva with quick-xml 0.41 for 0.38.4, which RUSTSEC-2026-0194 and RUSTSEC-2026-0195 hit (#646)
 citationberg = { path = "vendor/citationberg-0.7.0" }
-fearless_simd_07 = { path = "vendor/fearless_simd-0.7.0", package = "fearless_simd" }
 fearless_simd_12 = { path = "vendor/fearless_simd-1.2.0", package = "fearless_simd" }
-glifo = { path = "vendor/glifo-0.4.0" }
+# the proc macros of fearless_simd that vello_cpu and vello_common 0.4 call (the one crate that came new with hayro 0.10, #1278)
+fearless_simd_macros = { path = "vendor/fearless_simd_macros-0.1.0" }
+glifo = { path = "vendor/glifo-0.5.0" }
 hayagriva = { path = "vendor/hayagriva-0.10.1" }
-hayro = { path = "vendor/hayro-0.9.0" }
-hayro-ccitt = { path = "vendor/hayro-ccitt-0.5.0" }
-hayro-cmap = { path = "vendor/hayro-cmap-0.1.1" }
-hayro-font = { path = "vendor/hayro-font-0.5.0" }
-hayro-interpret = { path = "vendor/hayro-interpret-0.9.0" }
-hayro-jbig2 = { path = "vendor/hayro-jbig2-0.4.0" }
-hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000-0.5.0" }
+# hayro 0.10.0 with a render deadline, an inflate cap and two fixes of upstream main (vendor/PATCHES.md; #1278)
+hayro = { path = "vendor/hayro-0.10.0" }
+hayro-ccitt = { path = "vendor/hayro-ccitt-0.6.0" }
+hayro-cmap = { path = "vendor/hayro-cmap-0.1.2" }
+hayro-font = { path = "vendor/hayro-font-0.6.0" }
+hayro-interpret = { path = "vendor/hayro-interpret-0.10.0" }
+hayro-jbig2 = { path = "vendor/hayro-jbig2-0.5.0" }
+hayro-jpeg2000 = { path = "vendor/hayro-jpeg2000-0.6.0" }
 hayro-postscript = { path = "vendor/hayro-postscript-0.2.0" }
-hayro-syntax = { path = "vendor/hayro-syntax-0.9.0" }
+hayro-syntax = { path = "vendor/hayro-syntax-0.10.0" }
 # the Mermaid layout with its text widths read by skrifa and fontdb 0.24 instead of ttf-parser and fontdb 0.23 (#268, RUSTSEC-2026-0192; BUILD-065)
 mermaid-rs-renderer = { path = "vendor/mermaid-rs-renderer-0.3.1" }
 # oauth2 on `jiff` instead of `chrono` (RUSTSEC-2026-0543, #853), as the open pull request ramosbugs/oauth2-rs 355 does it; jiff without
@@ -288,7 +290,9 @@ phf_generator = { path = "vendor/phf_generator-0.13.1" }
 phf_macros = { path = "vendor/phf_macros-0.13.1" }
 phf_shared = { path = "vendor/phf_shared-0.13.1" }
 pic-scale = { path = "vendor/pic-scale-0.7.12" }
-read-fonts = { path = "vendor/read-fonts-0.46.0" }
+# two read-fonts and two skrifa: skrifa 0.49 (Shale, glifo, the Mermaid and window code) needs read-fonts 0.46, hayro-font 0.6 needs skrifa 0.50 and read-fonts 0.47
+read-fonts_46 = { path = "vendor/read-fonts-0.46.0", package = "read-fonts" }
+read-fonts_47 = { path = "vendor/read-fonts-0.47.0", package = "read-fonts" }
 # ruma-common and ruma-events with a type spelled out where the original lets the compiler infer it
 # (`<Box<RawJsonValue>>::deserialize`, `BundledMessageLikeRelationsJsonRepr::<E>`): the Typst engine's icu_provider_blob turns on zerovec's `serde`
 # feature, which gives `Box<VarZeroSlice<_>>` a Deserialize impl, and the inferred `Box::deserialize` then overflows the
@@ -297,7 +301,8 @@ ruma-common = { path = "vendor/ruma-common-0.21.0" }
 ruma-events = { path = "vendor/ruma-events-0.36.0" }
 # the window frame that winit draws on Wayland, its title text drawn with skrifa instead of ab_glyph and ttf-parser (#268, RUSTSEC-2026-0192; BUILD-065)
 sctk-adwaita = { path = "vendor/sctk-adwaita-0.10.1" }
-skrifa = { path = "vendor/skrifa-0.49.0" }
+skrifa_49 = { path = "vendor/skrifa-0.49.0", package = "skrifa" }
+skrifa_50 = { path = "vendor/skrifa-0.50.0", package = "skrifa" }
 # not a vendored copy: Shale's own adapter with the name and the version of serde_yaml 0.9.34 (#682); hayagriva and typst-library get it, so
 # `unsafe-libyaml` (RUSTSEC-2024-0449) is out of Cargo.lock
 serde_yaml = { path = "crates/serde_yaml" }
@@ -305,8 +310,8 @@ serde_yaml = { path = "crates/serde_yaml" }
 # two-face and the lazy contexts of a built syntax set are read and written by a private module that keeps bincode 1.3's default byte format,
 # and the `.sublime-syntax` reader runs on `yaml-rust2`, as syntect's master does; Shale and typst-library both get this copy
 syntect = { path = "vendor/syntect-5.3.0" }
-vello_common = { path = "vendor/vello_common-0.3.0" }
-vello_cpu = { path = "vendor/vello_cpu-0.3.0" }
+vello_common = { path = "vendor/vello_common-0.4.0" }
+vello_cpu = { path = "vendor/vello_cpu-0.4.0" }
 # without `derivative` (RUSTSEC-2024-0388): the Debug, Clone, PartialEq and Eq impls its derive made are written by hand (#851); it is
 # in Cargo.lock only for the wasm part of matrix-sdk and in no build of Shale
 wasm_evt_listener = { path = "vendor/wasm_evt_listener-0.1.0" }

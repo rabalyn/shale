@@ -67,7 +67,7 @@ with `apt install ffmpeg` (Linux), `brew install ffmpeg` (macOS) or `winget inst
 (Windows), or get them from https://ffmpeg.org/download.html. Shale finds them by itself; open
 the note again after installing.
 
-ffmpeg and ffprobe run confined where your system can (see Settings reference → Programs run confined): they can read the one file they play and nothing else of yours, write no file and use no network, so a crafted video cannot make them read another file.
+ffmpeg and ffprobe run confined where your system can (see Settings reference → Programs run confined): they can read the one file they play and nothing else of yours, write no file and use no network, so a crafted video cannot make them read another file. They also have a budget: a length check or a first-frame picture may use 10 seconds of CPU time, and no run may use more than a few gigabytes of memory (macOS does not enforce the memory limit), so a damaged or crafted video cannot use up your computer. A run that a limit stops says so ("ffmpeg was stopped: it used more than its CPU time budget") and the player shows that instead of the video.
 
 Sounds that Shale cannot decode itself (opus, ADPCM in a WAV file, other odd formats) are played
 through ffmpeg too when it is installed.
