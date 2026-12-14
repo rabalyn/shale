@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Id, Message, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{methods, negotiate, Hello, Negotiated, TaskCancel};
+use shale_source_protocol::{check_build_id, methods, negotiate, Hello, Negotiated, TaskCancel};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
@@ -162,6 +162,7 @@ fn answer_hello(state: &mut State, addon: &impl Addon, params: Value) -> Result<
     let theirs: Hello = serde_json::from_value(params).map_err(invalid)?;
     theirs.validate().map_err(invalid)?;
     let ours = addon.hello();
+    check_build_id(&ours, &theirs, cfg!(debug_assertions)).map_err(|e| RpcError::new(NO_COMMON_VERSION, e.to_string()))?;
     state.negotiated = Some(negotiate(&ours, &theirs).map_err(|e| RpcError::new(NO_COMMON_VERSION, e.to_string()))?);
     serde_json::to_value(ours).map_err(internal)
 }

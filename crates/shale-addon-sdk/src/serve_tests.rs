@@ -98,6 +98,26 @@ fn ext_251_the_loop_negotiates_the_hello_and_the_add_on_can_require_a_feature() 
     });
 }
 
+// spec: EXT-281
+#[test]
+fn ext_281_the_loop_refuses_a_host_of_another_build_with_a_text_and_answers_at_once() {
+    with_demo(|wire| {
+        let mut host = FakeHost::new();
+        let mut other: Hello = serde_json::from_value(host_hello(&[])).expect("hello");
+        other.build_id = Some("not-this-build".into());
+        let answer = host.hello_over(wire, &other);
+        if cfg!(debug_assertions) {
+            let e = answer.unwrap_err();
+            assert_eq!(e.code, NO_COMMON_VERSION);
+            assert!(e.message.contains("built from other sources than Shale"), "{}", e.message);
+        } else {
+            assert!(answer.is_ok(), "a release build checks no id");
+        }
+        let same: Hello = serde_json::from_value(host_hello(&[])).expect("hello");
+        assert!(host.hello_over(wire, &same).is_ok(), "an equal id passes (host_hello is built by Hello::new)");
+    });
+}
+
 // spec: EXT-251
 #[test]
 fn ext_251_an_unknown_method_and_bad_params_are_errors_and_the_loop_goes_on() {
