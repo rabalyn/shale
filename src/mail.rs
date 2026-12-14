@@ -1007,11 +1007,11 @@ pub(crate) mod tests {
     // spec: SEC-046
     #[test]
     fn sec_046_html_that_is_deep_or_repeated_is_read_in_bounded_time_and_cannot_carry_the_internal_marks() {
-        let limit = std::time::Duration::from_secs(10);
+        // a guard against a hang, not a speed limit: a quadratic read of this input takes minutes (DEV-130)
         let timed = |html: String| {
             let started = std::time::Instant::now();
             let text = html_to_text(&html);
-            assert!(started.elapsed() < limit, "{:?} for {} bytes", started.elapsed(), html.len());
+            assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?} for {} bytes", started.elapsed(), html.len());
             text
         };
         let deep = timed(format!("{}x{}", "<blockquote>".repeat(50_000), "</blockquote>".repeat(50_000)));

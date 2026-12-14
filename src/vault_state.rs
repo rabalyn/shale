@@ -625,7 +625,7 @@ pub struct VaultState {
     /// The text files whose line ends the person chose to keep when the tab asked to convert them (EDIT-308), vault-relative paths.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keep_line_ends: Vec<String>,
-    /// The text files whose encoding the person chose to keep when the tab asked to convert them to UTF-8 (EDIT-308, ADR-0078).
+    /// The text files whose encoding the person chose to keep when the tab asked to convert them to UTF-8 (EDIT-308, ADR-0079).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keep_encoding: Vec<String>,
     /// The character set the person chose for a text file in the menu of its status line (EDIT-308), by vault-relative path, by name

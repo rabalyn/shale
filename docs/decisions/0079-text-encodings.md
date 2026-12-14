@@ -1,4 +1,4 @@
-# ADR-0078: Text encodings: detect, edit and write a text file in its own encoding, with tables of our own
+# ADR-0079: Text encodings: detect, edit and write a text file in its own encoding, with tables of our own
 
 - **Status**: Accepted (2026-12-14, the owner, on #1320)
 - **Date**: 2026-12-14

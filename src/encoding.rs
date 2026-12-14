@@ -1,6 +1,6 @@
 //! Text encodings every part of Shale shares: base64 (standard and URL alphabet), the percent and
 //! form encoding of OAuth requests, and the character sets of text (UTF-8, UTF-16, Windows-1252, ISO-8859-1, -2 and -15, Windows-1250 and
-//! -1251, KOI8-R) with the detector that finds which one a file is in (ADR-0078, VAULT-062, EDIT-308). Core service, EXT-040: mail, the clipper, update checks and the
+//! -1251, KOI8-R) with the detector that finds which one a file is in (ADR-0079, VAULT-062, EDIT-308). Core service, EXT-040: mail, the clipper, update checks and the
 //! sign-ins use them, and none of them belongs to a source.
 
 use std::sync::OnceLock;
@@ -111,7 +111,7 @@ pub fn parse_query(q: &str) -> Vec<(String, String)> {
     q.split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').map(|(k, v)| (pct_decode(k), pct_decode(v))).unwrap_or((pct_decode(p), String::new()))).collect()
 }
 
-// ---- character sets (ADR-0078) ----
+// ---- character sets (ADR-0079) ----
 
 /// A character set of a text file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

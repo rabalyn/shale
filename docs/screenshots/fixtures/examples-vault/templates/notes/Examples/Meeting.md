@@ -11,8 +11,10 @@ location: {{event:location}}
 date: {{event:date}}
 tags: [meeting]
 ---
-> [!info] {{event:title}}
-> {{event:start:HH:mm}} – {{event:end:HH:mm}} · {{event:location}}
+# {{event:title}}
+
+> [!info] {{event:start:HH:mm}} – {{event:end:HH:mm}}
+> {{event:location}}
 
 ## Attendees
 

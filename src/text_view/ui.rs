@@ -204,7 +204,7 @@ fn ends_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
     }
 }
 
-/// The banner that asks whether to convert a file or note that is not UTF-8 (EDIT-308, ADR-0078): `Some(true)` for Convert to UTF-8, `Some(false)`
+/// The banner that asks whether to convert a file or note that is not UTF-8 (EDIT-308, ADR-0079): `Some(true)` for Convert to UTF-8, `Some(false)`
 /// for Keep. `what` is “file” or “note”.
 pub(super) fn ask_convert_utf8(ui: &mut Ui, what: &str, name: &str, detected: bool) -> Option<bool> {
     let found = if detected { " (detected)" } else { "" };

@@ -81,23 +81,30 @@ fn the_details_go_to_settings_toml_and_keep_the_logos_and_a_bad_accent_changes_n
 // spec: TEX-017, TEX-006
 #[test]
 fn the_details_are_kept_when_the_set_is_imported_again() {
+    use crate::extension::engine::folder::InputFolder;
+    use crate::extension::engine::templates_tests::{answering, done_value, good_files, summary_of};
+    use crate::extension::engine::testkit::{latex_engine, launcher};
+    use shale_source_protocol::LatexOptions;
     let v = vault("reimport");
     let src = vault("reimport-src");
-    for (name, text) in [("tex/tudapub.cls", "\\ProvidesExplClass{tudapub}{2026-06-08}{4.06}{Publications}"), ("tex/tudacolors.def", DEF)] {
-        let p = src.join(name);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, text).unwrap();
-    }
-    let request = |engine| Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), engine, tree: TreeLock::default(), tree_wait: Duration::from_secs(5) };
-    let first = import(&request(None), &Handle::default(), &|| {}).unwrap();
-    assert_eq!((first.id.as_str(), first.kinds, first.replaced), ("tuda", 11, false));
-    let set = read_set("tuda", &sets_root(&v).join("tuda")).unwrap();
-    assert_eq!(set.settings.accent, "9c", "the preset starts with the accent the templates are tested with");
+    std::fs::write(src.join("uni.cls"), "\\ProvidesClass{uni}").unwrap();
+    // the helper of the LaTeX add-on proposes a set (the building itself is tested in its crate)
+    let data = test_dir::TestDir::new("reimport-data");
+    let helper = || {
+        let folder = InputFolder::create(&data.join("data")).unwrap().with_scratch().unwrap();
+        let (launcher, _) = launcher(answering(done_value(summary_of(&good_files())), good_files()));
+        crate::extension::engine::call::Ticket::new(latex_engine(600, 100, 1 << 20), folder, launcher).with_latex(LatexOptions::new(&data.join("tex-bin").display().to_string()))
+    };
+    let request = || Request { vault: v.to_path_buf(), what: What::Local(src.to_path_buf()), helpers: vec![crate::latex_engine::builder_of(helper())], tree: TreeLock::default(), tree_wait: Duration::from_secs(5) };
+    let first = import(request(), &Handle::default(), &|| {}).unwrap();
+    assert_eq!((first.id.as_str(), first.kinds, first.replaced), ("uni-test", 1, false));
+    let set = read_set("uni-test", &sets_root(&v).join("uni-test")).unwrap();
+    assert_eq!(set.settings.accent, "2", "the set starts with the accent its settings.toml says");
     let d = Details { accent: "1a".into(), language: Language::De, department: "Informatik".into(), author: "Ada".into() };
     save_details(&vault_ref(&v), &set, &d).unwrap();
-    let again = import(&request(None), &Handle::default(), &|| {}).unwrap();
+    let again = import(request(), &Handle::default(), &|| {}).unwrap();
     assert!(again.replaced);
-    let back = load_settings(&sets_root(&v).join("tuda")).unwrap();
+    let back = load_settings(&sets_root(&v).join("uni-test")).unwrap();
     assert_eq!(Details::from_settings(&back), d, "accent, language, department and author survive the update");
 }
 

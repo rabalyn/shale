@@ -52,6 +52,18 @@ const BAR_LEFT: f32 = MARKER + 5.0;
 /// The width of the bar.
 const BAR_WIDTH: f32 = 3.0;
 
+/// The left edge of the bar of a callout of `depth` when the text starts at `text_x`.
+pub(crate) fn bar_x(text_x: f32, depth: usize) -> f32 {
+    (text_x - BAR_LEFT + 5.0 * depth as f32).min(text_x - 4.0)
+}
+
+/// The space between the bar of a callout of `depth` and its text, where the bars of a quote in its body go: from the
+/// right edge of the bar and a gap to a gap before the text (EDIT-308).
+pub(crate) fn quote_span(text_x: f32, depth: usize) -> (f32, f32) {
+    let left = bar_x(text_x, depth) + BAR_WIDTH + 2.0;
+    (left, (text_x - 2.0).max(left))
+}
+
 /// Make room for the icons before the titles of the callouts drawn rendered (not the lines the cursor
 /// is on, `raw`): the section where a title starts gets leading space as wide as the icon, and a
 /// callout with no title room for the name of its type, which is painted there as well.
@@ -250,7 +262,7 @@ impl NoteEditor {
                 last -= 1;
             }
             let (Some(first_row), Some(last_row)) = (row_rect(head, false), row_rect(last, true)) else { continue };
-            let x = (pos.x - BAR_LEFT + 5.0 * c.depth as f32).min(pos.x - 4.0);
+            let x = bar_x(pos.x, c.depth);
             let area = Rect::from_min_max(Pos2::new(x, first_row.min.y), Pos2::new(right, last_row.max.y.max(first_row.max.y)));
             if area.max.y < clip.min.y || area.min.y > clip.max.y {
                 continue;

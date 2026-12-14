@@ -3,13 +3,14 @@
 //! (`settings_ui`), the template sets in the vault (`sets`, `import`, `archive`, `sets_ui`). The
 //! writer and the dialog come with #281 and #282; the test stack is `tests/tex-env/`.
 
+pub mod addon;
 pub mod board;
 mod body;
 pub mod book;
 mod callout;
 pub mod catalogue;
 pub mod compile;
-mod confine;
+pub(crate) mod confine;
 mod ctan;
 pub mod dialog;
 pub mod engine;
@@ -19,7 +20,6 @@ mod inline;
 pub mod install;
 pub mod newdoc;
 pub mod newdoc_ui;
-pub(crate) use crate::proc_run as proc;
 pub mod sets;
 pub mod sets_ui;
 pub mod settings_ui;
@@ -39,6 +39,8 @@ mod board_tests;
 mod book_env_tests;
 #[cfg(test)]
 mod book_tests;
+#[cfg(test)]
+mod catalogue_addon_tests;
 #[cfg(test)]
 mod catalogue_env_tests;
 #[cfg(test)]
@@ -91,6 +93,8 @@ mod setup_tests;
 mod setup_ui_tests;
 #[cfg(test)]
 mod svg_tests;
+#[cfg(test)]
+pub(crate) mod test_addon;
 #[cfg(test)]
 mod thesis_env_tests;
 #[cfg(test)]

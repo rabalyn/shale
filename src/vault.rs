@@ -176,7 +176,7 @@ pub struct NoteIndex {
     /// the file is never written (DATA-008).
     pub unreadable: Option<String>,
     /// The single-byte set the note is in when it is not UTF-8 (`None`: UTF-8): `text` is decoded from it, and every write of the note
-    /// goes back through it (DATA-008, EDIT-308, ADR-0078).
+    /// goes back through it (DATA-008, EDIT-308, ADR-0079).
     pub charset: Option<Charset>,
 }
 
@@ -234,7 +234,7 @@ pub enum Saved {
     Conflict { copy: PathBuf, theirs: Result<String, String> },
 }
 
-/// The text of the bytes of a note (DATA-008, EDIT-308, ADR-0078): UTF-8 as it is; bytes that are not UTF-8 as the single-byte set that fits
+/// The text of the bytes of a note (DATA-008, EDIT-308, ADR-0079): UTF-8 as it is; bytes that are not UTF-8 as the single-byte set that fits
 /// them (`Charset::detect_single`), which is then the note's encoding. Not read, as before: NUL bytes, UTF-16, UTF-32, a file over 2 MiB, and
 /// control or invisible characters in what the set makes of them.
 pub fn decode_note(bytes: Vec<u8>) -> Result<(String, Option<Charset>), String> {
@@ -535,6 +535,9 @@ pub fn rel_to_string(p: &Path) -> String {
 
 /// The vault's trash folder. Shale empties the date folders in it that are older than the vault setting `trash_empty_days` (VAULT-058), and nothing else in it.
 pub const TRASH_DIR: &str = ".trash";
+/// The folders of a vault that hold templates (TPL-001, TEX-071), vault-relative with `/`. The one definition: what is below them
+/// holds placeholders and is no content of the vault's own (TASK-008).
+pub const TEMPLATE_FOLDERS: [&str; 2] = ["templates/notes", "templates/tex"];
 
 /// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`.
 fn numbered(rel: &Path, n: u32, is_dir: bool) -> PathBuf {
@@ -1992,9 +1995,15 @@ impl Vault {
         n.links.iter().zip(n.resolved.iter()).filter(|(l, _)| !l.target.is_empty() && seen.insert(name_key(&l.target))).map(|(l, r)| (l, r.clone())).collect()
     }
 
+    /// Do the tasks of the note `rel` count (TASK-008)? Not those of a conflict copy with an original (NET-015) and not those of a
+    /// note below a template folder ([`TEMPLATE_FOLDERS`]): they are placeholders, no to-dos.
+    fn tasks_count(&self, rel: &Path) -> bool {
+        !self.is_shadow_copy(rel) && !TEMPLATE_FOLDERS.iter().any(|d| rel.starts_with(d))
+    }
+
     /// Every task in every note, sorted by note path.
     pub fn all_tasks(&self) -> Vec<(PathBuf, Task)> {
-        let mut notes: Vec<(String, &PathBuf, &NoteIndex)> = self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && !self.is_shadow_copy(p)).map(|(p, n)| (sort_key(p), p, &**n)).collect();
+        let mut notes: Vec<(String, &PathBuf, &NoteIndex)> = self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && self.tasks_count(p)).map(|(p, n)| (sort_key(p), p, &**n)).collect();
         notes.sort_by(|a, b| a.0.cmp(&b.0));
         let mut out = Vec::with_capacity(notes.iter().map(|n| n.2.tasks.len()).sum());
         for (_, p, n) in notes {
@@ -2005,10 +2014,10 @@ impl Vault {
         out
     }
 
-    /// How many tasks of the note `rel` are open (TASK-007); none for a file that is no note and for a shadow copy, as in
+    /// How many tasks of the note `rel` are open (TASK-007); none for a file that is no note and for a shadow copy and a template, as in
     /// [`Vault::all_tasks`] (PERF-032).
     pub fn open_tasks_in(&self, rel: &Path) -> usize {
-        match self.notes.get(rel).filter(|_| !self.is_shadow_copy(rel)) {
+        match self.notes.get(rel).filter(|_| self.tasks_count(rel)) {
             Some(n) => count_open_tasks(n),
             None => 0,
         }
@@ -2017,7 +2026,7 @@ impl Vault {
     /// How many tasks of the vault are open, leaving out the note `skip`: the number [`Vault::all_tasks`] gives, counted without
     /// making the list (PERF-032).
     pub fn open_tasks_outside(&self, skip: Option<&Path>) -> usize {
-        self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && Some(p.as_path()) != skip && !self.is_shadow_copy(p)).map(|(_, n)| count_open_tasks(n)).sum()
+        self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && Some(p.as_path()) != skip && self.tasks_count(p)).map(|(_, n)| count_open_tasks(n)).sum()
     }
 
     /// The tags of the note `rel`, sorted, once each; none for a file that is no note (LINK-058).
@@ -4743,6 +4752,27 @@ mod tests {
         assert_eq!(tasks, [("A.md".to_string(), 0, false), ("b.md".into(), 0, false), ("b.md".into(), 1, true), ("c/D.md".into(), 1, false)]);
         let back: Vec<String> = v.backlinks(Path::new("b.md")).into_iter().map(|(p, _)| rel_to_string(&p)).collect();
         assert_eq!(back, ["c/D.md", "e.md"]);
+    }
+    // spec: TASK-008
+    #[test]
+    fn task_008_notes_below_a_template_folder_are_no_tasks() {
+        let (v, _d) = vault_with(
+            "task008",
+            &[
+                ("templates/notes/Todo.md", "- [ ] {{prompt:Todo}}\n"),
+                ("templates/notes/Examples/Meeting.md", "## Action items\n- [ ] \n"),
+                ("templates/tex/mine/Doc.md", "- [ ] {{title}}\n"),
+                ("templates/other.md", "- [ ] outside the template folders\n"),
+                ("Real.md", "- [ ] real\n"),
+            ],
+        );
+        let tasks: Vec<(String, String)> = v.all_tasks().into_iter().map(|(p, t)| (rel_to_string(&p), t.text)).collect();
+        assert_eq!(tasks, [("Real.md".to_string(), "real".to_string()), ("templates/other.md".into(), "outside the template folders".into())]);
+        assert_eq!(v.open_tasks_outside(None), 2);
+        assert_eq!(v.open_tasks_outside(Some(Path::new("Real.md"))), 1);
+        assert_eq!(v.open_tasks_in(Path::new("templates/notes/Todo.md")), 0);
+        assert_eq!(v.open_tasks_in(Path::new("templates/tex/mine/Doc.md")), 0);
+        assert_eq!(v.open_tasks_in(Path::new("Real.md")), 1);
     }
     // spec: EDIT-157
     #[test]

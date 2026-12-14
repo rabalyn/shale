@@ -410,6 +410,21 @@ fn xwiki_086_two_spaces_or_a_backslash_at_the_end_of_a_line_is_a_line_break() {
     assert_eq!(text("a\nb\n"), "a\nb\n");
 }
 
+// spec: XWIKI-163
+#[test]
+fn xwiki_163_a_line_breaks_by_its_own_two_spaces_and_not_because_the_same_text_is_written_so_elsewhere() {
+    // the same line twice in one note: only the one that ends with two spaces breaks
+    assert_eq!(text("same  \nnext\n\nsame\nnext\n"), "same\\\\\nnext\n\nsame\nnext\n");
+    // the last line of a paragraph breaks nothing
+    assert_eq!(text("a\nb  \n"), "a\nb\n");
+}
+
+// spec: XWIKI-163
+#[test]
+fn xwiki_163_two_pictures_of_one_file_keep_their_own_titles() {
+    assert_eq!(text("![A](pic.png \"First\")\n\n![B](pic.png \"Second\")\n\n![C](pic.png)\n"), "[[image:pic.png||alt=\"A\" title=\"First\"]]\n\n[[image:pic.png||alt=\"B\" title=\"Second\"]]\n\n[[image:pic.png||alt=\"C\"]]\n");
+}
+
 // spec: XWIKI-087
 #[test]
 fn xwiki_087_a_picture_has_its_alt_its_title_and_its_caption() {

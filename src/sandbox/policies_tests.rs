@@ -253,7 +253,7 @@ fn sec_060_no_policy_of_a_program_on_outside_files_allows_a_unix_socket() {
 #[cfg(target_os = "linux")]
 mod real {
     use super::*;
-    use crate::pdf::tex::proc::{self, Run};
+    use crate::proc_run::{self, Run};
 
     fn landlock() -> bool {
         if !crate::sandbox::available() {
@@ -288,7 +288,7 @@ mod real {
         let mut cmd = crate::program::confined(program, policy);
         cmd.args(args).current_dir(cwd);
         private_home(&mut cmd, cwd);
-        proc::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap()
+        proc_run::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap()
     }
 
     /// A picture, as the PNG bytes.
@@ -423,7 +423,7 @@ mod real {
             cmd.args([work.join("note.md").as_os_str(), "-s".as_ref(), "-t".as_ref(), "plain".as_ref(), "-o".as_ref(), out.as_os_str()]).current_dir(&work);
             private_home(&mut cmd, &own);
             cmd.env("XDG_DATA_HOME", data_home);
-            let run = proc::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap();
+            let run = proc_run::run(cmd, Duration::from_secs(60), None, |_| {}).unwrap();
             (run, std::fs::read_to_string(&out).unwrap_or_default())
         };
         // control: with the person's folder readable and named, pandoc uses the template there
@@ -442,7 +442,7 @@ mod real {
         let out = work.join("ref.docx");
         let mut cmd = crate::program::confined(&pandoc, &pandoc_query(&pandoc));
         cmd.args(["--print-default-data-file", "reference.docx"]).env("XDG_DATA_HOME", &xdg).current_dir(&work);
-        let printed = proc::run_to_file(cmd, std::fs::File::create(&out).unwrap(), Duration::from_secs(60), None).unwrap();
+        let printed = proc_run::run_to_file(cmd, std::fs::File::create(&out).unwrap(), Duration::from_secs(60), None).unwrap();
         assert!(printed.success() && std::fs::read(&out).unwrap().starts_with(b"PK"), "{printed:?}");
     }
 
@@ -708,4 +708,25 @@ fn ext_069_a_helper_does_not_read_the_volumes_folder_of_macos() {
     let kept = without_volumes(read);
     assert!(!kept.iter().any(|r| r == Path::new("/Volumes")));
     assert!(kept.iter().any(|r| r == Path::new("/System")) && kept.iter().any(|r| r == Path::new("/Users/ann/bin")), "everything else stays: {kept:?}");
+}
+
+// spec: MEDIA-032
+#[test]
+fn media_032_a_probe_and_a_thumbnail_have_a_cpu_budget_and_every_run_an_address_space_budget_and_no_file() {
+    for run in [MediaRun::Probe, MediaRun::Thumbnail] {
+        let b = media_budget(run);
+        assert_eq!(b.cpu_secs, Some(MEDIA_ONE_SHOT_CPU_SECS), "{run:?}");
+        assert_eq!(MEDIA_ONE_SHOT_CPU_SECS, 10);
+        assert_eq!(b.address_space, Some(4 << 30), "{run:?}");
+        assert_eq!(b.file_size, Some(0), "{run:?}");
+    }
+    let play = media_budget(MediaRun::Playback);
+    assert_eq!(play.cpu_secs, None, "a playback has no CPU limit");
+    assert_eq!(play.address_space, Some(8 << 30));
+    assert_eq!(play.file_size, Some(0));
+    for run in [MediaRun::Probe, MediaRun::Thumbnail, MediaRun::Playback] {
+        let p = media(Path::new("/usr/bin/ffmpeg"), Path::new("a.mp4"), run);
+        let want = media_budget(run);
+        assert_eq!((p.budget.cpu_secs, p.budget.file_size, p.budget.address_space), (want.cpu_secs, want.file_size, want.address_space), "{run:?}");
+    }
 }

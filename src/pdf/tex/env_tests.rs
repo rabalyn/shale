@@ -47,7 +47,7 @@ fn compile(demo: &str) -> Result<Vec<u8>, String> {
     // the log of a failed demo is kept before its folder goes (SHALE_TEX_FAILED_LOGS, #327)
     if !out.status.success() || pdf.is_err() {
         if let Some(folder) = std::env::var_os(FAILED_LOGS_VAR).filter(|f| !f.is_empty()) {
-            keep_failed_log(Path::new(&folder), &work, &format!("{demo}.tex"));
+            keep_failed_log(Path::new(&folder), &std::fs::read_to_string(work.join(format!("{demo}.log"))).unwrap_or_default());
         }
     }
     match (out.status.success(), pdf) {

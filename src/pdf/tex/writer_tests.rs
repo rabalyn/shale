@@ -641,7 +641,7 @@ fn blocks_are_found_line_by_line_by_the_rules_of_the_reading_view() {
     assert_eq!(blocks[3], Block::Quote(vec![QuoteLine { depth: 2, text: "deep".into() }, QuoteLine { depth: 1, text: "shallow".into() }]));
     assert_eq!(blocks[4], Block::Rule);
     assert_eq!(blocks[5], Block::Code { lang: "js".into(), lines: vec!["code".into()] });
-    assert!(matches!(&blocks[6], Block::Embed(l) if l.target == "a.png") && matches!(&blocks[7], Block::Para(p) if p == &vec!["text ![[b.png]] inline".to_string()]), "{blocks:?}");
+    assert!(matches!(&blocks[6], Block::Embed(l) if l.target == "a.png") && matches!(&blocks[7], Block::Para(p) if p == &vec![crate::pdf::blocks::ParaLine::from("text ![[b.png]] inline")]), "{blocks:?}");
 }
 
 // spec: TEX-012
@@ -1309,7 +1309,7 @@ fn tex_054_a_font_name_that_could_end_the_command_is_not_written() {
     assert!(f.tex(&font_note(&[])).contains("\\setmainfont{Source Serif 4 (Display)-1.0_b:x}"));
 }
 
-// spec: TEX-055
+// spec: TEX-055, TEX-057
 #[test]
 fn tex_055_a_family_of_the_vault_is_copied_once_and_written_with_path_and_its_faces() {
     let mut f = Fonts::new();
@@ -1322,8 +1322,7 @@ fn tex_055_a_family_of_the_vault_is_copied_once_and_written_with_path_and_its_fa
     assert_eq!(names, ["Garamond-Bold.ttf", "Garamond-BoldItalic.ttf", "Garamond-Italic.ttf", "Garamond-Regular.ttf"], "the family only, a font the document does not use is not copied");
     let regular = out.files.iter().find(|(n, _)| n == "Garamond-Regular.ttf").unwrap();
     assert_eq!(regular.1, Spec::new("Garamond", 400, false).bytes(), "the file as it is");
-    assert_eq!(out.fonts[0].names, ["Garamond-Regular.ttf", "Garamond-Bold.ttf", "Garamond-Italic.ttf", "Garamond-BoldItalic.ttf"]);
-    assert_eq!(out.fonts[0].label, "Garamond");
+    assert!(out.fonts[0].line.starts_with("\\setmainfont{Garamond-Regular.ttf}[Path=./, BoldFont=Garamond-Bold.ttf"), "the line the add-on may take out again");
     // a face the family lacks is left out
     f.vault = vec![garamond_faces().remove(0), garamond_faces().remove(2)];
     let tex = f.tex(&font_note(&[("print-font", "Garamond")]));

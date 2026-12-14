@@ -6,6 +6,7 @@
 
 use super::sets::{self, Field, KindManifest, Mapping, SetInfo, SetSettings};
 use super::writer;
+use crate::pdf::export_dialog::EngineNote;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -115,6 +116,9 @@ pub struct Wizard {
     pub kind: String,
     /// The choices for the fields of the chosen kind that list their values, by key.
     pub picks: BTreeMap<String, String>,
+    /// The LaTeX add-on is not installed or is switched off (EXT-275): the note with the button that opens its page, kept up to date by the window. A set that is in the vault
+    /// still makes a document; its PDF is made by the add-on.
+    pub addon: Option<EngineNote>,
 }
 
 impl Wizard {
@@ -122,7 +126,7 @@ impl Wizard {
     /// first kind of the first set is chosen.
     pub fn new(vault: &Path, folder: PathBuf) -> Wizard {
         let sets: Vec<SetInfo> = sets::scan(vault).into_iter().filter_map(|e| e.info.ok()).filter(|s| !s.kinds.is_empty()).collect();
-        let mut w = Wizard { folder, sets, set: 0, kind: String::new(), picks: BTreeMap::new() };
+        let mut w = Wizard { folder, sets, set: 0, kind: String::new(), picks: BTreeMap::new(), addon: None };
         if let Some(first) = w.sets.first().and_then(|s| s.kinds.first()).map(|(id, _)| id.clone()) {
             w.choose(0, &first);
         }

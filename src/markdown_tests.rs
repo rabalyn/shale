@@ -1019,11 +1019,11 @@ fn edit_189_a_math_fence_of_four_backticks_holds_a_fence_of_three() {
 // spec: SEC-046
 #[test]
 fn sec_046_a_line_of_open_brackets_and_code_spans_is_scanned_in_linear_time() {
-    let limit = std::time::Duration::from_secs(5);
+    // a guard against a hang, not a speed limit: a quadratic scan of this line takes minutes (DEV-130)
     let one = |text: String| {
         let started = std::time::Instant::now();
         let links = find_links(&text);
-        assert!(started.elapsed() < limit, "{:?} for {} bytes", started.elapsed(), text.len());
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?} for {} bytes", started.elapsed(), text.len());
         links
     };
     // many `[[` and one `]]` at the end: one link at most

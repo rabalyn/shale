@@ -1,5 +1,5 @@
 //! The template catalogue test ground without a container (TEX-061, TEX-062, #706): what
-//! `tests/tex-catalogue/<id>/upstream.toml` says, the one thesis-shaped sample note every template
+//! `crates/shale-addon-latex/sets/<id>/upstream.toml` says, the one thesis-shaped sample note every template
 //! is exported with, and the filling of the fields of a kind. `catalogue_env_tests.rs` runs the
 //! export against the real LuaLaTeX.
 
@@ -10,14 +10,16 @@ use std::path::{Path, PathBuf};
 
 pub(super) use super::catalogue::{Expect, Upstream};
 
-/// `tests/tex-catalogue/`: the committed adapters.
+/// `crates/shale-addon-latex/sets/`: the committed adapters, which are the package data of the LaTeX add-on (EXT-272).
 pub(super) fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tex-catalogue")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/shale-addon-latex/sets")
 }
 
-/// The ids of the fixture folders under `root` (the ones with an `upstream.toml`), sorted.
+/// The ids of the fixture folders under `root` (the ones with an `upstream.toml` and a `set.toml`: TU Darmstadt's entry is no fixture), sorted.
 pub(super) fn fixture_ids(root: &Path) -> Vec<String> {
-    let mut ids: Vec<String> = std::fs::read_dir(root).map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().join("upstream.toml").is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+    let mut ids: Vec<String> = std::fs::read_dir(root)
+        .map(|rd| rd.filter_map(|e| e.ok()).filter(|e| e.path().join("upstream.toml").is_file() && e.path().join("set.toml").is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
     ids.sort();
     ids
 }
@@ -356,15 +358,34 @@ fn tex_080_every_entry_of_the_catalogue_parses_and_is_the_adapter_of_its_fixture
     assert!(packages.contains(&"glossaries") && packages.contains(&"mitthesis") && packages.windows(2).all(|w| w[0] < w[1]), "sorted, without duplicates: {packages:?}");
 }
 
-// spec: TEX-080
+// spec: TEX-080, EXT-273
 #[test]
-fn tex_080_a_set_with_a_signature_file_is_taken_for_its_entry() {
-    let dir = test_dir::TestDir::new("recognise");
-    assert!(catalogue::recognise(&dir).is_none());
-    std::fs::write(dir.join("fancy.cls"), "x").unwrap();
-    assert!(catalogue::recognise(&dir).is_none(), "another class is no entry");
-    std::fs::write(dir.join("tudapub.cls"), "x").unwrap();
-    assert_eq!(catalogue::recognise(&dir).map(|e| e.id.as_str()), Some("tuda"));
+fn ext_273_the_recipe_of_an_entry_carries_every_field_a_set_is_made_of() {
+    let tuda = catalogue::entry("tuda").unwrap();
+    let r = tuda.recipe().unwrap();
+    assert_eq!((r.id.as_str(), r.name.as_str(), r.signature.as_deref(), r.version_class.as_deref(), r.logo_file.as_deref(), r.adapter), ("tuda", tuda.name(), Some("tudapub.cls"), Some("tudapub"), Some("tuda_logo"), false));
+    assert_eq!((r.version, r.kinds.len(), r.readme.as_str()), (tuda.version(), 11, tuda.readme_text().as_str()));
+    assert_eq!(toml::from_str::<SetSettings>(&r.settings).unwrap(), tuda.settings, "the settings go as the text a set's settings.toml has");
+    let hsh = catalogue::entry("hsh-thesis").unwrap().recipe().unwrap();
+    let accent = hsh.accent.as_ref().unwrap();
+    assert_eq!((hsh.adapter, hsh.copy.is_empty(), hsh.wrappers.len(), hsh.starters.is_empty(), accent.label.as_str(), accent.options.len()), (true, false, 1, false, "Fakultät", 7));
+    // the entry that needs docstrip from its `ins` list and one that is a TeX Live package
+    assert_eq!(catalogue::entry("tudscr").unwrap().recipe().unwrap().ins, ["tex/tudscr/tudscr.ins"]);
+    assert_eq!(catalogue::entry("mitthesis").unwrap().recipe().unwrap().packages.len(), catalogue::entry("mitthesis").unwrap().upstream.packages.len());
+    // every entry of the catalogue makes a recipe that the protocol accepts
+    for e in catalogue::entries() {
+        e.recipe().unwrap_or_else(|why| panic!("{}: {why}", e.id));
+    }
+}
+
+// spec: TEX-080, EXT-273
+#[test]
+fn ext_273_a_set_that_is_no_entry_is_recognised_from_the_recipes_of_the_entries_with_a_signature() {
+    let known = catalogue::recognisable();
+    assert_eq!(known.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["tuda"], "only an entry with a signature file can be recognised");
+    assert_eq!(known[0], catalogue::entry("tuda").unwrap().recipe().unwrap());
+    // what is sent stays within what a request may carry
+    assert!(known.len() <= shale_source_protocol::MAX_RECIPES && known.iter().map(shale_source_protocol::TemplateRecipe::text_bytes).sum::<usize>() <= shale_source_protocol::MAX_RECIPE_BYTES);
 }
 
 // spec: TEX-080
@@ -442,7 +463,7 @@ fn tex_108_the_sample_has_a_sharp_s_in_its_last_heading_and_in_the_bibliography_
     }
 }
 
-/// The kind `kind_id` of the fixture `id`, read from `tests/tex-catalogue/`.
+/// The kind `kind_id` of the fixture `id`, read from `crates/shale-addon-latex/sets/`.
 fn fixture_kind(id: &str, kind_id: &str) -> KindManifest {
     let root = fixtures_dir();
     read_set(id, &root.join(id)).unwrap().kinds.into_iter().find(|(k, _)| k == kind_id).unwrap_or_else(|| panic!("{id} has no kind {kind_id}")).1

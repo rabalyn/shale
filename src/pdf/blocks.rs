@@ -33,6 +33,22 @@ pub struct QuoteLine {
     pub text: String,
 }
 
+/// One line of a paragraph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParaLine {
+    /// The line without the blanks around it (a trailing backslash stays).
+    pub text: String,
+    /// The line ends with two blanks or more and a line follows it: a hard line break (the Markdown
+    /// way, `\` at the end is the other and stays in `text`).
+    pub hard: bool,
+}
+
+impl From<&str> for ParaLine {
+    fn from(text: &str) -> Self {
+        ParaLine { text: text.to_string(), hard: false }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     /// A heading: its level as written (1 to 6), its text, and the line it is on.
@@ -42,7 +58,7 @@ pub enum Block {
         line: usize,
     },
     /// The lines of a paragraph.
-    Para(Vec<String>),
+    Para(Vec<ParaLine>),
     Quote(Vec<QuoteLine>),
     List(Vec<ListLine>),
     /// A fenced block: the language word and the lines.
@@ -130,6 +146,25 @@ pub fn parse(text: &str) -> Vec<Block> {
     parse_anchored(text, &HashMap::new())
 }
 
+/// The labels of the equations of a note with their ranges (`{#eq:x}`, EDIT-122).
+fn equation_labels(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    if !text.contains("{#eq:") {
+        return Vec::new();
+    }
+    markdown::citations::scan(text, None).into_iter().filter_map(|t| if let markdown::citations::Token::Label(l) = t { (l.kind == markdown::citations::Kind::Equation).then_some((l.range, l.id)) } else { None }).collect()
+}
+
+/// A line of a quote: `> a`, `>> b`, `> > b`; the depth is the number of marks in front of the text.
+fn quote_line(trimmed: &str) -> QuoteLine {
+    let mut rest = trimmed;
+    let mut depth = 0;
+    while let Some(r) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = r.trim_start();
+    }
+    QuoteLine { depth, text: rest.to_string() }
+}
+
 /// [`parse`], with an anchor in front of the block that starts on each line of `anchors` (a block
 /// that has an ID, LINK-009): a list item has it in front of its list.
 pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block> {
@@ -149,15 +184,11 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     // the blocks that define abbreviations and terms are no text: the lists print them (TEX-050)
     let defining: Vec<usize> = crate::thesis::glossary::blocks(text).iter().map(|b| b.lines.start).collect();
     // the labels of equations (`{#eq:x}` after a display formula, EDIT-122)
-    let equation_labels: Vec<(std::ops::Range<usize>, String)> = if text.contains("{#eq:") {
-        markdown::citations::scan(text, None).into_iter().filter_map(|t| if let markdown::citations::Token::Label(l) = t { (l.kind == markdown::citations::Kind::Equation).then_some((l.range, l.id)) } else { None }).collect()
-    } else {
-        Vec::new()
-    };
+    let equation_labels = equation_labels(text);
     let mut out: Vec<Block> = Vec::new();
     let mut i = markdown::front_matter_lines(text);
     // lines of a paragraph, of a list and of a quote that are not yet closed
-    let mut para: Vec<String> = Vec::new();
+    let mut para: Vec<ParaLine> = Vec::new();
     let mut list: Vec<ListLine> = Vec::new();
     let mut quote: Vec<QuoteLine> = Vec::new();
     // the anchors of items in the middle of a list, written in front of it
@@ -165,6 +196,10 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     macro_rules! close {
         () => {
             if !para.is_empty() {
+                // no line follows the last one: it breaks nothing
+                if let Some(last) = para.last_mut() {
+                    last.hard = false;
+                }
                 out.push(Block::Para(std::mem::take(&mut para)));
             }
             if !list.is_empty() {
@@ -298,19 +333,12 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
             if quote.is_empty() {
                 close!();
             }
-            // `> a`, `>> b`, `> > b`: the depth is the number of marks in front of the text
-            let mut rest = trimmed;
-            let mut depth = 0;
-            while let Some(r) = rest.strip_prefix('>') {
-                depth += 1;
-                rest = r.trim_start();
-            }
-            quote.push(QuoteLine { depth, text: rest.to_string() });
+            quote.push(quote_line(trimmed));
         } else {
             if para.is_empty() {
                 close!();
             }
-            para.push(trimmed.to_string());
+            para.push(ParaLine { text: trimmed.to_string(), hard: line.ends_with("  ") });
         }
         i += 1;
     }
@@ -352,3 +380,7 @@ pub fn footnote_texts(text: &str) -> std::collections::HashMap<String, String> {
     }
     out
 }
+
+#[cfg(test)]
+#[path = "blocks_tests.rs"]
+mod tests;

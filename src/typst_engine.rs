@@ -64,7 +64,7 @@ fn put(folder: &mut InputFolder, name: &str, item: &Item) -> Result<(), String> 
 /// The messages the compile ends with, as errors of the export.
 fn errors_of(e: EngineError) -> Vec<String> {
     match e {
-        EngineError::Failed { message, diagnostics } => {
+        EngineError::Failed { message, diagnostics, .. } => {
             let all: Vec<String> = diagnostics.into_iter().filter(|d| d.level == DiagnosticLevel::Error).map(|d| d.text).collect();
             if all.is_empty() {
                 vec![message]
@@ -151,10 +151,10 @@ mod tests {
     // spec: EXT-226
     #[test]
     fn ext_226_the_errors_of_the_export_are_the_messages_of_the_compiler_a_cancel_and_the_reason_otherwise() {
-        let diagnostic = |level, text: &str| Diagnostic { level, file: None, line: None, text: text.to_string() };
-        let failed = EngineError::Failed { message: "first".into(), diagnostics: vec![diagnostic(DiagnosticLevel::Error, "a"), diagnostic(DiagnosticLevel::Warning, "w"), diagnostic(DiagnosticLevel::Error, "b")] };
+        let diagnostic = |level, text: &str| Diagnostic { level, file: None, line: None, text: text.to_string(), missing: None };
+        let failed = EngineError::Failed { message: "first".into(), diagnostics: vec![diagnostic(DiagnosticLevel::Error, "a"), diagnostic(DiagnosticLevel::Warning, "w"), diagnostic(DiagnosticLevel::Error, "b")], log: None };
         assert_eq!(errors_of(failed), ["a", "b"], "the errors, not the warnings");
-        assert_eq!(errors_of(EngineError::Failed { message: "only the message".into(), diagnostics: Vec::new() }), ["only the message"]);
+        assert_eq!(errors_of(EngineError::Failed { message: "only the message".into(), diagnostics: Vec::new(), log: None }), ["only the message"]);
         assert_eq!(errors_of(EngineError::Cancelled), [crate::pdf::export::CANCELLED]);
         assert_eq!(errors_of(EngineError::Limit("too long".into())), ["too long"]);
         assert_eq!(errors_of(EngineError::Missing(Missing::NotInstalled)), [Missing::NotInstalled.to_string()]);

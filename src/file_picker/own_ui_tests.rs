@@ -34,6 +34,25 @@ impl W {
         w
     }
 
+    /// Frames until the export dialog has stopped changing its layout, as conditions and not as a count of frames: no
+    /// background job runs (the scan of the fonts, which the dialog asks for in its first frame and which a frame later
+    /// starts, so that a first look at the jobs can see none, PDF-019), the line about the fonts is not waiting for the
+    /// scan, the Browse button was in the same place in two frames in a row and the last frame asked for no next one at once
+    /// (the Word dialog finds its height a frame later and moves once more, with no job and no change before) (#1000). A
+    /// click goes where it was.
+    fn export_dialog_stands_still(&mut self, what: &str) {
+        let mut before = None;
+        poll_until(what, || {
+            let out = self.hl.frame(&mut self.app, vec![]);
+            let at_once = out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.repaint_delay.is_zero());
+            let fonts_wait = matches!(&self.app.modal, Some(crate::app::Modal::Export(d)) if d.fonts.as_ref().is_none_or(|f| f.pending) && !d.drawing);
+            let at = self.hl.text.iter().find(|(t, _)| t.trim() == "Browse…").map(|(_, p)| *p);
+            let still = at.is_some() && at == before;
+            before = at;
+            still && !at_once && !fonts_wait && self.app.busy_jobs().is_empty()
+        });
+    }
+
     /// The system's dialog answers `paths` from now on.
     fn system_answers(&mut self, paths: Vec<PathBuf>) {
         self.app.cfg.system_file_dialog = true;
@@ -376,10 +395,7 @@ fn pick_010_browse_in_the_pdf_the_book_and_the_word_dialog_puts_the_answer_into_
             "book" => w.app.open_export_folder_dialog(std::path::Path::new("Book")),
             _ => w.app.open_docx_export_dialog(std::path::Path::new("Start here.md")),
         }
-        // the dialog looks up the fonts of the note in the background and changes its layout when that ends (PDF-019): the click goes
-        // where the Browse button is once it stands still, not where it was a few frames after the dialog opened (#1000)
-        w.hl.settle(&mut w.app);
-        w.hl.frames(&mut w.app, 3);
+        w.export_dialog_stands_still(what);
         assert_ne!(path_of(&w.app), chosen.to_string_lossy(), "{what}");
         w.click("Browse…");
         poll_until(what, || {

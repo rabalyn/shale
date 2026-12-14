@@ -38,9 +38,9 @@ stack, not the ones published on `127.0.0.1`.
 | `mail` | `mailpit` | `8025` web and API |
 | `mail` | `oauth` | `18080` (the pretend provider's issuer is the address it is asked at, and Dovecot asks it at `http://localhost:18080`: use `localhost:18080` inside the fence, see below; there is no browser, a token is seeded, `tests/ui/README.md`) |
 | `caldav` | `radicale` | `5232` HTTPS |
-| `forgejo` | `forgejo` | `3000` HTTP, `2222` SSH (its `ROOT_URL` is `http://127.0.0.1:13000/`, so clone links it prints point there) |
+| `forgejo` | `forgejo` | `3000` HTTP, `3443` HTTPS (a TLS front with the stack's own CA, DEV-170), `2222` SSH (its `ROOT_URL` is `http://127.0.0.1:13000/`, so clone links it prints point there) |
 
-The TLS certificates of `mail` and `caldav` have these names in their subject alternative names, next to
+The TLS certificates of `mail`, `caldav` and `forgejo` have these names in their subject alternative names, next to
 `localhost` and `127.0.0.1` (a certificate made before is made again by `setup-certs.sh`). The CA file of
 each stack with one is mounted read-only at `/certs/<stack>/ca.crt`.
 
