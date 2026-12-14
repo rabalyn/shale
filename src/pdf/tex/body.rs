@@ -3,12 +3,13 @@
 //! made as vector PDF, embedded PDFs) collected for the work folder. Headings are the writer's
 //! (`writer.rs`): what a heading becomes depends on the kind.
 
-use super::inline::{cell, inline, lead, picture_file, Look};
+use super::inline::{cell, inline, lead, Look};
 use super::sets::tex_escape;
 use super::thesis::Thesis;
 use crate::drawing::Scene;
 use crate::markdown::citations::Kind;
 use crate::markdown::LinkSpan;
+use crate::media::picture_file::picture_file;
 use crate::pdf::blocks::{Block, Item, ListLine, ParaLine, QuoteLine};
 use crate::pdf::export::ExportOptions;
 use crate::table::Col;
