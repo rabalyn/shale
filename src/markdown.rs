@@ -44,6 +44,8 @@ pub struct LinkSpan {
     pub embed: bool,
     /// true for `[text](target)` style links.
     pub markdown_style: bool,
+    /// The title of a `[text](target "title")` link or picture, written after the target.
+    pub title: Option<String>,
 }
 
 impl LinkSpan {
@@ -426,6 +428,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                             alias: alias.filter(|a| !a.is_empty()),
                             embed,
                             markdown_style: false,
+                            title: None,
                         });
                         i = end;
                         continue;
@@ -469,6 +472,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                                     alias: Some(label.to_string()).filter(|s| !s.is_empty()),
                                     embed,
                                     markdown_style: true,
+                                    title: link_title(&line[t_end..t_start + close]),
                                 });
                                 i = t_start + close + 1;
                                 continue;
@@ -490,7 +494,16 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                             (None, Some(w)) => Some(w.to_string()),
                             (None, None) => None,
                         };
-                        out.push(LinkSpan { range: off + i..off + end, target_range: off + i + src_at..off + i + src_at + src.len(), target: percent_decode(src.trim()), heading: None, alias, embed: true, markdown_style: false });
+                        out.push(LinkSpan {
+                            range: off + i..off + end,
+                            target_range: off + i + src_at..off + i + src_at + src.len(),
+                            target: percent_decode(src.trim()),
+                            heading: None,
+                            alias,
+                            embed: true,
+                            markdown_style: false,
+                            title: None,
+                        });
                         i = end;
                         continue;
                     }
@@ -585,6 +598,26 @@ pub(crate) fn md_destination(rest: &str) -> Option<(usize, usize)> {
 
 /// `s` starts with the blanks before a title: the place (in `s`) of the `)` that closes the link
 /// when blanks, a title and blanks, then the `)` follow, else `None`.
+/// The title of a link from the text between its target and its `)`: `"a title"`, `'a title'` or `(a title)`, without its marks.
+fn link_title(s: &str) -> Option<String> {
+    let s = s.trim();
+    let mut chars = s.chars();
+    let (open, close) = (chars.next()?, chars.next_back()?);
+    if !matches!((open, close), ('"', '"') | ('\'', '\'') | ('(', ')')) {
+        return None;
+    }
+    // a backslash in front of a punctuation mark is an escape
+    let mut out = String::new();
+    let mut inner = s[1..s.len() - 1].chars().peekable();
+    while let Some(c) = inner.next() {
+        match inner.peek() {
+            Some(n) if c == '\\' && n.is_ascii_punctuation() => {}
+            _ => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 fn title_then_close(s: &str) -> Option<usize> {
     let blanks = |t: &str| t.len() - t.trim_start_matches([' ', '\t']).len();
     let at = blanks(s);

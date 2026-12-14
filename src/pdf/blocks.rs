@@ -33,6 +33,22 @@ pub struct QuoteLine {
     pub text: String,
 }
 
+/// One line of a paragraph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParaLine {
+    /// The line without the blanks around it (a trailing backslash stays).
+    pub text: String,
+    /// The line ends with two blanks or more and a line follows it: a hard line break (the Markdown
+    /// way, `\` at the end is the other and stays in `text`).
+    pub hard: bool,
+}
+
+impl From<&str> for ParaLine {
+    fn from(text: &str) -> Self {
+        ParaLine { text: text.to_string(), hard: false }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     /// A heading: its level as written (1 to 6), its text, and the line it is on.
@@ -42,7 +58,7 @@ pub enum Block {
         line: usize,
     },
     /// The lines of a paragraph.
-    Para(Vec<String>),
+    Para(Vec<ParaLine>),
     Quote(Vec<QuoteLine>),
     List(Vec<ListLine>),
     /// A fenced block: the language word and the lines.
@@ -157,7 +173,7 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     let mut out: Vec<Block> = Vec::new();
     let mut i = markdown::front_matter_lines(text);
     // lines of a paragraph, of a list and of a quote that are not yet closed
-    let mut para: Vec<String> = Vec::new();
+    let mut para: Vec<ParaLine> = Vec::new();
     let mut list: Vec<ListLine> = Vec::new();
     let mut quote: Vec<QuoteLine> = Vec::new();
     // the anchors of items in the middle of a list, written in front of it
@@ -165,6 +181,10 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     macro_rules! close {
         () => {
             if !para.is_empty() {
+                // no line follows the last one: it breaks nothing
+                if let Some(last) = para.last_mut() {
+                    last.hard = false;
+                }
                 out.push(Block::Para(std::mem::take(&mut para)));
             }
             if !list.is_empty() {
@@ -310,7 +330,7 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
             if para.is_empty() {
                 close!();
             }
-            para.push(trimmed.to_string());
+            para.push(ParaLine { text: trimmed.to_string(), hard: line.ends_with("  ") });
         }
         i += 1;
     }
