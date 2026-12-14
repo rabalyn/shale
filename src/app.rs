@@ -145,13 +145,11 @@ pub struct NoteDoc {
     pub heading_bar: crate::heading_levels::Bar,
     /// how often the text was taken from disk again; the find bar's range of “In selection” ends with a reload (EDIT-137)
     pub reloads: u32,
-    /// A note that is not UTF-8, read as the set that fits it, for the load it was made at (DATA-008, EDIT-308)
-    pub legacy: Option<(u32, Option<crate::text_view::legacy::Legacy>)>,
 }
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0, legacy: None }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk (the buffer had no edits to keep, or they are saved elsewhere).

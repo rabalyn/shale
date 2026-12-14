@@ -204,17 +204,19 @@ fn ends_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
     }
 }
 
-/// The question about the encoding (EDIT-308, ADR-0078): a file that is not UTF-8 is converted at the next save, or kept as it is.
+/// The banner that asks whether to convert a file or note that is not UTF-8 (EDIT-308, ADR-0078): `Some(true)` for Convert to UTF-8, `Some(false)`
+/// for Keep. `what` is “file” or “note”.
+pub(super) fn ask_convert_utf8(ui: &mut Ui, what: &str, name: &str, detected: bool) -> Option<bool> {
+    let found = if detected { " (detected)" } else { "" };
+    question(ui, format!("This {what} is {name}{found}. Convert to UTF-8?"), ["Convert to UTF-8".to_string(), format!("Keep {name}")]).map(|i| i == 0)
+}
+
+/// The question about the encoding of a text file: converted at the next save, or kept as it is.
 fn encoding_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
     if doc.charset == Charset::Utf8 {
         return None;
     }
-    let name = doc.charset.name();
-    let found = if doc.detected { " (detected)" } else { "" };
-    match question(ui, format!("This file is {name}{found}. Convert to UTF-8?"), ["Convert to UTF-8".to_string(), format!("Keep {name}")])? {
-        0 => Some(Act::ConvertUtf8),
-        _ => Some(Act::KeepEncoding),
-    }
+    ask_convert_utf8(ui, "file", doc.charset.name(), doc.detected).map(|convert| if convert { Act::ConvertUtf8 } else { Act::KeepEncoding })
 }
 
 /// The bars above the text: a character the file's set cannot hold stopped the save (offer: UTF-8); else the questions about the

@@ -76,8 +76,17 @@ impl GroupWatch {
 /// The job: every note of the batch read, changed and written once, while the tree lock keeps a sync out.
 fn run_batch(root: &Path, tree: &TreeLock, batch: &Batch) -> Result<update::Done, String> {
     let Some(_held) = tree.hold_for(TREE_WAIT) else { return Err("the sync was still changing files".to_string()) };
-    let mut read = |rel: &Path| crate::fsutil::read_to_string(root.join(rel)).map_err(|e| e.to_string());
-    let mut write = |rel: &Path, text: &str| crate::vault::abs_checked_in(root, rel).and_then(|abs| crate::fsutil::write_atomic_in(root, &abs, text.as_bytes())).map_err(|e| e.to_string());
+    // a note in another encoding is read and written back in it, as everywhere (EDIT-308)
+    let sets = std::cell::RefCell::new(std::collections::HashMap::new());
+    let mut read = |rel: &Path| {
+        let (text, set) = crate::vault::read_note_file(&root.join(rel)).map_err(|e| e.to_string())?;
+        sets.borrow_mut().insert(rel.to_path_buf(), set);
+        Ok(text)
+    };
+    let mut write = |rel: &Path, text: &str| {
+        let set = sets.borrow().get(rel).copied().flatten();
+        crate::vault::abs_checked_in(root, rel).and_then(|abs| crate::vault::write_note_file(root, &abs, text, set)).map_err(|e| e.to_string())
+    };
     Ok(update::run(&batch.plans, &batch.date, &batch.words, &mut read, &mut write))
 }
 

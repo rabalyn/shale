@@ -454,42 +454,98 @@ fn open_note(w: &mut W, name: &str, bytes: &[u8]) {
     w.hl.frames(&mut w.app, 3);
 }
 
-// spec: DATA-008, EDIT-308
+/// Type `text` into the buffer of the note `rel` as the editor does, and make it due for the autosave.
+fn type_text(w: &mut W, rel: &str, text: &str) {
+    let doc = w.app.notes.get_mut(Path::new(rel)).unwrap();
+    doc.text = text.to_string().into();
+    doc.dirty = true;
+    doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(5);
+    w.app.vault.as_mut().unwrap().set_note_text(Path::new(rel), text);
+}
+
+const CAFE: &str = "# Café\n\nIl était “là”, 5 € – déjà.\n";
+
+// spec: DATA-008, EDIT-308, VAULT-062
 #[test]
-fn data_008_a_note_in_windows_1252_or_iso_8859_2_is_read_as_that_and_converted_to_utf8_on_a_click_with_the_original_kept() {
-    use crate::encoding::Charset;
-    let mut w = W::new("legacy", "# Host\n");
-    for (name, set, text) in [("Win.md", Charset::Windows1252, "# Café\n\nIl était “là”, 5 € – déjà.\n"), ("East.md", Charset::Latin2, "# Zażółć\n\nŁódź gęślą jaźń. Wielkie żółwie łączą się w ósemki.\n")] {
-        let original = set.encode_single(text).unwrap();
-        open_note(&mut w, name, &original);
-        assert!(w.app.notes.get(Path::new(name)).is_some_and(|d| d.unreadable.is_some()), "{name} is still read-only");
-        let label = format!("Convert to UTF-8 (read as {})", set.name());
-        assert!(w.painted(&label) && w.painted(text.lines().nth(2).unwrap()), "{name}: {:?}", w.hl.text);
-        assert_eq!(w.on_disk(name), original, "nothing is written by showing it");
-        let button = w.hl.find_label(&mut w.app, &label);
-        w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
-        w.hl.frames(&mut w.app, 3);
-        assert_eq!(w.on_disk(name), text.as_bytes(), "{name}: the same text, as UTF-8, byte for byte");
-        assert!(trashed(&w.dir).contains(&original), "{name}: the original is kept in the trash");
-        assert!(w.app.notes.get(Path::new(name)).is_some_and(|d| d.unreadable.is_none() && d.text == text), "{name} is a normal note now");
-    }
+fn data_008_a_windows_1252_note_is_edited_and_saved_in_windows_1252_byte_exact_apart_from_the_edit_and_a_stamp_is_in_its_encoding_too() {
+    use crate::encoding::Charset::Windows1252;
+    let mut w = W::new("note-1252", "# Host\n");
+    let original = Windows1252.encode_single(CAFE).unwrap();
+    open_note(&mut w, "Old.md", &original);
+    let doc = &w.app.notes[Path::new("Old.md")];
+    assert!(doc.unreadable.is_none() && doc.text == CAFE, "read as Windows-1252, no longer unreadable");
+    assert!(w.painted("This note is Windows-1252 (detected). Convert to UTF-8?"), "{:?}", w.hl.text);
+    assert_eq!(w.on_disk("Old.md"), original, "showing it writes nothing");
+    let edited = format!("{CAFE}Ça va très bien, 7 € – ok.\n");
+    type_text(&mut w, "Old.md", &edited);
+    w.app.save_note(Path::new("Old.md"));
+    let disk = w.on_disk("Old.md");
+    assert!(std::str::from_utf8(&disk).is_err(), "still not UTF-8");
+    let text = Windows1252.decode_single(&disk);
+    assert_eq!(crate::note_props::unstamped(&text), edited, "the same text apart from the edit and the stamp");
+    assert!(text.starts_with("---\n") && text.contains("created:") && disk.starts_with(b"---\n"), "the stamp of the save is written in the note's encoding: {text:?}");
+    assert_eq!(Windows1252.encode_single(&text).unwrap(), disk, "every byte is Windows-1252");
+    assert!(disk.contains(&0xe9) && disk.contains(&0x80), "é and € are single bytes");
 }
 
 // spec: DATA-008, EDIT-308
 #[test]
-fn data_008_a_note_that_changed_on_disk_before_the_click_is_not_written_and_says_why() {
-    let mut w = W::new("legacy-changed", "# Host\n");
-    let original = b"# Caf\xe9\n\nd\xe9j\xe0 vu, na\xefve\n".to_vec();
-    open_note(&mut w, "Old.md", &original);
-    let label = "Convert to UTF-8 (read as Windows-1252)";
-    let button = w.hl.find_label(&mut w.app, label);
-    // another program writes the file meanwhile
-    let other = b"# Other \xe9\xe8 and more text\n".to_vec();
-    std::fs::write(w.dir.join("Old.md"), &other).unwrap();
+fn data_008_a_link_rewrite_on_rename_keeps_a_windows_1252_note_in_windows_1252_and_an_unencodable_name_is_reported_and_not_written() {
+    use crate::encoding::Charset::Windows1252;
+    let mut w = W::new("note-rename", "# Host\n");
+    std::fs::write(w.dir.join("Target.md"), "target\n").unwrap();
+    std::fs::write(w.dir.join("Target2.md"), "target\n").unwrap();
+    let old = Windows1252.encode_single("see [[Target]] café\n").unwrap();
+    let old2 = Windows1252.encode_single("see [[Target2]] café\n").unwrap();
+    std::fs::write(w.dir.join("Old.md"), &old).unwrap();
+    std::fs::write(w.dir.join("Old2.md"), &old2).unwrap();
+    w.app.rescan();
+    // a name that Windows-1252 holds: the link is rewritten, in Windows-1252
+    w.app.rename(Path::new("Target.md"), "Zielé").unwrap();
+    assert_eq!(w.on_disk("Old.md"), Windows1252.encode_single("see [[Zielé]] café\n").unwrap(), "rewritten and still Windows-1252");
+    // a name that it cannot hold: that note is not written, and it is told which
+    w.app.toasts.clear();
+    w.app.rename(Path::new("Target2.md"), "Łódź").unwrap();
+    assert_eq!(w.on_disk("Old2.md"), old2, "never written with two encodings");
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Old2") && t.contains('Ł')), "{:?}", w.app.toasts);
+}
+
+// spec: DATA-008, EDIT-308
+#[test]
+fn data_008_both_answers_of_the_banner_of_a_note_and_a_note_changed_on_disk_before_the_click_is_not_written() {
+    use crate::encoding::Charset::{Latin2, Windows1252};
+    let mut w = W::new("note-banner", "# Host\n");
+    // Convert: the same text as UTF-8, byte for byte, the original in the trash
+    let polish = "# Zażółć\n\nŁódź gęślą jaźń. Wielkie żółwie łączą się w ósemki.\n";
+    for (name, set, text) in [("Win.md", Windows1252, CAFE), ("East.md", Latin2, polish)] {
+        let original = set.encode_single(text).unwrap();
+        open_note(&mut w, name, &original);
+        assert!(w.painted(&format!("This note is {} (detected)", set.name())), "{name}: {:?}", w.hl.text);
+        let button = w.hl.find_label(&mut w.app, "Convert to UTF-8");
+        w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+        w.hl.frames(&mut w.app, 3);
+        assert_eq!(w.on_disk(name), text.as_bytes(), "{name}: UTF-8 now");
+        assert!(trashed(&w.dir).contains(&original), "{name}: the original is kept in the trash");
+        assert!(w.app.vault.as_ref().unwrap().note_charset(Path::new(name)).is_none());
+    }
+    // Keep: stored for the note, not asked again, the file stays as it was and a save writes the same encoding
+    let kept = Windows1252.encode_single("# Keep é\n").unwrap();
+    open_note(&mut w, "Keep.md", &kept);
+    let button = w.hl.find_label(&mut w.app, "Keep Windows-1252");
     w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
     w.hl.frames(&mut w.app, 3);
-    assert_eq!(w.on_disk("Old.md"), other, "the file is as the other program left it");
-    assert!(trashed(&w.dir).is_empty(), "nothing was kept, nothing was written");
+    assert!(w.app.vdata.state.keep_encoding.contains(&"Keep.md".to_string()) && !w.painted("Convert to UTF-8?"));
+    assert_eq!(w.on_disk("Keep.md"), kept);
+    // changed on disk before the click: nothing is written
+    let before = Windows1252.encode_single("# Before é\n").unwrap();
+    open_note(&mut w, "Race.md", &before);
+    let button = w.hl.find_label(&mut w.app, "Convert to UTF-8");
+    let other = Windows1252.encode_single("# Other é and more text\n").unwrap();
+    std::fs::write(w.dir.join("Race.md"), &other).unwrap();
+    let trash_before = trashed(&w.dir).len();
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.on_disk("Race.md"), other);
+    assert_eq!(trashed(&w.dir).len(), trash_before, "nothing was kept");
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("changed on disk") && t.contains("nothing was written")), "{:?}", w.app.toasts);
-    assert!(w.app.notes.get(Path::new("Old.md")).is_some_and(|d| d.unreadable.is_some()), "still read-only");
 }

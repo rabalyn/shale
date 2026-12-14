@@ -5,7 +5,7 @@
 - **Specs**: EDIT-308, EDIT-202 ([`docs/spec/links-and-editor.md`](../spec/links-and-editor.md)), VAULT-062 ([`docs/spec/vault-and-files.md`](../spec/vault-and-files.md)), SEC-069 ([`docs/spec/features.md`](../spec/features.md))
 - **Issues**: #1320 (editing text files), #1002 (text files, read-only), #1118 (size goal)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), the size goal of #1118 (base Shale as small as possible)
-- **Amends**: nothing; DATA-008 (notes are UTF-8) is unchanged
+- **Amends**: DATA-008 (a note in a supported single-byte encoding is read and written in it)
 
 ## Context
 
@@ -23,7 +23,7 @@ The mail reader already had hand-written tables for Latin-1, Latin-9 and Windows
 **UTF-8 is and stays the default.** The other encodings exist only to cover the likely cases of non-UTF-8 files (vendor and Microsoft
 files in Windows-1252, Latin-1 and the like), so that Shale can read and keep them as they are. A file that Shale creates is always
 written as UTF-8 (no code of this decision creates a file in another encoding); valid UTF-8 always wins the detection (the score
-below is tried only for bytes that are not valid UTF-8); and a `.md` note in another encoding stays read-only (DATA-008, unchanged).
+below is tried only for bytes that are not valid UTF-8); and a `.md` note in a supported single-byte encoding is read and written in it (DATA-008, amended below), never converted unless the person clicks Convert.
 
 ### What is read, in what order
 
@@ -61,11 +61,25 @@ reader's decoding now calls the same tables (one table of each set in the progra
 
 ### Where it applies
 
-**Convert to UTF-8** is offered where it applies: in the plain-text tab, a bar asks once for a file that is not UTF-8 (convert at the next save, or keep it, the answer stored per file in the vault's state); a `.md` note that is not valid UTF-8 stays read-only, is shown read as the set that fits it, and has a button that converts it on the person's click. That click is **the only way a non-UTF-8 note changes**, and only by the user's click: the bytes are read again and nothing is written if they changed since the note was opened, the original is kept in the vault's trash (the place where Shale already keeps files it replaces or deletes, `Vault::trash_bytes`), and then the note is written as UTF-8 through the safe write.
+**Notes in a supported single-byte encoding are read and written in it** (owner decision of 2026-12-14, replacing the first idea of a read-only note
+with a convert button). DATA-008 was written so that Shale never overwrites bytes it could not read; Shale reads these encodings exactly
+now (the tables round-trip all 256 bytes), so that reason does not hold for them. DATA-008 keeps protecting what Shale still cannot read:
+NUL bytes, UTF-32, invalid UTF-16, control characters and every encoding that is not supported. UTF-8 stays the default for every new file.
+The encoding found when a note is read is stored with the note (`NoteIndex::charset`) and is applied in **one place, the vault's write path**
+(`Vault::save_checked`, `edit_note`, `write_rewrite` through `encode_note`), so the editor, the autosave, the stamps, task toggles, property
+edits, link rewrites on rename and every refactor write the note back in its encoding without any caller knowing. A character that the
+encoding cannot hold (a link to a note renamed to `Łódź` in a Windows-1252 note) fails that file's write: the editor shows a banner with the
+character and its line, an automatic edit reports the file it could not update, and a file is never written with two encodings. Front
+matter, stamps, the index, search and links work on the decoded text.
 
-The encodings apply to the **plain-text tab and its embeds** (VAULT-061, EDIT-202, EDIT-205). **Notes (`.md`) stay UTF-8**: DATA-008
-is extended by the one button above only; a note that is not valid UTF-8 is read-only as before, and nothing here makes the note editor read or write another
-encoding. Drawings, bases and the settings files are UTF-8 too.
+**Convert to UTF-8** is offered where it applies: a banner for any file or note that is not UTF-8 or UTF-16 names its encoding with
+**Convert to UTF-8** and **Keep <encoding>** (the answer stored per file in the vault's state). Converting a plain-text file applies at the
+next save; converting a note writes the buffer as UTF-8 through the safe write after the original bytes were put in the vault's trash (where
+Shale already keeps files it replaces or deletes, `Vault::trash_bytes`), and writes nothing when the file changed on disk since the note was
+opened. That click is the only way an encoding of a note changes.
+
+The encodings apply to the **plain-text tab and its embeds** (VAULT-061, EDIT-202, EDIT-205) and to the **notes** as described. **New files, and notes made by Shale, are UTF-8**; DATA-008 is
+amended as above. Drawings, bases and the settings files are UTF-8 too.
 
 SEC-069 stays: the check for control, direction and zero-width characters runs **after** decoding, and a file that has any is
 read-only, since the text shown would not be the text saved.

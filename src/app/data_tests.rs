@@ -87,7 +87,7 @@ fn data_001_a_note_is_saved_at_once_when_its_tab_closes_and_at_exit() {
 // spec: DATA-008
 #[test]
 fn a_note_that_cannot_be_read_opens_read_only_and_is_never_overwritten() {
-    let bad: &[u8] = b"Caf\xe9 \xff\xfe broken bytes\n";
+    let bad: &[u8] = b"Caf\xe9 \xff\xfe \x00 broken bytes\n";
     let (mut app, d) = app_in("unreadable", &[("Bad.md", bad), ("Good.md", b"fine\n")]);
     let v = app.vault.as_ref().unwrap();
     assert!(v.notes[Path::new("Bad.md")].unreadable.is_some(), "the index knows it could not be read");

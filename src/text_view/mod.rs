@@ -13,7 +13,7 @@ pub mod embed;
 pub mod export;
 pub mod file;
 pub mod kind;
-pub mod legacy;
+pub mod note_bar;
 pub mod paint;
 pub mod range;
 pub mod save;
