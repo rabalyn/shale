@@ -3,9 +3,9 @@
 //! same events and must end with the same text and the same selection. No key may be lost, be done twice, or land elsewhere, and no edit
 //! may touch text the user did not select.
 
-use super::window_tests::{difference, generated_note, key, Duo, Solo, CTRL};
+use super::window_tests::{difference, generated_note, key, Duo, Solo, CMD, CTRL};
 use super::*;
-use egui::{Event, ImeEvent};
+use egui::{os::OperatingSystem, Event, ImeEvent};
 
 /// Whether the text box of the window editor shows some text in the view (a frame whose window is elsewhere shows blank space).
 fn shows_text(duo: &Duo) -> bool {
@@ -56,20 +56,28 @@ fn edit_260_events_of_one_frame_take_effect_in_the_order_they_came() {
         ("Ctrl+Home, Ctrl+End, Ctrl+Home, text", vec![key(Key::Home, CTRL), key(Key::End, CTRL), key(Key::Home, CTRL), Event::Text("x".into())]),
         ("Ctrl+A, Backspace, text", vec![key(Key::A, CTRL), key(Key::Backspace, Modifiers::NONE), Event::Text("n".into())]),
     ];
-    for (name, events) in cases {
-        let mut duo = Duo::new("order", generated_note(25, 600), 360.0, false);
+    // (on a Mac, Ctrl without Shift on the arrows, Home and End is the Emacs keys of the text box, which move nothing: the window does
+    // as the box does there too, #1326)
+    for os in [OperatingSystem::Nix, OperatingSystem::Mac] {
+        for (name, events) in &cases {
+            let mut duo = Duo::new("order", generated_note(25, 600), 360.0, false);
+            duo.set_os(os);
+            let total = chars_of(&duo);
+            duo.place(total / 3);
+            if let Some(d) = same_after(&mut duo, events.clone()) {
+                panic!("{os:?}, {name}: {d}");
+            }
+        }
+        // the second of the pair of the issue: the selection of the start of the note, then Shift with the end of the note is the whole
+        // note, the end moving (Ctrl+Home and Ctrl+Shift+End; on a Mac Cmd+Up and Cmd+Shift+Down)
+        let mut duo = Duo::new("order-sel", generated_note(25, 600), 360.0, false);
+        duo.set_os(os);
         let total = chars_of(&duo);
         duo.place(total / 3);
-        if let Some(d) = same_after(&mut duo, events) {
-            panic!("{name}: {d}");
-        }
+        let (start, end) = if os == OperatingSystem::Mac { (key(Key::ArrowUp, CMD), key(Key::ArrowDown, CMD | Modifiers::SHIFT)) } else { (key(Key::Home, CTRL), key(Key::End, CTRL | Modifiers::SHIFT)) };
+        assert_eq!(same_after(&mut duo, vec![start, end]), None, "{os:?}");
+        assert_eq!(duo.selection(false), Some((total, 0)), "{os:?}");
     }
-    // the second of the pair of the issue: the selection of Ctrl+Home, then Ctrl+Shift+End is the whole note, the end moving
-    let mut duo = Duo::new("order-sel", generated_note(25, 600), 360.0, false);
-    let total = chars_of(&duo);
-    duo.place(total / 3);
-    assert_eq!(same_after(&mut duo, vec![key(Key::Home, CTRL), key(Key::End, CTRL | Modifiers::SHIFT)]), None);
-    assert_eq!(duo.selection(false), Some((total, 0)));
 }
 
 // spec: EDIT-261
@@ -111,18 +119,34 @@ fn edit_261_a_frame_with_many_cursor_events_loses_none_of_them() {
 // spec: EDIT-263
 #[test]
 fn edit_263_a_key_that_does_nothing_to_the_cursor_leaves_the_window_and_one_that_acts_on_a_far_cursor_waits_for_the_view() {
+    for os in [OperatingSystem::Nix, OperatingSystem::Mac] {
+        far_keys_on(os);
+    }
+}
+
+/// EDIT-263 on one system: the app's keys are those of its keymap there (Save and Find are Cmd+S and Cmd+F on a Mac, where Ctrl+F is the
+/// text box's Emacs key that moves the cursor, #1326).
+fn far_keys_on(os: OperatingSystem) {
     let mut duo = Duo::new("farkeys", generated_note(23, 1500), 360.0, false);
+    duo.set_os(os);
     duo.place(30);
     duo.wheel(9000.0);
     duo.settle();
     let base = duo.part.1.base;
     assert!(base.char > 100, "the view is far from the cursor: {base:?}");
+    let mac = os == OperatingSystem::Mac;
+    let keymap = crate::keys::Keymap::for_os(mac);
+    let app_key = |a: crate::keys::Action| {
+        let c = keymap.bindings(a)[0].0[0];
+        (c.display(), key(c.key, c.event_modifiers(mac)))
+    };
     // (the Page keys are not in the list: since EDIT-294 they move the cursor and scroll the view, so they act on a far cursor)
-    for (name, e) in [("Ctrl+S", key(Key::S, CTRL)), ("Ctrl+F", key(Key::F, CTRL)), ("F5", key(Key::F5, Modifiers::NONE)), ("Ctrl+C with no selection", Event::Copy)] {
+    let keys = [app_key(crate::keys::Action::Save), app_key(crate::keys::Action::NoteFind), ("F5".to_string(), key(Key::F5, Modifiers::NONE)), ("Ctrl+C with no selection".to_string(), Event::Copy)];
+    for (name, e) in keys {
         duo.step(vec![e]);
-        assert_eq!(duo.part.1.base, base, "{name} does not move the window");
-        assert!(shows_text(&duo), "{name}: the view shows text");
-        assert_eq!(duo.part.1.held_events(), 0, "{name} is not held");
+        assert_eq!(duo.part.1.base, base, "{os:?}, {name} does not move the window");
+        assert!(shows_text(&duo), "{os:?}, {name}: the view shows text");
+        assert_eq!(duo.part.1.held_events(), 0, "{os:?}, {name} is not held");
     }
     // typing with the cursor far away: no frame shows blank space, the text goes where the cursor is, nothing is typed twice
     duo.step(vec![Event::Text("Q".into())]);

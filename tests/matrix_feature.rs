@@ -37,13 +37,13 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 // spec: CHAT-001, CHAT-150, EXT-180
 #[test]
-fn chat_001_shale_has_no_matrix_feature_and_links_the_add_ons_crate_on_windows_and_macos_only() {
+fn chat_001_shale_has_no_matrix_feature_and_links_the_add_ons_crate_on_windows_only() {
     let cargo = read("Cargo.toml");
     let features: Vec<String> = table(&cargo, "features").lines().filter(|l| !l.trim_start().starts_with('#')).map(str::to_string).collect();
     let features = features.join("\n");
     assert!(!features.contains("matrix") && !features.contains("default"), "no cargo feature `matrix` and no default feature that stands for it: {features}");
-    // the add-on's crate is a dependency of `shale` on Windows and macOS only, where it is served in process (EXT-178); on Linux the helper is a program of its own
-    // and `shale` links none of it. The SDK is the crate's, never `shale`'s, and so is the runtime of the old in-process route outside that table.
+    // the add-on's crate is a dependency of `shale` on Windows only, where it is served in process (EXT-178); on Linux and macOS the helper is a program of its own
+    // and `shale` links none of it (#1046). The SDK is the crate's, never `shale`'s, and so is the runtime of the old in-process route outside that table.
     let mut header = String::new();
     let (mut crate_in, mut tokio_in) = (Vec::new(), Vec::new());
     for line in cargo.lines() {
@@ -59,9 +59,9 @@ fn chat_001_shale_has_no_matrix_feature_and_links_the_add_ons_crate_on_windows_a
             tokio_in.push(header.clone());
         }
     }
-    let windows_macos = "[target.'cfg(any(windows, target_os = \"macos\"))'.dependencies]";
-    assert_eq!(crate_in, [windows_macos], "the crate is a dependency for Windows and macOS only, not for Linux and not as a dev-dependency");
-    assert_eq!(tokio_in, [windows_macos], "the runtime that resolves a name for the in-process route is in the same table only");
+    let windows = "[target.'cfg(windows)'.dependencies]";
+    assert_eq!(crate_in, [windows], "the crate is a dependency for Windows only, not for Linux or macOS and not as a dev-dependency");
+    assert_eq!(tokio_in, [windows], "the runtime that resolves a name for the in-process route is in the same table only");
     // the client is the add-on's crate (EXT-178): the SDK is its dependency, not the program's
     let addon = read("crates/shale-addon-matrix/Cargo.toml");
     let sdk = declaration(&addon, "matrix-sdk");
@@ -94,13 +94,13 @@ fn chat_001_shale_has_no_matrix_feature_and_links_the_add_ons_crate_on_windows_a
         }
     }
     naming_the_crate.sort();
-    assert_eq!(naming_the_crate, ["extension/app/launchers.rs", "extension/chat/inproc.rs"], "only the launcher and the resolver of the in-process route name the crate, each behind `cfg(any(windows, target_os = \"macos\"))`");
+    assert_eq!(naming_the_crate, ["extension/app/launchers.rs", "extension/chat/inproc.rs"], "only the launcher and the resolver of the in-process route name the crate, each behind `cfg(windows)`");
     for file in ["src/extension/app/launchers.rs", "src/extension/chat/inproc.rs"] {
         let text = read(file);
         for (at, _) in text.match_indices(crate_name) {
             let before = &text[..at];
-            let gated = before.rfind("#[cfg(").map(|c| &before[c..]).is_some_and(|c| c.starts_with("#[cfg(any(windows, target_os = \"macos\"))]") || c.starts_with("#[cfg(any(test, windows, target_os = \"macos\"))]"));
-            assert!(gated, "{file}: `{crate_name}` outside a cfg for Windows and macOS");
+            let gated = before.rfind("#[cfg(").map(|c| &before[c..]).is_some_and(|c| c.starts_with("#[cfg(windows)]") || c.starts_with("#[cfg(any(test, windows))]"));
+            assert!(gated, "{file}: `{crate_name}` outside a cfg for Windows");
         }
     }
 }

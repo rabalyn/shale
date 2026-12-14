@@ -22,7 +22,7 @@ pub mod cli;
 pub mod hosts;
 pub mod inbox;
 pub mod index;
-#[cfg(any(test, windows, target_os = "macos"))]
+#[cfg(any(test, windows))]
 pub mod inproc;
 pub mod link;
 pub mod services;

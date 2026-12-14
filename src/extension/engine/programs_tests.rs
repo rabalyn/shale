@@ -88,10 +88,10 @@ fn ext_271_a_run_whose_cancel_flag_is_set_is_ended_with_what_it_started_and_says
 }
 
 // spec: EXT-271
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn ext_271_the_program_cannot_write_outside_the_folder_of_its_run_where_the_system_confines() {
-    // Linux only: a start on another system runs as it is until #1046 (EXT-107)
+    // Linux (its sandbox) and macOS (`sandbox-exec`); run on macOS 27.2 arm64 (#1046)
     if !crate::sandbox::support().files {
         return;
     }
