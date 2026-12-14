@@ -925,8 +925,8 @@ pub struct ShaleApp {
     pub trash_view: crate::trash::View,
     trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,
-    /// The due times that are past and still wait, and how long each waits for its next try (PERF-027)
-    pub(crate) late_wakes: crate::scheduler::Backoff,
+    /// The due times of the frame and those that are past and wait for their next try (PERF-020, PERF-027)
+    wakes: crate::scheduler::Scheduler,
     /// When the session state was last looked at for a change to write, and what the file was
     /// then (NAV-041).
     /// When the session state was looked at, what was written then, and whether it may have moved since: the window
@@ -1351,7 +1351,7 @@ impl ShaleApp {
             trash_view: Default::default(),
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
-            late_wakes: crate::scheduler::Backoff::default(),
+            wakes: crate::scheduler::Scheduler::default(),
             state_tick: (Instant::now(), None, false),
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },

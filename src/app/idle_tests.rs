@@ -630,17 +630,20 @@ fn named(asked: &crate::ui_test_support::Asked) -> String {
     format!("{} frames; causes {:?}; waits {:?}", asked.frames, asked.causes, asked.waits)
 }
 
-// spec: PERF-027, PERF-020, DEV-130
+// spec: PERF-027, PERF-021, DEV-130
 #[test]
-fn perf_027_a_watched_window_with_a_note_open_draws_a_few_frames_in_a_minute() {
-    let mut w = W::new("idle-minute");
-    w.app.open(Path::new("Start here.md"), false);
-    w.quiet();
-    // the note is open and nothing is typed, so no caret is focused to blink (the blink is off in these tests, EDIT-041)
-    assert!(!w.app.notes.values().any(|d| d.dirty));
+fn perf_027_a_save_held_back_for_a_minute_is_tried_with_growing_waits_and_saved_within_one_more_wait() {
+    let mut w = W::new("autosave-backoff");
+    let (rel, _) = w.type_into_start_note("\nheld back for a minute\n");
+    let hold = w.app.sync.tree.clone();
+    let held = hold.try_hold().expect("the lock is free");
     let asked = w.run(Duration::from_secs(60));
-    assert!(asked.frames <= 6, "more than a few frames in 60 idle seconds: {}", named(&asked));
-    assert!(asked.waits.iter().all(|d| *d >= Duration::from_secs(1)), "a wait of under a second: {}", named(&asked));
+    assert!(w.app.notes[&rel].dirty, "a sync holds the tree: nothing is saved into the middle of it");
+    // the waits grow (0.1, 0.2, 0.4 ... 3.2 s, then 5 s each): about 17 tries, not 600 at a tenth of a second
+    assert!(asked.frames <= 25, "{} frames in a minute of a held save; causes {:?}; waits {:?}", asked.frames, asked.causes, asked.waits);
+    drop(held);
+    let asked = w.run(Duration::from_secs(6));
+    assert!(!w.app.notes[&rel].dirty, "saved within one more wait of at most 5 s ({} frames, {:?}: {:?})", asked.frames, asked.waits, asked.causes);
 }
 
 // spec: PERF-027, PERF-023, DEV-130
