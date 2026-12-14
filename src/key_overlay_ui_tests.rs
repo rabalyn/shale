@@ -2,6 +2,7 @@
 //! is on, nothing when it is off.
 
 use crate::app::{Options, ShaleApp};
+use crate::keys::Chord;
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers};
 use std::path::Path;
@@ -48,16 +49,19 @@ impl W {
 // spec: KEY-082
 #[test]
 fn key_082_the_overlay_draws_a_chord_when_it_is_on_and_nothing_when_it_is_off() {
-    let chord = Modifiers::COMMAND | Modifiers::SHIFT;
+    // (the chord as the keyboard of the system gives it, and in the notation of the app there: Cmd on a Mac, #1326)
     let mut off = W::new("off", false, false);
-    off.press(Key::F12, chord, "");
-    assert!(!off.painted_at_bottom_right("Ctrl+Shift+F12"));
+    let mac = off.app.keymap.is_mac();
+    let chord = Chord::parse("Ctrl+Shift+F12").unwrap();
+    let shown = if mac { "Cmd+Shift+F12" } else { "Ctrl+Shift+F12" };
+    off.press(chord.key, chord.event_modifiers(mac), "");
+    assert!(!off.painted_at_bottom_right(shown));
     assert!(!off.app.key_overlay.is_on());
     assert!(off.app.key_overlay.chips().is_empty(), "nothing is kept when it is off");
     let mut on = W::new("on", true, false);
-    on.press(Key::F12, chord, "");
-    assert!(on.painted_at_bottom_right("Ctrl+Shift+F12"), "{:?}", on.hl.text);
-    assert_eq!(on.app.key_overlay.chips(), ["Ctrl+Shift+F12"]);
+    on.press(chord.key, chord.event_modifiers(mac), "");
+    assert!(on.painted_at_bottom_right(shown), "{:?}", on.hl.text);
+    assert_eq!(on.app.key_overlay.chips(), [shown]);
 }
 
 // spec: KEY-084

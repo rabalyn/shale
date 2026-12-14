@@ -81,6 +81,8 @@ The owner answered the five open points on 2026-12-12. The chosen option comes f
 3. **Windows and macOS (M3): yes.** Matrix stays in process there until #1046 (the Zammad precedent, EXT-107): the SDK stays
    linked as a dependency of `shale` on `cfg(any(windows, macos))`, with a second tokio thread (CHAT-003 keeps one
    current-thread runtime for the rest). No size gain there until #1046.
+   *Amended (#1046, 2026-12-14): macOS runs the helper out of process behind the broker, under the Seatbelt profile of EXT-079
+   (run on macOS 27.2 arm64); only Windows keeps the in-process route, on `cfg(windows)`.*
 4. **Install mode (M4, changed by the owner): the add-on is not installed by default.** Wherever Matrix would appear (the
    chat view, the accounts list, Settings, a `shale://` matrix link) Shale shows a note with a button, "Click here to open
    the install and setup of Matrix". The button opens the add-on's install and setup inside Shale. A `matrix-*` command run

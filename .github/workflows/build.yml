@@ -215,7 +215,7 @@ jobs:
           # the icon is made from assets/icon by iconutil; the script fails here when it cannot
           sh scripts/macos-app.sh target/dist/shale dist "$VERSION"
           test -s dist/Shale.app/Contents/Resources/shale.icns
-          # EXT-106: the helper and its manifest are in the bundle next to the program
+          # EXT-106, EXT-083: every add-on helper and its manifest are in the bundle next to the program (macOS runs each one out of process, #1046)
           test -x dist/Shale.app/Contents/MacOS/shale-source-zammad
           test -s dist/Shale.app/Contents/MacOS/shale-source-zammad.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-caldav
@@ -226,6 +226,11 @@ jobs:
           test -s dist/Shale.app/Contents/MacOS/shale-source-xwiki.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-typst
           test -s dist/Shale.app/Contents/MacOS/shale-source-typst.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-matrix
+          test -s dist/Shale.app/Contents/MacOS/shale-source-matrix.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-latex
+          test -s dist/Shale.app/Contents/MacOS/shale-source-latex.toml
+          test -s dist/Shale.app/Contents/MacOS/shale-source-latex.sets/index.toml
           codesign --force --deep --sign - dist/Shale.app
           codesign --verify --deep --strict --verbose=2 dist/Shale.app
           mkdir -p dist/dmg
@@ -254,6 +259,11 @@ jobs:
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-matrix"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-matrix.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-latex"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-latex.toml"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-latex.sets/index.toml"
           test -L "$MOUNT/Applications"
           hdiutil detach "$MOUNT"
           cd release

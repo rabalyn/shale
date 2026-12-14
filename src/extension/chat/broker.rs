@@ -57,7 +57,16 @@ impl Launcher for BrokeredLauncher {
         let dir = work_dir(&self.data_root, &self.id);
         std::fs::create_dir_all(&dir)?;
         let mut policy = crate::extension::sandbox::policy(&self.exe, &dir, &Capabilities::default());
-        policy.unix_sockets.push(std::path::absolute(dir.join(FORWARD_SOCKET))?);
+        let forward = std::path::absolute(dir.join(FORWARD_SOCKET))?;
+        policy.unix_sockets.push(forward.clone());
+        // the helper's forwarder listens on that socket, in its own folder, for the connections of its own client (EXT-173): on macOS the profile names `bind` and
+        // `accept` for that one socket (without it: `deny(1) network-bind <data>/f.sock`, macOS 27.2 arm64, #1046); Landlock does not restrict a bind there
+        #[cfg(target_os = "macos")]
+        {
+            policy.listen_sockets.push(forward);
+            // its client checks the servers' certificates itself, with the system's verifier: the trust services of EXT-079
+            policy.macos_tls = true;
+        }
         // the accounts that are there already have their hosts from the start, not only after a sign-in of this run (EXT-173)
         refresh_own(&self.hosts, &dir);
         let hosts = self.hosts.union();
