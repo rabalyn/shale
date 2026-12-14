@@ -111,7 +111,7 @@ impl Context<'_> {
 
     fn run(&self, program: &str, args: &[String], limit: Duration) -> std::io::Result<Output> {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        self.programs.run(program, &args, self.work, &self.env, limit)
+        self.programs.run(program, &args, self.work, &self.env, limit, self.cancel)
     }
 
     fn read(&self, extension: &str) -> Option<Vec<u8>> {
@@ -176,7 +176,7 @@ fn biber_step(ctx: &Context, ran: &mut Ran, bcf: &[u8]) -> BiberStep {
             return BiberStep::Missing;
         }
     };
-    if ctx.cancelled() {
+    if ctx.cancelled() || b.ending == RanEnding::Cancelled {
         return BiberStep::Stop(Ending::Cancelled, "the compile was cancelled".into(), vec![]);
     }
     if b.ending == RanEnding::TimedOut {
@@ -226,7 +226,7 @@ pub fn run_loop(ctx: &Context) -> Ran {
         let log_text_full = ctx.read_log();
         ran.font_cache_built |= log::built_font_cache(&log_text_full);
         let log_text = if log_text_full.is_empty() { run.tail.clone() } else { log_text_full.clone() };
-        if ctx.cancelled() {
+        if ctx.cancelled() || run.ending == RanEnding::Cancelled {
             return ran.end(Ending::Cancelled, "the compile was cancelled", vec![]);
         }
         if run.ending == RanEnding::TimedOut {
@@ -248,7 +248,7 @@ pub fn run_loop(ctx: &Context) -> Ran {
                 // says what is known about it
                 let code = match run.ending {
                     RanEnding::Exited(code) => code,
-                    RanEnding::TimedOut => None,
+                    RanEnding::TimedOut | RanEnding::Cancelled => None,
                 };
                 let said = log::unexplained_note(code, &log_text_full, &run.tail);
                 if !unexplained_seen {
@@ -320,7 +320,7 @@ pub fn compile_until(req: &EngineCompile, deadline: Instant, cancel: &AtomicBool
         Ok(both) => both,
         Err(e) => return refused(&e),
     };
-    let env = match confine::prepare(programs, &scratch, opts, inputs, bib) {
+    let env = match confine::prepare(programs, &scratch, opts, inputs, bib, cancel) {
         Ok(env) => env,
         Err(e) => return refused(&format!("the scratch folder could not be prepared ({e})")),
     };

@@ -12,6 +12,7 @@ use shale_source_protocol::{LatexOptions, Programs, Ran, RanEnding};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// Starts the programs of one TeX Live inside the sandbox of the host.
@@ -43,17 +44,17 @@ fn plain_program(name: &str) -> bool {
 }
 
 impl Programs for ConfinedPrograms {
-    fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration) -> io::Result<Ran> {
+    fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration, cancel: &AtomicBool) -> io::Result<Ran> {
         if !plain_program(program) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{program:?} is not the name of a program of the TeX folder")));
         }
         let mut cmd = crate::program::confined(self.bin_dir.join(program), &self.policy(dir));
         cmd.args(args).env_clear().envs(env.iter().map(|(k, v)| (k, v))).current_dir(dir);
-        let run = crate::proc_run::run(cmd, limit, None, |_| {})?;
+        let run = crate::proc_run::run(cmd, limit, Some(cancel), |_| {})?;
         let ending = match run.ending {
             crate::proc_run::Ending::Exited(code) => RanEnding::Exited(code),
-            // (no cancel flag is given, so a run is never cancelled: it can only end by itself or at the limit)
-            crate::proc_run::Ending::TimedOut | crate::proc_run::Ending::Cancelled => RanEnding::TimedOut,
+            crate::proc_run::Ending::TimedOut => RanEnding::TimedOut,
+            crate::proc_run::Ending::Cancelled => RanEnding::Cancelled,
         };
         Ok(Ran { ending, tail: run.tail_text() })
     }

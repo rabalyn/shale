@@ -108,7 +108,7 @@ impl Ctx<'_> {
 
     fn env(&self) -> Result<&[(OsString, OsString)], Stop> {
         if self.env.get().is_none() {
-            let mut env = confine::prepare(self.job.programs, &self.scratch.join("docstrip"), &self.job.req.latex, OsString::new(), OsString::new()).map_err(|e| format!("the scratch folder could not be prepared ({e})"))?;
+            let mut env = confine::prepare(self.job.programs, &self.scratch.join("docstrip"), &self.job.req.latex, OsString::new(), OsString::new(), self.job.cancel).map_err(|e| format!("the scratch folder could not be prepared ({e})"))?;
             // docstrip reads the files of its own folder; the search paths of a compile are not its business
             env.retain(|(k, _)| k != "TEXINPUTS" && k != "BIBINPUTS");
             let _ = self.env.set(env);
@@ -126,9 +126,10 @@ fn valid_ins_name(name: &str) -> bool {
 fn docstrip(ctx: &Ctx, program: &str, dir: &Path, ins: &str) -> Result<(), Stop> {
     let limit = ctx.limit()?;
     let args: Vec<OsString> = ["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", ins].map(OsString::from).to_vec();
-    let ran = ctx.job.programs.run(program, &args, dir, ctx.env()?, limit).map_err(|e| format!("docstrip could not be started ({e}); check Settings → LaTeX"))?;
+    let ran = ctx.job.programs.run(program, &args, dir, ctx.env()?, limit, ctx.job.cancel).map_err(|e| format!("docstrip could not be started ({e}); check Settings → LaTeX"))?;
     ctx.check_cancelled()?;
     match ran.ending {
+        RanEnding::Cancelled => Err(Stop::Cancelled),
         RanEnding::TimedOut => Err(Stop::Limit(format!("docstrip on {ins} took more than {} seconds and was stopped", limit.as_secs()))),
         RanEnding::Exited(Some(0)) => Ok(()),
         RanEnding::Exited(_) => {

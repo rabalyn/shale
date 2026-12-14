@@ -29,8 +29,9 @@ use std::time::{Duration, Instant};
 /// How long `lualatex --version` may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Makes the programs of a request from its options (`tex_bin`) and its cancel flag: the real ones, or those of a test.
-pub type Starter = Arc<dyn Fn(&LatexOptions, Arc<AtomicBool>) -> Box<dyn Programs> + Send + Sync>;
+/// Makes the programs of a request from its options (`tex_bin`): the real ones, those of a test, or the confined ones of the host's in-process launcher (EXT-279). Each run
+/// is given the cancel flag of the job by the caller (EXT-271).
+pub type Starter = Arc<dyn Fn(&LatexOptions) -> Box<dyn Programs> + Send + Sync>;
 
 /// Our `ssp/hello`: protocol 1.0 and 1.1 and the feature `engines` (EXT-004, EXT-221).
 pub fn hello() -> Hello {
@@ -120,8 +121,8 @@ impl Compiler {
         if !std::path::Path::new(tex_bin).is_absolute() || tex_bin.contains(char::is_control) {
             return Handled::Answer(Err(invalid("tex_bin is not an absolute path")));
         }
-        let programs = (self.starter)(&opts, Arc::new(AtomicBool::new(false)));
-        let run = programs.run("lualatex", &[OsString::from("--version")], std::path::Path::new(tex_bin), &[], VERSION_TIMEOUT);
+        let programs = (self.starter)(&opts);
+        let run = programs.run("lualatex", &[OsString::from("--version")], std::path::Path::new(tex_bin), &[], VERSION_TIMEOUT, &AtomicBool::new(false));
         let first = match run {
             Ok(r) if r.success() => r.tail.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from),
             Ok(_) => None,
@@ -198,7 +199,7 @@ impl Compiler {
             Claim::Gone => return Handled::Replied,
             Claim::Mine(cancel) => cancel,
         };
-        let programs = (self.starter)(req.latex.as_ref().expect("validate_for checked the latex options"), Arc::clone(&cancel));
+        let programs = (self.starter)(req.latex.as_ref().expect("validate_for checked the latex options"));
         let mut done = catch_unwind(AssertUnwindSafe(|| compile(&req, cancel, &*programs))).unwrap_or_else(|_| EngineResult::failed("the compiler stopped unexpectedly"));
         if !self.release(&call.id) {
             return Handled::Replied;
@@ -227,7 +228,7 @@ impl Compiler {
             Claim::Gone => return Handled::Replied,
             Claim::Mine(cancel) => cancel,
         };
-        let programs = (self.starter)(&req.latex, Arc::clone(&cancel));
+        let programs = (self.starter)(&req.latex);
         let key = templates_task_key(ID, ENGINE);
         let progress = |step: &str| self.out.notify(methods::PROGRESS, TaskProgress { key: key.clone(), label: "Building the template set".into(), step: Some(step.to_string()), cancellable: true });
         let job = Job { req: &req, programs: &*programs, cancel: &cancel, deadline: Instant::now() + Duration::from_secs(req.wall_seconds), progress: &progress };
@@ -291,7 +292,7 @@ impl Service for Compiler {
 /// Serve the host until it closes the connection. `reader` and `writer` are the helper's stdin and stdout, or the ends of an in-process pipe. The helper's
 /// working directory is its own data folder (EXT-022); it keeps nothing there.
 pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(reader: R, writer: W) -> Result<(), String> {
-    serve_with(reader, writer, Arc::new(|opts: &LatexOptions, cancel| Box::new(StdPrograms::new(&opts.tex_bin, cancel)) as Box<dyn Programs>))
+    serve_with(reader, writer, Arc::new(|opts: &LatexOptions| Box::new(StdPrograms::new(&opts.tex_bin)) as Box<dyn Programs>))
 }
 
 /// [`serve`] with the starter of the programs given (a test serves programs that replay logs).

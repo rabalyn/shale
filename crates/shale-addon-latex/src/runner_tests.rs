@@ -20,7 +20,7 @@ fn bin(tag: &str, name: &str, script: &str) -> (TestDir, StdPrograms) {
     let path = d.join("bin").join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let programs = StdPrograms::new(d.join("bin").to_str().unwrap(), Arc::new(AtomicBool::new(false)));
+    let programs = StdPrograms::new(d.join("bin").to_str().unwrap());
     (d, programs)
 }
 
@@ -34,7 +34,7 @@ fn ext_277_a_program_of_the_tex_folder_runs_in_the_given_folder_with_its_exit_co
     let (d, programs) = bin("exit", "lualatex", "echo \"hello $1\"; pwd; echo oops >&2; exit 3");
     let work = d.join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let ran = programs.run("lualatex", &args(&["x"]), &work, &[], Duration::from_secs(30)).unwrap();
+    let ran = programs.run("lualatex", &args(&["x"]), &work, &[], Duration::from_secs(30), &AtomicBool::new(false)).unwrap();
     assert_eq!(ran.ending, RanEnding::Exited(Some(3)));
     assert!(ran.tail.contains("hello x") && ran.tail.contains("oops"), "{}", ran.tail);
     assert!(ran.tail.lines().any(|l| Path::new(l).file_name().is_some_and(|n| n == "work")), "it ran in the folder it was given: {}", ran.tail);
@@ -45,7 +45,7 @@ fn ext_277_a_program_of_the_tex_folder_runs_in_the_given_folder_with_its_exit_co
 #[test]
 fn ext_277_the_environment_is_cleaned_the_tex_folder_leads_the_path_and_the_job_s_variables_are_set() {
     let (d, programs) = bin("env", "lualatex", "echo \"path=$PATH\"; echo \"foo=$FOO\"; echo \"cargo=${CARGO_MANIFEST_DIR-unset}\"; echo \"home=${HOME-unset}\"");
-    let ran = programs.run("lualatex", &[], &d, &[(OsString::from("FOO"), OsString::from("bar"))], Duration::from_secs(30)).unwrap();
+    let ran = programs.run("lualatex", &[], &d, &[(OsString::from("FOO"), OsString::from("bar"))], Duration::from_secs(30), &AtomicBool::new(false)).unwrap();
     assert!(ran.success(), "{}", ran.tail);
     let bin = d.join("bin");
     assert!(ran.tail.contains(&format!("path={}", bin.display())), "{}", ran.tail);
@@ -58,7 +58,7 @@ fn ext_277_the_environment_is_cleaned_the_tex_folder_leads_the_path_and_the_job_
 fn ext_277_a_program_that_runs_too_long_is_ended_with_everything_it_started() {
     let (d, programs) = bin("limit", "lualatex", "sleep 30 & echo $! > child.pid; wait");
     let started = Instant::now();
-    let ran = programs.run("lualatex", &[], &d, &[], Duration::from_millis(500)).unwrap();
+    let ran = programs.run("lualatex", &[], &d, &[], Duration::from_millis(500), &AtomicBool::new(false)).unwrap();
     assert_eq!(ran.ending, RanEnding::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(20));
     let pid: i32 = std::fs::read_to_string(d.join("child.pid")).unwrap().trim().parse().unwrap();
@@ -77,15 +77,16 @@ fn ext_277_the_cancel_flag_ends_the_program_that_runs() {
     std::fs::write(&path, "#!/bin/sh\nsleep 30\n").unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     let cancel = Arc::new(AtomicBool::new(false));
-    let programs = StdPrograms::new(d.join("bin").to_str().unwrap(), Arc::clone(&cancel));
+    let programs = StdPrograms::new(d.join("bin").to_str().unwrap());
     let flag = Arc::clone(&cancel);
     let setter = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
         flag.store(true, Ordering::SeqCst);
     });
     let started = Instant::now();
-    let ran = programs.run("lualatex", &[], &d, &[], Duration::from_secs(60)).unwrap();
+    let ran = programs.run("lualatex", &[], &d, &[], Duration::from_secs(60), &cancel).unwrap();
     setter.join().unwrap();
+    assert_eq!(ran.ending, RanEnding::Cancelled);
     assert!(started.elapsed() < Duration::from_secs(20) && !ran.success());
 }
 
@@ -94,8 +95,8 @@ fn ext_277_the_cancel_flag_ends_the_program_that_runs() {
 fn ext_277_only_a_plain_name_of_a_program_in_the_tex_folder_is_started() {
     let (d, programs) = bin("names", "lualatex", "exit 0");
     for bad in ["", "../sh", "/bin/sh", "a b", "lualatex;ls", "..", "a/b"] {
-        assert!(programs.run(bad, &[], &d, &[], Duration::from_secs(5)).is_err(), "{bad:?}");
+        assert!(programs.run(bad, &[], &d, &[], Duration::from_secs(5), &AtomicBool::new(false)).is_err(), "{bad:?}");
     }
-    assert!(programs.run("nosuchprogram", &[], &d, &[], Duration::from_secs(5)).is_err(), "a program that is not in the folder is not looked for elsewhere");
-    assert!(programs.run("lualatex", &[], &d, &[], Duration::from_secs(5)).unwrap().success());
+    assert!(programs.run("nosuchprogram", &[], &d, &[], Duration::from_secs(5), &AtomicBool::new(false)).is_err(), "a program that is not in the folder is not looked for elsewhere");
+    assert!(programs.run("lualatex", &[], &d, &[], Duration::from_secs(5), &AtomicBool::new(false)).unwrap().success());
 }

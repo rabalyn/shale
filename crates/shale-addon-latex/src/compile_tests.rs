@@ -307,6 +307,18 @@ fn ext_277_a_cancel_stops_before_the_next_run_and_after_a_run_that_was_ended() {
     assert!(!s.d.join("out").join(OUT_FILE).exists());
 }
 
+// spec: EXT-271
+#[test]
+fn ext_271_a_run_that_the_starter_ended_as_cancelled_is_the_outcome_cancelled_even_when_the_flag_is_not_seen() {
+    let s = setup("cancel-ending", "x\n");
+    let ended: Step = Box::new(|_| Ok(Ran { ending: RanEnding::Cancelled, tail: String::new() }));
+    let fake = Fake::scripted(vec![ended]);
+    let r = go(&s, &fake);
+    r.validate_for(&EngineAccepts::Latex).unwrap();
+    assert_eq!(r.outcome, EngineOutcome::Cancelled);
+    assert!(!s.d.join("out").join(OUT_FILE).exists());
+}
+
 // spec: EXT-277
 #[test]
 fn ext_277_the_log_is_capped_at_the_limit_and_keeps_the_tail() {

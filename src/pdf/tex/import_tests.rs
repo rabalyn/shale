@@ -22,13 +22,14 @@ pub(super) fn real_helper(work: &Path, engine: &super::engine::Engine) -> crate:
     struct Wrapped(Vec<String>);
 
     impl Programs for Wrapped {
-        fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration) -> std::io::Result<Ran> {
+        fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration, cancel: &std::sync::atomic::AtomicBool) -> std::io::Result<Ran> {
             let mut cmd = std::process::Command::new(&self.0[0]);
             cmd.args(&self.0[1..]).arg(program).args(args).envs(env.iter().map(|(k, v)| (k, v))).current_dir(dir);
-            let run = crate::proc_run::run(cmd, limit, None, |_| {})?;
+            let run = crate::proc_run::run(cmd, limit, Some(cancel), |_| {})?;
             let ending = match run.ending {
                 crate::proc_run::Ending::Exited(code) => RanEnding::Exited(code),
-                crate::proc_run::Ending::TimedOut | crate::proc_run::Ending::Cancelled => RanEnding::TimedOut,
+                crate::proc_run::Ending::TimedOut => RanEnding::TimedOut,
+                crate::proc_run::Ending::Cancelled => RanEnding::Cancelled,
             };
             Ok(Ran { ending, tail: run.tail_text() })
         }
@@ -37,7 +38,7 @@ pub(super) fn real_helper(work: &Path, engine: &super::engine::Engine) -> crate:
     let wrapper = engine.wrapper.clone();
     let launcher = InProcessPipes::new(move |reader, writer| {
         let wrapper = wrapper.clone();
-        let _ = shale_addon_latex::server::serve_with(reader, writer, Arc::new(move |_, _| Box::new(Wrapped(wrapper.clone())) as Box<dyn Programs>));
+        let _ = shale_addon_latex::server::serve_with(reader, writer, Arc::new(move |_| Box::new(Wrapped(wrapper.clone())) as Box<dyn Programs>));
     });
     let folder = InputFolder::create(work).and_then(InputFolder::with_scratch).unwrap_or_else(|e| panic!("the folder for the build could not be made ({e})"));
     // (the wrapper starts the programs: the folder of the TeX programs is not looked at)

@@ -1,6 +1,6 @@
 //! The one module that starts a program (EXT-277): the TeX programs of the folder `tex_bin` of the request, without a shell, with the cleaned
 //! environment of SEC-060, in a process group of its own on Unix (so that a program that is stopped takes its children with it), with no console
-//! window on Windows, a limit of time and the cancel flag. Everything else of the crate runs a program through the shared `Programs` trait of the
+//! window on Windows, a limit of time and the cancel flag the caller gives each run. Everything else of the crate runs a program through the shared `Programs` trait of the
 //! protocol crate (EXT-271), which a test replaces with one that replays recorded logs, and which the host's confined starter on Windows and macOS
 //! replaces too.
 
@@ -11,7 +11,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// The variables of the helper's environment that the programs get (SEC-060): where things are (`PATH`, the home, the temporary folder, the TeX
@@ -50,14 +50,12 @@ const DRAIN: Duration = Duration::from_secs(2);
 /// The programs of the folder `tex_bin`, as processes of this system.
 pub struct StdPrograms {
     tex_bin: PathBuf,
-    /// Set by `tasks/cancel`: the program that runs is ended with everything it started.
-    cancel: Arc<AtomicBool>,
 }
 
 impl StdPrograms {
     /// `tex_bin` is the absolute folder of the TeX programs (`LatexOptions::tex_bin`).
-    pub fn new(tex_bin: &str, cancel: Arc<AtomicBool>) -> StdPrograms {
-        StdPrograms { tex_bin: PathBuf::from(tex_bin), cancel }
+    pub fn new(tex_bin: &str) -> StdPrograms {
+        StdPrograms { tex_bin: PathBuf::from(tex_bin) }
     }
 
     /// `PATH` with the TeX folder in front, so that `lualatex` finds `luatex` and its scripts.
@@ -117,7 +115,7 @@ fn spawn(cmd: &mut Command) -> io::Result<std::process::Child> {
 }
 
 impl Programs for StdPrograms {
-    fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration) -> io::Result<Ran> {
+    fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration, cancel: &AtomicBool) -> io::Result<Ran> {
         let mut cmd = self.command(program, args, dir, env)?;
         // killed with all it started when this function is left any other way than by the program's end
         let mut child = Reaper(spawn(&mut cmd)?);
@@ -149,9 +147,9 @@ impl Programs for StdPrograms {
                 Err(mpsc::RecvTimeoutError::Disconnected) => closed = true,
             }
             if !ended {
-                if self.cancel.load(Ordering::SeqCst) {
-                    // the compile looks at its cancel flag after every run: the run ends like a program that a signal ended
+                if cancel.load(Ordering::SeqCst) {
                     kill_tree(&mut child);
+                    ending = RanEnding::Cancelled;
                     ended = true;
                 } else if Instant::now() >= deadline {
                     kill_tree(&mut child);

@@ -20,7 +20,7 @@ use test_dir::TestDir;
 fn helper(fake: Fake) -> (PipeEndpoint, std::thread::JoinHandle<Result<(), String>>) {
     let (host_writes, helper_reads) = pipe();
     let (helper_writes, host_reads) = pipe();
-    let starter: Starter = Arc::new(move |_, _| Box::new(fake.clone()) as Box<dyn Programs>);
+    let starter: Starter = Arc::new(move |_| Box::new(fake.clone()) as Box<dyn Programs>);
     let thread = std::thread::spawn(move || serve_with(helper_reads, helper_writes, starter));
     (Endpoint::new(host_reads, host_writes), thread)
 }
@@ -196,7 +196,7 @@ fn ext_225_a_cancel_that_follows_the_request_answers_it_cancelled_once_though_it
     let fake = Fake::always(good());
     let starter: Starter = {
         let fake = fake.clone();
-        Arc::new(move |_, _| Box::new(fake.clone()) as Box<dyn Programs>)
+        Arc::new(move |_| Box::new(fake.clone()) as Box<dyn Programs>)
     };
     let compiler = Compiler::new(Arc::clone(&out), starter);
     let call = |id: i64, params: Value| Call { id: Id::Number(id), method: ENGINE_COMPILE.into(), params, out: Arc::clone(&out) };
@@ -329,7 +329,7 @@ fn ext_273_a_cancel_answers_a_build_cancelled_once_and_one_job_at_a_time_is_busy
     let d = TestDir::new("latex-server-templates-cancel");
     let (writes, reads) = pipe();
     let out = Arc::new(Outbox::new(Box::new(writes)));
-    let starter: Starter = Arc::new(move |_, _| Box::new(Fake::scripted(vec![])) as Box<dyn Programs>);
+    let starter: Starter = Arc::new(move |_| Box::new(Fake::scripted(vec![])) as Box<dyn Programs>);
     let compiler = Compiler::new(Arc::clone(&out), starter);
     let call = |id: i64, method: &str, params: Value| Call { id: Id::Number(id), method: method.into(), params, out: Arc::clone(&out) };
     let first = call(7, TEMPLATES_BUILD, templates_params(&d, "one"));

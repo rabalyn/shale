@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -63,7 +64,7 @@ impl Fake {
 }
 
 impl Programs for Fake {
-    fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration) -> io::Result<Ran> {
+    fn run(&self, program: &str, args: &[OsString], dir: &Path, env: &[(OsString, OsString)], limit: Duration, _cancel: &AtomicBool) -> io::Result<Ran> {
         self.0.calls.lock().unwrap().push(Call { program: program.to_string(), args: args.iter().map(|a| a.to_string_lossy().into_owned()).collect(), dir: dir.to_path_buf(), env: env.to_vec(), limit });
         if program == "kpsewhich" {
             return Ok(exited(0, ""));

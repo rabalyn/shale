@@ -53,7 +53,7 @@ fn request(d: &TestDir) -> EngineCompile {
 fn run(d: &TestDir) -> EngineResult {
     let req = request(d);
     let cancel = Arc::new(AtomicBool::new(false));
-    let programs = StdPrograms::new(&req.latex.as_ref().unwrap().tex_bin, Arc::clone(&cancel));
+    let programs = StdPrograms::new(&req.latex.as_ref().unwrap().tex_bin);
     let result = compile(&req, cancel, &programs);
     result.validate_for(&EngineAccepts::Latex).unwrap();
     result

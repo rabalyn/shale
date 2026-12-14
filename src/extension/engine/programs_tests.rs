@@ -8,7 +8,9 @@ use shale_source_protocol::{LatexOptions, Programs, RanEnding};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use test_dir::TestDir;
 
 /// A TeX program folder below `dir` with the stand-in `name` that runs `body`.
@@ -26,7 +28,7 @@ fn pair(k: &str, v: impl Into<OsString>) -> (OsString, OsString) {
 }
 
 fn run_in(p: &ConfinedPrograms, program: &str, dir: &Path, env: &[(OsString, OsString)], limit: Duration) -> std::io::Result<shale_source_protocol::Ran> {
-    p.run(program, &[OsString::from("main.tex")], dir, env, limit)
+    p.run(program, &[OsString::from("main.tex")], dir, env, limit, &AtomicBool::new(false))
 }
 
 // spec: EXT-271
@@ -55,6 +57,33 @@ fn ext_271_a_program_that_runs_past_its_limit_is_ended_and_a_missing_or_foreign_
     assert_eq!(run_in(&p, "biber", &work, &[], Duration::from_secs(1)).unwrap_err().kind(), std::io::ErrorKind::NotFound);
     for bad in ["../lualatex", "/bin/sh", "a/b", "", "..", "C:x"] {
         assert_eq!(run_in(&p, bad, &work, &[], Duration::from_secs(1)).unwrap_err().kind(), std::io::ErrorKind::InvalidInput, "{bad:?}");
+    }
+}
+
+// spec: EXT-271
+#[test]
+fn ext_271_a_run_whose_cancel_flag_is_set_is_ended_with_what_it_started_and_says_so() {
+    let dir = TestDir::new("engine-programs-cancel");
+    let latex = tex_bin(&dir, "lualatex", "/bin/sleep 300 & echo $! > child.pid; wait");
+    let p = ConfinedPrograms::new(&latex);
+    let work = dir.join("scratch");
+    std::fs::create_dir_all(&work).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancel);
+    let setter = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        flag.store(true, Ordering::SeqCst);
+    });
+    let started = Instant::now();
+    let ran = p.run("lualatex", &[], &work, &[], Duration::from_secs(120), &cancel).unwrap();
+    setter.join().unwrap();
+    assert_eq!(ran.ending, RanEnding::Cancelled);
+    assert!(started.elapsed() < Duration::from_secs(60), "the run was ended, not waited for");
+    let pid = std::fs::read_to_string(work.join("child.pid")).map(|t| t.trim().to_string()).unwrap_or_default();
+    if !pid.is_empty() {
+        std::thread::sleep(Duration::from_millis(300));
+        let alive = std::process::Command::new("kill").args(["-0", &pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
+        assert!(!alive, "what the program started was ended with it");
     }
 }
 
