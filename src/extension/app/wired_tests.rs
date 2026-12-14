@@ -117,9 +117,9 @@ fn ext_021_the_saved_index_is_searched_before_the_helper_ever_starts() {
     f.app.pump(&[]);
 }
 
-// spec: EXT-021, EXT-281
+// spec: EXT-021, EXT-282
 #[test]
-fn ext_281_the_search_source_of_a_layout_add_on_searches_the_notes_of_its_family_folders_and_still_its_index() {
+fn ext_282_the_search_source_of_a_layout_add_on_searches_the_notes_of_its_family_folders_and_still_its_index() {
     use crate::addon_ui::family_notes::{search_scope, Scope};
     use crate::addons::layout_note::{contact_layout, zammad_layout, Families};
     use crate::extension::accounts::model::Account;

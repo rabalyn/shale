@@ -62,7 +62,7 @@ impl Snapshot {
         Snapshot { notes, drawing_links, linkage: OnceLock::new(), source_folders: vault.source_folders().to_vec() }
     }
 
-    /// The notes of this snapshot that `keep` takes, in the same order (EXT-281): what a search of one add-on's notes reads. The links of
+    /// The notes of this snapshot that `keep` takes, in the same order (EXT-282): what a search of one add-on's notes reads. The links of
     /// drawings are left out; the linkage is made again from the notes that stay.
     pub fn restricted(&self, keep: impl Fn(&SnapNote) -> bool) -> Snapshot {
         Snapshot { notes: self.notes.iter().filter(|n| keep(n)).cloned().collect(), drawing_links: Vec::new(), linkage: OnceLock::new(), source_folders: self.source_folders.clone() }

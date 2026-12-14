@@ -133,7 +133,7 @@ struct TreeData {
     spec: Arc<Spec>,
 }
 
-/// The folders of the accounts of `addon` and its accounts, as the settings name them (EXT-119, EXT-281).
+/// The folders of the accounts of `addon` and its accounts, as the settings name them (EXT-119, EXT-282).
 fn folders_of(app: &ShaleApp, addon: &str, families: &crate::addons::layout_note::Families) -> (Arc<AccountFolders>, Vec<accounts::model::Account>) {
     let folders = AccountFolders::new(&name_of(addon));
     let accounts = accounts::model::read(&app.cfg.addons, addon);
@@ -143,7 +143,7 @@ fn folders_of(app: &ShaleApp, addon: &str, families: &crate::addons::layout_note
     (folders, accounts)
 }
 
-/// Every frame: tells the search source of each layout-note add-on which notes it reads (EXT-281), the folders of its families for every
+/// Every frame: tells the search source of each layout-note add-on which notes it reads (EXT-282), the folders of its families for every
 /// account, checked on the resolved path. An add-on without a `note_layout`, and no open vault, have none.
 pub fn set_search_scopes(app: &ShaleApp) {
     for id in app.addons_app.wired_ids() {

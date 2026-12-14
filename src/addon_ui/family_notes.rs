@@ -210,7 +210,7 @@ struct Folder {
     skip: Vec<PathBuf>,
 }
 
-/// The notes that the search of a layout-note add-on looks at (EXT-281): for every family of the add-on, the folders of every account.
+/// The notes that the search of a layout-note add-on looks at (EXT-282): for every family of the add-on, the folders of every account.
 /// The search worker holds no settings, so the window makes this once per frame and hands it to the add-on's search source.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NoteScope {
@@ -242,7 +242,7 @@ impl NoteScope {
 }
 
 /// What [`search_scope`] is made from, as text without a read of the disk: the same while the vault, the addons folder and the folders as the
-/// settings name them are (EXT-281), so the window makes the scope again only when this changes.
+/// settings name them are (EXT-282), so the window makes the scope again only when this changes.
 pub fn search_key(root: &Path, scope: &Scope) -> String {
     let typed: Vec<(String, Vec<(String, String, String, Vec<String>)>)> = scope
         .families
@@ -257,7 +257,7 @@ pub fn search_key(root: &Path, scope: &Scope) -> String {
     format!("{:?}", (root, typed))
 }
 
-/// The scope of the search of the add-on `scope` describes (EXT-281): every family it declares, in the resolved folders of every account.
+/// The scope of the search of the add-on `scope` describes (EXT-282): every family it declares, in the resolved folders of every account.
 pub fn search_scope(root: &Path, scope: &Scope) -> NoteScope {
     let families = scope
         .families
@@ -446,9 +446,9 @@ mod tests {
         assert_eq!(list_of(&mut Cache::default(), &v, &folders, &accounts), before);
     }
 
-    // spec: EXT-281
+    // spec: EXT-282
     #[test]
-    fn ext_281_the_scope_of_the_search_admits_the_notes_of_the_family_folders_of_every_account_only() {
+    fn ext_282_the_scope_of_the_search_admits_the_notes_of_the_family_folders_of_every_account_only() {
         let d = test_dir::TestDir::new("ext-281-scope");
         let folders = AccountFolders::new("Zammad");
         folders.set(HashMap::from([("Home".to_string(), "Zammad-Home".to_string())]));

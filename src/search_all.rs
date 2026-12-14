@@ -578,7 +578,7 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
             return None;
         }
         // (an add-on whose notes are layout notes sends no `changes`: its source also reads the notes of its family folders with the whole
-        // query language, as the search of notes does, EXT-281)
+        // query language, as the search of notes does, EXT-282)
         let mut own = Vec::new();
         let mut scoped = false;
         if let Searches::Addon(addon) = how {

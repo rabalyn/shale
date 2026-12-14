@@ -79,14 +79,14 @@ pub struct IndexHandle {
     /// The open action of the add-on while it is registered: a hit that is picked opens its item in the view of its family
     /// (the registry that has it is the UI thread's, so the handle is kept here for the search worker, EXT-090).
     open: Mutex<Option<OpenOp>>,
-    /// The notes of a layout-note add-on that its search reads besides the index (EXT-281); none for an add-on without a `note_layout`
+    /// The notes of a layout-note add-on that its search reads besides the index (EXT-282); none for an add-on without a `note_layout`
     /// and while it is not wired. The window sets it every frame, the search worker reads it.
     /// What the scope was made from (`family_notes::search_key`), so the window makes it again only when that changes.
     scope: Mutex<(String, Option<Arc<NoteScope>>)>,
 }
 
 impl IndexHandle {
-    /// Sets the notes the search of the add-on reads (EXT-281): `make` runs only when `key` is not the one the scope was made for.
+    /// Sets the notes the search of the add-on reads (EXT-282): `make` runs only when `key` is not the one the scope was made for.
     pub fn set_scope(&self, key: String, make: impl FnOnce() -> Option<NoteScope>) {
         let mut held = lock(&self.scope);
         if held.0 != key {
