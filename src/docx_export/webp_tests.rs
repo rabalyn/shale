@@ -71,3 +71,26 @@ fn docx_025_a_note_with_a_webp_picture_exports_to_a_word_file_with_a_png_media_p
     let document = files.iter().find(|(n, _)| n == "word/document.xml").map(|f| String::from_utf8_lossy(&f.1).into_owned()).unwrap();
     assert!(!document.contains("picture.webp"), "not the file name in italics");
 }
+
+// spec: DOCX-025
+#[test]
+fn docx_025_a_webp_in_another_folder_is_found_by_its_bare_name_like_any_picture_of_the_note() {
+    let Some(pandoc) = crate::import::docx::locate("") else {
+        eprintln!("skipping: pandoc is not installed here");
+        return;
+    };
+    let dir = test_dir::TestDir::new("docxwebp-byname");
+    std::fs::create_dir_all(dir.join("z_media").join("shots")).unwrap();
+    std::fs::create_dir_all(dir.join("Notes")).unwrap();
+    put_webp(&dir.join("z_media").join("shots"), "boards.webp", 8);
+    let text = "# Boards\n\n![[boards.webp]]\n";
+    std::fs::write(dir.join("Notes").join("Boards.md"), text).unwrap();
+    let vault = crate::vault::Vault::open(&dir).unwrap();
+    let job = Job::new(pandoc, &vault, Path::new("Notes/Boards.md"), text, None, false, true);
+    assert!(job.text.contains("z_media/shots/boards.webp"), "the name is resolved to its vault path: {}", job.text);
+    let bytes = export(&job, &AtomicBool::new(false)).unwrap();
+    let files = crate::unpack::read_zip_files(&bytes).unwrap();
+    let media: Vec<&(String, Vec<u8>)> = files.iter().filter(|(n, _)| n.starts_with("word/media/")).collect();
+    assert_eq!(media.len(), 1, "{:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>());
+    assert!(media[0].0.ends_with(".png") && media[0].1.starts_with(&PNG));
+}
