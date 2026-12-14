@@ -7256,6 +7256,7 @@ dependencies = [
  "shale-addon-caldav",
  "shale-addon-dokuwiki",
  "shale-addon-matrix",
+ "shale-addon-sdk",
  "shale-addon-typst",
  "shale-addon-xwiki",
  "shale-addon-zammad",
