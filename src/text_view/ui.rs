@@ -71,6 +71,10 @@ enum Act {
     Convert(Eol),
     /// keep the file's line ends and do not ask again
     KeepEnds,
+    /// write the file as UTF-8 from the next save on
+    ConvertUtf8,
+    /// keep the file's encoding and do not ask again
+    KeepEncoding,
 }
 
 /// The words for a size: `3.4 MiB`.
@@ -173,33 +177,56 @@ fn status_row(ui: &mut Ui, tab: &TextTab, loaded: &Loaded) -> (bool, Option<Act>
     (open_program, act)
 }
 
-/// The bar above the text: a character the file's set cannot hold stopped the save (offer: UTF-8), or the file's line ends are not
-/// the system's (offer: convert, or keep them for good, EDIT-308).
-fn bar(ui: &mut Ui, doc: &TextDoc, kept: bool) -> Option<Act> {
-    let mut act = None;
-    if let Some((c, line)) = doc.blocked {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("“{c}” on line {line} is not in {}, so the file is not saved.", doc.charset.name())).small().color(theme::palette().muted));
-            if ui.small_button("Save as UTF-8").clicked() {
-                act = Some(Act::SaveUtf8);
+/// One bar of a question: the words, and two buttons; which was clicked (0 or 1).
+fn question(ui: &mut Ui, words: String, buttons: [String; 2]) -> Option<usize> {
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(words).small().color(theme::palette().muted));
+        for (i, label) in buttons.into_iter().enumerate() {
+            if ui.small_button(label).clicked() {
+                answer = Some(i);
             }
-        });
-    } else if let Some(to) = doc.convert_offer().filter(|_| !kept) {
-        let (uses, keep) = match doc.foreign_kind() {
-            Some(kind) => (kind.words(), format!("Keep {}", kind.name())),
-            None => ("mixed line endings", "Keep as they are".to_string()),
-        };
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("This file uses {uses}. Convert to {}?", to.words())).small().color(theme::palette().muted));
-            if ui.small_button("Convert").clicked() {
-                act = Some(Act::Convert(to));
-            }
-            if ui.small_button(keep).clicked() {
-                act = Some(Act::KeepEnds);
-            }
-        });
+        }
+    });
+    answer
+}
+
+/// The question about the line ends (EDIT-308): convert, or keep them for good.
+fn ends_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
+    let to = doc.convert_offer()?;
+    let (uses, keep) = match doc.foreign_kind() {
+        Some(kind) => (kind.words(), format!("Keep {}", kind.name())),
+        None => ("mixed line endings", "Keep as they are".to_string()),
+    };
+    match question(ui, format!("This file uses {uses}. Convert to {}?", to.words()), ["Convert".to_string(), keep])? {
+        0 => Some(Act::Convert(to)),
+        _ => Some(Act::KeepEnds),
     }
-    act
+}
+
+/// The question about the encoding (EDIT-308, ADR-0078): a file that is not UTF-8 is converted at the next save, or kept as it is.
+fn encoding_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
+    if doc.charset == Charset::Utf8 {
+        return None;
+    }
+    let name = doc.charset.name();
+    let found = if doc.detected { " (detected)" } else { "" };
+    match question(ui, format!("This file is {name}{found}. Convert to UTF-8?"), ["Convert to UTF-8".to_string(), format!("Keep {name}")])? {
+        0 => Some(Act::ConvertUtf8),
+        _ => Some(Act::KeepEncoding),
+    }
+}
+
+/// The bars above the text: a character the file's set cannot hold stopped the save (offer: UTF-8); else the questions about the
+/// encoding and about the line ends, which may both show (a kept answer is not asked again, EDIT-308).
+fn bars(ui: &mut Ui, doc: &TextDoc, (kept_ends, kept_encoding): (bool, bool)) -> Option<Act> {
+    if let Some((c, line)) = doc.blocked {
+        let words = format!("“{c}” on line {line} is not in {}, so the file is not saved.", doc.charset.name());
+        return question(ui, words, ["Save as UTF-8".to_string(), "Dismiss".to_string()]).filter(|i| *i == 0).map(|_| Act::SaveUtf8);
+    }
+    let encoding = if kept_encoding { None } else { encoding_bar(ui, doc) };
+    let ends = if kept_ends { None } else { ends_bar(ui, doc) };
+    encoding.or(ends)
 }
 
 /// The colours of `text` for the language `word`, hashed with it; `None` while the worker is still at it (plain text shows meanwhile).
@@ -266,6 +293,13 @@ fn read_only_tab(ui: &mut Ui, tab: &mut TextTab, text: &TextFile, word: &str, si
 }
 
 impl crate::app::ShaleApp {
+    /// Write the vault's state; a failure is told.
+    fn save_vault_state(&mut self) {
+        if let Err(e) = self.vdata.save() {
+            self.toast(e);
+        }
+    }
+
     /// Remember (or forget, `None`) the character set chosen for the file `rel`, in the vault's state (EDIT-308).
     fn remember_charset(&mut self, rel: &Path, set: Option<Charset>) {
         let key = crate::vault::rel_to_string(rel);
@@ -301,8 +335,18 @@ impl crate::app::ShaleApp {
             }
             Act::KeepEnds => {
                 self.vdata.state.keep_line_ends.push(crate::vault::rel_to_string(rel));
-                if let Err(e) = self.vdata.save() {
-                    self.toast(e);
+                self.save_vault_state();
+            }
+            Act::KeepEncoding => {
+                self.vdata.state.keep_encoding.push(crate::vault::rel_to_string(rel));
+                self.save_vault_state();
+            }
+            Act::ConvertUtf8 => {
+                self.remember_charset(rel, None);
+                let tab = self.text_tabs.entry(rel.to_path_buf()).or_default();
+                tab.forced = None;
+                if let Some(doc) = tab.doc.as_mut() {
+                    doc.use_utf8();
                 }
             }
         }
@@ -315,7 +359,7 @@ impl crate::app::ShaleApp {
         let abs = vault.abs(&rel);
         let size = (self.fonts.editor().rendered.size * 0.9).round();
         let key = crate::vault::rel_to_string(&rel);
-        let kept = self.vdata.state.keep_line_ends.contains(&key);
+        let kept = (self.vdata.state.keep_line_ends.contains(&key), self.vdata.state.keep_encoding.contains(&key));
         // the choice made in the menu of the status line wins over the detector
         let chosen = self.vdata.state.text_charsets.get(&key).and_then(|n| Charset::from_name(n));
         let loaded = file::cached(&abs);
@@ -323,7 +367,7 @@ impl crate::app::ShaleApp {
         tab.forced = chosen;
         tab.sync(&abs, &loaded);
         let (open_program, menu) = status_row(ui, tab, &loaded);
-        let asked = tab.doc.as_ref().and_then(|doc| bar(ui, doc, kept));
+        let asked = tab.doc.as_ref().and_then(|doc| bars(ui, doc, kept));
         ui.add_space(4.0);
         let word = super::kind::language_of(&rel.to_string_lossy());
         let id = ui.id().with(("text-edit", &rel));

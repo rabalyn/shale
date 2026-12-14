@@ -1280,6 +1280,11 @@ impl Vault {
     /// Put `text` into today's trash as a file next to where `rel` was, named `Name (label).md` (a
     /// number after it when taken): the way to keep a text that is about to be replaced (NET-015).
     pub fn trash_text(&self, rel: &Path, label: &str, text: &str) -> io::Result<PathBuf> {
+        self.trash_bytes(rel, label, text.as_bytes())
+    }
+
+    /// [`Vault::trash_text`] for bytes that are not UTF-8 (the original of a note converted to UTF-8, DATA-008).
+    pub fn trash_bytes(&self, rel: &Path, label: &str, bytes: &[u8]) -> io::Result<PathBuf> {
         let day = Path::new(TRASH_DIR).join(crate::today::today_string());
         let want = day.join(rel);
         write_path(&self.root, &self.abs(&day))?;
@@ -1290,7 +1295,7 @@ impl Vault {
             if let Some(parent) = self.abs(&dest).parent() {
                 fs::create_dir_all(parent)?;
             }
-            match fsutil::create_new(&self.abs(&dest), text.as_bytes()) {
+            match fsutil::create_new(&self.abs(&dest), bytes) {
                 Ok(()) => return Ok(dest),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => tried.push(dest),
                 Err(e) => return Err(e),
@@ -2037,7 +2042,7 @@ impl Vault {
             return Ok(conflict);
         }
         self.write_if_changed(&abs, disk.as_deref(), bytes)?;
-        self.index_written(rel, "");
+        self.index_written(rel, std::str::from_utf8(bytes).unwrap_or_default());
         Ok(Saved::Written(Stamp::of_bytes(bytes)))
     }
 

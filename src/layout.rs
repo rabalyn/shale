@@ -1171,6 +1171,7 @@ impl ShaleApp {
         let (display_name, kept_prefix) =
             self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| (v.shown_title(&rel).unwrap_or_else(|| f.title()), crate::vault::date_prefix_of(&f.display_name()).unwrap_or_default().to_string()))).unwrap_or_default();
         let has_title_property = self.vault.as_ref().is_some_and(|v| v.title_property_of(&rel).is_some());
+        let mut convert_legacy = false;
         let mut rename_to: Option<String> = None;
         let mut new_title: Option<String> = None;
         self.note_toolbars(ui, &rel, active);
@@ -1257,6 +1258,10 @@ impl ShaleApp {
                     if let Some(why) = &doc.unreadable {
                         // never shown as an empty note that the next keystroke would save over the file (DATA-008)
                         ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
+                        // read as the set that fits it, with the one way to make it a normal note (EDIT-308, ADR-0078)
+                        if let Some(legacy) = crate::text_view::legacy::of(doc, &vault.abs(&rel)) {
+                            convert_legacy |= crate::text_view::legacy::show(ui, legacy);
+                        }
                         return;
                     }
                     if reading {
@@ -1302,6 +1307,9 @@ impl ShaleApp {
                 });
             });
         });
+        if convert_legacy {
+            self.convert_legacy_note(&rel);
+        }
         if let Some(url) = open_source {
             self.actions.push(Action::OpenUrl(url));
         }

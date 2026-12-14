@@ -61,8 +61,10 @@ reader's decoding now calls the same tables (one table of each set in the progra
 
 ### Where it applies
 
+**Convert to UTF-8** is offered where it applies: in the plain-text tab, a bar asks once for a file that is not UTF-8 (convert at the next save, or keep it, the answer stored per file in the vault's state); a `.md` note that is not valid UTF-8 stays read-only, is shown read as the set that fits it, and has a button that converts it on the person's click. That click is **the only way a non-UTF-8 note changes**, and only by the user's click: the bytes are read again and nothing is written if they changed since the note was opened, the original is kept in the vault's trash (the place where Shale already keeps files it replaces or deletes, `Vault::trash_bytes`), and then the note is written as UTF-8 through the safe write.
+
 The encodings apply to the **plain-text tab and its embeds** (VAULT-061, EDIT-202, EDIT-205). **Notes (`.md`) stay UTF-8**: DATA-008
-is unchanged, a note that is not valid UTF-8 is read-only as before, and nothing here makes the note editor read or write another
+is extended by the one button above only; a note that is not valid UTF-8 is read-only as before, and nothing here makes the note editor read or write another
 encoding. Drawings, bases and the settings files are UTF-8 too.
 
 SEC-069 stays: the check for control, direction and zero-width characters runs **after** decoding, and a file that has any is

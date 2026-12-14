@@ -29,6 +29,8 @@ The file is saved with **Ctrl+S**, and by itself after a short pause, as notes a
 
 Shale finds the file's **encoding** itself (the way Notepad++ does): UTF-8, UTF-16, and for other text the best of Windows-1252, ISO-8859-15, ISO-8859-1, Windows-1250, ISO-8859-2, Windows-1251 and KOI8-R. The line above the text names it (“Windows-1252 (detected) · CRLF”); if it guessed wrong, open that menu and choose another encoding to read the file in. The choice is remembered for that file. A save writes the file in its own encoding; a character it cannot hold (a euro sign in ISO-8859-1) stops the save, and the bar offers **Save as UTF-8**. A file with old Mac line ends (CR) is edited as lines too and saved with CR; for line ends other than your system's Shale asks once whether to convert them or keep them.
 
+When the encoding is not UTF-8, a bar asks whether to **convert the file to UTF-8** (written at the next save) or to keep its encoding (remembered for that file). A note (`.md`) in Windows-1252 or another old encoding is shown read-only as the text it holds, with a button **Convert to UTF-8**: the original file is kept in the trash, then the note is written as UTF-8 and becomes a normal note.
+
 Some files stay **read-only**, and the line above the text says why: a file **over 2 MiB** (its start is shown), a file in **UTF-32**, and a file with **control or invisible characters** (an escape, a zero-width space, a right-to-left mark), because what is shown there is not exactly what is in the file. Open those with **Open in default program**.
 
 A `.bib` file you save is read again at once: a new entry can be cited with `[@` in a note ([[Editor]], the bibliography).

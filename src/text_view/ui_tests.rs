@@ -38,6 +38,8 @@ impl W {
         std::fs::write(dir.join("plain.txt"), "hello\n").unwrap();
         std::fs::write(dir.join("crlf.txt"), "\u{feff}a\r\nb\r\n").unwrap();
         std::fs::write(dir.join("ctrl.txt"), b"a\x1bb\n").unwrap();
+        let foreign = if super::edit::NATIVE == super::edit::Eol::Crlf { "\n" } else { "\r\n" };
+        std::fs::write(dir.join("both.txt"), [&b"caf\xe9"[..], foreign.as_bytes(), b"x", foreign.as_bytes()].concat()).unwrap();
         std::fs::write(dir.join("zw.txt"), "a\u{200b}b\n").unwrap();
         std::fs::write(dir.join("latin.txt"), b"caf\xe9\n").unwrap();
         std::fs::write(dir.join("mac.txt"), b"one\rtwo\r").unwrap();
@@ -394,4 +396,100 @@ fn edit_308_the_status_line_says_detected_and_a_choice_stored_for_the_file_wins_
     let doc = w.doc("conf.yml");
     assert_eq!((doc.charset, doc.detected), (crate::encoding::Charset::Latin2, false));
     assert!(w.painted("ISO-8859-2") && !w.painted("ISO-8859-2 (detected)"), "{:?}", w.hl.text);
+}
+
+/// The files in the vault's trash, as bytes.
+fn trashed(dir: &Path) -> Vec<Vec<u8>> {
+    fn walk(at: &Path, out: &mut Vec<Vec<u8>>) {
+        for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if let Ok(b) = std::fs::read(&p) {
+                out.push(b);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&dir.join(".trash"), &mut out);
+    out
+}
+
+// spec: EDIT-308
+#[test]
+fn edit_308_the_encoding_question_and_the_line_end_question_show_together_and_both_answers_work() {
+    use super::edit::{Eol, NATIVE};
+    let mut w = W::new("bars", "# Host\n");
+    let foreign = if NATIVE == Eol::Crlf { Eol::Lf } else { Eol::Crlf };
+    w.open_text("both.txt");
+    assert!(w.painted("This file is Windows-1252 (detected). Convert to UTF-8?") && w.painted("Convert to ") && w.painted("line endings"), "{:?}", w.hl.text);
+    // convert to UTF-8: written at the next save, the line ends are as they were
+    let button = w.hl.find_label(&mut w.app, "Convert to UTF-8");
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.doc("both.txt").dirty && w.doc("both.txt").charset == crate::encoding::Charset::Utf8);
+    w.app.save_text(Path::new("both.txt"));
+    assert_eq!(w.on_disk("both.txt"), format!("café{0}x{0}", foreign.chars()).as_bytes());
+    // the question about the line ends is still there, and keeping is stored
+    let keep = w.hl.find_label(&mut w.app, &format!("Keep {}", foreign.name()));
+    w.hl.click(&mut w.app, keep.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.vdata.state.keep_line_ends.contains(&"both.txt".to_string()) && !w.painted("line endings"));
+    // keep the encoding: stored, not asked again, and the file stays as it was
+    w.open_text("latin.txt");
+    assert!(w.painted("This file is Windows-1252 (detected)"));
+    let keep = w.hl.find_label(&mut w.app, "Keep Windows-1252");
+    w.hl.click(&mut w.app, keep.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.vdata.state.keep_encoding.contains(&"latin.txt".to_string()));
+    assert!(!w.painted("Convert to UTF-8?") && !w.doc("latin.txt").dirty);
+    assert_eq!(w.on_disk("latin.txt"), b"caf\xe9\n");
+}
+
+/// Add the note `name` with `bytes` to the vault and open it.
+fn open_note(w: &mut W, name: &str, bytes: &[u8]) {
+    std::fs::write(w.dir.join(name), bytes).unwrap();
+    w.app.rescan();
+    w.app.open(Path::new(name), false);
+    w.hl.frames(&mut w.app, 3);
+}
+
+// spec: DATA-008, EDIT-308
+#[test]
+fn data_008_a_note_in_windows_1252_or_iso_8859_2_is_read_as_that_and_converted_to_utf8_on_a_click_with_the_original_kept() {
+    use crate::encoding::Charset;
+    let mut w = W::new("legacy", "# Host\n");
+    for (name, set, text) in [("Win.md", Charset::Windows1252, "# Café\n\nIl était “là”, 5 € – déjà.\n"), ("East.md", Charset::Latin2, "# Zażółć\n\nŁódź gęślą jaźń. Wielkie żółwie łączą się w ósemki.\n")] {
+        let original = set.encode_single(text).unwrap();
+        open_note(&mut w, name, &original);
+        assert!(w.app.notes.get(Path::new(name)).is_some_and(|d| d.unreadable.is_some()), "{name} is still read-only");
+        let label = format!("Convert to UTF-8 (read as {})", set.name());
+        assert!(w.painted(&label) && w.painted(text.lines().nth(2).unwrap()), "{name}: {:?}", w.hl.text);
+        assert_eq!(w.on_disk(name), original, "nothing is written by showing it");
+        let button = w.hl.find_label(&mut w.app, &label);
+        w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+        w.hl.frames(&mut w.app, 3);
+        assert_eq!(w.on_disk(name), text.as_bytes(), "{name}: the same text, as UTF-8, byte for byte");
+        assert!(trashed(&w.dir).contains(&original), "{name}: the original is kept in the trash");
+        assert!(w.app.notes.get(Path::new(name)).is_some_and(|d| d.unreadable.is_none() && d.text == text), "{name} is a normal note now");
+    }
+}
+
+// spec: DATA-008, EDIT-308
+#[test]
+fn data_008_a_note_that_changed_on_disk_before_the_click_is_not_written_and_says_why() {
+    let mut w = W::new("legacy-changed", "# Host\n");
+    let original = b"# Caf\xe9\n\nd\xe9j\xe0 vu, na\xefve\n".to_vec();
+    open_note(&mut w, "Old.md", &original);
+    let label = "Convert to UTF-8 (read as Windows-1252)";
+    let button = w.hl.find_label(&mut w.app, label);
+    // another program writes the file meanwhile
+    let other = b"# Other \xe9\xe8 and more text\n".to_vec();
+    std::fs::write(w.dir.join("Old.md"), &other).unwrap();
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.on_disk("Old.md"), other, "the file is as the other program left it");
+    assert!(trashed(&w.dir).is_empty(), "nothing was kept, nothing was written");
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("changed on disk") && t.contains("nothing was written")), "{:?}", w.app.toasts);
+    assert!(w.app.notes.get(Path::new("Old.md")).is_some_and(|d| d.unreadable.is_some()), "still read-only");
 }
