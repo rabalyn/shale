@@ -61,6 +61,7 @@ palette-person-end = Enter on an empty field ends the list
 
 # templates #1211
 tpl-merge-title = Insert "{ $template }"
+tpl-merge-title-capture = Capture "{ $template }"
 tpl-merge-header = { $title } · key { $i } of { $n } that differ
 tpl-merge-field = { $key }: keep { $old } or use { $new }?
 tpl-merge-keep = Keep { $old }
