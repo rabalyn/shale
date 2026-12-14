@@ -26,12 +26,11 @@
 
 use super::import::parse_github;
 use super::sets::{AccentChoices, KindManifest, SetSettings, Source};
-use crate::extension::package::installer::{data_dir, Installer};
 use serde::Deserialize;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{TemplateAccent, TemplateRecipe, MAX_CATALOGUE_ENTRIES, MAX_CATALOGUE_FILES, MAX_CATALOGUE_FILE_BYTES, MAX_CATALOGUE_TOTAL, MAX_RECIPES, MAX_RECIPE_BYTES};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(not(test))]
 use std::sync::Mutex;
@@ -483,13 +482,24 @@ fn read_package(dir: &Path) -> Loaded {
     out
 }
 
-/// What the catalogue of the installed add-ons is now: one package read for every add-on that is on and declares `[catalogue]`.
-fn load(installer: &dyn Installer, id: &str) -> Loaded {
-    let Some(decl) = installer.manifest(id).and_then(|m| m.catalogue) else { return Loaded::default() };
-    let dir = decl.validate().ok().and_then(|()| data_dir(installer, id, &decl.dir));
-    let loaded = dir.map_or_else(|| Loaded { declared: true, problems: vec!["the catalogue folder is not named or the add-on has no helper".into()], ..Loaded::default() }, |d| read_package(&d));
+/// An add-on that is on and declares a `[catalogue]` (EXT-272): what the app layer finds with the installer (`app/templates.rs`) and hands to [`refresh`], so that this module
+/// knows nothing of add-ons or installers. The catalogue of a package is read once for each `(id, version)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Package {
+    /// The id of the add-on.
+    pub id: String,
+    /// Its version: another version is another package.
+    pub version: String,
+    /// The folder of the catalogue in the add-on's package (its `sets/`); none when the add-on declares one that cannot be used (the manifest names no plain folder, or the add-on
+    /// has no helper to take the folder from).
+    pub dir: Option<PathBuf>,
+}
+
+/// What a package gives: its catalogue read, or an empty one that says why in the log.
+fn load(package: &Package) -> Loaded {
+    let loaded = package.dir.as_deref().map_or_else(|| Loaded { declared: true, problems: vec!["the catalogue folder is not named or the add-on has no helper".into()], ..Loaded::default() }, read_package);
     for why in &loaded.problems {
-        tracing::warn!(extension = %id, "the template catalogue: {}", why);
+        tracing::warn!(extension = %package.id, "the template catalogue: {}", why);
     }
     loaded
 }
@@ -498,27 +508,39 @@ fn load(installer: &dyn Installer, id: &str) -> Loaded {
 
 /// What the add-ons give now: the entries, and whether an add-on that is on offers a catalogue at all.
 struct State {
-    entries: &'static [Entry],
-    #[cfg(test)]
-    raws: &'static [Raw],
+    now: Published,
     available: bool,
-    /// the add-ons that were on at the last [`refresh`]; both are in memory, so asking whether they changed reads no disk
+    /// the add-ons that were on at the last [`refresh`]; in memory, so asking whether they changed reads no disk
     seen: Option<Vec<String>>,
-    /// what was read, by add-on id and version: a switched-off or removed add-on, or another version, is forgotten
+    /// what was read, by add-on id and version, **for as long as the program runs**: the texts of a package are leaked to be `&'static` (the entries are handed out as such), so a
+    /// package that is switched off and on again, or removed and installed again at the same version, is not read and leaked a second time
     cache: Option<HashMap<(String, String), Arc<Loaded>>>,
+    /// every list of entries that was offered so far: the same list offered again is the same slice, not a new copy of its texts
+    history: Vec<Published>,
     /// a test that did not call [`refresh`] gets the package of this repository (see [`globals`])
     #[cfg(test)]
     touched: bool,
 }
 
+/// One list of entries, leaked: what [`entries`] hands out.
+#[derive(Clone, Copy)]
+struct Published {
+    entries: &'static [Entry],
+    #[cfg(test)]
+    raws: &'static [Raw],
+}
+
 impl State {
     const NEW: State = State {
-        entries: &[],
-        #[cfg(test)]
-        raws: &[],
+        now: Published {
+            entries: &[],
+            #[cfg(test)]
+            raws: &[],
+        },
         available: false,
         seen: None,
         cache: None,
+        history: Vec::new(),
         #[cfg(test)]
         touched: false,
     };
@@ -526,28 +548,29 @@ impl State {
     /// Make `loaded` what is offered: the entries in the order of the add-ons, the first of an id wins.
     fn publish(&mut self, loaded: &[Arc<Loaded>]) {
         let mut entries: Vec<Entry> = Vec::new();
-        #[cfg(test)]
-        let mut raws: Vec<Raw> = Vec::new();
-        for l in loaded {
-            for (i, e) in l.entries.iter().enumerate() {
-                #[cfg(not(test))]
-                let _ = i;
-                if !entries.iter().any(|o| o.id == e.id) {
-                    entries.push(e.clone());
-                    #[cfg(test)]
-                    raws.push(l.raws[i]);
-                }
+        for e in loaded.iter().flat_map(|l| &l.entries) {
+            if !entries.iter().any(|o| o.id == e.id) {
+                entries.push(e.clone());
             }
         }
         self.available = loaded.iter().any(|l| l.declared);
-        // a refresh that changes nothing keeps the slice it has
-        if entries != self.entries {
-            self.entries = Box::leak(entries.into_boxed_slice());
-            #[cfg(test)]
-            {
-                self.raws = Box::leak(raws.into_boxed_slice());
-            }
+        // a refresh that changes nothing keeps the slice it has, and a list that was offered before is the same slice again
+        if entries == self.now.entries {
+            return;
         }
+        if let Some(before) = self.history.iter().find(|p| p.entries == &entries[..]) {
+            self.now = *before;
+            return;
+        }
+        #[cfg(test)]
+        let raws: Vec<Raw> = entries.iter().filter_map(|e| loaded.iter().find_map(|l| l.entries.iter().position(|o| o.id == e.id).map(|i| l.raws[i]))).collect();
+        let now = Published {
+            entries: Box::leak(entries.into_boxed_slice()),
+            #[cfg(test)]
+            raws: Box::leak(raws.into_boxed_slice()),
+        };
+        self.history.push(now);
+        self.now = now;
     }
 }
 
@@ -581,10 +604,10 @@ fn globals<R>(f: impl FnOnce(&mut State) -> R) -> R {
     }
 }
 
-/// Tell the catalogue which add-ons are switched on (`enabled`): it reads the package of each one that declares `[catalogue]` (EXT-272).
-/// Called every frame and free when nothing changed (no disk is read); a package is read only the first time an add-on, at that version, is
-/// seen on, and forgotten when it is switched off or removed. Without such an add-on the catalogue is empty.
-pub fn refresh(installer: &dyn Installer, enabled: &[String]) {
+/// Tell the catalogue which add-ons are switched on (`enabled`) and, when that changed, which of them offer a catalogue (`packages`, a plain list the app layer makes with the installer:
+/// an add-on that is on and declares `[catalogue]`, EXT-272). Called every frame and free when `enabled` is as it was (the list is not even made, and no disk is read); a package is
+/// read only the first time an add-on, at that version, is seen on, and the read is kept for as long as the program runs ([`State::cache`]). Without a package the catalogue is empty.
+pub fn refresh(enabled: &[String], packages: impl FnOnce() -> Vec<Package>) {
     let changed = globals(|g| {
         let same = g.seen.as_deref() == Some(enabled);
         g.seen = Some(enabled.to_vec());
@@ -593,11 +616,10 @@ pub fn refresh(installer: &dyn Installer, enabled: &[String]) {
     if !changed {
         return;
     }
-    let installed: Vec<(String, String)> = installer.installed().into_iter().filter(|s| enabled.contains(&s.id)).map(|s| (s.id, s.version)).collect();
+    let packages = packages();
     globals(|g| {
         let cache = g.cache.get_or_insert_with(HashMap::new);
-        cache.retain(|key, _| installed.contains(key));
-        let loaded: Vec<Arc<Loaded>> = installed.iter().map(|key| cache.entry(key.clone()).or_insert_with(|| Arc::new(load(installer, &key.0))).clone()).collect();
+        let loaded: Vec<Arc<Loaded>> = packages.iter().map(|p| cache.entry((p.id.clone(), p.version.clone())).or_insert_with(|| Arc::new(load(p))).clone()).collect();
         g.publish(&loaded);
     });
 }
@@ -615,7 +637,7 @@ pub fn missing_note() -> Option<&'static str> {
 
 /// Every entry of the catalogue, TU Darmstadt first (an entry that does not parse is left out); none while no add-on offers one.
 pub fn entries() -> &'static [Entry] {
-    globals(|g| g.entries)
+    globals(|g| g.now.entries)
 }
 
 /// The entry of an id.
@@ -652,7 +674,7 @@ pub fn packages() -> Vec<&'static str> {
 /// The texts every entry was made from.
 #[cfg(test)]
 pub(super) fn raw() -> &'static [Raw] {
-    globals(|g| g.raws)
+    globals(|g| g.now.raws)
 }
 
 /// Read the package folder `dir` as the host does: for the tests of the reader. The entries and the reasons of the refusals.

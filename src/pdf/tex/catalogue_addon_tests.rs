@@ -257,6 +257,11 @@ fn installer(dir: &TestDir, manifest: &str, entries: Option<&[(&str, &[&str])]>)
     BundledInstaller::new(Kind::MacBundle, dir.to_path_buf(), "0.1.0", target)
 }
 
+/// What the window does every frame: the catalogue is told which add-ons are on, and gets the list of the packages from the app layer (`app/templates.rs`) when that changed.
+fn refresh(rig: &BundledInstaller, enabled: &[String]) {
+    catalogue::refresh(enabled, || crate::app::templates::packages_of(rig, enabled));
+}
+
 fn ids() -> Vec<String> {
     catalogue::entries().iter().map(|e| e.id.clone()).collect()
 }
@@ -270,7 +275,7 @@ fn on() -> Vec<String> {
 fn ext_272_the_catalogue_is_read_from_the_add_on_while_it_is_on_and_is_empty_while_it_is_off_or_missing() {
     let dir = TestDir::new("catalogue-addon");
     let rig = installer(&dir, &format!("{MANIFEST}[catalogue]\ndir = \"sets\"\n"), Some(&[("alpha", ONE), ("beta", ONE)]));
-    catalogue::refresh(&rig, &on());
+    refresh(&rig, &on());
     assert_eq!(ids(), ["alpha", "beta"]);
     assert!(catalogue::available() && catalogue::missing_note().is_none());
     assert!(catalogue::entry("alpha").is_some() && catalogue::entry("tuda").is_none(), "only what the add-on's package has");
@@ -283,12 +288,12 @@ fn ext_272_the_catalogue_is_read_from_the_add_on_while_it_is_on_and_is_empty_whi
     assert_eq!(catalogue::packages(), expected, "the TeX packages come from the entries of the package");
     assert!(!expected.is_empty(), "the copied entry needs TeX packages");
     // switched off: nothing is offered, nothing crashes, and the page can say where the sets come from
-    catalogue::refresh(&rig, &[]);
+    refresh(&rig, &[]);
     assert!(ids().is_empty() && catalogue::packages().is_empty() && !catalogue::available());
     assert!(catalogue::missing_note().is_some_and(|n| n.contains("LaTeX add-on")));
     assert!(catalogue::entry("alpha").is_none() && catalogue::recognisable().is_empty());
     // switched on again
-    catalogue::refresh(&rig, &on());
+    refresh(&rig, &on());
     assert_eq!(ids(), ["alpha", "beta"]);
 }
 
@@ -298,10 +303,10 @@ fn ext_272_an_add_on_that_is_not_installed_or_has_no_catalogue_offers_none() {
     let dir = TestDir::new("catalogue-none");
     let rig = installer(&dir, MANIFEST, Some(&[("alpha", ONE)]));
     // on, but its manifest has no `[catalogue]`: the folder is not looked at
-    catalogue::refresh(&rig, &on());
+    refresh(&rig, &on());
     assert!(ids().is_empty() && !catalogue::available());
     // on in the settings but not installed
-    catalogue::refresh(&rig, &["other".to_string()]);
+    refresh(&rig, &["other".to_string()]);
     assert!(ids().is_empty() && !catalogue::available());
 }
 
@@ -311,8 +316,41 @@ fn ext_272_a_catalogue_folder_that_is_missing_or_not_a_plain_name_gives_an_empty
     for (tag, dir_value, build_sets) in [("missing", "sets", false), ("dotdot", "../sets", true), ("upper", "Sets", true)] {
         let dir = TestDir::new(&format!("catalogue-folder-{tag}"));
         let rig = installer(&dir, &format!("{MANIFEST}[catalogue]\ndir = {dir_value:?}\n"), build_sets.then_some(&[("alpha", ONE)][..]));
-        catalogue::refresh(&rig, &on());
+        refresh(&rig, &on());
         assert!(ids().is_empty(), "{tag}");
         assert!(catalogue::available(), "{tag}: the add-on offers a catalogue, it has no usable one");
     }
+}
+
+// spec: EXT-272
+#[test]
+fn ext_272_a_package_that_is_switched_off_and_on_again_at_the_same_version_is_not_read_or_kept_a_second_time() {
+    let dir = TestDir::new("catalogue-toggle");
+    let rig = installer(&dir, &format!("{MANIFEST}[catalogue]\ndir = \"sets\"\n"), Some(&[("alpha", ONE), ("beta", ONE)]));
+    refresh(&rig, &on());
+    let first = catalogue::entries();
+    assert_eq!(first.len(), 2);
+    let text = first[0].kinds[0].1.as_ptr();
+    // the package is taken away from the disk: what was read stays for as long as the program runs, so nothing is read again
+    std::fs::remove_dir_all(dir.join(shipped_data_name("latex", "sets"))).unwrap();
+    for _ in 0..2 {
+        refresh(&rig, &[]);
+        assert!(catalogue::entries().is_empty() && !catalogue::available());
+        refresh(&rig, &on());
+        let again = catalogue::entries();
+        assert!(std::ptr::eq(first, again), "the same list of entries, not a copy of it");
+        assert!(std::ptr::eq(first[0].kinds[0].1.as_ptr(), text) && std::ptr::eq(&first[1], &again[1]), "the same entries and texts");
+        assert!(catalogue::available());
+    }
+}
+
+// spec: EXT-272
+#[test]
+fn ext_272_a_list_with_no_package_gives_an_empty_catalogue_that_is_not_available() {
+    // a test that never called `refresh` sees the package of this repository ...
+    assert!(!catalogue::entries().is_empty() && catalogue::available());
+    // ... and the window with no add-on that offers one has none
+    catalogue::refresh(&["latex".to_string()], Vec::new);
+    assert!(catalogue::entries().is_empty() && catalogue::packages().is_empty() && catalogue::recognisable().is_empty());
+    assert!(!catalogue::available() && catalogue::missing_note().is_some());
 }

@@ -346,6 +346,8 @@ mod template_event_people_tests;
 mod template_merge;
 mod template_people;
 pub(crate) mod templates;
+#[cfg(test)]
+mod templates_catalogue_tests;
 mod tex_newdoc;
 mod tex_setup;
 mod thesis_bar;
