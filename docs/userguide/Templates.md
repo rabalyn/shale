@@ -315,7 +315,15 @@ to its `capture:` block; without one the menu says the letter). Esc goes up one 
 key is the same as an earlier one, or is a prefix of one, or has one as its prefix, is not in the menu; the menu says
 how many keys clash, and the list of template problems names them. `{{selection}}` is the text selected in the open note.
 
-An open note takes the text in its buffer as one undo step (Ctrl+Z takes it out again). A note that is not open is read
+The properties of a capture template (`tags: [decision]`) go into the properties of the note that gets the text, and not
+into the text: the capture window shows only the new text. It is the same merge as **Insert template** makes: a property
+the note lacks is added, a list such as `tags` gets the new entries, and a property with another value asks you, after the
+template's questions and before the window opens, to **Keep** it, **Overwrite** it, **Add** to a list, or keep or overwrite
+all the rest. Esc in a question writes nothing and opens no window. The `created` and `modified` that Shale stamps on the
+template are never copied, nor are the properties that an add-on owns. A note that does not exist yet is made with them. A
+capture into a new note gets the properties of its template, as always.
+
+An open note takes the text and the properties in its buffer as one undo step (Ctrl+Z takes it out again). A note that is not open is read
 again just before it is written, so a change that another program made meanwhile is kept, and it is written in one piece.
 
 From a shortcut of your desktop, `shale capture m` opens the capture of the key `m` in the running Shale and brings its
