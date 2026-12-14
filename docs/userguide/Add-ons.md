@@ -65,7 +65,7 @@ An add-on can also declare **note types** (`[[note_types]]` in its manifest): a 
 
 An add-on starts only when something needs it, and stops again by itself when it has been idle for a while. **Start** (shown
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.
-**Stop** stops it. Nothing else ever starts an add-on.
+**Stop** stops it, and it stays stopped (even when an add-on such as Matrix has accounts that would start it) until you press **Start**, switch it off and on again, or restart Shale. Nothing else ever starts an add-on.
 
 # What an add-on that is on shows elsewhere
 

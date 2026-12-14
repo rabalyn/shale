@@ -470,7 +470,7 @@ impl AddonsApp {
         let Some(root) = vault else { return Vec::new() };
         let mut started = Vec::new();
         for id in enabled {
-            if !self.is_installed(id) || !self.syncs_here(root, id, me) {
+            if !self.is_installed(id) || self.is_stopped_by_person(id) || !self.syncs_here(root, id, me) {
                 continue;
             }
             for account in model::read(addons, id) {
@@ -518,7 +518,7 @@ impl AddonsApp {
             return model::read(addons, id).into_iter().map(|a| (a.id, Err("the matching of the contacts with your address book is running: the retention waits for it".to_string()))).collect();
         }
         // a failed start is told with each account below, in place of the bare "is not running"
-        let start_error = self.start(id, enabled, waker).err();
+        let start_error = if self.is_stopped_by_person(id) { Some(format!("{} was stopped in Settings → Add-ons", name_of(id))) } else { self.start(id, enabled, waker).err() };
         let manifest = self.env.installer.manifest(id);
         let mut out = Vec::new();
         for account in model::read(addons, id) {
