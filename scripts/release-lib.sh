@@ -191,6 +191,18 @@ github_code_scanning() {
   die "$msg"
 }
 
+# hayro_watch_note: a reminder, never a check (BUILD-071, #1278). hayro publishes its hangs and crashes as ordinary issues, not as
+# advisories, so `cargo audit` does not see them; a release asks for a look at the issues closed upstream since the vendored version
+# and at the three open ones Shale waits for. Printed only, because the look needs the network and a person's judgement.
+hayro_watch_note() {
+  local v
+  v=$(git show "refs/remotes/$REMOTE/main:Cargo.toml" 2>/dev/null | sed -n 's|^hayro = { path = "vendor/hayro-\([0-9][0-9.]*\)".*|\1|p' | head -n 1) || true
+  [ -n "$v" ] || return 0
+  echo "note: hayro $v is vendored (BUILD-071): read the issues LaurenzV/hayro closed since its release and the open ones #1052, #1588, #1865:"
+  echo "  gh api 'repos/LaurenzV/hayro/issues?state=closed&since=<date of hayro $v>&per_page=100' -q '.[] | \"#\\(.number) \\(.title)\"'"
+  echo "  gh issue view 1052 -R LaurenzV/hayro; and 1588, 1865; a Shale patch of vendor/PATCHES.md is dropped when its fix is released"
+}
+
 # release_issue <x.y.z>: the number of the open issue "Release x.y.z", made when there is none
 release_issue() {
   local title="Release $1" n url
