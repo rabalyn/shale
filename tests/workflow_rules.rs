@@ -324,3 +324,30 @@ fn build_058_the_codeql_configuration_leaves_out_vendored_code_and_tests_only() 
         }
     }
 }
+
+// spec: BUILD-076: the env-tests job of the Forgejo CI builds with two jobs and without line tables for the workspace crates (#1087)
+#[test]
+fn build_076_the_env_tests_job_limits_the_memory_of_its_build() {
+    let (_, text) = workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "ci.yml").expect("ci.yml");
+    let wf: Value = serde_yaml::from_str(&text).unwrap();
+    let job = jobs(&wf).into_iter().find(|(n, _)| n == "env-tests").expect("job env-tests").1;
+    let env = get(job, "env").expect("env of env-tests");
+    let jobs_setting = get(env, "CARGO_BUILD_JOBS").and_then(Value::as_str).expect("CARGO_BUILD_JOBS");
+    assert!(jobs_setting.parse::<u32>().is_ok_and(|n| (1..=2).contains(&n)), "at most two compile jobs, got {jobs_setting}");
+    assert_eq!(get(env, "CARGO_PROFILE_DEV_DEBUG").and_then(Value::as_str), Some("0"));
+}
+
+// spec: CHAT-560: ci.yml has no volume for the Matrix CI tenant's folder: a bind mount of a missing host folder keeps the job from starting, and
+// the runner's own configuration mounts it; env-tests.sh finds the tenant by the path /etc/shale-test/ci (#1103)
+#[test]
+fn chat_560_the_env_tests_job_mounts_no_matrix_tenant_folder_the_script_finds_it_by_path() {
+    let (_, text) = workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "ci.yml").expect("ci.yml");
+    let wf: Value = serde_yaml::from_str(&text).unwrap();
+    let job = jobs(&wf).into_iter().find(|(n, _)| n == "env-tests").expect("job env-tests").1;
+    let volumes: Vec<&str> = get(get(job, "container").expect("container"), "volumes").and_then(Value::as_sequence).expect("volumes").iter().filter_map(Value::as_str).collect();
+    assert!(!volumes.iter().any(|v| v.contains("/etc/shale-test") || v.contains("matrix")), "a new host folder in `volumes` must exist before the job starts: {volumes:?}");
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".forgejo/scripts/env-tests.sh")).unwrap();
+    for path in ["$etc_dir/ci/matrix-env.env", "$etc_dir/ci/state", "$etc_dir/ci/seed"] {
+        assert!(script.contains(path), "env-tests.sh does not look at {path}");
+    }
+}
