@@ -176,10 +176,7 @@ impl ShaleApp {
         };
         self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
         let vault = self.vault.as_ref();
-        self.chat.composer.refresh_links(&|text| match vault {
-            Some(v) => attach::resolve(v, text),
-            None => attach::Links::all_refused(text, "No vault is open, so a link is only text."),
-        });
+        self.chat.composer.refresh_links(&|text| attach::resolve_or_refuse(vault, text));
     }
 
     /// `--view chat-settings`: Settings → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
