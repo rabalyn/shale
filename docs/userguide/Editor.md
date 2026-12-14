@@ -757,7 +757,7 @@ What you may notice:
   is far outside the view; the text in view is shown as selected. It is one step of Ctrl+Z. Dragging a selection with the mouse keeps
   the place where you pressed however far you scroll; a drag that started with a double or triple click goes on by characters (not by
   words or lines) once the view has moved a long way.
-- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A) takes effect between the
+- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A; on a Mac Cmd+Down, Cmd+Up, Cmd+A) takes effect between the
   keys you typed before and after it; a very long burst (hundreds of cursor keys held down after the program stalled) is done over a few
   frames.
 - **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).

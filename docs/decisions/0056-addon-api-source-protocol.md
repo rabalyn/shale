@@ -281,7 +281,8 @@ h. **Step 4, Zammad as the first add-on (#1020): the owner's twelve decisions.**
    (EXT-099). (8) The add-on sends HTML and the host converts it with the core's converter (EXT-100).
    (9) The env suite is on the host side, in process first, then the real helper in the Linux sandbox
    (EXT-109). (10) The move of an existing install is automatic (EXT-108). (11) Windows and macOS run
-   Zammad in process until their sandboxes are verified, Linux out of process (EXT-107, #1046).
+   Zammad in process until their sandboxes are verified, Linux out of process (EXT-107, #1046; *amended
+   2026-12-14: macOS runs every add-on out of process under its Seatbelt profile, only Windows still in process*).
    (12) The helper ships next to the `shale` binary, crate `crates/shale-addon-<id>/`, package
    `shale-addon-<id>`, binary `shale-source-<id>` (EXT-106). Vault state and the scheduler are EXT-103
    and EXT-105.

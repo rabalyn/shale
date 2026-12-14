@@ -174,6 +174,8 @@ impl Rig {
 
 /// Ctrl, as the keyboard gives it on Linux and Windows.
 pub(super) const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
+/// Cmd, as the keyboard gives it on a Mac.
+pub(super) const CMD: Modifiers = Modifiers { alt: false, ctrl: false, shift: false, mac_cmd: true, command: true };
 
 pub(super) fn key(k: Key, mods: Modifiers) -> Event {
     Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: mods }
@@ -244,6 +246,13 @@ impl Duo {
         for whole in [true, false] {
             let (s, vault) = self.side(whole);
             s.0.frame(&mut s.1, &mut s.2, vault, events.clone());
+        }
+    }
+
+    /// Both editors run on this system: egui's text box and the editor's keys decide by it (on a Mac, Ctrl is the Emacs keys, #1326).
+    pub(super) fn set_os(&mut self, os: egui::os::OperatingSystem) {
+        for whole in [true, false] {
+            self.side(whole).0 .0.ctx.set_os(os);
         }
     }
 
