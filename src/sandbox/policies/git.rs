@@ -281,10 +281,12 @@ impl GitRun<'_> {
     }
 
     /// The files named by variables that git runs or reads: the askpass helper (Shale itself), `GIT_SSH`, `SSH_ASKPASS`, the
-    /// templates and the exec path of a relocated git, the keys and the `known_hosts` file of `GIT_SSH_COMMAND`.
+    /// templates and the exec path of a relocated git, the certificate files and folders of the person's own certificate authority
+    /// (`GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`: without them an https server with the CA of a company or a
+    /// test stack cannot be reached, #1034), the keys and the `known_hosts` file of `GIT_SSH_COMMAND`.
     fn variable_files(&self) -> Vec<PathBuf> {
         let mut out = vec![];
-        for name in ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR"] {
+        for name in ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
             out.extend(self.env(name).map(PathBuf::from).filter(|p| p.is_absolute()));
         }
         out

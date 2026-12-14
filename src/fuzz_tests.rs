@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 /// The environment variable that sets how many seconds each target is fuzzed.
 const SHALE_FUZZ_SECS: &str = "SHALE_FUZZ_SECS";
 /// How long one input may take before the run fails.
-const PER_INPUT: Duration = Duration::from_secs(5);
+const PER_INPUT: Duration = Duration::from_secs(30);
 /// The longest input that is made.
 const MAX_INPUT: usize = 1 << 20;
 

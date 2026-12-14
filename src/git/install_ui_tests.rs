@@ -393,3 +393,16 @@ fn the_button_looks_for_a_new_version_now_and_says_when_there_is_none() {
     assert!(t.shows("The git that Shale installed is up to date."), "{:?}", t.painted());
     assert_eq!(api_requests(&t), 2, "one per project");
 }
+
+// spec: SYNC-110
+#[test]
+fn sync_110_a_script_run_that_keeps_its_settings_file_selects_its_git_so_git_gets_the_askpass_helper_and_checks_nothing() {
+    let plain = ManagedState::new(false, "sync-110-plain");
+    assert!(!plain.select && !plain.checks, "a screenshot run selects and checks nothing by itself");
+    let kept = ManagedState::new(false, "sync-110-kept").selecting_when(true);
+    assert!(kept.select && !kept.checks, "a kept settings file selects the git of the window, and still checks nothing");
+    assert!(!ManagedState::new(false, "sync-110-off").selecting_when(false).select);
+    // the git it hands out carries the helper that answers git's password prompts (SYNC-054)
+    let git = kept.selected(GitChoice::default());
+    assert!(git.env.iter().any(|(k, _)| k == "GIT_ASKPASS"), "{:?}", git.env);
+}
