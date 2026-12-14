@@ -31,6 +31,8 @@ fn line_of<'b>(b: &'b Block, person: &Path, ctx: &Ctx) -> Option<&'b Item> {
 /// has no line is not written again unless they are added; every other byte stays.
 pub fn apply(text: &str, change: &Change, ctx: &Ctx) -> Option<String> {
     let mut edits: Vec<(Range<usize>, String)> = vec![];
+    // an added line ends the block with the note's own line break
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     for b in block::find(text).iter().filter(|b| (ctx.resolve)(&b.group).as_deref() == Some(change.group.as_path())) {
         let mut rewrite = |item: &Item, mark: Mark| {
             let content = markers::content(mark, &text[item.link.clone()], ctx.date, ctx.words);
@@ -49,7 +51,7 @@ pub fn apply(text: &str, change: &Change, ctx: &Ctx) -> Option<String> {
                 Some(item) => rewrite(item, Mark::Added),
                 None => {
                     if let Some(link) = (ctx.link_for)(p) {
-                        appended.push_str(&format!("\n> - {}", markers::content(Mark::Added, &link, ctx.date, ctx.words)));
+                        appended.push_str(&format!("{eol}> - {}", markers::content(Mark::Added, &link, ctx.date, ctx.words)));
                     }
                 }
             }

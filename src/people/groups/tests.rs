@@ -414,3 +414,23 @@ fn ppl_046_a_note_that_cannot_be_written_is_reported_and_the_others_go_on() {
     assert_eq!((done.written.len(), done.failed.len()), (1, 1));
     assert_eq!(done.failed[0], (PathBuf::from("a.md"), "read-only".to_string()));
 }
+
+// spec: PPL-045
+#[test]
+fn ppl_045_an_added_line_keeps_the_crlf_of_the_note() {
+    let crlf = NOTE.replace('\n', "\r\n");
+    let c = Change { added: vec![p("Cara")], ..change("Team A") };
+    let out = apply(&crlf, &c, &english()).unwrap();
+    assert!(out.contains(&format!("> - [[Ben]]\r\n{}\r\n\r\nAfter", ADDED_CARA)), "{out:?}");
+    assert!(!out.replace("\r\n", "").contains('\n'), "no bare line break");
+}
+
+// spec: PPL-044
+#[test]
+fn ppl_044_a_change_inside_a_group_block_of_a_person_note_is_no_change() {
+    let before = format!("{PERSON}\n{NOTE}");
+    let after = before.replace("> - [[Ben]]", REMOVED_ANNA);
+    assert!(!change::is_real_change(&before, &after));
+    assert!(change::is_real_change(&before, &before.replace("After the block.", "After the blocks.")), "text outside a block still counts");
+    assert!(detect("Anna", &before, &after).is_empty());
+}

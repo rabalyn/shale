@@ -17,7 +17,7 @@ pub mod model;
 pub mod update;
 
 pub use change::Change;
-pub use model::{is_group, Index};
+pub use model::is_group;
 
 #[cfg(test)]
 mod tests;

@@ -9,7 +9,7 @@ use crate::busy::{self, Key};
 use crate::git::TreeLock;
 use crate::people::groups::change::{self, Lookup};
 use crate::people::groups::markers::Words;
-use crate::people::groups::{model, update, Change, Index};
+use crate::people::groups::{model, update, Change};
 use crate::vault::rel_to_string;
 use eframe::egui;
 use std::collections::VecDeque;
@@ -98,9 +98,10 @@ impl ShaleApp {
         let saved = std::mem::take(&mut self.groups.saved);
         let books = self.vdata.settings.book_folders();
         let Some(v) = self.vault.as_ref() else { return };
+        model::set_books(&books);
         let index = std::cell::OnceCell::new();
         let members = |group: &Path, text: &str| model::person_notes(v, &books, group, text);
-        let groups_of = |person: &Path| index.get_or_init(|| Index::build(v, &books)).groups_of(person).to_vec();
+        let groups_of = |person: &Path| index.get_or_init(|| model::of_vault(v)).groups_of(person).to_vec();
         let look = Lookup { members: &members, groups_of: &groups_of };
         let changes = change::merged(saved.iter().flat_map(|s| change::detect(&s.rel, &s.before, &s.after, &look)).collect());
         self.groups_update(&changes);
@@ -161,7 +162,7 @@ impl ShaleApp {
             self.groups.job = None;
             match r {
                 Ok(done) => self.groups_finish(done),
-                Err(e) => self.toast(format!("The group lists in the notes were not updated: {e}")),
+                Err(e) => self.toast(crate::i18n::tr_args("group-update-failed", &[("why", e.as_str())])),
             }
         }
         if self.groups.job.is_some() {
@@ -193,7 +194,7 @@ impl ShaleApp {
             }
         }
         for (rel, why) in &done.failed {
-            self.toast(format!("Could not update the group list in “{}”: {why}", rel_to_string(rel)));
+            self.toast(crate::i18n::tr_args("group-update-note-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())]));
         }
     }
 }

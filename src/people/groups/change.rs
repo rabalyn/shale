@@ -62,7 +62,16 @@ pub fn without_stamps(text: &str) -> String {
 
 /// Does the note differ from its earlier state in more than its stamps (PPL-044)?
 pub fn is_real_change(before: &str, after: &str) -> bool {
-    before != after && without_stamps(before) != without_stamps(after)
+    before != after && without_stamps(&without_blocks(before)) != without_stamps(&without_blocks(after))
+}
+
+/// `text` without the lines of its group blocks: what the update of a block writes is no change of the note it is written in (PPL-044).
+fn without_blocks(text: &str) -> String {
+    let mut out = text.to_string();
+    for b in super::block::find(text).iter().rev() {
+        out.replace_range(b.lines.clone(), "");
+    }
+    out
 }
 
 /// What the window knows that the texts do not: who the members of a group note's text are, and the groups a person is in.

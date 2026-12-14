@@ -574,3 +574,5 @@ group-insert-link = Insert the link to the group
 group-insert-people = Insert all its people
 group-insert-none = There is no group in the address books
 palette-insert-group = Insert group…
+group-update-failed = The group lists in the notes were not updated: { $why }
+group-update-note-failed = Could not update the group list in “{ $name }”: { $why }

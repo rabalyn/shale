@@ -238,3 +238,19 @@ fn ppl_041_the_template_question_lists_the_groups_marked_as_groups_and_no_group_
     let listed = w.app.template_people();
     assert_eq!(listed, ["Anna", "Ben", "Cara", "Team A (group)"], "the people first, the group marked and not among them");
 }
+
+// spec: PPL-044
+#[test]
+fn ppl_044_the_update_of_a_block_inside_an_open_person_note_changes_no_other_note() {
+    // Ben's own note is open and holds a block of Team A; Anna leaves the group
+    let ben = format!("---\ntype: person\n---\n\n# Ben\n\n{PLAN}");
+    let mut w = W::with("block-in-person", &[("Adressbuch/Ben.md", ben.as_str())]);
+    w.app.open(Path::new("Adressbuch/Ben.md"), false);
+    w.hl.frames(&mut w.app, 2);
+    w.edit("Adressbuch/Team A.md", |t| t.replace("  - \"[[Anna]]\"\n", ""));
+    assert!(w.buffer("Adressbuch/Ben.md").contains(&w.removed("Anna")));
+    assert_eq!(w.read("Adressbuch/Ben.md"), w.buffer("Adressbuch/Ben.md"));
+    // Meeting and Plan only: Ben's note is open, so it went through its buffer, not the job; no round of "changed" followed
+    assert_eq!((w.app.groups.totals.read, w.app.groups.totals.written), (2, 2));
+    assert!(!w.read("Meeting.md").contains("changed") && !w.read("Plan.md").contains("changed"));
+}
