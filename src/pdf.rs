@@ -15,6 +15,8 @@ pub(crate) mod view;
 pub(crate) mod write;
 
 #[cfg(test)]
+mod blocks_tests;
+#[cfg(test)]
 mod board_tests;
 #[cfg(test)]
 mod book_nested_tests;

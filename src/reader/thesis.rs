@@ -11,7 +11,7 @@ use crate::thesis::{Shown, View};
 const MARK: &str = "\u{1}thesis";
 
 fn span(range: Range<usize>, shown: String, tip: String) -> LinkSpan {
-    LinkSpan { target_range: range.clone(), range, target: tip, heading: Some(MARK.to_string()), alias: Some(shown), embed: false, markdown_style: false }
+    LinkSpan { target_range: range.clone(), range, target: tip, heading: Some(MARK.to_string()), alias: Some(shown), embed: false, markdown_style: false, title: None }
 }
 
 /// The tooltip of a span that stands for a citation, a reference or a label, if it is one.

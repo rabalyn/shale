@@ -325,7 +325,7 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         // the pictures of the note, read where the note links them
         for name in std::mem::take(&mut w.out.files) {
             let target = name.strip_prefix(&w.image_prefix).unwrap_or(&name);
-            let abs = vault.resolve(target, s.rel.as_deref()).map(|r| vault.abs(&r)).or_else(|| s.rel.as_deref().and_then(|r| vault.abs(r).parent().map(|p| p.join(target))));
+            let abs = super::reads::picture_abs(vault, s.rel.as_deref(), target);
             // only a file inside the vault is opened (SEC-087)
             let path = match abs.map(|a| super::reads::vault_file(&vault.root, &a)) {
                 Some(Ok(p)) => p,

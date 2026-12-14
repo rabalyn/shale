@@ -12,7 +12,7 @@ pub(super) fn engine(dir: &std::path::Path) -> Slot {
 
 /// What the export may read, with `engine` to compile it.
 pub(super) fn reads<'a>(dir: &'a std::path::Path, engine: &'a Slot) -> Reads<'a> {
-    Reads { root: dir, web: &[], cancel: None, engine: Some(engine) }
+    Reads { root: dir, web: &[], cancel: None, engine: Some(engine), vault: None }
 }
 
 /// A note through Typst in the default fonts.

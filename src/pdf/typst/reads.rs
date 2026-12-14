@@ -6,6 +6,7 @@ use super::compile::Slot;
 use crate::busy::Cancel;
 use crate::fsutil;
 use crate::limits;
+use crate::vault::Vault;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +17,15 @@ pub struct Reads<'a> {
     pub web: &'a [String],
     pub cancel: Option<&'a Cancel>,
     pub engine: Option<&'a Slot>,
+    /// The vault and the note (its vault path) the pictures are looked up for (`picture_abs`); none: next to the note's folder only.
+    pub vault: Option<(&'a Vault, &'a Path)>,
+}
+
+/// The file a picture `target` of the note `rel` names, as the book export and the single note export both look it up (PDF-049): the
+/// way the links of the note are resolved (a name anywhere in the vault, a path from its root or from the note's folder), else the path
+/// from the note's own folder. None when the note has no folder to try. Nothing is opened: [`vault_file`] vets the result.
+pub fn picture_abs(vault: &Vault, rel: Option<&Path>, target: &str) -> Option<PathBuf> {
+    vault.resolve(target, rel).map(|r| vault.abs(&r)).or_else(|| rel.and_then(|r| vault.abs(r).parent().map(|p| p.join(target))))
 }
 
 /// The file `abs` of the vault `root` as its canonical path, when it is inside the vault and no link on the way leads out of it. Nothing is
