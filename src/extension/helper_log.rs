@@ -1,4 +1,4 @@
-//! The helper's stderr in a log file (#1360, EXT-291). A helper's stderr was thrown away, so a helper that failed left no trace. The host
+//! The helper's stderr in a log file (#1360, EXT-286). A helper's stderr was thrown away, so a helper that failed left no trace. The host
 //! now reads the pipe on a thread of its own, scrubs each line (`shale_source_protocol::scrub`: no token, no password, no query of a URL) and
 //! writes it to `<data>/shale/addons/<id>/helper.log` (the folder of EXT-022). The **host** writes the file, never the confined helper (its sandbox
 //! may give it no way to write there), and the file is capped: at [`FILE_CAP`] bytes it becomes `helper.log.1` (the older one is dropped), so

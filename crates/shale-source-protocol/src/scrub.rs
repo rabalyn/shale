@@ -1,7 +1,7 @@
 //! Text that may reach a person or a log, with the secrets taken out (#1360): an error of a library or a line a helper wrote
 //! to its stderr can carry an access token in a URL, a bearer header or a `password=` pair, and neither the status line of an
 //! account nor a log file may keep it. Pure text, no I/O (EXT-076); the host and the add-ons share it so that both
-//! sides scrub by the same rules (EXT-290).
+//! sides scrub by the same rules (EXT-285).
 //!
 //! The rules, applied in this order:
 //! 1. a **URL** (`scheme://...`) loses its user and password (`user:pw@`) and its query and fragment (`?a=b#c` becomes `?[hidden]`);
@@ -164,17 +164,17 @@ fn prefixed(text: &str) -> String {
 mod tests {
     use super::*;
 
-    // spec: EXT-290
+    // spec: EXT-285
     #[test]
-    fn ext_290_a_token_in_a_url_query_or_the_userinfo_of_a_url_is_hidden() {
+    fn ext_285_a_token_in_a_url_query_or_the_userinfo_of_a_url_is_hidden() {
         let s = scrub("request to https://bob:hunter2@matrix.example.org/_matrix/client/v3/sync?access_token=syt_abc123&timeout=3000#x failed: 502");
         assert_eq!(s, "request to https://matrix.example.org/_matrix/client/v3/sync?[hidden] failed: 502");
         assert!(!s.contains("hunter2") && !s.contains("abc123"));
     }
 
-    // spec: EXT-290
+    // spec: EXT-285
     #[test]
-    fn ext_290_a_bearer_header_and_an_authorization_value_are_hidden() {
+    fn ext_285_a_bearer_header_and_an_authorization_value_are_hidden() {
         let s = scrub("sent Authorization: Bearer syt_secretvalue.abc-def to the server");
         assert!(!s.contains("secretvalue"), "{s}");
         assert!(s.contains("Bearer [hidden]") || s.contains("Authorization: [hidden]"), "{s}");
@@ -186,9 +186,9 @@ mod tests {
         assert_eq!(scrub("nonbearer thing"), "nonbearer thing");
     }
 
-    // spec: EXT-290
+    // spec: EXT-285
     #[test]
-    fn ext_290_a_secret_key_with_its_value_is_hidden_in_a_query_a_pair_and_json() {
+    fn ext_285_a_secret_key_with_its_value_is_hidden_in_a_query_a_pair_and_json() {
         assert_eq!(scrub("password=hunter2 next"), "password=[hidden] next");
         assert_eq!(scrub("{\"access_token\":\"abc123\",\"user\":\"bob\"}"), "{\"access_token\":\"[hidden]\",\"user\":\"bob\"}");
         assert_eq!(scrub("Refresh_Token: xyz;"), "Refresh_Token: [hidden];");
@@ -197,17 +197,17 @@ mod tests {
         assert_eq!(scrub(plain), plain);
     }
 
-    // spec: EXT-290
+    // spec: EXT-285
     #[test]
-    fn ext_290_a_word_that_starts_like_a_matrix_token_is_hidden_and_other_text_stays() {
+    fn ext_285_a_word_that_starts_like_a_matrix_token_is_hidden_and_other_text_stays() {
         assert_eq!(scrub("the token syt_YWxpY2U_abc was refused (mat_1234)"), "the token [hidden] was refused ([hidden])");
         let plain = "error sending request for url: connection reset by peer (os error 104)";
         assert_eq!(scrub(plain), plain);
     }
 
-    // spec: EXT-290
+    // spec: EXT-285
     #[test]
-    fn ext_290_a_reason_is_one_line_and_cut_at_the_limit_without_a_half_token() {
+    fn ext_285_a_reason_is_one_line_and_cut_at_the_limit_without_a_half_token() {
         let long = format!("failed\nbecause {} access_token=abc", "é".repeat(400));
         let r = reason(&long);
         assert_eq!(r.chars().count(), REASON_MAX);

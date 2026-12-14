@@ -2,7 +2,7 @@
 //! directory, EXT-022); everything else is the library's.
 
 fn main() {
-    // the SDK's own reason for a failed sync goes to stderr (the host keeps it in the helper's log, EXT-291) and to the account's status line (EXT-290)
+    // the SDK's own reason for a failed sync goes to stderr (the host keeps it in the helper's log, EXT-286) and to the account's status line (EXT-285)
     shale_addon_matrix::diag::install();
     let dir = match std::env::current_dir() {
         Ok(dir) => dir,

@@ -686,9 +686,9 @@ fn ext_022_the_helper_has_a_cleaned_environment_and_its_data_folder_as_working_d
     assert!(expected.starts_with(dir.join("shale").join("addons")));
 }
 
-// spec: EXT-291
+// spec: EXT-286
 #[test]
-fn ext_291_the_stderr_of_a_helper_is_kept_by_the_host_in_its_data_folder_with_the_token_scrubbed() {
+fn ext_286_the_stderr_of_a_helper_is_kept_by_the_host_in_its_data_folder_with_the_token_scrubbed() {
     let dir = test_dir::TestDir::new("ext-stderr");
     let host = Host::new(config("mail", quick()), Box::new(helper(&dir, "noisy"))).unwrap();
     ask(&host, methods::INVOKE);

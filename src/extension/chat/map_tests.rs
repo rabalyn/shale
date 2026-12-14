@@ -370,9 +370,9 @@ fn chat_501_the_reading_files_of_the_host_issue_no_send_command() {
     }
 }
 
-// spec: EXT-290
+// spec: EXT-285
 #[test]
-fn ext_290_a_status_of_an_older_helper_without_a_reason_still_parses_and_shows() {
+fn ext_285_a_status_of_an_older_helper_without_a_reason_still_parses_and_shows() {
     let old: ChatSync = serde_json::from_str(r#"{"state":"error","message":"the room list could not be synced"}"#).unwrap();
     assert_eq!(host_sync(&old), SyncState::Error("the room list could not be synced".into()));
     assert_eq!(host_sync(&old).label(), "Sync problem: the room list could not be synced");

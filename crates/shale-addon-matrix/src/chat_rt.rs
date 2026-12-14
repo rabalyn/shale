@@ -176,7 +176,7 @@ pub(super) fn notified(notify: Arc<Notify>) -> impl futures_util::Stream<Item = 
 
 /// How the sync services' states read to the person.
 /// A failed room list says why when it can: `reason` is the SDK's own error text (`diag::last_sync_error`, scrubbed), else the last error of the
-/// sync service, else the state the list failed in (the state itself carries no error, #1360, EXT-290).
+/// sync service, else the state the list failed in (the state itself carries no error, #1360, EXT-285).
 pub(super) fn sync_state(service: &SyncServiceState, list: &ListState, reason: Option<&str>) -> SyncState {
     match service {
         SyncServiceState::Idle | SyncServiceState::Terminated => SyncState::Offline,
