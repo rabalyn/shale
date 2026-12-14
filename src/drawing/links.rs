@@ -271,7 +271,7 @@ impl DrawingDoc {
         self.ui_rects.push("canvas", rect);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE });
-        self.camera.fit_once(rect, self.scene.bounds());
+        self.camera.fit_once(rect, || self.scene.bounds());
         self.camera.wheel(ui, rect, &resp);
         if resp.dragged() {
             self.camera.pan(resp.drag_delta());

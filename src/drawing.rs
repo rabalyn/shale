@@ -1059,7 +1059,7 @@ impl DrawingDoc {
         let bg = if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, bg);
-        self.camera.fit_once(rect, self.scene.bounds());
+        self.camera.fit_once(rect, || self.scene.bounds());
 
         // ---- keyboard
         let typing = ui.ctx().egui_wants_keyboard_input();

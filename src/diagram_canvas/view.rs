@@ -44,11 +44,11 @@ impl Camera {
         View { origin: rect.min, offset: self.offset, zoom: self.zoom }
     }
 
-    /// The first frame: show the whole content (`bounds`, in world coordinates; none when empty).
-    pub fn fit_once(&mut self, rect: Rect, bounds: Option<Rect>) {
+    /// The first frame: show the whole content (`bounds` gives its box in world coordinates, none when empty; it is only called for the first fit).
+    pub fn fit_once(&mut self, rect: Rect, bounds: impl FnOnce() -> Option<Rect>) {
         if !self.centered {
             self.centered = true;
-            if let Some(b) = bounds {
+            if let Some(b) = bounds() {
                 let z = (rect.width() / (b.width() + 120.0)).min(rect.height() / (b.height() + 200.0)).clamp(MIN_ZOOM, 1.0);
                 self.zoom = z;
                 self.offset = rect.size() / 2.0 / z - b.center().to_vec2();

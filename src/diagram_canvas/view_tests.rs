@@ -19,16 +19,16 @@ fn draw_022_the_view_maps_world_to_screen_and_back() {
 fn draw_022_fit_once_shows_the_content_once() {
     let mut cam = Camera::default();
     let b = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(400.0, 200.0));
-    cam.fit_once(canvas(), Some(b));
+    cam.fit_once(canvas(), || Some(b));
     let z = (800.0_f32 / 520.0).min(600.0 / 400.0).clamp(0.1, 1.0);
     assert_eq!(cam.zoom, z);
     assert_eq!(cam.offset, canvas().size() / 2.0 / z - b.center().to_vec2());
     let kept = (cam.zoom, cam.offset);
     cam.zoom = 3.0;
-    cam.fit_once(canvas(), Some(b));
+    cam.fit_once(canvas(), || Some(b));
     assert_eq!(cam.zoom, 3.0, "a second call does not fit again");
     cam.refit();
-    cam.fit_once(canvas(), Some(b));
+    cam.fit_once(canvas(), || Some(b));
     assert_eq!((cam.zoom, cam.offset), kept, "refit fits again");
 }
 
@@ -36,7 +36,7 @@ fn draw_022_fit_once_shows_the_content_once() {
 #[test]
 fn draw_022_an_empty_canvas_opens_at_a_fixed_offset() {
     let mut cam = Camera::default();
-    cam.fit_once(canvas(), None);
+    cam.fit_once(canvas(), || None);
     assert_eq!((cam.zoom, cam.offset), (1.0, Vec2::new(260.0, 120.0)));
 }
 
