@@ -31,7 +31,7 @@ Without them the tests print `SKIPPED`.
 The Forgejo CI has a tenant of its own (#1103, CHAT-560): other users (`alice-ci`, `bob-ci`, `carol-ci`, named by the
 `matrix-env.env` the runner mounts), so its devices are never the developer's. Its sessions are kept in
 `/etc/shale-test/ci/state` (`SHALE_MATRIX_TEST_STATE_DIR` or `--state-dir`), its manifest and recovery key in
-`/etc/shale-test/ci/seed` and its accounts in `/etc/shale-test/ci/matrix-env.env`: one kept folder of the runner that `ci.yml` mounts. Seed it once from a checkout on the runner's host:
+`/etc/shale-test/ci/seed` and its accounts in `/etc/shale-test/ci/matrix-env.env`: one kept folder that the runner's configuration mounts. Seed it once from a checkout on the runner's host:
 `SHALE_TEST_ETC_DIR=<the folder that holds matrix-env.env, seed/ and state/> sh .forgejo/scripts/env-tests.sh matrix-seed seed`.
 
 ## Running

@@ -337,14 +337,17 @@ fn build_076_the_env_tests_job_limits_the_memory_of_its_build() {
     assert_eq!(get(env, "CARGO_PROFILE_DEV_DEBUG").and_then(Value::as_str), Some("0"));
 }
 
-// spec: CHAT-560: the env-tests job keeps the CI tenant's Matrix files on a read-write volume of the runner, at paths of their own, clashing with no mount of the runner (#1103)
+// spec: CHAT-560: ci.yml has no volume for the Matrix CI tenant's folder: a bind mount of a missing host folder keeps the job from starting, and
+// the runner's own configuration mounts it; env-tests.sh finds the tenant by the path /etc/shale-test/ci (#1103)
 #[test]
-fn chat_560_the_env_tests_job_keeps_the_matrix_tenants_folder() {
+fn chat_560_the_env_tests_job_mounts_no_matrix_tenant_folder_the_script_finds_it_by_path() {
     let (_, text) = workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "ci.yml").expect("ci.yml");
     let wf: Value = serde_yaml::from_str(&text).unwrap();
     let job = jobs(&wf).into_iter().find(|(n, _)| n == "env-tests").expect("job env-tests").1;
     let volumes: Vec<&str> = get(get(job, "container").expect("container"), "volumes").and_then(Value::as_sequence).expect("volumes").iter().filter_map(Value::as_str).collect();
-    let mount = volumes.iter().find(|v| v.ends_with(":/etc/shale-test/ci")).expect("no volume at /etc/shale-test/ci");
-    assert!(mount.starts_with("/srv/data/deployments/forgejo-runner/cache/shale/"), "{mount}: the runner allows only its cache folder");
-    assert!(!mount.ends_with(":ro"), "{mount} must be writable: the seeding writes there");
+    assert!(!volumes.iter().any(|v| v.contains("/etc/shale-test") || v.contains("matrix")), "a new host folder in `volumes` must exist before the job starts: {volumes:?}");
+    let script = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".forgejo/scripts/env-tests.sh")).unwrap();
+    for path in ["$etc_dir/ci/matrix-env.env", "$etc_dir/ci/state", "$etc_dir/ci/seed"] {
+        assert!(script.contains(path), "env-tests.sh does not look at {path}");
+    }
 }

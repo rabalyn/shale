@@ -160,8 +160,8 @@ matrix_lock_drop() {
 # say SKIPPED. The file that was sourced is left in $sourced_file: the seeding tool the tests start must read the same files,
 # not its default under ~/.config (#975).
 # THE CI TENANT (#1103): accounts of its own (alice-ci, bob-ci, carol-ci), so no device is shared with a machine that seeded the
-# stack for itself. Everything of it is in one kept read-write folder that ci.yml mounts as `<etc>/ci`, at a path that clashes with
-# nothing of the runner's own mounts, so the job starts with the runner as it was and as it will be, in either order: its accounts
+# stack for itself. Everything of it is in one kept read-write folder that the runner's own configuration mounts as `<etc>/ci` (not ci.yml: a
+# volume with a missing host folder keeps the job from starting), so the job starts with the runner as it was and as it will be, in either order: its accounts
 # file `<etc>/ci/matrix-env.env`, its saved sessions `<etc>/ci/state` (SHALE_MATRIX_TEST_STATE_DIR, the tool's --state-dir), its
 # manifest and recovery key `<etc>/ci/seed`. The tenant is used only when it is seeded (the three are there); with the runner as it
 # was the folder is empty and the settings are the old ones (`<etc>/matrix-env.env` and `<etc>/seed`, or HOME). The paths inside a
