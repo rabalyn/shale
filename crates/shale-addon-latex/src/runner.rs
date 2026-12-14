@@ -44,6 +44,10 @@ pub const KEEP_ENV: [&str; 22] = [
 /// How many of the last output lines a run keeps (for the tail of a failure).
 const KEEP_LINES: usize = 400;
 
+/// How often a program whose pipes are closed is asked whether it has ended. A program closes its pipes as it exits, a moment before it can be waited for: a long pause here is
+/// added to every run of LuaLaTeX and biber of a compile (20 ms each made the compile of the test document 0.1 s slower than in the host, #1239).
+const EXIT_POLL: Duration = Duration::from_millis(1);
+
 /// How long to keep reading what a finished program left in its pipes.
 const DRAIN: Duration = Duration::from_secs(2);
 
@@ -168,7 +172,7 @@ impl Programs for StdPrograms {
                     break;
                 }
                 // both pipes are closed but the program lives on: wait for it
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(EXIT_POLL);
             }
             // a grandchild that keeps a pipe open must not hold us for ever
             if ended_at.is_some_and(|t| t.elapsed() > DRAIN) {

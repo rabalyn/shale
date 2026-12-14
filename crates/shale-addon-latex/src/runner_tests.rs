@@ -100,3 +100,15 @@ fn ext_277_only_a_plain_name_of_a_program_in_the_tex_folder_is_started() {
     assert!(programs.run("nosuchprogram", &[], &d, &[], Duration::from_secs(5), &AtomicBool::new(false)).is_err(), "a program that is not in the folder is not looked for elsewhere");
     assert!(programs.run("lualatex", &[], &d, &[], Duration::from_secs(5), &AtomicBool::new(false)).unwrap().success());
 }
+
+// spec: EXT-277
+#[test]
+fn ext_277_a_program_that_closes_its_pipes_is_waited_for_until_it_ends() {
+    // the exit code comes after the pipes are closed, once at once and once after the program has gone on for a while
+    let (d, programs) = bin("closed-pipes", "lualatex", "exec >&- 2>&-\nif [ \"$1\" = slow ]; then sleep 0.3; exit 4; fi\nexit 3");
+    let cancel = AtomicBool::new(false);
+    let at_once = programs.run("lualatex", &args(&["quick"]), &d.join("bin"), &[], Duration::from_secs(60), &cancel).unwrap();
+    assert_eq!(at_once.ending, RanEnding::Exited(Some(3)));
+    let later = programs.run("lualatex", &args(&["slow"]), &d.join("bin"), &[], Duration::from_secs(60), &cancel).unwrap();
+    assert_eq!(later.ending, RanEnding::Exited(Some(4)));
+}

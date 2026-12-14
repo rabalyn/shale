@@ -78,7 +78,8 @@ mod options {
         // the cache folder is all of TEXMFCACHE, TEXMFSYSVAR and TEXMFVAR; the stand-in of luaotfload-tool makes the database there and counts its starts
         let at = |name: &str| f.dir.join(name).display().to_string();
         let line = [at("r"), at("h"), at("l"), cache.display().to_string(), cache.display().to_string(), at("c"), at("sc"), at("auto"), cache.display().to_string()].join("|");
-        script(&f.dir.join("bin"), "kpsewhich", &format!("echo '{line}'"));
+        let asked = f.state().join("kpsewhich-calls");
+        script(&f.dir.join("bin"), "kpsewhich", &format!("echo x >> '{}'\necho '{line}'", asked.display()));
         let database = cache.join("luatex-cache").join("generic").join("names");
         script(&f.dir.join("bin"), "luaotfload-tool", &format!("echo \"$@\" >> '{}'\nmkdir -p '{d}'\necho db > '{d}/luaotfload-names.luc'", calls.display(), d = database.display()));
         let work = f.dir.join("work");
@@ -90,6 +91,8 @@ mod options {
         // once it is there nothing is started again
         assert!(ensure_font_names(&f.engine(), &work, None));
         assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 1);
+        // and where the TeX keeps its files is asked of kpsewhich once for the session, not by every compile
+        assert_eq!(std::fs::read_to_string(&asked).unwrap().lines().count(), 1, "kpsewhich was started once for two calls");
         // a TeX that names no cache folder has none to keep a database in: nothing is built, and the answer is no
         let none = Fake::new("font-names-none");
         none.lualatex();

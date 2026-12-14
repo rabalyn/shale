@@ -164,12 +164,30 @@ fn font_names_cache(engine: &Engine, work: &Path, sources: &[PathBuf], cancel: O
     shared_cache(sources)
 }
 
+/// [`trees`] of the TeX of `engine`, asked of `kpsewhich` once for the session: where a TeX keeps its files does not change while Shale runs, and every compile asks for the
+/// database again (a start of `kpsewhich` each). An answer that names nothing is not kept, so a TeX that could not be asked is asked again.
+fn known_trees(engine: &Engine, work: &Path) -> Vec<(&'static str, Vec<PathBuf>)> {
+    type Asked = std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<(&'static str, Vec<PathBuf>)>>>;
+    static ASKED: std::sync::OnceLock<Asked> = std::sync::OnceLock::new();
+    let asked = ASKED.get_or_init(Default::default);
+    if let Some(known) = asked.lock().ok().and_then(|m| m.get(&engine.bin_dir).cloned()) {
+        return known;
+    }
+    let found = trees(engine, work);
+    if found.iter().any(|(_, folders)| !folders.is_empty()) {
+        if let Ok(mut m) = asked.lock() {
+            m.insert(engine.bin_dir.clone(), found.clone());
+        }
+    }
+    found
+}
+
 /// Make sure that the TeX `engine` has its font names database (EXT-280): the compile of the LaTeX add-on's helper cannot write the shared TeX tree (its sandbox keeps it read-only,
 /// EXT-269), so the host builds the database where it can, before the first compile and after an install or an update of the managed TeX Live, and the helper copies what is there
 /// (`confine::prepare` of the add-on). Cheap when the database is there (`kpsewhich` and a look at the cache folders); builds it otherwise, which takes minutes, so call it from a job.
 /// `work` is a folder the programs may write. Whether the database is there afterwards: a TeX with no cache folder to name, or a failed build, leaves the compile to build a private
 /// one (slower, and the same result).
 pub(crate) fn ensure_font_names(engine: &Engine, work: &Path, cancel: Option<&std::sync::atomic::AtomicBool>) -> bool {
-    let sources = cache_folders(&trees(engine, work));
+    let sources = cache_folders(&known_trees(engine, work));
     font_names_cache(engine, work, &sources, cancel).is_some()
 }
