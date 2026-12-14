@@ -58,7 +58,7 @@ pub(super) fn typing_at(text: &str, cursor: usize) -> Option<Typing> {
         return None;
     }
     match line.find(':') {
-        None => is_key(line).then(|| Typing { start: cursor - line.len(), typed: line.to_string(), spot: Spot::Key }),
+        None => (line.is_empty() || is_key(line)).then(|| Typing { start: cursor - line.len(), typed: line.to_string(), spot: Spot::Key }),
         Some(colon) => {
             let (key, after) = (&line[..colon], &line[colon + 1..]);
             if !is_key(key) || !after.starts_with([' ', '\t']) {

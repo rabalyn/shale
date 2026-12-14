@@ -122,3 +122,56 @@ fn edit_310_the_lists_open_in_insert_mode_of_vim_lite_and_not_in_normal_mode() {
     h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
     assert_eq!(text, "---\norder: [Intro");
 }
+
+// spec: EDIT-310
+#[test]
+fn edit_310_an_empty_line_opens_the_list_of_names_and_typing_filters_it() {
+    let (mut ed, mut h, v, _d, rel) = setup("empty-key");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\nstatus: x\n".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    let all = ed.assist.front.open_labels();
+    assert!(all.len() > 10, "every name, more than fit in the popup: {all:?}");
+    assert!(!all.contains(&"status".to_string()), "the note has it");
+    assert!(all.contains(&"latex-template".to_string()));
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("ltp".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    let found = ed.assist.front.open_labels();
+    assert!(found.len() < all.len() && found.contains(&"latex-template".to_string()), "{found:?}");
+}
+
+// spec: EDIT-310
+#[test]
+fn edit_310_enter_on_an_untouched_empty_line_is_a_new_line_and_after_an_arrow_it_picks() {
+    let (mut ed, mut h, v, _d, rel) = setup("empty-enter");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\n".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    let all = ed.assist.front.open_labels();
+    assert!(!all.is_empty());
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
+    assert_eq!(text, "---\n\n", "nothing was chosen: Enter writes");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(ed.assist.front.is_open(), "the list is there on the next line");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::ArrowDown)]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
+    assert_eq!(text, format!("---\n\n{}: ", all[1]), "the entry chosen with the arrow");
+}
+
+// spec: EDIT-310
+#[test]
+fn edit_310_esc_keeps_the_list_closed_on_that_line() {
+    let (mut ed, mut h, v, _d, rel) = setup("empty-esc");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\n".into())]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(ed.assist.front.is_open());
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Escape)]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(!ed.assist.front.is_open(), "Esc closes it");
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    assert!(!ed.assist.front.is_open(), "and it stays closed on that line");
+}
