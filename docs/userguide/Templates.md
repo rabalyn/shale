@@ -100,9 +100,9 @@ In `templates/notes/Examples/` (the group **Examples** of **New note from templa
 - **Person** (capture key `p`): a person note with the properties of a contact left empty. Its folder rule is `Addressbook`,
   the vault's first address book, so Ctrl+N in that folder makes a person.
 - **Meeting** (key `m`): it asks which calendar event the meeting is (`{{event:…}}`, see below) and fills the title, the place
-  and the date as properties, the title as the heading, a callout with the time and the place, the attendees with their replies, the agenda, the notes
+  and the date as properties, the title as the heading, a callout titled with the time and the place under it, the attendees with their replies, the agenda, the notes
   (with the description of the event), decisions and action items. It is made in `Meetings`, named by the date and the title of
-  the event; with "No event" the name is the date and "Meeting" and the lists are empty.
+  the event; with "No event" the name is the date and "Meeting", the heading and the title property are "Meeting", and the lists are empty.
 - **Daily** (folder `Journal/Daily`, named by the date): Plan, Log and Done. **Journal entry** (key `j`) adds a line with the
   time to today's entry of the daily note.
 - **Weekly** (folder `Journal/Weekly`, named like `2026-W53` by `{{date:GGGG}}-W{{date:WW}}`): the range of the week under

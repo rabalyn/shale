@@ -706,9 +706,9 @@ fn tpl_092_a_capture_into_a_new_note_keeps_its_properties_as_before() {
     assert!(front.contains("tags: [meeting]") && body.contains("Notes"), "{front:?} {body:?}");
 }
 
-// spec: TPL-093
+// spec: TPL-095
 #[test]
-fn tpl_093_a_new_note_capture_hides_its_front_matter_and_writes_it_unchanged_in_front_of_the_text() {
+fn tpl_095_a_new_note_capture_hides_its_front_matter_and_writes_it_unchanged_in_front_of_the_text() {
     let mut w = W::new("hidden-front", &[("templates/notes/Meeting.md", NEW_WITH_PROPS)]);
     w.capture("n", &["Standup"]);
     w.type_text(" typed");
