@@ -30,6 +30,7 @@ pub enum Pane {
     Calendar,
     Feeds,
     Chat,
+    Forge,
 }
 
 /// What the sidebar knows about a source.
@@ -111,6 +112,18 @@ pub fn builtin() -> Registry<SidebarSourceDesc> {
             shows: |v| v.is_chat(),
             pane: Pane::Chat,
         },
+        SidebarSourceDesc {
+            key: core("forge"),
+            icon: Icon::Forge,
+            name: "Forges",
+            tip: "Forges: browse the issues, pull requests, commits and CI runs of your GitHub, Gitea, Forgejo and GitLab accounts",
+            movable: true,
+            hidden_by_default: true,
+            after: "chat",
+            view: || View::forge(None),
+            shows: |v| v.is_forge(),
+            pane: Pane::Forge,
+        },
     ];
     for src in all {
         register(&mut reg, src).expect("the built-in sources do not clash");
@@ -154,6 +167,8 @@ impl SidebarSource {
     pub const SOCIAL: SidebarSource = SidebarSource(2);
     /// the Matrix chat (CHAT-109)
     pub const CHAT: SidebarSource = SidebarSource(3);
+    /// the forge accounts' issues, pull requests, commits and runs (FRG-132); hidden until an account is added
+    pub const FORGE: SidebarSource = SidebarSource(4);
 
     /// The source of a key.
     pub fn of_key(key: &Key) -> Option<SidebarSource> {

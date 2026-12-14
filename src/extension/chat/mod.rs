@@ -46,7 +46,6 @@ mod timeline;
 
 pub use index::rooms_index_changes;
 pub use link::{accounts_root, start};
-#[cfg(test)]
 pub(crate) use source::ChatLink;
 
 /// The id of the Matrix add-on (the one chat add-on that is handed its own session, EXT-171).

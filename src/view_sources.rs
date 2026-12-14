@@ -78,6 +78,7 @@ impl ViewSource {
     pub const MAIL: ViewSource = ViewSource(1);
     pub const SOCIAL: ViewSource = ViewSource(2);
     pub const CHAT: ViewSource = ViewSource(3);
+    pub const FORGE: ViewSource = ViewSource(4);
 
     /// The view of a key.
     pub fn of_key(key: &Key) -> Option<ViewSource> {

@@ -5,6 +5,7 @@
 use super::{register, SourceView, ViewSource, ViewSourceDesc};
 use crate::app::{ShaleApp, View};
 use crate::chat::ChatRef;
+use crate::forge::ForgeRef;
 use crate::registry::{Key, Payload, Registry};
 use crate::social::FeedRef;
 use crate::vault_state::{SavedCalendar, SavedTab};
@@ -68,6 +69,18 @@ pub fn registry() -> Registry<ViewSourceDesc> {
             main_keys: None,
             own_pane_keys: false,
         },
+        // the issues, pull requests, commits and runs of a repository of a forge account (FRG-133); the tab is not saved (the list is asked for again), and `j`
+        // and `k` are its keys, not the editor's (FRG-134)
+        ViewSourceDesc {
+            key: core("forge"),
+            title: |_, v| crate::forge::view::title(v.state.get::<ForgeRef>()),
+            draw: |app, ui, v| app.forge_view(ui, v.state.get::<ForgeRef>().cloned()),
+            area: no_area,
+            saved: |_, _| None,
+            vim_normal: false,
+            main_keys: None,
+            own_pane_keys: false,
+        },
     ];
     for desc in all {
         register(&mut reg, desc).expect("the built-in views do not clash");
@@ -119,6 +132,16 @@ impl View {
     /// Matrix chat: the room of this tab (none: not chosen yet, the rooms are listed)
     pub fn chat(room: Option<ChatRef>) -> View {
         View::source(ViewSource::CHAT, room.map_or_else(Payload::none, Payload::new))
+    }
+
+    /// Forge accounts: the list of this tab (none: not chosen yet)
+    pub fn forge(list: Option<ForgeRef>) -> View {
+        View::source(ViewSource::FORGE, list.map_or_else(Payload::none, Payload::new))
+    }
+
+    /// A forge view, whether or not it names a list.
+    pub fn is_forge(&self) -> bool {
+        self.is_source(ViewSource::FORGE)
     }
 
     pub fn is_calendar(&self) -> bool {

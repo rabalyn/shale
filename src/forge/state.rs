@@ -1,0 +1,438 @@
+//! [`ForgeState`], the one sub-state of the window for the forges (FRG-130, FRG-132 to FRG-136): the accounts, the lists and details that the source delivered,
+//! what was asked of it and what is still on its way, what the tabs show, and the keys on screen that the source is told (`forge/view`).
+//!
+//! Nothing here waits: a command is handed to the source and its answer comes by [`ForgeState::tick`] in a later frame; a request that is in flight is not made
+//! twice; what arrived stays and is shown while a refresh is on its way (stale while revalidate, FRG-134). Every one-line field of what comes in is cleaned at the
+//! door ([`text::line`]), so no view has to remember to.
+
+use super::text;
+use super::*;
+use eframe::egui;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+/// The most lists and details the window keeps (a source cannot fill the memory).
+const MAX_KEPT: usize = 300;
+/// The most comments the window keeps of one item.
+const MAX_COMMENTS: usize = 2000;
+/// The most repositories of an account the window keeps.
+const MAX_REPOS: usize = 2000;
+/// The most followed repositories of an account that the sidebar shows when the settings name none.
+const FOLLOWED_FALLBACK: usize = 6;
+
+/// What the window holds of one account.
+#[derive(Clone, Debug)]
+pub struct AccountRt {
+    pub entry: AccountEntry,
+    pub repos: Vec<Repo>,
+}
+
+impl AccountRt {
+    /// The repositories the sidebar shows under the account: the ones the settings follow, or the first ones the account has.
+    pub fn followed(&self) -> Vec<String> {
+        if self.entry.repos.is_empty() {
+            self.repos.iter().take(FOLLOWED_FALLBACK).map(|r| r.full_name.clone()).collect()
+        } else {
+            self.entry.repos.clone()
+        }
+    }
+
+    pub fn repo(&self, name: &str) -> Option<&Repo> {
+        self.repos.iter().find(|r| r.full_name == name)
+    }
+}
+
+/// A page of a list as it arrived.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListData {
+    pub items: Vec<Item>,
+    pub next_page: Option<u32>,
+    pub total: Option<u64>,
+    /// The data was older than its time to live when it was served, and a refresh is on its way.
+    pub stale: bool,
+    /// Seconds since 1970 when the helper got it from the forge; 0: not known.
+    pub fetched: i64,
+}
+
+/// An item as it arrived, with the comments loaded so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetailData {
+    pub detail: Detail,
+    pub comments: Vec<Comment>,
+    pub next_page: Option<u32>,
+    pub stale: bool,
+    pub fetched: i64,
+    /// A page of comments was asked for and has not come.
+    pub more_asked: bool,
+}
+
+/// What one tab remembers: the chips and the page of its list, the text of the filter box, the row the keys are on and the scroll.
+#[derive(Clone, Debug, Default)]
+pub struct ListUi {
+    pub filter: Filter,
+    pub page: u32,
+    /// The text of the filter box: it filters the rows of the page at once; Enter asks the server (the filter's `query`).
+    pub text: String,
+    /// The index of the row `j` and `k` are on, in the rows that the filter box leaves.
+    pub cursor: usize,
+    /// The id of the item the detail pane shows.
+    pub sel: Option<String>,
+    /// The scroll offset to set in the next frame (a key moved the cursor out of the view).
+    pub scroll_to: Option<f32>,
+    /// The scroll offset and the height of the viewport in the last frame.
+    pub offset: f32,
+    pub viewport: f32,
+    /// Enter was pressed: the row of the cursor opens in the detail pane.
+    pub open_cursor: bool,
+}
+
+impl ListUi {
+    pub fn page(&self) -> u32 {
+        self.page.max(1)
+    }
+}
+
+/// The state of the forges in the window.
+pub struct ForgeState {
+    source: Option<Box<dyn ForgeSource>>,
+    pub accounts: Vec<AccountRt>,
+    pub lists: HashMap<ListKey, ListData>,
+    pub details: HashMap<ItemKey, DetailData>,
+    /// The state of the latest run of a repository, by account and repository (the red marker of the sidebar).
+    pub ci: HashMap<(String, String), Ci>,
+    /// The requests in flight, by their text (a request is not made twice).
+    asked: HashSet<String>,
+    /// Why a request failed, by its text; a new answer or a refresh clears it.
+    pub failed: HashMap<String, String>,
+    pub ui: HashMap<ForgeRef, ListUi>,
+    /// The controls drawn in the last frame, by name (the UI tests find them here).
+    pub rects: Vec<(String, eframe::egui::Rect)>,
+    /// Seconds since 1970, set by the window every frame (a test sets it: nothing here reads the clock).
+    pub now: i64,
+    /// The helper runs; false: the views say "not running" and show what they have.
+    pub running: bool,
+    /// The note under the views when the forge add-on cannot be used.
+    pub addon_note: Option<AddonNote>,
+    /// Words for the window's toasts.
+    pub messages: Vec<String>,
+    /// The keys drawn in this frame; the next [`ForgeState::tick`] tells the source when they differ from the ones it knows.
+    visible: Vec<String>,
+    last_view: Vec<String>,
+    /// The made-up accounts and source (`--view forge`): the settings' accounts are not read.
+    pub demo: bool,
+    /// An account was seen once: the icon of the Forges section came to the ribbon then, and a person who took it off does not get it back.
+    pub accounts_seen: bool,
+    ctx: Arc<Mutex<Option<egui::Context>>>,
+}
+
+/// The text of a request, which is its identity while it is in flight.
+fn req_id(cmd: &ForgeCommand) -> String {
+    format!("{cmd:?}")
+}
+
+/// Whether the keys the source says changed (`changed`, EXT-304) cover `own`: the key itself, a list prefix that ends in a slash, or (for a list) one of its items.
+fn affects(changed: &str, own: &str, own_is_list: bool) -> bool {
+    own == changed || (changed.ends_with('/') && own.starts_with(changed)) || (own_is_list && changed.starts_with(own))
+}
+
+fn clean_item(item: &mut Item) {
+    item.id = text::line(&item.id).chars().take(128).collect();
+    item.title = text::line(&item.title);
+    item.author = text::line(&item.author);
+    item.head = text::line(&item.head);
+    item.assignees = item.assignees.iter().map(|a| text::line(a)).collect();
+    for l in &mut item.labels {
+        l.name = text::line(&l.name);
+    }
+}
+
+fn clean_comment(c: &mut Comment) {
+    c.author = text::line(&c.author);
+    c.id = text::line(&c.id);
+}
+
+impl Default for ForgeState {
+    fn default() -> ForgeState {
+        ForgeState::new()
+    }
+}
+
+impl ForgeState {
+    pub fn new() -> ForgeState {
+        ForgeState {
+            source: None,
+            accounts: Vec::new(),
+            lists: HashMap::new(),
+            details: HashMap::new(),
+            ci: HashMap::new(),
+            asked: HashSet::new(),
+            failed: HashMap::new(),
+            ui: HashMap::new(),
+            rects: Vec::new(),
+            now: 0,
+            running: true,
+            addon_note: None,
+            messages: Vec::new(),
+            visible: Vec::new(),
+            last_view: Vec::new(),
+            demo: false,
+            accounts_seen: false,
+            ctx: Arc::default(),
+        }
+    }
+
+    /// Gives the window its source: the made-up one, or the add-on's (`extension::forge`). A new source forgets what was asked of the old one.
+    pub fn set_source(&mut self, source: Box<dyn ForgeSource>) {
+        self.source = Some(source);
+        self.asked.clear();
+        self.last_view.clear();
+    }
+
+    /// The window's context: the waker of the sources repaints it.
+    pub fn set_ctx(&self, ctx: &egui::Context) {
+        *self.ctx.lock().unwrap_or_else(|e| e.into_inner()) = Some(ctx.clone());
+    }
+
+    /// What a source calls when it has an update ready: the window draws a frame.
+    pub fn waker(&self) -> Waker {
+        let cell = self.ctx.clone();
+        Arc::new(move || {
+            if let Some(c) = cell.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                c.request_repaint();
+            }
+        })
+    }
+
+    /// Whether a request is on its way: the window looks again soon, whether or not the source wakes it.
+    pub fn waiting(&self) -> bool {
+        !self.asked.is_empty()
+    }
+
+    pub fn has_source(&self) -> bool {
+        self.source.is_some()
+    }
+
+    pub fn account(&self, id: &str) -> Option<&AccountRt> {
+        self.accounts.iter().find(|a| a.entry.id == id)
+    }
+
+    /// Makes the accounts match the settings: a new entry is added, a removed one is dropped with everything held of it (FRG-010), and the order is the settings'.
+    pub fn sync_accounts(&mut self, entries: &[AccountEntry]) {
+        let gone: Vec<String> = self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)).map(|a| a.entry.id.clone()).collect();
+        for id in &gone {
+            self.lists.retain(|k, _| k.r.account != *id);
+            self.details.retain(|k, _| k.r.account != *id);
+            self.ci.retain(|k, _| k.0 != *id);
+            self.ui.retain(|r, _| r.account != *id);
+        }
+        self.accounts.retain(|a| !gone.contains(&a.entry.id));
+        for e in entries {
+            match self.accounts.iter_mut().find(|a| a.entry.id == e.id) {
+                Some(a) => a.entry = e.clone(),
+                None => self.accounts.push(AccountRt { entry: e.clone(), repos: Vec::new() }),
+            }
+        }
+        self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
+    }
+
+    fn send(&mut self, cmd: ForgeCommand) {
+        if let Some(s) = self.source.as_mut() {
+            s.command(cmd);
+        }
+    }
+
+    /// Asks the source unless the same request is in flight or failed (a failed one is asked again by the person: Try again, Refresh).
+    fn ask(&mut self, cmd: ForgeCommand) {
+        let id = req_id(&cmd);
+        if !self.failed.contains_key(&id) && self.asked.insert(id) {
+            self.send(cmd);
+        }
+    }
+
+    /// The repositories of an account, once (the sidebar shows them).
+    pub fn want_repos(&mut self, account: &str) {
+        if self.account(account).is_some_and(|a| a.repos.is_empty()) {
+            self.ask(ForgeCommand::Repos { account: account.into(), page: 1 });
+        }
+    }
+
+    pub fn want_list(&mut self, key: &ListKey) {
+        if !self.lists.contains_key(key) {
+            self.ask(ForgeCommand::List(key.clone()));
+        }
+    }
+
+    pub fn want_detail(&mut self, key: &ItemKey) {
+        if !self.details.contains_key(key) {
+            self.ask(ForgeCommand::Item(key.clone()));
+        }
+    }
+
+    /// The state of the latest run of a repository, once (the sidebar's marker).
+    pub fn want_runs(&mut self, account: &str, repo: &str) {
+        if !self.ci.contains_key(&(account.to_string(), repo.to_string())) {
+            self.ask(ForgeCommand::Runs { account: account.into(), repo: repo.into() });
+        }
+    }
+
+    /// Asks again for a list (the refresh button); what is held stays on screen until the answer comes.
+    pub fn refresh_list(&mut self, key: &ListKey) {
+        let cmd = ForgeCommand::List(key.clone());
+        self.failed.remove(&req_id(&cmd));
+        self.asked.remove(&req_id(&cmd));
+        self.ask(cmd);
+    }
+
+    /// Asks again for an item and its first comments.
+    pub fn refresh_item(&mut self, key: &ItemKey) {
+        let cmd = ForgeCommand::Item(key.clone());
+        self.failed.remove(&req_id(&cmd));
+        self.asked.remove(&req_id(&cmd));
+        self.ask(cmd);
+    }
+
+    /// Asks for the next page of the comments of an item (FRG-136).
+    pub fn more_comments(&mut self, key: &ItemKey) {
+        let Some(d) = self.details.get_mut(key) else { return };
+        let Some(page) = d.next_page.filter(|_| !d.more_asked) else { return };
+        d.more_asked = true;
+        self.send(ForgeCommand::Comments { key: key.clone(), page });
+    }
+
+    /// Why a request failed, in words, when it did and nothing newer came.
+    pub fn failure(&self, cmd: &ForgeCommand) -> Option<&str> {
+        self.failed.get(&req_id(cmd)).map(String::as_str)
+    }
+
+    /// The tab of `r`: its memory, made when it is first drawn (the number of tabs is capped).
+    pub fn ui_of(&mut self, r: &ForgeRef) -> &mut ListUi {
+        if !self.ui.contains_key(r) && self.ui.len() >= MAX_KEPT {
+            self.ui.clear();
+        }
+        self.ui.entry(r.clone()).or_default()
+    }
+
+    /// A key that is on screen in this frame (EXT-304).
+    pub fn note_visible(&mut self, key: String) {
+        self.visible.push(key);
+    }
+
+    /// The latest CI state of a repository, once the sidebar asked for it.
+    pub fn ci_of(&self, account: &str, repo: &str) -> Ci {
+        self.ci.get(&(account.to_string(), repo.to_string())).copied().unwrap_or_default()
+    }
+
+    /// Every frame, before the views are drawn: takes what the source delivered, and tells it the keys on screen when they changed since it last heard (FRG-130,
+    /// EXT-304). Nothing waits. Returns whether anything arrived, so that the window draws another frame.
+    pub fn tick(&mut self) -> bool {
+        let updates = self.source.as_mut().map(|s| s.poll()).unwrap_or_default();
+        let any = !updates.is_empty();
+        for u in updates {
+            self.apply(u);
+        }
+        let visible = std::mem::take(&mut self.visible);
+        if visible != self.last_view {
+            self.last_view = visible.clone();
+            self.send(ForgeCommand::View { visible });
+        }
+        any
+    }
+
+    fn apply(&mut self, update: ForgeUpdate) {
+        match update {
+            ForgeUpdate::Running(on) => self.running = on,
+            ForgeUpdate::Repos { account, mut repos } => {
+                self.asked.remove(&req_id(&ForgeCommand::Repos { account: account.clone(), page: 1 }));
+                for r in &mut repos {
+                    r.full_name = text::line(&r.full_name);
+                    r.description = text::line(&r.description);
+                }
+                if let Some(a) = self.accounts.iter_mut().find(|a| a.entry.id == account) {
+                    repos.truncate(MAX_REPOS);
+                    a.repos = repos;
+                }
+            }
+            ForgeUpdate::List { key, mut items, next_page, total, stale, fetched } => {
+                let id = req_id(&ForgeCommand::List(key.clone()));
+                self.asked.remove(&id);
+                self.failed.remove(&id);
+                items.iter_mut().for_each(clean_item);
+                put_capped(&mut self.lists, key, ListData { items, next_page, total, stale, fetched }, MAX_KEPT);
+            }
+            ForgeUpdate::Item { key, mut detail, mut comments, next_page, stale, fetched } => {
+                let id = req_id(&ForgeCommand::Item(key.clone()));
+                self.asked.remove(&id);
+                self.failed.remove(&id);
+                clean_item(&mut detail.item);
+                detail.milestone = text::line(&detail.milestone);
+                detail.checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
+                comments.iter_mut().for_each(clean_comment);
+                comments.truncate(MAX_COMMENTS);
+                put_capped(&mut self.details, key, DetailData { detail: *detail, comments, next_page, stale, fetched, more_asked: false }, MAX_KEPT);
+            }
+            ForgeUpdate::Comments { key, comments, next_page } => {
+                if let Some(d) = self.details.get_mut(&key) {
+                    for mut c in comments {
+                        clean_comment(&mut c);
+                        if d.comments.len() < MAX_COMMENTS && !d.comments.iter().any(|o| o.id == c.id) {
+                            d.comments.push(c);
+                        }
+                    }
+                    d.next_page = next_page;
+                    d.more_asked = false;
+                }
+            }
+            ForgeUpdate::Runs { account, repo, items } => {
+                self.asked.remove(&req_id(&ForgeCommand::Runs { account: account.clone(), repo: repo.clone() }));
+                let state = items.first().map_or(Ci::None, |i| i.ci);
+                self.ci.insert((account, repo), state);
+            }
+            ForgeUpdate::Changed { account, keys } => self.changed(&account, &keys),
+            ForgeUpdate::Failed { what, why } => self.fail(what, text::line(&why)),
+        }
+    }
+
+    /// The source refreshed what it holds under `keys`: what a tab shows of it is asked for again; what no tab shows is dropped, so that it is asked for when shown.
+    fn changed(&mut self, account: &str, keys: &[String]) {
+        let covered = |own: &str, is_list: bool| keys.iter().any(|k| affects(k, own, is_list));
+        let lists: Vec<ListKey> = self.lists.keys().filter(|k| k.r.account == account && covered(&k.r.list_key(), true)).cloned().collect();
+        for k in lists {
+            if self.ui.get(&k.r).is_some_and(|u| u.filter == k.filter && u.page() == k.page) {
+                self.refresh_list(&k);
+            } else {
+                self.lists.remove(&k);
+            }
+        }
+        let details: Vec<ItemKey> = self.details.keys().filter(|k| k.r.account == account && covered(&k.r.item_key(&k.id), false)).cloned().collect();
+        for k in details {
+            if self.ui.get(&k.r).is_some_and(|u| u.sel.as_deref() == Some(k.id.as_str())) {
+                self.refresh_item(&k);
+            } else {
+                self.details.remove(&k);
+            }
+        }
+    }
+
+    fn fail(&mut self, what: Failed, why: String) {
+        let cmd = match what {
+            Failed::Repos(account) => ForgeCommand::Repos { account, page: 1 },
+            Failed::List(key) => ForgeCommand::List(key),
+            Failed::Item(key) => ForgeCommand::Item(key),
+            Failed::Runs { account, repo } => {
+                // (a repository whose runs cannot be read has no marker: it is not asked again and again)
+                self.ci.entry((account.clone(), repo.clone())).or_default();
+                ForgeCommand::Runs { account, repo }
+            }
+            Failed::Comments(key) => {
+                if let Some(d) = self.details.get_mut(&key) {
+                    d.more_asked = false;
+                }
+                self.messages.push(why);
+                return;
+            }
+        };
+        let id = req_id(&cmd);
+        self.asked.remove(&id);
+        self.failed.insert(id, why);
+    }
+}

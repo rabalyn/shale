@@ -37,12 +37,17 @@ pub(crate) fn slow_answer(method: &str, took: Duration) -> Option<String> {
 }
 
 /// The protocol versions the host lists: 1.0 always, and 1.1 and 1.2 beside it when it offers a feature of the chat additions (EXT-162), which count only
-/// when both sides negotiated 1.2 (`ChatSupport::of`). An add-on that has none of them negotiates exactly what it did before.
+/// when both sides negotiated 1.2 (`ChatSupport::of`), and 1.3 as well when it offers the forge (EXT-300, `ForgeSupport::of`). An add-on that has none of them
+/// negotiates exactly what it did before, and a 1.2 peer keeps working with a host that lists 1.3 (the highest version both list is agreed).
 fn versions_for(features: &[String]) -> Vec<ProtocolVersion> {
-    let chat = features.iter().any(|f| feature::V1_2.contains(&f.as_str()));
+    let forge = features.iter().any(|f| feature::V1_3.contains(&f.as_str()));
+    let chat = forge || features.iter().any(|f| feature::V1_2.contains(&f.as_str()));
     let mut versions = vec![ProtocolVersion::CURRENT];
     if chat {
         versions.extend([ProtocolVersion::new(1, 1), ProtocolVersion::V1_2]);
+    }
+    if forge {
+        versions.push(ProtocolVersion::V1_3);
     }
     versions
 }
@@ -620,6 +625,10 @@ impl Supervisor {
         if agreed.version < ProtocolVersion::V1_2 {
             agreed.features.retain(|f| !feature::V1_2.contains(&f.as_str()));
         }
+        // the forge features count only when both sides speak 1.3 (EXT-300)
+        if agreed.version < ProtocolVersion::V1_3 {
+            agreed.features.retain(|f| !feature::V1_3.contains(&f.as_str()));
+        }
         if let Some(net) = &self.cfg.net {
             net.set_large_answers(agreed.has(shale_source_protocol::feature::HTTP_READ));
         }
@@ -700,5 +709,28 @@ impl Supervisor {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod forge_versions_tests {
+    use super::*;
+
+    fn versions(features: &[&str]) -> Vec<ProtocolVersion> {
+        versions_for(&features.iter().map(|f| (*f).to_string()).collect::<Vec<_>>())
+    }
+
+    // spec: FRG-130
+    #[test]
+    fn frg_130_the_host_lists_1_3_only_with_the_forge_feature_and_a_1_2_peer_still_agrees_on_1_2() {
+        assert_eq!(versions(&[]), [ProtocolVersion::CURRENT]);
+        assert_eq!(versions(&[feature::CHAT_TIMELINE]), [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], "the chat features list 1.1 and 1.2, as before");
+        let forge = versions(&[feature::FORGE]);
+        assert_eq!(forge, [ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2, ProtocolVersion::V1_3]);
+        let ours = Hello::new(forge, &[]);
+        let chat_peer = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], &[]);
+        assert_eq!(negotiate(&ours, &chat_peer).unwrap().version, ProtocolVersion::V1_2, "a peer of 1.2 keeps working");
+        let forge_peer = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::V1_3], &[]);
+        assert_eq!(negotiate(&ours, &forge_peer).unwrap().version, ProtocolVersion::V1_3);
     }
 }

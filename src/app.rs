@@ -327,6 +327,7 @@ mod chat_archive_tests;
 #[cfg(test)]
 mod chat_tests;
 mod event_people;
+mod forge;
 mod idle;
 mod open_program;
 #[cfg(all(test, target_os = "linux"))]
@@ -846,6 +847,8 @@ pub struct ShaleApp {
     pub dms: crate::dms::form::DmsState,
     /// the chat view (Matrix, read-only)
     pub chat: crate::chat::state::ChatState,
+    /// the forge views (GitHub, Gitea, Forgejo, GitLab; the forge add-on, FRG-130)
+    pub forge: crate::forge::state::ForgeState,
     /// for background jobs to wake the window up when they finish
     pub(crate) ctx: Option<egui::Context>,
     /// drag and drop: where things can be dropped, what is dragged over the window, drops being read
@@ -1330,6 +1333,7 @@ impl ShaleApp {
             addon_ui: Default::default(),
             dms: Default::default(),
             chat: crate::chat::state::ChatState::new().with_real(persist),
+            forge: crate::forge::state::ForgeState::new(),
             ctx: None,
             drag: drops::DragState::default(),
             tag_learner: crate::import::tagwords::TagLearner::new(),
@@ -1494,6 +1498,8 @@ impl ShaleApp {
             }
             // Settings → Matrix with the made-up client: the accounts, a sign-in that waits for the browser
             Some("chat-settings") => self.show_chat_settings_demo(),
+            // the forge views with the made-up accounts: issues with a detail, the hostile issue, pull requests with CI, commits
+            Some(v @ ("forge" | "forge-hostile" | "forge-pulls" | "forge-commits")) => self.show_forge_demo(v),
             // Settings → Add-ons with the Zammad add-on switched on and a made-up account, as the page lists it (EXT-104)
             Some("zammad-settings") => self.show_zammad_demo(),
             // the focus timer: its widget with a timer that runs, the break overlay with a picture, and its page of the settings
@@ -4557,6 +4563,7 @@ impl ShaleApp {
         }
         self.social_tick(ui.ctx());
         self.chat_tick(ui.ctx());
+        self.forge_tick(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
         self.formula_menu_tick(ui.ctx());
