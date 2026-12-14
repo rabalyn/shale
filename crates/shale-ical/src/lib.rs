@@ -364,6 +364,18 @@ fn person_line(prop: &str, who: &str) -> String {
     }
 }
 
+/// One `ATTENDEE` line written from "Name <mail>" (CAL-049): `ATTENDEE;CN=Name;PARTSTAT=…:mailto:mail`. The reply is the one the lines the event was
+/// read from (`src`) hold for the same address (so an attendee who accepted still has, after the list was changed, the reply); else
+/// `NEEDS-ACTION`, so a reply reads as "no answer". The parts of the person are made inert as in [`person_line`] (SEC-057).
+fn attendee_line(who: &str, src: &[String]) -> String {
+    let line = person_line("ATTENDEE", who);
+    let Some(colon) = line.find(':') else { return line };
+    let mail = line[colon + 1..].trim_start_matches("mailto:").to_lowercase();
+    let known = src.iter().map(|l| split_line(l)).find(|(n, _, v)| n == "ATTENDEE" && !mail.is_empty() && v.trim().trim_start_matches("mailto:").trim_start_matches("MAILTO:").to_lowercase() == mail);
+    let partstat = known.and_then(|(_, params, _)| params.into_iter().find(|(k, _)| k == "PARTSTAT").map(|(_, v)| v)).filter(|v| !v.is_empty() && !v.contains([';', ':', ',', '"'])).unwrap_or_else(|| "NEEDS-ACTION".to_string());
+    format!("{};PARTSTAT={partstat}{}", &line[..colon], &line[colon..])
+}
+
 /// A whole iCalendar file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Calendar {
@@ -960,7 +972,7 @@ fn field_lines(field: &str, e: &Event) -> Vec<String> {
                 vec![person_line("ORGANIZER", &e.organizer)]
             }
         }
-        "ATTENDEE" => e.attendees.iter().map(|a| person_line("ATTENDEE", a)).collect(),
+        "ATTENDEE" => e.attendees.iter().map(|a| attendee_line(a, &e.src)).collect(),
         "CATEGORIES" => {
             if e.categories.is_empty() {
                 vec![]
