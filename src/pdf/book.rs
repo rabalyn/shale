@@ -6,7 +6,7 @@ use crate::markdown;
 use crate::markdown::labels::Role;
 use crate::vault::{FileKind, Vault};
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A note of a part, or a part inside it.
@@ -87,6 +87,10 @@ pub struct Line {
     pub left_out: bool,
     /// a book of its own that an enclosing book leaves out (BOOK-026): `left_out` too
     pub book: bool,
+    /// The folder the line is in and its name there, as `order:` names it (BOOK-003): what moving it in the
+    /// reading order is about (BOOK-037).
+    pub parent: PathBuf,
+    pub name: String,
 }
 
 impl Plan {
@@ -96,23 +100,25 @@ impl Plan {
         fn walk(items: &[Item], depth: usize, prefix: &str, out: &mut Vec<Line>) {
             let (mut n, mut appendices) = (0, 0);
             for item in items {
+                let (parent, name) = place(item);
+                let line = |number: Option<String>, title: &str, part: bool, left_out: bool, book: bool| Line { depth, number, title: title.to_string(), part, left_out, book, parent: parent.clone(), name: name.clone() };
                 match item {
-                    Item::Chapter(c) if c.left_out => out.push(Line { depth, number: None, title: c.title.clone(), part: false, left_out: true, book: false }),
+                    Item::Chapter(c) if c.left_out => out.push(line(None, &c.title, false, true, false)),
                     // front matter has no number, an appendix chapter a letter (PDF-033)
-                    Item::Chapter(c) if c.part == Role::Front => out.push(Line { depth, number: Some(FRONT.to_string()), title: c.title.clone(), part: false, left_out: false, book: false }),
+                    Item::Chapter(c) if c.part == Role::Front => out.push(line(Some(FRONT.to_string()), &c.title, false, false, false)),
                     Item::Chapter(c) if c.part == Role::Appendix => {
                         appendices += 1;
-                        out.push(Line { depth, number: Some(markdown::labels::letter(appendices)), title: c.title.clone(), part: false, left_out: false, book: false });
+                        out.push(line(Some(markdown::labels::letter(appendices)), &c.title, false, false, false));
                     }
                     Item::Chapter(c) => {
                         n += 1;
-                        out.push(Line { depth, number: Some(join(prefix, n)), title: c.title.clone(), part: false, left_out: false, book: false });
+                        out.push(line(Some(join(prefix, n)), &c.title, false, false, false));
                     }
-                    Item::Part(p) if p.nested == Nested::LeftOut => out.push(Line { depth, number: None, title: p.title.clone(), part: true, left_out: true, book: true }),
+                    Item::Part(p) if p.nested == Nested::LeftOut => out.push(line(None, &p.title, true, true, true)),
                     Item::Part(p) => {
                         n += 1;
                         let number = join(prefix, n);
-                        out.push(Line { depth, number: Some(number.clone()), title: p.title.clone(), part: true, left_out: false, book: false });
+                        out.push(line(Some(number.clone()), &p.title, true, false, false));
                         walk(&p.items, depth + 1, &number, out);
                     }
                 }
@@ -121,6 +127,61 @@ impl Plan {
         let mut out = Vec::new();
         walk(&self.items, 0, "", &mut out);
         out
+    }
+
+    /// The names of the items directly in the folder `parent`, in the order the plan has them (BOOK-037).
+    pub fn siblings(&self, parent: &Path) -> Vec<String> {
+        fn walk(items: &[Item], parent: &Path, out: &mut Vec<String>) {
+            for item in items {
+                let (p, name) = place(item);
+                if p == parent {
+                    out.push(name);
+                }
+                if let Item::Part(part) = item {
+                    walk(&part.items, parent, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.items, parent, &mut out);
+        out
+    }
+
+    /// The folder note of the folder `dir` of the book, even when it is not printed; none when the folder has none (BOOK-038).
+    pub fn note_of(&self, dir: &Path) -> Option<PathBuf> {
+        fn walk(items: &[Item], dir: &Path) -> Option<Option<PathBuf>> {
+            items.iter().find_map(|i| match i {
+                Item::Part(p) if p.dir == dir => Some(p.folder_note.clone()),
+                Item::Part(p) => walk(&p.items, dir),
+                Item::Chapter(_) => None,
+            })
+        }
+        if dir == self.dir {
+            self.note.clone()
+        } else {
+            walk(&self.items, dir).flatten()
+        }
+    }
+
+    /// Put the items directly in the folder `parent` in the order `names` gives (names it lacks stay behind, in
+    /// their order), as a plan made with that [`Order`] has them (BOOK-037).
+    pub fn reorder(&mut self, parent: &Path, names: &[String]) {
+        fn walk(items: &mut [Item], parent: &Path, names: &[String], book: bool) {
+            if items.first().is_some_and(|i| place(i).0 == parent) {
+                let at = |i: &Item| names.iter().position(|n| *n == place(i).1).unwrap_or(names.len());
+                items.sort_by_key(at);
+                // front matter and appendix keep their places in a book (PDF-033)
+                if book {
+                    thesis_order(items);
+                }
+            }
+            for item in items.iter_mut() {
+                if let Item::Part(p) = item {
+                    walk(&mut p.items, parent, names, p.nested == Nested::Included);
+                }
+            }
+        }
+        walk(&mut self.items, parent, names, true);
     }
 
     /// Every note that is printed, in reading order: the intro, then the parts' folder notes and the chapters.
@@ -142,6 +203,24 @@ impl Plan {
         out
     }
 }
+
+/// The folder an item is in and its name there as `order:` names it: a note's without `.md`, a folder's.
+fn place(item: &Item) -> (PathBuf, String) {
+    let (path, note) = match item {
+        Item::Chapter(c) => (c.rel.as_path(), true),
+        Item::Part(p) => (p.dir.as_path(), false),
+    };
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    (path.parent().unwrap_or(Path::new("")).to_path_buf(), if note { markdown::strip_md_ext(&name).to_string() } else { name })
+}
+
+/// A reading order that is not saved (BOOK-037): for a folder (`""` the top), the names of its notes and
+/// subfolders as `order:` writes them. A folder it has an entry for is read in that order in place of what its
+/// folder note says (BOOK-003); the others as before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Order(pub BTreeMap<PathBuf, Vec<String>>);
+
+static NO_ORDER: Order = Order(BTreeMap::new());
 
 fn join(prefix: &str, n: usize) -> String {
     if prefix.is_empty() {
@@ -237,6 +316,8 @@ struct Ctx<'a> {
     vault: &'a Vault,
     /// a subfolder that is a book of its own is printed as a part (BOOK-026) instead of left out
     include_books: bool,
+    /// the order of folders that the dialog changed and has not saved (BOOK-037)
+    order: &'a Order,
 }
 
 impl Ctx<'_> {
@@ -301,7 +382,11 @@ impl Ctx<'_> {
                 out.push(e.clone());
             }
         };
-        if let Some(note) = note {
+        if let Some(names) = self.order.0.get(dir) {
+            for name in names {
+                all.iter().filter(|e| e.name().to_lowercase() == name.to_lowercase()).for_each(|e| take(e, &mut out));
+            }
+        } else if let Some(note) = note {
             let text = self.text(note);
             let named = markdown::front_matter_values(text).into_iter().find(|(k, _)| k.eq_ignore_ascii_case("order")).map(|(_, v)| v).unwrap_or_default();
             let named: Vec<String> = named.iter().map(|n| markdown::strip_md_ext(n.trim().trim_start_matches("[[").trim_end_matches("]]").trim_end_matches('/')).to_lowercase()).filter(|n| !n.is_empty()).collect();
@@ -394,10 +479,15 @@ pub fn plan(vault: &Vault, dir: &Path) -> Result<Plan, String> {
 /// [`plan`], with `include_books`: a subfolder that is a book of its own (BOOK-026) is printed as a
 /// part of its own instead of being left out.
 pub fn plan_with(vault: &Vault, dir: &Path, include_books: bool) -> Result<Plan, String> {
+    plan_ordered(vault, dir, include_books, &NO_ORDER)
+}
+
+/// [`plan_with`] with an order that is not saved (BOOK-037) in place of the one of the folder notes.
+pub fn plan_ordered(vault: &Vault, dir: &Path, include_books: bool, order: &Order) -> Result<Plan, String> {
     if !dir.as_os_str().is_empty() && !vault.folders.iter().any(|f| f == dir) {
         return Err(format!("There is no folder “{}” in the vault", dir.display()));
     }
-    let cx = Ctx { vault, include_books };
+    let cx = Ctx { vault, include_books, order };
     let note = cx.folder_note(dir);
     let mut items = cx.items(dir, note.as_deref());
     thesis_order(&mut items);
@@ -439,7 +529,7 @@ pub struct BookNote {
 /// names a template is an ordinary note, the vault is exported from the menu of the vault (BOOK-010).
 pub fn book_of_note(vault: &Vault, rel: &Path) -> Option<BookNote> {
     let dir = rel.parent().filter(|d| !d.as_os_str().is_empty())?;
-    let cx = Ctx { vault, include_books: false };
+    let cx = Ctx { vault, include_books: false, order: &NO_ORDER };
     if cx.folder_note(dir).as_deref() != Some(rel) || !is_book_note(cx.text(rel)) {
         return None;
     }
@@ -464,7 +554,7 @@ pub struct Enclosing {
 /// above the note, below the vault's top, whose folder note is a book note (BOOK-026) and is not the
 /// note itself.
 pub fn book_of_chapter(vault: &Vault, rel: &Path) -> Option<Enclosing> {
-    let cx = Ctx { vault, include_books: false };
+    let cx = Ctx { vault, include_books: false, order: &NO_ORDER };
     let mut dir = rel.parent();
     while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
         if let Some(note) = cx.folder_note(d).filter(|n| n.as_path() != rel && is_book_note(cx.text(n))) {
@@ -484,10 +574,92 @@ pub fn book_of_chapter(vault: &Vault, rel: &Path) -> Option<Enclosing> {
 
 /// The `.bib` file the book of `dir` uses because its top note names none and the only one of the folder is picked (BOOK-027).
 pub fn picked_bibliography(vault: &Vault, dir: &Path) -> Option<PathBuf> {
-    let cx = Ctx { vault, include_books: false };
+    let cx = Ctx { vault, include_books: false, order: &NO_ORDER };
     let note = cx.folder_note(dir)?;
     let default = crate::publish_rules::rules::read_settings(&vault.root).map(|s| s.bibliography).unwrap_or_default();
     crate::bibliography::resolve::picked(vault, Some((&note, cx.text(&note))), &default)
+}
+
+/// What a note has that only a folder's note reads (BOOK-034): the reading order, the template and the
+/// bibliography of a book, its parts' kind and its title page's subtitle and picture.
+const FOLDER_NOTE_KEYS: [&str; 6] = ["order", "latex-template", "bibliography", "thesis-part", "subtitle", "logo"];
+
+/// Something the export dialog says before the export starts (BOOK-034, BOOK-035).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Warning {
+    /// The note has properties of a book but is not the note of its folder, so they are not used.
+    NotFolderNote {
+        note: PathBuf,
+        /// the note's name without `.md`
+        name: String,
+        /// the properties it has, as the dialog names them
+        keys: Vec<String>,
+    },
+    /// The note's `bibliography:` names a file the vault does not have.
+    MissingBibliography {
+        note: PathBuf,
+        file: String,
+        /// the `.bib` files of the note's folder
+        found: Vec<String>,
+    },
+}
+
+impl Warning {
+    /// The one line the dialog shows.
+    pub fn text(&self) -> String {
+        match self {
+            Warning::NotFolderNote { name, keys, .. } => {
+                let keys = keys.iter().map(|k| format!("`{k}:`")).collect::<Vec<_>>().join(", ");
+                format!("“{name}” has {keys} but isn't this folder's note, so its order and template are not used. Mark it with `folder-note: true` or name it like the folder.")
+            }
+            Warning::MissingBibliography { file, found, .. } if found.is_empty() => format!("The bibliography “{file}” is not a file of the vault; the folder has no .bib file."),
+            Warning::MissingBibliography { file, found, .. } => format!("The bibliography “{file}” is not a file of the vault. The .bib files here: {}.", found.join(", ")),
+        }
+    }
+}
+
+/// What to tell before the export of the folder `dir`, or of its note `only` (BOOK-034, BOOK-035): a note with
+/// the properties of a book that is not its folder's note, and a bibliography that names no file. A folder
+/// that has a folder note reads only `order:` from another note: a chapter may name its own template or part.
+/// A note of the vault's top folder is no book note when it stands alone (BOOK-030): it is not checked there.
+pub fn warnings(vault: &Vault, dir: &Path, only: Option<&Path>) -> Vec<Warning> {
+    let cx = Ctx { vault, include_books: false, order: &NO_ORDER };
+    let folder_note = cx.folder_note(dir);
+    let mut notes = match only {
+        Some(n) => vec![n.to_path_buf()],
+        None => cx.notes_in(dir),
+    };
+    notes.sort_by(|a, b| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
+    let others = cx.notes_in(dir).len() > 1;
+    let standalone_top = only.is_some() && dir.as_os_str().is_empty();
+    let mut out = Vec::new();
+    for rel in &notes {
+        let text = cx.text(rel);
+        if folder_note.as_deref() == Some(rel.as_path()) || standalone_top {
+            continue;
+        }
+        let present = markdown::front_matter_values(text);
+        let keys: Vec<String> =
+            FOLDER_NOTE_KEYS.iter().filter(|k| present.iter().any(|(p, v)| p.eq_ignore_ascii_case(k) && v.iter().any(|s| !s.trim().is_empty()))).filter(|k| folder_note.is_none() || **k == "order").map(|k| k.to_string()).collect();
+        if !keys.is_empty() && (others || keys.iter().any(|k| k == "order")) {
+            let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
+            out.push(Warning::NotFolderNote { note: rel.clone(), name, keys });
+        }
+    }
+    // the bibliography of the note that is exported, or of the folder's note
+    let checked = only.map(Path::to_path_buf).or(folder_note);
+    if let Some(rel) = checked {
+        let folder = rel.parent().unwrap_or(Path::new(""));
+        for file in crate::bibliography::resolve::property(cx.text(&rel)) {
+            if vault.resolve(&file, Some(&rel)).is_none() {
+                let mut found: Vec<String> =
+                    vault.files.iter().filter(|f| f.rel.parent() == Some(folder) && f.rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("bib"))).filter_map(|f| f.rel.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+                found.sort_by(|a, b| natural_cmp(a, b));
+                out.push(Warning::MissingBibliography { note: rel.clone(), file, found });
+            }
+        }
+    }
+    out
 }
 
 /// The notes of the book as a set, for the links between chapters (BOOK-009).

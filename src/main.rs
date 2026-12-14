@@ -144,6 +144,7 @@ mod formula_builder;
 mod formula_menu;
 #[cfg(test)]
 mod formula_menu_tests;
+mod front_assist;
 mod fsutil;
 mod fts_query;
 #[cfg(test)]
