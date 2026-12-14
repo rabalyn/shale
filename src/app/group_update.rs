@@ -85,7 +85,7 @@ impl ShaleApp {
     /// Before a save of the buffer of `rel`: what the note holds on disk now, when the save may change a person or a group (PPL-044): a
     /// dirty note of an address book. Nothing for a save that the update itself makes, and for a note that is new (no change of anything).
     pub(super) fn groups_before_save(&self, rel: &Path) -> Option<String> {
-        let v = self.vault.as_ref().filter(|_| !self.groups.quiet)?;
+        let v = self.vault.as_ref().filter(|_| !self.history.groups.quiet)?;
         self.notes.get(rel).filter(|d| d.dirty && d.unreadable.is_none())?;
         crate::people::books::in_books(rel, &self.vdata.settings.book_folders()).then_some(())?;
         crate::fsutil::read_to_string(v.abs(rel)).ok()
@@ -93,10 +93,10 @@ impl ShaleApp {
 
     /// Look at the saves since the last time (PPL-044): what really changed starts the update of the blocks.
     pub(super) fn groups_saved(&mut self) {
-        if self.groups.saved.is_empty() {
+        if self.history.groups.saved.is_empty() {
             return;
         }
-        let saved = std::mem::take(&mut self.groups.saved);
+        let saved = std::mem::take(&mut self.history.groups.saved);
         let books = self.vdata.settings.book_folders();
         let Some(v) = self.vault.as_ref() else { return };
         model::set_books(&books);
@@ -121,7 +121,7 @@ impl ShaleApp {
             self.groups_edit_buffer(plan, &date, &words);
         }
         if !closed.is_empty() {
-            self.groups.waiting.push_back(Batch { plans: closed, date, words });
+            self.history.groups.waiting.push_back(Batch { plans: closed, date, words });
         }
     }
 
@@ -133,7 +133,7 @@ impl ShaleApp {
             return;
         }
         self.undo.of(&rel).checkpoint(&before);
-        self.groups.quiet = true;
+        self.history.groups.quiet = true;
         self.change_note(&rel, &|t| match plan.apply(t.as_str(), date, words) {
             Some(new) => {
                 *t = new;
@@ -141,7 +141,7 @@ impl ShaleApp {
             }
             None => false,
         });
-        self.groups.quiet = false;
+        self.history.groups.quiet = false;
         if let Some(after) = self.notes.get(&rel).map(|d| d.text.to_string()) {
             self.undo.of(&rel).checkpoint(&after);
         }
@@ -151,7 +151,7 @@ impl ShaleApp {
     pub(crate) fn groups_tick(&mut self, ctx: &egui::Context) {
         // the card of a person is drawn far from the settings: it learns the address books here (PPL-040)
         model::set_books(&self.vdata.settings.book_folders());
-        if let Some(job) = &self.groups.job {
+        if let Some(job) = &self.history.groups.job {
             let r = match job.try_recv() {
                 Ok(r) => r.and_then(|inner| inner),
                 Err(TryRecvError::Empty) => {
@@ -160,21 +160,21 @@ impl ShaleApp {
                 }
                 Err(TryRecvError::Disconnected) => Err("the update of the group lists stopped unexpectedly".to_string()),
             };
-            self.groups.job = None;
+            self.history.groups.job = None;
             match r {
                 Ok(done) => self.groups_finish(done),
                 Err(e) => self.toast(crate::i18n::tr_args("group-update-failed", &[("why", e.as_str())])),
             }
         }
-        if self.groups.job.is_some() {
+        if self.history.groups.job.is_some() {
             return;
         }
-        let (Some(root), Some(batch)) = (self.vault.as_ref().map(|v| v.root.clone()), self.groups.waiting.pop_front()) else { return };
+        let (Some(root), Some(batch)) = (self.vault.as_ref().map(|v| v.root.clone()), self.history.groups.waiting.pop_front()) else { return };
         let (tree, repaint, job_batch) = (self.sync.tree.clone(), ctx.clone(), batch.clone());
         let job = self.busy.spawn_quiet(GROUP_UPDATE, "Updating the group lists in the notes…", move || run_batch(&root, &tree, &job_batch), move || repaint.request_repaint());
         match job {
-            Some(job) => self.groups.job = Some(job),
-            None => self.groups.waiting.push_front(batch), // the task is still listed: the next frame tries again
+            Some(job) => self.history.groups.job = Some(job),
+            None => self.history.groups.waiting.push_front(batch), // the task is still listed: the next frame tries again
         }
     }
 
@@ -182,8 +182,8 @@ impl ShaleApp {
     fn groups_finish(&mut self, done: update::Done) {
         #[cfg(test)]
         {
-            self.groups.totals.read += done.read;
-            self.groups.totals.written += done.written.len();
+            self.history.groups.totals.read += done.read;
+            self.history.groups.totals.written += done.written.len();
         }
         for (rel, text) in &done.written {
             if let Some(v) = self.vault.as_mut() {

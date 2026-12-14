@@ -108,8 +108,8 @@ fn ppl_046_a_changed_group_updates_only_the_closed_notes_that_link_it_and_hold_a
     }
     assert_eq!(w.read("Meeting.md").replace(&w.removed("Ben"), "> - [[Ben]]").replace(&format!("{}\n", w.added("Cara")), ""), MEETING, "everything else is as it was");
     assert_eq!(w.read("Unrelated.md"), UNRELATED, "a note without a link to the group is not touched");
-    assert_eq!((w.app.groups.totals.read, w.app.groups.totals.written), (2, 2), "the two notes with a block are read once and written once, no other note is read");
-    assert!(!w.app.groups.running());
+    assert_eq!((w.app.history.groups.totals.read, w.app.history.groups.totals.written), (2, 2), "the two notes with a block are read once and written once, no other note is read");
+    assert!(!w.app.history.groups.running());
 }
 
 // spec: PPL-046
@@ -123,7 +123,7 @@ fn ppl_046_an_open_note_gets_the_change_in_its_buffer_as_one_undo_step_and_is_sa
     assert!(buffer.contains(&w.removed("Ben")) && buffer.contains(&w.added("Cara")), "{buffer}");
     assert_eq!(w.read("Meeting.md"), buffer, "saved as usual");
     assert!(!w.app.notes[Path::new("Meeting.md")].dirty);
-    assert_eq!((w.app.groups.totals.read, w.app.groups.totals.written), (1, 1), "only the closed note Plan.md went through the job");
+    assert_eq!((w.app.history.groups.totals.read, w.app.history.groups.totals.written), (1, 1), "only the closed note Plan.md went through the job");
     assert!(w.read("Plan.md").contains(&w.added("Cara")));
     // one undo takes both markers back
     let mut text = buffer;
@@ -140,7 +140,7 @@ fn ppl_045_a_real_change_of_a_member_marks_the_member_changed_in_every_block_of_
         let text = w.read(rel);
         assert!(text.contains(&w.changed("Anna")) && text.contains("> - [[Ben]]\n"), "{rel}: {text}");
     }
-    assert_eq!((w.app.groups.totals.read, w.app.groups.totals.written), (2, 2));
+    assert_eq!((w.app.history.groups.totals.read, w.app.history.groups.totals.written), (2, 2));
 }
 
 // spec: PPL-044
@@ -155,11 +155,11 @@ fn ppl_044_a_save_without_edits_or_with_only_a_stamp_changed_alters_no_note() {
     for (rel, text) in [("Meeting.md", MEETING), ("Plan.md", PLAN)] {
         assert_eq!(w.read(rel), text, "{rel}");
     }
-    assert_eq!((w.app.groups.totals.read, w.app.groups.totals.written), (0, 0), "no note was even read");
+    assert_eq!((w.app.history.groups.totals.read, w.app.history.groups.totals.written), (0, 0), "no note was even read");
     // a save of a note that is not dirty does nothing at all
     w.app.save_note(Path::new("Adressbuch/Anna.md"));
     w.hl.settle(&mut w.app);
-    assert_eq!(w.app.groups.totals.read, 0);
+    assert_eq!(w.app.history.groups.totals.read, 0);
 }
 
 // spec: PPL-044
@@ -168,7 +168,7 @@ fn ppl_044_a_group_note_saved_with_its_members_reordered_alters_no_note() {
     let mut w = W::new("reorder");
     w.edit("Adressbuch/Team A.md", |t| t.replace("  - \"[[Anna]]\"\n  - \"[[Ben]]\"", "  - \"[[Ben]]\"\n  - \"[[Anna]]\""));
     assert_eq!((w.read("Meeting.md"), w.read("Plan.md")), (MEETING.to_string(), PLAN.to_string()));
-    assert_eq!(w.app.groups.totals.read, 0);
+    assert_eq!(w.app.history.groups.totals.read, 0);
 }
 
 // spec: PPL-045
@@ -251,6 +251,6 @@ fn ppl_044_the_update_of_a_block_inside_an_open_person_note_changes_no_other_not
     assert!(w.buffer("Adressbuch/Ben.md").contains(&w.removed("Anna")));
     assert_eq!(w.read("Adressbuch/Ben.md"), w.buffer("Adressbuch/Ben.md"));
     // Meeting and Plan only: Ben's note is open, so it went through its buffer, not the job; no round of "changed" followed
-    assert_eq!((w.app.groups.totals.read, w.app.groups.totals.written), (2, 2));
+    assert_eq!((w.app.history.groups.totals.read, w.app.history.groups.totals.written), (2, 2));
     assert!(!w.read("Meeting.md").contains("changed") && !w.read("Plan.md").contains("changed"));
 }

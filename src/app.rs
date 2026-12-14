@@ -765,8 +765,6 @@ pub struct ShaleApp {
     pub sync: sync::SyncState,
     /// The file history of the open vault: snapshots and restore (ADR-0028).
     pub history: history::HistoryState,
-    /// The update of the group blocks after a save of a person or a group (PPL-044 to PPL-046).
-    pub(crate) groups: group_update::GroupWatch,
     /// the thread overview (NAV-070)
     pub thread: thread_ui::ThreadState,
     pub vault: Option<Vault>,
@@ -1258,7 +1256,6 @@ impl ShaleApp {
             config_kept,
             vdata: crate::vault_state::VaultData::default(),
             history: Default::default(),
-            groups: Default::default(),
             thread: Default::default(),
             sync: sync::SyncState::with_managed(crate::git::install_ui::ManagedState::new(persist, &tag)),
             vault: None,
@@ -2551,7 +2548,7 @@ impl ShaleApp {
                 doc.retry.clear();
                 self.history.note_saved(rel);
                 if let Some(before) = before {
-                    self.groups.note_saved(rel, before, doc.text.to_string());
+                    self.history.groups.note_saved(rel, before, doc.text.to_string());
                 }
                 None
             }
@@ -4485,7 +4482,6 @@ impl ShaleApp {
         self.sink_marks_tick(&ctx);
         self.vault_leave_tick();
         self.history_tick(&ctx);
-        self.groups_tick(&ctx);
         self.trash_tick(&ctx);
         self.mail_tick(&ctx);
         self.addons_tick(&ctx);
