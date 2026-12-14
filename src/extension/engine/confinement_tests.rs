@@ -60,6 +60,12 @@ fn landlock() -> bool {
     crate::sandbox::support().files
 }
 
+/// Whether `path` is inside one of `set` (both made canonical, so a link or `/tmp` against `/private/tmp` does not hide it).
+fn inside(set: &[PathBuf], path: &Path) -> bool {
+    let path = crate::known_vaults::canonical(path);
+    set.iter().any(|p| path.starts_with(crate::known_vaults::canonical(p)))
+}
+
 /// Runs the shell `script` with `args` under `policy`; what it printed.
 fn probe(policy: &Policy, cwd: &Path, script: &str, args: &[&Path]) -> String {
     let mut cmd = crate::program::confined("/bin/sh", policy);
@@ -90,6 +96,9 @@ fn ext_269_the_sandbox_lets_the_latex_helper_read_the_input_the_tex_trees_and_no
     }
     let r = rig("engine-confine-read");
     let (main, tree, secret) = (r.input.join("main.tex"), r.tree.join("tree.txt"), r.outside.join("secret.txt"));
+    // the test proves itself: the file outside is in no place of the policy the probe runs under, and the two allowed ones are
+    assert!(!inside(&r.policy.read, &secret), "the file outside is in a read place of the policy: {:?}", r.policy.read);
+    assert!(inside(&r.policy.read, &main) && inside(&r.policy.read, &tree), "the input file and the tree file are in the read set");
     let got = readable(&r, &[main.as_path(), tree.as_path(), secret.as_path()]);
     assert_eq!(got, ["R:SHALE-INPUT", "R:SHALE-TREE", "D"], "the input folder and the TeX tree are read; a file beside them is not");
 }
@@ -102,8 +111,10 @@ fn ext_269_the_sandbox_lets_the_latex_helper_write_its_scratch_and_output_folder
     }
     let r = rig("engine-confine-write");
     let files = [r.scratch.join("a.aux"), r.output.join("out.pdf"), r.input.join("main.tex"), r.input.join("new.tex"), r.tree.join("new.sty"), r.outside.join("leak.txt")];
+    // the files that must stay unwritten are in no write place of the policy the probe runs under, the two others are
+    assert!(files[..2].iter().all(|f| inside(&r.policy.write, f)) && !files[2..].iter().any(|f| inside(&r.policy.write, f)), "write set: {:?}", r.policy.write);
     let refs: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-    assert_eq!(writable(&r, &refs), ["W", "W", "N", "N", "N", "N"], "scratch and output are written; the input folder (a file in it or a new one), the TeX tree and a folder outside are not");
+    assert_eq!(writable(&r, &refs), ["W", "W", "N", "N", "N", "N"], "scratch and output are written; the input folder (a file in it or a new one), the TeX tree and a folder outside are not (the first two in the same run are the control)");
     assert!(files[0].is_file() && files[1].is_file() && !files[5].exists());
     assert_eq!(std::fs::read(&files[2]).unwrap(), b"SHALE-INPUT\n", "the input file is as it was");
 }
