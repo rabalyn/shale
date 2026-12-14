@@ -70,6 +70,14 @@ pub enum Searches {
     Addon(&'static dyn AddonSearch),
 }
 
+/// Which notes of the vault belong to a layout-note add-on (EXT-282): what its search reads besides the index, as the search of notes does.
+pub trait NoteFilter: Send + Sync {
+    /// Whether no folder is known: nothing is searched then.
+    fn is_empty(&self) -> bool;
+    /// Whether the note `rel` with this `text` is a note of the add-on.
+    fn admits(&self, rel: &std::path::Path, text: &str) -> bool;
+}
+
 /// What searches the index of one add-on (EXT-021, EXT-091). It runs on the worker of the search.
 pub trait AddonSearch: Send + Sync {
     /// At most `limit` hits for `text`, best first; none while the index holds nothing for it.
@@ -77,7 +85,7 @@ pub trait AddonSearch: Send + Sync {
 
     /// The notes of the add-on, when it is a layout-note add-on that sends no `changes` (EXT-282): the search also reads the notes that
     /// this admits, as the normal search of notes does. None for an add-on that has an index only.
-    fn notes(&self) -> Option<std::sync::Arc<crate::addon_ui::family_notes::NoteScope>> {
+    fn notes(&self) -> Option<std::sync::Arc<dyn NoteFilter>> {
         None
     }
 }

@@ -217,6 +217,16 @@ pub struct NoteScope {
     families: Vec<(NoteLayout, Vec<Folder>)>,
 }
 
+impl crate::search_sources::NoteFilter for NoteScope {
+    fn is_empty(&self) -> bool {
+        NoteScope::is_empty(self)
+    }
+
+    fn admits(&self, rel: &Path, text: &str) -> bool {
+        NoteScope::admits(self, rel, text)
+    }
+}
+
 impl NoteScope {
     /// Whether the note `rel` with this `text` is a note of the add-on: below a folder of a family (not in `data/`, not in the folder of
     /// another family, no conflict copy) and with all the identity keys of that family in its front matter (as EXT-119 lists it).

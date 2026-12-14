@@ -39,7 +39,7 @@ use crate::notify::{Incoming as BusItem, SourcePolicy, Target};
 use crate::open_sources::OpenOp;
 use crate::picker::Hit;
 use crate::registry::{leak_str, Key, Payload};
-use crate::search_sources::{register_live as register_search, unregister_live as unregister_search, AddonSearch, Gate, SearchSource, Searches, NO_PREFIX};
+use crate::search_sources::{register_live as register_search, unregister_live as unregister_search, AddonSearch, Gate, NoteFilter, SearchSource, Searches, NO_PREFIX};
 use serde_json::json;
 use shale_source_protocol::{methods, Manifest, UsageClear};
 use std::collections::{BTreeMap, HashMap};
@@ -101,8 +101,8 @@ impl IndexHandle {
 }
 
 impl AddonSearch for IndexHandle {
-    fn notes(&self) -> Option<Arc<NoteScope>> {
-        lock(&self.scope).1.clone()
+    fn notes(&self) -> Option<Arc<dyn NoteFilter>> {
+        lock(&self.scope).1.clone().map(|s| s as Arc<dyn NoteFilter>)
     }
 
     fn run(&self, text: &str, limit: usize) -> Vec<Hit> {
