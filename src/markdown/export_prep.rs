@@ -15,6 +15,8 @@ thread_local! {
     static LEFT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The notes that were refused since the list was last taken: "name: line N has a marker without a partner".
     static REFUSED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The notes whose versions of the person's were counted since the export began: a note that is embedded twice leaves its versions out once.
+    static COUNTED: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     /// Set while a text is read for something that is not the output (a title, an anchor, a property): nothing is counted or recorded then.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -31,6 +33,7 @@ pub fn quietly<R>(f: impl FnOnce() -> R) -> R {
 pub fn begin() {
     LEFT_OUT.with(|c| c.set(0));
     REFUSED.with(|r| r.borrow_mut().clear());
+    COUNTED.with(|c| c.borrow_mut().clear());
 }
 
 /// How many of the person's versions (blocks, OWN-009) the exports of this thread left out since the last call, and the count starts again. An export calls it after it has
@@ -71,7 +74,8 @@ pub fn private_out<'a>(text: &'a str, name: &str) -> Cow<'a, str> {
             if own == text {
                 return Cow::Borrowed(text);
             }
-            if !QUIET.with(|q| q.get()) {
+            // (a note that the export reads twice, an embed of it in two places, leaves its versions out once)
+            if !QUIET.with(|q| q.get()) && (name.is_empty() || COUNTED.with(|c| c.borrow_mut().insert(name.to_string()))) {
                 LEFT_OUT.with(|c| c.set(c.get() + left));
             }
             Cow::Owned(own)

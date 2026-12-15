@@ -15,11 +15,11 @@ const READERS: [(&str, usize, &str); 13] = [
     ("src/pdf/tex/writer.rs", 1, "LaTeX of a note (thesis, letter, …)"),
     ("src/pdf/typst/book.rs", 1, "Typst book"),
     ("src/pdf/typst/export.rs", 1, "Typst of a note"),
-    ("src/site_export/plan.rs", 1, "the site export and the publishing of the site (SITE)"),
     ("src/sink_doc.rs", 1, "every sink in the block form, XWiki too: the tree of a note"),
     ("src/sinks/choose.rs", 2, "every sink: a note with a marker that has no partner is not sent, and in the file form the bytes of a note and their hash"),
     ("src/sinks/outside.rs", 2, "the notes that left the homes of a sink: the hash of what would be sent, and the same refusal"),
     ("src/sinks/stripped.rs", 1, "the strip for a sink, by the same function"),
+    ("src/site_export/plan.rs", 1, "the site export and the publishing of the site (SITE)"),
     ("src/markdown/export_prep.rs", 1, "the one pass itself"),
 ];
 
