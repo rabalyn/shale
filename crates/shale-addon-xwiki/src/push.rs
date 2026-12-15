@@ -97,7 +97,7 @@ pub fn text_hash(title: &str, content: &str) -> String {
 }
 
 /// What is to be done with a page.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
     Create,
     Update,
