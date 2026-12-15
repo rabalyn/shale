@@ -778,3 +778,143 @@ fn addon_042_a_note_that_was_edited_or_whose_file_moved_again_meanwhile_is_not_p
     assert!(left[0].note == Path::new("Renamed.md") && left[0].why.contains("not there any more"), "{left:?}");
     assert_eq!(r.open_links, left);
 }
+
+fn open_entry(note: &str, old: &str, new: &str) -> open_links::Open {
+    open_links::Open { note: note.into(), old: old.into(), new: new.into(), was: note.into(), cross: false, why: "earlier".into() }
+}
+
+const CANVAS: &str = r#"{"nodes":[{"id":"a","type":"file","file":"Mail/2026-12-01 Hello.md","x":0,"y":0,"width":240,"height":70}],"edges":[]}"#;
+const CANVAS_EDITED: &str = r#"{"nodes":[{"id":"a","type":"file","file":"Mail/2026-12-01 Hello.md","x":0,"y":0,"width":240,"height":70},{"id":"c","type":"file","file":"Home.md","x":0,"y":320,"width":240,"height":70}],"edges":[]}"#;
+
+// spec: ADDON-042
+#[test]
+fn addon_042_the_readable_entries_of_a_damaged_list_are_written_back_at_once_so_a_stop_after_the_load_loses_none() {
+    let d = old_vault("addons-move-open-damaged-stop");
+    open_links::write(&d, &[open_entry("Home.md", "old/f.png", "addons/f.png")]).unwrap();
+    let file = crate::device_local::local_dir(&d).join(open_links::FILE);
+    let mut text = fs::read_to_string(&file).unwrap();
+    text.push_str("garbage\n");
+    fs::write(&file, text).unwrap();
+    // the run stops right after the load: the journal cannot be read
+    let journal_file = crate::device_local::local_dir(&d).join(journal::FILE);
+    fs::write(&journal_file, [0xff_u8, 0xfe]).unwrap();
+    let e = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap_err();
+    assert!(e.contains("journal"), "{e}");
+    let seen = open_links::peek(&d);
+    assert!(!seen.damaged && seen.entries.len() == 1, "{seen:?}");
+    assert!(fs::read_dir(crate::device_local::local_dir(&d)).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains(".broken-")), "the damaged file is kept");
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_an_open_note_that_is_moved_in_the_same_run_stays_listed_under_its_new_path_and_the_next_run_finishes_it() {
+    let d = old_vault("addons-move-open-moved-note");
+    let mail = "Mail/2026-12-01 Hello.md";
+    put(&d, mail, &format!("{MAIL}\n![[old/f.png]]\n"));
+    open_links::write(&d, &[open_entry(mail, "old/f.png", "gone/new.png")]).unwrap();
+    let r = go(&d, &inputs());
+    let now = "addons/Mail/2026/11/2026-12-01 Hello.md";
+    assert!(there(&d, now), "{r:?}");
+    let listed = open_of(&d);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0].note, Path::new(now), "the entry follows the note that this run moved");
+    // the file is where the entry says now: the next run finishes it
+    put(&d, "gone/new.png", "n");
+    go(&d, &inputs());
+    assert!(open_of(&d).is_empty());
+    assert!(read(&d, now).contains("![[gone/new.png]]") && !read(&d, now).contains("old/f.png"));
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_a_note_renamed_since_is_found_by_the_link_that_still_names_the_old_place_and_fixed() {
+    let d = test_dir::TestDir::new("addons-move-open-renamed");
+    put(&d, "addons/Mail/data/f.png", "f");
+    put(&d, "Renamed note.md", "# Was Home\n\n![[old/f.png]]\n");
+    open_links::write(&d, &[open_entry("Home.md", "old/f.png", "addons/Mail/data/f.png")]).unwrap();
+    go(&d, &inputs());
+    assert!(read(&d, "Renamed note.md").contains("![[addons/Mail/data/f.png]]"), "{}", read(&d, "Renamed note.md"));
+    assert!(open_of(&d).is_empty());
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_something_else_at_the_old_place_or_an_edited_copy_is_not_rewritten_and_is_told_while_a_link_names_it() {
+    let d = test_dir::TestDir::new("addons-move-open-differ");
+    put(&d, "old/f.png", "somebody else's");
+    put(&d, "addons/Mail/data/f.png", "f");
+    put(&d, "A.md", "# A\n\n![[old/f.png]]\n");
+    // a file that crossed a mount, whose copy was edited since; the original is ours and still linked
+    put(&d, "z/att.pdf", "pdf");
+    put(&d, "addons/Mail/data/att.pdf", "pdf edited");
+    put(&d, "B.md", "# B\n\n![[z/att.pdf]]\n");
+    let mut cross = open_entry("B.md", "z/att.pdf", "addons/Mail/data/att.pdf");
+    cross.cross = true;
+    open_links::write(&d, &[open_entry("A.md", "old/f.png", "addons/Mail/data/f.png"), cross]).unwrap();
+    go(&d, &inputs());
+    assert_eq!(read(&d, "A.md"), "# A\n\n![[old/f.png]]\n");
+    assert_eq!(read(&d, "B.md"), "# B\n\n![[z/att.pdf]]\n");
+    assert_eq!(read(&d, "z/att.pdf"), "pdf", "the original stays");
+    let left = open_of(&d);
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.iter().all(|o| o.why.contains("differ")), "{left:?}");
+    // the person points the link at the one they mean: the entries go
+    put(&d, "A.md", "# A\n\n![[addons/Mail/data/f.png]]\n");
+    put(&d, "B.md", "# B\n");
+    go(&d, &inputs());
+    assert!(open_of(&d).is_empty());
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_an_unrelated_red_link_of_the_same_file_name_does_not_keep_an_entry_for_ever() {
+    let d = test_dir::TestDir::new("addons-move-open-unrelated");
+    put(&d, "addons/Mail/data/f.png", "f");
+    put(&d, "A.md", "# A\n\n![[elsewhere/f.png]]\n");
+    open_links::write(&d, &[open_entry("A.md", "old/f.png", "gone/f.png")]).unwrap();
+    go(&d, &inputs());
+    assert!(open_of(&d).is_empty(), "{:?}", open_of(&d));
+    assert_eq!(read(&d, "A.md"), "# A\n\n![[elsewhere/f.png]]\n");
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_a_canvas_and_a_drawing_that_cannot_be_rewritten_are_listed_and_the_next_run_finishes_them() {
+    let d = old_vault("addons-move-open-drawings");
+    put(&d, "Plan.canvas", CANVAS);
+    let scene = |extra: &str| crate::drawing::Scene::parse(&crate::drawing::SAMPLE_SCENE.replace("\"Idea\"", &format!("\"see [[Mail/2026-12-01 Hello]]{extra}\""))).unwrap().to_json();
+    put(&d, "Sketch.excalidraw", &scene(""));
+    // both are changed while the run goes on (a link added), so the link pass leaves them as they are
+    let once = std::cell::Cell::new(false);
+    let r = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {
+        if !once.replace(true) {
+            fs::write(d.join("Plan.canvas"), CANVAS_EDITED).unwrap();
+            fs::write(d.join("Sketch.excalidraw"), scene(" and [[Home]]")).unwrap();
+        }
+    })
+    .unwrap();
+    let listed = open_of(&d);
+    assert!(listed.iter().any(|o| o.note == Path::new("Plan.canvas")) && listed.iter().any(|o| o.note == Path::new("Sketch.excalidraw")), "{listed:?} {r:?}");
+    assert_eq!(read(&d, "Plan.canvas"), CANVAS_EDITED);
+    go(&d, &inputs());
+    assert!(open_of(&d).is_empty());
+    let canvas = read(&d, "Plan.canvas");
+    assert!(canvas.contains("addons/Mail/2026/11/2026-12-01 Hello.md") && canvas.contains("Home.md"), "{canvas}");
+    assert!(!read(&d, "Sketch.excalidraw").contains("[[Mail/2026-12-01 Hello]]"), "{}", read(&d, "Sketch.excalidraw"));
+}
+
+// spec: ADDON-042, ADDON-038
+#[test]
+fn addon_042_a_crash_before_the_link_pass_is_repaired_for_a_canvas_too() {
+    let d = old_vault("addons-move-crash-canvas");
+    put(&d, "Plan.canvas", CANVAS);
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
+    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
+    assert!(crashed.is_err());
+    assert_eq!(read(&d, "Plan.canvas"), CANVAS);
+    go(&d, &inputs());
+    let canvas = read(&d, "Plan.canvas");
+    assert!(canvas.contains("addons/Mail/2026/11/2026-12-01 Hello.md"), "{canvas}");
+    assert!(!canvas.contains("\"Mail/2026-12-01 Hello.md\""));
+}

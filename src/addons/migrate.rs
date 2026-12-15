@@ -264,6 +264,15 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
             return Err("stopped before the links were rewritten".into());
         }
     }
+    // an entry that stayed open names its note and its new place where they are now, when this run moved them (ADDON-042)
+    for e in open.iter_mut() {
+        if let Some((_, t)) = batch.moves.iter().find(|(f, _)| *f == e.note) {
+            e.note = t.clone();
+        }
+        if let Some((_, t)) = batch.moves.iter().find(|(f, _)| *f == e.new) {
+            e.new = t.clone();
+        }
+    }
     finish(&mut vault, snapshot, batch, &mut report, &mut open, &mut originals);
     remove_originals(&mut vault, &originals, &open, &mut report);
     // the old folder of a source that has one (the saved posts), once nothing of it is left outside the addons folder; the chat
@@ -330,7 +339,7 @@ fn finish(vault: &mut Vault, snapshot: LinkSnapshot, batch: Batch, report: &mut 
     }
     for (path, why) in std::mem::take(&mut vault.failed_rewrites) {
         let mut recorded = false;
-        if vault.notes.contains_key(&path) {
+        if vault.has_linker(&path) {
             for (src, wants) in &targets {
                 if moved.get(src.as_path()).map_or(src.as_path(), |t| *t) != path.as_path() {
                     continue;
@@ -374,40 +383,51 @@ fn remove_originals(vault: &mut Vault, candidates: &[(PathBuf, PathBuf)], open: 
     }
 }
 
-/// Whether a link of the note of `e` still names `e.old`: it resolves there, or it is red and ends in the old name.
-fn still_names(vault: &Vault, e: &Open) -> bool {
-    let Some(n) = vault.notes.get(&e.note) else { return false };
-    let last = |s: &str| crate::vault::name_key(s.trim().rsplit('/').next().unwrap_or_default());
-    let old_name = last(&rel_to_string(&e.old));
-    n.links.iter().zip(&n.resolved).any(|(l, r)| match r {
-        Some(r) => *r == e.old,
-        None => last(&l.target) == old_name,
-    })
-}
-
-/// Try the open links of earlier runs again: an entry whose note is gone, whose link no longer names the old path (the person changed it), or
-/// that was rewritten now is dropped; the others stay with their reason (ADDON-042). Nothing is pointed at a file that is not there any more, and
-/// nothing at a file when something else lies at the old place now.
+/// Try the open links of earlier runs again (ADDON-042). An entry is dropped when it was rewritten, when no link names the old path any more (the person
+/// changed it), or when nothing is left to follow. Every other entry stays with its reason, and nothing is rewritten that could be a wrong target:
+/// not a link to a place that is not there any more, and not a link to an old place that holds something else now.
+/// A note that was renamed or removed since is looked for: the links that still name the old path are repaired wherever they are, and an entry is made
+/// for each note that cannot be rewritten.
 fn follow_open(vault: &mut Vault, open: &mut Vec<Open>, originals: &mut Vec<(PathBuf, PathBuf)>, report: &mut Report) {
-    let mut kept = Vec::new();
+    let mut kept: Vec<Open> = Vec::new();
+    let rewritten = |report: &mut Report, list: Vec<PathBuf>| {
+        for c in list {
+            if !report.rewritten.contains(&c) {
+                report.rewritten.push(c);
+            }
+        }
+    };
     for mut e in std::mem::take(open) {
         let (old, new) = (vault.root.join(&e.old), vault.root.join(&e.new));
-        if !vault.notes.contains_key(&e.note) {
-            // gone or renamed since: a rename took the note's own links along
+        if !vault.has_linker(&e.note) {
+            // gone or renamed since: a rename does not repair the red links of the note, so the notes that still name the old place are looked for;
+            // not when the old file is still there (a copy: other notes embed the original on purpose)
+            if !old.is_file() && new.is_file() {
+                let r = vault.repair_moved_scoped(&[(e.old.clone(), e.new.clone())], &[], None);
+                rewritten(report, r.rewritten);
+                for f in r.failed {
+                    open_links::add(&mut kept, Open { note: f.note.clone(), old: e.old.clone(), new: e.new.clone(), was: f.note, cross: e.cross, why: f.why });
+                }
+            }
             if e.cross {
                 originals.push((e.old.clone(), e.new.clone()));
             }
             continue;
         }
+        let names = vault.names_old(&e.note, &e.was, &e.old);
         if !new.is_file() {
-            if still_names(vault, &e) {
+            if names {
                 e.why = format!("“{}” is not there any more (moved again or removed), so nothing is pointed at it; the entry is kept", rel_to_string(&e.new));
                 kept.push(e);
             }
             continue;
         }
         if old.is_file() && !same_bytes(&old, &new).unwrap_or(false) {
-            // something else lies at the old place now, which the links may mean: not ours to change
+            // something else lies at the old place, or the new file was edited since a copy: nothing is rewritten, and the person is told while the link names it
+            if names {
+                e.why = format!("“{}” and “{}” differ; point the link at the one you mean", rel_to_string(&e.old), rel_to_string(&e.new));
+                kept.push(e);
+            }
             continue;
         }
         let r = vault.repair_moved_scoped(&[(e.old.clone(), e.new.clone())], &[(e.note.clone(), e.was.clone())], Some(&e.note));
@@ -416,12 +436,12 @@ fn follow_open(vault: &mut Vault, open: &mut Vec<Open>, originals: &mut Vec<(Pat
                 e.why = f.why;
                 kept.push(e);
             }
+            None if r.rewritten.is_empty() && vault.names_old(&e.note, &e.was, &e.old) => {
+                e.why = format!("a link to “{}” could not be pointed at “{}”; the entry is kept", rel_to_string(&e.old), rel_to_string(&e.new));
+                kept.push(e);
+            }
             None => {
-                for c in r.rewritten {
-                    if !report.rewritten.contains(&c) {
-                        report.rewritten.push(c);
-                    }
-                }
+                rewritten(report, r.rewritten);
                 if e.cross {
                     originals.push((e.old.clone(), e.new.clone()));
                 }
@@ -673,17 +693,22 @@ fn retarget(vault: &mut Vault, note: &Path, old: &Path, new: &Path) -> io::Resul
         })
         .collect();
     edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
-    vault
-        .edit_note(note, |current| {
-            let mut out = current.to_string();
-            // only when the note is still what the edits were made from
-            if current != text {
-                return None;
-            }
-            for (range, new_text) in &edits {
-                out.replace_range(range.clone(), new_text);
-            }
-            Some(out)
-        })
-        .map(|_| ())
+    let stale = std::cell::Cell::new(false);
+    vault.edit_note(note, |current| {
+        let mut out = current.to_string();
+        // only when the note is still what the edits were made from
+        if current != text {
+            stale.set(true);
+            return None;
+        }
+        for (range, new_text) in &edits {
+            out.replace_range(range.clone(), new_text);
+        }
+        Some(out)
+    })?;
+    if stale.get() {
+        // not followed, so it must be listed, not forgotten
+        return Err(io::Error::other("it was changed by another program meanwhile"));
+    }
+    Ok(())
 }

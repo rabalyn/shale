@@ -146,6 +146,10 @@ pub fn load(root: &Path) -> Result<Loaded, String> {
     crate::device_local::write_path(root, &file).map_err(|e| stopped(e.to_string()))?;
     let kept = crate::vault_state::broken_name(&file);
     crate::fsutil::rename_noreplace(&file, &kept).map_err(|e| stopped(e.to_string()))?;
+    // the lines that could be read go back at once: a stop before the end of the run must not lose them
+    if !seen.entries.is_empty() {
+        write(root, &seen.entries).map_err(|e| format!("The list of open links of the move was damaged and is kept as {}, but the entries that could be read could not be written back ({e}): nothing is moved.", kept.display()))?;
+    }
     Ok(Loaded { entries: seen.entries, broken: Some(kept) })
 }
 
