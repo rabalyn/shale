@@ -249,7 +249,8 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         if push.ok {
             report.pushed = true;
             // what is on the remote now is this device's: the note moves on to it (it would say "none" after a first push to an empty remote)
-            if let Some(tip) = rev(git, vault, "HEAD")? {
+            // (the tip the push moved, not HEAD: a snapshot may have committed since)
+            if let Some(tip) = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))? {
                 taken_in::moved_on(git, vault, &branch, &tip, false)?;
             }
             return Ok(());

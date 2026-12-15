@@ -606,7 +606,8 @@ pub enum Outcome {
     Clean,
     /// The commits were rewritten here (and on the remote when `pushed`).
     /// `stashes`: stashes of the repository that still hold the deleted text or files (git does not let a rewrite reach them, CHAT-450).
-    Purged { commits: usize, pushed: bool, stashes: usize },
+    /// `note`: why the note of the tip taken in could not be kept after the push (the purge is done and stays; the next sync does not believe the old note).
+    Purged { commits: usize, pushed: bool, stashes: usize, note: Option<String> },
     /// A remote has commits with it, and there is no consent for this run: nothing was changed.
     NeedsConsent(Assessment),
 }
@@ -629,14 +630,14 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     if !a.pushed {
         let r = rewrite(repo, reds)?;
         collect(repo, &r)?;
-        return Ok(Outcome::Purged { commits: r.commits, pushed: false, stashes: stashes_holding(repo, reds)? });
+        return Ok(Outcome::Purged { commits: r.commits, pushed: false, stashes: stashes_holding(repo, reds)?, note: None });
     }
     let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
-    let (commits, stashes) = synced(repo, opts, reds, &branch, tip)?;
-    Ok(Outcome::Purged { commits, pushed: true, stashes })
+    let (commits, stashes, note) = synced(repo, opts, reds, &branch, tip)?;
+    Ok(Outcome::Purged { commits, pushed: true, stashes, note })
 }
 
-fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize), String> {
+fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize, Option<String>), String> {
     if !repo.run(&os(&["merge-base", "--is-ancestor", tip, "HEAD"]))?.ok {
         return Err("this device has not taken in what the remote has yet; sync first, then purge again".into());
     }
@@ -725,11 +726,13 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
     let _ = std::fs::remove_file(&file);
     // the rewritten tip is on the remote and is this device's: the note of the tip taken in moves on to it (the tip before the rewrite is no ancestor of it)
-    if let Ok(head) = repo.ok(&os(&["rev-parse", "HEAD"])) {
-        let _ = super::taken_in::moved_on(&repo.git, &repo.vault, branch, &head.text(), true);
-    }
+    // (the tip the push moved, not HEAD). The purge is done and is not rolled back when the note cannot be kept: the person is told, and the next sync does not believe the old note
+    let notice = match repo.ok(&os(&["rev-parse", &format!("refs/remotes/{REMOTE}/{branch}")])) {
+        Ok(pushed) => super::taken_in::moved_on(&repo.git, &repo.vault, branch, &pushed.text(), true).err(),
+        Err(e) => Some(e),
+    };
     collect(repo, &rewritten)?;
-    Ok((rewritten.commits, stashes_holding(repo, reds)?))
+    Ok((rewritten.commits, stashes_holding(repo, reds)?, notice))
 }
 
 /// The refs before a synced rewrite, kept in the git directory until the rewrite is done or undone.

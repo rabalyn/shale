@@ -18,7 +18,7 @@
 //! tip is not safe (the rewritten history does not descend from it): so a note that cannot be written is removed, and the next sync starts from the tip it
 //! finds; if even that fails after a rewrite was taken in, the sync stops with an error.
 
-use super::{hide_passwords, remote_url, rev, Git};
+use super::{hide_passwords, remote_url, rev, Git, REMOTE};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,8 @@ macro_rules! args {
 }
 
 const NOTE: &str = "shale-before.json";
+/// Set in the git configuration when the note could neither be written nor removed: [`before`] does not believe the note then, until a note is written.
+const STALE: &str = "shale.takenInStale";
 
 #[derive(Serialize, Deserialize)]
 struct Note {
@@ -64,30 +66,56 @@ fn read(git: &Git, vault: &Path, remote: &str, branch: &str) -> Result<Option<Op
 fn write(git: &Git, vault: &Path, remote: String, branch: &str, tip: Option<&str>) -> Result<(), String> {
     let path = note_path(git, vault)?;
     let bytes = serde_json::to_vec(&Note { remote, branch: branch.to_string(), tip: tip.map(str::to_string) }).map_err(|e| e.to_string())?;
-    crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
+    crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    let _ = git.run(vault, args!["config", "--unset-all", STALE]);
+    Ok(())
+}
+
+fn stale(git: &Git, vault: &Path) -> bool {
+    git.run(vault, args!["config", "--get", STALE]).is_ok_and(|o| o.ok)
 }
 
 /// Before the fetch: the tip to judge a purge's marker against. The note's tip when a usable note is there, else `current` (the remote-tracking branch now,
 /// None for none), written as the note: a failure to write it stops the sync before it fetches.
 pub fn before(git: &Git, vault: &Path, branch: &str, current: Option<&str>) -> Result<Option<String>, String> {
     let Some(remote) = key(git, vault) else { return Ok(current.map(str::to_string)) };
-    if let Some(kept) = read(git, vault, &remote, branch)? {
-        return Ok(kept);
+    // (a note that could not be kept up after a rewrite is not believed: the tip of the moment is the strict rule)
+    if !stale(git, vault) {
+        if let Some(kept) = read(git, vault, &remote, branch)? {
+            return Ok(kept);
+        }
     }
     write(git, vault, remote, branch, current)?;
     Ok(current.map(str::to_string))
 }
 
-/// `tip` is taken in (`rewrote`: a rewrite of the history was part of it): the note moves on to it. A write that fails is not the end of the sync
-/// (see the module): the note is removed instead, and only when that fails too after a rewrite was taken in, it is an error.
+/// `tip` is taken in (`rewrote`: a rewrite of the history was part of it): the note moves on to it. The note never names a commit the remote does not have:
+/// a tip that is neither the remote-tracking branch nor an ancestor of it (a snapshot of the file history committed after the push, a commit of the
+/// person) is refused, nothing is written (it would be no ancestor of the next remote tip, and a forged marker would count as a rewrite). A write that fails
+/// is not the end of the sync (see the module): the note is removed instead; when that fails too the configuration says that the note is not to be believed
+/// (`STALE`), and only after a rewrite was taken in it is an error as well.
 pub fn moved_on(git: &Git, vault: &Path, branch: &str, tip: &str, rewrote: bool) -> Result<(), String> {
     let Some(remote) = key(git, vault) else { return Ok(()) };
+    let on_remote = match rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))? {
+        Some(r) => r == tip || git.run(vault, args!["merge-base", "--is-ancestor", tip, r])?.ok,
+        None => false,
+    };
+    if !on_remote {
+        tracing::info!("the note of the tip taken in stays: {tip} is not on the remote");
+        return Ok(());
+    }
     let Err(e) = write(git, vault, remote, branch, Some(tip)) else { return Ok(()) };
     let path = note_path(git, vault)?;
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(r) if r.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(r) if rewrote => Err(format!("{e}; and the old note could not be removed either ({r}): a rewrite of the history was taken in, but the sync cannot note it")),
-        Err(_) => Ok(()),
+        Err(r) => {
+            let _ = git.run(vault, args!["config", STALE, "true"]);
+            if rewrote {
+                Err(format!("{e}; and the old note could not be removed either ({r}): a rewrite of the history was taken in, but the note of it could not be kept; the next sync does not believe the old note"))
+            } else {
+                Ok(())
+            }
+        }
     }
 }

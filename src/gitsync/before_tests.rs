@@ -161,3 +161,39 @@ fn a_fetch_by_hand_of_a_normal_continuation_changes_nothing_and_the_note_moves_o
     assert!(r.changed.contains(&PathBuf::from("New.md")), "{r:?}");
     assert_eq!(tip_of_note(&a), Some(env.git(&a, &["rev-parse", "refs/remotes/origin/main"])));
 }
+
+// spec: SEC-033, SYNC-128
+#[test]
+fn a_note_never_names_a_commit_the_remote_does_not_have() {
+    let (env, _remote, a, tip) = synced("before-on-remote");
+    // a snapshot of the file history, or a commit of the person, lands after the push and before the note is moved on
+    write(&a, "Local.md", "local\n");
+    env.git(&a, &["add", "-A"]);
+    env.git(&a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "after the push"]);
+    let own = env.git(&a, &["rev-parse", "HEAD"]);
+    // (the line to undo: the `on_remote` test of `moved_on`)
+    moved_on(&env.git, &a, "main", &own, false).unwrap();
+    assert_eq!(tip_of_note(&a), Some(tip.clone()), "refused: the note keeps the tip the remote has");
+    moved_on(&env.git, &a, "main", &tip, false).unwrap();
+    assert_eq!(tip_of_note(&a), Some(tip), "a tip the remote has is written");
+}
+
+// spec: SEC-033, SYNC-128
+#[test]
+fn a_note_that_could_not_be_kept_after_a_rewrite_is_not_believed_by_the_next_sync() {
+    let (env, _remote, a, tip) = synced("before-stale");
+    // neither written nor removed (a folder where the note should be): the configuration says so, and after a rewrite it is an error too
+    fs::remove_file(note(&a)).unwrap();
+    fs::create_dir(note(&a)).unwrap();
+    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    assert!(moved_on(&env.git, &a, "main", &tip, true).is_err(), "a rewrite taken in that cannot be noted is told");
+    drop(armed);
+    assert!(env.git.run(&a, &[std::ffi::OsStr::new("config"), std::ffi::OsStr::new("--get"), std::ffi::OsStr::new("shale.takenInStale")]).unwrap().ok);
+    // a good note again: the stale one is not believed, the tip of the moment is used and written, and the sign is gone
+    fs::remove_dir(note(&a)).unwrap();
+    fs::write(note(&a), format!("{{\"remote\":{:?},\"branch\":\"main\",\"tip\":\"{tip}\"}}", crate::git::remote_url(&env.git, &a).unwrap())).unwrap();
+    let current = env.git(&a, &["rev-list", "--max-parents=0", "HEAD"]);
+    assert_eq!(before(&env.git, &a, "main", Some(&current)).unwrap(), Some(current.clone()), "(the line to undo: `stale` in `before`)");
+    assert_eq!(tip_of_note(&a), Some(current));
+    assert!(!env.git.run(&a, &[std::ffi::OsStr::new("config"), std::ffi::OsStr::new("--get"), std::ffi::OsStr::new("shale.takenInStale")]).unwrap().ok);
+}

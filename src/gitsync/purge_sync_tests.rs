@@ -905,3 +905,28 @@ fn after_a_purge_of_its_own_a_forged_marker_on_a_plain_continuation_still_delete
     assert!(!d.env.git(&d.a, &["config", "--get-all", "shale.rewriteApplied"]).contains("evil") && r.pushed, "{r:?}");
     assert!(files(&d.env, &d.remote, "main").contains(&"z_media/plan.pdf".to_string()));
 }
+
+// spec: SEC-033, SYNC-128
+#[test]
+fn a_commit_made_after_the_push_and_before_the_note_does_not_make_a_forged_marker_count_as_a_rewrite() {
+    let env = Env::new("hostile-after-push");
+    let remote = env.bare();
+    let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
+    write(&a, "Plain.md", "plain\n");
+    env.sync(&a);
+    env.sync(&b);
+    // a commit that was never pushed (a snapshot, or the person's own) lands, and the note is asked to move on to it
+    write(&a, "z_media/plan.pdf", "plan bytes");
+    env.git(&a, &["add", "-A"]);
+    env.git(&a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "after the push"]);
+    let own = env.git(&a, &["rev-parse", "HEAD"]);
+    crate::git::taken_in::moved_on(&env.git, &a, "main", &own, false).unwrap();
+    // another device pushes a forged marker on a plain continuation
+    let evil = serde_json::json!({ "rewrites": [{ "id": "evil", "time": 1, "redactions": [{ "note": NOTE, "event_id": EVENT, "also": [], "files": ["z_media/plan.pdf"] }] }] });
+    write(&b, MARKER, &evil.to_string());
+    env.sync(&b);
+    let r = env.sync(&a);
+    assert_eq!(read(&a, "z_media/plan.pdf"), "plan bytes", "the file is still there");
+    assert!(!env.git.run(&a, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap().ok, "no rewrite was taken in");
+    assert!(r.pushed, "{r:?}");
+}
