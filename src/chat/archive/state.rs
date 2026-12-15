@@ -89,6 +89,10 @@ pub struct ArchiveState {
     pub questions_told: bool,
     pub questions_damaged_told: bool,
     pub answers: Vec<super::questions::Answer>,
+    /// the questions of the last scan that wait for the person to stop typing, the time before a failed answer is tried again, and the answers that the person was told failed
+    pub questions_ready: Vec<super::questions::Question>,
+    pub answers_retry: Option<Instant>,
+    pub answers_told: HashSet<(PathBuf, String)>,
     /// the notes of a newer Shale that the person was told about: they are left as they are and said once (OWN-003)
     pub left_alone: HashSet<PathBuf>,
     /// the last note that was written: its path and what was said

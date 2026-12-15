@@ -286,7 +286,10 @@ impl ShaleApp {
         let replies = crate::chat::archive::ui::questions_window(ctx, &mut self.chat.archive);
         for (note, anchor, reply) in replies {
             if let Some(question) = self.chat.archive.questions.iter().find(|q| q.note == note && q.anchor == anchor).cloned() {
+                // one answer for a note and a block id: the last one wins
+                self.chat.archive.answers.retain(|a| !(a.question.note == note && a.question.anchor == anchor));
                 self.chat.archive.answers.push(Answer { question, reply });
+                self.chat.archive.answers_retry = None;
             }
         }
         // has the vault, or a note that is open, changed since the notes were looked at?
@@ -297,7 +300,16 @@ impl ShaleApp {
         }
         let settled = st.questions_seen.as_ref().is_some_and(|s| s.1.elapsed() > Duration::from_secs(1));
         let scan = st.questions_show || (settled && st.questions_key != Some(key));
-        if !scan && st.answers.is_empty() {
+        // the questions that waited for the person to stop typing are shown as soon as they have (no scan for that)
+        if !st.questions_ready.is_empty() && !ctx.wants_keyboard_input() && !st.questions_open {
+            st.questions = std::mem::take(&mut st.questions_ready);
+            st.questions_open = true;
+            st.questions_told = false;
+        }
+        // answers that failed are tried again after a while or when the notes changed, not every frame
+        let retry = st.answers_retry.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) || st.questions_key != Some(key);
+        let answering = !st.answers.is_empty() && retry;
+        if !scan && !answering {
             return;
         }
         // writing waits for the sync to be done
@@ -306,7 +318,7 @@ impl ShaleApp {
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
         let Ok(dir) = io.purge_store() else { return };
         let mut told = vec![];
-        let answers = std::mem::take(&mut self.chat.archive.answers);
+        let answers = if answering { std::mem::take(&mut self.chat.archive.answers) } else { vec![] };
         let mut waiting = vec![];
         for a in answers {
             let done = match a.reply {
@@ -320,20 +332,37 @@ impl ShaleApp {
                 Ok(Deleted::Nothing) => told.push(format!("Your text in {name} was not taken out: the note could not be changed.")),
                 // not written: the answer waits and is tried again
                 Err(e) => {
-                    told.push(format!("Could not answer for {name}: {e}"));
+                    // told once; the answer stays and is tried again later
+                    if self.chat.archive.answers_told.insert((a.question.note.clone(), a.question.anchor.clone())) {
+                        told.push(format!("Could not answer for {name}: {e}. Shale tries again."));
+                    }
                     waiting.push(a);
                 }
             }
         }
-        self.chat.archive.answers = waiting;
+        if !waiting.is_empty() {
+            self.chat.archive.answers_retry = Some(Instant::now());
+        }
+        // (what is waiting was not tried now: it stays, with what failed)
+        let mut kept: Vec<Answer> = std::mem::take(&mut self.chat.archive.answers);
+        kept.extend(waiting);
+        self.chat.archive.answers = kept;
         if scan || !told.is_empty() {
             let st = &mut self.chat.archive;
             st.questions_key = Some(key);
             let records = match questions::read(&dir) {
                 Ok(r) => r,
                 Err(e) => {
-                    told.push(format!("The record of the questions about deleted messages could not be read, so nothing is asked now: {e}"));
-                    Vec::new()
+                    // really nothing is asked: what was answered Keep is not known now
+                    if !st.questions_damaged_told {
+                        st.questions_damaged_told = true;
+                        told.push(format!("The record of the questions about deleted messages could not be read, so nothing is asked now: {e}"));
+                    }
+                    st.questions_show = false;
+                    for t in told {
+                        self.toast(t);
+                    }
+                    return;
                 }
             };
             if !st.questions_damaged_told && !questions::damaged(&dir).is_empty() {
@@ -352,8 +381,8 @@ impl ShaleApp {
                 st.questions_open = !st.questions.is_empty();
             } else if !st.questions_open && fresh {
                 if ctx.wants_keyboard_input() {
-                    // (not while the person types: the next scan, when the state changes, or the settings)
-                    st.questions_key = None;
+                    // (not while the person types: the result of this scan is kept and shown when they stop)
+                    st.questions_ready = unanswered.clone();
                     if !st.questions_told {
                         st.questions_told = true;
                         told.push(format!("{} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings, Matrix.", unanswered.len()));

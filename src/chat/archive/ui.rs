@@ -501,6 +501,11 @@ pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState
                     for b in &q.blocks {
                         ui.add(egui::Label::new(RichText::new(b.as_str()).monospace()).wrap());
                     }
+                    // an answer that waits for the sync to be done: the entry says so and takes no second answer
+                    if let Some(a) = st.answers.iter().find(|a| a.question.note == q.note && a.question.anchor == q.anchor) {
+                        ui.label(muted(if a.reply == Reply::Keep { "Keep: waiting until the sync is done" } else { "Delete: waiting until the sync is done" }));
+                        return;
+                    }
                     ui.horizontal(|ui| {
                         if ui.button("Keep").clicked() {
                             replies.push((q.note.clone(), q.anchor.clone(), Reply::Keep));

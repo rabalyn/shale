@@ -219,13 +219,20 @@ fn copies_of(root: &Path, note: &Path) -> Vec<PathBuf> {
 /// itself was changed. The history of the note is queued ([`queue_history_purge`]) and **not** said to be clean.
 pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Result<Deleted> {
     let stale = std::cell::Cell::new(false);
+    // the blocks are gone from the note already: an earlier Delete changed it and then failed for a copy or the trash; it is finished, not asked again
+    let finishing = std::cell::Cell::new(false);
     let shown = q.blocks.clone();
+    let queued = read(dir)?.iter().any(|r| r.deleted && r.anchor == q.anchor && r.note == crate::vault::rel_to_string(&q.note));
     let changed = io.edit(&q.note, &|text| {
         let doc = transcript::parse(text);
         let Some(m) = doc.msgs.iter().find(|m| m.anchor == q.anchor) else {
             stale.set(true);
             return None;
         };
+        if queued && m.body == super::render::DELETED && !m.blocks.iter().any(|b| shown.contains(b)) {
+            finishing.set(true);
+            return None;
+        }
         if m.body != super::render::DELETED || m.blocks != shown {
             stale.set(true);
             return None;
@@ -235,7 +242,7 @@ pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Re
     if stale.get() {
         return Ok(Deleted::Changed);
     }
-    if !changed {
+    if !changed && !finishing.get() {
         return Ok(Deleted::Nothing);
     }
     io.forget_undo(&q.note);
@@ -368,6 +375,10 @@ mod tests {
             assert!(!t.contains("MY LINE") && t.contains("*Message deleted*") && t.contains(&format!("^{id}")), "{}: {t}", n.display());
         }
         assert!(std::fs::read_to_string(v.root.join(&other)).unwrap().contains("MY LINE"), "another note is not touched by this answer");
+        // a Delete that failed for a copy after the note was changed is finished by the next one: the note is done already, the copy is cleaned, the answer is Done
+        std::fs::write(v.root.join(&copy), &note_text).unwrap();
+        assert_eq!(delete(&mut v, &dir, &q, 10).unwrap(), Deleted::Done);
+        assert!(!std::fs::read_to_string(v.root.join(&copy)).unwrap().contains("MY LINE"));
         // the history is queued in one place and not said to be clean
         assert!(read(&dir).unwrap().iter().any(|r| r.anchor == id && r.deleted));
         // the note that was not shown is asked about by itself
