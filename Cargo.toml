@@ -134,7 +134,7 @@ url = "2"
 # unique temp folders for tests (DEV-052)
 test-dir = { path = "crates/test-dir" }
 # the access-list checks of the file crate (Windows), for the tests of `fsutil` (DATA-014)
-shale-fsio = { path = "crates/shale-fsio", features = ["testing"] }
+shale-fsio = { path = "crates/shale-fsio", features = ["testing", "fault-injection"] }
 # the Zammad add-on, run in process with its pretend server by the host-side suite `addon_zammad` (EXT-109, BUILD-056 allows this
 # direction only: the add-on never depends on `shale`)
 shale-addon-zammad = { path = "crates/shale-addon-zammad", features = ["fake"] }

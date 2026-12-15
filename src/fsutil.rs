@@ -28,9 +28,11 @@ pub(crate) use shale_fsio::winacl;
 use shale_fsio::PRIVATE_MODE;
 pub use shale_fsio::{
     copy_new, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_read, read, read_small, read_small_to_string, read_to_string, rename_noreplace,
-    rename_replace, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
+    rename_replace, replace_if_unchanged_in, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
 };
 use shale_fsio::{named, refuse_link_at};
+
+pub use shale_fsio::Replaced;
 
 /// Windows: what tells one file from another even when its name and times are the same: the volume
 /// and the file index (the counterpart of the inode, DATA-002). A file made by an atomic save has
