@@ -1257,6 +1257,8 @@ fn xwiki_003_a_history_entry_that_does_not_parse_explains_nothing_and_is_never_l
     // with the same account, or the server makes more versions than one for an upload; the next push refuses the page, it never overwrites it
     let one_more = [rev("1.1", "XWiki.me"), rev("2.1", "XWiki.me"), rev("2.2", "XWiki.me")];
     assert!(!explained_by_us("1.1", Some(&one_more[..]), 1, Some("XWiki.me")) && explained_by_us("1.1", Some(&one_more[..]), 2, Some("XWiki.me")));
+    // versions are numbers: 1.10 is newer than 1.9, so a colleague's 1.10 is never overlooked
+    assert!(!explained_by_us("1.9", Some(&[rev("1.9", "XWiki.me"), rev("1.10", "XWiki.colleague")]), 1, Some("XWiki.me")));
     assert!(!explained_by_us("1.1", None, 1, Some("XWiki.me")) && !explained_by_us("1.1", Some(&ours[..]), 1, None));
 }
 
