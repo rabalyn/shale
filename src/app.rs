@@ -4433,6 +4433,9 @@ impl eframe::App for ShaleApp {
         self.save_config();
         // "Restart now" of an update: the new program starts when everything is saved (UPD-019)
         self.update.start_restart();
+        // SYNC-124: a merge that is running ends first (waiting up to half a minute); one that is about to start finds the lock taken
+        // and waits until the process is gone, so no merge is cut off in the middle and left with conflict markers
+        self.sync.exit_hold = self.sync.tree.hold_for(std::time::Duration::from_secs(30));
     }
 }
 

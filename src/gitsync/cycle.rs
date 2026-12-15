@@ -5,6 +5,7 @@
 //! the core never calls it.
 
 use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, Git, Options, TreeLock, REMOTE};
+use super::interrupted;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -128,6 +129,11 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         return Err("The vault's git repository is not trusted: nothing was synced (Settings → Sync asks about it)".into());
     }
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
+    // SYNC-124: a merge of ours that was cut off is undone first, what changed meanwhile kept as copies
+    for (file, copy) in interrupted::recover(git, vault, opts, tree)? {
+        report.changed.push(copy.clone());
+        report.conflicts.push((file, copy));
+    }
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
     // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
@@ -300,22 +306,31 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
     } else {
         let msg = opts.message(&format!("Sync from {}: merge", opts.host), history::Reason::Merge);
         let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-X", "no-renames", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
+        // SYNC-124: a note of our own, so a merge that is cut off (the window closed, a crash) is recognised and undone at the next sync
+        if let Some(l) = local {
+            interrupted::begin(git, vault, l, theirs)?;
+        }
         let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
         if !m.ok {
             let in_merge = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text()).exists();
             if !in_merge {
                 // refused before touching anything (e.g. a changed file it would overwrite)
+                interrupted::end(git, vault)?;
                 return Err(format!("git merge: {}", m.stderr));
             }
             if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report)) {
                 // SYNC-123: the undo is checked, and the message says what is true
                 return Err(match git.run(vault, args!["merge", "--abort"]) {
-                    Ok(o) if o.ok => format!("{e} (the merge was undone; local changes are in the last commit)"),
-                    Ok(o) => format!("{e} (the merge could NOT be undone: {}; run `git merge --abort` in the vault folder before anything else)", o.stderr),
-                    Err(u) => format!("{e} (the merge could NOT be undone: {u}; run `git merge --abort` in the vault folder before anything else)"),
+                    Ok(o) if o.ok => {
+                        let _ = interrupted::end(git, vault);
+                        format!("{e} (the merge was undone; local changes are in the last commit)")
+                    }
+                    Ok(o) => format!("{e} (the merge could NOT be undone: {}; the next sync tries again, or run `git merge --abort` in the vault folder)", o.stderr),
+                    Err(u) => format!("{e} (the merge could NOT be undone: {u}; the next sync tries again, or run `git merge --abort` in the vault folder)"),
                 });
             }
         }
+        interrupted::end(git, vault)?;
     }
     let new = rev(git, vault, "HEAD")?.ok_or("HEAD vanished after merging")?;
     if let (false, Some(l)) = (fast, local) {

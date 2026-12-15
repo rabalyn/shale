@@ -438,6 +438,11 @@ impl ShaleApp {
         match r {
             Ok(Outcome::Busy(why)) => {
                 tracing::info!("snapshot later: {why}");
+                // SYNC-124: a history that is blocked by something the person has to settle (a merge or a lock of git left over) is said, once
+                if why.contains("sync paused") && self.history.last_error.as_deref() != Some(why.as_str()) {
+                    self.history.last_error = Some(why.clone());
+                    self.toast(format!("The file history waits: {why}"));
+                }
                 self.history.not_before = now + RETRY_SECS;
                 if queued.scheduled {
                     self.history.sched.again(&queued.req.paths, now);

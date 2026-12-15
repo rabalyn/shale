@@ -442,6 +442,26 @@ fn an_interrupted_synced_rewrite_is_rolled_back_by_the_next_sync_and_asks_again(
     assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::No), Outcome::NeedsConsent(_)));
 }
 
+// spec: CHAT-448, SYNC-124
+#[test]
+fn the_roll_back_of_an_interrupted_rewrite_leaves_a_commit_made_since_on_the_branch() {
+    let d = devices("purge-crash-newer");
+    let repo = a_repo(&d);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    tests_crash::arm();
+    run(&repo, &d.env.opts("a"), &TreeLock::default(), &[red()], &Consent::Given { tip: a.tip.unwrap() }).unwrap_err();
+    // a snapshot of the file history (or a commit of the person) lands on the rewritten branch before the next sync
+    write(&d.a, "Newer.md", "written after the crash\n");
+    d.env.git(&d.a, &["add", "-A"]);
+    d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "a newer snapshot"]);
+    // the line to undo: the `left_by_us` test in `purge::recover` (without it the branch goes back over the newer commit)
+    assert!(recover(&repo).unwrap());
+    let log = d.env.git(&d.a, &["log", "--format=%s", "main"]);
+    assert!(log.contains("a newer snapshot"), "the commit made since is still on the branch: {log}");
+    assert_eq!(read(&d.a, "Newer.md"), "written after the crash\n");
+    assert!(!recover(&repo).unwrap(), "the note of the rewrite is gone");
+}
+
 // spec: SEC-032
 #[test]
 fn a_redaction_names_only_plain_notes_and_files_below_the_media_folder_or_the_trash() {

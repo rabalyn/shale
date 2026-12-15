@@ -601,8 +601,8 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     }
     // a note of the refs as they are, on disk before anything moves: a crash is rolled back by `recover` (CHAT-448)
     let file = recovery_file(repo)?;
-    let note = Recovery { refs: commit_refs(repo)? };
-    crate::fsutil::write_atomic(&file, &serde_json::to_vec(&note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    let mut note = Recovery { refs: commit_refs(repo)?, ..Default::default() };
+    write_recovery(&file, &note)?;
     let rewritten = match rewrite(repo, reds) {
         Ok(r) => r,
         Err(e) => {
@@ -612,6 +612,10 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
             });
         }
     };
+    // where the refs stand now, written down: `recover` puts a ref back only while it is there (#1381)
+    let now = commit_refs(repo)?;
+    note.moved = rewritten.old_refs.iter().filter_map(|(n, _)| now.iter().find(|(m, _)| m == n).cloned()).collect();
+    write_recovery(&file, &note)?;
     let marker = repo.vault.join(MARKER);
     let before = crate::fsutil::read(&marker).ok();
     let id = crate::random::random_hex(8);
@@ -631,6 +635,8 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         let msg = opts.message("Removed deleted chat messages from the history", super::history::Reason::Sync);
         c.extend(os(&["-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", &msg, "--only", "--", &spec]));
         repo.ok(&c)?;
+        note.marker = Some(repo.ok(&os(&["rev-parse", "HEAD"]))?.text());
+        write_recovery(&file, &note)?;
         #[cfg(test)]
         if tests_crash::take() {
             return Err(tests_crash::MESSAGE.into());
@@ -684,6 +690,16 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
 #[derive(Default, Serialize, Deserialize)]
 struct Recovery {
     refs: Vec<(String, String)>,
+    /// (ref, commit) of the refs the rewrite moved, as it left them.
+    #[serde(default)]
+    moved: Vec<(String, String)>,
+    /// The commit of the marker, once it is made.
+    #[serde(default)]
+    marker: Option<String>,
+}
+
+fn write_recovery(file: &Path, note: &Recovery) -> Result<(), String> {
+    crate::fsutil::write_atomic(file, &serde_json::to_vec(note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", file.display()))
 }
 
 fn recovery_file(repo: &Repo) -> Result<PathBuf, String> {
@@ -698,12 +714,32 @@ pub fn recover(repo: &Repo) -> Result<bool, String> {
     let file = recovery_file(repo)?;
     let Ok(bytes) = std::fs::read(&file) else { return Ok(false) };
     let note: Recovery = serde_json::from_slice(&bytes).unwrap_or_default();
-    restore(repo, &Rewritten { old_refs: note.refs, commits: 0 })?;
-    let at_head = repo.run(&os(&["cat-file", "-e", &format!("HEAD:{MARKER}")]))?.ok;
-    if at_head {
-        repo.ok(&os(&["checkout", "--quiet", "HEAD", "--", MARKER]))?;
-    } else {
-        let _ = std::fs::remove_file(repo.vault.join(MARKER));
+    // #1381: a ref goes back only while it stands where the purge left it (the rewritten branch, or the marker commit on top
+    // of it); a snapshot or a commit made since stays on the branch. A note from the instant before the refs moved has
+    // neither: nothing can have been made yet.
+    let early = note.moved.is_empty() && note.marker.is_none();
+    let mut skipped = false;
+    for (name, old) in &note.refs {
+        let cur = repo.run(&os(&["rev-parse", "--verify", "--quiet", name]))?;
+        let cur = cur.ok.then(|| cur.text());
+        if cur.as_deref() == Some(old.as_str()) {
+            continue;
+        }
+        let left_by_us = early || cur.as_ref().is_some_and(|c| note.marker.as_ref() == Some(c) || note.moved.iter().any(|(n, v)| n == name && v == c));
+        if left_by_us {
+            repo.ok(&os(&["update-ref", name, old]))?;
+        } else {
+            skipped = true;
+        }
+    }
+    let _ = repo.run(&os(&["reset", "--quiet"]));
+    if !skipped {
+        let at_head = repo.run(&os(&["cat-file", "-e", &format!("HEAD:{MARKER}")]))?.ok;
+        if at_head {
+            repo.ok(&os(&["checkout", "--quiet", "HEAD", "--", MARKER]))?;
+        } else {
+            let _ = std::fs::remove_file(repo.vault.join(MARKER));
+        }
     }
     let _ = std::fs::remove_file(&file);
     Ok(true)

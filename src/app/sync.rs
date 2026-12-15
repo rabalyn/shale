@@ -43,6 +43,9 @@ pub struct SyncState {
     /// Held by the job while it changes files in the vault, and by the window while it writes
     /// notes (SYNC-013).
     pub tree: TreeLock,
+    /// Held from the end of `on_exit` until the process ends: a sync job that is about to merge waits on it and never starts a
+    /// merge that the exit would cut off (SYNC-124).
+    pub(crate) exit_hold: Option<crate::git::TreeGuard>,
     /// The "could not wait for the sync" message was shown and nothing was saved since.
     pub(crate) tree_told: bool,
     /// When the last sync started (None = sync as soon as possible).

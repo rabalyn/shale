@@ -8,6 +8,7 @@ use std::path::Path;
 
 pub mod action;
 mod cycle;
+mod interrupted;
 pub mod movein;
 pub mod moveout;
 pub mod schedule;
@@ -44,6 +45,8 @@ mod env_support_tests;
 mod guard_tests;
 #[cfg(test)]
 mod history_sync_tests;
+#[cfg(test)]
+mod interrupted_tests;
 #[cfg(test)]
 mod holding_tests;
 #[cfg(test)]
