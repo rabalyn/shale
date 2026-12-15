@@ -222,6 +222,11 @@ impl Propose {
         Ok(propose)
     }
 
+    /// The source folders are being moved or were moved by a newer Shale: no note is written until it goes on (ADDON-028, #1389).
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.set_paused(paused);
+    }
+
     /// The vault's lock of the window, which every note is written under (SYNC-013); until the window tells it, a lock of its own.
     pub fn set_tree(&self, tree: TreeLock) {
         *lock(&self.tree) = tree;
@@ -400,6 +405,9 @@ impl Propose {
                 } else if p.layout.is_some() {
                     to_writer.push(p);
                 } else if whole > 0 && start.elapsed() >= whole_budget {
+                    rest.push_back(p);
+                } else if self.shared.paused() {
+                    // the source folders are being moved (ADDON-028): the note waits, it is not refused (#1389)
                     rest.push_back(p);
                 } else if let Some(tree) = self.tree().try_hold() {
                     outcomes.push(self.write_whole(vault, addons_folder, &grant, &p, &tree));

@@ -76,6 +76,8 @@ pub struct Services {
     chat: Mutex<Option<Arc<ChatServices>>>,
     /// The vault's lock of the window (SYNC-013), which the writes of the notes hold; the window sets it once, before it writes anything.
     tree: Mutex<TreeLock>,
+    /// The source folders are being moved (ADDON-028): nothing is written or retired until it goes on.
+    paused: AtomicBool,
 }
 
 impl Services {
@@ -93,6 +95,7 @@ impl Services {
             parked: Mutex::new(None),
             chat: Mutex::new(None),
             tree: Mutex::new(TreeLock::default()),
+            paused: AtomicBool::new(false),
         })
     }
 
@@ -109,6 +112,22 @@ impl Services {
             }
         }
         *lock(&self.tree) = tree;
+    }
+
+    /// The window says every frame whether the source folders are being moved or were moved by a newer Shale (ADDON-028, #1389): the proposals wait,
+    /// the notes of the writer queue are not started, a retirement is refused with an error the add-on can repeat.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::SeqCst);
+        for bound in [&self.bound, &self.parked] {
+            if let Some(b) = lock(bound).as_ref() {
+                if let Some(p) = &b.propose {
+                    p.set_paused(paused);
+                }
+                if let Some(v) = &b.vault {
+                    v.set_paused(paused);
+                }
+            }
+        }
     }
 
     /// The add-on is a chat add-on: its session and run-time host requests are answered by `chat` (EXT-171, EXT-172).
@@ -169,6 +188,7 @@ impl Services {
         let propose = match Propose::build(&self.id, Arc::clone(&self.folders), self.layout.clone().map(|l| (l, Some(fetch), MAX_FILE_BYTES))) {
             Ok(p) => {
                 p.set_tree(lock(&self.tree).clone());
+                p.set_paused(self.paused.load(Ordering::SeqCst));
                 Some(p)
             }
             Err(why) => {
@@ -189,6 +209,7 @@ impl Services {
         if let Some(families) = &self.layout {
             let vault = VaultService::new(root, addons_folder, Arc::clone(&self.folders), families.clone());
             vault.set_tree(lock(&self.tree).clone());
+            vault.set_paused(self.paused.load(Ordering::SeqCst));
             vault_service = Some(Arc::clone(&vault));
             dispatch = dispatch
                 .route_feature(methods::VAULT_LIST, feature::VAULT_RETIRE, vault.route_list())

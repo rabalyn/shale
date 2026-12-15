@@ -120,6 +120,25 @@ fn addon_022_a_file_that_cannot_be_moved_stays_is_named_and_is_moved_by_the_next
     assert!(migrate::retry::read(&d).is_empty() && go(&d, &Inputs { chat: "Chat".into(), clips: Some("webclipper".into()), ..inputs() }).is_idle(), "nothing is left to try");
 }
 
+// spec: ADDON-023
+#[test]
+fn addon_023_the_old_lines_stay_in_the_journal_until_the_run_ended_and_a_journal_that_cannot_be_read_stops_the_run() {
+    let d = old_vault("addons-move-journal-twice");
+    let path = crate::device_local::local_dir(&d).join(journal::FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "done A.md\taddons/A.md\n").unwrap();
+    let (opened, first) = journal::Journal::open(&d).unwrap();
+    // (a second crash during the repair: the run is gone without `finish`)
+    drop(opened);
+    let (again, second) = journal::Journal::open(&d).unwrap();
+    assert_eq!((first.done.len(), second.done), (1, first.done), "the next start repairs the same pair again");
+    again.finish();
+    assert!(!journal::interrupted(&d), "only the end of a run removes it");
+    fs::write(&path, [0xff_u8, 0xfe]).unwrap();
+    assert!(journal::Journal::open(&d).is_err(), "a journal that cannot be read stops the run");
+    assert_eq!(fs::read(&path).unwrap(), [0xff_u8, 0xfe], "and is kept as it is");
+}
+
 // spec: ADDON-022, ADDON-023
 #[test]
 fn addon_023_an_interrupted_run_is_found_its_partial_copy_removed_and_the_move_goes_on() {

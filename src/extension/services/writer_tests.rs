@@ -403,3 +403,22 @@ fn ext_057_a_whole_note_the_person_edited_is_kept_as_a_copy_before_it_is_replace
     let copy = std::fs::read_dir(dir.join(path.parent().unwrap())).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("(my edit ")).expect("the person's version is kept as a copy");
     assert_eq!(std::fs::read_to_string(copy.path()).unwrap(), typed);
 }
+
+// spec: ADDON-028, ADDON-023
+#[test]
+fn addon_028_proposals_wait_while_the_source_folders_move_and_are_written_when_that_is_over() {
+    let (mut v, dir) = vault("paused");
+    let propose = layout_propose(None);
+    propose.set_grant(grant());
+    propose.set_paused(true);
+    propose.propose(&params(1)).unwrap();
+    propose.propose(&json!({"account": "a", "id": "w", "title": "W", "text": "x"})).unwrap();
+    let paused = propose.pump(&mut v, "addons");
+    assert!(paused.outcomes.is_empty() && !paused.idle, "nothing is refused and nothing is written");
+    assert_eq!(propose.waiting(), 2);
+    assert!(!dir.join("addons").exists());
+    propose.set_paused(false);
+    let (out, _) = frames(&propose, &mut v);
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(out.iter().all(|o| !matches!(o, Outcome::Refused { .. })), "{out:?}");
+}

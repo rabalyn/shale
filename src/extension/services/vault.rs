@@ -16,6 +16,7 @@ use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{VaultList, VaultListed, VaultRetire, VaultRetired};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -34,6 +35,8 @@ pub struct VaultService {
     retirers: Mutex<HashMap<(String, String), Retirer>>,
     /// The vault's lock of the window (SYNC-013): a retirement is carried out inside one hold of it.
     tree: Mutex<TreeLock>,
+    /// The source folders are being moved (ADDON-028): a retirement answers an error that the add-on can repeat.
+    paused: AtomicBool,
 }
 
 fn invalid(why: impl Into<String>) -> RpcError {
@@ -47,7 +50,12 @@ fn failed(why: impl Into<String>) -> RpcError {
 impl VaultService {
     /// `addons_folder` is the vault's addons folder setting and `folders` the folders of the accounts below it (EXT-038).
     pub fn new(root: &Path, addons_folder: &str, folders: Arc<AccountFolders>, families: Families) -> Arc<VaultService> {
-        Arc::new(VaultService { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), folders, families, retirers: Mutex::new(HashMap::new()), tree: Mutex::new(TreeLock::default()) })
+        Arc::new(VaultService { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), folders, families, retirers: Mutex::new(HashMap::new()), tree: Mutex::new(TreeLock::default()), paused: AtomicBool::new(false) })
+    }
+
+    /// The source folders are being moved, or were moved by a newer Shale: nothing is retired until it goes on (ADDON-028, #1389).
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::SeqCst);
     }
 
     /// The vault's lock of the window, which a retirement holds while it moves, trashes or rewrites notes.
@@ -86,6 +94,9 @@ impl VaultService {
     pub fn retire(&self, params: &Value) -> Result<VaultRetired, RpcError> {
         let r: VaultRetire = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         r.validate().map_err(|e| invalid(e.to_string()))?;
+        if self.paused.load(Ordering::SeqCst) {
+            return Err(failed("the source folders are being moved into the addons folder, or were moved by a newer Shale: nothing was changed, try again when that is done"));
+        }
         let tree = self.tree.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // (the whole carrying out, the keeping of shared files, the trash and the replace, is inside one hold: no save lands in between)
         let _held = tree.hold_for(TREE_WAIT).ok_or_else(|| failed("the vault's files are being changed (a sync or a save): nothing was changed, try again in a moment"))?;
@@ -145,6 +156,17 @@ mod tests {
         assert_eq!(retire(&json!({"account": "Work", "id": "7", "mode": "trash"})).unwrap(), json!({"found": true}));
         assert_eq!(retire(&json!({"account": "Work", "id": "7", "mode": "trash"})).unwrap(), json!({"found": false}));
         assert_eq!(list(&json!({"account": "Work"})).unwrap()["notes"], json!([]));
+    }
+
+    // spec: ADDON-028
+    #[test]
+    fn addon_028_a_retirement_waits_while_the_source_folders_move_and_nothing_is_changed() {
+        let (s, _d) = service("paused");
+        let params = json!({"account": "Work", "id": "7", "mode": "trash"});
+        s.set_paused(true);
+        assert_eq!(s.retire(&params).unwrap_err().code, INTERNAL_ERROR);
+        s.set_paused(false);
+        assert_eq!(s.retire(&params).unwrap(), VaultRetired { found: false });
     }
 
     // spec: EXT-112

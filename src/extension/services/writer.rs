@@ -23,7 +23,7 @@ use crate::git::{TreeGuard, TreeLock};
 use shale_source_protocol::{LayoutProposal, NoteLayout, VaultPropose};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -65,6 +65,8 @@ struct Queue {
 pub struct Shared {
     q: Mutex<Queue>,
     cv: Condvar,
+    /// The source folders are being moved, or were moved by a newer Shale (ADDON-028): the writer starts no note, the proposals wait (#1389).
+    paused: AtomicBool,
     /// How many times a family folder was scanned (the family index is scanned once across batches, EXT-118).
     scans: AtomicUsize,
     /// Counts the demands that the indexes be made again (a test stands in for a pause of [`INDEX_KEEP`]).
@@ -83,6 +85,19 @@ impl Shared {
         q.work.extend(items);
         q.grant = grant.clone();
         self.cv.notify_all();
+    }
+
+    /// Pauses the writer (no new note is started) or lets it go on; what waits stays queued and is written when it goes on (ADDON-028, #1389).
+    pub fn set_paused(&self, paused: bool) {
+        let _q = lock(&self.q);
+        if self.paused.swap(paused, Ordering::SeqCst) != paused {
+            self.cv.notify_all();
+        }
+    }
+
+    /// Whether the writer is paused.
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
     }
 
     /// Whether a proposal waits to be written.
@@ -210,7 +225,7 @@ fn run(shared: &Shared, snap: &Snapshot, epoch: u64) {
                 if q.epoch != epoch {
                     return;
                 }
-                if !q.busy {
+                if !q.busy && !shared.paused() {
                     if let Some(p) = q.work.pop_front() {
                         q.busy = true;
                         break (p, q.grant.clone());

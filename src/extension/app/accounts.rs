@@ -151,6 +151,15 @@ impl AddonsApp {
         }
     }
 
+    /// Every frame: whether the source folders are being moved or were moved by a newer Shale (ADDON-028, #1389). While they are, no sync starts, the
+    /// proposals wait (they are not refused), and a retirement answers an error that the add-on can repeat; they go on when it is over.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        for running in self.hosts.values() {
+            running.services.set_paused(paused);
+        }
+    }
+
     /// Every frame: the open vault (none: no vault is open) and its addons folder setting, which the services of every started add-on
     /// are bound to (EXT-057, EXT-102, EXT-103); nothing changes while they stay the same.
     pub fn bind_vault(&mut self, root: Option<&Path>, addons_folder: &str) {
@@ -453,6 +462,10 @@ impl AddonsApp {
     }
 
     fn sync_with(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, (confirmed, manual): (bool, bool), env: &RunEnv) -> Result<(), String> {
+        // the source folders are being moved, or were moved by a newer Shale: nothing is fetched or written, the next due run goes on (ADDON-028, #1389)
+        if self.paused {
+            return Err("the source folders are being moved into the addons folder, or were moved by a newer Shale: no sync starts until that is done".to_string());
+        }
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
         // (an account that names a login is told the login's address and name, EXT-194)
         let record = accounts::logins::resolve(&record, &self.logins);
