@@ -52,7 +52,7 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
     note(scrub_trash(&root, rel, event_id, &mut files, &mut also));
     io.forget_undo(rel);
     io.forget_text(&texts_of(old_body));
-    let queued = io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: crate::vault::rel_to_string(rel), event_id: event_id.to_string(), also, files }));
+    let queued = io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: crate::vault::rel_to_string(rel), event_id: event_id.to_string(), also, files, blocks_of: None }));
     note(queued);
     failure.map_or(Ok(()), Err)
 }

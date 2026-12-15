@@ -128,12 +128,16 @@ impl ShaleApp {
         self.sync.purge.job = None;
         self.sync.purge.looked = None;
         match r {
-            Ok(Outcome::Clean) => self.sync.purge.status = None,
+            Ok(Outcome::Clean) => self.sync.purge.status = self.waiting_for_answer(),
             Ok(Outcome::Purged { pushed, stashes, .. }) => {
                 let mut msg = if pushed { "Removed deleted chat messages from the synced history and pushed it; your other devices follow when they sync" } else { "Removed deleted chat messages from the file history" }.to_string();
                 if stashes > 0 {
                     // a stash is not rewritten and is not touched either (SYNC-125, CHAT-450)
                     msg.push_str(&format!(". {stashes} git stash(es) of the vault still hold the deleted text: drop them with git stash drop when you no longer need them"));
+                }
+                // a message whose question is not answered is not said to be gone: its text below it may be the sender's (OWN-016)
+                if let Some(w) = self.waiting_for_answer() {
+                    msg.push_str(&format!(". {w}"));
                 }
                 let msg = msg.as_str();
                 self.sync.purge.status = Some(msg.into());
@@ -150,6 +154,13 @@ impl ShaleApp {
             }
         }
         true
+    }
+
+    /// What the report says of the deleted messages whose question about the person's text below them is not answered: they wait for the answer, and the history is not
+    /// said to be clean of them (OWN-016).
+    fn waiting_for_answer(&self) -> Option<String> {
+        let n = self.vault.as_ref().and_then(|v| purge::existing_store(&v.root)).map(|d| crate::chat::archive::questions::waiting_count(&d)).unwrap_or(0);
+        (n > 0).then(|| format!("{n} deleted message(s) wait for your answer about your text below them: the history is not clean of it yet"))
     }
 
     /// The question before each rewrite of the synced history (CHAT-448): what is rewritten, where it is pushed, what
@@ -214,7 +225,7 @@ mod tests {
     }
 
     fn red() -> Redaction {
-        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![] }
+        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None }
     }
 
     fn wait(app: &mut ShaleApp, ctx: &egui::Context) {

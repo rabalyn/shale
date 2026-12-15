@@ -55,6 +55,10 @@ pub struct Redaction {
     /// Files of `z_media/` (and copies in `.trash/`) that belonged to the message: removed from every commit.
     #[serde(default)]
     pub files: Vec<String>,
+    /// The block id `m-…` of a message whose **blocks of the person's** (and its check value) are also taken out of the earlier versions of the note, set only when the person
+    /// answered Delete to the question about their text below the deleted message (OWN-016). Then `event_id` may be empty (the message's own text is queued by its deletion).
+    #[serde(default)]
+    pub blocks_of: Option<String>,
 }
 
 impl Redaction {
@@ -163,11 +167,22 @@ fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
 /// Remember a deletion until the history is purged of it.
 pub fn queue(dir: &Path, r: Redaction) -> io::Result<()> {
     let mut q = read_queue(dir);
-    if !q.redactions.iter().any(|x| x.note == r.note && x.event_id == r.event_id) {
+    if !q.redactions.iter().any(|x| x.note == r.note && x.event_id == r.event_id && x.blocks_of == r.blocks_of) {
         q.redactions.push(r);
         write_queue(dir, &q)?;
     }
     Ok(())
+}
+
+/// Remember that the blocks of the message `anchor` below it in `note` are to be taken out of the history too (the person answered Delete, OWN-016). A queued purge of that
+/// note gets the flag, and a purge that is queued already for it is not made twice.
+pub fn queue_blocks(dir: &Path, note: &str, anchor: &str) -> io::Result<()> {
+    let mut q = read_queue(dir);
+    if q.redactions.iter().any(|x| x.note == note && x.blocks_of.as_deref() == Some(anchor)) {
+        return Ok(());
+    }
+    q.redactions.push(Redaction { note: note.to_string(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(anchor.to_string()) });
+    write_queue(dir, &q)
 }
 
 /// The deletions whose purge of the history is still to be done.
@@ -342,7 +357,7 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
             let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
             let mut now = text.clone();
             for r in &t.notes[path] {
-                if let Some(next) = crate::note_rules::redact(&now, &r.event_id) {
+                if let Some(next) = redact_note(&now, r) {
                     now = next;
                 }
             }
@@ -352,6 +367,23 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
         }
     }
     Ok(Scan { commits, fixed })
+}
+
+/// What the deletion `r` makes of an earlier version of a note: the text of the message (its own deletion), and when the person answered Delete, the blocks below the message
+/// and its check value (`owned::redact_history`; a version that is not understood, with a foreign or damaged line, is left as it is).
+fn redact_note(text: &str, r: &Redaction) -> Option<String> {
+    let mut now = text.to_string();
+    if !r.event_id.is_empty() {
+        if let Some(next) = crate::note_rules::redact(&now, &r.event_id) {
+            now = next;
+        }
+    }
+    if let Some(anchor) = &r.blocks_of {
+        if let Some(next) = crate::chat::archive::owned::redact_history(&now, anchor) {
+            now = next;
+        }
+    }
+    (now != text).then_some(now)
 }
 
 /// The content of blobs, by their ids.
@@ -828,7 +860,9 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
         for p in r.note_paths() {
             let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
             let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
-            if let Some(new) = crate::note_rules::redact(&text, &r.event_id) {
+            // the working tree gets the text of the message only: the blocks of the person's below it are theirs on this device (the person's own answer took them out where they
+            // answered), and they are not removed by what another device says
+            if let Some(new) = (!r.event_id.is_empty()).then(|| crate::note_rules::redact(&text, &r.event_id)).flatten() {
                 crate::fsutil::write_atomic_in(vault, &abs, new.as_bytes())?;
             }
         }

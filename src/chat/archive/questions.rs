@@ -111,11 +111,17 @@ pub fn keep(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
 }
 
 /// **The one place where the removal of the blocks from the history is queued** (OWN-016). The record says that the blocks of this message were deleted from the note and that
-/// earlier versions of the note, in the file history and in the git history, may still hold them. The purge of the history (`git::purge`) does not take this up yet: it needs a
-/// flag on `Redaction` that also removes the blocks of the message, and the report "waiting for your answer" (`src/git/purge.rs`, `src/app/purge.rs`), which
-/// `claude/sync-no-loss-1378` rewrites. Until then nothing says that the history is clean.
+/// earlier versions of the note, in the file history and in the git history, may still hold them. The purge of the history (`git::purge`) takes them out with the flag
+/// `Redaction::blocks_of`; only this answer queues it (Keep and Later never touch the history).
 pub fn queue_history_purge(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
+    // the purge is queued first: a record that says `deleted` without it would say the history is to be cleaned and nothing would do it
+    crate::git::purge::queue_blocks(dir, &crate::vault::rel_to_string(note), anchor)?;
     update(dir, note, anchor, now, |r| r.deleted = true)
+}
+
+/// How many deleted messages wait for the person's answer about their text below them on this device (the settings and the report of the purge say so).
+pub fn waiting_count(dir: &Path) -> usize {
+    read(dir).map(|rs| rs.iter().filter(|r| !r.kept && !r.deleted).count()).unwrap_or(0)
 }
 
 /// A question as the notes hold it now.
@@ -347,6 +353,22 @@ mod tests {
         // (the good file is read as it is)
         std::fs::write(&file, &good).unwrap();
         assert!(read(&dir).unwrap()[0].deleted);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_keep_queues_nothing_for_the_history_and_delete_queues_the_blocks_of_the_message_once() {
+        let (v, _d, note, id) = asked("chat-questions-history");
+        let dir = v.purge_store().unwrap();
+        let flagged = |dir: &Path| crate::git::purge::pending(dir).into_iter().filter(|r| r.blocks_of.is_some()).collect::<Vec<_>>();
+        keep(&dir, &note, &id, 1).unwrap();
+        assert!(flagged(&dir).is_empty(), "Keep never touches the history");
+        queue_history_purge(&dir, &note, &id, 2).unwrap();
+        queue_history_purge(&dir, &note, &id, 3).unwrap();
+        let queued = flagged(&dir);
+        assert_eq!(queued.len(), 1, "once");
+        assert_eq!((queued[0].blocks_of.as_deref(), queued[0].note.as_str()), (Some(id.as_str()), crate::vault::rel_to_string(&note).as_str()));
+        assert_eq!(waiting_count(&dir), 0, "answered, so nothing waits");
     }
 
     // spec: OWN-016

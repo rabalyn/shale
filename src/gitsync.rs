@@ -47,11 +47,13 @@ mod guard_tests;
 #[cfg(test)]
 mod history_sync_tests;
 #[cfg(test)]
-mod interrupted_tests;
-#[cfg(test)]
 mod holding_tests;
 #[cfg(test)]
 mod ignore_sync_tests;
+#[cfg(test)]
+mod interrupted_tests;
+#[cfg(test)]
+mod purge_blocks_tests;
 #[cfg(test)]
 mod purge_sync_tests;
 #[cfg(test)]

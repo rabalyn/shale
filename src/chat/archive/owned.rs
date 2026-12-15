@@ -31,6 +31,34 @@ pub fn is_part_start(l: &str) -> bool {
     transcript::is_structure(l) || anchor_of_line(l).is_some()
 }
 
+/// An earlier version of a note, without the blocks of the person's below the message `anchor` and without the message's value in the check line (OWN-016, the history
+/// half): what the purge of the history makes of every version when the person answered Delete. **A version that is not understood is left as it is**: one with a foreign or a
+/// damaged line (its blocks and values cannot be told for sure), one that is not written the way it would be written again (the blocks are cut out by writing the note anew, and
+/// that must change nothing else), and one that has no such message. The blocks of another message and the person's blocks outside the messages are never touched.
+pub fn redact_history(text: &str, anchor: &str) -> Option<String> {
+    let (taken, _) = crate::own::line::take_at(text, &is_part_start);
+    // a line that was cut short is taken out as if it were none: a version with a trace of a line that is no line is not guessed at either
+    let readable = match taken.state {
+        crate::own::line::State::Entries(_) => true,
+        crate::own::line::State::Missing => !text.contains("<!-- shale: check"),
+        _ => false,
+    };
+    if !readable {
+        return None;
+    }
+    let doc = transcript::parse(text);
+    let mut now = text.to_string();
+    if let Some(m) = doc.msgs.iter().find(|m| m.anchor == anchor).filter(|m| !m.blocks.is_empty()) {
+        if front_is_first_version(text) || transcript::render(&doc, !by_day_is_daily(text)) == text {
+            if let Some(next) = drop_blocks(text, anchor, &m.blocks) {
+                now = next;
+            }
+        }
+    }
+    let forgotten = crate::own::line::forget(&now, anchor, &is_part_start);
+    (forgotten != text).then_some(forgotten)
+}
+
 /// The text a message has when it is deleted, as it is hashed.
 fn tombstone(m: &Msg) -> String {
     hashed(&Msg { body: DELETED.into(), ..m.clone() })
@@ -519,6 +547,34 @@ mod tests {
         // a message nobody touched: nothing is kept and nobody is asked
         let mut doc = transcript::parse(&t);
         assert!(!delete(&mut doc, 1, true) && doc.msgs[1].blocks.is_empty());
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_an_earlier_version_loses_the_blocks_and_the_value_of_the_message_and_nothing_else() {
+        let mut msgs = three();
+        msgs[1].blocks = vec!["secret below two".into()];
+        msgs[2].blocks = vec!["neighbour below three".into()];
+        let t = note(&msgs);
+        assert!(t.contains("secret below two") && t.contains(&format!("{}=", msgs[1].anchor)), "{t}");
+        let h = redact_history(&t, &msgs[1].anchor).unwrap();
+        assert!(!h.contains("secret below two") && !h.contains(&format!("{}=", msgs[1].anchor)), "{h}");
+        assert!(h.contains("neighbour below three") && h.contains(&format!("{}=", msgs[2].anchor)) && h.contains(&format!("{}=", msgs[0].anchor)), "{h}");
+        // the rest is byte for byte what it was: the same note made without the blocks and the value
+        let mut plain = msgs.clone();
+        plain[1].blocks.clear();
+        let expect = crate::own::line::forget(&note(&plain), &msgs[1].anchor, &is_part_start);
+        assert_eq!(h, expect);
+        // a second time, a message without blocks or value, another message: nothing
+        assert_eq!(redact_history(&h, &msgs[1].anchor), None);
+        assert_eq!(redact_history(&t, "m-00000000000000ff"), None);
+        // a block of the person's outside the messages stays
+        let outside = t.replacen("# Room", &format!("# Room\n\n{OPEN}\nmine, above everything\n{CLOSE}"), 1);
+        assert!(redact_history(&outside, &msgs[1].anchor).unwrap().contains("mine, above everything"));
+        // a foreign line and a damaged one: the version is not guessed at
+        assert_eq!(redact_history(&t.replace("check 1", "check 2"), &msgs[1].anchor), None);
+        let damaged = format!("{}<!-- shale: check 1 sha256-64 {}=zz", crate::own::line::take(&t, &is_part_start).text, msgs[1].anchor);
+        assert_eq!(redact_history(&damaged, &msgs[1].anchor), None);
     }
 
     // spec: OWN-006, OWN-008
