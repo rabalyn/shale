@@ -82,14 +82,14 @@ enum Perms {
 /// link, one of Shale's own files outside a vault, is written with [`write_atomic_follow`].
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     refuse_link_at(path)?;
-    write_atomic_with(path, Perms::Normal, false, bytes, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Normal, false, bytes)
 }
 
 /// [`write_atomic`] for a file of Shale's own outside any vault (settings, caches, the autostart
 /// entry, `known_hosts`), which a person may keep as a link (a dotfile manager does): a link at
 /// `path` is followed, and the write goes to what it points at. Never for a path inside a vault.
 pub fn write_atomic_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, Perms::Normal, true, bytes, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Normal, true, bytes)
 }
 
 /// A file that is marked read-only (Windows: the attribute; Linux and macOS: no write bit at all) is not replaced, on any system the same
@@ -116,13 +116,13 @@ pub fn refuse_link_at(path: &Path) -> io::Result<()> {
 /// pointed at.
 pub fn write_atomic_in(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     ensure_no_links(root, path)?;
-    write_atomic_with(path, Perms::Normal, false, bytes, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Normal, false, bytes)
 }
 
 /// Like [`write_atomic`], for files only the owner may read (settings, tokens): the file is
 /// created with mode 0600, so it is never readable by others, not even for a moment.
 pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, Perms::Private, true, bytes, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Private, true, bytes)
 }
 
 /// Create `path` with `bytes`; fails with `AlreadyExists` if something is there already.
@@ -1132,11 +1132,17 @@ fn dir_of(p: &Path) -> &Path {
 /// When the probe file cannot be made the answer is `0600`, the safe side, and it is tried again next time.
 #[cfg(unix)]
 fn new_file_mode(dir: &Path) -> u32 {
+    mode_for(dir_key(dir), dir)
+}
+
+/// [`new_file_mode`] for the folder `key` (its path and the device it is on, [`dir_key`]), so a file system mounted over the folder after the answer
+/// was found is asked again (#1421).
+#[cfg(unix)]
+fn mode_for(key: (PathBuf, u64), dir: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
-    use std::sync::Mutex;
-    static KNOWN: Mutex<Vec<(PathBuf, u32)>> = Mutex::new(Vec::new());
-    if let Some((_, mode)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| d == dir) {
-        return *mode;
+    static KNOWN: Remembered<u32> = Remembered::new();
+    if let Some(mode) = KNOWN.get(&key) {
+        return mode;
     }
     let probe = || -> io::Result<u32> {
         let name = dir.join(format!("{TMP_PREFIX}umask-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
@@ -1148,13 +1154,10 @@ fn new_file_mode(dir: &Path) -> u32 {
     };
     match probe() {
         Ok(mode) => {
-            let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-            if known.len() >= 64 {
-                known.remove(0);
-            }
-            known.push((dir.to_path_buf(), mode));
+            KNOWN.put(key, mode);
             mode
         }
+        // the probe says nothing: the safe mode, and it is asked again next time
         Err(_) => PRIVATE_MODE,
     }
 }
@@ -1350,7 +1353,9 @@ pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8], fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+/// The one body of the replacing writes. It takes the bytes and writes exactly them, so the decision on `bytes.is_empty()` below and the content
+/// of the file cannot differ.
+fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8]) -> io::Result<()> {
     let target = if follow_link { resolve(path)? } else { path.to_path_buf() };
     let existing = match fs::metadata(&target) {
         Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
@@ -1363,7 +1368,7 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8],
     if bytes.is_empty() && !folder_renames_noreplace(target.parent().unwrap_or(Path::new(""))) {
         return empty_in_place(&target, perms);
     }
-    let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, Some(bytes), fill)?;
+    let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, Some(bytes), |f| f.write_all(bytes))?;
     rename_replace(&tmp, &target).map_err(|e| named(path, e))?;
     guard.disarm();
     sync_dir(target.parent().unwrap_or(Path::new(".")));
@@ -1564,7 +1569,12 @@ fn make_probe_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
         o.mode(mode);
     }
     let mut f = o.open(path)?;
-    f.write_all(b"x")?;
+    // an error from here on (a full disk) removes the file again: the answer is then not remembered, and every save would leave another one
+    if let Err(e) = hit!(ProbeWrite).and_then(|_| f.write_all(b"x")) {
+        drop(f);
+        cleanup_remove(path);
+        return Err(e);
+    }
     let _ = f.sync_all();
     let _ = fs::read(path);
     Ok(f)
@@ -1578,7 +1588,7 @@ fn make_probe_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
 /// exchange says no.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn folder_exchanges(dir: &Path) -> bool {
-    static KNOWN: Remembered = Remembered::new();
+    static KNOWN: Remembered<bool> = Remembered::new();
     let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
     let key = dir_key(dir);
     if let Some(yes) = KNOWN.get(&key) {
@@ -1865,7 +1875,7 @@ fn create_in_place(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::P
 /// says `true` and is not remembered. Windows has the call and is never asked.
 #[cfg(unix)]
 fn folder_renames_noreplace(dir: &Path) -> bool {
-    static KNOWN: Remembered = Remembered::new();
+    static KNOWN: Remembered<bool> = Remembered::new();
     let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
     let key = dir_key(dir);
     if let Some(yes) = KNOWN.get(&key) {
@@ -1890,21 +1900,21 @@ fn dir_key(dir: &Path) -> (PathBuf, u64) {
     (dir.to_path_buf(), fs::metadata(dir).map(|m| m.dev()).unwrap_or(0))
 }
 
-/// The remembered yes/no answers about folders (at most 64, the oldest goes first).
+/// The remembered answers about folders (yes or no, a mode), at most 64, the oldest goes first.
 #[cfg(unix)]
-struct Remembered(std::sync::Mutex<Vec<((PathBuf, u64), bool)>>);
+struct Remembered<T>(std::sync::Mutex<Vec<((PathBuf, u64), T)>>);
 
 #[cfg(unix)]
-impl Remembered {
-    const fn new() -> Remembered {
+impl<T: Copy> Remembered<T> {
+    const fn new() -> Remembered<T> {
         Remembered(std::sync::Mutex::new(Vec::new()))
     }
 
-    fn get(&self, key: &(PathBuf, u64)) -> Option<bool> {
+    fn get(&self, key: &(PathBuf, u64)) -> Option<T> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == key).map(|(_, yes)| *yes)
     }
 
-    fn put(&self, key: (PathBuf, u64), answer: bool) {
+    fn put(&self, key: (PathBuf, u64), answer: T) {
         let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if known.len() >= 64 {
             known.remove(0);

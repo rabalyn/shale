@@ -47,6 +47,8 @@ pub enum Step {
     /// a move by copy: the removal of the source, from the moment it was tried the copy is never removed (`Fault::Error` is a removal that fails,
     /// `Fault::RunThenError` one that was done and still answers an error)
     MoveRemove,
+    /// writing the one byte of a probe file (a full disk: the probe file is removed again and the answer is not remembered)
+    ProbeWrite,
     /// making an existing file empty in place (an empty text on a file system with no rename that never replaces, #1421): nothing is changed before it
     Truncate,
     /// the read of one recent file below a folder before the folder is renamed (#1424)

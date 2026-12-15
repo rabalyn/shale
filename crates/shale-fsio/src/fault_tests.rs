@@ -869,6 +869,51 @@ fn data_022_a_probe_file_holds_a_byte_so_that_removing_it_at_once_leaves_nothing
     assert_eq!(names(&d), Vec::<String>::new());
 }
 
+// spec: DATA-013, DATA-022, DATA-004
+#[cfg(unix)]
+#[test]
+fn data_022_a_probe_file_whose_byte_cannot_be_written_is_removed_and_says_nothing() {
+    let d = quiet_dir("probe-full");
+    // a full disk at the byte of a probe file: the file is removed again (the break: delete `cleanup_remove(path)` in the error arm of `make_probe_file`)
+    let armed = fault::arm(Step::ProbeWrite, 0, Fault::NoSpace);
+    assert!(make_probe_file(&d.join("probe-a"), None).is_err());
+    drop(armed);
+    assert_eq!(names(&d), Vec::<String>::new());
+    // every probe of a folder treats it as "says nothing": the usual answer, nothing remembered, no file left behind
+    let armed = fault::arm(Step::ProbeWrite, 0, Fault::NoSpace);
+    fault::also(Step::ProbeWrite, 1, Fault::NoSpace);
+    fault::also(Step::ProbeWrite, 2, Fault::NoSpace);
+    assert!(folder_exchanges(&d), "an exchange is tried for real then");
+    assert!(folder_renames_noreplace(&d), "so is a rename that never replaces");
+    assert_eq!(new_file_mode(&d), PRIVATE_MODE, "the safe mode");
+    drop(armed);
+    assert_eq!(names(&d), Vec::<String>::new());
+    // nothing was remembered: the next look asks again, and the one after that does not
+    fault::reset();
+    let (a, b, c) = (folder_exchanges(&d), folder_renames_noreplace(&d), new_file_mode(&d));
+    let asked = |step| fault::seen().iter().filter(|s| **s == step).count();
+    assert_eq!((asked(Step::ProbeExchange), asked(Step::ProbeNoReplace)), (1, 1));
+    assert_eq!((folder_exchanges(&d), folder_renames_noreplace(&d), new_file_mode(&d)), (a, b, c));
+    assert_eq!((asked(Step::ProbeExchange), asked(Step::ProbeNoReplace)), (1, 1), "now it is remembered");
+    assert_eq!(names(&d), Vec::<String>::new());
+}
+
+// spec: DATA-004
+#[cfg(unix)]
+#[test]
+fn data_004_the_mode_of_new_files_is_kept_for_a_folder_and_its_device() {
+    let d = quiet_dir("mode-device");
+    fault::reset();
+    let key = |dev| (d.path().to_path_buf(), dev);
+    let asked = || fault::seen().iter().filter(|s| **s == Step::ProbeWrite).count();
+    let usual = mode_for(key(1), &d);
+    assert_eq!((mode_for(key(1), &d), asked()), (usual, 1), "the same folder on the same device is asked once");
+    // the break: let `mode_for` look the answer up under `(key.0.clone(), 0)`
+    assert_eq!((mode_for(key(2), &d), asked()), (usual, 2), "a file system mounted over the folder is asked again");
+    // and `new_file_mode` takes the device the folder is on
+    assert_eq!(new_file_mode(&d), usual);
+}
+
 // spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
