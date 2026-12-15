@@ -425,11 +425,11 @@ fn sync_099_the_one_pointer_check_finds_pointers_by_content_not_by_name_and_word
 // spec: SYNC-020, VAULT-018
 #[test]
 fn the_download_asks_for_one_file_and_the_path_stays_in_the_vault() {
-    let args = |p: &str| lfs::pull_args(Path::new(p)).map(|a| a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>());
-    assert_eq!(args("Music/Song.mp3").unwrap(), ["lfs", "pull", "--include=Music/Song.mp3", "--exclude="]);
-    assert_eq!(args("./a/./b.ogg").unwrap()[2], "--include=a/b.ogg");
+    let args = |p: &str| lfs::include_pattern(Path::new(p));
+    assert_eq!(args("Music/Song.mp3").unwrap(), "Music/Song.mp3");
+    assert_eq!(args("./a/./b.ogg").unwrap(), "a/b.ogg");
     // glob characters match themselves, they do not widen the include
-    assert_eq!(args("Live [2024] *.mp3").unwrap()[2], "--include=Live ?2024? ?.mp3");
+    assert_eq!(args("Live [2024] *.mp3").unwrap(), "Live ?2024? ?.mp3");
     for bad in ["../Outside.mp3", "a/../../x.mp3", "/etc/passwd", "", "."] {
         assert!(args(bad).is_err(), "{bad}");
     }
@@ -442,4 +442,53 @@ fn the_download_asks_for_one_file_and_the_path_stays_in_the_vault() {
     write(&dir, ".gitattributes", "*.mp3 filter=lfs diff=lfs merge=lfs -text\n");
     assert!(lfs::pull_after_sync(&Always, &dir));
     assert!(!lfs::pull_after_sync(&OnDemand, &dir), "on demand is the default");
+}
+
+// spec: DATA-017
+#[test]
+fn data_017_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_files_holds_it() {
+    let tree = TreeLock::default();
+    let order = std::cell::RefCell::new(vec![]);
+    let got = lfs::transfer_then_replace(
+        &tree,
+        || {
+            // the person's saves need this lock: it must be free for as long as the objects come in
+            order.borrow_mut().push(("transfer", tree.try_hold().is_some()));
+            Ok(7)
+        },
+        |n| {
+            order.borrow_mut().push(("replace", tree.try_hold().is_none()));
+            assert_eq!(n, 7, "what the transfer brought is handed on");
+            Ok(())
+        },
+    );
+    assert_eq!(got, Ok(()));
+    assert_eq!(*order.borrow(), [("transfer", true), ("replace", true)], "free during the transfer, held while the files are replaced");
+    assert!(tree.try_hold().is_some(), "and let go at the end");
+    // a transfer that failed replaces nothing
+    let mut replaced = false;
+    let got = lfs::transfer_then_replace(&tree, || Err::<(), _>("offline".to_string()), |()| {
+        replaced = true;
+        Ok(())
+    });
+    assert_eq!((got, replaced), (Err("offline".to_string()), false));
+}
+
+// spec: DATA-017
+#[test]
+fn data_017_a_file_that_changed_during_the_download_is_never_replaced() {
+    let dir = test_dir::TestDir::new("lfs-changed");
+    let abs = dir.join("Song.mp3");
+    crate::fsutil::write_atomic(&abs, lfs::test_pointer(10).as_bytes()).unwrap();
+    let mut asked = 0;
+    assert_eq!(lfs::replace_pointer(&abs, || { asked += 1; Ok(()) }), Ok(true), "a pointer is replaced");
+    // the person put their own bytes in its place while the objects came in
+    crate::fsutil::write_atomic(&abs, b"mine, typed meanwhile").unwrap();
+    assert_eq!(lfs::replace_pointer(&abs, || { asked += 1; Ok(()) }), Ok(false));
+    assert_eq!(asked, 1, "the checkout did not run for it");
+    assert_eq!(fs::read(&abs).unwrap(), b"mine, typed meanwhile");
+    // a file that is gone is not made again
+    fs::remove_file(&abs).unwrap();
+    assert_eq!(lfs::replace_pointer(&abs, || { asked += 1; Ok(()) }), Ok(false));
+    assert_eq!(asked, 1);
 }

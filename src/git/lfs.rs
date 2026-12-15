@@ -431,29 +431,47 @@ pub fn not_downloaded_words(path: &Path) -> Option<String> {
     Some(format!("“{name}” is not downloaded ({}): download it in Shale first", crate::media::download::size_text(p.size)))
 }
 
-/// The arguments of `git lfs pull` for one file of the vault (SYNC-020): `lfs pull
-/// --include=<path> --exclude=` (an empty exclude, so the repository's own `lfs.fetchexclude` does
-/// not keep the file back). The path is checked to stay in the vault (VAULT-018); the characters
-/// that make an include pattern a glob become `?`, which matches themselves, so the pattern meets
-/// this file (and at most files named alike).
-pub fn pull_args(rel: &Path) -> Result<Vec<OsString>, String> {
+/// The glob that `git lfs fetch --include=` and `git lfs checkout` take for one file of the vault (SYNC-020): the path is checked to stay in
+/// the vault (VAULT-018); the characters that make a pattern a glob become `?`, which matches themselves, so the pattern meets this file (and
+/// at most files named alike).
+pub(super) fn include_pattern(rel: &Path) -> Result<String, String> {
     let checked = crate::vault_path::VaultPath::new(rel).map_err(|e| format!("“{}” is not a file in the vault: {e}", rel.display()))?;
     let path = checked.as_path();
     if path.as_os_str().is_empty() {
         return Err("The vault itself is no file to download".into());
     }
     let text = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
-    let pattern: String = text.chars().map(|c| if matches!(c, '*' | '?' | '[' | ']' | '\\' | '!' | '{' | '}') { '?' } else { c }).collect();
-    Ok(vec![OsString::from("lfs"), OsString::from("pull"), OsString::from(format!("--include={pattern}")), OsString::from("--exclude=")])
+    Ok(text.chars().map(|c| if matches!(c, '*' | '?' | '[' | ']' | '\\' | '!' | '{' | '}') { '?' } else { c }).collect())
 }
 
-/// Download the real file of the LFS pointer at `rel` (SYNC-020): `git lfs pull --include=<rel>
-/// --exclude=""`, holding the sync's tree lock, because it rewrites the file in the vault.
+/// A download in two steps (#1374, DATA-017): `transfer` brings the objects into the repository's LFS store, which writes nothing in the
+/// vault's work tree, so it runs **without** the tree lock (it may take minutes, and while the lock is held nothing the person types
+/// is saved: a crash then loses it); `replace` puts the real files in the place of the pointers and runs **holding** the lock, as
+/// every write of files in the vault does (SYNC-013). It first waits for a sync that is changing files, so that the transfer asks
+/// for what the sync leaves.
+pub(super) fn transfer_then_replace<T>(tree: &TreeLock, transfer: impl FnOnce() -> Result<T, String>, replace: impl FnOnce(T) -> Result<(), String>) -> Result<(), String> {
+    drop(tree.hold());
+    let got = transfer()?;
+    let _tree = tree.hold();
+    replace(got)
+}
+
+/// Put the real file in the place of the pointer at `abs` with `checkout`, **only while it is still a pointer**: a file that the
+/// person changed during the download, or that is real already, is never replaced (#1374). Whether it was replaced is `Ok(true)`.
+pub(super) fn replace_pointer(abs: &Path, checkout: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+    match crate::fsutil::read(abs) {
+        Ok(b) if parse_pointer(&b).is_some() => checkout().map(|()| true),
+        _ => Ok(false),
+    }
+}
+
+/// Download the real file of the LFS pointer at `rel` (SYNC-020): `git lfs fetch --include=<rel>
+/// --exclude=""` without the sync's tree lock, then `git lfs checkout <rel>` holding it, because that rewrites the file in the vault
+/// (DATA-017).
 pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<(), String> {
-    let args = pull_args(rel)?;
+    let pattern = include_pattern(rel)?;
     let abs = vault.join(rel);
     let _flow = tracing::info_span!("flow.git_lfs_download", peer = "sync").entered();
-    let _tree = tree.hold();
     if !uses_repo(vault) {
         return Err("The vault is not a git repository, so there is nothing to download from".into());
     }
@@ -461,23 +479,38 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
         return Err(missing());
     }
     check_config(git, vault)?;
-    let list: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-    tracing::info_span!("flow.git_lfs_download.pull", peer = "remote").in_scope(|| git.ok(vault, &list)).map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))?;
-    match crate::fsutil::read(&abs) {
-        Ok(b) if parse_pointer(&b).is_some() => Err(format!("Git LFS did not bring the file “{}”: it is still a pointer. Has the other computer synced it, so it is uploaded to the remote?", rel.display())),
-        _ => Ok(()),
-    }
+    transfer_then_replace(
+        tree,
+        || {
+            let args = [OsString::from("lfs"), OsString::from("fetch"), OsString::from(format!("--include={pattern}")), OsString::from("--exclude=")];
+            let list: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+            tracing::info_span!("flow.git_lfs_download.pull", peer = "remote").in_scope(|| git.ok(vault, &list)).map(|_| ()).map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))
+        },
+        |()| {
+            if replace_pointer(&abs, || git.ok(vault, args!["lfs", "checkout", pattern.as_str()]).map(|_| ()))? {
+                return match crate::fsutil::read(&abs) {
+                    Ok(b) if parse_pointer(&b).is_some() => Err(format!("Git LFS did not bring the file “{}”: it is still a pointer. Has the other computer synced it, so it is uploaded to the remote?", rel.display())),
+                    _ => Ok(()),
+                };
+            }
+            Ok(())
+        },
+    )
 }
 
-/// `git lfs pull` for the whole repository, the setting `always` after a sync (SYNC-020).
+/// `git lfs fetch` and `git lfs checkout` for the whole repository, the setting `always` after a sync (SYNC-020): the fetch without the
+/// tree lock, the checkout holding it (DATA-017). `git lfs checkout` leaves a file that is no pointer any more alone.
 pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> {
     let _flow = tracing::info_span!("flow.git_lfs_pull_all", peer = "sync").entered();
-    let _tree = tree.hold();
     if git.lfs_version().is_none() {
         return Err(missing());
     }
     check_config(git, vault)?;
-    tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| git.ok(vault, args!["lfs", "pull"])).map(|_| ())
+    transfer_then_replace(
+        tree,
+        || tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| git.ok(vault, args!["lfs", "fetch"])).map(|_| ()),
+        |()| git.ok(vault, args!["lfs", "checkout"]).map(|_| ()),
+    )
 }
 
 /// Whether a finished sync is followed by `git lfs pull`: the vault's setting says `always` and
