@@ -158,6 +158,25 @@ fn read_queue(dir: &Path) -> Queue {
     crate::fsutil::read(dir.join("pending.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// The queue as a writer needs it (#1407): a file that is not there is an empty queue; one that cannot be read is an **error** and nothing is written over it; one that is damaged
+/// is set aside as `pending.json.damaged-N` with what it held (the purges it named may be the only record of text that is still in the history), and the queue starts new.
+fn read_queue_to_write(dir: &Path) -> io::Result<Queue> {
+    let file = dir.join("pending.json");
+    let bytes = match crate::fsutil::read(&file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Queue::default()),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(q) => Ok(q),
+        Err(_) => {
+            let aside = (1..).map(|n| dir.join(format!("pending.json.damaged-{n}"))).find(|p| std::fs::symlink_metadata(p).is_err()).expect("a free name");
+            std::fs::rename(&file, &aside)?;
+            Ok(Queue::default())
+        }
+    }
+}
+
 fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let bytes = serde_json::to_vec_pretty(q).map_err(io::Error::other)?;
@@ -166,7 +185,7 @@ fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
 
 /// Remember a deletion until the history is purged of it.
 pub fn queue(dir: &Path, r: Redaction) -> io::Result<()> {
-    let mut q = read_queue(dir);
+    let mut q = read_queue_to_write(dir)?;
     if !q.redactions.iter().any(|x| x.note == r.note && x.event_id == r.event_id && x.blocks_of == r.blocks_of) {
         q.redactions.push(r);
         write_queue(dir, &q)?;
@@ -177,7 +196,7 @@ pub fn queue(dir: &Path, r: Redaction) -> io::Result<()> {
 /// Remember that the blocks of the message `anchor` below it in `note` are to be taken out of the history too (the person answered Delete, OWN-016). A queued purge of that
 /// note gets the flag, and a purge that is queued already for it is not made twice.
 pub fn queue_blocks(dir: &Path, note: &str, anchor: &str) -> io::Result<()> {
-    let mut q = read_queue(dir);
+    let mut q = read_queue_to_write(dir)?;
     if q.redactions.iter().any(|x| x.note == note && x.blocks_of.as_deref() == Some(anchor)) {
         return Ok(());
     }
@@ -192,7 +211,7 @@ pub fn pending(dir: &Path) -> Vec<Redaction> {
 
 /// The deletions are done (or given up): forget them, and the time of this run.
 pub fn done(dir: &Path, gone: &[Redaction], now: i64) -> io::Result<()> {
-    let mut q = read_queue(dir);
+    let mut q = read_queue_to_write(dir)?;
     q.redactions.retain(|r| !gone.contains(r));
     q.last_run = now;
     write_queue(dir, &q)

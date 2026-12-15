@@ -112,3 +112,22 @@ fn own_016_a_second_device_with_an_older_clone_does_not_bring_the_block_back() {
     env.sync(&a);
     assert!(!objects(&a).contains(SECRET) && !read(&a, NOTE).contains(SECRET), "nothing brings it back");
 }
+
+// spec: CHAT-447
+#[test]
+fn chat_447_a_queue_that_cannot_be_read_is_never_written_over_and_a_damaged_one_is_set_aside() {
+    let d = test_dir::TestDir::new("purge-queue-damaged");
+    let dir = d.join("purge").join("id");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("pending.json");
+    // cannot be read (a folder where the file is): an error, nothing written
+    std::fs::create_dir(&file).unwrap();
+    assert!(queue_blocks(&dir, NOTE, TWO).is_err() && done(&dir, &[], 1).is_err());
+    assert!(file.is_dir());
+    std::fs::remove_dir(&file).unwrap();
+    // damaged: set aside with what it held, the queue starts new and holds the new purge
+    std::fs::write(&file, b"{ \"redactions\": [ not json").unwrap();
+    queue_blocks(&dir, NOTE, TWO).unwrap();
+    assert_eq!(std::fs::read(dir.join("pending.json.damaged-1")).unwrap(), b"{ \"redactions\": [ not json");
+    assert_eq!(pending(&dir), vec![red()]);
+}
