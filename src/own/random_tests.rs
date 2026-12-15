@@ -194,13 +194,6 @@ impl World {
         World { text: line::attach(&render_body(&note), &entries), copies: vec![], issued: vec![], next: 1, log: vec![] }
     }
 
-    fn token(&mut self) -> String {
-        let t = format!("P{}x", self.next);
-        self.next += 1;
-        self.issued.push(t.clone());
-        t
-    }
-
     fn edit(&mut self, f: impl FnOnce(&mut Note)) {
         let t = line::take(&self.text, &is_start);
         if t.state == State::Foreign {
@@ -217,8 +210,10 @@ impl World {
     }
 
     fn step(&mut self, rng: &mut Rng) {
-        let op = rng.below(11);
-        let tok = self.token();
+        let op = rng.below(13);
+        // only a step in which the person writes a word issues a token
+        let tok = format!("P{}x", self.next);
+        self.next += 1;
         let pick = rng.below(4);
         self.log.push(format!("op {op} part {pick} {tok}"));
         match op {
@@ -253,7 +248,9 @@ impl World {
                 let before = line::take(&self.text, &is_start).state;
                 self.text.push_str(&format!("below {tok}\n"));
                 let after = line::take(&self.text, &is_start).state;
-                assert_eq!(before, after, "typing below the line makes no doubt about the state");
+                if matches!(before, State::Entries(_)) {
+                    assert_eq!(before, after, "typing below the line makes no doubt about the state: {:?}", self.text);
+                }
             }
             4 => self.edit(|n| {
                 let len = n.parts.len();
@@ -311,7 +308,24 @@ impl World {
                 self.text = render_body(&note);
             }
             // the person breaks the line
-            _ => self.text = self.text.replace(" -->\n", "\n"),
+            10 => self.text = self.text.replace(" -->\n", "\n"),
+            // the person types right at the end of the line, or in front of it
+            _ => {
+                let before = line::take(&self.text, &is_start).state;
+                if let Some(l) = self.text.lines().rev().find(|l| line::is_shaped(l)).map(String::from) {
+                    let glued = if op == 11 { format!("{l}{tok}") } else { format!("{tok}{l}") };
+                    self.text = self.text.replacen(&l, &glued, 1);
+                    if matches!(before, State::Entries(_)) {
+                        assert_eq!(before, line::take(&self.text, &is_start).state, "typing at the line makes no doubt about the state");
+                    }
+                } else {
+                    self.text.push_str(&format!("{tok}\n"));
+                }
+            }
+        }
+        if matches!(op, 0..=4 | 11 | 12) {
+            assert!(self.text.contains(&tok), "the step wrote {tok}: {:?}\n{}", self.log, self.text);
+            self.issued.push(tok);
         }
     }
 
@@ -337,7 +351,7 @@ impl World {
 // spec: OWN-024
 #[test]
 fn own_024_the_persons_lines_are_never_lost() {
-    for seed in 1..=400u64 {
+    for seed in 1..=std::env::var("OWN_SEEDS").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(400) {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let mut w = World::new();
         for _ in 0..30 {

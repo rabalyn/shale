@@ -38,7 +38,7 @@ impl State {
 }
 
 fn inner(line: &str) -> Option<&str> {
-    line.strip_suffix('\r').unwrap_or(line).strip_prefix(PREFIX)?.strip_suffix(SUFFIX)
+    line.trim_end().strip_prefix(PREFIX)?.strip_suffix(SUFFIX)
 }
 
 /// Whether a line has the shape of the check line.
@@ -78,6 +78,67 @@ pub fn render(entries: &[Entry]) -> String {
     format!("{PREFIX}{VERSION} {ALGORITHM}{}{SUFFIX}", entries.iter().map(|e| format!(" {}={}", e.id, e.value)).collect::<String>())
 }
 
+/// A line where the person typed right at the end of the check line (`<!-- shale: check … -->my words`), in front of it (`my words<!-- shale: check … -->`) or both: the
+/// text and the line, each as a line of its own. The text is the person's and stays; nothing else is touched. A comment with text on **both** sides must read as a check line
+/// (`parse` finds entries), so a damaged comment in the middle of other text is left alone; a check line that only has blanks before it is not at the start of the
+/// line and is no check line.
+fn glued(line: &str) -> Option<Vec<String>> {
+    let p = if line.starts_with(PREFIX) { 0 } else { line.rfind(PREFIX)? };
+    let k = p + PREFIX.len() + line[p + PREFIX.len()..].find(SUFFIX)? + SUFFIX.len();
+    let (before, check, after) = (&line[..p], &line[p..k], &line[k..]);
+    let (b, a) = (!before.trim().is_empty(), !after.trim().is_empty());
+    let ok = match (b, a) {
+        (false, false) => false,
+        (false, true) => p == 0,
+        (true, false) => true,
+        (true, true) => matches!(parse(check), State::Entries(_) | State::Foreign) && !(before.ends_with('`') && after.starts_with('`')),
+    };
+    ok.then(|| [(b, before), (true, check), (a, after)].into_iter().filter(|(keep, _)| *keep).map(|(_, l)| l.to_string()).collect())
+}
+
+/// The text with every glued check line (see `glued`) split into the text and the line, outside the blocks.
+pub fn unglue(text: &str, is_start: &dyn Fn(&str) -> bool) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let spans = spans(&lines, is_start);
+    let out: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .flat_map(|(i, l)| match glued(l).filter(|_| !spans.iter().any(|s| s.0 <= i && i <= s.1)) {
+            Some(split) => split,
+            None => vec![(*l).to_string()],
+        })
+        .collect();
+    out.join("\n")
+}
+
+/// A line that is only the beginning of a check line: it lost its ` -->` (the person cut it, an editor did) and holds the two header words and entries
+/// that are whole or cut off, nothing a person could have typed. When in doubt it is not one (a last word without an `=` could be the person's).
+pub fn is_cut(line: &str) -> bool {
+    let t = line.trim_end();
+    let t = if t == PREFIX.trim_end() { PREFIX } else { t };
+    let Some(r) = t.strip_prefix(PREFIX) else { return false };
+    if is_shaped(t) {
+        return false;
+    }
+    let mut tokens = r.split(' ');
+    let header = tokens.by_ref().take(2).all(|w| w.is_empty() || word(w));
+    header && tokens.all(|t| t.split_once('=').is_some_and(|(id, hex)| valid_id(id) && hex.len() <= 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))))
+}
+
+/// `text` without the entry of a part in every check line of it, a broken or cut one included (OWN-016: a value would confirm a guessed text). The lines inside a block are
+/// the person's and stay.
+pub fn forget(text: &str, id: &str, is_start: &dyn Fn(&str) -> bool) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let spans = spans(&lines, is_start);
+    let own = format!("{id}=");
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| if l.starts_with(PREFIX) && !spans.iter().any(|s| s.0 <= i && i <= s.1) { l.split(' ').filter(|t| !t.starts_with(&own)).collect::<Vec<_>>().join(" ") } else { (*l).to_string() })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// What `take` found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Taken {
@@ -88,17 +149,34 @@ pub struct Taken {
 
 /// The note's line: the **last line of the check shape outside the blocks, wherever it stands** (OWN-003). A person who types at the end of the note
 /// types below it; that text stays where it is and belongs where it would belong without the line. The line is taken out with the one empty
-/// line before it when nothing but blank lines follows it.
+/// line before it when nothing but blank lines follows it. Text typed right at the end of the line, or in front of it, becomes a line of its own
+/// and stays (`glued`). A last line that lost its ` -->` and holds nothing a person could have typed (`is_cut`) is taken out as a damaged line.
 pub fn take(text: &str, is_start: &dyn Fn(&str) -> bool) -> Taken {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let spans = spans(&lines, is_start);
-    let inside = |i: usize| spans.iter().any(|s| s.0 <= i && i <= s.1);
-    let Some(at) = (0..lines.len()).rev().find(|&i| !inside(i) && is_shaped(lines[i])) else { return Taken { text: text.to_string(), state: State::Missing } };
-    let state = parse(lines[at]);
+    let orig: Vec<&str> = text.split('\n').collect();
+    let spans = spans(&orig, is_start);
+    let inside_orig = |i: usize| spans.iter().any(|s| s.0 <= i && i <= s.1);
+    let (mut lines, mut inside): (Vec<String>, Vec<bool>) = (vec![], vec![]);
+    for (i, l) in orig.iter().enumerate() {
+        let ins = inside_orig(i);
+        match glued(l).filter(|_| !ins) {
+            Some(split) => {
+                inside.extend(split.iter().map(|_| false));
+                lines.extend(split);
+            }
+            None => {
+                lines.push((*l).to_string());
+                inside.push(ins);
+            }
+        }
+    }
+    let shaped = (0..lines.len()).rev().find(|&i| !inside[i] && is_shaped(&lines[i]));
+    let cut = || (0..lines.len()).rev().find(|&i| !inside[i] && !lines[i].trim().is_empty()).filter(|&i| is_cut(&lines[i]));
+    let Some(at) = shaped.or_else(cut) else { return Taken { text: text.to_string(), state: State::Missing } };
+    let state = if shaped.is_some() { parse(&lines[at]) } else { State::Damaged };
     if state == State::Foreign {
         return Taken { text: text.to_string(), state };
     }
-    let mut before: Vec<&str> = lines[..at].to_vec();
+    let mut before: Vec<&str> = lines[..at].iter().map(String::as_str).collect();
     let text = if lines[at + 1..].iter().all(|l| l.trim().is_empty()) {
         if before.last() == Some(&"") {
             before.pop();
@@ -109,7 +187,7 @@ pub fn take(text: &str, is_start: &dyn Fn(&str) -> bool) -> Taken {
             format!("{}\n", before.join("\n"))
         }
     } else {
-        before.extend_from_slice(&lines[at + 1..]);
+        before.extend(lines[at + 1..].iter().map(String::as_str));
         before.join("\n")
     };
     Taken { text, state }
@@ -254,6 +332,67 @@ mod tests {
         // a damaged line is taken out and reported
         let t = take("x\n\n<!-- shale: check 1 sha256-64 a=zz -->\n", &start);
         assert_eq!((t.text.as_str(), t.state), ("x\n", State::Damaged));
+    }
+
+    // spec: OWN-003
+    #[test]
+    fn own_003_text_typed_right_at_the_end_of_the_line_or_in_front_of_it_stays_a_line_of_its_own() {
+        let l = vec![e("a", 1)];
+        let line = render(&l);
+        // at the end of the last line of the file, no final newline
+        let t = take(&format!("## a\nbody\n\n{line}my words"), &start);
+        assert_eq!((t.text.as_str(), &t.state), ("## a\nbody\n\nmy words", &State::Entries(l.clone())));
+        // in front of the line, the line last
+        let t = take(&format!("## a\nbody\n\nmy words{line}\n"), &start);
+        assert_eq!((t.text.as_str(), &t.state), ("## a\nbody\n\nmy words\n", &State::Entries(l.clone())));
+        // the line is not last: the text still is a line of its own where it was
+        let t = take(&format!("## a\n{line} typed\nafter\n"), &start);
+        assert_eq!((t.text.as_str(), &t.state), ("## a\n typed\nafter\n", &State::Entries(l.clone())));
+        // a comment in the middle of other text, or a quoted one, is no check line; in a block it is text
+        for x in ["a <!-- shale: check x --> b\n".to_string(), format!("`{line}`\n"), format!(" {line}\n")] {
+            assert_eq!(take(&x, &start), Taken { text: x.clone(), state: State::Missing }, "{x:?}");
+        }
+        let in_block = format!("## a\n{}\ntyped {line}\n{}\n", super::super::blocks::OPEN, super::super::blocks::CLOSE);
+        assert_eq!(take(&in_block, &start).text, in_block);
+        // text on both sides
+        let t = take(&format!("## a\nP1<!-- shale: check 1 sha256-64 a=0000000000000001 -->P2\n"), &start);
+        assert_eq!((t.text.as_str(), &t.state), ("## a\nP1\nP2\n", &State::Entries(l.clone())));
+        // what reads the same: the unglued text, and the output
+        assert_eq!(unglue(&format!("x\n{line}tail\n"), &start), format!("x\n{line}\ntail\n"));
+        assert!(is_shaped(&format!("{line}  \t")), "blanks after the line are no text");
+    }
+
+    // spec: OWN-003
+    #[test]
+    fn own_003_a_line_that_lost_its_end_is_taken_out_when_it_holds_nothing_a_person_typed() {
+        for cut in ["<!-- shale: check 1 sha256-64 a=0000000000000001 b=00000000000", "<!-- shale: check 1 sha256-64", "<!-- shale: check ", "<!-- shale: check 1 sha256-64 a="] {
+            let t = take(&format!("## a\nbody\n\n{cut}\n"), &start);
+            assert_eq!((t.text.as_str(), &t.state), ("## a\nbody\n", &State::Damaged), "{cut:?}");
+            assert!(is_cut(cut));
+        }
+        // in doubt it stays: a word that may be the person's, text after it, a line that is not the last
+        for stay in ["<!-- shale: check 1 sha256-64 a=0000000000000001 hello", "<!-- shale: check 1 sha256-64 a=0000000000000001 --", "<!-- shale: check 1 sha256-64 a=zz"] {
+            assert!(!is_cut(stay), "{stay}");
+            let x = format!("x\n\n{stay}\n");
+            assert_eq!(take(&x, &start), Taken { text: x.clone(), state: State::Missing });
+        }
+        let not_last = "x\n\n<!-- shale: check 1 sha256-64 a=00\nmore text\n";
+        assert_eq!(take(not_last, &start).state, State::Missing);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_value_is_taken_out_of_every_line_of_the_note_the_broken_ones_included() {
+        let m = "m-0123456789abcdef";
+        let ok = render(&[e(m, 1), e("b", 2)]);
+        let cut = format!("<!-- shale: check 1 sha256-64 {m}=00000000000 b=0000000000000002");
+        let in_block = format!("{}\n{ok}\n{}", super::super::blocks::OPEN, super::super::blocks::CLOSE);
+        let text = format!("## a\n{in_block}\n{ok}\n{cut}\nm-0123456789abcdef=text stays\n");
+        let out = forget(&text, m, &start);
+        assert!(out.contains("<!-- shale: check 1 sha256-64 b=0000000000000002 -->"));
+        assert!(out.contains("<!-- shale: check 1 sha256-64 b=0000000000000002\n"));
+        assert_eq!(out.matches(m).count(), 2, "the person's block and their text keep theirs: {out}");
+        assert_eq!(out.lines().filter(|l| l.contains(&format!("{m}=0"))).count(), 1, "only the one in the block");
     }
 
     // spec: OWN-025
