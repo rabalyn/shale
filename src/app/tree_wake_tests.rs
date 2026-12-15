@@ -12,9 +12,16 @@ use eframe::egui;
 
 const EDIT: &str = "an edit that waits for the sync";
 
+/// A window that its jobs can wake: the app knows the context, as the real one does from its start.
+fn window(tag: &str) -> W {
+    let mut w = W::new(tag);
+    w.app.ctx = Some(w.hl.ctx().clone());
+    w
+}
+
 /// A window with an edit in the start note, the tree held and the retry of the autosave grown to its cap.
 fn held_for_long(tag: &str) -> (W, PathBuf, TreeGuard) {
-    let mut w = W::new(tag);
+    let mut w = window(tag);
     let (rel, _) = w.type_into_start_note(&format!("\n{EDIT}\n"));
     let held = w.app.sync.tree.try_hold().expect("the tree is free");
     let asked = w.run(Duration::from_secs(30));
@@ -66,7 +73,7 @@ fn perf_027_the_release_of_the_tree_wakes_the_window_and_the_first_frame_saves_w
 // spec: PERF-027, SYNC-013
 #[test]
 fn perf_027_a_tree_freed_in_the_middle_of_a_job_saves_while_the_job_goes_on() {
-    let mut w = W::new("wake-job");
+    let mut w = window("wake-job");
     let (rel, _) = w.type_into_start_note(&format!("\n{EDIT}\n"));
     let lock = w.app.sync.tree.clone();
     let ((held_tx, held_rx), (free_tx, free_rx), (freed_tx, freed_rx), (end_tx, end_rx)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>(), std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
@@ -215,7 +222,7 @@ fn perf_027_a_tree_held_for_ten_minutes_stays_dirty_without_a_message_loop_and_o
 // spec: PERF-027
 #[test]
 fn perf_027_a_window_with_nothing_to_save_is_not_woken_by_a_sync() {
-    let mut w = W::new("no-wake");
+    let mut w = window("no-wake");
     assert!(w.app.autosave_due().is_none());
     let held = w.app.sync.tree.try_hold().expect("the tree is free");
     w.hl.frames(&mut w.app, 2);
