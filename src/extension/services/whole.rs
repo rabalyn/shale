@@ -16,7 +16,6 @@ use crate::own::canon::value;
 use crate::own::line::{self, attach, State};
 use crate::own::parts::{decide, entries_of, needs_copy, settle, Current, Decision, Settle};
 
-/// The id of the one part.
 pub use crate::own::kinds::{title_at, WHOLE_PART as PART};
 
 /// What the add-on proposes of a note.

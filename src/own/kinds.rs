@@ -27,7 +27,7 @@ pub fn whole_is_start(l: &str) -> bool {
 }
 
 /// The index of the title line: the first line of the rest of the note that starts with `# ` and is neither in a block of the person's nor in a fenced code block.
-pub(crate) fn title_at(lines: &[&str], spans: &[(usize, usize)]) -> Option<usize> {
+pub fn title_at(lines: &[&str], spans: &[(usize, usize)]) -> Option<usize> {
     let mut fence: Option<&str> = None;
     for (i, l) in lines.iter().enumerate() {
         if spans.iter().any(|s| s.0 <= i && i <= s.1) {
