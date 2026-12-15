@@ -278,22 +278,25 @@ fn blob(git: &Git, vault: &Path, spec: &str) -> Result<Option<Vec<u8>>, String> 
 /// A file of the git folder's `shale-recovered/<stamp>/` for text with conflict markers.
 fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = PathBuf::from(git.ok(vault, args!["rev-parse", "--absolute-git-dir"])?.text()).join("shale-recovered").join(stamp.replace([' ', ':', '/', '\\'], "-"));
-    let dest = dir.join(rel);
-    if let Some(parent) = dest.parent() {
+    let first = dir.join(rel);
+    if let Some(parent) = first.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("could not make {}: {e}", parent.display()))?;
     }
-    crate::fsutil::write_atomic(&dest, bytes).map_err(|e| format!("could not keep “{rel}” with its markers: {e}"))?;
-    Ok(dest)
-}
-
-/// The tree git's own merge of `ours` and `theirs` gives (what a merge without our person's hand would have written, conflict text with markers
-/// included), None when this git cannot say (`merge-tree --write-tree` needs git 2.40).
-fn merge_result_tree(git: &Git, vault: &Path, ours: &str, theirs: &str) -> Result<Option<String>, String> {
-    let o = git.run(vault, args!["merge-tree", "--write-tree", "--allow-unrelated-histories", "-X", "no-renames", ours, theirs])?;
-    // (exit 1 is a merge with conflicts: the tree is still the first line)
-    let first = o.text().lines().next().unwrap_or("").trim().to_string();
-    let hex = (first.len() == 40 || first.len() == 64) && first.bytes().all(|b| b.is_ascii_hexdigit());
-    Ok(hex.then_some(first))
+    // a name that holds another text is never written over: the next free numbered name, `<path> 2`, `<path> 3`; the same text is reused
+    let mut n = 1;
+    loop {
+        let dest = if n == 1 { first.clone() } else { PathBuf::from(format!("{} {n}", first.display())) };
+        match crate::fsutil::create_new(&dest, bytes) {
+            Ok(()) => return Ok(dest),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if crate::fsutil::read(&dest).ok().as_deref() == Some(bytes) {
+                    return Ok(dest);
+                }
+                n += 1;
+            }
+            Err(e) => return Err(format!("could not keep “{rel}” with its markers: {e}")),
+        }
+    }
 }
 
 /// Before the working tree of an unfinished merge or rebase is reset (SYNC-124): every file that differs from `HEAD` and whose text is

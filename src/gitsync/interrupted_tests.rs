@@ -232,3 +232,20 @@ fn a_rebase_the_person_started_is_left_alone_when_a_note_of_ours_was_left_over()
     assert!(read(&v, "A.md").contains("<<<<<<<"), "its files are untouched");
     assert!(!v.join(".git").join("shale-rebase.json").exists(), "the stale note is gone");
 }
+
+// spec: SYNC-124
+#[test]
+fn the_text_on_disk_and_the_staged_text_of_one_file_that_both_hold_markers_are_both_kept_in_the_git_folder() {
+    let (env, _remote, b) = cut_off("cut-off-two-marked");
+    let (staged, typed) = ("<<<<<<< mine\nstaged\n=======\nx\n>>>>>>> theirs\n", "<<<<<<< mine\nstaged, typed on\n=======\nx\n>>>>>>> theirs\n");
+    write(&b, "Note.md", staged);
+    env.git(&b, &["add", "Note.md"]);
+    write(&b, "Note.md", typed);
+    let r = env.sync(&b);
+    // the line to undo: the numbered name in `shelve` (with `write_atomic` the second text replaces the first)
+    assert_eq!(r.shelved.len(), 2, "{r:?}");
+    let mut texts: Vec<String> = r.shelved.iter().map(|p| fs::read_to_string(p).unwrap()).collect();
+    texts.sort();
+    assert!(texts.contains(&staged.to_string()) && texts.contains(&typed.to_string()), "{texts:?}");
+    assert_no_markers(&b);
+}
