@@ -90,6 +90,8 @@ pub struct Go {
     pub hashes: BTreeMap<String, String>,
     /// the links confirmed as plain text, to be remembered once the push has started (XWIKI-181)
     pub remember: Vec<(String, String)>,
+    /// every link that is plain text now, asked or confirmed before: what the memory keeps (XWIKI-181)
+    pub plain_now: Vec<(String, String)>,
 }
 
 /// The state of the window.
@@ -360,13 +362,20 @@ impl Window {
             return None;
         }
         let listing = self.listing(src);
-        let (going, edges) = self.walk(src);
-        let unmarked: BTreeSet<&str> = edges.iter().filter(|(_, l)| l.standing == Standing::Unmarked).map(|(_, l)| l.key.as_str()).collect();
-        let mark: Vec<String> = going.iter().filter(|k| self.ticked.contains(*k) && unmarked.contains(k.as_str())).cloned().collect();
+        let (going, _) = self.walk(src);
+        let mark = self.to_mark(src);
         let overwrite: Vec<SinkOverwrite> = self.overwrite.keys().filter_map(|k| self.page(k).and_then(ReviewPage::overwrite)).collect();
         let hashes = self.answer.as_ref().map(|a| a.hashes.iter().filter(|(k, _)| going.contains(k)).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
         let remember = listing.plain_asked.iter().map(|(from, l)| (from.clone(), l.key.clone())).collect();
-        Some(Go { only: going, mark, overwrite, hashes, remember })
+        let plain_now = listing.plain_asked.iter().chain(listing.plain_folded.iter()).map(|(from, l)| (from.clone(), l.key.clone())).collect();
+        Some(Go { only: going, mark, overwrite, hashes, remember, plain_now })
+    }
+
+    /// The ticked notes that go and are not marked: they are marked first (XWIKI-182), and the review's plan has them with the mark in memory (EXT-323).
+    pub fn to_mark(&self, src: &dyn LinkSource) -> Vec<String> {
+        let (going, edges) = self.walk(src);
+        let unmarked: BTreeSet<&str> = edges.iter().filter(|(_, l)| l.standing == Standing::Unmarked).map(|(_, l)| l.key.as_str()).collect();
+        going.iter().filter(|k| self.ticked.contains(*k) && unmarked.contains(k.as_str())).cloned().collect()
     }
 
     /// The notes of the push whose copy is not the one the review was made from (XWIKI-184): `now` are the hashes of the plan built just before the write.

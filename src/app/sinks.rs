@@ -30,7 +30,7 @@ impl ShaleApp {
     /// Push through sink `sink` of add-on `addon` in the background (EXT-133); `dry_run` changes nothing on either side. `only` is the plan keys of the
     /// notes to send (EXT-151, XWIKI-104: "Publish this note"): the plan stays the whole one, the helper writes only these. Says why in a toast when
     /// it cannot start.
-    pub(crate) fn start_sink_push(&mut self, addon: &str, sink: &str, dry_run: bool, only: Option<Vec<String>>) {
+    pub(crate) fn start_sink_push(&mut self, addon: &str, sink: &str, dry_run: bool, only: Option<Vec<String>>, confirmed: Option<super::sink_review::Confirmed>) {
         let key = key_of(addon, sink);
         if self.addons_app.sinks.pushing(&key).is_some() {
             self.toast(format!("A push to {key} is running already"));
@@ -65,6 +65,7 @@ impl ShaleApp {
         let (say_step, say_ctx, notify_ctx) = (step.clone(), self.ctx.clone(), self.ctx.clone());
         let cache = self.sink_marks.doc_cache();
         let (vault_settings, addon_id, job_root) = (self.vdata.settings.clone(), addon.to_string(), root.clone());
+        let confirmed = confirmed.unwrap_or_default();
         let label = if dry_run { format!("Looking at what a push to {} would do…", decl.name) } else { format!("Pushing to {}…", decl.name) };
         let job = self.busy.spawn_cancellable(
             PUSH.with(&key),
@@ -83,8 +84,14 @@ impl ShaleApp {
                 let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());
                 let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None }, &mut HashCache::default())?;
                 let mut push = run::Push::new(&addon_id, decl, mine.values.clone(), job_root, built.plan, (run_id, dirs));
+                // XWIKI-184: what was shown is what is sent: a note that is not the one reviewed sends nothing
+                let now = push.plan.note_hashes();
+                if let Some(k) = confirmed.expect.iter().find(|(k, h)| now.get(*k) != Some(*h)).map(|(k, _)| k.clone()) {
+                    return Err(format!("{k} changed since the window before publishing was drawn: nothing was sent, publish again"));
+                }
                 push.dry_run = dry_run;
                 push.only = only;
+                push.overwrite = confirmed.overwrite;
                 run::push(launcher, push, cancel, &|p| say(format!("{} {}", p.label, p.step.clone().unwrap_or_default()).trim()))
             },
             move || {
@@ -149,6 +156,9 @@ impl ShaleApp {
             let result = outcome.and_then(|r| r);
             // the push or dry run wrote the status of the notes: the marks of the file list are worked out again
             self.sink_marks.status_changed();
+            // a window that waits for this push comes back when a page it confirmed had moved (XWIKI-184)
+            let stale = result.as_ref().map(|r| r.result.stale.clone()).unwrap_or_default();
+            self.sink_review_pushed(&p.key, &stale);
             if self.vault.as_ref().map(|v| v.root.as_path()) == Some(p.root.as_path()) {
                 self.toast(match &result {
                     Ok(r) if r.cancelled => format!("The push to {} was cancelled", p.key),

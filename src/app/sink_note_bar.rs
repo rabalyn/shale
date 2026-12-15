@@ -129,7 +129,7 @@ impl ShaleApp {
                     }
                 }
             }
-            Act::Publish if usable(&t) => self.start_sink_push(&t.addon, &t.decl.id, false, Some(vec![crate::vault::rel_to_string(rel)])),
+            Act::Publish if usable(&t) => self.sink_publish(&t.addon, &t.decl.id, Some(vec![crate::vault::rel_to_string(rel)])),
             Act::Cookie if cookie_offered(&t) && usable(&t) => self.sink_marks.cookie.open = Some(Open { addon: t.addon, decl: t.decl, pasted: Secret::default(), problem: None, checking: false }),
             _ => {}
         }

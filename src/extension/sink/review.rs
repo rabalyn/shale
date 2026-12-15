@@ -51,7 +51,7 @@ pub struct Reviewed {
 }
 
 impl Reviewed {
-    fn failed(why: impl Into<String>) -> Reviewed {
+    pub fn failed(why: impl Into<String>) -> Reviewed {
         Reviewed { outcome: SinkOutcome::Failed, summary: why.into(), pages: Vec::new(), dropped: Vec::new() }
     }
 

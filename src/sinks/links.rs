@@ -67,6 +67,13 @@ impl Finder {
         &self.property
     }
 
+    /// The notes the rules choose, by key in path order: the notes of a full push (XWIKI-179).
+    pub fn chosen_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.chosen.iter().map(|r| rel_to_string(r)).collect();
+        keys.sort();
+        keys
+    }
+
     /// Whether the rules choose the note `key` (within the home folders).
     pub fn chosen(&self, key: &str) -> bool {
         self.chosen.contains(Path::new(key))

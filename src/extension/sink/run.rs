@@ -81,11 +81,29 @@ pub struct Push {
     /// A push of only some notes (EXT-151): the keys of the plan's note entries to write. None is the full push. The plan is the whole one and
     /// `sink/open` serves only these notes and what they show.
     pub only: Option<Vec<String>>,
+    /// The pages the person confirmed to overwrite, as a review showed them (EXT-321, XWIKI-183). Sent only to a helper that lists `sink-review`; for any
+    /// other the run is not started, so nothing is overwritten and nothing is silently left out.
+    pub overwrite: Vec<shale_source_protocol::SinkOverwrite>,
 }
 
 impl Push {
     pub fn new(addon: &str, decl: SinkDecl, values: Map<String, Value>, vault: PathBuf, plan: Plan, dirs: (String, RunDirs)) -> Push {
-        Push { addon: addon.to_string(), decl, values, vault, plan, dry_run: false, mode: SinkMode::Push, run: dirs.0, dirs: dirs.1, copy_cap: MAX_COPIED_BYTES, cancel_grace: CANCEL_GRACE, export_to: None, only: None }
+        Push {
+            addon: addon.to_string(),
+            decl,
+            values,
+            vault,
+            plan,
+            dry_run: false,
+            mode: SinkMode::Push,
+            run: dirs.0,
+            dirs: dirs.1,
+            copy_cap: MAX_COPIED_BYTES,
+            cancel_grace: CANCEL_GRACE,
+            export_to: None,
+            only: None,
+            overwrite: Vec::new(),
+        }
     }
 }
 
@@ -246,14 +264,16 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
         only: job.only.clone(),
         outside,
         outside_truncated,
-        // (the confirmed overwrites of a review, EXT-321, come with the host side of the window)
-        overwrite: Vec::new(),
+        overwrite: job.overwrite.clone(),
     };
     let key = push_task_key(&job.addon, &job.decl.id);
     let (outcome, cancelled) = {
         let host = Host::new(host_for(&job.addon, routes(&job.run, &spool), net), launcher).map_err(|e| format!("the add-on could not be started ({e})"))?;
         match started(&host, cancel) {
             Err(why) => (failed(why.clone(), if why == "cancelled" { SinkOutcome::Partly } else { SinkOutcome::Failed }), why == "cancelled"),
+            Ok(()) if !params.overwrite.is_empty() && !host.negotiated().is_some_and(|n| n.has(feature::SINK_REVIEW)) => {
+                (failed("this add-on does not give a review, so it cannot overwrite a page: nothing was written; update the add-on and Shale together", SinkOutcome::Failed), false)
+            }
             Ok(()) => {
                 let pending = host.request(SINK_PUSH, json!(params));
                 match answer_of(&host, &pending, &key, cancel, job.cancel_grace, progress) {

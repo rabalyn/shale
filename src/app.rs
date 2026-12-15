@@ -269,6 +269,7 @@ mod sink_homes;
 #[cfg(test)]
 mod sink_homes_tests;
 mod sink_marks;
+mod sink_review;
 pub(crate) mod sink_note_bar;
 #[cfg(test)]
 mod sink_note_bar_ui_tests;

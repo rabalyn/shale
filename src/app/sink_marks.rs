@@ -77,6 +77,8 @@ pub struct SinkMarks {
     epoch: u64,
     /// the dialog of "Update cookie" of the note bar of a sink (#1175)
     pub(super) cookie: super::sink_note_bar::CookieDialog,
+    /// the window before a push of a sink (XWIKI-179)
+    pub(super) review: Option<Box<super::sink_review::ReviewUi>>,
     /// a test's own clock: while it is set, it is the time, whatever the window says
     #[cfg(test)]
     pub(crate) clock: Option<f64>,
@@ -129,7 +131,15 @@ pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&
 fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let make = cached_make(cache, crate::actions::sink::render_version());
-    let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None }, &mut HashCache::default())?;
+    let built = choose::build_with(
+        &vault,
+        vault_settings,
+        &t.mine,
+        &t.decl,
+        &crate::actions::sink::render_probe,
+        choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None },
+        &mut HashCache::default(),
+    )?;
     let (status, dropped) = model::read(&writeback::status_path(root, &t.addon, &t.decl.id))?.unwrap_or_default();
     // the hash of each note of the plan as it would be sent now
     let mut current: HashMap<PathBuf, String> = HashMap::new();
@@ -184,6 +194,7 @@ impl ShaleApp {
         // the editor and the reader tint the front matter of the open note from the same marks (XWIKI-139)
         crate::push_status::front::publish(ctx, &self.tree.marks);
         self.sink_cookie_dialog(ctx);
+        self.sink_review_tick(ctx);
     }
 
     /// The work of [`sink_marks_tick`](Self::sink_marks_tick) on the marks.
