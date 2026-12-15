@@ -48,6 +48,8 @@ pub struct SyncState {
     pub(crate) exit_hold: Option<crate::git::TreeGuard>,
     /// The "could not wait for the sync" message was shown and nothing was saved since.
     pub(crate) tree_told: bool,
+    /// How long the window waits for the tree lock; none: 30 s. A test sets it short, so that the wait is not a test's time (DEV-130).
+    pub(crate) tree_wait: Option<Duration>,
     /// When the last sync started (None = sync as soon as possible).
     pub(crate) last_start: Option<Instant>,
     /// The last result: (local time, summary or error).
@@ -287,7 +289,7 @@ impl ShaleApp {
     /// merge is quick) up to 30 seconds for a running sync. None: the sync is still changing
     /// files; the caller writes nothing and the buffers stay dirty (SYNC-013).
     pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
-        let g = self.sync.tree.hold_for(Duration::from_secs(30));
+        let g = self.sync.tree.hold_for(self.sync.tree_wait.unwrap_or(Duration::from_secs(30)));
         if g.is_some() {
             self.sync.tree_told = false;
         } else if !self.sync.tree_told {

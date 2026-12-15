@@ -224,7 +224,13 @@ impl ShaleApp {
         let open = self.notes.get(rel).map(|d| (d.unreadable.is_some(), d.text.clone()));
         match open {
             Some((true, _)) => return Err(format!("“{shown}” could not be read, so it is not changed")),
-            Some((false, current)) => self.edit_note_text(rel, &current, &mut edit),
+            Some((false, current)) => {
+                self.try_edit_note_text(rel, &current, &mut edit)?;
+                // the edit did not run: the note changed or could not be edited, so nothing was captured
+                if moved.is_none() {
+                    return Err(format!("“{shown}” changed meanwhile, so nothing was captured; try again"));
+                }
+            }
             None => {
                 let abs = self.vault.as_ref().ok_or("No vault is open")?.abs(rel);
                 let _tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
@@ -303,3 +309,7 @@ impl ShaleApp {
         call.done(Ok(Outcome::new(format!("capture “{}” is open in Shale", item.name), serde_json::json!({ "key": item.key, "template": item.id }))));
     }
 }
+
+#[cfg(test)]
+#[path = "capture_tests.rs"]
+mod tests;
