@@ -1191,7 +1191,7 @@ impl ShaleApp {
                 });
                 if yes {
                     // the tick takes it from here, as with Move now in Settings → Vault
-                    self.addons_move.now = true;
+                    self.addons_move_now();
                     keep = false;
                 } else if not_now || resp.should_close() || !self.addons_move.asking() {
                     self.addons_move.not_now();

@@ -130,7 +130,9 @@ rewritten (counted in the background, reading only); its buttons are Move and No
 be saved nothing moves and the person is told. Not now changes nothing, and Shale asks again at the next start, not again in
 this session; Move now in Settings → Vault stays, and its click is the yes. Until the answer, and after Not now, the sources and the add-ons write
 nothing into the vault and say why (`sources_blocked()`), proposals wait, and no add-on matching of contacts starts; this holds from the first
-frame on, so a folder that was not looked at yet blocks as well. A sync of the vault runs as usual unless a journal is there. The command
+frame on, so a folder that was not looked at yet blocks as well. A sync of the vault runs as usual unless a journal is there. After the yes the sources also stay blocked while a journal is left (a run that failed keeps it): Shale says the move was
+interrupted and that Move now goes on with it. A start that was refused because something else holds the vault is tried again later, without a second
+question. The click of Move or Move now counts for the vault that was open when it was made, and for no other. The command
 line never moves: only the window (`app/addons_move.rs`) runs the move, and a test scans for it. The steps:
 
 1. **Finding**: from the settings (the one function that names the source folders, shared with #891 and

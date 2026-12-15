@@ -102,8 +102,14 @@ pub struct MoveState {
     counting: Option<mpsc::Receiver<Result<Preview, String>>>,
     /// The open question.
     pub(crate) question: Option<Question>,
-    /// "Move now" was clicked, or Move in the question: both are the yes.
-    pub now: bool,
+    /// "Move now" was clicked, or Move in the question: both are the yes. It names the vault (its `uid`) that was open at the click, and a click that
+    /// meets another open vault is dropped, never taken as the yes for that one ([`ShaleApp::addons_move_now`]).
+    pub now: Option<u64>,
+    /// A journal of an interrupted move is in the vault's folder: set when the folder is looked at and when a run was collected (not looked for every
+    /// frame). The sources wait for it, and Move now goes on with it.
+    journal_left: bool,
+    /// The yes was given but the start was refused (another job holds the vault or the key): tried again on a later tick, with what `asked` says.
+    pending: Option<bool>,
     /// What the last run said, for Settings → Vault.
     pub last: Option<String>,
     /// The last run, or the one before it, left files that could not be moved (the list is kept in the device-local state).
@@ -116,7 +122,7 @@ impl MoveState {
     /// Settings → Vault shows Move now while something is going on or there is something to say or to try again (ADDON-030), and while the
     /// answer to the question is open, when its click is the yes (ADDON-041).
     pub fn shows_button(&self) -> bool {
-        self.running() || self.last.is_some() || self.left_over || self.answer_open()
+        self.running() || self.last.is_some() || self.left_over || self.answer_open() || self.journal_left || self.pending.is_some()
     }
 
     pub fn running(&self) -> bool {
@@ -155,6 +161,8 @@ impl MoveState {
         self.phase = Phase::Unlooked;
         self.counting = None;
         self.question = None;
+        self.journal_left = false;
+        self.pending = None;
     }
 }
 
@@ -176,6 +184,10 @@ impl ShaleApp {
         }
         let uid = self.vault.as_ref().filter(|_| self.persist_config).map(|v| v.uid)?;
         match self.addons_move.phase_of(uid) {
+            Phase::Open if self.addons_move.journal_left => {
+                Some("A move of this vault's source folders was interrupted and has not ended. Until it has (Move now in Settings → Vault goes on with it), nothing is written into the sources.".to_string())
+            }
+            Phase::Open if self.addons_move.pending.is_some() => Some("The move of this vault's source folders starts as soon as what else holds the vault has ended; until then nothing is written into the sources.".to_string()),
             Phase::Open => None,
             Phase::Unlooked | Phase::Counting => Some("Shale is looking at this vault's source folders before anything is written into them; try again in a moment.".to_string()),
             Phase::Asking => {
@@ -210,7 +222,18 @@ impl ShaleApp {
             self.addons_move.uid = Some(uid);
         }
         self.addons_move_counted(ctx);
-        let asked = std::mem::take(&mut self.addons_move.now);
+        // a click that was made in another vault is none for this one
+        let asked = std::mem::take(&mut self.addons_move.now) == Some(uid);
+        // a start that was refused is tried again, without a second question; the sources wait until it ran
+        if !asked && self.addons_move.phase == Phase::Open {
+            if let Some(was_asked) = self.addons_move.pending.take() {
+                if !self.addons_move_start(was_asked) {
+                    self.addons_move.pending = Some(was_asked);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(500));
+                }
+                return;
+            }
+        }
         if self.addons_move.phase != Phase::Unlooked && !asked {
             self.addons_move_show_question();
             return;
@@ -219,6 +242,7 @@ impl ShaleApp {
             return;
         }
         self.addons_move.left_over = !migrate::retry::read(&root).is_empty();
+        self.addons_move.journal_left = journal::interrupted(&root);
         if migrate::needs_update(&self.vdata.settings) {
             if !self.addons_move.warned {
                 self.addons_move.warned = true;
@@ -234,13 +258,15 @@ impl ShaleApp {
             return;
         }
         let todo = self.vault.as_ref().is_some_and(|v| !migrate::plan::make(v, &inputs).is_empty());
-        if !todo && !journal::interrupted(&root) {
+        if !todo && !self.addons_move.journal_left {
             self.addons_move.phase = Phase::Open;
             return;
         }
         if consent::is_given(&self.cfg.addons_move_yes, &root) {
             self.addons_move.phase = Phase::Open;
-            self.addons_move_start(false);
+            if !self.addons_move_start(false) {
+                self.addons_move.pending = Some(false);
+            }
             return;
         }
         self.addons_move_ask(root, inputs, todo);
@@ -261,7 +287,14 @@ impl ShaleApp {
         self.addons_move.phase = Phase::Open;
         self.addons_move.counting = None;
         self.addons_move.question = None;
-        self.addons_move_start(asked);
+        if !self.addons_move_start(asked) {
+            self.addons_move.pending = Some(asked);
+        }
+    }
+
+    /// "Move now" in Settings → Vault, or Move in the question: the yes of the person for the vault that is open now.
+    pub(crate) fn addons_move_now(&mut self) {
+        self.addons_move.now = self.vault.as_ref().map(|v| v.uid);
     }
 
     /// Record the yes of this device for the vault at `root` in the device settings and save them, before the first change of a move.
@@ -348,6 +381,8 @@ impl ShaleApp {
             return false;
         }
         let Some(inputs) = self.addons_inputs() else { return false };
+        // (the key is taken before anything is written: a start that is refused changes nothing)
+        let Some(mut task) = self.busy.begin(ADDONS_MOVE, "Moving the source folders into the addons folder…") else { return false };
         // what is typed is saved first, and what could not be saved stays where it is
         self.flush_all();
         self.remember_open_files();
@@ -356,7 +391,6 @@ impl ShaleApp {
         let hist = if self.history_active() { self.history_job_data() } else { None };
         let tree = self.sync.tree.clone();
         let ctx = self.ctx.clone();
-        let Some(mut task) = self.busy.begin(ADDONS_MOVE, "Moving the source folders into the addons folder…") else { return false };
         let cancel = task.cancellable();
         let labeller = task.labeller();
         let job_root = root.clone();
@@ -409,6 +443,10 @@ impl ShaleApp {
         };
         let root = root.clone();
         self.addons_move.job = None;
+        // a run that failed keeps its journal: the sources wait for it (the file is looked at once here, not in every frame)
+        if self.vault.as_ref().is_some_and(|v| v.root == root) {
+            self.addons_move.journal_left = journal::interrupted(&root);
+        }
         match result {
             Ok(done) if self.vault.as_ref().map(|v| v.root.as_path()) == Some(root.as_path()) => self.addons_move_done(done),
             Ok(_) => {}
