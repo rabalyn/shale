@@ -4,7 +4,7 @@
 //! server only about the pages of the plan, and nothing is read back into a note. The one `DELETE` it sends is of an attachment that a note no longer uses
 //! (XWIKI-063 to XWIKI-067, [`clean_up_attachments`]).
 
-use crate::client::{Client, Error, Kind, Put, Remote};
+use crate::client::{Client, Error, Kind, Put, Remote, Revision};
 use crate::config::Config;
 use crate::files;
 use crate::names::PageRef;
@@ -306,7 +306,9 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         }
         // the attachments whose hash is not the stored one, or that the server does not have (XWIKI-141)
         let planned_before = out.attachments;
-        let Uploaded { sent, names: sent_names, failed: upload_failed, stored_one } = upload_attachments(host, client, r, (key, &reference, &page), matches!(decision, Decision::Create), (&mut now, &*state), out)?;
+        // XWIKI-003: the version we know now (the put's answer, or the stored one) is the base: only versions above it can be Shale's own uploads
+        let known_version = now.version.clone();
+        let Uploaded { sent, puts, names: sent_names, failed: upload_failed, stored_one } = upload_attachments(host, client, r, (key, &reference, &page), matches!(decision, Decision::Create), (&mut now, &*state), out)?;
         out.attachments += sent;
         // XWIKI-065: the text and the uploads came first; a page that had a failure deletes nothing
         let deleted = if upload_failed { 0 } else { clean_up_attachments(host, client, r, &page, &reference, &mut now, out).map_err(|e| stopped(r, state, e))? };
@@ -322,9 +324,17 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         }
         // an attachment makes a new version of the page too: the stored version is the one the server has now, or the next run would
         // take the add-on's own upload for an edit of somebody else
+        // ...but only when the versions since then are all Shale's own: a colleague's edit made while the files went up is no upload of ours, and the old
+        // version stays, so the next push refuses the page as for any other edit (#1388)
         if sent > 0 || deleted > 0 || stored_one {
             if let Ok(Some(remote)) = client.page(host, &page.page) {
-                now.version = remote.version;
+                let me = client.session_user().map(str::to_string);
+                let history = client.history(host, &page.page, puts + deleted + HISTORY_SLACK).ok();
+                if explained_by_us(&known_version, history.as_deref(), puts + deleted, me.as_deref()) {
+                    now.version = remote.version;
+                } else {
+                    out.warnings.push(format!("{reference}: the page has versions that Shale's own uploads do not explain (or the history could not be read): the next push refuses it until its version is taken in"));
+                }
             }
         }
         // the version the server gave an attachment is the one that a later delete compares (XWIKI-064)
@@ -357,9 +367,36 @@ fn remember_attachment_versions(host: &mut dyn Host, client: &mut Client, page: 
     }
 }
 
+/// How many more versions than Shale's own operations the history is asked for (XWiki's REST history lists the newest first, in pages).
+const HISTORY_SLACK: usize = 10;
+
+/// A version `<major>.<minor>` as numbers, to compare them as numbers (`1.10` is above `1.9`).
+fn version_parts(v: &str) -> Option<(u32, u32)> {
+    let (major, minor) = v.trim().split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// Whether every version of the page above `known` (the version Shale knew before its uploads and deletes) was made by this session's user and there
+/// are not more of them than `ops`, the uploads and deletes Shale made (each makes one): then the page's new version is Shale's own and may be stored
+/// (XWIKI-003, #1388). `known` itself must be in the list, else the list is cut off and nothing is explained; a history that could not be read, or an
+/// unknown session user, and a history with an entry whose version does not parse, explain nothing.
+pub(crate) fn explained_by_us(known: &str, history: Option<&[Revision]>, ops: usize, me: Option<&str>) -> bool {
+    let (Some(history), Some(me), Some(base)) = (history, me, version_parts(known)) else { return false };
+    let user = |u: &str| u.trim().trim_start_matches("xwiki:").to_ascii_lowercase();
+    // an entry whose version does not parse could be anything (an edit of another included): it explains nothing (#1388)
+    let Some(parsed) = history.iter().map(|v| Some((version_parts(&v.version)?, v))).collect::<Option<Vec<((u32, u32), &Revision)>>>() else { return false };
+    if !parsed.iter().any(|(p, _)| *p == base) {
+        return false;
+    }
+    let newer: Vec<&Revision> = parsed.iter().filter(|(p, _)| *p > base).map(|(_, v)| *v).collect();
+    newer.len() <= ops && newer.iter().all(|v| user(&v.modifier) == user(me))
+}
+
 /// What the uploads of a page came to: how many were sent, their names and whether one failed.
 struct Uploaded {
     sent: usize,
+    /// how many uploads the server took, whether or not their content was checked well (each makes a version of the page)
+    puts: usize,
     names: Vec<String>,
     failed: bool,
     /// an upload was taken by the server (the page has a new version), whether or not its content was checked well
@@ -369,7 +406,7 @@ struct Uploaded {
 /// Sends the attachments of `page` whose hash is not the stored one (a page that was just made sends all, XWIKI-006). A problem of one file is a line of the
 /// result and the next goes on; a login or server problem ends the run, and what was already pushed stays in the state.
 fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, reference, page): (&str, &str, &Page), create: bool, (now, state): (&mut Stored, &State), out: &mut Outcome) -> Result<Uploaded, Error> {
-    let mut up = Uploaded { sent: 0, names: Vec::new(), failed: false, stored_one: false };
+    let mut up = Uploaded { sent: 0, puts: 0, names: Vec::new(), failed: false, stored_one: false };
     // XWIKI-141: the attachments the server has, listed once for the page; a page that was just made has none, and a server that cannot list
     // them sends what the hashes say, with a line of the result
     let listed: Option<HashSet<String>> = if create || page.attachments.is_empty() || !page.attachments.iter().any(|a| now.attachments.get(&a.name) == Some(&a.hash)) {
@@ -406,6 +443,7 @@ fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, r
             Ok(copy) => client.put_attachment(host, &page.page, &a.name, &copy, a.size).and_then(|()| {
                 // the upload made a new version of the page even when its content did not arrive
                 up.stored_one = true;
+                up.puts += 1;
                 client.verify_attachment(host, &page.page, &a.name, a.size, &a.content_sha256)
             }),
             Err(why) => Err(Error { kind: Kind::Page, message: format!("{}: {why}", a.name) }),

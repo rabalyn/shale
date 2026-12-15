@@ -103,7 +103,13 @@ impl ShaleApp {
     /// they proposed are handed to the background writers and what they finished is taken on this thread, which owns the vault (EXT-118), and the settings of the vault are read again when an add-on kept
     /// a value of its own in them.
     fn addons_serve(&mut self, ctx: &Context, root: Option<&std::path::Path>) {
+        self.addons_app.set_tree(&self.sync.tree);
+        self.addons_app.set_paused(self.sources_blocked().is_some());
         self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
+        // the ledger of accepted notes was damaged or cannot be read (EXT-289): the person is told
+        for notice in self.addons_app.take_ledger_notices() {
+            self.toast(notice);
+        }
         self.addons_claims(false);
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
@@ -132,7 +138,9 @@ impl ShaleApp {
         }
         // a writer is at work: come back soon for what it has finished (EXT-118)
         if self.addons_app.writing() {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            // (a held lock is a sync or a save: the window comes back less often until it is free)
+            let held = self.sync.tree.try_hold().is_none();
+            ctx.request_repaint_after(Duration::from_millis(if held { 500 } else { 50 }));
         }
     }
 

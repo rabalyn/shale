@@ -62,6 +62,7 @@ pub(crate) fn modal_kind(modal: &Modal) -> String {
         Modal::OutsideFiles { .. } => "outside_files",
         Modal::PaperlessConsent { .. } => "paperless_consent",
         Modal::AddonConsent(_) => "addon_consent",
+        Modal::AddonsMove => "addons_move",
         Modal::PaperlessUpload(_) => "paperless_upload",
         Modal::ConvertCanvas { .. } => "convert_canvas",
         Modal::Thesis(_) => "thesis",

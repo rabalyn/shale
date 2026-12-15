@@ -238,6 +238,10 @@ pub struct AddonsApp {
     devices: Option<(PathBuf, device::Devices)>,
     /// The open vault and its addons folder setting, which the services of every started add-on are bound to.
     vault: Option<(PathBuf, String)>,
+    /// The window's lock on the vault's files (SYNC-013), which the writes of the add-ons' notes hold; set once by [`AddonsApp::set_tree`].
+    tree: crate::git::TreeLock,
+    /// The source folders are being moved, or were moved by a newer Shale (ADDON-028): no sync starts, no note is written.
+    paused: bool,
     /// The horizon of the fetch of each add-on in months (ZAM-049), which the data usage settings name.
     horizons: BTreeMap<String, u32>,
     /// The add-ons whose first-write question the person answered with Not now: not asked again in this run (EXT-020).
@@ -296,6 +300,8 @@ impl AddonsApp {
             matching: crate::contacts::service::Matching::default(),
             devices: None,
             vault: None,
+            tree: crate::git::TreeLock::default(),
+            paused: false,
             horizons: BTreeMap::new(),
             consent_declined: BTreeSet::new(),
             stopped_by_person: BTreeSet::new(),
@@ -496,6 +502,8 @@ impl AddonsApp {
         let spool = if chat.is_empty() { Spool::new(&spool_dir).map(Arc::new) } else { super::chat::link::spool_for(id, &spool_dir) };
         let spool = spool.map_err(|e| format!("{name} could not be started: its spool folder: {e}"))?;
         let services = Services::new(id, manifest.as_ref(), Arc::clone(&net), spool);
+        services.set_tree(self.tree.clone());
+        services.set_paused(self.paused);
         if let Some((root, addons_folder)) = &self.vault {
             services.bind(Some(root), addons_folder);
         }

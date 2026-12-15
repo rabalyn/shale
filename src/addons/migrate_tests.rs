@@ -120,6 +120,25 @@ fn addon_022_a_file_that_cannot_be_moved_stays_is_named_and_is_moved_by_the_next
     assert!(migrate::retry::read(&d).is_empty() && go(&d, &Inputs { chat: "Chat".into(), clips: Some("webclipper".into()), ..inputs() }).is_idle(), "nothing is left to try");
 }
 
+// spec: ADDON-023, ADDON-040
+#[test]
+fn addon_023_the_old_lines_stay_in_the_journal_until_the_run_ended_and_a_journal_that_cannot_be_read_stops_the_run() {
+    let d = old_vault("addons-move-journal-twice");
+    let path = crate::device_local::local_dir(&d).join(journal::FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "done A.md\taddons/A.md\n").unwrap();
+    let (opened, first) = journal::Journal::open(&d).unwrap();
+    // (a second crash during the repair: the run is gone without `finish`)
+    drop(opened);
+    let (again, second) = journal::Journal::open(&d).unwrap();
+    assert_eq!((first.done.len(), second.done), (1, first.done), "the next start repairs the same pair again");
+    again.finish();
+    assert!(!journal::interrupted(&d), "only the end of a run removes it");
+    fs::write(&path, [0xff_u8, 0xfe]).unwrap();
+    assert!(journal::Journal::open(&d).is_err(), "a journal that cannot be read stops the run");
+    assert_eq!(fs::read(&path).unwrap(), [0xff_u8, 0xfe], "and is kept as it is");
+}
+
 // spec: ADDON-022, ADDON-023
 #[test]
 fn addon_023_an_interrupted_run_is_found_its_partial_copy_removed_and_the_move_goes_on() {
@@ -467,4 +486,117 @@ fn sec_056_the_retry_list_is_not_written_through_a_linked_local_folder() {
     let left = [migrate::retry::Retry { note: "a.md".into(), files_dir: "f".into(), from: "b.png".into(), copy: false }];
     assert!(migrate::retry::write(&d, &left).is_err());
     assert!(fs::read_dir(&*outside).unwrap().next().is_none(), "nothing reached the folder behind the link");
+}
+
+// spec: ADDON-023, ADDON-040
+#[test]
+fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a_failure() {
+    let d = old_vault("addons-move-repair-fails");
+    put(&d, "Notes/A.md", "See [[Mail/B.md]]\n");
+    // (the copy has another name: a link with the end of its path would still find it, and nothing had to be repaired)
+    put(&d, "addons/Mail/C.md", "b\n");
+    let mut vault = crate::vault::Vault::open(&d).unwrap();
+    let done = vec![(PathBuf::from("Mail/B.md"), PathBuf::from("addons/Mail/C.md"))];
+    // (the note is a folder now: it cannot be rewritten, the repair says so)
+    fs::remove_file(d.join("Notes/A.md")).unwrap();
+    fs::create_dir_all(d.join("Notes/A.md")).unwrap();
+    assert!(!migrate::repair_links(&mut vault, &done, &[]).is_empty());
+    // a note that is gone since is no failure
+    let gone = vec![(PathBuf::from("Mail/Gone.md"), PathBuf::from("addons/Mail/Gone.md"), Some(PathBuf::from("Notes/Gone.md")))];
+    assert!(migrate::repair_links(&mut vault, &[], &gone).is_empty());
+}
+
+// spec: ADDON-023, ADDON-038
+#[test]
+fn addon_038_after_an_interrupted_move_a_path_link_to_a_note_follows_it_also_when_another_note_has_its_name() {
+    let d = test_dir::TestDir::new("addons-move-note-links");
+    // two notes of one name moved; the links name the old paths, with and without `.md` (the repair by file name cannot tell the two apart)
+    put(&d, "addons/Mail/2026/B.md", "mail\n");
+    put(&d, "addons/Social/2026/B.md", "post\n");
+    put(&d, "A.md", "[[Mail/B.md]] [[Social/B]] [m](Mail/B.md) [[Mail/Other]]\n");
+    let mut vault = crate::vault::Vault::open(&d).unwrap();
+    let done = [("Mail/B.md", "addons/Mail/2026/B.md"), ("Social/B.md", "addons/Social/2026/B.md")].map(|(f, t)| (PathBuf::from(f), PathBuf::from(t)));
+    assert!(migrate::repair_links(&mut vault, &done, &[]).is_empty());
+    let mail = PathBuf::from("addons/Mail/2026/B.md");
+    let resolved = &vault.notes[Path::new("A.md")].resolved;
+    assert_eq!(resolved[..], [Some(mail.clone()), Some(PathBuf::from("addons/Social/2026/B.md")), Some(mail), None], "{}", read(&d, "A.md"));
+    assert!(read(&d, "A.md").ends_with("[[Mail/Other]]\n"), "a link that names no moved file stays as it was");
+}
+
+/// Every file and folder of `root` with its bytes (None: a folder).
+fn bytes_of(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in fs::read_dir(&dir).unwrap().flatten() {
+            let path = e.path();
+            let rel = path.strip_prefix(root).unwrap().to_path_buf();
+            if e.file_type().unwrap().is_dir() {
+                out.insert(rel, None);
+                stack.push(path);
+            } else {
+                out.insert(rel, Some(fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+// spec: ADDON-041
+#[test]
+fn addon_041_the_count_for_the_question_reads_only_and_names_the_notes_the_files_and_the_notes_whose_links_change() {
+    let d = old_vault("addons-move-preview");
+    let dir = crate::device_local::local_dir(&d);
+    // a journal of an interrupted move and a list of files left over: counted as there, never read for repair
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(journal::FILE), "tmp Mail/x.md.shale-move\n").unwrap();
+    put(&d, "Mail/x.md.shale-move", "half");
+    let before = bytes_of(&d);
+    let vault = Vault::open(&d).unwrap();
+    let p = migrate::preview::make(&vault, &inputs());
+    assert_eq!(bytes_of(&d), before, "counting changes nothing: the journal and the partial copy stay");
+    assert_eq!(p.groups.iter().map(|g| g.notes).sum::<usize>(), 4, "{p:?}");
+    let mail = p.groups.iter().find(|g| g.from == "Mail").expect("the mail note");
+    assert_eq!((mail.notes, mail.files, mail.to.as_str()), (1, 1, "addons/Mail"), "{p:?}");
+    assert!(p.groups.iter().any(|g| g.from == "Social" && g.notes == 1 && g.files == 0));
+    assert_eq!(p.rewritten, 4, "Home and the chat, mail and clip notes link to something that moves: {p:?}");
+    assert!(p.interrupted, "the journal is noticed, not read");
+    // a vault with nothing outside the addons folder has nothing to count
+    let e = test_dir::TestDir::new("addons-move-preview-empty");
+    put(&e, "Note.md", "# Note\n");
+    let p = migrate::preview::make(&Vault::open(&e).unwrap(), &inputs());
+    assert_eq!((p.groups.len(), p.rewritten, p.left_files, p.interrupted), (0, 0, 0, false));
+}
+
+// spec: ADDON-041, ADDON-024
+#[test]
+fn addon_041_only_the_window_runs_the_move_the_command_line_never_moves() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut stack = vec![src];
+    let mut scanned = 0;
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            stack.extend(fs::read_dir(&p).unwrap().flatten().map(|e| e.path()));
+            continue;
+        }
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        // the move itself and the one place that runs it; tests may call it
+        let allowed = p.ends_with("addons/migrate.rs") || p.ends_with("app/addons_move.rs");
+        if !name.ends_with(".rs") || name.ends_with("tests.rs") || allowed {
+            continue;
+        }
+        let text = fs::read_to_string(&p).unwrap();
+        let code = text.split("#[cfg(test)]").next().unwrap();
+        scanned += 1;
+        if !code.contains("addons::migrate") {
+            continue;
+        }
+        assert!(!code.contains("addons::migrate::run") && !code.contains("migrate::run("), "{} runs the move: only app/addons_move.rs does (ADDON-041)", p.display());
+        // `use crate::addons::migrate::{self, run}` brings it in as well
+        for part in code.split("addons::migrate::{").skip(1) {
+            let list = part.split('}').next().unwrap_or("");
+            assert!(!list.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "run"), "{} imports the run of the move: only app/addons_move.rs may (ADDON-041)", p.display());
+        }
+    }
+    assert!(scanned > 200, "the scan looked at the whole source: {scanned}");
 }

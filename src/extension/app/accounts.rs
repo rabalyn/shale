@@ -62,6 +62,13 @@ pub struct AddonAccounts {
     pub chat: bool,
 }
 
+/// Whether a run ended cleanly (EXT-289): it ended well and had no more pages (the scheduler says `Done` only then), was not cancelled, had no error, no
+/// item that failed and **no right that the token lacked** (`counts.lacked`): an item that could not be read is not an item that is gone, so the entries of
+/// the ledger stay.
+fn run_was_clean(done: &Done) -> bool {
+    done.outcome == Outcome::Done && done.counts.as_ref().is_none_or(|c| c.failed == 0 && c.lacked.is_empty())
+}
+
 /// Whether a manifest describes accounts: a schema or a credential (an add-on without either has none to draw).
 fn has_accounts(m: &Manifest) -> bool {
     m.account_schema.is_some() || m.credential.is_some()
@@ -142,6 +149,27 @@ impl AddonsApp {
 
     // ---------------------------------------------------------------- the vault the services are bound to
 
+    /// The window's lock on the vault's files (SYNC-013): the notes of the add-ons are written inside a hold of it (#1377). Told once, by the window,
+    /// before an add-on writes; the services of the add-ons started already get it too.
+    pub fn set_tree(&mut self, tree: &crate::git::TreeLock) {
+        self.tree = tree.clone();
+        self.matching.set_tree(tree.clone());
+        for running in self.hosts.values() {
+            running.services.set_tree(tree.clone());
+        }
+    }
+
+    /// Every frame: whether the source folders are being moved or were moved by a newer Shale (ADDON-028, #1389). While they are, no sync starts, the
+    /// proposals wait (they are not refused), and a retirement answers an error that the add-on can repeat; they go on when it is over.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        // (the matching of the contacts writes notes too: none starts while paused, the due ones wait, #1389)
+        self.matching.set_paused(paused);
+        for running in self.hosts.values() {
+            running.services.set_paused(paused);
+        }
+    }
+
     /// Every frame: the open vault (none: no vault is open) and its addons folder setting, which the services of every started add-on
     /// are bound to (EXT-057, EXT-102, EXT-103); nothing changes while they stay the same.
     pub fn bind_vault(&mut self, root: Option<&Path>, addons_folder: &str) {
@@ -203,12 +231,19 @@ impl AddonsApp {
     /// Notes the grant covers wait to be written or taken (a writer at work, whole notes waiting for the next frame): the window comes back soon
     /// (EXT-118).
     pub fn writing(&self) -> bool {
-        self.pending
+        // (while the source folders move the proposals wait, and that can last a whole session: no repaint is asked for them, #1389)
+        self.pending && !self.paused
     }
 
     /// Notes were written since the last call and nothing covered waits any more: the window asks for the background scan of the vault (EXT-118).
     pub fn take_batch_done(&mut self) -> bool {
         std::mem::take(&mut self.batch_done)
+    }
+
+    /// What the person is to be told about the ledgers of the add-ons' accepted notes (a damaged one that was set aside, one that cannot be
+    /// read), once (EXT-289).
+    pub fn take_ledger_notices(&mut self) -> Vec<String> {
+        self.hosts.values().flat_map(|r| r.services.take_notices()).collect()
     }
 
     /// An add-on wrote a value of its per-vault state since the last call: the window reads the vault's settings again, so it does
@@ -444,6 +479,10 @@ impl AddonsApp {
     }
 
     fn sync_with(&mut self, addons: &Map<String, Value>, id: &str, account: &str, vault: &Path, (confirmed, manual): (bool, bool), env: &RunEnv) -> Result<(), String> {
+        // the source folders are being moved, or were moved by a newer Shale: nothing is fetched or written, the next due run goes on (ADDON-028, #1389)
+        if self.paused {
+            return Err("the source folders are being moved into the addons folder, or were moved by a newer Shale: no sync starts until that is done".to_string());
+        }
         let Some(record) = model::read(addons, id).into_iter().find(|a| a.id == account) else { return Err("there is no such account".to_string()) };
         // (an account that names a login is told the login's address and name, EXT-194)
         let record = accounts::logins::resolve(&record, &self.logins);
@@ -460,7 +499,13 @@ impl AddonsApp {
         let running = self.hosts.get(id).ok_or("the add-on did not start")?;
         running.services.bind(Some(vault), &addons_folder);
         let requester = running.host.requester();
-        let target = Target { confirmed, manual, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
+        // the proposals the host accepted and has not written (EXT-289): named to the run; never while a run of the account is going, whose
+        // own list this would replace
+        if self.scheduler.is_running(id, account) {
+            return Err("a sync of this account is running already".to_string());
+        }
+        let pending = running.services.pending(account);
+        let target = Target { confirmed, manual, pending, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
         let waker = env.waker.clone();
         self.scheduler.start(requester, id, account, vault, &target, move || waker())
     }
@@ -492,6 +537,11 @@ impl AddonsApp {
         for d in &done {
             if let Some(w) = self.wired.get_mut(&d.addon) {
                 w.end_task(&super::scheduler::cancel_key(&d.account));
+            }
+            // the entries of the ledger that the run was told to propose again and did not are dropped after a clean run only: one that ended well, with no
+            // more pages and no failed item, and an add-on that negotiated `sync-pending` and so was told them (EXT-289)
+            if let Some(r) = self.hosts.get(&d.addon) {
+                r.services.run_ended(&d.account, run_was_clean(d) && r.host.negotiated().is_some_and(|n| n.has(shale_source_protocol::feature::SYNC_PENDING)));
             }
         }
         // a run that ended (no failure, no cancel, no question) is followed by the matching of its add-on's contacts (EXT-115)
@@ -584,5 +634,27 @@ impl AddonsApp {
             out.push(AddonAccounts { id: shipped.id, manifest, rows, here, chat });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+    use shale_source_protocol::SyncCounts;
+
+    fn done(outcome: Outcome, counts: Option<SyncCounts>) -> Done {
+        Done { addon: "a".into(), account: "w".into(), outcome, counts }
+    }
+
+    // spec: EXT-289
+    #[test]
+    fn ext_289_a_run_that_lacked_a_right_or_failed_an_item_or_did_not_end_well_is_not_clean() {
+        assert!(run_was_clean(&done(Outcome::Done, None)));
+        assert!(run_was_clean(&done(Outcome::Done, Some(SyncCounts { new: 3, ..SyncCounts::default() }))));
+        assert!(!run_was_clean(&done(Outcome::Done, Some(SyncCounts { lacked: vec!["users".into()], ..SyncCounts::default() }))), "a right the token lacked");
+        assert!(!run_was_clean(&done(Outcome::Done, Some(SyncCounts { failed: 1, ..SyncCounts::default() }))));
+        for o in [Outcome::Cancelled, Outcome::Failed("x".into())] {
+            assert!(!run_was_clean(&done(o, None)));
+        }
     }
 }

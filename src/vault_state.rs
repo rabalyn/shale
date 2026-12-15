@@ -67,7 +67,7 @@ pub fn load_with<T: Versioned>(path: &Path, decode: Decode) -> Loaded<T> {
             Loaded { value, writable: false, existed: true, problem: Some(format!("The {} ({}) were written by a newer Shale. They are used as far as this version understands them, and not changed.", T::WHAT, path.display())) }
         }
         Err(why) => {
-            let kept = broken_name(path);
+            let kept = crate::fsutil::broken_name(path);
             match crate::fsutil::rename_noreplace(path, &kept) {
                 Ok(()) => Loaded { value: T::default(), writable: true, existed: false, problem: Some(format!("The {} could not be loaded ({why}). The file was kept as {} and defaults are used.", T::WHAT, kept.display())) },
                 Err(e) => Loaded { value: T::default(), writable: false, existed: true, problem: Some(format!("The {} could not be loaded ({why}) nor set aside ({e}); defaults are used and the file is left alone.", T::WHAT)) },
@@ -144,22 +144,6 @@ fn save_as<T: Serialize>(path: &Path, value: &T, writable: bool, private: bool) 
         crate::fsutil::write_atomic(path, &bytes)?;
     }
     Ok(true)
-}
-
-/// `name.broken-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
-pub fn broken_name(path: &Path) -> PathBuf {
-    let secs = crate::time::now();
-    let (days, sod) = crate::time::utc_to_local(secs);
-    let (y, m, d) = crate::time::civil_from_days(days);
-    let stamp = format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}", sod / 3600, sod % 3600 / 60, sod % 60);
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
-    let mut n = 1;
-    while std::fs::symlink_metadata(&out).is_ok() {
-        out = path.with_file_name(format!("{name}.broken-{stamp}-{n}"));
-        n += 1;
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------------------------

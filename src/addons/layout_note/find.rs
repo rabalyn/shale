@@ -35,9 +35,14 @@ pub fn notes_below(dir: &Path, top: bool, depth: usize, skip: &[PathBuf], out: &
     }
 }
 
-/// Whether a file name is the copy of a note the person edited (EXT-098): it is never the note of an item.
+/// Whether a file name is a copy of a note: the copy of a version the person edited (EXT-098), or a conflict copy of the sync or the window
+/// (`X (conflict <date>).md`, the names `crate::conflict` knows, also those of other clients): it is never the note of an item, so a later
+/// update never goes into it (#1390). A title that only contains the word is no copy.
 pub fn is_conflict_copy(path: &Path) -> bool {
-    path.file_name().is_some_and(|n| n.to_string_lossy().contains(MY_EDIT))
+    path.file_name().is_some_and(|n| {
+        let name = n.to_string_lossy();
+        name.contains(MY_EDIT) || crate::conflict::original_of(&name).is_some()
+    })
 }
 
 /// The head of a note as text: its first bytes.
@@ -246,6 +251,22 @@ mod tests {
 
     fn key(account: &str, id: &str) -> Vec<String> {
         vec![account.to_string(), id.to_string()]
+    }
+
+    // spec: EXT-099, EXT-098, EXT-287
+    #[test]
+    fn ext_099_a_conflict_copy_of_the_sync_or_the_window_is_never_the_note_of_an_item_but_a_title_with_the_word_is() {
+        let dir = test_dir::TestDir::new("ext-099-conflict-copy");
+        let ticket = "type: zammad-ticket\nzammad-account: Work\nzammad-id: 1\n";
+        note(&dir, "addons/Zammad/2026/10/Ticket (conflict 2026-11-21 1424).md", ticket);
+        note(&dir, "addons/Zammad/2026/10/Ticket (my edit 2026-11-21 1424).md", ticket);
+        note(&dir, "addons/Zammad/2026/10/Ticket.md", ticket);
+        note(&dir, "addons/Zammad/2026/10/Server conflict.md", &ticket.replace("id: 1", "id: 2"));
+        let index = Index::scan(&dir.join("addons/Zammad"), &zammad_layout(), &[]);
+        let name = |id: &str| index.get(&key("Work", id)).map(|p| p.file_name().unwrap().to_string_lossy().into_owned());
+        assert_eq!(name("1").as_deref(), Some("Ticket.md"), "the copy sorts before the note and is not the target");
+        assert_eq!(name("2").as_deref(), Some("Server conflict.md"));
+        assert!(is_conflict_copy(Path::new("a/X (conflict 2026-11-21 1424 2).md")) && !is_conflict_copy(Path::new("a/Server conflict.md")));
     }
 
     // spec: EXT-111

@@ -13,16 +13,18 @@
 //! in the queue for the next writer of the same vault and is dropped with the queue otherwise.
 
 use super::folders::AccountFolders;
+use super::ledger::{Key, Ledger};
 use super::propose::{Grant, Outcome};
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::find::Index;
 use crate::addons::layout_note::write::{self as layout_write};
 use crate::addons::layout_note::{check as layout_check, collide, link, Families};
 use crate::addons::path::addon_path;
+use crate::git::{TreeGuard, TreeLock};
 use shale_source_protocol::{LayoutProposal, NoteLayout, VaultPropose};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -64,10 +66,15 @@ struct Queue {
 pub struct Shared {
     q: Mutex<Queue>,
     cv: Condvar,
+    /// The source folders are being moved, or were moved by a newer Shale (ADDON-028): the writer starts no note, the proposals wait (#1389).
+    paused: AtomicBool,
     /// How many times a family folder was scanned (the family index is scanned once across batches, EXT-118).
     scans: AtomicUsize,
     /// Counts the demands that the indexes be made again (a test stands in for a pause of [`INDEX_KEEP`]).
     expired: AtomicU64,
+    /// How often the writer found the vault's lock taken.
+    #[cfg(test)]
+    lock_waits: AtomicUsize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -82,6 +89,19 @@ impl Shared {
         q.work.extend(items);
         q.grant = grant.clone();
         self.cv.notify_all();
+    }
+
+    /// Pauses the writer (no new note is started) or lets it go on; what waits stays queued and is written when it goes on (ADDON-028, #1389).
+    pub fn set_paused(&self, paused: bool) {
+        let _q = lock(&self.q);
+        if self.paused.swap(paused, Ordering::SeqCst) != paused {
+            self.cv.notify_all();
+        }
+    }
+
+    /// Whether the writer is paused.
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
     }
 
     /// Whether a proposal waits to be written.
@@ -133,6 +153,27 @@ impl Shared {
         self.scans.load(Ordering::SeqCst)
     }
 
+    /// The writer found the vault's lock taken (counted for the tests).
+    #[cfg(test)]
+    fn note_lock_wait(&self) {
+        let _q = lock(&self.q);
+        self.lock_waits.fetch_add(1, Ordering::SeqCst);
+        self.cv.notify_all();
+    }
+
+    /// Waits until the writer stands at the vault's lock (`true`) or has finished a note without it (`false`); it panics after `limit`.
+    #[cfg(test)]
+    pub fn wait_for_the_lock_or_a_note(&self, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        let mut q = lock(&self.q);
+        while self.lock_waits.load(Ordering::SeqCst) == 0 && q.done.is_empty() {
+            let left = end.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "the writer came neither to the lock nor to a note in {limit:?}");
+            q = self.cv.wait_timeout(q, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        q.done.is_empty()
+    }
+
     /// Waits until the writer has finished a note, or has nothing to write; a test helper (DEV-041), not a sleep: it panics after `limit`.
     #[cfg(test)]
     pub fn wait_for_progress(&self, limit: Duration) {
@@ -153,6 +194,12 @@ pub struct Snapshot {
     pub addons_folder: String,
     pub folders: Arc<AccountFolders>,
     pub layout: Option<Arc<LayoutSupport>>,
+    /// The vault's lock of the window (SYNC-013): a note is written inside one hold of it (#1377).
+    pub tree: TreeLock,
+    /// Where the downloads of a note wait for the lock: outside the vault, next to the spool.
+    pub scratch: PathBuf,
+    /// The proposals accepted and not written yet (EXT-289): a note that was written leaves it, a refused one stays.
+    pub ledger: Option<Arc<Ledger>>,
 }
 
 /// The thread that writes the layout notes of one add-on in one vault; dropping it stops the thread after the note it is writing.
@@ -207,7 +254,7 @@ fn run(shared: &Shared, snap: &Snapshot, epoch: u64) {
                 if q.epoch != epoch {
                     return;
                 }
-                if !q.busy {
+                if !q.busy && !shared.paused() {
                     if let Some(p) = q.work.pop_front() {
                         q.busy = true;
                         break (p, q.grant.clone());
@@ -224,7 +271,11 @@ fn run(shared: &Shared, snap: &Snapshot, epoch: u64) {
             indexes.expired = expired;
         }
         let id = p.id.clone();
-        let finished = crate::jobs::catch(|| write_one(shared, snap, &grant, &mut indexes.by_family, &p)).unwrap_or_else(|why| Finished { outcome: Outcome::Refused { id, why }, text: None });
+        let finished = crate::jobs::catch(|| write_one(shared, snap, epoch, &grant, &mut indexes.by_family, &p)).unwrap_or_else(|why| Finished { outcome: Outcome::Refused { id, why }, text: None });
+        // the note is written (or was as it should be, or is frozen): its entry leaves the ledger; a refusal, whatever the reason, leaves it (EXT-289)
+        if let Some(ledger) = &snap.ledger {
+            ledger.settle(&Key::of(&p), matches!(finished.outcome, Outcome::Layout { .. } | Outcome::Written { .. }));
+        }
         let mut q = lock(&shared.q);
         q.done.push_back(finished);
         q.finished += 1;
@@ -273,7 +324,29 @@ fn with_links(shared: &Shared, snap: &Snapshot, support: &LayoutSupport, grant: 
     })
 }
 
-fn write_one(shared: &Shared, snap: &Snapshot, grant: &Grant, indexes: &mut HashMap<(PathBuf, String), Index>, p: &VaultPropose) -> Finished {
+/// How long the writer waits for the vault's lock before it looks at its epoch again.
+const HOLD_STEP: Duration = Duration::from_millis(250);
+
+/// The vault's lock for one note: the writer may wait for it (a sync or a save holds it for a while), but it ends when its epoch is over (the
+/// vault was closed), so a closed vault is never kept open by a held lock. Nothing is written then; the answer says why (#1377).
+fn hold_tree(shared: &Shared, tree: &TreeLock, epoch: u64) -> Result<TreeGuard, String> {
+    loop {
+        // (a free lock is taken whatever the epoch: the note in hand is written, the thread stops after it)
+        if let Some(guard) = tree.try_hold() {
+            return Ok(guard);
+        }
+        #[cfg(test)]
+        shared.note_lock_wait();
+        if lock(&shared.q).epoch != epoch {
+            return Err("the vault was closed before the note was written: nothing was written".into());
+        }
+        if let Some(guard) = tree.hold_for(HOLD_STEP) {
+            return Ok(guard);
+        }
+    }
+}
+
+fn write_one(shared: &Shared, snap: &Snapshot, epoch: u64, grant: &Grant, indexes: &mut HashMap<(PathBuf, String), Index>, p: &VaultPropose) -> Finished {
     let refused = |why: String| Finished { outcome: Outcome::Refused { id: p.id.clone(), why }, text: None };
     let (Some(support), Some(parts)) = (&snap.layout, &p.layout) else { return refused("the manifest of this add-on has no note_layout".into()) };
     let layout = match support.families.get(p.family.as_deref()) {
@@ -298,7 +371,8 @@ fn write_one(shared: &Shared, snap: &Snapshot, grant: &Grant, indexes: &mut Hash
         Index::scan(&snap.root.join(&folder), layout, &skip)
     };
     let index = index_of(shared, indexes, &snap.root, layout, &folder, &skip);
-    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan) };
+    let hold = || hold_tree(shared, &snap.tree, epoch);
+    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan), hold: &hold, scratch: &snap.scratch };
     match layout_write::write(&snap.root, &ctx, index, parts) {
         Ok(w) => Finished {
             outcome: Outcome::Layout { account: p.account.clone(), family: layout.family_name().to_string(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },

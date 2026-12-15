@@ -230,6 +230,8 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     let made = Arc::clone(&spool);
     net.set_uploads(input.clone(), job.decl.limits.effective().1, Arc::new(move |name| made.lock().unwrap_or_else(|e| e.into_inner()).made(name)));
     let state_file = writeback::state_path(&job.vault, &job.addon, &job.decl.id);
+    // the helper never writes in the vault: the host looks at the state first and sets a damaged one aside (#1394)
+    let state_note = writeback::settle_state(&state_file)?;
     let params = SinkPush {
         run: job.run.clone(),
         sink: job.decl.id.clone(),
@@ -239,7 +241,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
         settings: super::net::settings_for_helper(&job.addon, &job.decl, &job.values),
         input: input.to_string_lossy().into_owned(),
         output: output.to_string_lossy().into_owned(),
-        state: if state_file.is_file() { state_file.to_string_lossy().into_owned() } else { String::new() },
+        state: if state_note.is_none() && state_file.is_file() { state_file.to_string_lossy().into_owned() } else { String::new() },
         total,
         only: job.only.clone(),
         outside,
@@ -266,7 +268,7 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
     };
     let mut result = outcome.cleaned();
     let taken = writeback::take(&output, &Scope { vault: &job.vault, addon: &job.addon, sink: &job.decl.id, keys: &keys, only: job.only.as_deref(), secret_fields: &job.decl.secret_fields() });
-    for text in left_out.iter().chain(taken.lines.iter()) {
+    for text in left_out.iter().chain(taken.lines.iter()).chain(state_note.iter()) {
         result.lines.push(SinkLine { level: LineLevel::Warn, entry: None, text: text.clone(), url: None });
     }
     if let (SinkMode::Files, Some(to), false) = (&job.mode, &job.export_to, job.dry_run) {

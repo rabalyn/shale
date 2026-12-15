@@ -6,6 +6,9 @@ use crate::vault_state::{PublishSettings, VaultSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+/// The key of the vault's settings that keeps the blocks of sinks that could not be read when they were replaced.
+pub const BROKEN: &str = "sinks_broken";
+
 /// The settings of one sink of one add-on in one vault.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -38,6 +41,13 @@ pub fn read(settings: &VaultSettings, addon: &str, sink: &str) -> SinkSettings {
 pub fn write(settings: &mut VaultSettings, addon: &str, sink: &str, new: &SinkSettings) {
     let mut all = settings.other.remove("sinks").and_then(|v| if let Value::Object(m) = v { Some(m) } else { None }).unwrap_or_default();
     let mut of_addon = all.remove(addon).and_then(|v| if let Value::Object(m) = v { Some(m) } else { None }).unwrap_or_default();
+    // a block that cannot be read is read as default (it never enables a push); replacing it must not lose what it held: it is kept under
+    // `sinks_broken` first (#1394)
+    if let Some(old) = of_addon.get(sink).filter(|v| serde_json::from_value::<SinkSettings>((*v).clone()).is_err()) {
+        let mut kept = settings.other.remove(BROKEN).and_then(|v| if let Value::Object(m) = v { Some(m) } else { None }).unwrap_or_default();
+        kept.insert(format!("{addon}.{sink}.broken-{}", crate::fsutil::broken_stamp()), old.clone());
+        settings.other.insert(BROKEN.to_string(), Value::Object(kept));
+    }
     if new.is_default() {
         of_addon.remove(sink);
     } else if let Ok(v) = serde_json::to_value(new) {
@@ -48,5 +58,29 @@ pub fn write(settings: &mut VaultSettings, addon: &str, sink: &str, new: &SinkSe
     }
     if !all.is_empty() {
         settings.other.insert("sinks".to_string(), Value::Object(all));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // spec: EXT-132, EXT-138, EXT-288
+    #[test]
+    fn ext_132_a_block_that_cannot_be_read_is_kept_before_the_next_change_replaces_it() {
+        let mut settings = VaultSettings::default();
+        let broken = json!({"enabled": "yes", "space": "Docs", "url": "https://wiki.example/"});
+        settings.other.insert("sinks".into(), json!({"paper": {"push": broken.clone()}}));
+        assert_eq!(read(&settings, "paper", "push"), SinkSettings::default(), "a broken block never enables a push");
+        write(&mut settings, "paper", "push", &SinkSettings { enabled: true, ..SinkSettings::default() });
+        assert!(read(&settings, "paper", "push").enabled);
+        let kept = settings.other.get(BROKEN).and_then(Value::as_object).expect("the old block is kept");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept.values().next(), Some(&broken));
+        assert!(kept.keys().next().is_some_and(|k| k.starts_with("paper.push.broken-")));
+        // a block that reads is replaced without a copy
+        write(&mut settings, "paper", "push", &SinkSettings::default());
+        assert_eq!(settings.other.get(BROKEN).and_then(Value::as_object).map(|m| m.len()), Some(1));
     }
 }

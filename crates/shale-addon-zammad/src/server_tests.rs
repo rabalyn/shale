@@ -81,7 +81,7 @@ fn ext_106_the_hello_names_the_add_on_speaks_1_0_and_1_1_and_lists_the_features_
     assert_eq!(n.features, feature::V1_1.map(String::from));
     let theirs: Hello = serde_json::from_value(w.call(methods::HELLO, serde_json::to_value(Hello::new(vec![ProtocolVersion::new(1, 1)], &[])).unwrap()).unwrap()).unwrap();
     assert_eq!(theirs.extension.as_ref().map(|e| e.id.as_str()), Some("zammad"));
-    assert_eq!(theirs.features, feature::V1_1.map(String::from));
+    assert_eq!(theirs.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1 and `sync-pending` (EXT-289)");
     // an older host that lists nothing of 1.1: the add-on does not sync (it needs the layout, the retirement and the state) and says why
     let n = w.hello(&Hello::new(vec![ProtocolVersion::CURRENT], &[])).unwrap();
     assert_eq!((n.version, n.features.len()), (ProtocolVersion::CURRENT, 0));

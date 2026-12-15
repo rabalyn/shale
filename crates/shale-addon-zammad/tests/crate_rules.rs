@@ -206,7 +206,7 @@ fn zam_126_the_manifest_names_the_key_of_the_ticket_address_and_it_is_owned() {
 #[test]
 fn ext_106_the_hello_of_the_helper_lists_the_features_of_1_1_and_the_manifests_id_and_version() {
     let h = shale_addon_zammad::server::hello();
-    assert_eq!(h.features, feature::V1_1.map(String::from));
+    assert_eq!(h.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1 and `sync-pending` (EXT-289)");
     let e = h.extension.unwrap();
     assert_eq!((e.id.as_str(), e.version.as_str()), (manifest().id.as_str(), manifest().version.as_str()));
     // EXT-004: the hash of the manifest text, which the host compares with the manifest it read
