@@ -127,7 +127,6 @@ pub fn is_cut(line: &str) -> bool {
     header && tokens.all(|t| t.split_once('=').is_some_and(|(id, hex)| valid_id(id) && hex.len() <= 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))))
 }
 
-#[cfg(test)]
 /// `text` without the entry of a part in every check line of it, a broken or cut one included (OWN-016: a value would confirm a guessed text). The lines inside a block are
 /// the person's and stay.
 pub fn forget(text: &str, id: &str, is_start: &dyn Fn(&str) -> bool) -> String {

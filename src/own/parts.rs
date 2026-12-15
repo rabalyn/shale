@@ -90,7 +90,6 @@ pub fn decide(stored: Option<&str>, current: &Current, new: &str, blocks: &[Stri
     Decision::Replace { value: hn, block: (!has(blocks, &kept)).then_some(kept) }
 }
 
-#[cfg(test)]
 /// What a deletion of the part does to the person's text (OWN-016).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Deleted {
@@ -101,7 +100,6 @@ pub struct Deleted {
     pub ask: bool,
 }
 
-#[cfg(test)]
 /// The deletion of a part whose deleted form is `tombstone` (`*Message deleted*`). A part that is the tombstone already, with nothing of the person's
 /// around it, has no block and no question. The text of the message does not stay in the note anywhere but in such a block, which waits for an answer.
 pub fn on_delete(stored: Option<&str>, current: &Current, tombstone: &str, blocks: &[String], rules: &Rules) -> Deleted {

@@ -1,0 +1,463 @@
+//! The person's own text in a chat note (OWN-001 to OWN-019, OWN-026, ADR-0080, #1396): what a message of an archive note is for the rule, and what an update, a
+//! deletion and a rewrite by the host do with it. The decisions are those of `crate::own::parts`; this file reads and writes the [`Doc`] of
+//! [`transcript`](super::transcript) for them. Pure: text in, text out; the one thing that is not text, the copy of a note, is asked for by a flag.
+//!
+//! A part is a message, its id the block id `m-…`. What is hashed is the sender's name, the user id and the body (OWN-004): not the time (a time zone is no edit),
+//! not the heading, not the block id. Reactions, the thread counter and `*(edited)*` are in the body and are hashed.
+
+use super::render::{anchor_of_line, Msg, DELETED};
+use super::transcript::{self, Doc};
+use super::NoteIo;
+use crate::own::blocks::{escape_markers, Rules};
+use crate::own::canon::value;
+use crate::own::line::Entry;
+use crate::own::parts::{decide, on_delete, Current, Decision};
+use std::cell::Cell;
+use std::io;
+use std::path::Path;
+
+/// The text of a message that is hashed (OWN-004).
+pub fn hashed(m: &Msg) -> String {
+    format!("{}\n{}\n{}", m.name, m.user, m.body)
+}
+
+/// The text a message has when it is deleted, as it is hashed.
+fn tombstone(m: &Msg) -> String {
+    hashed(&Msg { body: DELETED.into(), ..m.clone() })
+}
+
+/// The block id of a line cut off its end (`text ^m-…` is `text`, a line that is only the id is empty).
+fn cut_id(line: &str) -> String {
+    match anchor_of_line(line) {
+        Some(id) => {
+            let t = line.trim_end();
+            t.strip_suffix(&format!(" ^{id}")).or_else(|| t.strip_suffix(&format!("^{id}"))).unwrap_or(t).to_string()
+        }
+        None => line.to_string(),
+    }
+}
+
+fn with_rules<R>(f: impl FnOnce(&Rules) -> R) -> R {
+    let structure = |l: &str| transcript::is_structure(l) || anchor_of_line(l).is_some();
+    f(&Rules { is_structure: &structure, cut_id: &cut_id })
+}
+
+fn stored(doc: &Doc, anchor: &str) -> Option<String> {
+    doc.line.iter().find(|e| e.id == anchor).map(|e| e.value.clone())
+}
+
+fn set_entry(doc: &mut Doc, anchor: &str, value: String) {
+    match doc.line.iter_mut().find(|e| e.id == anchor) {
+        Some(e) => e.value = value,
+        None => doc.line.push(Entry { id: anchor.to_string(), value }),
+    }
+}
+
+/// What an update did to a message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Update {
+    /// The message stays as it is (the source says nothing new, or it is the same).
+    Same,
+    /// The message was replaced. `copy`: its state was unknown, so the note must be copied whole before it is written (OWN-017).
+    Changed { copy: bool },
+}
+
+/// The message `i` of `doc` becomes `new`, the version the source gives, by the three ways of OWN-009: it stays when `new` is what Shale wrote last time, it is
+/// replaced when the person did not touch it, and when they did the new version is written and theirs goes into a block below it (only what they added, when they
+/// only added below, OWN-026).
+pub fn update(doc: &mut Doc, i: usize, new: &Msg) -> Update {
+    let (old, s) = (doc.msgs[i].clone(), stored(doc, &doc.msgs[i].anchor));
+    let text = hashed(&old);
+    let cur = Current { body: &text, shown: Some(&old.body), heading: None, odd_heading: false };
+    let d = with_rules(|r| decide(s.as_deref(), &cur, &hashed(new), &old.blocks, r));
+    match d {
+        Decision::Keep => Update::Same,
+        Decision::Adopt { value } => {
+            set_entry(doc, &old.anchor, value);
+            Update::Same
+        }
+        Decision::Replace { value, block } => {
+            replace(doc, i, new, block);
+            set_entry(doc, &old.anchor, value);
+            Update::Changed { copy: false }
+        }
+        Decision::ReplaceAfterCopy { value } => {
+            replace(doc, i, new, None);
+            set_entry(doc, &old.anchor, value);
+            Update::Changed { copy: true }
+        }
+    }
+}
+
+fn replace(doc: &mut Doc, i: usize, new: &Msg, block: Option<String>) {
+    let mut blocks = doc.msgs[i].blocks.clone();
+    blocks.extend(block.map(|b| escape_markers(b.trim_matches('\n'))));
+    doc.msgs[i] = Msg { blocks, ..new.clone() };
+}
+
+/// A message that the note does not have is added, with the value of what Shale wrote (a deleted one has none).
+pub fn add(doc: &mut Doc, new: &Msg) {
+    if new.body != DELETED {
+        set_entry(doc, &new.anchor, value(&hashed(new)));
+    }
+    doc.msgs.push(Msg { blocks: vec![], ..new.clone() });
+}
+
+/// What [`merge`] made.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Merged {
+    pub text: String,
+    pub added: usize,
+    pub changed: usize,
+    /// The note is to be copied whole before `text` is written: a message of unknown state is replaced (OWN-017, OWN-019).
+    pub copy: bool,
+}
+
+/// `text` with these messages in it, each at its place in time: one that is in the note is updated by the three ways of OWN-009, a new one is put in. The text is the
+/// text itself when nothing was added or changed, and for a note of a newer Shale (OWN-003). `by_day`: the note has a heading per day.
+pub fn merge(text: &str, msgs: &[Msg], by_day: bool) -> Merged {
+    let mut doc = transcript::parse(text);
+    let same = || Merged { text: text.to_string(), added: 0, changed: 0, copy: false };
+    if doc.foreign {
+        return same();
+    }
+    let (mut added, mut changed) = (0, 0);
+    let mut updates = vec![];
+    for m in msgs {
+        match doc.msgs.iter().position(|o| o.anchor == m.anchor) {
+            Some(i) => {
+                let u = update(&mut doc, i, m);
+                doc.msgs[i].sec = m.sec;
+                if u != Update::Same {
+                    updates.push(u);
+                    changed += 1;
+                }
+            }
+            None => {
+                add(&mut doc, m);
+                added += 1;
+            }
+        }
+    }
+    if added + changed == 0 {
+        return same();
+    }
+    let copy = copy_of(&updates);
+    if copy {
+        after_copy(&mut doc);
+    }
+    transcript::sort(&mut doc.msgs);
+    Merged { text: transcript::render(&doc, by_day), added, changed, copy }
+}
+
+/// The note was copied whole in this write: a message of unknown state that was not named has its text in the copy, so it takes the value of its text (OWN-017).
+pub fn after_copy(doc: &mut Doc) {
+    let unknown: Vec<(String, String)> = doc.msgs.iter().filter(|m| m.body != DELETED && stored(doc, &m.anchor).is_none()).map(|m| (m.anchor.clone(), value(&hashed(m)))).collect();
+    unknown.into_iter().for_each(|(a, v)| set_entry(doc, &a, v));
+}
+
+/// Whether any of these updates needs the copy.
+pub fn copy_of(updates: &[Update]) -> bool {
+    updates.iter().any(|u| matches!(u, Update::Changed { copy: true }))
+}
+
+/// A rewrite by the host that is no edit (the quote of a reply forgets a deleted message's text, OWN-013): the body becomes `body`, and a message that matched its value
+/// keeps matching; one that did not stays an edit.
+pub fn rewrite(doc: &mut Doc, i: usize, body: String) {
+    let (old, s) = (doc.msgs[i].clone(), stored(doc, &doc.msgs[i].anchor));
+    let matched = s.as_deref() == Some(value(&hashed(&old)).as_str());
+    doc.msgs[i].body = body;
+    if matched {
+        let v = value(&hashed(&doc.msgs[i]));
+        set_entry(doc, &old.anchor, v);
+    }
+}
+
+/// The message `i` is deleted (OWN-016): its body is the tombstone and its entry leaves the line. With `keep`, what the person wrote is first made a block (what they
+/// added below the message, or, when they edited it or its state is unknown, the whole message, which may hold the text of the deleted one) and the person is to be asked;
+/// without it (the history of the note, a copy of it) nothing is added. True when the person is to be asked about a block of this message.
+pub fn delete(doc: &mut Doc, i: usize, keep: bool) -> bool {
+    let (old, s) = (doc.msgs[i].clone(), stored(doc, &doc.msgs[i].anchor));
+    let mut ask = !old.blocks.is_empty();
+    if keep && old.body != DELETED {
+        let text = hashed(&old);
+        let cur = Current { body: &text, shown: Some(&old.body), heading: None, odd_heading: false };
+        let d = with_rules(|r| on_delete(s.as_deref(), &cur, &tombstone(&old), &old.blocks, r));
+        if let Some(b) = d.block {
+            doc.msgs[i].blocks.push(escape_markers(b.trim_matches('\n')));
+        }
+        ask = d.ask;
+    }
+    doc.msgs[i].body = DELETED.into();
+    doc.line.retain(|e| e.id != old.anchor);
+    ask
+}
+
+/// The anchors of the deleted messages of a note that have a block of the person's below them: the questions of OWN-016 that the note itself holds (the window that asks is not built yet).
+#[cfg(test)]
+pub fn questions(text: &str) -> Vec<String> {
+    transcript::parse(text).msgs.into_iter().filter(|m| m.body == DELETED && !m.blocks.is_empty()).map(|m| m.anchor).collect()
+}
+
+/// Change a note through `io`, copying it whole first when `f` says so (OWN-017, OWN-018): `f` gets the text of the note as it is read now, under the one write of
+/// `io.edit` (a note the window holds open is changed in its buffer), and returns the new text and whether the note is to be copied. The copy is written first, as
+/// `Name (conflict …).md`, and the same one is not made twice; the note is then replaced in one write.
+pub fn edit(io: &mut dyn NoteIo, rel: &Path, f: &dyn Fn(&str) -> Option<(String, bool)>) -> io::Result<bool> {
+    let root = io.vault().root.clone();
+    let failed: Cell<Option<io::Error>> = Cell::new(None);
+    let changed = io.edit(rel, &|text| {
+        let (new, copy) = f(text)?;
+        if copy {
+            if let Err(e) = crate::addons::layout_note::write::keep_copy(&root, &root.join(rel), text) {
+                failed.set(Some(io::Error::other(e)));
+                return None;
+            }
+        }
+        Some(new)
+    })?;
+    failed.take().map_or(Ok(changed), Err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::own::blocks::{CLOSE, OPEN};
+    use crate::own::line::State;
+
+    fn msg(id: u64, stamp: &str, user: &str, body: &str) -> Msg {
+        Msg { anchor: format!("m-{id:016x}"), stamp: stamp.into(), sec: 0, name: user.into(), user: format!("@{user}:x"), body: body.into(), blocks: vec![] }
+    }
+
+    /// A note of one day as the archive writes it: its messages, and the line with what was written.
+    fn note(msgs: &[Msg]) -> String {
+        let line = msgs.iter().filter(|m| m.body != DELETED).map(|m| Entry { id: m.anchor.clone(), value: value(&hashed(m)) }).collect();
+        transcript::render(&Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs: msgs.to_vec(), nav: None, line, foreign: false }, false)
+    }
+
+    fn merge_day(text: &str, msgs: &[Msg]) -> Merged {
+        merge(text, msgs, false)
+    }
+
+    fn three() -> Vec<Msg> {
+        vec![msg(1, "2026-11-27 09:00", "ada", "hello"), msg(2, "2026-11-27 09:10", "ben", "world"), msg(3, "2026-11-27 09:20", "ada", "bye")]
+    }
+
+    // spec: OWN-002, OWN-003
+    #[test]
+    fn own_003_a_chat_note_ends_with_its_line_and_the_same_messages_again_write_nothing() {
+        let t = note(&three());
+        assert!(t.trim_end().lines().last().unwrap().starts_with("<!-- shale: check 1 sha256-64 m-0000000000000001="), "{t}");
+        let State::Entries(e) = crate::own::line::take(&t, &|l| anchor_of_line(l).is_some()).state else { panic!("a line") };
+        assert_eq!(e.len(), 3);
+        let again = merge_day(&t, &three());
+        assert_eq!((again.text.as_str(), again.added, again.changed, again.copy), (t.as_str(), 0, 0, false));
+        // text typed below the line is no doubt about the state and stays below the last message (OWN-003)
+        let typed = format!("{t}my own note\n");
+        let m = merge_day(&typed, &[msg(3, "2026-11-27 09:20", "ada", "bye, edited at the source")]);
+        assert!(!m.copy && m.changed == 1, "{m:?}");
+        assert!(m.text.contains("my own note"), "{}", m.text);
+        assert_eq!(parse_count(&m.text, "m-0000000000000003"), 1);
+    }
+
+    fn notes_anchors(text: &str) -> Vec<String> {
+        super::super::notes::anchors(text)
+    }
+
+    fn parse_count(text: &str, anchor: &str) -> usize {
+        transcript::parse(text).msgs.iter().filter(|m| m.anchor == anchor).count()
+    }
+
+    // spec: OWN-009, OWN-011
+    #[test]
+    fn own_009_an_edited_message_gets_the_new_version_and_the_persons_below_it_and_a_second_run_adds_no_block() {
+        let t = note(&three());
+        let edited = t.replace("world ^m-0000000000000002", "world, and my words ^m-0000000000000002");
+        let new = msg(2, "2026-11-27 09:10", "ben", "world, corrected");
+        // nothing new at the source: the person's words stay and nothing is written
+        assert_eq!(merge_day(&edited, &three()).text, edited);
+        let mut src = three();
+        src[1] = new.clone();
+        let m = merge_day(&edited, &src);
+        assert!(!m.copy && m.changed == 1, "{m:?}");
+        let at = |n: &str| m.text.find(n).unwrap_or_else(|| panic!("{n}: {}", m.text));
+        assert!(at("world, corrected") < at(OPEN) && at(OPEN) < at("my words") && at("my words") < at(CLOSE) && at(CLOSE) < at("bye"), "{}", m.text);
+        // the block id of the message is once in the note, and the block is not a message
+        assert_eq!(m.text.matches("^m-0000000000000002").count(), 1, "{}", m.text);
+        let doc = transcript::parse(&m.text);
+        assert_eq!((doc.msgs.len(), doc.msgs[1].blocks.len()), (3, 1));
+        let again = merge_day(&m.text, &src);
+        assert_eq!((again.text.as_str(), again.changed), (m.text.as_str(), 0), "no second block");
+        // the block stays with its message when a late message is put before it (OWN-011)
+        let early = msg(9, "2026-11-27 08:00", "cy", "early");
+        let later = merge_day(&m.text, &[early]);
+        let doc = transcript::parse(&later.text);
+        assert_eq!((doc.msgs[0].anchor.as_str(), doc.msgs[2].blocks.len()), ("m-0000000000000009", 1), "{}", later.text);
+    }
+
+    // spec: OWN-026
+    #[test]
+    fn own_026_text_added_below_a_message_is_kept_alone_and_the_old_text_is_not_dragged_along() {
+        let t = note(&three());
+        let added = t.replace("world ^m-0000000000000002", "world\n\nmy comment ^m-0000000000000002");
+        let mut src = three();
+        src[1] = msg(2, "2026-11-27 09:10", "ben", "world, newer");
+        let m = merge_day(&added, &src);
+        let doc = transcript::parse(&m.text);
+        assert_eq!(doc.msgs[1].blocks, vec!["my comment".to_string()], "{}", m.text);
+        assert!(!m.text.contains("world\n"), "{}", m.text);
+    }
+
+    // spec: OWN-017
+    #[test]
+    fn own_017_a_note_without_a_line_is_copied_whole_only_when_a_message_would_be_replaced() {
+        let t = note(&three());
+        let before = crate::own::line::take(&t, &|l| anchor_of_line(l).is_some()).text;
+        assert!(matches!(crate::own::line::take(&before, &|l| anchor_of_line(l).is_some()).state, State::Missing));
+        // a new message is put in, the others are as they were: no copy
+        let m = merge_day(&before, &[msg(4, "2026-11-27 09:30", "ben", "new")]);
+        assert!(!m.copy && m.added == 1, "{m:?}");
+        // a message that the source changed is replaced after a copy, with no block, and the others take their values from the copy
+        let c = merge_day(&before, &[msg(2, "2026-11-27 09:10", "ben", "changed")]);
+        assert!(c.copy && c.changed == 1 && !c.text.contains(OPEN), "{c:?}");
+        let State::Entries(e) = crate::own::line::take(&c.text, &|l| anchor_of_line(l).is_some()).state else { panic!("a line") };
+        assert_eq!(e.len(), 3);
+        // without the copy the unnamed messages stay unknown: only the one that was put in has a value
+        let State::Entries(e) = crate::own::line::take(&m.text, &|l| anchor_of_line(l).is_some()).state else { panic!("a line") };
+        assert_eq!(e.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["m-0000000000000004"]);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_deletion_keeps_what_the_person_wrote_in_a_block_and_the_value_leaves() {
+        let t = note(&three());
+        let added = t.replace("world ^m-0000000000000002", "world\n\nmy comment ^m-0000000000000002");
+        let mut doc = transcript::parse(&added);
+        assert!(delete(&mut doc, 1, true));
+        let text = transcript::render(&doc, false);
+        let doc = transcript::parse(&text);
+        assert_eq!((doc.msgs[1].body.as_str(), doc.msgs[1].blocks.clone()), (DELETED, vec!["my comment".to_string()]));
+        assert!(!text.contains("world") && !text.contains("m-0000000000000002="), "{text}");
+        assert_eq!(questions(&text), ["m-0000000000000002"]);
+        // an edited message keeps the whole message in the block (it may hold the deleted text), and the question says so
+        let edited = t.replace("world ^m-0000000000000002", "wor, mine, ld ^m-0000000000000002");
+        let mut doc = transcript::parse(&edited);
+        assert!(delete(&mut doc, 1, true));
+        assert!(doc.msgs[1].blocks[0].contains("wor, mine, ld"));
+        // the history of a note has no person's block made
+        let mut doc = transcript::parse(&edited);
+        delete(&mut doc, 1, false);
+        assert!(doc.msgs[1].blocks.is_empty());
+        // a message nobody touched: nothing is kept and nobody is asked
+        let mut doc = transcript::parse(&t);
+        assert!(!delete(&mut doc, 1, true) && doc.msgs[1].blocks.is_empty());
+    }
+
+    // spec: OWN-006, OWN-008
+    #[test]
+    fn own_008_a_block_id_in_a_block_is_no_message_and_a_heading_without_an_id_is_text_of_the_message_above() {
+        let t = note(&three());
+        // a block of the person's that holds a line that is no id is read as a block, and a block id in what we make of the person's version is cut (OWN-009)
+        let own = format!("{OPEN}\nsee the other one\n{CLOSE}");
+        let with = t.replace("world ^m-0000000000000002", &format!("world ^m-0000000000000002\n\n{own}"));
+        assert_eq!(notes_anchors(&with), ["m-0000000000000001", "m-0000000000000002", "m-0000000000000003"]);
+        let doc = transcript::parse(&with);
+        assert_eq!((doc.msgs.len(), doc.msgs[1].blocks.clone()), (3, vec!["see the other one".to_string()]));
+        // a pasted heading with no id stays in the text of the message above, a second run changes nothing and the line survives
+        let pasted = t.replace("world ^m-0000000000000002", "world ^m-0000000000000002\n\n#### 09:12 · Pasted\n\nmore");
+        let m = merge_day(&pasted, &[msg(3, "2026-11-27 09:20", "ada", "bye, changed")]);
+        assert!(m.text.contains("\\#### 09:12 · Pasted") && m.text.contains("more"), "{}", m.text);
+        let again = merge_day(&m.text, &[msg(3, "2026-11-27 09:20", "ada", "bye, changed")]);
+        assert_eq!(again.text, m.text);
+    }
+
+    // spec: OWN-024
+    mod random {
+        use super::*;
+
+        struct Rng(u64);
+
+        impl Rng {
+            fn below(&mut self, n: usize) -> usize {
+                let mut x = self.0;
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                self.0 = x;
+                (x.wrapping_mul(0x2545_F491_4F6C_DD1D) % n.max(1) as u64) as usize
+            }
+        }
+
+        fn run(seed: u64) {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let ids = [1u64, 2, 3, 4];
+            let mut version = 0;
+            let mut text = note(&three());
+            let (mut words, mut copies, mut log): (Vec<String>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
+            for step in 0..25 {
+                let word = format!("W{seed}x{step}z");
+                let pick = ids[rng.below(3)];
+                let op = rng.below(7);
+                log.push(format!("{op}/{pick}"));
+                let before = text.clone();
+                let tag = format!("^m-{pick:016x}");
+                match op {
+                    // added below a message, sometimes with a line that looks like a heading
+                    0 if rng.below(3) == 0 => text = text.replacen(&tag, &format!("{tag}\n\n#### 09:12 · Pasted\n\n{word}"), 1),
+                    0 => text = text.replacen(&format!(" {tag}"), &format!("\n\n{word} {tag}"), 1),
+                    // a change inside a line of a message
+                    1 => text = text.replacen(&format!(" {tag}"), &format!(" {word} {tag}"), 1),
+                    2 => text.push_str(&format!("{word}\n")),
+                    // the person's own block
+                    3 => text = text.replacen(&format!(" {tag}"), &format!(" {tag}\n\n{OPEN}\nmine {word}\n{CLOSE}"), 1),
+                    // the source gives some messages again, some of them changed
+                    4 | 5 => {
+                        version += 1;
+                        let mut src: Vec<Msg> = vec![];
+                        for i in ids {
+                            if rng.below(2) == 0 {
+                                let v = version / (1 + rng.below(3));
+                                src.push(msg(i, &format!("2026-11-27 09:{:02}", i * 10), if i % 2 == 0 { "ben" } else { "ada" }, &format!("source {i} v{v}")));
+                            }
+                        }
+                        let m = merge_day(&text, &src);
+                        let again = merge_day(&m.text, &src);
+                        assert_eq!((again.text.as_str(), again.copy), (m.text.as_str(), false), "seed {seed}: a second run changes nothing {log:?}\n{}", m.text);
+                        if m.copy {
+                            copies.push(text.clone());
+                        }
+                        text = m.text;
+                        continue;
+                    }
+                    // a message is deleted at the source
+                    _ => {
+                        let mut doc = transcript::parse(&text);
+                        if let Some(i) = doc.msgs.iter().position(|m| m.anchor == format!("m-{pick:016x}")) {
+                            delete(&mut doc, i, true);
+                            text = transcript::render(&doc, false);
+                        }
+                        continue;
+                    }
+                }
+                if text != before && text.contains(&word) {
+                    words.push(word);
+                }
+                for w in &words {
+                    assert!(text.contains(w.as_str()) || copies.iter().any(|c| c.contains(w.as_str())), "seed {seed}: {w} lost {log:?}\n{text}");
+                }
+            }
+            for w in &words {
+                assert!(text.contains(w.as_str()) || copies.iter().any(|c| c.contains(w.as_str())), "seed {seed}: {w} is neither in the note nor in a copy {log:?}\n{text}");
+            }
+            let doc = transcript::parse(&text);
+            for m in &doc.msgs {
+                assert_eq!(doc.msgs.iter().filter(|o| o.anchor == m.anchor).count(), 1, "seed {seed}: {} twice\n{text}", m.anchor);
+            }
+        }
+
+        #[test]
+        fn own_024_the_persons_words_are_never_lost_in_a_chat_note() {
+            let seeds = std::env::var("OWN_SEEDS").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(400);
+            (1..=seeds).for_each(run);
+        }
+    }
+}

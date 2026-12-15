@@ -17,7 +17,8 @@
 use super::auto::Written;
 use super::index::Index;
 use super::notes::{self, Kind};
-use super::render::{self, anchor, Msg};
+use super::owned;
+use super::render::{self, anchor, anchor_of_line, Msg};
 use super::{consent, purge, transcript, NoteIo};
 use crate::chat::{ChatAccountEntry, ChatCommand, Content, EventItem};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -246,13 +247,13 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
 fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<bool> {
     let id = anchor(&e.event_id);
     let media = crate::media::MediaFolder::load(&io.vault().root);
-    io.edit(rel, &|text| {
+    super::owned::edit(io, rel, &|text| {
         let doc = transcript::parse(text);
         let old = doc.msgs.iter().find(|m| m.anchor == id)?;
         let new = Msg { body: render::refreshed(&old.body, e, &media)?, ..old.clone() };
-        let changed = notes::replace_message(text, &new);
+        let (changed, copy) = notes::replace_message_owned(text, &new).map_or((None, false), |(t, c)| (Some(t), c));
         let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(e.event_id.as_str(), false)]);
-        (done != text).then_some(done)
+        (done != text).then_some((done, copy))
     })
 }
 
@@ -262,19 +263,57 @@ fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<b
 /// when the note changed.
 pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Result<bool> {
     let before = purge::block_of(io, rel, event_id);
-    let changed = io.edit(rel, &|text| redact_text(text, event_id))?;
+    let changed = io.edit(rel, &|text| redact_keeping(text, event_id))?;
     if let (true, Some(old)) = (changed, before) {
         purge::after_deletion(io, rel, event_id, &old)?;
     }
     Ok(changed)
 }
 
+/// [`redact_text`] for a note that is in use (the live note, a note saved by hand that holds the message): what the person wrote under the message or in it is kept first as a
+/// block, and the person is to be asked about it (OWN-016, [`owned::questions`]). The value of the message leaves the check line (a value could confirm a guessed text).
+pub fn redact_keeping(text: &str, event_id: &str) -> Option<String> {
+    redacted(text, event_id, true)
+}
+
 /// The text of a note with the message of `event_id` deleted (CHAT-440): its block (when the note has it) is "Message
 /// deleted", it leaves the list of the messages that could not be read, and the quote of a reply to it forgets its
-/// text, also in a note that has only the reply (CHAT-444). None
+/// text, also in a note that has only the reply (CHAT-444). Its value leaves the check line, and every line of the note that is one, a broken one too (OWN-016). None
 /// when nothing changes. Pure: the same function rewrites the earlier versions of the note in the file history
-/// (CHAT-446).
+/// (CHAT-446), which are no notes in use: no block is made there. A note of a newer Shale is changed as far as its text goes; its line, which this Shale cannot read,
+/// is left as it is (OWN-027).
 pub fn redact_text(text: &str, event_id: &str) -> Option<String> {
+    redacted(text, event_id, false)
+}
+
+fn redacted(text: &str, event_id: &str, keep: bool) -> Option<String> {
+    if notes::front_value(text, "month").is_some() {
+        return redact_first_version(text, event_id);
+    }
+    let id = anchor(event_id);
+    let mut doc = transcript::parse(text);
+    let mut changed = false;
+    if let Some(i) = doc.msgs.iter().position(|m| m.anchor == id) {
+        owned::delete(&mut doc, i, keep);
+        changed = true;
+    }
+    for j in 0..doc.msgs.len() {
+        if doc.msgs[j].anchor != id {
+            if let Some(body) = forget_quote(&doc.msgs[j].body, &id) {
+                owned::rewrite(&mut doc, j, body);
+                changed = true;
+            }
+        }
+    }
+    // (a value in any line of the note, a broken one too, would confirm a guessed text)
+    let base = if changed { transcript::render(&doc, !notes::is_daily(text)) } else { text.to_string() };
+    let done = crate::own::line::forget(&base, &id, &|l| anchor_of_line(l).is_some());
+    let done = notes::track_undecrypted(&done, &[(event_id, false)]);
+    (done != text).then_some(done)
+}
+
+/// [`redact_text`] for a note of the first version (monthly): the block is changed where it is and nothing else of the note.
+fn redact_first_version(text: &str, event_id: &str) -> Option<String> {
     let id = anchor(event_id);
     let doc = transcript::parse(text);
     let mut done = text.to_string();
@@ -519,6 +558,32 @@ mod tests {
         assert!(t.contains("*Message deleted*") && !t.contains("undecrypted-ids") && !t.contains("[!warning]"), "{t}");
         // a message of notes the person saved is not the archive's to change
         assert!(!redact_block(&mut v2, &note2, "$nobody:x").unwrap(), "a block that is not there is no change");
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_deletion_keeps_what_the_person_wrote_below_the_message_in_a_block_and_the_value_leaves_every_line() {
+        let events = demo_events("Back from lunch", "Merged");
+        let (mut v, _d, entry, note) = archived("chat-follow-own-delete", &events);
+        let id = anchor(&events[0].event_id);
+        // the person wrote under the message, and the note holds a broken copy of the check line with the message's value in it
+        let with = text(&v, &note).replacen(&format!(" ^{id}"), &format!("\n\nMy own comment ^{id}"), 1);
+        v.edit_note(&note, |_| Some(with.clone())).unwrap();
+        // the history of the note is rewritten with the same function: no block is made there, and no text of the message stays
+        let old = redact_text(&with, &events[0].event_id).unwrap();
+        assert!(!old.contains("Back from lunch") && !old.contains(&format!("{id}=")), "{old}");
+        let mut gone = events[0].clone();
+        gone.content = Content::Redacted;
+        apply(&mut v, &entry, &[gone]).unwrap();
+        let t = text(&v, &note);
+        assert!(t.contains("*Message deleted*") && !t.contains("Back from lunch") && !t.contains(&format!("{id}=")), "{t}");
+        assert!(t.contains("<!-- shale: mine -->\nMy own comment\n<!-- /shale: mine -->"), "{t}");
+        assert_eq!(owned::questions(&t), [id.clone()], "the person is asked about it");
+        // a second answer changes nothing, and the block stays
+        let mut again = events[0].clone();
+        again.content = Content::Redacted;
+        assert!(apply(&mut v, &entry, &[again]).unwrap().is_empty());
+        assert_eq!(text(&v, &note), t);
     }
 
     /// The archived demo room with the file of its picture saved and linked: the vault, the account, the note of the

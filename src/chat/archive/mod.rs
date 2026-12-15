@@ -24,6 +24,7 @@ pub mod files;
 pub mod follow;
 pub mod index;
 pub mod notes;
+pub mod owned;
 pub mod purge;
 pub mod render;
 pub mod rules;

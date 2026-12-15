@@ -69,7 +69,7 @@ fn scrub_other_notes(io: &mut dyn NoteIo, root: &Path, rel: &Path, event_id: &st
         if !text.is_some_and(|t| t.contains(&key)) {
             continue;
         }
-        if let Err(e) = io.edit(n, &|t: &str| super::follow::redact_text(t, event_id)) {
+        if let Err(e) = io.edit(n, &|t: &str| super::follow::redact_keeping(t, event_id)) {
             failure.get_or_insert(e);
         }
         also.push(crate::vault::rel_to_string(n));

@@ -12,6 +12,7 @@
 
 use super::index::Index;
 use super::notes::{self, Head, Kind};
+use super::owned;
 use super::render::{self, anchor};
 use super::save::dir_for;
 use super::transcript;
@@ -126,26 +127,25 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
             continue;
         }
         let (added, changed) = (Cell::new(0), Cell::new(0));
-        let did = io
-            .edit(&p.rel, &|text| {
-                let doc = transcript::parse(text);
-                // a message the note shows already is never put back to "cannot be decrypted" (a device without the keys loads it again)
-                let live: Vec<&EventItem> = p.mine.iter().copied().filter(|e| !(matches!(e.content, Content::Undecryptable(_)) && doc.msgs.iter().any(|m| m.anchor == anchor(&e.event_id) && !m.body.starts_with(render::WARNING)))).collect();
-                let msgs: Vec<_> = live
-                    .iter()
-                    .filter_map(|e| {
-                        let kept = doc.msgs.iter().find(|m| m.anchor == anchor(&e.event_id)).and_then(|m| render::saved_attachment_line(&m.body, &media));
-                        render::message(e, kept.as_deref(), &cx)
-                    })
-                    .collect();
-                let (merged, a, c) = notes::merge(text, &msgs);
-                added.set(a);
-                changed.set(c);
-                let merged = notes::track_undecrypted(&merged, &unreadable_of(&live));
-                let done = notes::set_nav(&merged, nav.clone()).unwrap_or(merged);
-                (done != text).then_some(done)
-            })
-            .map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
+        let did = owned::edit(io, &p.rel, &|text| {
+            let doc = transcript::parse(text);
+            // a message the note shows already is never put back to "cannot be decrypted" (a device without the keys loads it again)
+            let live: Vec<&EventItem> = p.mine.iter().copied().filter(|e| !(matches!(e.content, Content::Undecryptable(_)) && doc.msgs.iter().any(|m| m.anchor == anchor(&e.event_id) && !m.body.starts_with(render::WARNING)))).collect();
+            let msgs: Vec<_> = live
+                .iter()
+                .filter_map(|e| {
+                    let kept = doc.msgs.iter().find(|m| m.anchor == anchor(&e.event_id)).and_then(|m| render::saved_attachment_line(&m.body, &media));
+                    render::message(e, kept.as_deref(), &cx)
+                })
+                .collect();
+            let m = notes::merge_owned(text, &msgs);
+            added.set(m.added);
+            changed.set(m.changed);
+            let merged = notes::track_undecrypted(&m.text, &unreadable_of(&live));
+            let done = notes::set_nav(&merged, nav.clone()).unwrap_or(merged);
+            (done != text).then_some((done, m.copy))
+        })
+        .map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
         if did && added.get() + changed.get() > 0 {
             written.push(Written { path: p.rel.clone(), created: false, added: added.get(), changed: changed.get() });
         }

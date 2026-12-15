@@ -5,6 +5,7 @@
 
 use super::index::Index;
 use super::notes::{self, Head, Kind};
+use super::owned;
 use super::render::{self, anchor};
 use super::{consent, NoteIo};
 use crate::addons::layout;
@@ -191,7 +192,7 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
         let Some(line) = keep_file(io, job, e, path, &mut out) else { continue };
         let link = links(&no_batch);
         let Some(new) = render::message(e, Some(&line), &render::Cx { link_of: &link }) else { continue };
-        if let Err(err) = io.edit(path, &|text| notes::replace_message(text, &new)) {
+        if let Err(err) = owned::edit(io, path, &|text| notes::replace_message_owned(text, &new)) {
             out.problems.push(format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(path)));
         }
     }
@@ -220,11 +221,11 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
     match holder {
         Some(path) => {
             let (plain, msgs) = (&plain, &msgs);
-            io.edit(&path, &|text| {
+            owned::edit(io, &path, &|text| {
                 let have = notes::anchors(text);
                 let added: Vec<(&str, &str)> = msgs.iter().filter(|(m, _)| !have.contains(&m.anchor)).map(|(m, id)| (id.as_str(), m.stamp.as_str())).collect();
-                let (merged, _, _) = notes::merge(text, plain);
-                Some(notes::refresh(&notes::note_events(&merged, &added)))
+                let m = notes::merge_owned(text, plain);
+                Some((notes::refresh(&notes::note_events(&m.text, &added)), m.copy))
             })
             .map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&path)))?;
             out.note = Some(path);

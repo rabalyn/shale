@@ -13,6 +13,8 @@
 //! writing it again gives the same text, which is what makes the archive idempotent (CHAT-410).
 
 use super::render::{anchor_of_line, Msg};
+use crate::own::blocks;
+use crate::own::line::{self, attach, Entry, State};
 use crate::time as t;
 use std::collections::HashSet;
 
@@ -33,6 +35,10 @@ pub struct Doc {
     pub msgs: Vec<Msg>,
     /// the line to the neighbouring days (CHAT-433), kept at the top and the bottom
     pub nav: Option<String>,
+    /// the check values of the note's line (OWN-003): what Shale wrote for each message, written last again by [`render`]; empty for a note without one
+    pub line: Vec<Entry>,
+    /// the note's line is of a format this Shale does not know: nothing may be written into the note (OWN-003)
+    pub foreign: bool,
 }
 
 /// The date of a day heading (`## 2026-11-20 Fri`), when the line is one.
@@ -111,7 +117,7 @@ fn user_line_of(user: &str) -> Option<String> {
 /// only the time continues.
 fn legacy_msg(line: &str, id: &str, day: &str, before: Option<&Msg>) -> Option<Msg> {
     let head = line.trim_end().rsplit_once(" ^").map_or(line, |h| h.0);
-    let make = |stamp: String, name: &str, user: &str| Msg { anchor: id.to_string(), stamp, sec: 0, name: name.to_string(), user: user.to_string(), body: String::new() };
+    let make = |stamp: String, name: &str, user: &str| Msg { anchor: id.to_string(), stamp, sec: 0, name: name.to_string(), user: user.to_string(), body: String::new(), blocks: vec![] };
     if let Some(time) = follow_marker(head) {
         let (name, user) = before.map(|b| (b.name.as_str(), b.user.as_str())).unwrap_or(("", ""));
         return Some(make(format!("{day} {time}"), name, user));
@@ -203,11 +209,15 @@ fn take_id(body: &str) -> Option<(String, String)> {
 }
 
 fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut HashSet<String>, pre_end: &mut Option<usize>) {
-    let under = text[open.from..end.max(open.from)].trim();
+    // the person's blocks below the message are not its text and no reader sees their inside (OWN-006, OWN-008)
+    let (clean, found) = blocks::extract(&text[open.from..end.max(open.from)], &|l| anchor_of_line(l).is_some());
+    let persons: Vec<String> = found.into_iter().map(|b| b.inner).collect();
+    let under = clean.trim();
     let line = open.line.as_str();
     if let Start::Legacy(id) = &open.start {
         if let Some(mut m) = legacy_msg(line, id, &open.day, msgs.last()) {
             m.body = under.to_string();
+            m.blocks = persons;
             msgs.push(m);
         }
         return;
@@ -233,7 +243,7 @@ fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut H
         None => (follow_marker(line).unwrap_or("00:00").to_string(), name, user, take_id(under)),
     };
     match found {
-        Some((anchor, rest)) => msgs.push(Msg { anchor, stamp: format!("{} {time}", open.day), sec: 0, name, user, body: rest.trim().to_string() }),
+        Some((anchor, rest)) => msgs.push(Msg { anchor, stamp: format!("{} {time}", open.day), sec: 0, name, user, body: rest.trim().to_string(), blocks: persons }),
         // what starts like a message but has no block id is none: its text stays where it is, with
         // the message above it (or above all of them)
         None => match msgs.last_mut() {
@@ -246,6 +256,14 @@ fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut H
 
 /// Read a note.
 pub fn parse(text: &str) -> Doc {
+    // the note's check line is last, or where the person's typing left it (OWN-003); a message never contains it
+    let taken = line::take(text, &|l| anchor_of_line(l).is_some());
+    let foreign = taken.state == State::Foreign;
+    let entries = match taken.state {
+        State::Entries(e) => e,
+        _ => vec![],
+    };
+    let text = taken.text.as_str();
     let first_day = super::notes::front_value(text, "date").and_then(|d| d.get(..10).map(String::from)).filter(|d| t::parse_ymd(d).is_some()).unwrap_or_else(|| "0000-00-00".into());
     // the line to the neighbours at the bottom is no part of the last message
     let (main, mut nav) = match text.trim_end().rsplit_once('\n') {
@@ -287,7 +305,7 @@ pub fn parse(text: &str) -> Doc {
             pre.remove(i);
         }
     }
-    Doc { pre: pre.join("\n").trim_end().to_string(), msgs, nav }
+    Doc { pre: pre.join("\n").trim_end().to_string(), msgs, nav, line: entries, foreign }
 }
 
 /// A line of a message's text that would be read as a part of the layout is changed so that it is not
@@ -377,8 +395,10 @@ pub fn render(doc: &Doc, by_day: bool) -> String {
                 out.push_str("\n\n");
             }
         }
+        // (a line of a message that would be read as the layout gets a backslash, whoever wrote it: else it would be a message of its own the next time the note is read, OWN-005)
         let body: Vec<String> = m.body.lines().map(defang).collect();
         out.push_str(&with_id(&body.join("\n"), &m.anchor));
+        m.blocks.iter().for_each(|b| out.push_str(&format!("\n\n{}", blocks::wrap(b))));
         out.push_str("\n\n");
         before = Some(m);
     }
@@ -389,7 +409,12 @@ pub fn render(doc: &Doc, by_day: bool) -> String {
         out.truncate(out.trim_end().len());
         out.push('\n');
     }
-    out
+    let entries: Vec<Entry> = doc.msgs.iter().filter_map(|m| doc.line.iter().find(|e| e.id == m.anchor).cloned()).collect();
+    if entries.is_empty() {
+        out
+    } else {
+        attach(&out, &entries)
+    }
 }
 
 /// Put the messages in time order: by the minute of the header, then by the seconds a message
@@ -403,11 +428,11 @@ mod tests {
     use super::*;
 
     fn msg(id: &str, stamp: &str, user: &str, body: &str) -> Msg {
-        Msg { anchor: format!("m-{id:0>16}"), stamp: stamp.into(), sec: 0, name: user.trim_start_matches('@').into(), user: user.into(), body: body.into() }
+        Msg { anchor: format!("m-{id:0>16}"), stamp: stamp.into(), sec: 0, name: user.trim_start_matches('@').into(), user: user.into(), body: body.into(), blocks: vec![] }
     }
 
     fn doc(msgs: Vec<Msg>) -> Doc {
-        Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs, nav: None }
+        Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs, nav: None, line: vec![], foreign: false }
     }
 
     /// The lines of a note that start a message, or a group.
