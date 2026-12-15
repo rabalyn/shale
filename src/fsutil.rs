@@ -412,6 +412,38 @@ pub fn convert_lock(file: &File, shared: bool) -> io::Result<bool> {
     }
 }
 
+/// `YYYY-MM-DD-HHMMSS` in local time: the date of a `.broken-` name.
+pub fn broken_stamp() -> String {
+    let (days, sod) = crate::time::utc_to_local(crate::time::now());
+    let (y, m, d) = crate::time::civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}", sod / 3600, sod % 3600 / 60, sod % 60)
+}
+
+/// `name.broken-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
+pub fn broken_name(path: &Path) -> PathBuf {
+    let stamp = broken_stamp();
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
+    let mut n = 1;
+    while std::fs::symlink_metadata(&out).is_ok() {
+        out = path.with_file_name(format!("{name}.broken-{stamp}-{n}"));
+        n += 1;
+    }
+    out
+}
+
+/// Keep the damaged file at `path` beside itself under [`broken_name`] and say where; nothing is replaced.
+pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let kept = broken_name(path);
+    rename_noreplace(path, &kept)?;
+    Ok(kept)
+}
+
+/// Open a file to add lines at its end; it is made when missing. What is there is never changed.
+pub fn open_append(path: &Path) -> io::Result<File> {
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
 /// Open an owner-only file for a debug log (not user data): started empty, or with `append`
 /// added to. Created with mode 0600. A link at `path` is an error and is never followed (#1360).
 pub fn open_private_log(path: &Path, append: bool) -> io::Result<File> {
@@ -1791,6 +1823,25 @@ mod tests {
         assert_eq!(read_small_to_string(d.join("big"), 11).as_deref(), Some("xxxxxxxxxx"));
         assert_eq!(read_small_to_string(d.join("bin"), 10), None, "not UTF-8");
         assert_eq!(read_small_to_string(d.join("missing"), 10), None);
+    }
+
+    // spec: DATA-010, EXT-288
+    #[test]
+    fn data_010_a_damaged_file_is_kept_whole_beside_itself_and_a_line_is_added_at_the_end_of_what_is_there() {
+        let d = test_dir::TestDir::new("fsutil-aside");
+        let file = d.join("a.jsonl");
+        std::fs::write(&file, "one").unwrap();
+        let first = set_aside(&file).unwrap();
+        assert!(!file.exists() && first.file_name().unwrap().to_string_lossy().starts_with("a.jsonl.broken-"));
+        std::fs::write(&file, "two").unwrap();
+        let second = set_aside(&file).unwrap();
+        assert_ne!(first, second, "an earlier one is never replaced");
+        assert_eq!((std::fs::read(&first).unwrap(), std::fs::read(&second).unwrap()), (b"one".to_vec(), b"two".to_vec()));
+        assert_eq!(set_aside(&file).unwrap_err().kind(), io::ErrorKind::NotFound);
+        for line in ["x\n", "y\n"] {
+            open_append(&file).unwrap().write_all(line.as_bytes()).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x\ny\n");
     }
 
     // spec: DATA-010

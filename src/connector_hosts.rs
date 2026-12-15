@@ -98,7 +98,7 @@ fn update_at(path: &Path, change: impl FnOnce(&mut Lists)) -> Result<(), String>
         Stored::Lists(lists) => lists,
         Stored::Unusable(why) => return Err(format!("the list of servers is left as it is: {why}")),
         Stored::Damaged(why) => {
-            let kept = crate::vault_state::broken_name(path);
+            let kept = crate::fsutil::broken_name(path);
             crate::fsutil::rename_noreplace(path, &kept).map_err(|e| format!("the list of servers is left as it is: {why}, and it could not be set aside ({e})"))?;
             Lists::default()
         }

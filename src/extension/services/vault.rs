@@ -158,7 +158,7 @@ mod tests {
         assert_eq!(list(&json!({"account": "Work"})).unwrap()["notes"], json!([]));
     }
 
-    // spec: ADDON-028
+    // spec: ADDON-028, ADDON-040
     #[test]
     fn addon_028_a_retirement_waits_while_the_source_folders_move_and_nothing_is_changed() {
         let (s, _d) = service("paused");

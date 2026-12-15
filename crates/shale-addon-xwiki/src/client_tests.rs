@@ -298,7 +298,7 @@ fn xwiki_143_an_upload_whose_download_differs_is_an_error_of_the_page() {
     assert!(e.kind == Kind::Page && e.message.contains("without its content") && e.message.contains("404"), "{}", e.message);
 }
 
-// spec: XWIKI-003
+// spec: XWIKI-003, XWIKI-164, EXT-289
 #[test]
 fn xwiki_003_a_history_entry_without_a_version_is_kept_with_an_empty_one_and_explains_nothing() {
     let xml = "<history><historySummary><version>1.1</version><modifier>XWiki.me</modifier></historySummary><historySummary><modifier>XWiki.colleague</modifier></historySummary><historySummary><version>2.1</version><modifier>XWiki.me</modifier></historySummary></history>";

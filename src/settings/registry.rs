@@ -258,6 +258,7 @@ pub const NOT_IN_THE_DIALOG: &[(&str, &str)] = &[
     ("version", "the format of the file"),
     ("search.advanced", "the Advanced switch of the filter form of the search: the form saves the last choice"),
     ("vaults", "the known vaults: the start screen and the vault menu"),
+    ("addons_move_yes", "the vaults whose source folders may move: the question when a vault is opened, and Move now in Settings → Vault"),
     ("show_left", "the left panel is toggled in the window"),
     ("show_right", "the right sidebar is toggled in the window"),
     ("sidebars", "arranged in the window: the context menu of the ribbon and the sidebar"),

@@ -253,7 +253,7 @@ mod tests {
         vec![account.to_string(), id.to_string()]
     }
 
-    // spec: EXT-099, EXT-098
+    // spec: EXT-099, EXT-098, EXT-287
     #[test]
     fn ext_099_a_conflict_copy_of_the_sync_or_the_window_is_never_the_note_of_an_item_but_a_title_with_the_word_is() {
         let dir = test_dir::TestDir::new("ext-099-conflict-copy");

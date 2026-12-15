@@ -313,6 +313,10 @@ fn ext_289_a_family_is_part_of_the_key_and_is_named_to_the_add_on_as_it_proposed
     let contact = Key { account: "Work".into(), family: "contact".into(), id: "7".into() };
     ledger.accept(&contact).unwrap();
     ledger.accept(&key("Work", "7")).unwrap();
+    assert!(ledger.begin_run("Work").is_empty(), "both wait to be written in this session: they are not named");
+    drop(ledger);
+    // Shale ended before it wrote them
+    let ledger = Ledger::open(&ledger_path(&dir));
     let named = ledger.begin_run("Work");
     assert_eq!(named, [PendingProposal { family: None, id: "7".into() }, PendingProposal { family: Some("contact".into()), id: "7".into() }]);
     ledger.settle(&contact, true);

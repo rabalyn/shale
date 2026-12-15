@@ -444,6 +444,105 @@ impl Ctx<'_> {
     }
 }
 
+/// Looks at the stored files of the account before the run reads them: one that is damaged or cannot be read stops the run (#1394) and is not read as empty
+/// and written over. The retired ids are never set aside.
+fn stored_files_read(run: &Run) -> Result<(), String> {
+    crate::state::check::<AccountState>(run.state_path, true)?;
+    crate::state::check::<PeopleStore>(&people_path(run.state_path), true)?;
+    crate::state::check::<Retired>(&retired_path(run.state_path), false)
+}
+
+/// A seed that would fetch many tickets asks first (ZAM-031): whether the run ends here, with the question or with why the tickets could not be counted.
+fn asks_first(host: &mut dyn Host, client: &Client, queries: &[&Query], state: &AccountState, begun: bool, run: &Run, result: &mut RunResult) -> bool {
+    let settings = run.settings;
+    let cutoff = settings.cutoff(run.now);
+    if !run.confirmed && settings.ask_above > 0 {
+        let mut total = 0;
+        // (a full run that goes on is not counted, whether or not the list can be read now: a `repeat` flag is only saved after its question was answered or not needed)
+        for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded || (!begun && s.repeat))) {
+            match client.count(host, &query::limited(&q.text, cutoff)) {
+                Ok(n) => total += n,
+                Err(e) => {
+                    result.stopped = Some(format!("The query “{}” could not be counted: {e}", q.name));
+                    return true;
+                }
+            }
+        }
+        if total > u64::from(settings.ask_above) {
+            if begun {
+                // (the question is put once: the next run that is not confirmed leaves the notes as they are; a state that cannot be saved asks again)
+                let _ = AccountState { state_types: TypeRun::Asked, ..AccountState::load(run.state_path) }.save(run.state_path);
+            }
+            result.ask = Some(total);
+            return true;
+        }
+    }
+    false
+}
+
+/// Adds the tickets whose proposals the host accepted and did not write (EXT-289) to `hits`: they are proposed again whatever the sync points say, and one
+/// that no query found now is asked for by its id. A ticket that is gone (404) is not proposed again, and the host drops it after a clean run. `false`: the
+/// run stops here.
+fn fetch_pending_tickets(host: &mut dyn Host, client: &Client, forced: &BTreeSet<u64>, hits: &mut Vec<Hit>, result: &mut RunResult) -> bool {
+    let missing: Vec<u64> = forced.iter().filter(|id| !hits.iter().any(|h| h.ticket.id == **id)).copied().collect();
+    for id in missing {
+        if host.cancelled() {
+            result.cancelled = true;
+            break;
+        }
+        match client.ticket(host, id) {
+            Ok(ticket) => hits.push(Hit { ticket, queries: Vec::new() }),
+            Err(Error::Removed) => {}
+            Err(e) => {
+                result.failed += 1;
+                result.error(format!("Ticket {id}, which the vault had not written yet: {e}"));
+                if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                    result.stopped = Some(failure_text(&e));
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Proposes the contacts again whose proposals the host accepted and did not write, before the tickets that name them (EXT-112); a user that is gone or that
+/// the token may not read is not proposed again. `false`: the run stops here.
+fn propose_pending_contacts(host: &mut dyn Host, client: &Client, people: &mut People, ids: BTreeSet<u64>, result: &mut RunResult) -> bool {
+    if people.contacts.is_none() {
+        return true;
+    }
+    for id in ids {
+        if host.cancelled() {
+            result.cancelled = true;
+            break;
+        }
+        match client.user(host, id) {
+            Ok(v) => {
+                if let Err(e) = people.read(host, id, &v) {
+                    result.failed += 1;
+                    result.error(format!("The contact {id}, which the vault had not written yet: {e}"));
+                    if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                        result.stopped = Some(failure_text(&e));
+                        return false;
+                    }
+                }
+            }
+            Err(Error::Status { code: 403, .. }) => lack(&mut result.lacked),
+            Err(Error::Status { code: 404, .. }) => {}
+            Err(e) => {
+                result.failed += 1;
+                result.error(format!("The contact {id}, which the vault had not written yet: {e}"));
+                if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                    result.stopped = Some(failure_text(&e));
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Run the sync of one account (ZAM-030 to ZAM-040). It never deletes anything (ZAM-036).
 pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     let mut result = RunResult::default();
@@ -462,12 +561,9 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
             return result;
         }
     };
-    // (a stored file that is damaged or cannot be read stops the run, #1394: not read as empty and written over; the retired ids are never set aside)
-    for checked in [crate::state::check::<AccountState>(run.state_path, true), crate::state::check::<PeopleStore>(&people_path(run.state_path), true), crate::state::check::<Retired>(&retired_path(run.state_path), false)] {
-        if let Err(why) = checked {
-            result.stopped = Some(why);
-            return result;
-        }
+    if let Err(why) = stored_files_read(run) {
+        result.stopped = Some(why);
+        return result;
     }
     let mut state = AccountState::load(run.state_path);
     // the oldest ticket this run wants (the age limit, the fetch window: the narrower wins, ZAM-124, ZAM-049), and how far back the
@@ -479,51 +575,14 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     // the type of each state (ZAM-059): read once; a list that cannot be read goes on without the key
     let types = StateTypes::read(&client, host);
     let begun = begin_full_run(&mut state, &queries, types.is_some(), run);
-    // a seed that would fetch many tickets asks first (ZAM-031)
-    if !run.confirmed && settings.ask_above > 0 {
-        let mut total = 0;
-        // (a full run that goes on is not counted, whether or not the list can be read now: a `repeat` flag is only saved after its question was answered or not needed)
-        for q in queries.iter().filter(|q| !state.queries.get(&q.name).is_some_and(|s| s.seeded || (!begun && s.repeat))) {
-            match client.count(host, &query::limited(&q.text, cutoff)) {
-                Ok(n) => total += n,
-                Err(e) => {
-                    result.stopped = Some(format!("The query “{}” could not be counted: {e}", q.name));
-                    return result;
-                }
-            }
-        }
-        if total > u64::from(settings.ask_above) {
-            if begun {
-                // (the question is put once: the next run that is not confirmed leaves the notes as they are; a state that cannot be saved asks again)
-                let _ = AccountState { state_types: TypeRun::Asked, ..AccountState::load(run.state_path) }.save(run.state_path);
-            }
-            result.ask = Some(total);
-            return result;
-        }
+    if asks_first(host, &client, &queries, &state, begun, run, &mut result) {
+        return result;
     }
     let Some(Found { found, starts, reached, failed: failed_queries }) = search_queries(host, &client, &queries, &mut state, cutoff, &mut result) else { return result };
     let mut hits = query::merge_hits(found);
-    // the tickets whose proposals the host accepted and did not write (EXT-289): proposed again whatever the sync points say; one that no query found now
-    // is asked for by its id. A ticket that is gone (404) is not proposed again, and the host drops it after a clean run.
     let (forced, forced_contacts) = pending_ids(run.pending);
-    let missing: Vec<u64> = forced.iter().filter(|id| !hits.iter().any(|h| h.ticket.id == **id)).copied().collect();
-    for id in missing {
-        if host.cancelled() {
-            result.cancelled = true;
-            break;
-        }
-        match client.ticket(host, id) {
-            Ok(ticket) => hits.push(Hit { ticket, queries: Vec::new() }),
-            Err(Error::Removed) => {}
-            Err(e) => {
-                result.failed += 1;
-                result.error(format!("Ticket {id}, which the vault had not written yet: {e}"));
-                if matches!(e, Error::Unauthorized | Error::Network(_)) {
-                    result.stopped = Some(failure_text(&e));
-                    return result;
-                }
-            }
-        }
+    if !fetch_pending_tickets(host, &client, &forced, &mut hits, &mut result) {
+        return result;
     }
     hits.sort_by_key(|h| h.ticket.id);
     // what the host holds of the account's notes: only needed when there is a ticket to look at
@@ -536,37 +595,8 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     let people = People { contacts: run.contacts.then(|| Contacts::new(run.account, &settings.user_id_field, run.zone, run.now)), ..People::default() };
     let full = types.is_some() && state.state_types == TypeRun::Running;
     let mut ctx = Ctx { run, client: &client, people, store: PeopleStore::load(&people_file), types, keep_gone, full };
-    // the contacts whose proposals the host accepted and did not write, before the tickets that name them (EXT-112); a user that is gone or that the
-    // token may not read is not proposed again
-    if ctx.people.contacts.is_some() {
-        for id in forced_contacts {
-            if host.cancelled() {
-                result.cancelled = true;
-                break;
-            }
-            match client.user(host, id) {
-                Ok(v) => {
-                    if let Err(e) = ctx.people.read(host, id, &v) {
-                        result.failed += 1;
-                        result.error(format!("The contact {id}, which the vault had not written yet: {e}"));
-                        if matches!(e, Error::Unauthorized | Error::Network(_)) {
-                            result.stopped = Some(failure_text(&e));
-                            return result;
-                        }
-                    }
-                }
-                Err(Error::Status { code: 403, .. }) => lack(&mut result.lacked),
-                Err(Error::Status { code: 404, .. }) => {}
-                Err(e) => {
-                    result.failed += 1;
-                    result.error(format!("The contact {id}, which the vault had not written yet: {e}"));
-                    if matches!(e, Error::Unauthorized | Error::Network(_)) {
-                        result.stopped = Some(failure_text(&e));
-                        return result;
-                    }
-                }
-            }
-        }
+    if !propose_pending_contacts(host, &client, &mut ctx.people, forced_contacts, &mut result) {
+        return result;
     }
     let total = hits.len();
     let retired = Retired::load(&retired_path(run.state_path)).ids;

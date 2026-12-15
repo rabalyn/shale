@@ -120,7 +120,7 @@ fn addon_022_a_file_that_cannot_be_moved_stays_is_named_and_is_moved_by_the_next
     assert!(migrate::retry::read(&d).is_empty() && go(&d, &Inputs { chat: "Chat".into(), clips: Some("webclipper".into()), ..inputs() }).is_idle(), "nothing is left to try");
 }
 
-// spec: ADDON-023
+// spec: ADDON-023, ADDON-040
 #[test]
 fn addon_023_the_old_lines_stay_in_the_journal_until_the_run_ended_and_a_journal_that_cannot_be_read_stops_the_run() {
     let d = old_vault("addons-move-journal-twice");
@@ -488,14 +488,15 @@ fn sec_056_the_retry_list_is_not_written_through_a_linked_local_folder() {
     assert!(fs::read_dir(&*outside).unwrap().next().is_none(), "nothing reached the folder behind the link");
 }
 
-// spec: ADDON-023
+// spec: ADDON-023, ADDON-040
 #[test]
 fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a_failure() {
     let d = old_vault("addons-move-repair-fails");
     put(&d, "Notes/A.md", "See [[Mail/B.md]]\n");
-    put(&d, "addons/Mail/B.md", "b\n");
+    // (the copy has another name: a link with the end of its path would still find it, and nothing had to be repaired)
+    put(&d, "addons/Mail/C.md", "b\n");
     let mut vault = crate::vault::Vault::open(&d).unwrap();
-    let done = vec![(PathBuf::from("Mail/B.md"), PathBuf::from("addons/Mail/B.md"))];
+    let done = vec![(PathBuf::from("Mail/B.md"), PathBuf::from("addons/Mail/C.md"))];
     // (the note is a folder now: it cannot be rewritten, the repair says so)
     fs::remove_file(d.join("Notes/A.md")).unwrap();
     fs::create_dir_all(d.join("Notes/A.md")).unwrap();

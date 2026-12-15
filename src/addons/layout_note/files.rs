@@ -104,9 +104,17 @@ impl Fetched {
     /// A folder of its own below `base` (made when missing).
     pub fn new(base: &Path) -> Result<Fetched, String> {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = base.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        std::fs::create_dir_all(&dir).map_err(|e| format!("the folder for the downloads, {}, could not be made ({e})", dir.display()))?;
-        Ok(Fetched { dir, files: HashMap::new() })
+        let failed = |dir: &Path, e: std::io::Error| format!("the folder for the downloads, {}, could not be made ({e})", dir.display());
+        std::fs::create_dir_all(base).map_err(|e| failed(base, e))?;
+        loop {
+            // (a folder that is there, left by a Shale that was stopped or made by another one, is never adopted: its files are not ours)
+            let dir = base.join(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string());
+            match crate::fsutil::create_private_dir_new(&dir) {
+                Ok(()) => return Ok(Fetched { dir, files: HashMap::new() }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(failed(&dir, e)),
+            }
+        }
     }
 
     fn has(&self, key: &str) -> bool {

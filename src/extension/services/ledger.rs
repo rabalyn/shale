@@ -10,18 +10,17 @@
 //! * Lines are appended, never a rewrite per proposal: a batch of a thousand proposals costs a thousand short appends. The file is
 //!   rewritten from what is held (compacted) when the writer is idle and the file holds mostly dead lines, and at the start when its last
 //!   line was torn by a stop in the middle of an append (that proposal was never answered: the add-on does not know it as accepted).
-//! * A ledger that does not read as one is **damaged**: it is kept beside itself as `<name>.broken-<date>` (`vault_state::broken_name`), the
+//! * A ledger that does not read as one is **damaged**: it is kept beside itself as `<name>.broken-<date>` (`fsutil::set_aside`), the
 //!   person is told, and a new one is begun. A ledger that cannot be read at all is **left alone** and never overwritten; until it can be
 //!   read every proposal is refused with words, so nothing is accepted that could not be recorded.
 //! * At the next run the entries of the account are named to the add-on (`SyncParams::pending`, feature `sync-pending`). After a run
 //!   that ended cleanly the named entries that the add-on did not propose again (the item is gone) are dropped; after any other run they stay.
 
-use crate::vault_state::broken_name;
 use serde::{Deserialize, Serialize};
 use shale_source_protocol::validate::MAX_ENTRIES;
 use shale_source_protocol::{PendingProposal, VaultPropose};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -164,7 +163,7 @@ impl Ledger {
     /// is not there is an empty ledger, a damaged one is set aside and said, and one that cannot be read is left alone and makes every
     /// [`Ledger::accept`] refuse with words.
     pub fn open(path: &Path) -> Ledger {
-        let bytes = match std::fs::read(path) {
+        let bytes = match crate::fsutil::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ledger::make(path, Health::Ready, None, Vec::new()),
             Err(e) => {
@@ -175,21 +174,18 @@ impl Ledger {
         };
         match parse(&bytes) {
             Ok(parsed) => Ledger::make(path, Health::Ready, Some(parsed), Vec::new()),
-            Err(problem) => {
-                let kept = broken_name(path);
-                match std::fs::rename(path, &kept) {
-                    Ok(()) => {
-                        let said = words(path, &format!("was damaged ({problem}). It is kept as {}. Notes that this add-on had proposed and the vault had not written yet may be missing from it: Sync now fetches what changed, and a full sync brings back what is missing.", kept.display()));
-                        tracing::warn!("{said}");
-                        Ledger::make(path, Health::Ready, None, vec![said])
-                    }
-                    Err(e) => {
-                        let why = words(path, &format!("is damaged ({problem}) and could not be set aside ({e}): it is left as it is, and no note of this add-on is taken until it is restored or moved away"));
-                        tracing::warn!("{why}");
-                        Ledger::make(path, Health::Unusable(why.clone()), None, vec![why])
-                    }
+            Err(problem) => match crate::fsutil::set_aside(path) {
+                Ok(kept) => {
+                    let said = words(path, &format!("was damaged ({problem}). It is kept as {}. Notes that this add-on had proposed and the vault had not written yet may be missing from it: Sync now fetches what changed, and a full sync brings back what is missing.", kept.display()));
+                    tracing::warn!("{said}");
+                    Ledger::make(path, Health::Ready, None, vec![said])
                 }
-            }
+                Err(e) => {
+                    let why = words(path, &format!("is damaged ({problem}) and could not be set aside ({e}): it is left as it is, and no note of this add-on is taken until it is restored or moved away"));
+                    tracing::warn!("{why}");
+                    Ledger::make(path, Health::Unusable(why.clone()), None, vec![why])
+                }
+            },
         }
     }
 
@@ -323,7 +319,7 @@ fn append(g: &mut Inner, key: &Key, add: bool) -> std::io::Result<()> {
         if let Some(dir) = g.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        g.file = Some(OpenOptions::new().create(true).append(true).open(&g.path)?);
+        g.file = Some(crate::fsutil::open_append(&g.path)?);
     }
     let text = Line::of(key, add).text();
     let wrote = match g.file.as_mut() {

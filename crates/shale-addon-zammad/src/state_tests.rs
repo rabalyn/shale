@@ -180,7 +180,7 @@ fn zam_048_the_people_of_the_tickets_are_saved_next_to_the_state_and_read_back()
     assert!(is_state_of(path.file_name().unwrap().to_str().unwrap(), "Work") && !is_state_of(path.file_name().unwrap().to_str().unwrap(), "Wor"));
 }
 
-// spec: ZAM-047, ZAM-031
+// spec: ZAM-047, ZAM-031, EXT-288
 #[test]
 fn zam_047_a_damaged_state_file_is_kept_beside_it_and_never_read_as_empty_and_written_over() {
     let dir = test_dir::TestDir::new("zammad-state-damaged");

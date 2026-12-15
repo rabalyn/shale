@@ -458,7 +458,7 @@ fn ext_105_the_host_announces_the_features_it_serves_and_the_add_on_uses_the_one
     let host = testkit::host("ext105hello", &script, None);
     host.ensure_started();
     wait_for("the hello", || host.negotiated().is_some());
-    assert_eq!(host.negotiated().unwrap().features, FEATURES, "both sides list these three; the host serves no other feature of 1.1 here");
+    assert_eq!(host.negotiated().unwrap().features, FEATURES, "both sides list these four; the host serves no other feature of 1.1 here");
     let old = Script::new(&[]);
     let host = testkit::host("ext105old", &old, None);
     host.ensure_started();

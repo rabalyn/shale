@@ -1208,7 +1208,7 @@ fn pushed_then_changed(tag: &str) -> World {
     w
 }
 
-// spec: XWIKI-003
+// spec: XWIKI-003, XWIKI-164
 #[test]
 fn xwiki_003_a_page_whose_new_versions_are_only_shales_own_uploads_is_not_refused_at_the_next_push() {
     let mut w = pushed_then_changed("xwiki-003-own");

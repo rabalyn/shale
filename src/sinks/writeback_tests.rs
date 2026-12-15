@@ -207,7 +207,7 @@ fn ext_151_an_only_status_replaces_the_chosen_keys_and_keeps_the_marks_of_the_ot
     assert_eq!(state_of("Gone.md").as_deref(), Some("Orphan"), "a ghost row stays");
 }
 
-// spec: EXT-138
+// spec: EXT-138, EXT-288
 #[test]
 fn ext_138_the_host_sets_a_damaged_state_aside_before_the_run_and_leaves_an_unreadable_one_alone() {
     let d = test_dir::TestDir::new("ext-138-settle");

@@ -291,6 +291,35 @@ impl ShaleApp {
         self.addons_move.pending = if self.addons_move_start(asked) { None } else { Some(asked) };
     }
 
+    /// The question before the first move of the source folders: the yes is Move (saved before anything changes, ADDON-041); Not now, Esc and the close box
+    /// change nothing. Whether the dialog stays open.
+    pub(crate) fn addons_move_dialog(&mut self, ctx: &egui::Context) -> bool {
+        let question = self.addons_move.question.clone();
+        let (mut yes, mut not_now) = (false, false);
+        let resp = crate::dialog::Dialog::new("addons-move", tr("addons-move-title")).width(560.0).show(ctx, |ui| {
+            if let Some(q) = &question {
+                q.show(ui);
+            }
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new(tr("addons-move-yes")).strong()).on_hover_text(tr("addons-move-yes-hover")).clicked() {
+                    yes = true;
+                }
+                if ui.button(tr("addons-move-not-now")).on_hover_text(tr("addons-move-not-now-hover")).clicked() {
+                    not_now = true;
+                }
+            });
+        });
+        if yes {
+            // the tick takes it from here, as with Move now in Settings → Vault
+            self.addons_move_now();
+            return false;
+        } else if not_now || resp.should_close() || !self.addons_move.asking() {
+            self.addons_move.not_now();
+            return false;
+        }
+        true
+    }
+
     /// "Move now" in Settings → Vault, or Move in the question: the yes of the person for the vault that is open now.
     pub(crate) fn addons_move_now(&mut self) {
         self.addons_move.now = self.vault.as_ref().map(|v| v.uid);
