@@ -141,8 +141,12 @@ impl ShaleApp {
             self.toast(format!("“{}” could not be read, so nothing is changed", rel_to_string(copy)));
             return;
         };
-        self.flush_dirty();
-        if self.notes.get(copy).is_some_and(|d| d.dirty) {
+        // what is open is saved under the lock (SYNC-013), which is let go before the one below takes it again
+        {
+            let Some(_tree) = self.hold_sync_tree() else { return };
+            self.flush_dirty();
+        }
+        if self.is_dirty_at(copy) {
             return;
         }
         {
