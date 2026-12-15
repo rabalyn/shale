@@ -236,6 +236,45 @@ fn cal_040_an_undo_is_refused_when_someone_else_changed_the_event_since_the_move
     assert_eq!(store.undo_title(), Some("Once"), "the step stays");
 }
 
+// spec: CAL-040, CAL-049
+#[test]
+fn cal_040_an_event_with_an_organizer_attendees_and_a_repeat_is_undone_after_it_was_written_and_read_back_and_an_added_attendee_refuses_it() {
+    let dir = test_dir::TestDir::new("calresched-people");
+    let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+    let src = store.new_local_source("Home", &[]);
+    let file = file_of(&src).unwrap().to_path_buf();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let meeting = Event {
+        uid: "review".into(),
+        summary: "Review".into(),
+        description: "Bring the mock-ups.".into(),
+        location: "Room 2.14".into(),
+        organizer: "Ada Lovelace <ada@example.com>".into(),
+        attendees: vec!["Grace Hopper <grace@example.com>".into(), "alan@example.com".into(), "Müller, Hans <h@x.de>".into()],
+        rrule: Some("FREQ=WEEKLY;COUNT=4".into()),
+        start: start(),
+        end: start() + H,
+        ..Default::default()
+    };
+    crate::fsutil::write_atomic(&file, crate::calendar::ics::to_ics("Home", std::slice::from_ref(&meeting)).as_bytes()).unwrap();
+    store.set_sources(vec![src.clone()]);
+    let o = occ(&store, "Review", start());
+    // the move is written and read back through the ICS code, and the undo still goes through
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    assert_eq!(undo(&mut store, &src).unwrap(), "Undone: “Review” is back as it was");
+    assert_eq!(stored(&file)[0].start, start());
+    // someone adds an attendee after the next move: the undo is refused
+    let o = occ(&store, "Review", start());
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
+    let mut theirs = stored(&file);
+    theirs[0].attendees.push("new@example.com".into());
+    crate::fsutil::write_atomic(&file, crate::calendar::ics::to_ics("Home", &theirs).as_bytes()).unwrap();
+    store.reload_local();
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
+    assert!(stored(&file)[0].attendees.contains(&"new@example.com".to_string()));
+}
+
 // spec: CAL-040
 #[test]
 fn cal_040_only_the_last_20_steps_are_kept() {

@@ -171,14 +171,31 @@ fn data_017_a_re_import_keeps_the_edited_note_and_attachment_in_the_trash_before
     assert_eq!(std::fs::read(v.abs(&day.join(&attachment))).unwrap(), b"annotated by the person", "the annotated file is in the trash");
     assert!(!std::fs::read_to_string(v.abs(&note)).unwrap().contains("my edit"), "and the import replaced them");
     assert_ne!(std::fs::read(v.abs(&attachment)).unwrap(), b"annotated by the person");
-    // an import that writes the same again keeps nothing: nothing was edited
-    let before = files_below(&v.root.join(crate::vault::TRASH_DIR)).len();
+    // an import that writes the same files again keeps no second copy of them: nothing of them was edited since
+    let copies = |v: &Vault| files_below(&v.root.join(crate::vault::TRASH_DIR)).into_iter().filter(|f| f.ends_with("Grundriß EG.pdf")).count();
+    let before = copies(&v);
     let mut third = again.clone();
     mark_duplicates(&v, &mut third);
     third[0].include = true;
     let Imported { errors, .. } = import(&mut v, &third, &options("Alt"));
     assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(files_below(&v.root.join(crate::vault::TRASH_DIR)).len(), before, "the same text and bytes need no copy");
+    assert_eq!(copies(&v), before, "the same bytes need no copy");
+}
+
+// spec: ADDON-012, DATA-017
+#[test]
+fn data_017_every_copy_is_made_before_anything_is_replaced_so_a_copy_that_fails_late_replaces_no_attachment() {
+    let (mut v, _d, again, note, attachment, edited) = imported_and_edited("again-late-fail", true);
+    // the copies of the attachments can be made, the copy of the note cannot: a file is where its trash folder should be
+    let blocked = v.root.join(crate::vault::TRASH_DIR).join(crate::today::today_string()).join("addons/Mail");
+    std::fs::create_dir_all(&blocked).unwrap();
+    std::fs::write(blocked.join("Alt"), b"not a folder").unwrap();
+    // the line that undoes the fix: save each file as it comes (the first version copied inside `addon::save`)
+    let Imported { notes, errors, .. } = import(&mut v, &again, &options("Alt"));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(errors.iter().any(|e| e.contains("a copy of the note could not be kept in the trash")), "{errors:?}");
+    assert_eq!(std::fs::read(v.abs(&attachment)).unwrap(), b"annotated by the person", "no attachment was replaced");
+    assert_eq!(std::fs::read_to_string(v.abs(&note)).unwrap(), edited);
 }
 
 // spec: ADDON-012, DATA-017

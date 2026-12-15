@@ -1175,6 +1175,15 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         };
         // only a mail, an event and a post save files this way, and each has a target
         let replacing = it.already.as_ref().is_some_and(|p| target.as_ref().is_some_and(|t| t.note == *p));
+        // before anything of the item is replaced, a copy of the note and of every file that differs is kept in the trash; when one cannot be kept, nothing is replaced (#1376)
+        if replacing {
+            if let Some(t) = &target {
+                if let Err(e) = addon::keep_before_replacing(&root, &t.note, &t.files, &files_to_put(it, o)) {
+                    errors.push(format!("“{title}”: {e}"));
+                    continue;
+                }
+            }
+        }
         let put = |name: &str, data: &[u8]| addon::save(&root, &target.as_ref().expect("a mail, event or post has a target").files, name, data, replacing);
         // contact notes (made when needed) and links to them
         let mut people: Vec<String> = Vec::new();
@@ -1274,13 +1283,6 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     Some(t) => t.note.clone(),
                     None => vault.new_note_path_max(&o.folder, &title, crate::fsutil::MADE_NAME_MAX),
                 };
-                // what the note holds now goes to the trash first, unless the import writes the same; when that fails the note is not replaced (#1376)
-                if replacing {
-                    if let Err(e) = keep_replaced_note(vault, &rel, &text) {
-                        errors.push(format!("“{title}”: {e}"));
-                        continue;
-                    }
-                }
                 // the note of an item imported before is replaced through the vault's own write (ADDON-012);
                 // the caller saved unsaved edits of an open buffer first and reloads it from `touched`
                 let write = |vault: &mut Vault| if replacing { vault.edit_note(&rel, |_| Some(text.clone())).map(|_| rel.clone()) } else { vault.create_file(&rel, &text) };
@@ -1326,14 +1328,26 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
     Imported { notes: made, files, linked, reused, errors, touched }
 }
 
-/// Before a re-import replaces a note (ADDON-012, #1376): its text as it is on disk now goes to the trash, unless the import writes the same. An error says why the note
-/// is not replaced.
-fn keep_replaced_note(vault: &Vault, rel: &Path, new_text: &str) -> Result<(), String> {
-    match crate::fsutil::read(vault.abs(rel)) {
-        Ok(old) if old == new_text.as_bytes() => Ok(()),
-        Ok(_) => crate::vault::copy_to_trash(&vault.root, rel).map(|_| ()).map_err(|e| format!("a copy of the note could not be kept in the trash ({e}), so it was not replaced")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("the note could not be read ({e}), so it was not replaced")),
+/// The files an item saves with `put`, by the name `put` is given and with their bytes (a mail's ticked attachments and its original, an event's original, a post's ticked
+/// files): what a re-import replaces of them is kept in the trash first (#1376).
+fn files_to_put<'a>(it: &'a Item, o: &Options) -> Vec<(String, &'a [u8])> {
+    match &it.source {
+        Source::Email { mail, original } => {
+            let mut v: Vec<(String, &[u8])> = mail
+                .attachments
+                .iter()
+                .zip(&it.att_on)
+                .filter(|(_, on)| **on)
+                .map(|(a, _)| (disguised(&a.name, &a.data[..a.data.len().min(512)]).map_or_else(|| a.name.clone(), |(safe, _)| safe), a.data.as_slice()))
+                .collect();
+            if o.keep_original {
+                v.push((original.0.clone(), original.1.as_slice()));
+            }
+            v
+        }
+        Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, d)| (n.clone(), d.as_slice())).collect(),
+        Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| (m.file_name.clone(), &m.data[..])).collect(),
+        _ => vec![],
     }
 }
 

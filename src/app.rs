@@ -931,7 +931,8 @@ pub struct ShaleApp {
     /// wakes to look again only then (PERF-021).
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
     /// The export that the person was told would replace a file, and pressed Export again for: the note or folder and the file (DATA-016, #1387).
-    pub(crate) export_replace: Option<(PathBuf, PathBuf)>,
+    /// (the file's size and time when the person was asked: the question is void when the file changed since).
+    pub(crate) export_replace: Option<(PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>)>,
     pub welcome_path: String,
     /// screenshot mode: where the picture goes and whether it was saved
     shot: screenshot::ScreenshotRun,
@@ -1655,6 +1656,7 @@ impl ShaleApp {
         crate::jobs::run(move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now()), |_| {});
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);
+        d.tree = crate::vault_state::TreeHandle(Some(self.sync.tree.clone()));
         for p in problems {
             self.toast(p);
         }
@@ -3610,7 +3612,7 @@ impl ShaleApp {
         if out.as_os_str().is_empty() || std::fs::symlink_metadata(&out).is_err() {
             return Ok(());
         }
-        let key = (rel.to_path_buf(), out.clone());
+        let key = (rel.to_path_buf(), out.clone(), export_stamp(&out));
         if self.export_replace.as_ref() == Some(&key) {
             return Ok(());
         }
@@ -3622,16 +3624,38 @@ impl ShaleApp {
     /// and was not asked about (it appeared while the export ran, or the export was started another way) is not replaced: the export is saved under a numbered name
     /// next to it (DATA-016).
     fn save_file(&mut self, path: &str, bytes: &[u8], what: &str) -> Result<PathBuf, String> {
-        let mut out = PathBuf::from(crate::layout::shellexpand(path));
+        let out = PathBuf::from(crate::layout::shellexpand(path));
         if out.as_os_str().is_empty() {
             return Err(format!("Choose where to save the {what}"));
         }
-        let asked = self.export_replace.take().is_some_and(|(_, file)| file == out);
+        // asked about, and the file is still the one the question was about
+        let asked = self.export_replace.take().is_some_and(|(_, file, stamp)| file == out && stamp == export_stamp(&out));
+        let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         if !asked {
-            out = crate::vault::free_export_path(&out);
+            // not asked about: the write itself refuses to replace, and the next number is tried when the name is taken (a file that appeared meanwhile too)
+            let wanted = out.clone();
+            let mut written: Result<PathBuf, String> = Err(format!("no free name next to {}", wanted.display()));
+            for n in 1..1000 {
+                let candidate = crate::vault::numbered_export_path(&wanted, n);
+                match crate::vault::write_export_new(&root, &candidate, bytes) {
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        written = Err(format!("Could not save the {what}: {e}"));
+                        break;
+                    }
+                    Ok(()) => {
+                        written = Ok(candidate);
+                        break;
+                    }
+                }
+            }
+            let done = written?;
+            if let Some(v) = self.vault.as_mut() {
+                v.rescan();
+            }
+            return Ok(done);
         }
         // the folder of the vault is checked for links, a place outside it is the person's own (SEC-047)
-        let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         crate::vault::write_export(&root, &out, bytes).map_err(|e| format!("Could not save the {what}: {e}"))?;
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
@@ -5437,6 +5461,11 @@ pub(crate) mod tests {
     }
 }
 
+/// What an export asked about a file: its time and size, so a "press again" is void when the file changed since (DATA-016).
+fn export_stamp(file: &Path) -> Option<(std::time::SystemTime, u64)> {
+    std::fs::symlink_metadata(file).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+}
+
 #[cfg(test)]
 mod export_tests {
     use super::*;
@@ -5586,6 +5615,17 @@ mod export_tests {
         assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_ok());
         assert_eq!(app.save_file(&path, b"the new Plan", "PDF").unwrap(), file);
         assert_eq!(std::fs::read(&file).unwrap(), b"the new Plan");
+        // the file changed after the question: the answer is void and the export is saved beside it (a number, as the next one is taken already)
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_ok());
+        std::fs::write(&file, b"changed meanwhile by somebody, longer").unwrap();
+        let beside = app.save_file(&path, b"the late Plan", "PDF").unwrap();
+        assert_eq!(beside, d.join("exports").join("Plan (3).pdf"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"changed meanwhile by somebody, longer");
+        // a question that was left open (the dialog closed) does not carry over: the window clears it
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
+        app.export_replace = None;
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err(), "asked again");
     }
 
     // spec: PDF-001

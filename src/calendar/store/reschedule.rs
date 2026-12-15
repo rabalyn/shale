@@ -147,7 +147,11 @@ pub(in crate::calendar::store) fn content(parts: &[Event]) -> Vec<String> {
         .map(|e| {
             let mut exdates = e.exdates.clone();
             exdates.sort_unstable();
-            format!("{:?}", (&e.uid, e.recurrence_id, &e.summary, &e.description, &e.location, &e.url, &e.organizer, &e.attendees, &e.status, e.start, e.end, e.all_day, &e.rrule, exdates, &e.categories, e.transparent))
+            // the people are compared by their words, in any order and case: how a writer spells `Name <address>` is not a change of the event
+            let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            let mut attendees: Vec<String> = e.attendees.iter().map(|a| words(a)).collect();
+            attendees.sort();
+            format!("{:?}", (&e.uid, e.recurrence_id, &e.summary, &e.description, &e.location, &e.url, words(&e.organizer), attendees, &e.status, e.start, e.end, e.all_day, &e.rrule, exdates, &e.categories, e.transparent))
         })
         .collect();
     v.sort();

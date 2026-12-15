@@ -567,16 +567,15 @@ pub(crate) fn abs_checked_in(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     Ok(abs)
 }
 
-/// `file` when nothing is there, else the first of `name (2).ext`, `name (3).ext` … next to it that is free (DATA-016): an export never replaces a file it was not asked
-/// to replace. A link counts as something that is there.
-pub fn free_export_path(file: &Path) -> PathBuf {
-    let taken = |p: &Path| fs::symlink_metadata(p).is_ok();
-    if !taken(file) {
+/// The `n`-th name of an export `file`: the name itself for 1, `name (2).ext`, `name (3).ext` … next to it after (DATA-016). The caller writes each with
+/// [`write_export_new`] and takes the next number when the name is taken, so an export never replaces a file it was not asked to.
+pub fn numbered_export_path(file: &Path, n: u32) -> PathBuf {
+    if n <= 1 {
         return file.to_path_buf();
     }
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (2..).map(|n| file.with_file_name(format!("{stem} ({n}){ext}"))).find(|p| !taken(p)).unwrap_or_else(|| file.to_path_buf())
+    file.with_file_name(format!("{stem} ({n}){ext}"))
 }
 
 /// Write the bytes of an export to `file`, with its folders, all or nothing. `file` is where the person
@@ -596,6 +595,22 @@ pub fn write_export(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
     } else {
         fsutil::write_atomic_follow(file, bytes)
     }
+}
+
+/// [`write_export`] that never replaces: the file is created (`AlreadyExists` when something, also a link, is there already, and nothing is written), with the same
+/// rules for links and folders (DATA-016, #1387). The check and the write are one step.
+pub fn write_export_new(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let inside = !root.as_os_str().is_empty() && file.starts_with(root);
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if inside {
+            write_path(root, dir)?;
+        }
+        fs::create_dir_all(dir).map_err(|e| io::Error::new(e.kind(), format!("Could not create the folder: {e}")))?;
+    }
+    if inside {
+        fsutil::ensure_no_links(root, file)?;
+    }
+    fsutil::create_new(file, bytes)
 }
 
 /// [`Vault::trash`] for a vault folder that is not held as a `Vault` (a background job of the TeX
@@ -5064,17 +5079,16 @@ mod tests {
 
     // spec: DATA-016
     #[test]
-    fn data_016_a_free_export_path_is_the_name_itself_or_the_next_numbered_one() {
+    fn data_016_an_export_name_is_numbered_and_the_write_never_replaces() {
         let d = test_dir::TestDir::new("free-export-path");
-        let file = d.join("Plan.pdf");
-        assert_eq!(free_export_path(&file), file, "nothing is there: the name itself");
-        fsutil::write_atomic(&file, b"one").unwrap();
-        assert_eq!(free_export_path(&file), d.join("Plan (2).pdf"));
-        fsutil::write_atomic(&d.join("Plan (2).pdf"), b"two").unwrap();
-        assert_eq!(free_export_path(&file), d.join("Plan (3).pdf"));
-        // a name without an extension
-        let bare = d.join("Plan");
-        fsutil::write_atomic(&bare, b"x").unwrap();
-        assert_eq!(free_export_path(&bare), d.join("Plan (2)"));
+        let file = d.join("exports").join("Plan.pdf");
+        assert_eq!(numbered_export_path(&file, 1), file);
+        assert_eq!(numbered_export_path(&file, 3), d.join("exports").join("Plan (3).pdf"));
+        assert_eq!(numbered_export_path(&d.join("Plan"), 2), d.join("Plan (2)"));
+        write_export_new(&d, &file, b"one").unwrap();
+        // the write itself refuses: the file is as it was
+        let e = write_export_new(&d, &file, b"two").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fsutil::read(&file).unwrap(), b"one");
     }
 }

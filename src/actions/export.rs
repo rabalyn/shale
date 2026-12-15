@@ -111,6 +111,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         return Err(Failure::failed(format!("{} is not a folder or a note", from.display())));
     }
     refuse_existing(inv, &file)?;
+    let replace = inv.flag("replace");
     let typst = if engine == Engine::Typst { Some(typst_template(template)?) } else { None };
     // slides take a single note (TYP-005)
     if typst == Some("beamer") && from.is_dir() {
@@ -124,22 +125,22 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let (kind, warnings) = if from.is_dir() {
         if engine == Engine::Latex {
             let made = export_tex::export(ctx, &root, &rel, None, web_images, template)?;
-            crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
+            crate::pdf::book_export::write_file_as(&root, &file, &made.pdf, replace)?;
             ("folder", made.warnings)
         } else {
-            ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images, typst, slot)?)
+            ("folder", crate::pdf::book_export::export_folder_as(&root, &rel, &file, web_images, typst, slot, replace)?)
         }
     } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
         let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
         if engine == Engine::Latex {
             let made = export_tex::export(ctx, &root, &rel, Some(&text), web_images, template)?;
-            crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
+            crate::pdf::book_export::write_file_as(&root, &file, &made.pdf, replace)?;
             ("note", made.warnings)
         } else {
             let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let work = Work { root, rel, name, opts: ExportOptions { web_images, typst, engine: slot, ..ExportOptions::for_note() }, what: What::Note(text) };
             let made = note_export::make(&work, &ctx.cancel)?;
-            crate::pdf::book_export::write_file(&work.root, &file, &made.bytes)?;
+            crate::pdf::book_export::write_file_as(&work.root, &file, &made.bytes, replace)?;
             ("note", made.warnings)
         }
     } else {
@@ -170,6 +171,7 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         return Err(Failure::failed(format!("{} is not a note (.md)", from.display())));
     }
     refuse_existing(inv, &file)?;
+    let replace = inv.flag("replace");
     let root = ctx.vault(Some(source))?;
     let rel = from.strip_prefix(&root).map_err(|_| Failure::failed(format!("{} is not in the vault {}", from.display(), root.display())))?.to_path_buf();
     let pandoc = crate::import::docx::locate(&ctx.env.config.pandoc_path).ok_or_else(|| Failure::failed(format!("{}. Word files are made by pandoc.", crate::import::docx::MISSING)))?;
@@ -182,7 +184,7 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     job.web_images = inv.flag("web-images");
     (ctx.say)(&format!("writing {}", file.display()));
     let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
-    crate::pdf::book_export::write_file(&root, &file, &bytes)?;
+    crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
     let mut warnings = job.warnings.clone();
     warnings.extend(job.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
     Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": "note" })) })

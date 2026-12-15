@@ -1155,6 +1155,18 @@ pub struct VaultData {
     settings_told: Option<String>,
     /// Said to the person after a save that kept a copy of the other version of a key (CFG-094); the window shows and clears it.
     pub notices: Vec<String>,
+    /// The vault's tree lock (SYNC-013), set by the window: every save of the settings holds it, so a merge by the sync is not written over in between.
+    pub tree: TreeHandle,
+}
+
+/// The vault's [`TreeLock`](crate::git::TreeLock) in a [`VaultData`] (which is `Debug`, the lock is not).
+#[derive(Clone, Default)]
+pub struct TreeHandle(pub Option<crate::git::TreeLock>);
+
+impl std::fmt::Debug for TreeHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "TreeHandle(set)" } else { "TreeHandle(none)" })
+    }
 }
 
 /// What a save of the settings did.
@@ -1208,6 +1220,7 @@ impl VaultData {
             settings_base,
             settings_told: None,
             notices: Vec::new(),
+            tree: TreeHandle::default(),
         };
         (d, problems)
     }
@@ -1315,8 +1328,15 @@ impl VaultData {
         }
     }
 
-    /// Write the settings (CFG-094). Waits for the [`SettingsGate`].
+    /// Write the settings (CFG-094). Holds the vault's tree lock when the window set it (waiting a moment for a sync that holds it; when it is still
+    /// held, the change stays in memory, an error says so and the window's tick writes it as soon as the lock is free), then the [`SettingsGate`].
+    /// A caller that holds the tree lock itself must use [`save_settings_with`](Self::save_settings_with) or leave the save to the tick: the lock is not re-entrant.
     pub fn save_settings(&mut self) -> Result<(), String> {
+        let tree = self.tree.0.clone();
+        let _tree = match tree.as_ref().filter(|_| self.settings_dirty() || !self.settings_existed) {
+            Some(t) => Some(t.hold_for(std::time::Duration::from_millis(200)).ok_or("The vault settings are kept and are saved when the sync has finished.")?),
+            None => None,
+        };
         let gate = settings_gate();
         self.save_settings_with(&gate).map(|_| ())
     }
@@ -1380,26 +1400,14 @@ impl VaultData {
             Err(why) => return Err(format!("The vault settings ({}) were changed by another program and cannot be read ({why}); this change is kept and the file is left alone.", path.display())),
         };
         let theirs_json = serde_json::to_value(&theirs).unwrap_or(Value::Null);
-        let (Value::Object(ours), Value::Object(base), Value::Object(theirs_map)) = (ours, self.settings_base.clone(), theirs_json) else {
+        let (Value::Object(_), Value::Object(_), Value::Object(theirs_map)) = (&ours, &self.settings_base, &theirs_json) else {
             return Err("The vault settings could not be compared with the file.".into());
         };
-        let mut merged = theirs_map.clone();
         let mut clash = Vec::new();
-        let keys: std::collections::BTreeSet<&String> = ours.keys().chain(base.keys()).chain(theirs_map.keys()).collect();
-        for key in keys {
-            let (o, b, t) = (ours.get(key), base.get(key), theirs_map.get(key));
-            if o == b || o == t {
-                continue; // not changed here, or the same on both sides: the file's value stands
-            }
-            if t != b {
-                clash.push(key.clone());
-            }
-            match o {
-                Some(v) => merged.insert(key.clone(), v.clone()),
-                None => merged.remove(key),
-            };
-        }
-        if merged == theirs_map {
+        let Some(Value::Object(merged)) = merge_value("", Some(&self.settings_base), Some(&ours), Some(&theirs_json), &mut clash) else {
+            return Err("The vault settings could not be merged with the file.".into());
+        };
+        if merged == *theirs_map {
             // nothing was changed here that the file does not have: it is taken over as it is, and not written
             let mut taken = theirs;
             taken.sync_people_dir();
@@ -1434,6 +1442,36 @@ impl VaultData {
         self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
         Ok(if wrote { SettingsSave::Written } else { SettingsSave::Unchanged })
     }
+}
+
+/// The three-way merge of one value (CFG-094): `base` is what was loaded, `ours` what is in memory and `theirs` what the file holds now. A value changed on one
+/// side only is that side's; objects changed on both sides are merged key by key (so two add-ons, or two keys of one table, never clash); arrays and scalars are whole
+/// values, and one changed on both sides to different values takes ours and is named in `clash` (its path, dots between the keys).
+fn merge_value(path: &str, base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>, clash: &mut Vec<String>) -> Option<Value> {
+    if ours == base {
+        return theirs.cloned();
+    }
+    if ours == theirs || theirs == base {
+        return ours.cloned();
+    }
+    if let (Some(Value::Object(o)), Some(Value::Object(t))) = (ours, theirs) {
+        let empty = Map::new();
+        let b = match base {
+            Some(Value::Object(b)) => b,
+            _ => &empty,
+        };
+        let keys: std::collections::BTreeSet<&String> = o.keys().chain(t.keys()).chain(b.keys()).collect();
+        let mut out = Map::new();
+        for k in keys {
+            let at = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+            if let Some(v) = merge_value(&at, b.get(k), o.get(k), t.get(k), clash) {
+                out.insert(k.clone(), v);
+            }
+        }
+        return Some(Value::Object(out));
+    }
+    clash.push(path.to_string());
+    ours.cloned()
 }
 
 #[cfg(test)]
@@ -2157,5 +2195,48 @@ mod tests {
         d.save_state().unwrap();
         assert_eq!(on_disk(&root)["bibliography"], "b.bib");
         assert!(crate::fsutil::read(VaultData::state_path(&root)).unwrap().len() > 2);
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_a_save_holds_the_vaults_tree_lock_and_while_a_sync_holds_it_the_change_stays_for_the_tick() {
+        let (root, mut d) = vault_with("save-tree", r#"{"version": 1}"#);
+        let tree = crate::git::TreeLock::default();
+        d.tree = TreeHandle(Some(tree.clone()));
+        d.settings.bibliography = "mine.bib".into();
+        let held = tree.try_hold().unwrap();
+        // the line that undoes the fix: write in `save_settings` without taking `self.tree`
+        assert!(d.save_settings().unwrap_err().contains("saved when the sync has finished"));
+        assert!(on_disk(&root).get("bibliography").is_none() && d.settings_dirty());
+        drop(held);
+        // the tick writes it, and a save writes (and gives the lock back)
+        assert_eq!(d.save_settings_unless_busy(&tree).unwrap(), SettingsSave::Written);
+        d.settings.print_font = "A".into();
+        d.save_settings().unwrap();
+        assert_eq!(on_disk(&root)["print_font"], "A");
+        assert!(tree.try_hold().is_some(), "the lock is free again");
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_two_add_ons_or_two_keys_of_one_table_changed_on_different_sides_are_merged_and_no_copy_is_made() {
+        let base = r#"{"version": 1, "addons": {"zammad": {"a": 1, "b": 1}, "paperless": {"x": 1}}}"#;
+        let (root, mut d) = vault_with("merge-addons", base);
+        // the file: another device changed the add-on paperless and the key b of zammad
+        crate::fsutil::write_atomic(&VaultData::settings_path(&root), br#"{"version": 1, "addons": {"zammad": {"a": 1, "b": 2}, "paperless": {"x": 5}}}"#).unwrap();
+        // here: the key a of zammad, and a new add-on
+        d.settings.other.insert("addons".into(), serde_json::json!({"zammad": {"a": 9, "b": 1}, "paperless": {"x": 1}, "caldav": {"k": 1}}));
+        d.save_settings().unwrap();
+        // the line that undoes the fix: take the whole value of a top-level key from one side, as the first version did
+        assert_eq!(on_disk(&root)["addons"], serde_json::json!({"zammad": {"a": 9, "b": 2}, "paperless": {"x": 5}, "caldav": {"k": 1}}));
+        assert!(d.notices.is_empty());
+        assert!(!std::fs::read_dir(root.join(".shale")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".conflict-")));
+        // the same key changed on both sides is still a clash that names the key
+        let (root, mut d) = vault_with("merge-addons-clash", base);
+        crate::fsutil::write_atomic(&VaultData::settings_path(&root), br#"{"version": 1, "addons": {"zammad": {"a": 2, "b": 1}, "paperless": {"x": 1}}}"#).unwrap();
+        d.settings.other.insert("addons".into(), serde_json::json!({"zammad": {"a": 9, "b": 1}, "paperless": {"x": 1}}));
+        d.save_settings().unwrap();
+        assert_eq!(on_disk(&root)["addons"]["zammad"]["a"], 9);
+        assert!(d.notices[0].contains("addons.zammad.a"), "{:?}", d.notices);
     }
 }

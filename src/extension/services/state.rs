@@ -44,6 +44,7 @@ impl StateService {
         let op: VaultState = serde_json::from_value(params.clone()).map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
         op.validate().map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
         // one read-change-write at a time, shared with the window's save of the settings (CFG-094): neither loses the other's change
+        // (this holds the gate only, not the vault's tree lock: the lock for add-on writes is another lane's work)
         let gate = crate::vault_state::settings_gate();
         let (mut data, _problems) = VaultData::load(&self.root);
         match op {
