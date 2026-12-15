@@ -101,11 +101,6 @@ impl FakeGitlab {
         self.state(|s| s.requests.clone())
     }
 
-    /// How many requests started with `GET ` and `prefix`.
-    pub fn count(&self, prefix: &str) -> usize {
-        self.state(|s| s.requests.iter().filter(|r| r.starts_with(&format!("GET {prefix}"))).count())
-    }
-
     pub fn total(&self) -> usize {
         self.state(|s| s.requests.len())
     }

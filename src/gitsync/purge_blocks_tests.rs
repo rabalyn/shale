@@ -5,9 +5,12 @@ use crate::chat::archive::render::Msg;
 use crate::chat::archive::transcript::{self, Doc};
 use crate::git::history::{self, Reason, Request};
 use crate::git::purge::*;
+use crate::git::TreeLock;
 use crate::git::tests::{read, write, Env};
 use crate::own::canon::value;
 use crate::own::line::Entry;
+use super::purge_sync_tests::{gc, objects};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -278,7 +281,9 @@ fn own_016_a_block_written_after_the_answer_stays_in_both_histories_and_the_olde
     let env = Env::new("purge-blocks-list-clean");
     let remote = env.bare();
     let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
-    let after = a_answers_and_purges(&env, &remote, &a, || env.sync(&b));
+    let after = a_answers_and_purges(&env, &remote, &a, || {
+        env.sync(&b);
+    });
     env.sync(&b);
     let all_b = objects_of(&env, &b);
     assert!(!all_b.contains(SECRET) && !all_b.contains(DRAFT), "b's objects are clean");

@@ -347,7 +347,7 @@ mod tests {
         let (mut app, _d) = test_app("purge-ask");
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
-        let a = Assessment { commits: 3, pushed: true, branch: "main".into(), remote: Some("https://example.test/vault.git".into()), tip: Some("abc".into()) };
+        let a = Assessment { commits: 3, pushed: true, branch: "main".into(), remote: Some("https://example.test/vault.git".into()), tip: Some("abc".into()), unclear: vec![] };
         let finish = |app: &mut ShaleApp, r: Result<Outcome, String>| {
             app.sync.purge.job = app.busy.spawn(PURGE, "test", move || r, || {});
             wait(app, &ctx);

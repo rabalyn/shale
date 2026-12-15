@@ -21,8 +21,6 @@ pub const PART: &str = "note";
 
 /// What the add-on proposes of a note.
 pub struct Version<'a> {
-    pub extension: &'a str,
-    pub id: &'a str,
     pub title: &'a str,
     pub text: &'a str,
     /// The tags, already made safe.
@@ -262,7 +260,7 @@ mod tests {
     use crate::own::blocks::{CLOSE, OPEN};
 
     fn v<'a>(title: &'a str, text: &'a str, tags: &'a [String]) -> Version<'a> {
-        Version { extension: "zammad", id: "t1", title, text, tags }
+        Version { title, text, tags }
     }
 
     fn front(tags: &[String]) -> String {
@@ -350,7 +348,7 @@ mod tests {
     const F: &str = "---\nimported: 2026-12-01\nsource: x\nsource_id: 1\n---\n";
 
     fn w<'a>(t: &'a str, tags: &'a [String]) -> Version<'a> {
-        Version { extension: "x", id: "1", title: "T", text: t, tags }
+        Version { title: "T", text: t, tags }
     }
 
     fn go(old: &str, t: &str, proven: bool) -> Made {

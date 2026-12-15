@@ -669,7 +669,7 @@ fn link_077_slash_and_ctrl_f_focus_the_field_and_a_bad_text_is_underlined_and_no
     f.compact = false;
     f.screen = Vec2::new(900.0, 700.0);
     f.frame(vec![]);
-    let id = egui::Id::new(("graph-search", f.g.id.as_str()));
+    let id = egui::Id::unique(("graph-search", f.g.id.as_str()));
     let key = |key: egui::Key, modifiers: egui::Modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
     f.move_to(Pos2::new(450.0, 400.0));
     f.frame(vec![key(egui::Key::Slash, egui::Modifiers::NONE)]);

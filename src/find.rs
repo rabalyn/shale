@@ -283,7 +283,7 @@ mod tests {
         assert!(found.iter().all(|r| !note[r.clone()].is_empty()) && !found.iter().any(|r| r.start >= note.rfind("<!-- shale: check").unwrap()), "{found:?}");
         assert!(found.iter().any(|r| note[..r.start].ends_with("my version\n") || note[r.clone()] == *"shale" && note[r.end..].starts_with(" in my version")), "the text of a block is found");
         assert_eq!(ranges("plain 0123456789abcdef", &q("0123456789abcdef")).len(), 1);
-        assert_eq!(ranges(note, &q("0123456789abcdef")), vec![], "the value is no text");
+        assert_eq!(ranges(note, &q("0123456789abcdef")), Vec::<Range<usize>>::new(), "the value is no text");
     }
 
     // spec: EDIT-133

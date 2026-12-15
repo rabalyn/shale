@@ -92,6 +92,7 @@ pub fn anchors(text: &str) -> Vec<String> {
 /// nothing else of it, any other note is written again from its messages. A message the person edited
 /// is replaced by the three ways of OWN-009: `new` is what the source gives now, and their version goes
 /// into a block below it, unless the source says nothing new.
+#[cfg(test)]
 pub fn replace_message(text: &str, new: &Msg) -> Option<String> {
     replace_message_owned(text, new).map(|(t, _)| t)
 }

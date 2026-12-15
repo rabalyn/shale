@@ -25,6 +25,12 @@ fn run(v: &mut Vault, item: &Item) -> PathBuf {
     done.notes[0].clone()
 }
 
+/// [`run`] of the item as the dialog marks it when it was imported before.
+fn run_again(v: &mut Vault, item: &Item) -> PathBuf {
+    let again = again_item(v, item);
+    run(v, &again)
+}
+
 /// The item as the dialog shows it the second time: spotted, and ticked again.
 fn again_item(v: &Vault, item: &Item) -> Item {
     let mut items = vec![item.clone()];
@@ -62,7 +68,7 @@ fn addon_012_a_mail_imported_twice_makes_no_second_note_and_no_copy_and_changes_
     let rel = run(&mut v, &item);
     let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
     assert!(text.trim_end().lines().last().unwrap().starts_with("<!-- shale: check 1 sha256-64 front="), "{text}");
-    let again = run(&mut v, &again_item(&v, &item));
+    let again = run_again(&mut v, &item);
     assert_eq!(again, rel);
     assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), text);
     assert_eq!((notes_of_item(&v), copies(&v)), (1, 0));
@@ -77,7 +83,7 @@ fn addon_012_what_the_person_wrote_in_the_note_stays_when_the_mail_is_imported_a
     let text = std::fs::read_to_string(&abs).unwrap();
     std::fs::write(&abs, text.replace("first\n", "first\n\nMY COMMENT\n")).unwrap();
     v.rescan();
-    let rel2 = run(&mut v, &again_item(&v, &mail("1", "second")));
+    let rel2 = run_again(&mut v, &mail("1", "second"));
     assert_eq!(rel2, rel);
     let now = std::fs::read_to_string(&abs).unwrap();
     assert!(now.contains("second") && !now.contains("first") && now.contains(&format!("{OPEN}\nMY COMMENT\n{CLOSE}")), "{now}");
@@ -112,7 +118,7 @@ fn addon_012_two_notes_that_say_they_are_the_mail_the_first_by_path_is_updated_a
     let item = mail("1", "first");
     let rel = run(&mut v, &item);
     let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
-    std::fs::write(v.abs("Zz copy.md"), &text).unwrap();
+    std::fs::write(v.abs(std::path::Path::new("Zz copy.md")), &text).unwrap();
     v.rescan();
     let mut again = item.clone();
     mark_duplicates(&v, std::slice::from_mut(&mut again));
@@ -122,7 +128,7 @@ fn addon_012_two_notes_that_say_they_are_the_mail_the_first_by_path_is_updated_a
     let done = import(&mut v, &[changed], &options());
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert!(std::fs::read_to_string(v.abs(&rel)).unwrap().contains("second"));
-    assert_eq!(std::fs::read_to_string(v.abs("Zz copy.md")).unwrap(), text, "the other one is theirs");
+    assert_eq!(std::fs::read_to_string(v.abs(std::path::Path::new("Zz copy.md"))).unwrap(), text, "the other one is theirs");
 }
 
 // spec: ADDON-012, OWN-017, OWN-019, OWN-028
@@ -134,7 +140,7 @@ fn addon_012_a_note_of_an_older_shale_has_no_line_and_is_copied_once_before_its_
     let plain = crate::own::line::take(&std::fs::read_to_string(&abs).unwrap(), &own_text::is_start).text;
     std::fs::write(&abs, plain.replace("first", "first, mine")).unwrap();
     v.rescan();
-    run(&mut v, &again_item(&v, &mail("1", "second")));
+    run_again(&mut v, &mail("1", "second"));
     let now = std::fs::read_to_string(&abs).unwrap();
     assert!(now.contains("second") && !now.contains("mine"), "{now}");
     assert_eq!(copies(&v), 1, "the person's version is in the copy");
@@ -153,7 +159,7 @@ fn own_013_the_thread_link_of_a_neighbour_is_no_edit_of_it() {
     assert!(linked.contains("next: \"[[B]]\"\n") && linked != before);
     v.rescan();
     // the mail again, with its link: nothing to write, and the front matter is not an edit of the person's
-    let rel2 = run(&mut v, &again_item(&v, &mail("1", "second")));
+    let rel2 = run_again(&mut v, &mail("1", "second"));
     assert_eq!(rel2, rel);
     let now = std::fs::read_to_string(&abs).unwrap();
     assert!(now.contains("second") && now.contains("next: \"[[B]]\"") && !now.contains(OPEN), "{now}");
@@ -190,9 +196,9 @@ fn own_013_the_thread_link_of_a_neighbour_stays_when_the_same_mail_is_imported_a
     assert!(v.edit_note(&rel, |t| own_text::set_link(t, "next", "\"[[B]]\"")).unwrap());
     let linked = std::fs::read_to_string(v.abs(&rel)).unwrap();
     v.rescan();
-    run(&mut v, &again_item(&v, &mail("1", "first")));
+    run_again(&mut v, &mail("1", "first"));
     assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), linked, "the same mail again: the same bytes, the link is still there");
-    run(&mut v, &again_item(&v, &mail("1", "second")));
+    run_again(&mut v, &mail("1", "second"));
     let now = std::fs::read_to_string(v.abs(&rel)).unwrap();
     assert!(now.contains("next: \"[[B]]\"\n") && now.contains("second"), "{now}");
 }
@@ -206,13 +212,13 @@ fn addon_012_a_file_the_person_changed_is_kept_as_a_copy_before_it_is_replaced_a
     let before = files_of(&v);
     assert_eq!(before.len(), 1);
     // the same bytes again: nothing written, no copy
-    run(&mut v, &again_item(&v, &item));
+    run_again(&mut v, &item);
     assert_eq!(files_of(&v), before);
     // the person annotates the file: the source's bytes replace it, the person's file is kept as a copy
     let on_disk = v.root.join("addons").join(rel.strip_prefix("addons").unwrap()).parent().unwrap().to_path_buf();
     let file = walk_pdf(&v.root.join("addons")).unwrap();
     std::fs::write(&file, b"%PDF annotated").unwrap();
-    run(&mut v, &again_item(&v, &item));
+    run_again(&mut v, &item);
     let now = files_of(&v);
     assert_eq!(now.len(), 2, "{now:?} {on_disk:?}");
     assert!(now.iter().any(|(n, d)| n.contains("(conflict") && d == b"%PDF annotated") && now.iter().any(|(n, d)| !n.contains("(conflict") && d == b"%PDF original"), "{now:?}");
@@ -240,7 +246,7 @@ fn addon_012_two_files_of_one_mail_with_one_name_stay_two_files_on_every_import(
     run(&mut v, &item);
     let first = files_of(&v);
     assert_eq!(first.len(), 2, "{first:?}");
-    run(&mut v, &again_item(&v, &item));
+    run_again(&mut v, &item);
     assert_eq!(files_of(&v), first, "the second does not replace the first, and the names are the same every run");
     assert_eq!(copies(&v), 0);
 }
@@ -332,7 +338,7 @@ fn addon_012_a_file_that_is_reused_keeps_its_name_taken_and_no_other_file_of_the
     // the person changes the second file: the first one is reused, and the second must not be put over it
     let second = walk_named(&v.root.join("addons"), "plan 2.pdf").unwrap();
     std::fs::write(&second, b"%PDF B annotated").unwrap();
-    run(&mut v, &again_item(&v, &item));
+    run_again(&mut v, &item);
     let now = files_of(&v);
     assert!(now.iter().any(|(n, d)| n == "plan.pdf" && d == b"%PDF A"), "A is as it was: {now:?}");
     assert!(now.iter().any(|(n, d)| n == "plan 2.pdf" && d == b"%PDF B"), "{now:?}");
@@ -347,7 +353,7 @@ fn addon_012_names_that_differ_only_in_case_are_two_files_with_two_names_on_ever
     run(&mut v, &item);
     let first = files_of(&v);
     assert_eq!(first.iter().map(|f| f.0.to_lowercase()).collect::<Vec<_>>(), vec!["plan 2.pdf", "plan.pdf"], "{first:?}");
-    run(&mut v, &again_item(&v, &item));
+    run_again(&mut v, &item);
     assert_eq!(files_of(&v), first);
     assert_eq!(copies(&v), 0);
 }

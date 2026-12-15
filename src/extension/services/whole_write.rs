@@ -98,7 +98,7 @@ fn entered(source_abs: &Path, extension: &str, id: &str, note: PathBuf) {
 pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), String> {
     let Job { root, source, notes, addons_folder, extension, p, utc, known } = job;
     let tags: Vec<String> = p.tags.iter().map(|t| clean_tag(t)).filter(|t| !t.is_empty()).collect();
-    let version = Version { extension, id: &p.id, title: &p.title, text: &p.text, tags: &tags };
+    let version = Version { title: &p.title, text: &p.text, tags: &tags };
     let front = import::front(&[("imported", day_text(crate::time::now())), ("source", import::yaml(extension)), ("source_id", import::yaml(&p.id))], &tags);
     // the person may have moved or renamed it: it is found by what it says; the person may have deleted it: then it is made again
     // (the note the host wrote at that path is trusted only while it says it is this note: the person may have moved it and put another file there)

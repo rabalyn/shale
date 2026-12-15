@@ -577,6 +577,10 @@ impl GraphView {
     /// Make the nodes and edges again. When they are the ones the graph has, nothing moves; otherwise
     /// the notes that stay keep their places and the movement starts again, gently (PERF-014).
     pub(crate) fn rebuild(&mut self, vault: &Vault) {
+        #[cfg(test)]
+        {
+            self.rebuilds += 1;
+        }
         let state = self.term_state();
         let want = Wanted {
             show_missing: self.show_missing,
@@ -591,10 +595,6 @@ impl GraphView {
             tags: None,
             search: self.hits_for(&state),
         };
-        #[cfg(test)]
-        {
-            self.rebuilds += 1;
-        }
         let mut built = build::build(vault, &want);
         self.total = built.total;
         (self.note_count, self.link_count) = (built.notes, built.links);

@@ -1346,7 +1346,6 @@ pub(crate) mod tests {
     // spec: CAL-053
     #[test]
     fn cal_053_edits_that_run_at_the_same_time_on_one_file_all_stay() {
-        use super::backend::CalendarBackend as _;
         let (store, src, file, _dir) = home_with("c53-lock", &["seed"]);
         let backend = |n: usize| {
             let (target, _) = store.target(&src.id).unwrap();

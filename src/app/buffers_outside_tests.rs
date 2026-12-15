@@ -257,7 +257,7 @@ fn addon_023_leaving_the_vault_while_the_move_holds_the_lock_is_refused_and_the_
     let gates = app.addons_move_test_job(Report::default());
     gates.hold_the_lock();
     assert!(!app.prepare_vault_switch(), "a switch is refused");
-    assert!(!app.close_vault_to_start(), "a close is refused");
+    assert!(!app.leave_open_vault(), "a close is refused");
     assert!(app.vault.is_some(), "the vault is still open");
     let doc = &app.notes[Path::new("N.md")];
     assert_eq!((doc.text.to_string(), doc.dirty), ("base\ntyped\n".to_string(), true), "the buffer is still there");

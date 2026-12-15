@@ -37,7 +37,7 @@ fn frg_012_what_comes_in_is_cleaned_at_the_door_so_no_view_can_forget_it() {
         url: String::new(),
         head: "main\u{7}".into(),
     };
-    let mut src = testkit::Scripted { inner: fake::FakeSource::new(st.waker()), extra: Default::default() };
+    let src = testkit::Scripted { inner: fake::FakeSource::new(st.waker()), extra: Default::default() };
     src.extra.lock().unwrap().push(ForgeUpdate::List { key: key.clone(), items: vec![item], next_page: None, total: None, stale: false, fetched: 0 });
     st.set_source(Box::new(src));
     st.tick();

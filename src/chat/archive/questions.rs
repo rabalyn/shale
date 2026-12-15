@@ -492,7 +492,7 @@ mod tests {
         let queued = flagged(&dir);
         assert_eq!(queued.len(), 1, "once");
         assert_eq!((queued[0].blocks_of.as_deref(), queued[0].note.as_str()), (Some(id.as_str()), crate::vault::rel_to_string(&note).as_str()));
-        assert_eq!(waiting_count(&dir), 0, "answered, so nothing waits");
+        assert_eq!(waiting_count(&dir), Some(0), "answered, so nothing waits");
     }
 
     /// The state of a Delete that stopped: the intent written, the note perhaps changed, the copy (a conflict copy of the note) as it is.
@@ -661,7 +661,7 @@ mod tests {
     fn own_016_a_note_that_was_moved_or_deleted_after_the_crash_is_found_or_does_not_stop_the_purge_and_a_block_written_since_asks_again() {
         let flagged = |dir: &Path| crate::git::purge::pending(dir).into_iter().filter(|r| r.blocks_of.is_some()).count();
         // moved: found by the block id of the message, the record follows it
-        let (mut v, _d, note, id, _copy, dir) = interrupted("chat-questions-moved", true);
+        let (mut v, _d, note, _id, _copy, dir) = interrupted("chat-questions-moved", true);
         let moved = PathBuf::from("Chat").join("Moved away.md");
         v.rename(&note, &moved, false).unwrap();
         v.rescan();

@@ -709,6 +709,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
 /// as one PDF with the default options (A4, numbered headings, title page, contents, each note on a new
 /// page); the warnings about fonts and about web images that could not be had are returned. `web_images` is `--web-images`: the
 /// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005) and `engine` the add-on that compiles it (EXT-221).
+#[cfg(test)]
 pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Vec<String>, String> {
     export_folder_as(root, dir, file, web_images, typst, engine, true)
 }

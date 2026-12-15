@@ -302,6 +302,7 @@ pub fn damaged(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The deletions whose purge of the history is still to be done.
+#[cfg(test)]
 pub fn pending(dir: &Path) -> Vec<Redaction> {
     read_queue(dir).redactions
 }

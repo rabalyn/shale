@@ -55,8 +55,8 @@ fn reaction_name(emoji: &str) -> String {
 pub fn reactions_of_awards(awards: &[Value]) -> Vec<ForgeReaction> {
     let mut out: Vec<ForgeReaction> = Vec::new();
     for name in awards.iter().map(|a| reaction_name(text(a, "name"))).filter(|n| !n.is_empty()) {
-        match out.iter_mut().find(|r| r.content == name) {
-            Some(r) => r.count += 1,
+        match out.iter().position(|r| r.content == name) {
+            Some(i) => out[i].count += 1,
             None if out.len() < MAX_FORGE_REACTIONS => out.push(ForgeReaction { content: name, count: 1, mine: false }),
             None => {}
         }
