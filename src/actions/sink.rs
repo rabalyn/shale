@@ -10,7 +10,7 @@ use crate::cli::parse::Invocation;
 use crate::extension::app::AddonsApp;
 use crate::extension::sink::{net, run};
 use crate::publish_rules::rules;
-use crate::sinks::{choose, plan::HashCache, settings, writeback};
+use crate::sinks::{choose, links::Finder, plan::HashCache, settings, writeback};
 use crate::vault::Vault;
 use serde_json::json;
 use shale_source_protocol::{LineLevel, SinkMode, SinkOutcome};
@@ -135,7 +135,17 @@ fn run_sink(addons: &AddonsApp, data_root: &std::path::Path, (addon, sink_id): (
     }
     let vault = Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
     (ctx.say)("Choosing the notes…");
-    let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&crate::sink_doc::make_json), render_version: &render_version(), overlay: None }, &mut HashCache::default()).map_err(Failure::failed)?;
+    let built =
+        choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&crate::sink_doc::make_json), render_version: &render_version(), overlay: None }, &mut HashCache::default()).map_err(Failure::failed)?;
+    // XWIKI-185: the command line cannot ask: the links that would be plain text are warnings, and only what the rules choose is published
+    let only_keys: Vec<String> = inv.opts.iter().filter(|(k, _)| *k == "only").filter_map(|(_, v)| v.clone()).collect();
+    let mut built = built;
+    if export_to.is_none() {
+        if let Some(finder) = Finder::new(&vault, &vault_settings, &mine, &decl) {
+            let roots = if only_keys.is_empty() { finder.chosen_keys() } else { only_keys };
+            built.warnings.extend(finder.plain_text_warnings(&vault, &roots));
+        }
+    }
     let (run_id, dirs) = run::RunDirs::new(data_root, addon, sink_id);
     let state = writeback::state_path(&root, addon, sink_id);
     let launcher = addons.sink_launcher(addon, helper, caps, vec![dirs.input(), state], vec![dirs.output()]).map_err(|e| Failure::failed(format!("the add-on cannot be started: {e}")))?;

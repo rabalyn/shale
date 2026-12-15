@@ -84,3 +84,20 @@ fn xwiki_182_the_marked_text_is_what_the_property_function_makes_and_marking_twi
     let kept = marked("---\ntags: [a]\n---\ntext\n", "xwiki");
     assert!(kept.contains("tags: [a]") && kept.contains("xwiki: true"));
 }
+
+// spec: XWIKI-185
+#[test]
+fn xwiki_185_the_command_line_lists_the_links_that_would_be_plain_text_and_asks_nobody() {
+    let dir = TestDir::new("links-warnings");
+    let vault = vault_of(&dir, &[("Docs/A.md", "---\nxwiki: true\n---\n[[Docs/Open]] [[Docs/Held]] [[Docs/No]]\n"), ("Docs/Open.md", "---\nxwiki: true\n---\nO\n"), ("Docs/Held.md", "H\n"), ("Docs/No.md", "---\nxwiki: false\n---\nN\n")]);
+    let finder = Finder::new(&vault, &VaultSettings::default(), &sink("Docs", |_| {}), &decl()).unwrap();
+    let roots = vec!["Docs/A.md".to_string()];
+    let warnings = finder.plain_text_warnings(&vault, &roots);
+    assert_eq!(warnings.len(), 2, "{warnings:?}: the link to a published note is a link");
+    assert!(warnings[0].contains("Docs/Held.md") && warnings[0].contains("not marked") && warnings[0].contains("plain text"));
+    assert!(warnings[1].contains("Docs/No.md") && warnings[1].contains("xwiki: false"));
+    // a note that goes along is no plain text link
+    let both = vec!["Docs/A.md".to_string(), "Docs/Held.md".to_string()];
+    assert_eq!(finder.plain_text_warnings(&vault, &both).len(), 1);
+    assert_eq!(finder.chosen_keys(), ["Docs/A.md", "Docs/Open.md"]);
+}

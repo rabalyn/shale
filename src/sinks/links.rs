@@ -67,6 +67,22 @@ impl Finder {
         &self.property
     }
 
+    /// The warnings of the command line (XWIKI-185): every link of the notes `roots` whose target is not published, so the link is plain text in the page, one
+    /// line each, in the order of the notes. Asked of nothing but the vault: no add-on, no review.
+    pub fn plain_text_warnings(&self, vault: &Vault, roots: &[String]) -> Vec<String> {
+        let mut out = Vec::new();
+        for from in roots {
+            for l in self.links_of(vault, from).into_iter().filter(|l| l.standing != Standing::Published && !roots.contains(&l.key)) {
+                let why = match &l.standing {
+                    Standing::Cannot(why) => format!("cannot be published, {why}"),
+                    _ => "is not marked for publishing".to_string(),
+                };
+                out.push(format!("the link to {} in {from} is published as plain text, without a link: the note {why}", l.key));
+            }
+        }
+        out
+    }
+
     /// The notes the rules choose, by key in path order: the notes of a full push (XWIKI-179).
     pub fn chosen_keys(&self) -> Vec<String> {
         let mut keys: Vec<String> = self.chosen.iter().map(|r| rel_to_string(r)).collect();
