@@ -66,6 +66,30 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     assert!(r.summary().contains("no remote"));
 }
 
+// spec: SYNC-006, DATA-021
+#[test]
+fn data_021_a_half_renamed_note_gets_its_name_back_before_the_commit_and_hidden_swap_files_are_never_committed() {
+    let env = Env::new("hidden-names");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Plan.md", "my plan\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a crash left the note under its hidden name (long ago), and a swap file next to it
+    fs::rename(v.join("Plan.md"), v.join(format!("{}1-2-0-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
+    write(&v, &format!("{}1-3-0-{:016x}-Other.md", shale_fsio::SWAP_PREFIX, 0), "left over");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    assert_eq!(r.committed, 0, "the note is back under its name: nothing changed, nothing is deleted");
+    assert_eq!(fs::read_to_string(v.join("Plan.md")).unwrap(), "my plan\n");
+    assert_eq!(env.git(&v, &["ls-files"]), "Plan.md");
+    // a name that is too young may belong to a rename that is running now: the sync stops with an error and commits nothing
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    fs::rename(v.join("Plan.md"), v.join(format!("{}1-4-{now}-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
+    let Err(e) = sync(&env.git, &v, &opts, &TreeLock::default()) else { panic!("the sync must stop") };
+    assert!(e.contains("renamed"), "{e}");
+    assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "1");
+}
+
 // spec: SYNC-007
 #[test]
 fn two_vaults_sync_through_a_bare_remote() {
