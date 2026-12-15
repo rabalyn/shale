@@ -19,6 +19,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+/// How often a replace reads the note again when it was changed between the read and the write.
+const REPLACE_ROUNDS: usize = 3;
+
 /// The notes of one page of `vault/list`.
 const PAGE: usize = 200;
 
@@ -208,15 +211,32 @@ impl Retirer {
             }
             RetireMode::Replace => {
                 let parts = r.text.as_ref().ok_or("replace needs the anonymized parts")?;
-                // (read after the move: the rewrite of the links changed the note)
-                let text = crate::fsutil::read_to_string(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
-                let mut existing = Existing::parse(&self.layout, &text).ok_or_else(|| format!("{} has no front matter", note.display()))?;
-                anonymize(&self.layout, &mut existing, &r.replace_pairs, &self.family_dirs());
                 // (the people the add-on sends as links are their names here: no note of a family is looked for, EXT-117)
                 let parts = LayoutProposal { files: vec![], too_big: vec![], ..link::resolve(parts, &mut |_| None) };
-                let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()), ..Options::default() });
                 let rel = note.strip_prefix(&self.root).map_err(|_| format!("{} is not in the vault", note.display()))?.to_path_buf();
-                self.vault()?.edit_note(&rel, |_| Some(merged.text.clone())).map_err(|e| format!("could not write {}: {e}", rel.display()))?;
+                let family_dirs = self.family_dirs();
+                // the text just before the write is the one that was merged, else the note is read and merged again: an edit made meanwhile is
+                // never replaced without being merged (#1390)
+                for round in 0..REPLACE_ROUNDS {
+                    // (read after the move: the rewrite of the links changed the note)
+                    let text = crate::fsutil::read_to_string(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
+                    let mut existing = Existing::parse(&self.layout, &text).ok_or_else(|| format!("{} has no front matter", note.display()))?;
+                    anonymize(&self.layout, &mut existing, &r.replace_pairs, &family_dirs);
+                    let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()), ..Options::default() });
+                    let mut changed = false;
+                    self.vault()?
+                        .edit_note(&rel, |old| {
+                            changed = old != text;
+                            (!changed).then(|| merged.text.clone())
+                        })
+                        .map_err(|e| format!("could not write {}: {e}", rel.display()))?;
+                    if !changed {
+                        break;
+                    }
+                    if round + 1 == REPLACE_ROUNDS {
+                        return Err(format!("{} changed while it was replaced: nothing was written", rel.display()));
+                    }
+                }
                 for d in &dirs {
                     to_trash(&self.root, d)?;
                 }

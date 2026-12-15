@@ -1,11 +1,13 @@
 //! The background writer of the add-ons' layout notes (EXT-118, #1058): the call of the frame hands over and takes, the writer writes. The tests
 //! wait for the writer with a condition variable (`Propose::wait_for_writer`), never with a sleep (DEV-041).
 
+use super::folders::AccountFolders;
 use super::propose::{Grant, Outcome, Propose, Pumped};
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::write::Change;
 use crate::addons::layout_note::zammad_fixture::item;
 use crate::addons::layout_note::zammad_layout;
+use crate::git::TreeLock;
 use crate::vault::Vault;
 use serde_json::{json, Value};
 use shale_source_protocol::{FileRequest, HttpRequest};
@@ -32,9 +34,8 @@ fn params(id: u64) -> Value {
     json!({"account": "Work", "id": id.to_string(), "layout": item(id, &format!("Ticket {id}"))})
 }
 
-fn params_with_file(id: u64) -> Value {
-    let mut p = item(id, &format!("Ticket {id}"));
-    p.files = vec![FileRequest {
+fn file_request(id: u64) -> FileRequest {
+    FileRequest {
         key: "f".into(),
         section: "1".into(),
         name: "a.txt".into(),
@@ -45,7 +46,12 @@ fn params_with_file(id: u64) -> Value {
         size: None,
         skip_repeat_below: None,
         request: HttpRequest { account: "Work".into(), method: "GET".into(), url: format!("https://z.example/f/{id}"), headers: vec![], body: None, follow: true, to_blob: true, from_input: None, from_output: None },
-    }];
+    }
+}
+
+fn params_with_file(id: u64) -> Value {
+    let mut p = item(id, &format!("Ticket {id}"));
+    p.files = vec![file_request(id)];
     json!({"account": "Work", "id": id.to_string(), "layout": p})
 }
 
@@ -285,4 +291,155 @@ fn ext_118_the_family_index_is_scanned_once_across_batches_and_again_when_the_fo
     let (out, _) = frames(&propose, &mut v);
     assert!(matches!(&out[..], [Outcome::Layout { change: Change::Changed, path, .. }] if path.ends_with("Mine.md")), "{out:?}");
     assert_eq!(propose.scans(), 2);
+}
+
+/// A source whose download edits the note meanwhile, as a person or a sync would, and sees that the vault's lock is free (SYNC-013).
+struct EditsWhileFetching {
+    dir: std::path::PathBuf,
+    tree: TreeLock,
+}
+
+impl Fetch for EditsWhileFetching {
+    fn fetch(&self, _request: &HttpRequest, _max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+        assert!(self.tree.try_hold().is_some(), "the lock is not held during a download");
+        let mut notes = Vec::new();
+        crate::addons::layout_note::find::notes_below(&self.dir.join("addons/Zammad"), true, 0, &[], &mut notes);
+        let note = notes.first().expect("the note is there");
+        let mut text = std::fs::read_to_string(note).unwrap();
+        text.push_str("\nTyped while the file came.\n");
+        std::fs::write(note, text).unwrap();
+        Ok(Some(b"DATA".to_vec()))
+    }
+}
+
+fn changed_with_file(id: u64, body: &str) -> Value {
+    let mut p = item(id, &format!("Ticket {id}"));
+    p.sections[0].body.text = body.into();
+    p.files = vec![file_request(id)];
+    json!({"account": "Work", "id": id.to_string(), "layout": p})
+}
+
+// spec: EXT-097, SYNC-013, EXT-118, EXT-287
+#[test]
+fn ext_097_an_edit_made_while_the_files_download_is_merged_and_not_overwritten_and_no_lock_is_held_during_the_download() {
+    let (mut v, dir) = vault("fetch-edit");
+    let tree = TreeLock::default();
+    let fake = Arc::new(EditsWhileFetching { dir: dir.to_path_buf(), tree: tree.clone() });
+    let propose = Propose::with_tree("zammad", AccountFolders::new("Zammad"), vec![zammad_layout()], Some(fake as Arc<dyn Fetch>), 1_000_000, tree).unwrap();
+    propose.set_grant(grant());
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path, .. } = &out[0] else { panic!("{out:?}") };
+    assert!(std::fs::read_to_string(dir.join(path)).unwrap().contains(zammad_layout().person_heading.trim_end()), "the note has the person's heading");
+    propose.propose(&changed_with_file(1, "Fixed.")).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{out:?}");
+    let text = std::fs::read_to_string(dir.join(path)).unwrap();
+    assert!(text.contains("Typed while the file came.") && text.contains("Fixed."), "{text}");
+}
+
+// spec: SYNC-013, EXT-118
+#[test]
+fn sync_013_a_held_lock_means_no_note_is_written_and_it_is_written_when_the_lock_is_free() {
+    let (mut v, dir) = vault("held");
+    let gate = Arc::new(Gate::default());
+    let tree = TreeLock::default();
+    let propose = Propose::with_tree("zammad", AccountFolders::new("Zammad"), vec![zammad_layout()], Some(gate.clone() as Arc<dyn Fetch>), 1_000_000, tree.clone()).unwrap();
+    propose.set_grant(grant());
+    let held = tree.hold();
+    propose.propose(&params_with_file(1)).unwrap();
+    propose.pump(&mut v, "addons");
+    assert!(gate.entered(1, LIMIT), "the download runs without the lock");
+    gate.release(1);
+    assert!(propose.wait_for_the_lock_or_a_note(LIMIT), "the writer waits for the lock that is held elsewhere");
+    assert!(!dir.join("addons").exists(), "nothing is written while the lock is held");
+    drop(held);
+    let (out, _) = frames(&propose, &mut v);
+    let [Outcome::Layout { path, change: Change::New, .. }] = &out[..] else { panic!("{out:?}") };
+    assert!(dir.join(path).is_file());
+}
+
+// spec: EXT-099, EXT-098, #1390
+#[test]
+fn ext_099_a_note_whose_front_matter_the_person_removed_is_left_as_it_is_and_the_update_makes_a_new_note() {
+    let (mut v, dir) = vault("broken-front");
+    let propose = layout_propose(None);
+    propose.set_grant(grant());
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let Outcome::Layout { path: old, .. } = &out[0] else { panic!("{out:?}") };
+    std::fs::write(dir.join(old), "My own words, no front matter.\n").unwrap();
+    let mut again = item(1, "Ticket 1");
+    again.sections[0].body.text = "Fixed.".into();
+    propose.propose(&json!({"account": "Work", "id": "1", "layout": again})).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    let [Outcome::Layout { path, change: Change::New, .. }] = &out[..] else { panic!("a new note: {out:?}") };
+    assert_ne!(path, old);
+    assert_eq!(std::fs::read_to_string(dir.join(old)).unwrap(), "My own words, no front matter.\n", "what the person wrote stays as it is");
+}
+
+// spec: EXT-057, EXT-098
+#[test]
+fn ext_057_a_whole_note_the_person_edited_is_kept_as_a_copy_before_it_is_replaced_and_waits_for_a_held_lock() {
+    let (mut v, dir) = vault("whole-edit");
+    let tree = TreeLock::default();
+    let propose = Propose::new("zammad", "Zammad").unwrap();
+    propose.set_tree(tree.clone());
+    propose.set_grant(grant());
+    let whole = |text: &str| json!({"account": "a", "id": "t1", "title": "One", "text": text});
+    propose.propose(&whole("first")).unwrap();
+    let Outcome::Written { path, .. } = propose.apply(&mut v, "addons").remove(0) else { panic!("written") };
+    let mut typed = std::fs::read_to_string(dir.join(&path)).unwrap();
+    typed.push_str("\nTyped by the person.\n");
+    std::fs::write(dir.join(&path), &typed).unwrap();
+    // a held lock: the note waits, nothing changes, the window does not block
+    propose.propose(&whole("second")).unwrap();
+    let held = tree.hold();
+    assert!(propose.pump(&mut v, "addons").outcomes.is_empty() && propose.waiting() == 1);
+    assert_eq!(std::fs::read_to_string(dir.join(&path)).unwrap(), typed);
+    drop(held);
+    let out = propose.apply(&mut v, "addons");
+    assert!(matches!(&out[..], [Outcome::Written { replaced: true, .. }]), "{out:?}");
+    assert!(std::fs::read_to_string(dir.join(&path)).unwrap().contains("second"));
+    let copy = std::fs::read_dir(dir.join(path.parent().unwrap())).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("(my edit ")).expect("the person's version is kept as a copy");
+    assert_eq!(std::fs::read_to_string(copy.path()).unwrap(), typed);
+}
+
+// spec: ADDON-028, ADDON-023, ADDON-040
+#[test]
+fn addon_028_proposals_wait_while_the_source_folders_move_and_are_written_when_that_is_over() {
+    let (mut v, dir) = vault("paused");
+    let propose = layout_propose(None);
+    propose.set_grant(grant());
+    propose.set_paused(true);
+    propose.propose(&params(1)).unwrap();
+    propose.propose(&json!({"account": "a", "id": "w", "title": "W", "text": "x"})).unwrap();
+    let paused = propose.pump(&mut v, "addons");
+    assert!(paused.outcomes.is_empty() && !paused.idle, "nothing is refused and nothing is written");
+    assert_eq!(propose.waiting(), 2);
+    assert!(!dir.join("addons").exists());
+    propose.set_paused(false);
+    let (out, _) = frames(&propose, &mut v);
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(out.iter().all(|o| !matches!(o, Outcome::Refused { .. })), "{out:?}");
+}
+
+// spec: EXT-097, SYNC-013
+#[test]
+fn ext_097_the_downloads_wait_in_a_folder_outside_the_vault_that_is_empty_when_the_write_ends() {
+    let (mut v, dir) = vault("scratch");
+    let scratch = TestDir::new("ext-writer-scratch");
+    let gate = Arc::new(Gate::default());
+    let propose = layout_propose(Some(gate.clone() as Arc<dyn Fetch>));
+    propose.set_scratch(scratch.to_path_buf());
+    propose.set_grant(grant());
+    propose.propose(&params_with_file(1)).unwrap();
+    propose.pump(&mut v, "addons");
+    assert!(gate.entered(1, LIMIT));
+    gate.release(1);
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Layout { change: Change::New, .. }]), "{out:?}");
+    let left = std::fs::read_dir(&*scratch).unwrap().flatten().count();
+    assert_eq!(left, 0, "the folder of the write is removed");
+    assert!(dir.join("addons").is_dir());
 }

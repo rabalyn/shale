@@ -128,6 +128,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
   ("cafe" finds "Café"), and a space stays in the list when one of its rooms matches. **Esc** clears the field,
   and **/** jumps to it while you are not typing somewhere else. The Chat pane in the sidebar has the same
   field; a click there opens the room in the chat view.
+- **When the connection fails, it says why.** The line of the account reads "Sync problem: the room list could not be synced: …" followed by the reason the server or the library gave (for example the answer of the server), shortened to one line, with access tokens, passwords and the query part of addresses taken out. The add-on's own notes on it are in its log file (see [[Add-ons]], "What an add-on says when it fails").
 - The header shows the room, its topic, whether the connection is up to date, and what the device
   still needs to read old encrypted messages. The room list shows the beginning of each room's last
   message ("Encrypted message" while it cannot be read) and, after the name, when the room was last active:

@@ -53,11 +53,14 @@ pub fn interrupted(root: &Path) -> bool {
 
 impl Journal {
     /// Open the journal of the vault at `root` for a run. A journal an earlier run left is read: its partial copies
-    /// are removed and its finished steps are returned, and the journal starts again.
+    /// are removed and its finished steps are returned, and the run appends to it; only [`Journal::finish`] removes it, so a crash during
+    /// the repair is repaired again by the next start.
     pub fn open(root: &Path) -> io::Result<(Journal, Left)> {
         let path = journal_path(root);
         let mut left = Left::default();
-        if let Ok(text) = crate::fsutil::read_to_string(&path) {
+        if path.exists() {
+            // a journal that cannot be read stops the run and is kept as it is: what it names is never guessed (#1389)
+            let text = crate::fsutil::read_to_string(&path).map_err(|e| io::Error::other(format!("the journal of an interrupted move cannot be read ({e}): it is kept and nothing is moved")))?;
             for line in text.lines() {
                 if let Some(rel) = line.strip_prefix("tmp ") {
                     let abs = root.join(rel);
@@ -77,7 +80,8 @@ impl Journal {
                 }
             }
         }
-        let file = crate::fsutil::open_private_log(&path, false)?;
+        // the old lines stay: a second crash before the repair is done finds them again, and the journal is removed only when the run ended (#1389)
+        let file = crate::fsutil::open_private_log(&path, true)?;
         Ok((Journal { path, file: Some(file) }, left))
     }
 

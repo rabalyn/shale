@@ -71,6 +71,13 @@ pub struct Remote {
     pub modified: String,
 }
 
+/// One version of a page in its history: its number and who made it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub version: String,
+    pub modifier: String,
+}
+
 /// What the server says of an attachment of a page: its name and version (`<major>.<minor>`, which the server raises at every upload).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteAttachment {
@@ -416,6 +423,18 @@ impl Client {
         format!("{}/attachments/{}", self.page_url(page), encode(name))
     }
 
+    /// The versions of the page and who made them (`GET …/pages/WebHome/history`, XWIKI-003, #1388); a page that is not there has none. `number` is how many versions are asked for.
+    pub fn history(&mut self, host: &mut dyn Host, page: &PageRef, number: usize) -> Result<Vec<Revision>, Error> {
+        // (the server lists the newest first and in pages: `number` asks for at least that many)
+        let url = format!("{}/history?number={number}", self.page_url(page));
+        let r = self.send(host, "GET", &url, &[("Accept", "application/xml")], &Body::None)?;
+        match r.status {
+            404 => Ok(Vec::new()),
+            200 => history_of(&r.text()),
+            s => Err(err(Kind::Page, format!("{}: the history could not be read (status {s})", page.reference()))),
+        }
+    }
+
     /// The attachments of the page with their versions (`GET …/pages/WebHome/attachments`, XWIKI-064); a page that is not there has none.
     pub fn attachments(&mut self, host: &mut dyn Host, page: &PageRef) -> Result<Vec<RemoteAttachment>, Error> {
         let url = format!("{}/attachments", self.page_url(page));
@@ -560,6 +579,14 @@ pub fn remote_of(text: &str) -> Result<Remote, Error> {
     let field = |tag: &str| doc.root_element().children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(|t| t.trim().to_string());
     let version = field("version").filter(|v| !v.is_empty()).ok_or_else(|| err(Kind::Page, "the answer of the server has no version"))?;
     Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default() })
+}
+
+/// The versions an answer of `…/history` lists (`historySummary`), with who made each. An entry without a version is kept with an empty one, so that it
+/// explains nothing (`push::explained_by_us`, #1388) instead of being left out.
+pub fn history_of(text: &str) -> Result<Vec<Revision>, Error> {
+    let doc = crate::xml::parse(text).map_err(|e| err(Kind::Page, format!("the answer of the server could not be read ({e})")))?;
+    let field = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    Ok(doc.descendants().filter(|n| n.has_tag_name("historySummary")).map(|n| Revision { version: field(n, "version").unwrap_or_default(), modifier: field(n, "modifier").unwrap_or_default() }).collect())
 }
 
 /// The attachments an answer of `…/attachments` lists, with their versions.

@@ -103,7 +103,7 @@ fn refuse_read_only(path: &Path, existing: Option<&fs::Permissions>) -> io::Resu
 }
 
 /// An error naming `path` when it is a link (a symbolic link, on Windows also a junction).
-fn refuse_link_at(path: &Path) -> io::Result<()> {
+pub fn refuse_link_at(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if is_link(&m) => Err(named(path, io::Error::new(io::ErrorKind::PermissionDenied, "a link: Shale does not write through links in a vault"))),
         _ => Ok(()),
@@ -281,6 +281,11 @@ pub fn read_small(path: impl AsRef<Path>, limit: usize) -> Option<Vec<u8>> {
 pub fn open_read(path: impl AsRef<Path>) -> io::Result<File> {
     let path = path.as_ref();
     open_retrying(path).map_err(|e| named(path, e))
+}
+
+/// Open a file to add lines at its end; it is made when missing. What is there is never changed.
+pub fn open_append(path: &Path) -> io::Result<File> {
+    OpenOptions::new().create(true).append(true).open(path)
 }
 
 /// Flush a file this program did not write itself (a copy another library made, such as a

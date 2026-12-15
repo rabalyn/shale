@@ -55,7 +55,10 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
         return export::run(host, &run);
     }
     let mut client = Client::new(&p.sink, &cfg).with_output(&p.output);
-    let previous: State = files::read_state(&p.state);
+    let previous: State = match files::read_state(&p.state) {
+        Ok(state) => state,
+        Err(why) => return failed(SinkOutcome::Failed, why),
+    };
     let (out, error) = push::run(host, &mut client, &run, previous);
     // EXT-151: a note outside the home folder is said only when it was chosen
     let mut outside: Vec<String> = lay.outside.iter().filter(|k| only.as_ref().is_none_or(|o| o.contains(*k))).cloned().collect();

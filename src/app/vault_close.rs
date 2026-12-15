@@ -80,8 +80,7 @@ impl ShaleApp {
         self.tabbar.tabs.clear();
         self.tabbar.active = 0;
         self.panes.reset();
-        self.notes.clear();
-        self.drawings.clear();
+        self.clear_buffers();
         self.scenes = Default::default();
         self.status = Default::default();
         self.vault_cache = Default::default();
@@ -175,6 +174,19 @@ impl ShaleApp {
         self.calendar.vault_root = None;
         self.vault = None;
         self.vdata = Default::default();
+    }
+
+    /// "Close this vault (back to the start screen)" of the settings (VAULT-036): the buffers are saved as for any switch, and when one could not be
+    /// saved nothing is closed and the settings stay open (DATA-009). True: the vault is closed and the vault is no longer the one the window opens
+    /// at the next start.
+    pub(crate) fn close_vault_to_start(&mut self) -> bool {
+        if !self.prepare_vault_switch() {
+            return false;
+        }
+        self.drop_open_vault();
+        self.cfg.vault = None;
+        self.save_config();
+        true
     }
 
     pub(crate) fn close_vault(&mut self, path: &Path, remove: Remove) {

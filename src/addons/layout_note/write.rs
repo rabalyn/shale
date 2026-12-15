@@ -3,12 +3,18 @@
 //! they edited an owned part (EXT-098) and write the note below the add-on's account folder with the vault's checked
 //! paths. Runs on the background writer of the add-on's notes (EXT-118), which holds no `Vault`: it works on the vault's folder and
 //! hands the final text back, so the window keeps its index in step.
+//!
+//! The files of the sections that changed are fetched first, with no lock and with nothing written into the vault; then the vault's lock is
+//! taken, the note is found and read again, planned again on that text, the files are placed, the person's version is kept when they edited an
+//! owned part and the note is written, all in one hold (#1377). A note that changed meanwhile is merged as it is now, never as it was.
 
-use super::files::{self, Fetch, Target};
+use super::files::{self, Fetch, Fetched, Placed, Target};
 use super::find::{self, Index};
-use super::merge::{merge, plan, Options};
+use super::merge::{merge, plan, Options, Plan};
 use super::parse::Existing;
 use super::scalar::identity_text;
+use crate::addons::layout::Month;
+use crate::git::TreeGuard;
 use shale_source_protocol::{LayoutProposal, NoteLayout};
 use std::path::{Path, PathBuf};
 
@@ -26,6 +32,20 @@ pub struct Ctx<'a> {
     pub item: Option<(&'a str, &'a str)>,
     /// Scans the family's folder again, for an index that names a note that is gone (EXT-118); none: the entry is only dropped.
     pub rescan: Option<&'a dyn Fn() -> Index>,
+    /// Takes the vault's lock (SYNC-013) for the write: the note is read again, merged and written inside one hold, never during a download
+    /// (EXT-097, #1377). It may wait, and says why when it gives up (the writer's epoch is over).
+    pub hold: &'a dyn Fn() -> Result<TreeGuard, String>,
+    /// A folder of Shale outside the vault where the downloads wait for the lock (#1377); the write makes a folder of its own below it and removes it.
+    pub scratch: &'a Path,
+}
+
+/// How often the note is read and planned again when it changed, or needs a file that was not fetched, between the fetch and the write.
+const ROUNDS: usize = 3;
+
+/// A lock that is free, for the tests that write without a window (a test that wants a held lock builds its own).
+#[cfg(test)]
+pub fn free_hold() -> Result<TreeGuard, String> {
+    Ok(crate::git::TreeLock::default().hold())
 }
 
 /// What became of the note.
@@ -53,6 +73,103 @@ pub struct Written {
     pub text: Option<String>,
 }
 
+/// What the vault holds for the identity right now: the note and its text.
+struct Located {
+    path: Option<PathBuf>,
+    text: Option<String>,
+}
+
+/// Whether `text` carries the identity (a note that lost its front matter, or is another note now, does not).
+fn carries(layout: &NoteLayout, text: &str, identity: &[String]) -> bool {
+    find::identity_of(layout, &crate::markdown::front_matter_values(text)).is_some_and(|i| i == identity)
+}
+
+/// The note of `identity` as the vault holds it now. The note the index names is read, and it must still carry the identity: a note that is
+/// gone, lost its front matter or is another note now is forgotten, the family's folder is scanned once, and what the scan finds is the truth
+/// (EXT-118). A file that is not found is no reason to replace it: the new note gets a free name and the old file stays as it is (#1390).
+fn locate(layout: &NoteLayout, ctx: &Ctx, index: &mut Index, identity: &[String]) -> Result<Located, String> {
+    let mut rescanned = false;
+    loop {
+        let known = index.get(identity).cloned();
+        if let Some(p) = &known {
+            match crate::fsutil::read_to_string(p) {
+                Ok(text) if carries(layout, &text, identity) => return Ok(Located { path: Some(p.clone()), text: Some(text) }),
+                Ok(_) => index.forget(identity, p),
+                Err(_) if !p.is_file() => index.forget(identity, p),
+                Err(e) => return Err(format!("could not read {}: {e}", p.display())),
+            }
+        }
+        match (known.is_some() && !rescanned, ctx.rescan) {
+            (true, Some(scan)) => {
+                *index = scan();
+                rescanned = true;
+            }
+            _ => return Ok(Located { path: None, text: None }),
+        }
+    }
+}
+
+/// Keep `old`, the person's version of the note `note`, as a copy beside it (EXT-098). The caller holds the vault's lock.
+pub fn keep_copy(root: &Path, note: &Path, old: &str) -> Result<(), String> {
+    let copy = crate::git::numbered_name(note, &format!("my edit {}", crate::git::stamp_now()), |p| p.exists());
+    crate::fsutil::ensure_no_links(root, &copy).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))?;
+    crate::fsutil::create_new(&copy, old.as_bytes()).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))
+}
+
+/// The note as read, planned and placed.
+struct Prepared {
+    path: Option<PathBuf>,
+    old_text: Option<String>,
+    existing: Option<Existing>,
+    opts: Options,
+    plan: Plan,
+    place_abs: PathBuf,
+    dir: PathBuf,
+    rel_dir: String,
+}
+
+/// What one write works on.
+struct Job<'a> {
+    root: &'a Path,
+    ctx: &'a Ctx<'a>,
+    proposal: &'a LayoutProposal,
+    identity: Vec<String>,
+    month: Month,
+    folder_value: Option<String>,
+}
+
+fn prepare(job: &Job, found: Located) -> Result<Prepared, String> {
+    let Job { root, ctx, proposal, month, .. } = *job;
+    let folder_value = job.folder_value.as_deref();
+    let layout = ctx.layout;
+    let Located { path, text } = found;
+    // (a note that carries the identity but is no note of the layout is left as it is, never replaced, #1393)
+    let existing = match &text {
+        Some(t) => Some(Existing::parse(layout, t).ok_or_else(|| format!("{} carries the identity of this item but is not a note of the layout: it is left as it is", path.as_deref().unwrap_or(root).display()))?),
+        None => None,
+    };
+    // (a part after the first only appends its sections to the note the first part wrote: the note must be there)
+    if ctx.item.is_some() && path.is_none() {
+        return Err("a part after the first of a note needs the note its first part wrote".into());
+    }
+    let opts = Options { append: ctx.item.is_some(), ..Options::default() };
+    let plan = plan(layout, proposal, existing.as_ref(), &opts);
+    // the note's place comes first: its files folder is named like it (ADR-0058 §3)
+    let place_abs = match &path {
+        Some(p) => p.clone(),
+        None => root.join(find::new_path(root, ctx.account, month, &proposal.name, folder_value, files::longest_file(proposal))?),
+    };
+    let note_name = place_abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (dir, rel_dir) = find::files_dir(root, ctx.account, month, folder_value, &note_name);
+    Ok(Prepared { path, old_text: text, existing, opts, plan, place_abs, dir, rel_dir })
+}
+
+enum Attempt {
+    Done(Written),
+    /// The note changed since it was read, or needs a file that was not fetched: read it again.
+    Again,
+}
+
 /// Write the note of `proposal` (checked against the layout already). `index` finds the note of an item and learns the
 /// notes of this batch.
 pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposal) -> Result<Written, String> {
@@ -63,67 +180,72 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     };
     let month = find::parse_month(&proposal.month).ok_or("layout: the month is not YYYY-MM")?;
     let folder_value = layout.files_folder_key.as_deref().and_then(|k| proposal.keys.iter().find(|x| x.key == k)).and_then(|k| identity_text(&k.value));
-    // an index kept across batches may name a note that is gone or moved since (the person moved it, a retirement trashed it): the folder is
-    // scanned again, once, and what it finds is the truth (EXT-118)
-    let mut existing_path = index.get(&identity).cloned();
-    if let Some(gone) = existing_path.clone().filter(|p| !p.is_file()) {
-        index.forget(&identity, &gone);
-        if let Some(scan) = ctx.rescan {
-            *index = scan();
+    let job = Job { root, ctx, proposal, identity, month, folder_value };
+    let mut got = Fetched::new(ctx.scratch)?;
+    for _ in 0..ROUNDS {
+        // no lock: what the plan needs is downloaded (SYNC-013), and nothing is written into the vault
+        let found = locate(layout, ctx, index, &job.identity)?;
+        let p = prepare(&job, found)?;
+        if !p.plan.frozen {
+            let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
+            files::fetch(ctx.fetch, &target, proposal, &p.plan.fetch, &mut got)?;
         }
-        existing_path = index.get(&identity).cloned().filter(|p| p.is_file());
+        // the lock: the note is read again and planned on what it holds now
+        let guard = (ctx.hold)()?;
+        if let Attempt::Done(w) = commit(&guard, &job, index, &got)? {
+            return Ok(w);
+        }
     }
-    let old_text = match &existing_path {
-        Some(p) => Some(crate::fsutil::read_to_string(p).map_err(|e| format!("could not read {}: {e}", p.display()))?),
-        None => None,
-    };
-    let existing = old_text.as_deref().and_then(|t| Existing::parse(layout, t));
-    // (a part after the first only appends its sections to the note the first part wrote: the note must be there)
-    if ctx.item.is_some() && existing_path.is_none() {
-        return Err("a part after the first of a note needs the note its first part wrote".into());
-    }
-    let opts = Options { append: ctx.item.is_some(), ..Options::default() };
-    let plan = plan(layout, proposal, existing.as_ref(), &opts);
+    Err("the note changed again and again while its files were fetched: nothing was written, the next run tries again".into())
+}
+
+/// The part of [`write`] that holds the vault's lock (`_tree` is the proof): read again, plan again, place the files, keep the person's version,
+/// write the note.
+fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Result<Attempt, String> {
+    let Job { root, ctx, proposal, .. } = *job;
+    let layout = ctx.layout;
+    let found = locate(layout, ctx, index, &job.identity)?;
+    let p = prepare(job, found)?;
     let rel_of = |abs: &Path| abs.strip_prefix(root).map(Path::to_path_buf).map_err(|_| format!("{} is not in the vault", abs.display()));
-    if plan.frozen {
-        let path = rel_of(existing_path.as_deref().unwrap_or(root))?;
-        return Ok(Written { path, change: Change::Frozen, conflicts: 0, files_skipped: 0, text: None });
+    if p.plan.frozen {
+        let path = rel_of(p.path.as_deref().unwrap_or(root))?;
+        return Ok(Attempt::Done(Written { path, change: Change::Frozen, conflicts: 0, files_skipped: 0, text: None }));
     }
-    // the note's place comes first: its files folder is named like it (ADR-0058 §3)
-    let place_abs = match &existing_path {
-        Some(p) => p.clone(),
-        None => root.join(find::new_path(root, ctx.account, month, &proposal.name, folder_value.as_deref(), files::longest_file(proposal))?),
+    let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
+    let done = match files::place(&target, proposal, &p.plan.fetch, got)? {
+        Placed::Done(d) => d,
+        Placed::Missing => return Ok(Attempt::Again),
     };
-    let note_name = place_abs.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (dir, rel_dir) = find::files_dir(root, ctx.account, month, folder_value.as_deref(), &note_name);
-    let target = Target { root, dir: &dir, rel_dir: &rel_dir, max_bytes: ctx.max_file_bytes };
-    let done = files::run(ctx.fetch, &target, proposal, &plan.fetch)?;
     let (resolved, files_skipped) = (done.resolved, done.skipped);
-    let merged = merge(layout, proposal, existing.as_ref(), &resolved, &opts);
-    if old_text.as_deref() == Some(merged.text.as_str()) {
-        return Ok(Written { path: rel_of(&place_abs)?, change: Change::Unchanged, conflicts: 0, files_skipped, text: None });
+    let merged = merge(layout, proposal, p.existing.as_ref(), &resolved, &p.opts);
+    if p.old_text.as_deref() == Some(merged.text.as_str()) {
+        return Ok(Attempt::Done(Written { path: rel_of(&p.place_abs)?, change: Change::Unchanged, conflicts: 0, files_skipped, text: None }));
     }
-    let place_rel = rel_of(&place_abs)?;
-    // the person changed what the add-on owns: their version is kept as a copy (EXT-098)
+    let place_rel = rel_of(&p.place_abs)?;
     let mut conflicts = 0;
-    if let (Some(old), true) = (&old_text, merged.edited) {
-        let copy = crate::git::numbered_name(&place_abs, &format!("my edit {}", crate::git::stamp_now()), |p| p.exists());
-        crate::fsutil::ensure_no_links(root, &copy).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))?;
-        crate::fsutil::create_new(&copy, old.as_bytes()).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))?;
-        conflicts = 1;
+    if let Some(old) = &p.old_text {
+        // what is on disk right now is what was merged: a note saved since is read again, never replaced
+        if crate::fsutil::read_to_string(&p.place_abs).map_err(|e| format!("could not read {}: {e}", place_rel.display()))? != *old {
+            return Ok(Attempt::Again);
+        }
+        // the person changed what the add-on owns: their version is kept as a copy (EXT-098)
+        if merged.edited {
+            keep_copy(root, &p.place_abs, old)?;
+            conflicts = 1;
+        }
     }
     let abs = crate::vault::abs_checked_in(root, &place_rel).map_err(|e| format!("{}: {e}", place_rel.display()))?;
     // a note the add-on makes has `created:` and `modified:` when it is made (VAULT-069): from the source (the ticket's own `created:` and
     // `updated:`), else the month folder, else now; the add-on keeps owning the keys it names, the dates are the host's
     let mut text = merged.text;
-    let change = if old_text.is_some() {
+    let change = if p.old_text.is_some() {
         crate::fsutil::write_atomic_in(root, &abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         Change::Changed
     } else {
         if let Some(stamped) = crate::note_props::stamp(&place_rel, &text, None, crate::time::now()) {
             // the same proposal over the stamped note: its keys in the order of the layout and the fingerprint of what it owns now (`created:` may be
             // an owned key), so a later proposal that changes nothing makes the same text and writes nothing
-            text = Existing::parse(layout, &stamped).map_or(stamped.clone(), |e| merge(layout, proposal, Some(&e), &resolved, &opts).text);
+            text = Existing::parse(layout, &stamped).map_or(stamped.clone(), |e| merge(layout, proposal, Some(&e), &resolved, &p.opts).text);
         }
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
@@ -131,6 +253,6 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
         crate::fsutil::create_new(&abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         Change::New
     };
-    index.insert(identity, place_abs);
-    Ok(Written { path: place_rel, change, conflicts, files_skipped, text: Some(text) })
+    index.insert(job.identity.clone(), p.place_abs);
+    Ok(Attempt::Done(Written { path: place_rel, change, conflicts, files_skipped, text: Some(text) }))
 }

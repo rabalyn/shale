@@ -36,6 +36,17 @@ pub(crate) fn slow_answer(method: &str, took: Duration) -> Option<String> {
     (took >= SLOW_ANSWER).then(|| format!("the host took {} s to answer {method} of an add-on", took.as_secs()))
 }
 
+/// The params of a request as the add-on may be sent them: an optional field of a feature that the add-on did not negotiate is left out, so an
+/// add-on that does not know it gets the call it always got (EXT-004, EXT-289). Today the `pending` of `sync` (feature `sync-pending`).
+pub(crate) fn for_negotiated(method: &str, mut params: Value, negotiated: Option<&Negotiated>) -> Value {
+    if method == methods::SYNC && !negotiated.is_some_and(|n| n.has(feature::SYNC_PENDING)) {
+        if let Some(object) = params.as_object_mut() {
+            object.remove("pending");
+        }
+    }
+    params
+}
+
 /// The protocol versions the host lists: 1.0 always, and 1.1 and 1.2 beside it when it offers a feature of the chat additions (EXT-162), which count only
 /// when both sides negotiated 1.2 (`ChatSupport::of`). An add-on that has none of them negotiates exactly what it did before.
 fn versions_for(features: &[String]) -> Vec<ProtocolVersion> {
@@ -450,6 +461,7 @@ impl Supervisor {
     }
 
     fn send_request(&mut self, method: String, params: Value, reply: Reply) {
+        let params = for_negotiated(&method, params, lock(&self.shared.negotiated).as_ref());
         let id = self.take_id();
         if self.send(Message::request(id, &method, params)) {
             self.pending.insert(id, reply);

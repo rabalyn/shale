@@ -28,6 +28,7 @@ pub mod adapter;
 pub mod banner;
 pub mod folders;
 pub mod index;
+pub mod ledger;
 pub mod net;
 pub mod notify;
 pub mod panels;

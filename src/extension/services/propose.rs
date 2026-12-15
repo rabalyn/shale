@@ -25,12 +25,14 @@
 //! note that names another (a link, EXT-113) finds it when it was proposed first.
 
 use super::folders::AccountFolders;
+use super::ledger::{Key, Ledger};
 use super::writer::{Finished, LayoutSupport, Shared, Snapshot, Writer};
 use crate::addons::layout;
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::write::Change;
 use crate::addons::layout_note::{check as layout_check, find, link, Families};
 use crate::addons::path::{addon_path, check_relative};
+use crate::git::{TreeGuard, TreeLock};
 use crate::import::{self, Item, Options, Source};
 use crate::vault::Vault;
 use serde_json::Value;
@@ -124,8 +126,9 @@ struct State {
     held_key: Option<HeldKey>,
     /// The folders `held` wants to write into.
     held_folders: BTreeSet<String>,
-    /// The note each proposed id made, so the same id again replaces it.
-    written: HashMap<String, PathBuf>,
+    /// The note each proposed id made and the hash of the text the host left in it, so the same id again replaces it, and keeps the person's
+    /// version as a copy when the note is not what the host left (#1377).
+    written: HashMap<String, (PathBuf, String)>,
     /// The thread that writes the layout notes, once something was handed over.
     writer: Option<Writer>,
     /// Something was written since the last batch ended.
@@ -144,8 +147,14 @@ pub struct Propose {
     /// The manifest's `note_layout` and what the files of a proposal need; none: the add-on writes whole notes only.
     layout: Option<Arc<LayoutSupport>>,
     state: Mutex<State>,
+    /// The vault's lock of the window (SYNC-013): every note is written inside a hold of it (#1377).
+    tree: Mutex<TreeLock>,
+    /// The folder outside the vault where the downloads of a note wait for the lock (#1377).
+    scratch: Mutex<PathBuf>,
     /// The queue of the writer (EXT-118); it stays with the proposals while the writer thread is stopped and started again.
     shared: Arc<Shared>,
+    /// The proposals accepted and not written yet, on this computer (EXT-289, #1390); none in a test that does not look at it.
+    ledger: Mutex<Option<Arc<Ledger>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -189,7 +198,16 @@ impl Propose {
     pub fn build(extension: &str, folders: Arc<AccountFolders>, layout: Option<LayoutParts>) -> Result<Arc<Propose>, String> {
         check_relative(folders.own()).map_err(|r| format!("the folder of {extension}: {r}"))?;
         let layout = layout.map(|(families, fetch, max_file_bytes)| Arc::new(LayoutSupport { families, fetch, max_file_bytes }));
-        Ok(Arc::new(Propose { extension: extension.to_string(), folders, layout, state: Mutex::new(State::default()), shared: Arc::new(Shared::default()) }))
+        Ok(Arc::new(Propose {
+            extension: extension.to_string(),
+            folders,
+            layout,
+            state: Mutex::new(State::default()),
+            tree: Mutex::new(TreeLock::default()),
+            scratch: Mutex::new(std::env::temp_dir().join("shale-addon-scratch")),
+            shared: Arc::new(Shared::default()),
+            ledger: Mutex::new(None),
+        }))
     }
 
     /// [`Propose::new`] for an add-on whose manifest declares a `note_layout` (EXT-095): it may propose layout notes.
@@ -205,8 +223,47 @@ impl Propose {
     /// the person chose). Built for tests only, like [`Propose::new`].
     #[cfg(test)]
     pub fn with_families(extension: &str, folders: Arc<AccountFolders>, layouts: Vec<shale_source_protocol::NoteLayout>, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64) -> Result<Arc<Propose>, String> {
+        Propose::with_tree(extension, folders, layouts, fetch, max_file_bytes, TreeLock::default())
+    }
+
+    /// [`Propose::with_families`] with the vault's lock `tree` of the window, which a test holds to see that nothing is written meanwhile.
+    /// Built for tests only, like [`Propose::new`].
+    #[cfg(test)]
+    pub fn with_tree(extension: &str, folders: Arc<AccountFolders>, layouts: Vec<shale_source_protocol::NoteLayout>, fetch: Option<Arc<dyn Fetch>>, max_file_bytes: u64, tree: TreeLock) -> Result<Arc<Propose>, String> {
         let families = Families::new(layouts).ok_or("an add-on with a layout declares at least one family")?;
-        Propose::build(extension, folders, Some((families, fetch, max_file_bytes)))
+        let propose = Propose::build(extension, folders, Some((families, fetch, max_file_bytes)))?;
+        propose.set_tree(tree);
+        Ok(propose)
+    }
+
+    /// The source folders are being moved or were moved by a newer Shale: no note is written until it goes on (ADDON-028, #1389).
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.set_paused(paused);
+    }
+
+    /// The vault's lock of the window, which every note is written under (SYNC-013); until the window tells it, a lock of its own.
+    pub fn set_tree(&self, tree: TreeLock) {
+        *lock(&self.tree) = tree;
+    }
+
+    /// The ledger of the proposals accepted and not written yet (EXT-289): every proposal is recorded in it before `vault/propose` is answered, and
+    /// goes from it when its note was written. The app sets it before the first proposal; until then none is kept.
+    pub fn set_ledger(&self, ledger: Arc<Ledger>) {
+        *lock(&self.ledger) = Some(ledger);
+    }
+
+    /// The ledger, when there is one.
+    pub fn ledger(&self) -> Option<Arc<Ledger>> {
+        lock(&self.ledger).clone()
+    }
+
+    /// The folder outside the vault for the downloads of the notes (next to the spool); until the app tells it, one in the system's temporary folder.
+    pub fn set_scratch(&self, scratch: PathBuf) {
+        *lock(&self.scratch) = scratch;
+    }
+
+    fn tree(&self) -> TreeLock {
+        lock(&self.tree).clone()
     }
 
     /// The function a [`Dispatch`](super::Dispatch) routes `vault/propose` to.
@@ -226,10 +283,15 @@ impl Propose {
         if let Some(free) = p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
             check_relative(free).map_err(|r| invalid(format!("vault.folder: {r}")))?;
         }
-        let mut state = lock(&self.state);
-        if state.incoming.len() + state.held.len() + self.shared.outstanding() >= MAX_QUEUE {
+        if self.waiting() >= MAX_QUEUE {
             return Err(RpcError::new(INTERNAL_ERROR, "too many proposals wait to be written"));
         }
+        // the proposal is on disk before it is answered (EXT-289): when it cannot be recorded it is refused, with the reason in words, and the
+        // add-on keeps its sync point where it was; this is done outside the queue's lock, so the window never waits for the disk
+        if let Some(ledger) = self.ledger() {
+            ledger.accept(&Key::of(&p)).map_err(|why| RpcError::new(INTERNAL_ERROR, why))?;
+        }
+        let mut state = lock(&self.state);
         let status = if !state.grant.folders.is_empty() { ProposeStatus::Queued } else { ProposeStatus::Waiting };
         state.incoming.push_back(p);
         Ok(VaultProposed { status, conflicts: 0, files_skipped: 0 })
@@ -379,9 +441,15 @@ impl Propose {
                     to_writer.push(p);
                 } else if whole > 0 && start.elapsed() >= whole_budget {
                     rest.push_back(p);
-                } else {
-                    outcomes.push(self.write_whole(vault, addons_folder, &grant, &p));
+                } else if self.shared.paused() {
+                    // the source folders are being moved (ADDON-028): the note waits, it is not refused (#1389)
+                    rest.push_back(p);
+                } else if let Some(tree) = self.tree().try_hold() {
+                    outcomes.push(self.write_whole(vault, addons_folder, &grant, &p, &tree));
                     whole += 1;
+                } else {
+                    // the vault's lock is held (a sync, a save): the window never waits for it, the note waits for the next frame (#1377)
+                    rest.push_back(p);
                 }
             }
             let mut s = lock(&self.state);
@@ -398,7 +466,15 @@ impl Propose {
             // the writer starts with the first proposal handed over, and again after the vault was closed and opened (EXT-118)
             let mut s = lock(&self.state);
             if s.writer.is_none() && self.shared.has_work() {
-                let snapshot = Snapshot { root: vault.root.clone(), addons_folder: addons_folder.to_string(), folders: Arc::clone(&self.folders), layout: self.layout.clone() };
+                let snapshot = Snapshot {
+                    root: vault.root.clone(),
+                    addons_folder: addons_folder.to_string(),
+                    folders: Arc::clone(&self.folders),
+                    layout: self.layout.clone(),
+                    tree: self.tree(),
+                    scratch: lock(&self.scratch).clone(),
+                    ledger: self.ledger(),
+                };
                 s.writer = Some(Writer::start(&self.shared, snapshot));
             }
         }
@@ -425,6 +501,13 @@ impl Propose {
         s.wrote |= outcomes.iter().any(|o| !matches!(o, Outcome::Refused { .. }));
         let idle = s.incoming.iter().all(|p| self.target(addons_folder, p).is_some_and(|f| !grant.covers(&f))) && self.shared.outstanding() == 0;
         let batch_done = idle && std::mem::take(&mut s.wrote);
+        drop(s);
+        // nothing waits: the ledger's dead lines are written away (EXT-289)
+        if idle {
+            if let Some(ledger) = self.ledger() {
+                ledger.compact();
+            }
+        }
         Pumped { outcomes, batch_done, idle }
     }
 
@@ -453,6 +536,12 @@ impl Propose {
         self.shared.wait_for_progress(limit);
     }
 
+    /// Waits until the writer stands at the vault's lock (`true`) or has finished a note without it (`false`); tests only.
+    #[cfg(test)]
+    pub fn wait_for_the_lock_or_a_note(&self, limit: Duration) -> bool {
+        self.shared.wait_for_the_lock_or_a_note(limit)
+    }
+
     /// The writer makes its indexes again for the next note, as after a pause (a test of EXT-118).
     #[cfg(test)]
     pub fn expire_indexes(&self) {
@@ -466,19 +555,24 @@ impl Propose {
     }
 
     /// One whole note, written here (EXT-057): a replacement of the note the same id made before, or a new note by the import pipeline.
-    fn write_whole(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose) -> Outcome {
+    fn write_whole(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, tree: &TreeGuard) -> Outcome {
         let key = format!("{}\u{1f}{}", p.account, p.id);
         let known = lock(&self.state).written.get(&key).cloned();
-        match self.write(vault, addons_folder, grant, p, known) {
-            Ok((path, replaced)) => {
-                lock(&self.state).written.insert(key, path.clone());
+        let outcome = match self.write(vault, addons_folder, grant, p, known, tree) {
+            Ok((path, replaced, left)) => {
+                lock(&self.state).written.insert(key, (path.clone(), left));
                 Outcome::Written { id: p.id.clone(), path, replaced }
             }
             Err(why) => Outcome::Refused { id: p.id.clone(), why },
+        };
+        // a written note leaves the ledger; a refused one stays in it (EXT-289)
+        if let Some(ledger) = self.ledger() {
+            ledger.settle(&Key::of(p), matches!(outcome, Outcome::Written { .. }));
         }
+        outcome
     }
 
-    fn write(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, known: Option<PathBuf>) -> Result<(PathBuf, bool), String> {
+    fn write(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, known: Option<(PathBuf, String)>, _tree: &TreeGuard) -> Result<(PathBuf, bool, String), String> {
         let free = p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
         let setting = "Add-on folder";
         let root = vault.root.clone();
@@ -499,15 +593,32 @@ impl Propose {
         let front = import::front(&[("imported", day_text(crate::time::now())), ("source", import::yaml(&self.extension)), ("source_id", import::yaml(&p.id))], &tags);
         let text = format!("{front}\n# {}\n\n{}\n", p.title.trim(), p.text.trim_end());
         // the person may have deleted it: then it is written as a new note
-        if let Some(rel) = known.filter(|rel| root.join(rel).is_file()) {
-            return vault.edit_note(&rel, |_| Some(text.clone())).map(|_| (rel, true)).map_err(|e| format!("could not replace the note: {e}"));
+        if let Some((rel, mine)) = known.filter(|(rel, _)| root.join(rel).is_file()) {
+            // a note that is not what the host left in it was edited: the person's version is kept as a copy first (EXT-098, #1377)
+            let note = root.join(&rel);
+            let mut kept = Ok(());
+            let edited = vault.edit_note(&rel, |old| {
+                if crate::digest::sha256_hex(old.as_bytes()) != mine {
+                    kept = crate::addons::layout_note::write::keep_copy(&root, &note, old);
+                }
+                kept.is_ok().then(|| text.clone())
+            });
+            return match (kept, edited) {
+                (Err(why), _) => Err(why),
+                (Ok(()), Ok(_)) => Ok((rel, true, crate::digest::sha256_hex(text.as_bytes()))),
+                (Ok(()), Err(e)) => Err(format!("could not replace the note: {e}")),
+            };
         }
         let title = import::safe_title(&format!("{} {}", day_text(utc), p.title.trim()));
         let item = Item { source: Source::Markdown { name: format!("{title}.md"), text, lift: false }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None };
         let options = Options { folder: notes, addons_folder: addons_folder.to_string(), ..Default::default() };
         let done = import::import(vault, &[item], &options);
         match done.notes.into_iter().next() {
-            Some(path) => Ok((path, false)),
+            Some(path) => {
+                // what the import left on disk is what the next proposal compares with (the import may add properties of its own)
+                let on_disk = crate::fsutil::read_to_string(root.join(&path)).map(|t| crate::digest::sha256_hex(t.as_bytes())).unwrap_or_default();
+                Ok((path, false, on_disk))
+            }
             None => Err(done.errors.join("; ")),
         }
     }

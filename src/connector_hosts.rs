@@ -43,8 +43,43 @@ fn file() -> Option<PathBuf> {
     crate::userdirs::config_dir().map(|d| d.join("shale").join("connector-hosts.json"))
 }
 
+/// What the file holds, or why it does not give a list (#1370).
+enum Stored {
+    /// The lists (none when there is no file).
+    Lists(Lists),
+    /// The file is there and does not parse: it can be set aside, and a new one written.
+    Damaged(String),
+    /// The file cannot be read or is over [`MAX_FILE_BYTES`]: it is left alone.
+    Unusable(String),
+}
+
+fn read_file(path: &Path) -> Stored {
+    use std::io::Read;
+    let file = match crate::fsutil::open_read(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Stored::Lists(Lists::default()),
+        Err(e) => return Stored::Unusable(format!("{} cannot be read: {e}", path.display())),
+    };
+    let mut bytes = Vec::new();
+    // (a file that big is not read whole into memory)
+    if let Err(e) = file.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes) {
+        return Stored::Unusable(format!("{} cannot be read: {e}", path.display()));
+    }
+    if bytes.len() > MAX_FILE_BYTES {
+        return Stored::Unusable(format!("{} is over {MAX_FILE_BYTES} bytes", path.display()));
+    }
+    match serde_json::from_slice::<Lists>(&bytes) {
+        Ok(lists) => Stored::Lists(lists),
+        Err(e) => Stored::Damaged(format!("{} is damaged: {e}", path.display())),
+    }
+}
+
+/// The lists for reading: a file that is damaged or cannot be read gives no approvals (the cautious answer), and nothing is renamed or written here.
 fn load(path: &Path) -> Lists {
-    crate::fsutil::read_small_to_string(path, MAX_FILE_BYTES).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    match read_file(path) {
+        Stored::Lists(lists) => lists,
+        Stored::Damaged(_) | Stored::Unusable(_) => Lists::default(),
+    }
 }
 
 /// Change the lists under a lock (two answers at once do not lose one) and write them back.
@@ -52,14 +87,29 @@ fn update(change: impl FnOnce(&mut Lists)) -> Result<(), String> {
     static WRITING: Mutex<()> = Mutex::new(());
     let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let path = file().ok_or("there is no settings folder on this computer")?;
-    let mut lists = load(&path);
+    update_at(&path, change)
+}
+
+/// [`update`] for the file `path`. A file that does not exist is an empty list. A file that does not parse is kept as `connector-hosts.json.broken-<date>` before
+/// the new one is written (the answers of the person are not thrown away); a file that cannot be read, is too big or cannot be set aside is left alone and the
+/// error names it (#1370).
+fn update_at(path: &Path, change: impl FnOnce(&mut Lists)) -> Result<(), String> {
+    let mut lists = match read_file(path) {
+        Stored::Lists(lists) => lists,
+        Stored::Unusable(why) => return Err(format!("the list of servers is left as it is: {why}")),
+        Stored::Damaged(why) => {
+            let kept = crate::fsutil::broken_name(path);
+            crate::fsutil::rename_noreplace(path, &kept).map_err(|e| format!("the list of servers is left as it is: {why}, and it could not be set aside ({e})"))?;
+            Lists::default()
+        }
+    };
     change(&mut lists);
     lists.redirects.retain(|_, hosts| !hosts.is_empty());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("could not save the list of servers: {e}"))?;
     }
     let text = serde_json::to_string_pretty(&lists).map_err(|e| e.to_string())?;
-    crate::fsutil::write_atomic_private(&path, text.as_bytes()).map_err(|e| format!("could not save the list of servers: {e}"))
+    crate::fsutil::write_atomic_private(path, text.as_bytes()).map_err(|e| format!("could not save the list of servers: {e}"))
 }
 
 /// The entry of the list for a server: `host`, or `host:port` when the port is not 443 (`Grant::entry` reads it back).
@@ -271,6 +321,50 @@ mod tests {
         // the list of a connector that moved is forgotten
         forget(key).unwrap();
         assert!(approved(key).is_empty() && !all().iter().any(|(k, _)| k == key), "an empty list leaves no entry");
+    }
+
+    fn add_host(lists: &mut Lists) {
+        lists.redirects.entry("k.example".into()).or_default().push("cdn.example.net".into());
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_a_damaged_list_is_set_aside_by_an_update_and_a_plain_read_changes_nothing() {
+        let dir = test_dir::TestDir::new("connector-hosts-damaged");
+        let path = dir.join("connector-hosts.json");
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert!(load(&path).redirects.is_empty(), "a read of a damaged file gives no approvals");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ not json", "and renames nothing");
+        update_at(&path, add_host).unwrap();
+        assert_eq!(load(&path).redirects["k.example"], ["cdn.example.net"]);
+        let kept: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("connector-hosts.json.broken-")).collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), b"{ not json", "the old bytes are kept");
+    }
+
+    // spec: SEC-066
+    #[test]
+    fn sec_066_a_list_that_cannot_be_read_or_is_too_big_is_left_alone_and_the_update_says_so() {
+        let dir = test_dir::TestDir::new("connector-hosts-unusable");
+        // too big
+        let big = dir.join("big.json");
+        let bytes = vec![b' '; MAX_FILE_BYTES + 1];
+        std::fs::write(&big, &bytes).unwrap();
+        let why = update_at(&big, add_host).unwrap_err();
+        assert!(why.contains("big.json") && why.contains("over"), "{why}");
+        assert_eq!(std::fs::read(&big).unwrap(), bytes, "the old bytes are still there");
+        assert!(load(&big).redirects.is_empty());
+        // unreadable: a folder where the file should be (portable; a file with no permission reads fine for root)
+        let folder = dir.join("folder.json");
+        std::fs::create_dir_all(folder.join("inside")).unwrap();
+        let why = update_at(&folder, add_host).unwrap_err();
+        assert!(why.contains("folder.json"), "{why}");
+        assert!(folder.join("inside").is_dir(), "left alone");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing was set aside");
+        // no file: an empty list, and the update makes it
+        let fresh = dir.join("sub").join("connector-hosts.json");
+        update_at(&fresh, add_host).unwrap();
+        assert_eq!(load(&fresh).redirects.len(), 1);
     }
 
     fn ask(with_body: bool) -> HttpError {
