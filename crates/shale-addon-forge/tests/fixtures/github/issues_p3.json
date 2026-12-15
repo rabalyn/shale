@@ -25,7 +25,7 @@
   "closed_at": null,
   "html_url": "https://github.com/labowner/forge-lab/issues/5",
   "repository_url": "https://api.github.com/repos/labowner/forge-lab",
-  "body": "Trojan \u2066source\u2069 \u202e reversed \u202c text^G",
+  "body": "Trojan \u2066source\u2069 \u202e reversed \u202c text\u0007",
   "reactions": {
    "total_count": 0,
    "+1": 0,

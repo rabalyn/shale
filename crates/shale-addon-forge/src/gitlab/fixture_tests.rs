@@ -40,6 +40,7 @@ fn frg_170_the_detector_finds_token_shaped_strings_and_lets_words_urls_and_shas_
     assert!(!token_shaped("id", "81c708a5b8cee4a123da89ccea5a3cd50c1a0071"), "a commit's id is no token");
 }
 
+// spec: FRG-179
 #[test]
 fn frg_170_the_fixtures_are_recorded_json_with_no_token_cookie_address_account_name_or_person() {
     let mut files = Vec::new();
@@ -85,6 +86,7 @@ fn frg_170_the_fixtures_are_recorded_json_with_no_token_cookie_address_account_n
     }
 }
 
+// spec: FRG-179
 #[test]
 fn frg_170_the_fixtures_hold_the_hostile_items_and_the_big_body_of_the_lab_project() {
     let load = |name: &str| -> Vec<Value> { serde_json::from_str(&fs::read_to_string(dir().join(name)).unwrap()).unwrap() };

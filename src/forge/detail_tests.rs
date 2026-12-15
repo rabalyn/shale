@@ -22,7 +22,7 @@ const URL_1: &str = "https://git.home.example.test/ada/shale/issues/1";
 #[test]
 fn frg_135_the_detail_shows_title_state_labels_people_milestone_and_the_body_in_markdown() {
     let h = open(ItemKind::Issue, "1");
-    for shown in ["Milestone 0.9.0", "opened by bo 1 day ago", "The body of 1.", "a list item", "Steps", "open the list", "press j", "Comment 1 on 1.", "2 comments", "Open in browser", "Copy link", "Copy as Markdown link", "Follow"] {
+    for shown in ["Milestone 0.9.0", "opened by bo 1 day ago", "The body of 1.", "a list item", "Steps", "open the list", "press j", "Comment 1 on 1.", "2 comments", "Open in browser", "Copy link", "Copy as Markdown link"] {
         assert!(h.has(shown), "{shown} is painted: {:?}", h.text);
     }
     assert!(h.has("addons") && h.has("search"), "the labels are chips");
@@ -42,15 +42,16 @@ fn frg_135_a_pull_request_has_one_ci_chip_per_check_in_words_and_its_branch() {
 
 // spec: FRG-135
 #[test]
-fn frg_135_the_buttons_open_in_the_browser_copy_the_link_copy_a_markdown_link_and_follow() {
+fn frg_135_the_buttons_open_in_the_browser_copy_the_link_and_copy_a_markdown_link_and_there_is_no_follow_yet() {
     let mut h = open(ItemKind::Issue, "1");
     assert_eq!(h.click("forge:open-browser"), [Ask::OpenUrl(URL_1.into())], "the address passed check_url");
     h.click("forge:copy-link");
     assert_eq!(h.copied.as_deref(), Some(URL_1));
     h.click("forge:copy-md-link");
-    assert_eq!(h.copied.as_deref(), Some(format!("[ada/shale#1 Add-on search finds note-backed items (1)]({URL_1})").as_str()));
-    let key = ItemKey { r: h.r.clone().unwrap(), id: "1".into() };
-    assert_eq!(h.click("forge:follow"), [Ask::Follow(key)], "Follow only asks: the note is written by another part");
+    // the fake's title of item 1 is TITLES[1 % 6]; the link is that of the open item (the address is URL_1 too)
+    assert_eq!(h.copied.as_deref(), Some(format!("[ada/shale#1 Held writes survive a restart (1)]({URL_1})").as_str()));
+    // decision: Follow is hidden until #1336 delivers the note per item (FRG-203): no button, no toast
+    assert!(h.rect("forge:follow").is_none() && !h.has("Follow"), "{:?}", h.text);
 }
 
 // spec: FRG-136

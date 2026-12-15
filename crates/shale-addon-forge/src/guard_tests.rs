@@ -64,7 +64,7 @@ fn frg_002_the_crate_has_no_http_client_no_socket_no_program_and_no_file_and_its
     assert!(caps.is_empty() || caps.values().all(|v| v.as_bool() == Some(false)), "no capability, above all no network: {caps:?}");
     let cargo: toml::Table = fs::read_to_string(root().join("Cargo.toml")).unwrap().parse().unwrap();
     let deps: Vec<&str> = cargo["dependencies"].as_table().unwrap().keys().map(String::as_str).collect();
-    assert_eq!(deps, ["base64", "serde_json", "shale-addon-sdk", "shale-source-protocol"], "no HTTP crate");
+    assert_eq!(deps, ["base64", "serde", "serde_json", "shale-addon-sdk", "shale-source-protocol"], "no HTTP crate");
 }
 
 #[test]

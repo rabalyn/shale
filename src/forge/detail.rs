@@ -139,9 +139,7 @@ fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, a
         st.rects.push(("forge:copy-link".into(), copy.rect));
         let md = ui.add_enabled(checked.is_ok(), egui::Button::new(crate::i18n::tr("forge-copy-md-link")));
         st.rects.push(("forge:copy-md-link".into(), md.rect));
-        // Following writes a note in the vault; that is another lane's (FRG-200): the button asks, the window says it is not there yet
-        let follow = ui.button(crate::i18n::tr("forge-follow"));
-        st.rects.push(("forge:follow".into(), follow.rect));
+        // no Follow button until #1336 writes the note (FRG-203): a button that only shows a toast is not shown
         if let Ok(u) = &checked {
             if open.clicked() {
                 asks.push(Ask::OpenUrl(u.clone()));
@@ -152,9 +150,6 @@ fn buttons(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, data: &DetailData, a
             if md.clicked() {
                 ui.ctx().copy_text(markdown_link(&link_label(&key.r, &data.detail), u));
             }
-        }
-        if follow.clicked() {
-            asks.push(Ask::Follow(key.clone()));
         }
     });
 }
