@@ -170,10 +170,13 @@ fn zam_047_a_damaged_state_file_is_kept_beside_it_and_never_read_as_empty_and_wr
     std::fs::write(&retired, b"{ not json").unwrap();
     assert!(check::<Retired>(&retired, false).unwrap_err().contains("left as it is"));
     assert_eq!(std::fs::read(&retired).unwrap(), b"{ not json");
-    // a save over a damaged file keeps it too, and works once it is aside
-    assert!(Retired::default().save(&retired).is_err() && broken(dir.path()) == 3);
-    Retired::default().save(&retired).unwrap();
-    assert!(check::<Retired>(&retired, false).is_ok());
+    // a save of the retired ids over a damaged file does not set it aside either: the next run would fetch the deleted tickets again
+    assert!(Retired::default().save(&retired).is_err() && broken(dir.path()) == 2);
+    assert_eq!(std::fs::read(&retired).unwrap(), b"{ not json");
+    // the others are set aside by a save, and the next save works
+    std::fs::write(&path, b"{ not json").unwrap();
+    assert!(AccountState::default().save(&path).is_err() && broken(dir.path()) == 3);
+    AccountState::default().save(&path).unwrap();
 }
 
 // spec: ZAM-047, ZAM-031

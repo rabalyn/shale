@@ -153,10 +153,10 @@ pub fn check<T: DeserializeOwned>(path: &Path, set_aside: bool) -> Result<(), St
 }
 
 /// Written whole through a temporary file and renamed, so a stop never leaves half a file. A file that is there and cannot be read or does not parse is
-/// never replaced silently: see [`check`].
-fn save<T: Serialize + DeserializeOwned>(path: &Path, value: &T, what: &str) -> Result<(), String> {
+/// never replaced silently: see [`check`] (`set_aside`: false for the retired ids, which stay where they are).
+fn save<T: Serialize + DeserializeOwned>(path: &Path, value: &T, what: &str, set_aside: bool) -> Result<(), String> {
     let fail = |e: &dyn std::fmt::Display| format!("could not save {what} {}: {e}", path.display());
-    check::<T>(path, true).map_err(|e| fail(&e))?;
+    check::<T>(path, set_aside).map_err(|e| fail(&e))?;
     let mut value = serde_json::to_value(value).map_err(|e| fail(&e))?;
     value["version"] = CURRENT.into();
     let bytes = serde_json::to_vec_pretty(&value).map_err(|e| fail(&e))?;
@@ -210,7 +210,7 @@ pub fn path_for_run(dir: &Path, account: &str, vault: &str) -> PathBuf {
     let new = path_of(dir, account, vault);
     let old = old_path_of(dir, account, vault);
     if !new.exists() && old.is_file() {
-        let _ = save(&new, &load::<AccountState>(&old), "the sync state");
+        let _ = save(&new, &load::<AccountState>(&old), "the sync state", true);
     }
     new
 }
@@ -273,7 +273,7 @@ impl AccountState {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        save(path, self, "the sync state")
+        save(path, self, "the sync state", true)
     }
 }
 
@@ -283,7 +283,7 @@ impl Retired {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        save(path, self, "the retired tickets")
+        save(path, self, "the retired tickets", false)
     }
 }
 
@@ -293,7 +293,7 @@ impl PeopleStore {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        save(path, self, "the people of the tickets")
+        save(path, self, "the people of the tickets", true)
     }
 }
 
