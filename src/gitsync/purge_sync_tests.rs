@@ -268,11 +268,11 @@ fn a_device_whose_commit_cannot_be_replayed_merges_and_keeps_the_new_notes_and_t
     write(&d.a, "Shared.md", "shared by a\n");
     d.env.sync(&d.a);
     d.env.sync(&d.b);
-    // b edits the very message a deleted, in a commit of its own: replaying it onto the rewrite conflicts
-    write(&d.b, NOTE, &read(&d.b, NOTE).replace(SECRET, &format!("{SECRET} (b's edit)")));
+    // b deletes the very note a changes (a purge rewrites it), in a commit of its own: replaying it onto the rewrite conflicts (modify/delete), so the rebase cannot be done
+    fs::remove_file(d.b.join(NOTE)).unwrap();
     write(&d.b, "Own.md", "b's own note\n");
     d.env.git(&d.b, &["add", "-A"]);
-    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b edits the secret"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b deletes the chat note"]);
     let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
     run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
     // a goes on after the purge: a new note and an edit of a note b has not changed
