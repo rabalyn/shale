@@ -638,6 +638,86 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
     Err(named(target, io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name")))
 }
 
+/// Give the new file `new` the extended attributes of the file at `old` (Linux, macOS): the tags and comments a file manager keeps, a
+/// quarantine mark, and on Linux the POSIX access lists, which live in attributes (`system.posix_acl_access`). Every attribute alone is
+/// best effort: one that cannot be read or set (a file system without them, a name only root may set) is skipped and the save goes on.
+/// Not copied, and said in the spec (DATA-018): the owner and group, the access lists of macOS and Windows, Windows' alternate data
+/// streams, and the hard links of the old file, which keep the old text.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn copy_attributes(old: &Path, new: &File) {
+    use std::ffi::{c_char, c_void, CString};
+    use std::os::unix::io::AsRawFd;
+    fn list(fd: i32, buf: *mut c_char, len: usize) -> isize {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `buf` is null with length 0 or points to `len` writable bytes.
+            unsafe { libc::flistxattr(fd, buf, len) }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: as above; the last argument is the options (none).
+            unsafe { libc::flistxattr(fd, buf, len, 0) }
+        }
+    }
+    fn get(fd: i32, name: &CString, buf: *mut c_void, len: usize) -> isize {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `name` is a NUL-terminated string; `buf` is null with length 0 or points to `len` writable bytes.
+            unsafe { libc::fgetxattr(fd, name.as_ptr(), buf, len) }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: as above; position 0, options none.
+            unsafe { libc::fgetxattr(fd, name.as_ptr(), buf, len, 0, 0) }
+        }
+    }
+    fn set(fd: i32, name: &CString, value: &[u8]) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `name` is a NUL-terminated string and `value` points to `value.len()` readable bytes.
+            unsafe { libc::fsetxattr(fd, name.as_ptr(), value.as_ptr() as *const c_void, value.len(), 0) == 0 }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: as above; position 0, options none.
+            unsafe { libc::fsetxattr(fd, name.as_ptr(), value.as_ptr() as *const c_void, value.len(), 0, 0) == 0 }
+        }
+    }
+    let Ok(from) = File::open(old) else { return };
+    let (a, b) = (from.as_raw_fd(), new.as_raw_fd());
+    let size = list(a, std::ptr::null_mut(), 0);
+    if size <= 0 {
+        return;
+    }
+    let mut names = vec![0u8; size as usize];
+    let got = list(a, names.as_mut_ptr() as *mut c_char, names.len());
+    if got <= 0 {
+        return;
+    }
+    names.truncate(got as usize);
+    for name in names.split(|&c| c == 0).filter(|n| !n.is_empty()) {
+        let Ok(name) = CString::new(name) else { continue };
+        let len = get(a, &name, std::ptr::null_mut(), 0);
+        if len < 0 {
+            continue;
+        }
+        let mut value = vec![0u8; len as usize];
+        let len = get(a, &name, value.as_mut_ptr() as *mut c_void, value.len());
+        if len < 0 {
+            continue;
+        }
+        value.truncate(len as usize);
+        // an attribute that cannot be set is skipped
+        let _ = set(b, &name, &value);
+    }
+}
+
+/// No extended attributes to carry over here (Windows keeps what `ReplaceFileW` keeps, where that is used; see DATA-018).
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn copy_attributes(old: &Path, new: &File) {
+    let _ = (old, new);
+}
+
 /// The folder a path is in; `.` for a bare file name.
 #[cfg(unix)]
 fn dir_of(p: &Path) -> &Path {
@@ -677,7 +757,7 @@ fn new_file_mode(dir: &Path) -> u32 {
 }
 
 /// Write a temporary file with `fill`, and make it durable (data synced) with the right permissions.
-fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, durable: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
+fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: Option<&Path>, durable: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
     let (mut f, tmp) = make_temp(target, perms)?;
     let guard = TempGuard(Some(tmp.clone()));
     hit!(Write).map_err(|e| named(target, e))?;
@@ -688,6 +768,12 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, durab
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         let _ = f.set_len(len / 2);
         return Err(named(target, e));
+    }
+    // what belongs to the old file besides its text (tags, access lists) goes along where the system allows; never a reason to fail a save
+    if let Some(old) = old {
+        if hit!(CopyAttrs).is_ok() {
+            copy_attributes(old, &f);
+        }
     }
     hit!(SetMode).map_err(|e| named(target, e))?;
     #[cfg(unix)]
@@ -757,7 +843,7 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, fill: impl Fn
         Ok(m) => Some(m.permissions()),
         Err(_) => None,
     };
-    let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), true, fill)?;
+    let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, fill)?;
     rename_replace(&tmp, &target).map_err(|e| named(path, e))?;
     guard.disarm();
     sync_dir(target.parent().unwrap_or(Path::new(".")));
@@ -815,7 +901,7 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
         Ok(m) => Some(m.permissions()),
         Err(_) => None,
     };
-    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), true, |f| f.write_all(bytes))?;
+    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, |f| f.write_all(bytes))?;
     let dir = path.parent().unwrap_or(Path::new(""));
     let Some(want) = expected else {
         // there was no file: the rename that never replaces decides, so nothing of another program can be replaced
@@ -998,7 +1084,7 @@ fn create_new_with(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::P
     if fs::symlink_metadata(path).is_ok() {
         return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, "the file exists")));
     }
-    let (_guard, tmp) = write_temp(path, perms, keep, durable, fill)?;
+    let (_guard, tmp) = write_temp(path, perms, keep, None, durable, fill)?;
     // the guard removes the temporary name whether the move worked (it is gone then) or not
     rename_noreplace(&tmp, path).map_err(|e| named(path, e))?;
     if durable {

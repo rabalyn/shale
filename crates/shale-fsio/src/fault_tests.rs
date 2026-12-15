@@ -448,3 +448,49 @@ fn data_004_a_crash_before_the_mode_is_set_leaves_a_temporary_file_that_others_c
     drop(armed);
     assert!(!d.join("copy2.txt").exists());
 }
+
+/// Set the extended attribute `name` of `p`; false where this system or file system has none.
+#[cfg(target_os = "linux")]
+fn set_xattr(p: &Path, name: &str, value: &[u8]) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let (path, name) = (CString::new(p.as_os_str().as_bytes()).unwrap(), CString::new(name).unwrap());
+    // SAFETY: both are NUL-terminated strings and the value is `value.len()` readable bytes.
+    unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), value.as_ptr() as *const libc::c_void, value.len(), 0) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+fn get_xattr(p: &Path, name: &str) -> Option<Vec<u8>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let (path, name) = (CString::new(p.as_os_str().as_bytes()).unwrap(), CString::new(name).unwrap());
+    let mut buf = vec![0u8; 256];
+    // SAFETY: both are NUL-terminated strings and `buf` is 256 writable bytes.
+    let n = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+    (n >= 0).then(|| buf[..n as usize].to_vec())
+}
+
+// spec: DATA-018, DATA-016
+#[cfg(target_os = "linux")]
+#[test]
+fn data_018_the_extended_attributes_of_the_old_file_go_to_the_new_one_and_a_failure_to_copy_them_does_not_fail_the_save() {
+    let d = quiet_dir("xattr");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    if !set_xattr(&p, "user.shale.test", b"a tag") {
+        return; // this file system keeps no user attributes
+    }
+    write_atomic(&p, NEW).unwrap();
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(get_xattr(&p, "user.shale.test").as_deref(), Some(&b"a tag"[..]), "the tag is kept");
+    // the copy fails: the text is saved all the same, without the tag
+    let armed = fault::arm(Step::CopyAttrs, 0, Fault::Error);
+    write_atomic(&p, OLD).unwrap();
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    assert_eq!(get_xattr(&p, "user.shale.test"), None);
+    // the checked save keeps it too
+    assert!(set_xattr(&p, "user.shale.test", b"again"));
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    assert_eq!(get_xattr(&p, "user.shale.test").as_deref(), Some(&b"again"[..]));
+}
