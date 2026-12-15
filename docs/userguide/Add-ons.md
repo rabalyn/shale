@@ -178,7 +178,7 @@ and the notes of the vault stay plain Markdown files whatever happens.
 
 # What an add-on says when it fails
 
-An add-on that runs as a program of its own may print messages about what goes wrong. Shale keeps them in the file `helper.log` in the add-on's own folder (the `shale/addons/<name>` folder of Shale's data folder, the same folder as its other files), one line to a line, **with access tokens, passwords and the query part of addresses taken out**. The file stays small: at 512 KiB it becomes `helper.log.1` (the one before it is deleted), so the two files together are at most 1 MiB, the newest lines last. Open it in any text editor when an add-on does not work and its page only says that something failed. Shale also writes the reason of a failed chat connection to its own log.
+An add-on that runs as a program of its own may print messages about what goes wrong. Shale keeps them in the file `helper.log` in a folder of its own for the add-on (the `shale/addon-logs/<name>` folder of Shale's data folder, apart from the add-on's other files, so that the add-on program cannot change its log), one line to a line, **with access tokens, passwords and the query part of addresses taken out**. The file stays small: at 512 KiB it becomes `helper.log.1` (the one before it is replaced), so the two files together are at most 1 MiB, the newest lines last. Open it in any text editor when an add-on does not work and its page only says that something failed. Shale also writes the reason of a failed chat connection to its own log.
 
 # Logins
 

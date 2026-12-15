@@ -537,6 +537,7 @@ const MARKER: &str = "SHALE_EXT_TEST_MARKER";
 const OUTSIDE: &str = "SHALE_EXT_OUTSIDE";
 const PORT: &str = "SHALE_EXT_PORT";
 const HOST_PID: &str = "SHALE_EXT_HOST_PID";
+const LOGS: &str = "SHALE_EXT_LOG_DIR";
 
 /// Whether this process may send a signal to the process `pid` (signal 0: only the check, nothing is sent). A process of the same
 /// person may, unless a sandbox says no.
@@ -615,6 +616,10 @@ fn ext_001_child_source_of_the_host_tests() {
                         "read_inside": std::fs::read(&inside).is_ok_and(|b| b == b"mine"),
                         "connect": std::net::TcpStream::connect(("127.0.0.1", port)).is_ok(),
                         "signal_host": signals(var(HOST_PID).parse().unwrap_or(0)),
+                        // EXT-286: the folder of the logs, which the host writes, is neither read nor written by the helper
+                        "write_log": std::fs::write(std::path::PathBuf::from(var(LOGS)).join("helper.log"), b"x").is_ok(),
+                        "make_in_log_dir": std::fs::write(std::path::PathBuf::from(var(LOGS)).join("planted.txt"), b"x").is_ok(),
+                        "list_log_dir": std::fs::read_dir(var(LOGS)).is_ok(),
                     });
                     let _ = end.send(&Message::ok(r.id, tried));
                     continue;
@@ -692,7 +697,8 @@ fn ext_286_the_stderr_of_a_helper_is_kept_by_the_host_in_its_data_folder_with_th
     let dir = test_dir::TestDir::new("ext-stderr");
     let host = Host::new(config("mail", quick()), Box::new(helper(&dir, "noisy"))).unwrap();
     ask(&host, methods::INVOKE);
-    let log = super::helper_log::path_in(&work_dir(dir.as_ref(), "mail"));
+    let log = super::helper_log::path_in(&super::helper_log::log_dir(dir.as_ref(), "mail"));
+    assert!(!super::helper_log::path_in(&work_dir(dir.as_ref(), "mail")).exists(), "nothing is written in the helper's own folder");
     wait_for("the helper's line in its log", || std::fs::read_to_string(&log).is_ok_and(|t| t.contains("helper says:")));
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(text.contains("helper says: GET https://hs.example.org/sync?[hidden] failed"), "{text}");
@@ -783,12 +789,16 @@ fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
     std::fs::write(vault.join("secret.txt"), "the vault").unwrap();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let launcher = helper(&dir, "confine").env(OUTSIDE, vault.as_os_str()).env(PORT, port.to_string()).env(HOST_PID, std::process::id().to_string()).capabilities(caps);
+    // the folder of the logs is there before the helper starts, so that a refused write is the sandbox's answer, not a missing folder
+    let logs = super::helper_log::log_dir(dir.as_ref(), "mail");
+    crate::fsutil::ensure_private_dir(&logs).unwrap();
+    let launcher = helper(&dir, "confine").env(LOGS, logs.as_os_str()).env(OUTSIDE, vault.as_os_str()).env(PORT, port.to_string()).env(HOST_PID, std::process::id().to_string()).capabilities(caps);
     let host = Host::new(config("mail", quick()), Box::new(launcher)).unwrap();
     let answer = ask(&host, methods::INVOKE);
     assert_eq!(host.status(), Status::Running);
     assert_eq!(std::fs::read_to_string(vault.join("secret.txt")).unwrap(), "the vault", "the vault file is untouched");
     assert!(!vault.join("new.txt").exists(), "nothing was made in the vault");
+    assert!(!logs.join("planted.txt").exists(), "nothing was made in the log folder");
     assert_eq!(std::fs::read_to_string(work_dir(dir.as_ref(), "mail").join("note.txt")).unwrap(), "mine", "its own folder is its own");
     Some(answer)
 }
@@ -808,6 +818,16 @@ fn ext_031_a_helper_reads_and_writes_only_its_own_folder_and_has_no_network_unle
     // scoping, and ptrace is `sandbox_tests::ext_031_ptrace_and_reading_another_process_are_refused`)
     #[cfg(target_os = "macos")]
     assert_eq!(a["signal_host"], false, "no signal to another process: {a}");
+}
+
+// spec: EXT-286, EXT-031
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn ext_286_a_confined_helper_cannot_write_or_read_the_folder_of_the_logs() {
+    let Some(a) = confined_probe(shale_source_protocol::Capabilities::default()) else { return };
+    for what in ["write_log", "make_in_log_dir", "list_log_dir"] {
+        assert_eq!(a[what], false, "{what} is refused: {a}");
+    }
 }
 
 // spec: EXT-031, EXT-009, EXT-069, EXT-079

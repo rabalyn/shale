@@ -129,7 +129,7 @@ impl ProcessLauncher {
     }
 
     /// The command that starts the helper: its folder made if it is missing as the working directory (EXT-022), a
-    /// cleaned environment (the kept variables and the added ones), stdio piped (the stderr is kept in `helper.log` by
+    /// cleaned environment (the kept variables and the added ones), stdio piped (the stderr is kept in `addon-logs/<id>/helper.log` by
     /// [`Launcher::launch`], EXT-286), all inside the sandbox of its policy (EXT-031). This is the one place the program is started. A
     /// system that cannot confine the helper gets an error of kind `Unsupported` (the host then refuses the extension
     /// and does not start it again), never a helper that runs as it is.
@@ -178,9 +178,9 @@ impl Launcher for ProcessLauncher {
             let _ = child.wait();
             return Err(io::Error::other("the helper has no stdio pipes"));
         };
-        // EXT-286: the host reads the helper's stderr and writes the log (the helper's sandbox may give it no write access there), also when it is not a Matrix helper
+        // EXT-286: the host reads the helper's stderr and writes the log (in `<data>/shale/addon-logs/<id>/`, a folder that no helper policy names, so the helper can place no link where the host writes), also when it is not a Matrix helper
         if let Some(stderr) = child.stderr.take() {
-            super::helper_log::keep(stderr, &work_dir(&self.data_root, &self.id), &self.id);
+            super::helper_log::keep(stderr, &self.data_root, &self.id);
         }
         Ok(Link { reader: Box::new(stdout), writer: Box::new(stdin), process: Some(child) })
     }

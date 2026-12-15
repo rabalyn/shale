@@ -1,6 +1,6 @@
 //! What the helper tells about its own failures (#1360, EXT-285). The Matrix SDK reports the error of a failed sync request only to its
 //! `tracing` log (the state of the room list service says "error" and nothing else), and the helper had no subscriber, so the reason was lost. [`install`]
-//! sets a small one: a warning or an error of the SDK's sync code is written to **stderr** (the host keeps the helper's stderr in `helper.log`,
+//! sets a small one: a warning or an error of the SDK's sync code is written to **stderr** (the host keeps the helper's stderr in `<data>/shale/addon-logs/<id>/helper.log`,
 //! EXT-286) and the last sync error is kept for the account's status line ([`last_sync_error`]). Everything is scrubbed first (`shale_source_protocol::scrub`):
 //! no token, no password, no query of a URL.
 
