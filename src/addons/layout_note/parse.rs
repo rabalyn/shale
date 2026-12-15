@@ -47,6 +47,8 @@ pub struct Existing {
     pub head_blocks: Vec<String>,
     /// What the note's check line says (OWN-003). A foreign line: the note is left as it is.
     pub state: State,
+    /// The note uses `\r\n`: it is read as `\n` text and written back with `\r\n` (OWN-005).
+    pub crlf: bool,
     values: Vec<(String, Vec<String>)>,
 }
 
@@ -75,6 +77,9 @@ fn section_id(layout: &NoteLayout, text: &str) -> Option<String> {
 impl Existing {
     /// Read a note; None when it has no front matter.
     pub fn parse(layout: &NoteLayout, text: &str) -> Option<Existing> {
+        let crlf = crate::own::canon::uses_crlf(text);
+        let text = crate::own::canon::unix(text);
+        let text = text.as_str();
         let taken = line::take(text, &|l| is_part_start(layout, l));
         let state = taken.state;
         let text = taken.text.as_str();
@@ -132,7 +137,7 @@ impl Existing {
             i = j;
         }
         let tail: Vec<String> = rest[owned_end..].iter().map(|s| (*s).to_string()).collect();
-        Some(Existing { front, head, title, intro, sections, tail, hash, title_blocks, head_blocks, state, values })
+        Some(Existing { front, head, title, intro, sections, tail, hash, title_blocks, head_blocks, state, crlf, values })
     }
 
     /// The values of a key of the front matter (keys are compared without case, as the reader of the front matter does).

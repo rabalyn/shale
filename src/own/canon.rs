@@ -16,6 +16,21 @@ pub fn unix(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+/// Whether a note uses `\r\n` for its line ends: a note is read as `\n` text and written back with the ends it has (one helper for every writer of the rule: the whole notes, the
+/// layout notes, the imports), so that a note with `\r\n` is neither taken for edited nor made a note with two kinds of line end.
+pub fn uses_crlf(text: &str) -> bool {
+    text.contains("\r\n")
+}
+
+/// `text` (with `\n` ends) written with the ends of the note it came from.
+pub fn with_ends(text: &str, crlf: bool) -> String {
+    if crlf {
+        text.replace('\n', "\r\n")
+    } else {
+        text.to_string()
+    }
+}
+
 fn hex16(digest: &[u8]) -> String {
     digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
@@ -102,6 +117,15 @@ mod tests {
         assert_ne!(value("a"), value("A"));
         assert_eq!(value("").len(), 16);
         assert_eq!(value("x"), crate::digest::sha256_hex(b"x")[..16]);
+    }
+
+    // spec: OWN-005
+    #[test]
+    fn own_005_a_note_keeps_the_line_ends_it_has() {
+        assert!(uses_crlf("a\r\nb\r\n") && !uses_crlf("a\nb\n") && uses_crlf("a\nb\r\n"));
+        assert_eq!(with_ends("a\nb\n", true), "a\r\nb\r\n");
+        assert_eq!(with_ends(&unix("a\r\nb\r\n"), true), "a\r\nb\r\n");
+        assert_eq!(with_ends("a\nb\n", false), "a\nb\n");
     }
 
     // spec: OWN-002

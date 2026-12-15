@@ -36,7 +36,7 @@ fn identity(note: &Path) -> Option<(String, String)> {
 }
 
 fn value_of(front: &[(String, Vec<String>)], key: &str) -> Option<String> {
-    front.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.first().cloned())
+    front.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.first()).map(|v| whole::plain(v))
 }
 
 /// The notes below an add-on's folder by what they say of themselves, read once and kept for a few seconds: a batch of proposals reads the folder once, not once for

@@ -105,24 +105,26 @@ fn add_tags(lines: &[String], missing: &[String]) -> Option<Vec<String>> {
     None
 }
 
-/// The front matter of an update, **only where something differs**: `source` and `source_id` when their value is not the add-on's, the tags that the note lacks (added to
+/// A value of the front matter as the note says it, without the comment after it (`x # comment`, `\"x\" # comment`): the reader of the front matter keeps the comment in the value.
+pub fn plain(v: &str) -> String {
+    let v = v.trim();
+    for q in ['"', '\''] {
+        if let Some(rest) = v.strip_prefix(q) {
+            if let Some(end) = rest.find(q) {
+                return rest[..end].to_string();
+            }
+        }
+    }
+    v.split(" #").next().unwrap_or(v).trim().to_string()
+}
+
+/// The front matter of an update, **only where something differs**: the tags that the note lacks (added to
 /// the note's own list in its own form, compared without case). Every other line, quote and comment stays as it is. None: nothing changes.
 fn edit_front(lines: &[String], v: &Version) -> Option<Vec<String>> {
     let doc = format!("{}\n", lines.join("\n"));
     let values = crate::markdown::front_matter_values(&doc);
-    let value = |k: &str| values.iter().find(|(key, _)| key == k).and_then(|(_, v)| v.first().cloned());
     let mut all = entries(&lines[1..lines.len() - 1]);
     let mut changed = false;
-    for (key, want) in [("source", v.extension), ("source_id", v.id)] {
-        if value(key).as_deref() != Some(want) {
-            let line = format!("{key}: {}", crate::import::yaml(want));
-            match all.iter_mut().find(|e| e.0 == key) {
-                Some(e) => e.1 = vec![line],
-                None => all.push((key.to_string(), vec![line])),
-            }
-            changed = true;
-        }
-    }
     let have: Vec<String> = values.iter().find(|(k, _)| k == "tags").map(|(_, v)| v.clone()).unwrap_or_default();
     let mut missing: Vec<String> = vec![];
     for t in v.tags {
@@ -176,8 +178,8 @@ fn title_at(lines: &[&str], spans: &[(usize, usize)]) -> Option<usize> {
 /// note) counts only for a note **without** a line (OWN-017 b). What does not change stays byte for byte, the note itself when nothing changes, and the line ends of the
 /// note are kept (a note with `\r\n` is written with `\r\n`).
 pub fn merge(old: &str, v: &Version, proven: bool) -> Result<Made, Foreign> {
-    let crlf = old.contains("\r\n");
-    let unchanged = |m: Made| if crlf { Made { text: m.text.replace('\n', "\r\n"), ..m } } else { m };
+    let crlf = crate::own::canon::uses_crlf(old);
+    let unchanged = |m: Made| Made { text: crate::own::canon::with_ends(&m.text, crlf), ..m };
     let text = crate::own::canon::unix(old);
     let taken = line::take(&text, &is_start);
     if taken.state == State::Foreign {
@@ -379,6 +381,15 @@ mod tests {
         let bare = line::take(&n, &is_start).text;
         let p = go(&bare, "two", true);
         assert!(!p.text.contains("MINE") && !p.copy, "a note without a line that the host proved unedited: {}", p.text);
+    }
+
+    // spec: OWN-009
+    #[test]
+    fn own_009_a_comment_after_source_is_no_change_and_the_note_is_found_by_the_value_without_it() {
+        let f = "---\nsource: x # mine\nsource_id: \"1\" # and mine\n---\n";
+        let n = new_note(f, &w("one", &[]));
+        assert_eq!(go(&n, "one", false).text, n, "the note is not touched: its identity is what found it");
+        assert_eq!((plain("x # mine"), plain("\"1\" # and mine"), plain("'a b' # c"), plain("plain")), ("x".into(), "1".into(), "a b".into(), "plain".into()));
     }
 
     // spec: OWN-009

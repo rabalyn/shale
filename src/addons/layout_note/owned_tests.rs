@@ -216,6 +216,22 @@ fn own_015_the_legacy_hash_is_written_without_the_blocks_so_an_older_shale_sees_
     assert_eq!(plain.hash.as_deref(), Some(fingerprint(&owned_text(&layout, &plain)).as_str()));
 }
 
+// spec: OWN-005
+#[test]
+fn own_005_a_layout_note_with_crlf_is_not_taken_for_edited_and_keeps_its_line_ends() {
+    let proposal = ticket("Printer", &[("11", "one"), ("12", "two")]);
+    let lf = go(&proposal, None).text;
+    let crlf = lf.replace('\n', "\r\n");
+    // nobody edited it: the same proposal changes not a byte, and there is no block and no copy
+    let same = go(&proposal, Some(&crlf));
+    assert_eq!((same.text.as_str(), same.copy, same.blocks), (crlf.as_str(), false, 0));
+    // an edit of a part and a change at the source: the new version and theirs in a block, all with `\r\n`
+    let edited = crlf.replace("one", "one MINE");
+    let m = go(&ticket("Printer", &[("11", "uno"), ("12", "two")]), Some(&edited));
+    assert!(m.blocks == 1 && m.text.contains("MINE") && m.text.contains("uno"), "{:?}", m.text);
+    assert!(!m.text.replace("\r\n", "").contains(['\n', '\r']), "no bare line end: {:?}", m.text);
+}
+
 // spec: OWN-017
 #[test]
 fn own_017_a_note_from_before_with_a_matching_hash_is_unedited_and_makes_no_copy() {

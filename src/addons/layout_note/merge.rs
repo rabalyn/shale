@@ -321,8 +321,9 @@ pub fn merge(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&E
         _ => body.push_str(&format!("{}\n", layout.person_heading.trim_end())),
     }
 
+    let ends = |t: String| crate::own::canon::with_ends(&t, existing.is_some_and(|e| e.crlf));
     if replace {
-        return Merged { text: format!("---\n{front}{persons}---\n{body}"), copy: false, blocks: 0 };
+        return Merged { text: ends(format!("---\n{front}{persons}---\n{body}")), copy: false, blocks: 0 };
     }
     // the owned text of the finished note, without the blocks, for the legacy fingerprint (OWN-015)
     let draft = |hash: &str| match layout.hash() {
@@ -355,5 +356,5 @@ pub fn merge(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&E
     let consistent = parts.iter().all(|p| entries.iter().any(|e| e.id == p.id && e.value == p.of_text));
     let hash = parsed.as_ref().filter(|_| layout.hash().is_some()).map(|e| fingerprint(&owned_text(layout, e))).map(|h| if consistent { h } else { fingerprint(&format!("{h}\nedited")) }).unwrap_or_default();
     let text = draft(&hash);
-    Merged { text: if entries.is_empty() { text } else { attach(&text, &entries) }, copy, blocks: made }
+    Merged { text: ends(if entries.is_empty() { text } else { attach(&text, &entries) }), copy, blocks: made }
 }
