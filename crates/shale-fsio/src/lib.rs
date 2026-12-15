@@ -596,6 +596,11 @@ fn swap_name(path: &Path) -> io::Result<PathBuf> {
 fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
+        // A server that ignores letter case holds ONE file for `Plan.md` and `PLAN.md`, and a mount that does not (rclone) shows two names:
+        // another spelling of the new name is a name that is taken, and the same file as the source is a rename of the case only (#1425)
+        if let Some(r) = case_twin_move(from, to) {
+            return r;
+        }
         let kind = fs::symlink_metadata(from);
         if kind.as_ref().map(|m| m.is_file()).unwrap_or(false) {
             match hit!(Link).and_then(|_| fs::hard_link(from, to)) {
@@ -618,6 +623,91 @@ fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
         }
     }
     rename_noreplace_reserving(from, to)
+}
+
+/// The names in the folder of `path` that are another spelling of its name: equal when letter case is ignored, and not equal. `Err` when the folder
+/// cannot be read (a name cannot be called free then).
+#[cfg(unix)]
+fn other_spellings(path: &Path) -> io::Result<Vec<std::ffi::OsString>> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Ok(Vec::new()) };
+    spellings_in(dir, name)
+}
+
+/// The names in `dir` that are another spelling of `name`.
+#[cfg(unix)]
+fn spellings_in(dir: &Path, name: &std::ffi::OsStr) -> io::Result<Vec<std::ffi::OsString>> {
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let folded = name.to_string_lossy().to_lowercase();
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| named(dir, e))? {
+        let found = entry.map_err(|e| named(dir, e))?.file_name();
+        if found != name && found.to_string_lossy().to_lowercase() == folded {
+            out.push(found);
+        }
+    }
+    Ok(out)
+}
+
+/// A folder above `path` that has another spelling in its own folder (`Foo` for `foo`), on the file system of `path` (it stops where the device
+/// changes: the root of the mount): the path of that other spelling. A server that ignores letter case holds ONE folder for both, so a new
+/// `foo/a.md` is written into `Foo/a.md`, and a mount that does not shows two folders (#1425). One listing for each folder above the name, up to
+/// the root of the mount. `Err` when a folder cannot be read.
+#[cfg(unix)]
+fn folder_twin(path: &Path) -> io::Result<Option<PathBuf>> {
+    let Some(parent) = path.parent() else { return Ok(None) };
+    // the device of the nearest folder that is there (the folder of a new name may not be made yet, the mkdir having failed on the mount)
+    let dev = parent.ancestors().map(|a| if a.as_os_str().is_empty() { Path::new(".") } else { a }).find_map(|a| fs::metadata(a).ok().map(|_| dir_key(a).1)).unwrap_or(0);
+    let mut cur = parent.to_path_buf();
+    while let (Some(up), Some(name)) = (cur.parent().map(Path::to_path_buf), cur.file_name().map(std::ffi::OsStr::to_os_string)) {
+        let listed = if up.as_os_str().is_empty() { PathBuf::from(".") } else { up.clone() };
+        if dir_key(&listed).1 != dev {
+            break;
+        }
+        if let Some(other) = spellings_in(&up, &name)?.first() {
+            return Ok(Some(up.join(other)));
+        }
+        cur = up;
+    }
+    Ok(None)
+}
+
+/// Where the folder has no rename that never replaces (an rclone mount over a Samba server): **another spelling of a new name is taken**. The
+/// server ignores letter case, so creating `plan.md` next to `Plan.md` is writing into the file `Plan.md`, and the mount shows two names and no
+/// conflict (measured: the other note was replaced or emptied in 20 of 20 saves, #1425). `AlreadyExists`, with the name that is there, and the same
+/// for a folder above the name that has another spelling ([`folder_twin`]). The
+/// listing is the mount's own (rclone keeps a folder listing for `--dir-cache-time`): a name another device made a moment ago may not be in it.
+#[cfg(unix)]
+fn refuse_other_spelling(path: &Path) -> io::Result<()> {
+    if let Some(folder) = folder_twin(path)? {
+        return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, format!("the folder “{}” is there, and this file system takes it for the folder this name is in", folder.display()))));
+    }
+    match other_spellings(path)?.first() {
+        Some(other) => Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, format!("“{}” is there, and this file system takes it for the same name", other.to_string_lossy())))),
+        None => Ok(()),
+    }
+}
+
+/// A move where the file system has no rename that never replaces, and the new name has another spelling in its folder: the source itself (only the
+/// letter case changes) goes through a temporary name that differs in more than case, so the source is gone before the new spelling is made
+/// (copy, remove, copy, remove: at every moment one whole copy is on the server, under a name the recovery of `.shale-case-` names finds); another
+/// file is a name that is taken (`AlreadyExists`). `None` when there is no other spelling.
+#[cfg(unix)]
+fn case_twin_move(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    match folder_twin(to) {
+        Ok(None) => {}
+        Ok(Some(folder)) => return Some(Err(named(to, io::Error::new(io::ErrorKind::AlreadyExists, format!("the folder “{}” is there, and this file system takes it for the folder this name is in", folder.display()))))),
+        Err(e) => return Some(Err(e)),
+    }
+    let twins = match other_spellings(to) {
+        Ok(t) if t.is_empty() => return None,
+        Ok(t) => t,
+        Err(e) => return Some(Err(e)),
+    };
+    let same_folder = from.parent() == to.parent();
+    if same_folder && twins.len() == 1 && from.file_name() == Some(twins[0].as_os_str()) {
+        return Some(rename_through_temp_name(from, to));
+    }
+    Some(Err(named(to, io::Error::new(io::ErrorKind::AlreadyExists, format!("“{}” is there, and this file system takes it for the same name", twins[0].to_string_lossy())))))
 }
 
 /// The error of a move after which **both** names may hold the file: the removal of the old name failed or could not be seen, and a connection
@@ -716,16 +806,30 @@ fn move_by_copy(from: &Path, to: &Path) -> io::Result<()> {
             return Err(both_stay(from, to, &e));
         }
     };
-    let same = match (now.modified(), before.modified()) {
-        (Ok(a), Ok(b)) => now.is_file() && identity(&now) == identity(&before) && now.len() == before.len() && a == b,
+    if !(now.is_file() && identity(&now) == identity(&before)) {
+        // another file under the name, or none: seen, and not the one that was copied
+        return Err(io::Error::other("the file changed while it was moved"));
+    }
+    // The length and the time of the source are what the file system said before the copy, and a file system that caches attributes (rclone: a
+    // second) says the old ones for a file that was written a moment ago (a note that was just emptied, #1421): a difference there alone is no
+    // reason to refuse. What counts is whether the source still holds what the copy holds, so a difference is settled by comparing the bytes again,
+    // right before the removal; only a source that really is different stays, and the copy is removed.
+    let unchanged = match (now.modified(), before.modified()) {
+        (Ok(a), Ok(b)) => now.len() == before.len() && a == b,
         (Err(e), _) | (_, Err(e)) => {
             own.done = true;
             return Err(both_stay(from, to, &e));
         }
     };
-    if !same {
-        // seen, and changed: the copy is stale, the source is the note
-        return Err(io::Error::other("the file changed while it was moved"));
+    if !unchanged {
+        match same_bytes(from, to) {
+            Cmp::Same => {}
+            Cmp::Differ | Cmp::Target(_) => return Err(io::Error::other("the file changed while it was moved")),
+            Cmp::Source(e) => {
+                own.done = true;
+                return Err(both_stay(from, to, &e));
+            }
+        }
     }
     // from here on the copy stays whatever the removal does
     own.done = true;
@@ -1363,6 +1467,12 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8])
         Err(_) => None,
     };
     refuse_read_only(path, existing.as_ref())?;
+    // a file that is not there, on a file system with no rename that never replaces: another spelling of its name is the file that is there
+    // (a server that ignores letter case), and the rename of the temporary file would replace it (#1425)
+    #[cfg(unix)]
+    if existing.is_none() && !folder_renames_noreplace(target.parent().unwrap_or(Path::new(""))) {
+        refuse_other_spelling(&target)?;
+    }
     // an empty text on a file system with no rename that never replaces (an rclone mount): no temporary file, see `empty_in_place` (#1421)
     #[cfg(unix)]
     if bytes.is_empty() && !folder_renames_noreplace(target.parent().unwrap_or(Path::new(""))) {
@@ -1859,6 +1969,7 @@ impl Drop for OwnFile {
 fn create_in_place(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::Permissions>, expect: Option<&[u8]>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     hit!(OpenTemp).map_err(|e| named(path, e))?;
+    refuse_other_spelling(path)?;
     let f = OpenOptions::new().write(true).create_new(true).mode(PRIVATE_MODE).open(path).map_err(|e| named(path, e))?;
     let mut own = OwnFile { path: path.to_path_buf(), id: identity(&f.metadata().map_err(|e| named(path, e))?), done: false };
     finish_file(f, path, &Finish { target: path, perms, keep, old: None, durable, expect }, fill)?;
