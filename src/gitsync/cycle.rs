@@ -4,6 +4,7 @@
 //! commit, the history, the ignore rules, LFS, the purge's rollback and adoption) and is the add-on's part:
 //! the core never calls it.
 
+use super::before_note;
 use super::interrupted;
 use crate::git::incoming::Saved;
 use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, Git, Options, TreeLock, REMOTE};
@@ -189,7 +190,9 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         return Ok(());
     }
     report.remote = true;
-    let before = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
+    let current = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
+    // CHAT-449, SEC-033: the tip this device last finished taking in, which a try that failed after its fetch must not lose (a note in the git folder)
+    let before = before_note::before(git, vault, &branch, current.as_deref())?;
     for attempt in 0..3 {
         tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", REMOTE]))?;
         if attempt == 0 {
@@ -205,6 +208,10 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
             tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
             absorb(report, Saved { copies: adopted.kept, shelved: vec![] });
             report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
+        }
+        if attempt == 0 {
+            // the rewrite, if there was one, is taken in, or none was found: nothing is left to redo with the old tip
+            before_note::done(git, vault)?;
         }
         let local = rev(git, vault, "HEAD")?;
         if let Some(theirs) = remote_tip {

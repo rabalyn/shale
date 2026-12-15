@@ -823,3 +823,59 @@ fn a_rebase_abort_that_git_refuses_in_the_adoption_stops_the_sync_and_the_next_o
     assert_no_markers(&d.b);
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
 }
+
+// spec: SEC-033, CHAT-449, SYNC-128
+#[test]
+fn a_marker_on_a_plain_continuation_that_names_what_only_unpushed_local_commits_hold_deletes_and_rewrites_nothing() {
+    let env = Env::new("hostile-continuation");
+    let remote = env.bare();
+    let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
+    write(&a, "Plain.md", "plain\n");
+    env.sync(&a);
+    env.sync(&b);
+    // b has a commit that was never pushed: a file below the media folder, and the chat note with a message block; the remote holds neither
+    write(&b, "z_media/plan.pdf", "plan bytes");
+    write(&b, NOTE, &secret_note());
+    env.git(&b, &["add", "-A"]);
+    env.git(&b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's own, not pushed"]);
+    let own = env.git(&b, &["rev-parse", "HEAD"]);
+    // anybody who can push appends an ordinary commit with a marker that names both
+    let evil = serde_json::json!({ "rewrites": [{ "id": "evil", "time": 1, "redactions": [{ "note": NOTE, "event_id": EVENT, "also": [], "files": ["z_media/plan.pdf"] }] }] });
+    write(&a, MARKER, &evil.to_string());
+    env.sync(&a);
+    // the line to undo: the continuation test of `really_rewritten` weakened (a rewrite when this device's own commits hold what the marker names)
+    let r = env.sync(&b);
+    assert_eq!(read(&b, "z_media/plan.pdf"), "plan bytes", "the file is still there");
+    assert!(read(&b, NOTE).contains(SECRET), "and the message too: nothing was scrubbed");
+    env.git(&b, &["merge-base", "--is-ancestor", &own, "HEAD"]);
+    assert!(!env.git.run(&b, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap().ok, "no rewrite was taken in");
+    assert!(r.pushed, "{r:?}");
+    assert!(files(&env, &remote, "main").contains(&"z_media/plan.pdf".to_string()), "pushed as it was");
+    assert!(!b.join(".git").join("shale-before.json").exists());
+}
+
+// spec: CHAT-449, SYNC-128
+#[test]
+fn a_try_that_ended_after_the_fetch_leaves_the_tip_it_had_and_the_next_sync_takes_the_rewrite_in() {
+    let d = devices("purge-crash-fetch");
+    let repo = a_repo(&d);
+    write(&d.b, "Own.md", "b's own note\n");
+    d.env.git(&d.b, &["add", "-A"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's own commit"]);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    // b's sync wrote its note, fetched, and ended before it took the rewrite in (the fetch and the note done by hand)
+    let old = d.env.git(&d.b, &["rev-parse", "refs/remotes/origin/main"]);
+    super::before_note::before(&d.env.git, &d.b, "main", Some(&old)).unwrap();
+    d.env.git(&d.b, &["fetch", "-q", "origin"]);
+    assert_ne!(d.env.git(&d.b, &["rev-parse", "refs/remotes/origin/main"]), old);
+    // the line to undo: `before_note::before` in `cycle` (without it the tip the fetch left counts as what the device had: a "continuation", and the old history is merged back)
+    d.env.sync(&d.b);
+    assert!(!objects(&d.env, &d.b).contains("hunter2"), "the old text is gone from b");
+    assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
+    assert!(d.env.git(&d.b, &["config", "--get-all", "shale.rewriteApplied"]).len() >= 16, "the rewrite was taken in");
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
+    gc(&d.env, &d.remote);
+    assert!(!objects(&d.env, &d.remote).contains("hunter2"), "and nothing of it went back to the remote");
+    assert!(!d.b.join(".git").join("shale-before.json").exists(), "the note is gone: the taking in is done");
+}

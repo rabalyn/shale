@@ -7,6 +7,7 @@ use crate::git::{check_url, lfs, Git, TreeLock};
 use std::path::Path;
 
 pub mod action;
+mod before_note;
 mod cycle;
 mod interrupted;
 pub mod movein;
@@ -35,6 +36,8 @@ mod movein_tests;
 #[cfg(test)]
 mod moveout_tests;
 
+#[cfg(test)]
+mod before_tests;
 #[cfg(test)]
 mod cycle_tests;
 #[cfg(test)]
