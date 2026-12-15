@@ -1347,7 +1347,11 @@ fn files_to_put<'a>(it: &'a Item, o: &Options) -> Vec<(String, &'a [u8])> {
         }
         Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, d)| (n.clone(), d.as_slice())).collect(),
         Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| (m.file_name.clone(), &m.data[..])).collect(),
-        _ => vec![],
+        // no target below a source folder, so no re-import replaces anything (`addon::of_source` is None for each of them): the match names them all, so a new kind of
+        // item cannot be forgotten here (#1376)
+        Source::Files(_) | Source::Media { .. } | Source::Markdown { .. } | Source::Docx { .. } | Source::Clip { .. } => vec![],
+        #[cfg(target_os = "linux")]
+        Source::Text(_) => vec![],
     }
 }
 

@@ -1157,6 +1157,8 @@ pub struct VaultData {
     pub notices: Vec<String>,
     /// The vault's tree lock (SYNC-013), set by the window: every save of the settings holds it, so a merge by the sync is not written over in between.
     pub tree: TreeHandle,
+    /// The file that keeps settings changed at an earlier exit, taken over by [`take_rescued`](VaultData::take_rescued): removed when they are saved.
+    rescued: Option<PathBuf>,
 }
 
 /// The vault's [`TreeLock`](crate::git::TreeLock) in a [`VaultData`] (which is `Debug`, the lock is not).
@@ -1221,6 +1223,7 @@ impl VaultData {
             settings_told: None,
             notices: Vec::new(),
             tree: TreeHandle::default(),
+            rescued: None,
         };
         (d, problems)
     }
@@ -1357,6 +1360,63 @@ impl VaultData {
         }
     }
 
+    /// The save of the settings where nothing follows that could write them later: the end of the program (also "Restart now" of an update), closing a vault and
+    /// switching to another (CFG-094). It waits for the vault's tree lock as long as `wait` (the other saves at exit wait 30 seconds). When the lock is not free then, or
+    /// the save fails for another reason, the changed settings are not dropped: they are kept in `rescue_dir`, on this device and outside the vault, with the settings
+    /// they were changed from, and [`take_rescued`](Self::take_rescued) merges them at the next start. The error says where they are.
+    pub fn save_settings_final(&mut self, rescue_dir: &Path, wait: std::time::Duration) -> Result<(), String> {
+        if self.root.as_os_str().is_empty() || !self.settings_writable || (!self.settings_dirty() && self.settings_existed) {
+            return Ok(());
+        }
+        let guard = self.tree.0.clone().map(|t| t.hold_for(wait));
+        let result = match &guard {
+            Some(None) => Err("The vault settings could not be saved: the sync was still changing files.".to_string()),
+            _ => {
+                let gate = settings_gate();
+                self.save_settings_with(&gate).map(|_| ())
+            }
+        };
+        match result {
+            Ok(()) => Ok(()),
+            Err(e) if !self.settings_dirty() => Err(e),
+            Err(e) => match self.rescue_settings(rescue_dir) {
+                Ok(file) => Err(format!("{e} The changed settings are kept in {} and are merged at the next start.", file.display())),
+                Err(why) => Err(format!("{e} They could not be kept either: {why}")),
+            },
+        }
+    }
+
+    /// Keep the settings as changed here, with what they were changed from, in `dir` (one file for each vault, replaced by the next rescue).
+    pub fn rescue_settings(&self, dir: &Path) -> Result<PathBuf, String> {
+        let file = rescue_file(dir, &self.root);
+        let doc = serde_json::json!({"vault": self.root.to_string_lossy(), "base": self.settings_base, "ours": serde_json::to_value(&self.settings).unwrap_or(Value::Null)});
+        let bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
+        crate::fsutil::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+        crate::fsutil::write_atomic_private(&file, &bytes).map_err(|e| e.to_string())?;
+        Ok(file)
+    }
+
+    /// Take over what [`rescue_settings`](Self::rescue_settings) kept for this vault at an earlier exit: the settings as they were changed become the settings in memory
+    /// and what they were changed from the base, so the next save merges them three ways with whatever the file holds now. Returns what to tell the person; the file
+    /// is removed when they are saved.
+    pub fn take_rescued(&mut self, dir: &Path) -> Option<String> {
+        let file = rescue_file(dir, &self.root);
+        let bytes = crate::fsutil::read(&file).ok()?;
+        let doc: Value = serde_json::from_slice(&bytes).ok()?;
+        if doc.get("vault").and_then(Value::as_str) != Some(&*self.root.to_string_lossy()) || !self.settings_writable {
+            return None;
+        }
+        let Ok(ours) = serde_json::from_value::<VaultSettings>(doc.get("ours")?.clone()) else {
+            return Some(format!("Settings kept at an earlier exit could not be read: {}", file.display()));
+        };
+        self.settings = ours;
+        self.settings_base = doc.get("base")?.clone();
+        // (a stamp no file has: the first save reads the file again and merges)
+        self.settings_stamp = Some(Vec::new());
+        self.rescued = Some(file);
+        Some("Settings that could not be saved when Shale was last closed were kept and are merged into the vault settings now.".into())
+    }
+
     /// The save of the settings, under the caller's [`SettingsGate`] (a caller that loaded the file under the gate keeps it until
     /// here). The file is compared with the one that was loaded: when it is the same, the settings are written as they are (nothing
     /// when none was changed here); when another program or a sync changed it meanwhile, it is read again and only the keys changed here
@@ -1370,7 +1430,15 @@ impl VaultData {
         match &result {
             Err(e) if self.settings_told.as_ref() == Some(e) => {}
             Err(e) => self.settings_told = Some(e.clone()),
-            Ok(_) => self.settings_told = None,
+            Ok(_) => {
+                self.settings_told = None;
+                // what an earlier exit kept is in the file now
+                if !self.settings_dirty() {
+                    if let Some(file) = self.rescued.take() {
+                        let _ = std::fs::remove_file(file);
+                    }
+                }
+            }
         }
         result
     }
@@ -1442,6 +1510,12 @@ impl VaultData {
         self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
         Ok(if wrote { SettingsSave::Written } else { SettingsSave::Unchanged })
     }
+}
+
+/// The file that keeps the changed settings of the vault at `root` (a hash of its path in the name; the file names the vault too).
+fn rescue_file(dir: &Path, root: &Path) -> PathBuf {
+    let hash = root.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    dir.join(format!("{hash:016x}.json"))
 }
 
 /// The three-way merge of one value (CFG-094): `base` is what was loaded, `ours` what is in memory and `theirs` what the file holds now. A value changed on one
@@ -2238,5 +2312,39 @@ mod tests {
         d.save_settings().unwrap();
         assert_eq!(on_disk(&root)["addons"]["zammad"]["a"], 9);
         assert!(d.notices[0].contains("addons.zammad.a"), "{:?}", d.notices);
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_at_exit_a_busy_lock_is_waited_for_and_when_it_stays_busy_the_change_is_kept_and_merged_at_the_next_start() {
+        let (root, mut d) = vault_with("exit", r#"{"version": 1, "bibliography": "old.bib", "print_font": "A"}"#);
+        let rescue = tmp("exit-rescue");
+        let tree = crate::git::TreeLock::default();
+        d.tree = TreeHandle(Some(tree.clone()));
+        d.settings.bibliography = "mine.bib".into();
+        let held = tree.try_hold().unwrap();
+        let short = std::time::Duration::from_millis(20);
+        let err = d.save_settings_final(&rescue, short).unwrap_err();
+        // the line that undoes the fix: let the final save give up without `rescue_settings`
+        assert!(err.contains("kept in") && err.contains("merged at the next start"), "{err}");
+        assert_eq!(on_disk(&root)["bibliography"], "old.bib", "the file was not written behind the sync");
+        drop(held);
+        drop(d);
+        // meanwhile the sync brought another device's change of another key
+        crate::fsutil::write_atomic(&VaultData::settings_path(&root), br#"{"version": 1, "bibliography": "old.bib", "print_font": "B"}"#).unwrap();
+        // the next start takes the kept change over and the first save merges it three ways
+        let (mut again, _) = VaultData::load(&root);
+        assert!(again.take_rescued(&rescue).is_some());
+        assert!(again.settings_dirty());
+        again.save_settings().unwrap();
+        let v = on_disk(&root);
+        assert_eq!((&v["bibliography"], &v["print_font"]), (&Value::from("mine.bib"), &Value::from("B")), "{v}");
+        assert!(std::fs::read_dir(&*rescue).unwrap().next().is_none(), "the kept file is removed once saved");
+        // a free lock: the final save just writes
+        let (root, mut d) = vault_with("exit-free", r#"{"version": 1}"#);
+        d.tree = TreeHandle(Some(crate::git::TreeLock::default()));
+        d.settings.bibliography = "x.bib".into();
+        d.save_settings_final(&rescue, short).unwrap();
+        assert_eq!(on_disk(&root)["bibliography"], "x.bib");
     }
 }

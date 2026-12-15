@@ -1609,6 +1609,26 @@ impl ShaleApp {
     }
 
     /// Save the global config and the open vault's `.shale/` files.
+    /// Where changed vault settings are kept when they could not be saved at an exit (CFG-094): on this device, outside the vault, beside the recovery folder.
+    fn settings_rescue_dir(&self) -> PathBuf {
+        self.recovery.root.with_file_name("pending-settings")
+    }
+
+    /// Save the vault's state and settings where no tick follows (the end of the program, closing the vault, switching to another): the settings wait for the tree lock
+    /// as long as the other saves at exit (30 seconds); when they cannot be saved they are kept for the next start, never dropped (CFG-094).
+    pub(crate) fn save_vault_data_final(&mut self) {
+        if !self.persist_config || self.vdata.root.as_os_str().is_empty() {
+            return;
+        }
+        if let Err(e) = self.vdata.save_state() {
+            self.toast(e);
+        }
+        let dir = self.settings_rescue_dir();
+        if let Err(e) = self.vdata.save_settings_final(&dir, Duration::from_secs(30)) {
+            self.toast(e);
+        }
+    }
+
     pub fn save_config(&mut self) {
         // (which tab is open in each pane is saved with the rest)
         self.remember_open_files();
@@ -1657,6 +1677,13 @@ impl ShaleApp {
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);
         d.tree = crate::vault_state::TreeHandle(Some(self.sync.tree.clone()));
+        // settings that could not be saved at an earlier exit are merged now
+        if self.persist_config {
+            let dir = self.settings_rescue_dir();
+            if let Some(told) = d.take_rescued(&dir) {
+                self.toast(told);
+            }
+        }
         for p in problems {
             self.toast(p);
         }
@@ -1676,6 +1703,13 @@ impl ShaleApp {
         let moved = crate::addons::migrate_xwiki::run_vault(root, &mut d);
         for p in moved.problems {
             self.toast(p);
+        }
+        // (a vault whose settings are still changed here, and not saved, is kept for the next start before it goes)
+        if self.persist_config && self.vdata.settings_dirty() {
+            let dir = self.settings_rescue_dir();
+            if let Err(e) = self.vdata.rescue_settings(&dir) {
+                self.toast(format!("The changed settings of the vault being left could not be kept: {e}"));
+            }
         }
         self.vdata = d;
         // the graph views of the vault: their files are read, and the old keys of the settings become the first view (LINK-047)
@@ -1731,9 +1765,7 @@ impl ShaleApp {
         // the vault being left keeps its open tabs
         self.remember_open_files();
         if self.persist_config {
-            if let Err(e) = tracing::info_span!("flow.vault_open.save_state", peer = "disk").in_scope(|| self.vdata.save()) {
-                self.toast(e);
-            }
+            tracing::info_span!("flow.vault_open.save_state", peer = "disk").in_scope(|| self.save_vault_data_final());
         }
         // nothing of the vault being left stays (VAULT-037)
         self.drop_vault_state();
@@ -4494,6 +4526,8 @@ impl eframe::App for ShaleApp {
         // the kept throw-away GnuPG home of the signature checks goes with the program (SEC-063)
         self.mail.gnupg.forget_cached_home();
         self.remember_open_files();
+        // every save first: the settings of the vault wait for a sync that holds the tree lock, and are kept for the next start when they cannot be saved (CFG-094)
+        self.save_vault_data_final();
         self.save_config();
         // "Restart now" of an update: the new program starts when everything is saved (UPD-019)
         self.update.start_restart();

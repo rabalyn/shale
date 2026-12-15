@@ -200,6 +200,27 @@ fn data_017_every_copy_is_made_before_anything_is_replaced_so_a_copy_that_fails_
 
 // spec: ADDON-012, DATA-017
 #[test]
+fn data_017_the_files_an_item_saves_are_named_for_every_source_and_only_a_note_that_is_not_there_goes_without_a_copy() {
+    // a mail names its ticked attachments and its original; the sources without a place below a source folder replace nothing
+    let names: Vec<String> = files_to_put(&mail_item(), &options("")).into_iter().map(|(n, _)| n).collect();
+    assert!(names.iter().any(|n| n == "Grundriß EG.pdf") && names.iter().any(|n| n == "Neubau.eml"), "{names:?}");
+    for source in [Source::Files(vec![]), Source::Markdown { name: "a".into(), text: "x".into(), lift: false }] {
+        assert!(addon::of_source(&source).is_none() && files_to_put(&Item { source, ..mail_item() }, &options("")).is_empty());
+    }
+    // a note that is not there needs no copy
+    let d = test_dir::TestDir::new("import-addon-keep-none");
+    addon::keep_before_replacing(&d, Path::new("addons/Mail/gone.md"), Path::new("addons/Mail/data"), &[]).unwrap();
+    // one that cannot be looked at stops the item (a file where its folder should be)
+    #[cfg(unix)]
+    {
+        std::fs::write(d.join("addons"), b"a file").unwrap();
+        let e = addon::keep_before_replacing(&d, Path::new("addons/Mail/gone.md"), Path::new("addons/Mail/data"), &[]).unwrap_err();
+        assert!(e.contains("could not be looked at"), "{e}");
+    }
+}
+
+// spec: ADDON-012, DATA-017
+#[test]
 fn data_017_when_the_copy_cannot_be_kept_nothing_is_replaced() {
     let (mut v, _d, again, note, attachment, edited) = imported_and_edited("again-no-trash", true);
     // the trash cannot be made: a file is where its folder should be

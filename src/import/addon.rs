@@ -190,8 +190,11 @@ pub fn keep_before_replacing(root: &Path, note: &Path, dir: &Path, files: &[(Str
             Err(e) => return Err(format!("{} could not be read ({e}), so nothing was replaced", rel_text(&rel))),
         }
     }
-    if root.join(note).is_file() {
-        copies.push(note.to_path_buf());
+    // only "not there" lets the note go without a copy: a note that cannot be looked at is not replaced (#1376)
+    match std::fs::symlink_metadata(root.join(note)) {
+        Ok(_) => copies.push(note.to_path_buf()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("the note could not be looked at ({e}), so nothing was replaced")),
     }
     for rel in copies {
         let what = if rel == note { "the note".to_string() } else { rel_text(&rel) };

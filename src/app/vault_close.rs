@@ -166,11 +166,7 @@ impl ShaleApp {
     /// save its state and drop everything the window keeps for it. The start screen shows.
     pub(crate) fn drop_open_vault(&mut self) {
         self.remember_open_files();
-        if self.persist_config {
-            if let Err(e) = self.vdata.save() {
-                self.toast(e);
-            }
-        }
+        self.save_vault_data_final();
         self.drop_vault_state();
         self.calendar.vault_root = None;
         self.calendar.tree = None;
