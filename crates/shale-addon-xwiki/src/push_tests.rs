@@ -1,8 +1,9 @@
 //! EXT-141 (the tests of the add-on moved with its code), XWIKI-003 to XWIKI-006, XWIKI-041, XWIKI-063 to XWIKI-067, XWIKI-071, XWIKI-097 to XWIKI-099, EXT-133, EXT-137, EXT-138, EXT-142: the push of a plan against the
 //! pretend XWiki, through `sink::push` as the host calls it. Everything is counted from the host's record (requests, copies, notifications), never timed.
 
+use crate::client::Revision;
 use crate::fake_host::{hex, FakeHost, RUN, SERVER};
-use crate::push::State;
+use crate::push::{explained_by_us, State};
 use crate::sink::{check, push};
 use crate::status::{State as Mark, Status};
 use serde_json::json;
@@ -1239,6 +1240,20 @@ fn xwiki_003_an_edit_of_a_colleague_between_the_upload_and_the_read_is_refused_a
     assert_ne!(w.state().pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version());
     let next = w.go();
     assert_eq!(count(&next, "refused"), 1, "{next:?}");
+}
+
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_a_history_entry_that_does_not_parse_explains_nothing_and_is_never_left_out() {
+    let rev = |version: &str, modifier: &str| Revision { version: version.into(), modifier: modifier.into() };
+    let ours = [rev("1.1", "XWiki.me"), rev("2.1", "xwiki:XWiki.me")];
+    assert!(explained_by_us("1.1", Some(&ours[..]), 1, Some("XWiki.me")), "the opposite: only our own version above the known one");
+    // an entry that cannot be read could be an edit of another: before, it was dropped from the list and the rest explained the version
+    for odd in ["", "x.y", "3", "3.", ".4"] {
+        let history = [rev("1.1", "XWiki.me"), rev(odd, "XWiki.colleague"), rev("2.1", "XWiki.me")];
+        assert!(!explained_by_us("1.1", Some(&history[..]), 3, Some("XWiki.me")), "{odd:?}");
+    }
+    assert!(!explained_by_us("1.1", None, 1, Some("XWiki.me")) && !explained_by_us("1.1", Some(&ours[..]), 1, None));
 }
 
 // spec: XWIKI-003, XWIKI-114

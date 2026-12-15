@@ -379,11 +379,12 @@ fn version_parts(v: &str) -> Option<(u32, u32)> {
 /// Whether every version of the page above `known` (the version Shale knew before its uploads and deletes) was made by this session's user and there
 /// are not more of them than `ops`, the uploads and deletes Shale made (each makes one): then the page's new version is Shale's own and may be stored
 /// (XWIKI-003, #1388). `known` itself must be in the list, else the list is cut off and nothing is explained; a history that could not be read, or an
-/// unknown session user, explain nothing.
+/// unknown session user, and a history with an entry whose version does not parse, explain nothing.
 pub(crate) fn explained_by_us(known: &str, history: Option<&[Revision]>, ops: usize, me: Option<&str>) -> bool {
     let (Some(history), Some(me), Some(base)) = (history, me, version_parts(known)) else { return false };
     let user = |u: &str| u.trim().trim_start_matches("xwiki:").to_ascii_lowercase();
-    let parsed: Vec<((u32, u32), &Revision)> = history.iter().filter_map(|v| Some((version_parts(&v.version)?, v))).collect();
+    // an entry whose version does not parse could be anything (an edit of another included): it explains nothing (#1388)
+    let Some(parsed) = history.iter().map(|v| Some((version_parts(&v.version)?, v))).collect::<Option<Vec<((u32, u32), &Revision)>>>() else { return false };
     if !parsed.iter().any(|(p, _)| *p == base) {
         return false;
     }
