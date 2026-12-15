@@ -242,7 +242,7 @@ a real Samba server, judging the server's own folder after the upload time and a
 |---|---|---|
 | `--vfs-cache-mode writes` or `full`, **default `--vfs-write-back` (5 s)** or 1 s or more | **safe** (saves, new files, renames, folder moves whole) | safe |
 | `--vfs-write-back 0s` (what our test stack uses) | **not safe**: hidden `.shale-swap-…` files, notes empty or older on the server, renamed notes empty | saves, new files, renames of notes and folder moves safe (a folder is read before it is moved) |
-| `--vfs-cache-mode minimal` or `off` | **not safe**: a checked save leaves the older text, new files are missing | saves, new files, renames of notes and folder moves safe |
+| `--vfs-cache-mode minimal` or `off` (**`off` is what rclone uses when the option is missing**: `rclone mount --help` says "`--vfs-cache-mode CacheMode  Cache mode off\|minimal\|writes\|full (default off)`", so a plain `rclone mount` without the option is in this row) | **not safe**: a checked save leaves the older text, new files are missing | saves, new files, renames of notes and folder moves safe |
 | a slow link (`--bwlimit`) | as above | safe: the read before the rename waits for the upload |
 
 What changed for you: **a note is read back before it is put in place, a new note is made where it stays, and renaming or moving a note is done by
