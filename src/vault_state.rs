@@ -2264,6 +2264,34 @@ mod tests {
 
     // spec: CFG-094
     #[test]
+    fn cfg_094_a_save_where_no_setting_changed_and_the_file_is_as_loaded_makes_no_write_at_all() {
+        use shale_fsio::fault::{self, Fault, Step};
+        // a file that is not the text Shale writes for these settings (one line, no final newline): a write would reformat it, and every write goes through a temporary file
+        let text = r#"{"version": 1, "bibliography": "old.bib"}"#;
+        let (root, mut d) = vault_with("no-write", text);
+        let gate = settings_gate();
+        // the steps of a write fail: a save that tried one would end in an error
+        let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+        fault::also(Step::Rename, 0, Fault::Error);
+        // (the line that makes it fail: the early `return Ok(SettingsSave::Unchanged);` of `if disk.is_some() && ours == self.settings_base` in `save_settings_inner`)
+        let saved = d.save_settings_with(&gate);
+        let seen = fault::seen();
+        drop(armed);
+        assert!(matches!(saved, Ok(SettingsSave::Unchanged)), "{saved:?}");
+        assert!(!seen.contains(&Step::OpenTemp) && !seen.contains(&Step::Rename), "no write was tried: {seen:?}");
+        assert_eq!(std::fs::read(VaultData::settings_path(&root)).unwrap(), text.as_bytes(), "the file is as it was");
+        // the same fault does stop a save that has something to write, so it covers the write
+        d.settings.bibliography = "new.bib".into();
+        let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+        let saved = d.save_settings_with(&gate);
+        let seen = fault::seen();
+        drop(armed);
+        assert!(saved.is_err() && seen.contains(&Step::OpenTemp), "{saved:?} {seen:?}");
+        assert_eq!(std::fs::read(VaultData::settings_path(&root)).unwrap(), text.as_bytes(), "and nothing was written then either");
+    }
+
+    // spec: CFG-094
+    #[test]
     fn cfg_094_a_setting_changed_here_is_merged_into_the_file_another_program_changed_and_both_stay() {
         let (root, mut d) = vault_with("merge", r#"{"version": 1, "bibliography": "old.bib", "print_font": "A"}"#);
         crate::fsutil::write_atomic(&VaultData::settings_path(&root), br#"{"version": 1, "bibliography": "old.bib", "print_font": "A", "print_font_sans": "Theirs"}"#).unwrap();
