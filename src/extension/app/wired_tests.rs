@@ -398,7 +398,7 @@ fn ext_172_a_helper_that_the_window_stopped_at_a_safe_point_is_started_again_whi
 
 // spec: EXT-283
 #[test]
-fn ext_190_a_stop_by_the_person_sticks_while_there_are_accounts_and_the_start_lifts_it() {
+fn ext_283_a_stop_by_the_person_sticks_while_there_are_accounts_and_the_start_lifts_it() {
     use crate::extension::chat::link::AddonLink;
     use crate::extension::chat::ChatLink;
     use crate::extension::host::Status;
