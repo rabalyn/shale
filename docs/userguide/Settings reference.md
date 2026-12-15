@@ -625,6 +625,9 @@ Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]
 | `folds` | empty | the folded blocks of your notes ([[Editor]], "Folding"): a note's path relative to the vault, each with its folds (`kind`, `title`, `nth`, `line`: what the block is and where its header was); a note with no entry has the folds it starts with, an empty list is a note whose folds were all opened; the entry of a note that is gone is dropped |
 | `last_import_folder` | empty | the subfolder of `addons/Mail` used by the last import of mails and events (relative to that source folder; an older Shale kept a vault folder here) |
 | `last_social_folder` | empty | the subfolder of `addons/Social` used by the last saved post (relative to that source folder) |
+| `keep_line_ends` | empty | the text files (paths in the vault) whose line ends stay as they are, because you chose to keep them when the tab offered to convert them |
+| `keep_encoding` | empty | the text files (paths in the vault) whose encoding stays as it is, because you chose to keep it when the tab offered UTF-8 |
+| `text_charsets` | empty | the character set you chose for a text file in the menu of its status line, by its path in the vault (for example `ISO-8859-2`); a file without an entry is detected |
 | `last_own_folder` | empty | the vault folder of the last import of your own notes and files |
 | `recent_tags` | empty | tags used for imports, most recent first |
 | `tree_folds` | empty | which branches of the tree in the view of an add-on (Zammad Tickets) you opened or closed, per view; kept in this vault's state, not in the settings, so it does not travel with the vault |
