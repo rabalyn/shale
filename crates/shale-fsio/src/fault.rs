@@ -55,6 +55,8 @@ pub enum Fault {
     Crash,
     /// run this first (another program writing right now), then go on
     Run(Box<dyn FnOnce()>),
+    /// run this first, then fail with a plain I/O error (another program wrote, and the step itself does not work)
+    RunThenError(Box<dyn FnOnce()>),
 }
 
 struct Plan {
@@ -130,6 +132,7 @@ pub fn hit(step: Step) -> io::Result<()> {
         Pass,
         Fail(io::Error),
         Run(Box<dyn FnOnce()>),
+        RunThenFail(Box<dyn FnOnce()>),
     }
     let what = STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -151,6 +154,7 @@ pub fn hit(step: Step) -> io::Result<()> {
         let plan = s.plans.remove(i);
         match plan.fault {
             Fault::Run(f) => Do::Run(f),
+            Fault::RunThenError(f) => Do::RunThenFail(f),
             Fault::Crash => {
                 s.crashed = true;
                 Do::Fail(error_of(&Fault::Crash))
@@ -164,6 +168,10 @@ pub fn hit(step: Step) -> io::Result<()> {
         Do::Run(f) => {
             f();
             Ok(())
+        }
+        Do::RunThenFail(f) => {
+            f();
+            Err(io::Error::other("injected I/O error"))
         }
     }
 }

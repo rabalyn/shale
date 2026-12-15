@@ -358,6 +358,17 @@ pub fn is_hidden_name(name: &str) -> bool {
 /// the very rename or save right now, which takes milliseconds, not minutes.
 pub const STRANDED_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Whether this system and this folder can exchange two files in one step (the tests of the exchange only mean something where it can).
+#[cfg(any(test, feature = "fault-injection"))]
+pub fn exchange_supported(dir: &Path) -> bool {
+    let probe = |n: &str| dir.join(format!("{TMP_PREFIX}probe-{}-{}-{n}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let (a, b) = (probe("a"), probe("b"));
+    let ok = fs::write(&a, b"a").is_ok() && fs::write(&b, b"b").is_ok() && matches!(exchange_files(&a, &b), Some(Ok(_)));
+    let _ = fs::remove_file(&a);
+    let _ = fs::remove_file(&b);
+    ok
+}
+
 /// Seconds since 1970.
 fn unix_secs(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -428,9 +439,12 @@ pub struct Recovered {
     pub running: usize,
     /// old enough, but the old name is taken by something else: the caller decides (a conflict copy, or the same bytes)
     pub taken: Vec<Taken>,
-    /// old enough and could not be given back for another reason (no permission, a read-only folder), and folders that could not be read:
-    /// something may be hidden there. These are never "nothing found": a sync that leaves them out would see a note as deleted.
+    /// old enough and could not be given back for another reason (no permission, a read-only folder): a sync that leaves it out would see a
+    /// note as deleted, so it always stops it
     pub stuck: Vec<PathBuf>,
+    /// folders that could not be read: a name may be hidden there. Never "nothing found"; whether it matters is the caller's to decide (a
+    /// `lost+found` that git knows nothing of does not)
+    pub unreadable: Vec<PathBuf>,
 }
 
 /// Finish what a crash left of a rename that only changed the letter case: a file or folder that still has the temporary name of
@@ -448,7 +462,7 @@ fn recover_in(dir: &Path, now: u64, min_age: u64, out: &mut Recovered) {
         Ok(rd) => rd,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return,
         Err(_) => {
-            out.stuck.push(dir.to_path_buf());
+            out.unreadable.push(dir.to_path_buf());
             return;
         }
     };

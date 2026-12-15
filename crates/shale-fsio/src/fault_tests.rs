@@ -690,7 +690,7 @@ fn data_013_a_name_that_cannot_be_given_back_is_counted_and_an_unreadable_folder
         let s = stranded_swaps(&d, old, STRANDED_MIN_AGE);
         fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
         if closed {
-            assert_eq!(r.stuck, vec![sub.clone()]);
+            assert_eq!(r.unreadable, vec![sub.clone()]);
             assert_eq!(s.unreadable, vec![sub]);
         }
         // a name that cannot be renamed (a folder that cannot be written) is stuck

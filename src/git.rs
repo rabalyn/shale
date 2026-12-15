@@ -614,6 +614,15 @@ impl Drop for TreeGuard {
 }
 
 /// `:(exclude,literal)path`: the pathspec that leaves one file out of an add.
+/// Whether git tracks something at or below `rel` (a vault-relative folder): `git ls-files -z -- :(literal)rel`. A failed call counts as tracked.
+pub(crate) fn tracks_below(git: &Git, vault: &Path, rel: &Path) -> bool {
+    let spec = OsString::from(format!(":(literal){}", crate::vault::rel_to_string(rel)));
+    match git.run(vault, &[OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--"), spec.as_os_str()]) {
+        Ok(o) => !o.ok || !o.stdout.is_empty(),
+        Err(_) => true,
+    }
+}
+
 /// The pathspecs of `git add` that leave out the hidden names of `shale-fsio` (`shale_fsio::HIDDEN_GLOBS`, DATA-021).
 pub(crate) fn temp_excludes() -> Vec<String> {
     shale_fsio::HIDDEN_GLOBS.iter().map(|g| format!(":(exclude,glob)**/{g}")).collect()
@@ -623,9 +632,18 @@ pub(crate) fn temp_excludes() -> Vec<String> {
 /// name back. Without that it would be left out of the commit like any hidden name and look deleted to the sync, which would pass the
 /// deletion on to the other devices (DATA-021). A rename that may be running right now (the name is too young) stops the sync with an error;
 /// the next cycle finds it settled.
-pub(crate) fn settle_hidden_names(vault: &Path) -> Result<(), String> {
+pub(crate) fn settle_hidden_names(vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
     let s = crate::vault::settle_hidden(vault, std::time::SystemTime::now());
     crate::device_local::tell(s.told);
+    // a folder that cannot be read (the `lost+found` of a disk that holds only the vault) hides nothing git knows; one with tracked files below it
+    // may hold a note under a hidden name, and the sync stops. The check of git counts an error as tracked.
+    for dir in &s.unreadable {
+        let rel = dir.strip_prefix(vault).unwrap_or(dir);
+        if rel.as_os_str().is_empty() || tracked(rel) {
+            return Err(format!("The folder “{}” of the vault cannot be read and git tracks files in it; the sync stops, or it would see a note in it as deleted", dir.display()));
+        }
+        crate::device_local::tell_once(format!("The folder “{}” cannot be read. Git tracks nothing in it, so the sync goes on without it.", dir.display()));
+    }
     if let Some(first) = s.stuck.first() {
         return Err(format!("“{}” is left under a hidden name or cannot be read and could not be given back ({} in all); the sync stops, or it would see a note as deleted", first.display(), s.stuck.len()));
     }
@@ -678,7 +696,7 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     }
     ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
-    settle_hidden_names(vault)?;
+    settle_hidden_names(vault, &|rel| tracks_below(git, vault, rel))?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
         paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p)).map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))).collect()
     };

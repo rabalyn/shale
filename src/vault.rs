@@ -232,9 +232,11 @@ pub struct Settled {
     pub told: Vec<String>,
     /// names too young to touch (a rename or save of another Shale may be running now): look again when they are old enough
     pub young: bool,
-    /// old hidden names that could not be settled and folders that could not be read: a sync must not go on while this is not empty,
-    /// because a note under a hidden name is left out of a commit and looks deleted
+    /// old hidden names that could not be settled: a sync must not go on while this is not empty, because a note under a hidden name is
+    /// left out of a commit and looks deleted
     pub stuck: Vec<PathBuf>,
+    /// folders that could not be read (a `lost+found`): a sync stops only if git tracks something below one
+    pub unreadable: Vec<PathBuf>,
 }
 
 /// Settle what interrupted renames and saves left under hidden names (DATA-013, DATA-022): a note under a `.shale-case-*` name gets its name
@@ -248,25 +250,42 @@ pub fn settle_hidden(root: &Path, now: SystemTime) -> Settled {
     out.renames = rec.given_back;
     out.young = rec.running > 0;
     out.stuck.extend(rec.stuck);
+    out.unreadable.extend(rec.unreadable);
     for t in &rec.taken {
         settle_taken(root, t, &mut out);
     }
     let swaps = shale_fsio::stranded_swaps(root, now, shale_fsio::STRANDED_MIN_AGE);
     out.young |= swaps.young > 0;
     for s in swaps.ready {
-        let Ok(bytes) = fsutil::read(&s.swap) else { continue };
-        if s.target.as_ref().and_then(|t| fsutil::read(t).ok()).is_some_and(|t| t == bytes) {
-            let _ = fs::remove_file(&s.swap);
+        // the same bytes as the file it belongs to: nothing to keep (a swap file that cannot be read is not compared, only kept)
+        let same = fsutil::read(&s.swap).ok().is_some_and(|bytes| s.target.as_ref().and_then(|t| fsutil::read(t).ok()).is_some_and(|t| t == bytes));
+        if same && fs::remove_file(&s.swap).is_ok() {
             continue;
         }
         let place = s.target.clone().unwrap_or_else(|| s.swap.with_file_name(&s.name));
         let Ok(rel) = place.strip_prefix(root) else { continue };
-        if let Ok(copy) = write_conflict_copy(root, rel, &bytes) {
-            let _ = fs::remove_file(&s.swap);
-            out.told.push(format!("A save of “{}” was interrupted. The text that was left is kept as “{}”.", rel.display(), copy.display()));
+        match keep_as_conflict(root, rel, &s.swap) {
+            Ok(copy) => out.told.push(format!("A save of “{}” was interrupted. The text that was left is kept as “{}”.", rel.display(), copy.display())),
+            Err(e) => out.told.push(format!("A save of “{}” was interrupted and its text could not be moved: it is kept as “{}” ({e}).", rel.display(), s.swap.display())),
         }
     }
     out
+}
+
+/// Move the hidden file `hidden` to the conflict copy name of `rel` (a free name, as [`write_conflict_copy`] finds one) in one rename that never
+/// replaces: no second copy when something fails, it works for a file that cannot be read, and the file keeps its permissions. A name that
+/// is taken meanwhile is tried again with the next one.
+fn keep_as_conflict(root: &Path, rel: &Path, hidden: &Path) -> io::Result<PathBuf> {
+    let stamp = crate::git::stamp_now();
+    let mut tried: Vec<PathBuf> = Vec::new();
+    loop {
+        let copy = crate::git::conflict_name(rel, &stamp, |p| fs::symlink_metadata(root.join(p)).is_ok() || tried.contains(&p.to_path_buf()));
+        match fsutil::rename_noreplace(hidden, &root.join(&copy)) {
+            Ok(()) => return Ok(copy),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => tried.push(copy),
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// A note or folder under a hidden `.shale-case-*` name whose old name is taken: see [`settle_hidden`].
@@ -276,17 +295,12 @@ fn settle_taken(root: &Path, t: &shale_fsio::Taken, out: &mut Settled) {
         return;
     };
     let kept = if meta.is_file() {
-        match fsutil::read(&t.hidden) {
-            Ok(mine) if fsutil::read(&t.wanted).is_ok_and(|theirs| theirs == mine) => {
-                // the same bytes: nothing to keep
-                if fs::remove_file(&t.hidden).is_ok() {
-                    return;
-                }
-                None
-            }
-            Ok(mine) => write_conflict_copy(root, rel, &mine).ok().filter(|_| fs::remove_file(&t.hidden).is_ok()),
-            Err(_) => None,
+        // the same bytes: nothing to keep (a file that cannot be read is not compared, only kept)
+        let same = fsutil::read(&t.hidden).ok().is_some_and(|mine| fsutil::read(&t.wanted).is_ok_and(|theirs| theirs == mine));
+        if same && fs::remove_file(&t.hidden).is_ok() {
+            return;
         }
+        keep_as_conflict(root, rel, &t.hidden).ok()
     } else if meta.is_dir() {
         let copy = crate::git::conflict_name(rel, &crate::git::stamp_now(), |p| fs::symlink_metadata(root.join(p)).is_ok());
         fsutil::rename_noreplace(&t.hidden, &root.join(&copy)).ok().map(|_| copy)
@@ -2303,9 +2317,7 @@ impl Vault {
                 match replaced {
                     // a third version came out of the exchange, kept in a hidden file: it is a conflict copy too
                     fsutil::Replaced::Changed { kept: Some(third) } => {
-                        let other = fsutil::read(&third).map_err(said)?;
-                        write_conflict_copy(&self.root, rel, &other).map_err(said)?;
-                        let _ = fs::remove_file(&third);
+                        keep_as_conflict(&self.root, rel, &third).map_err(said)?;
                     }
                     // the exchange could not be undone: our text is at the path (and safe in the copy) and theirs is kept hidden. Theirs goes
                     // back to the path only if the path still holds exactly our bytes; else the path is not touched and theirs becomes a
@@ -2314,9 +2326,7 @@ impl Vault {
                         if fsutil::read(abs).is_ok_and(|now| now == bytes) {
                             fsutil::rename_replace(&theirs, abs).map_err(|e| io::Error::new(e.kind(), format!("{e}; the version of the other program is kept as {}", theirs.display())))?;
                         } else {
-                            let other = fsutil::read(&theirs).map_err(said)?;
-                            write_conflict_copy(&self.root, rel, &other).map_err(said)?;
-                            let _ = fs::remove_file(&theirs);
+                            keep_as_conflict(&self.root, rel, &theirs).map_err(said)?;
                         }
                     }
                     _ => {}

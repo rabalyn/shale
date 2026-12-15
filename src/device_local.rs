@@ -162,6 +162,19 @@ pub fn sweep_due() -> Due {
 /// What the sweep has to tell the person (an interrupted save whose text is kept as a conflict copy), until the window takes it.
 static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// What was told once since the program started (a folder that cannot be read, DATA-021).
+static TOLD_ONCE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Tell the person `message` once per program run (the same text again is not told).
+pub fn tell_once(message: String) {
+    let mut seen = TOLD_ONCE.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.contains(&message) {
+        seen.push(message.clone());
+        drop(seen);
+        tell(vec![message]);
+    }
+}
+
 /// Keep what the sweep has to tell the person for [`take_notices`] and wake the window.
 pub fn tell(messages: Vec<String>) {
     if !messages.is_empty() {
