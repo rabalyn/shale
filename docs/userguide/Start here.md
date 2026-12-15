@@ -56,6 +56,7 @@ Your other data:
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
 - [[Zammad]]: the tickets of your helpdesk as notes: queries, an incremental sync, attachments, tags.
+- [[Forges]]: the issues, pull requests, commits and CI of your forge accounts, read only: the token, the sidebar section, the list and the detail.
 - [[Paperless]]: the Paperless-ngx server of a vault: its address and token, the `[[d` prefix, links or downloads.
 - [[Chat]]: Matrix rooms, read-only. [[Matrix at Northfield University]]: signing in, verifying the device and archiving a room, step by step.
 - [[Import]]: mails, events and files become notes, and notes become Word files.

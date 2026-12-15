@@ -23,9 +23,10 @@ pub fn body(text: &str) -> (String, bool) {
     (kept.to_string(), cut)
 }
 
-/// An address: an `http` or `https` address without a control, space or hidden character, else empty.
+/// An address: an `http` or `https` address without a control, space or hidden character, else empty. Only plain spaces round it are trimmed: a line break or a tab
+/// at its end is a control character and makes it empty, like one inside.
 pub fn url(text: &str) -> String {
-    let t = text.trim();
+    let t = text.trim_matches(' ');
     let plain = t.len() <= MAX_FORGE_URL && !t.chars().any(|c| c.is_control() || c.is_whitespace() || is_hidden(c));
     if plain && (t.starts_with("https://") || t.starts_with("http://")) {
         t.to_string()

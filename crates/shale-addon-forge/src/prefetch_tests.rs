@@ -142,6 +142,8 @@ fn frg_106_a_prefetch_for_keys_that_are_not_on_screen_any_more_is_not_started_an
     assert_eq!(r.fake.requests().iter().filter(|q| q.contains("/comments?")).count(), 1);
     assert!(r.fake.requests().iter().any(|q| q.contains("/issues/33/comments")));
     // the person leaves the forge views: nothing is visible, the queued jobs go and none runs
+    // page 2 was served above and is fresh: no prefetch is queued for what is cached, so it has to be stale again for page 1 to queue it (a list's time to live has run out)
+    r.clock.advance(Duration::from_millis(crate::req::LIST_TTL_MS + 1));
     r.engine.set_view(vec![list_key]);
     r.engine.list(&r.net, list_params(ForgeItemKind::Issue, 1)).unwrap();
     assert_eq!(r.engine.exec().pending(), 1, "the next page of page 1");

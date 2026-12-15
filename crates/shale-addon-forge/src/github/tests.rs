@@ -147,7 +147,9 @@ fn frg_110_the_hostile_items_pass_through_whole_and_inert_with_their_one_line_fi
     assert_eq!(by_id("3").title, "Hostile: raw HTML <script>alert(1)</script>");
     let detail = |id: &str| page.details.iter().find(|d| d.item.id == id).unwrap_or_else(|| panic!("no detail of #{id}"));
     detail("5").check().unwrap();
-    assert_eq!(detail("5").body_markdown, "Trojan \u{2066}source\u{2069} \u{202E} reversed \u{202C} text", "the body is as received but for the BEL: the host's remote_text handles the bidi characters (FRG-013)");
+    // GitHub itself turns the BEL of this body into the two printable characters `^G` (checked against the live API on 2026-12-15), so the recorded body ends in `text^G`;
+    // that a real control character is taken out of a body is proven by `sanitize_tests` (`body` with U+0007 and U+0000) and by the BEL of the comment test below
+    assert_eq!(detail("5").body_markdown, "Trojan \u{2066}source\u{2069} \u{202E} reversed \u{202C} text^G", "the body is as received: the host's remote_text handles the bidi characters (FRG-013)");
     assert_eq!(detail("4").body_markdown, "See [[Private/Diary]] and ![[../../etc/passwd]] and [x](file:///etc/passwd)", "a body is not rewritten: the host shows it as text and never as a vault link");
     assert_eq!(detail("3").body_markdown, "<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n<details><summary>x</summary>y</details>");
     assert_eq!(detail("3").item.state, ForgeItemState::Closed);

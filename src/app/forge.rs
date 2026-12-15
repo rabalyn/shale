@@ -5,7 +5,7 @@
 use super::{ShaleApp, View};
 use crate::forge::view::{self, Ask};
 use crate::forge::{fake, AccountEntry, AddonNote, ForgeRef, ItemKind, Kind, ADDON};
-use crate::i18n::{tr, tr_args};
+use crate::i18n::tr_args;
 use eframe::egui::{Context, Ui};
 use std::time::Duration;
 
@@ -55,8 +55,6 @@ impl ShaleApp {
         match a {
             Ask::Open { r, new_tab } => self.open_forge(r, new_tab),
             Ask::OpenUrl(url) => crate::ui_text::open_web(&url),
-            // following writes a note into the vault: lane L9's (FRG-200); until it is there the button says so
-            Ask::Follow(_) => self.toast(tr("forge-follow-later")),
             Ask::OpenAddon(id) => self.open_addon_page(&id, None),
         }
     }
@@ -83,6 +81,7 @@ impl ShaleApp {
             self.forge.addon_note = forge_note(self.addons_app.runner().down(ADDON));
             let entries = forge_accounts(&self.cfg.addons);
             // the helper learns an account's settings from its record, never the token (FRG-114): the same record the other add-ons get
+            // read once for each state of the installed set: `Cached` keeps a manifest, a missing one too (EXT-155)
             let manifest = self.addons_app.manifest(ADDON);
             let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
             crate::extension::forge::set_records(records);

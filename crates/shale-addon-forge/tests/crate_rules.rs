@@ -55,13 +55,11 @@ fn frg_003_the_manifest_is_valid_asks_for_no_network_and_declares_the_bearer_cre
     // EXT-104: the form
     let s = m.account_schema.as_ref().expect("an account schema");
     let field = |id: &str| s.fields.iter().find(|f| f.id == id).unwrap_or_else(|| panic!("no field {id}"));
-    assert_eq!(s.fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["token", "kind", "repos", "write", "poll_minutes"]);
+    assert_eq!(s.fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["token", "kind", "repos"], "no field for the write permission (#1335) or the poll interval (#1336) until they do something");
     assert_eq!((field("token").kind.clone(), field("token").required), (FieldKind::Secret, true));
     assert_eq!(field("kind").kind, FieldKind::Text);
     assert_eq!(field("repos").kind, FieldKind::List);
     assert_eq!(field("repos").fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["name"]);
-    assert_eq!((field("write").kind.clone(), field("write").default.clone()), (FieldKind::Checkbox, Some(serde_json::json!(false))), "the write permission is off by default (FRG-007)");
-    assert_eq!(field("poll_minutes").kind, FieldKind::Number);
     assert_eq!(m.actions.iter().map(|a| (a.id.as_str(), a.label.as_str())).collect::<Vec<_>>(), [("check", "Check the account")]);
     // what the helper is built with is the file
     assert_eq!(shale_addon_forge::MANIFEST, fs::read_to_string(root().join("manifest.toml")).unwrap());

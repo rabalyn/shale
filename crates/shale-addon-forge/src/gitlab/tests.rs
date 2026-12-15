@@ -132,6 +132,7 @@ fn frg_170_merge_requests_are_pulls_with_their_branches_and_merged_draft_closed_
     assert!(states.details[0].merged);
 }
 
+// spec: FRG-178
 #[test]
 fn frg_170_repos_search_the_account_check_and_a_write_that_is_not_built_yet() {
     let b = bench();
@@ -211,6 +212,24 @@ fn frg_172_a_list_sends_per_page_follows_x_next_page_and_reports_x_total() {
     assert_eq!((first.comments.len(), first.next_page, last.comments.len(), last.next_page), (30, Some(2), 5, None));
 }
 
+// spec: FRG-178
+#[test]
+fn frg_178_the_list_filters_go_to_gitlabs_own_parameters_and_a_merge_request_list_sends_no_review_filter() {
+    let b = bench();
+    let mut issues = list_params(REPO, ForgeItemKind::Issue, 1);
+    issues.filter = ForgeListFilter { state: ForgeStateFilter::Closed, mine: true, assigned: true, review_requested: false, labels: vec!["bug".into(), "a b".into()], query: "tok\u{7}en ".into() };
+    let _ = Gitlab.list(&b.cx(), &issues, None);
+    let mut pulls = list_params(REPO, ForgeItemKind::Pull, 1);
+    pulls.filter = ForgeListFilter { state: ForgeStateFilter::All, assigned: true, review_requested: true, ..ForgeListFilter::default() };
+    let _ = Gitlab.list(&b.cx(), &pulls, None);
+    let sent = b.fake.requests();
+    assert_eq!(
+        sent[0], "GET /projects/labowner%2Fforge-lab/issues?state=closed&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true&labels=bug%2Ca%20b&search=token&scope=created_by_me",
+        "the person's own items win over the assigned ones: GitLab has one scope"
+    );
+    assert_eq!(sent[1], "GET /projects/labowner%2Fforge-lab/merge_requests?state=all&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true&scope=assigned_to_me", "no review filter is sent");
+}
+
 #[test]
 fn frg_173_a_refresh_sends_the_etag_and_a_304_keeps_the_entry_while_changed_data_has_a_new_one() {
     let b = bench();
@@ -273,6 +292,7 @@ fn frg_174_ci_is_the_statuses_of_a_commit_and_the_pipelines_and_a_posted_status_
     assert_eq!(map::ci_of_status("surprise"), ForgeCiState::Unknown);
 }
 
+// spec: FRG-177
 #[test]
 fn frg_175_notes_gitlab_wrote_itself_are_no_comments_and_the_people_s_comments_keep_their_order_and_places() {
     let b = bench();
@@ -337,6 +357,7 @@ fn frg_176_a_gitlab_below_a_path_is_asked_below_that_path_and_a_certificate_that
     assert_eq!(net.0.load(std::sync::atomic::Ordering::SeqCst), 1, "a certificate error is final");
 }
 
+// spec: FRG-179
 #[test]
 fn frg_110_the_hostile_items_of_the_lab_project_pass_through_whole_and_inert_with_their_one_line_fields_cleaned() {
     let b = bench();
@@ -363,6 +384,7 @@ fn frg_110_the_hostile_items_of_the_lab_project_pass_through_whole_and_inert_wit
     assert_eq!((it.author.as_ref().map(|a| a.login.as_str()), it.assignees[0].login.as_str(), it.assignees[0].avatar_url.as_str(), it.url.as_str(), it.updated.as_str()), (Some("xy"), "uv", "", "", ""));
 }
 
+// spec: FRG-179
 #[test]
 fn frg_011_a_throttled_gitlab_is_asked_again_after_its_retry_after_and_never_waited_for_in_real_time() {
     let b = bench();
@@ -373,6 +395,7 @@ fn frg_011_a_throttled_gitlab_is_asked_again_after_its_retry_after_and_never_wai
     assert_eq!(b.fake.waits().len(), 2, "the waits were recorded, not slept");
 }
 
+// spec: FRG-179
 #[test]
 fn frg_005_no_request_of_a_read_session_carries_a_login_and_the_session_holds_no_token_shaped_text() {
     let b = bench();

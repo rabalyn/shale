@@ -52,6 +52,7 @@ fn frg_003_the_kind_is_named_or_taken_from_a_well_known_address_and_otherwise_as
     assert!(odd.to_string().contains("not a kind of forge") && !odd.to_string().contains('\u{202E}'), "{odd}");
 }
 
+// spec: FRG-176
 #[test]
 fn frg_004_the_api_base_derives_from_the_address_and_a_path_or_a_slash_does_not_change_it() {
     for (kind, url, api) in [

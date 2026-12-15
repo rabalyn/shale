@@ -499,7 +499,11 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     w.right_click_at(w.ribbon_icon(Item::Files).center());
     w.click_at(w.app.side.menu.reset.unwrap().center());
     assert_eq!(w.app.side.layout, Layout::default());
-    assert_eq!(w.app.cfg.sidebars, crate::config::SidebarCfg { ribbon: w.app.cfg.sidebars.ribbon.clone(), right: w.app.cfg.sidebars.right.clone(), hidden: vec!["chat".into()] });
+    assert_eq!(
+        w.app.cfg.sidebars,
+        crate::config::SidebarCfg { ribbon: w.app.cfg.sidebars.ribbon.clone(), right: w.app.cfg.sidebars.right.clone(), hidden: vec!["chat".into(), "forge".into()] },
+        "the default hides the Chat and Forges icons until an account is added (CHAT-109, FRG-132)"
+    );
     assert_eq!(Layout::from_config(&w.app.cfg), Layout::default(), "kept");
 }
 

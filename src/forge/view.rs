@@ -19,8 +19,6 @@ pub enum Ask {
     Open { r: ForgeRef, new_tab: bool },
     /// open an address in the browser: it passed `check_url`
     OpenUrl(String),
-    /// write the item into the vault as a note (the notes are lane L9's, FRG-200): the window says that it is not there yet
-    Follow(ItemKey),
     /// the page of an add-on in the settings, to install or switch it on
     OpenAddon(String),
 }
