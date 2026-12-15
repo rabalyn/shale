@@ -740,3 +740,22 @@ fn data_022_a_third_version_that_comes_out_of_the_second_exchange_is_kept_and_a_
     assert_eq!(fs::read(&theirs).unwrap(), b"theirs");
     assert_eq!(fs::read(&p).unwrap(), NEW);
 }
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_the_old_file_is_removed_only_after_the_folder_is_synced() {
+    let d = quiet_dir("replace-order");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // at the moment of the folder sync the swapped-out file must still be there: a power cut can then never leave only its removal
+    let (seen, d2) = (Rc::new(Cell::new(usize::MAX)), d.to_path_buf());
+    let seen_in = seen.clone();
+    let armed = fault::arm(Step::SyncDir, 0, Fault::Run(Box::new(move || seen_in.set(names(&d2).iter().filter(|n| n.starts_with(SWAP_PREFIX)).count()))));
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    drop(armed);
+    assert_eq!(seen.get(), 1, "the old file was gone before the folder was synced");
+    assert_eq!(names(&d), vec![TARGET]);
+}
