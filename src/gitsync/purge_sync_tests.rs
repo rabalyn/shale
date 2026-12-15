@@ -661,7 +661,13 @@ fn a_write_of_the_purge_that_fails_puts_everything_back_and_the_next_run_purges(
 
 /// `(ref, commit)` of every branch, tag and remote-tracking branch, as `purge::recover` keeps them.
 fn refs_of(d: &Devices) -> Vec<(String, String)> {
-    d.env.git(&d.a, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags", "refs/remotes"]).lines().filter_map(|l| l.split_once(' ')).map(|(n, s)| (n.to_string(), s.to_string())).collect()
+    d.env
+        .git(&d.a, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags", "refs/remotes"])
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(n, _)| !n.ends_with("/HEAD"))
+        .map(|(n, s)| (n.to_string(), s.to_string()))
+        .collect()
 }
 
 fn write_note(d: &Devices, refs: &[(String, String)], moved: &[(String, String)], marker: Option<&str>) {
@@ -750,7 +756,7 @@ fn recover_puts_the_branches_back_while_they_stand_where_the_rewrite_left_them_o
     // (the line to undo: the `marker` clause of `left_by_us`)
     after_recover(&d, &repo, &seen, &tip, "on the marker commit");
     assert_eq!(refs_of(&d), seen.refs);
-    assert!(!d.a.join(MARKER).exists(), "the marker file is not left");
+    assert!(!d.a.join(MARKER).exists(), "the marker file is not left: {}", d.env.git(&d.a, &["for-each-ref"]));
 }
 
 // spec: SYNC-128, CHAT-448
@@ -809,7 +815,7 @@ fn a_rebase_abort_that_git_refuses_in_the_adoption_stops_the_sync_and_the_next_o
     assert_eq!(read(&d.b, "Shared.md"), "shared by a, edited\n");
     assert_eq!(read(&d.b, "Shared (conflict 2026-11-14 1200).md"), "shared by a\nb's line\n");
     assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
-    assert!(!objects(&d.env, &d.b).contains("hunter2"));
+    assert!(!objects(&d.env, &d.b).contains("hunter2"), "{}", d.env.git(&d.b, &["reflog", "--all", "--format=%gd %H %gs"]) + &d.env.git(&d.b, &["for-each-ref"]) + &d.env.git(&d.b, &["fsck", "--lost-found", "--no-reflogs"]));
     assert!(!d.b.join(".git").join("shale-rebase.json").exists());
     assert_no_markers(&d.b);
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));

@@ -89,6 +89,7 @@ fn text_with_markers_that_cannot_be_kept_in_the_git_folder_stops_the_undo_of_a_c
     assert!(merge_going(&b) && note_exists(&b), "nothing was undone");
     assert_eq!(read(&b, "Note.md"), marked, "the file is as it was");
     // a folder that cannot be made does the same (the `make_folder` of `shelve`): a file where the folder `shale-recovered` should be
+    fs::remove_dir_all(b.join(".git").join("shale-recovered")).unwrap(); // (the failed try had made the folders before its write failed: harmless, and gone here)
     fs::write(b.join(".git").join("shale-recovered"), "in the way").unwrap();
     let e = env.try_sync(&b).unwrap_err();
     assert!(e.contains("could not make"), "{e}");

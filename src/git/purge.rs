@@ -851,12 +851,20 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
 /// what this device saw before the fetch (a rewrite makes new commits), and no commit of it may still hold the notes'
 /// text or the files of the redactions.
 fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, theirs: &str) -> Result<bool, String> {
-    if before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok)) {
-        return Ok(false);
-    }
+    let continuation = before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok));
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let s = scan(repo, &t, &[theirs.to_string()])?;
-    Ok(!s.commits.iter().any(|c| c.bad(&s.fixed)))
+    if s.commits.iter().any(|c| c.bad(&s.fixed)) {
+        return Ok(false);
+    }
+    if continuation {
+        // a plain continuation of what this device saw is no rewrite, unless this device still holds the text in commits of its own: a first try
+        // to take the rewrite in failed after the fetch, and `before` is the new tip now (SYNC-128). Without that the old history would be merged
+        // back and pushed.
+        let local = scan(repo, &t, &tips(&commit_refs(repo)?))?;
+        return Ok(local.commits.iter().any(|c| c.bad(&local.fixed)));
+    }
+    Ok(true)
 }
 
 /// A sync found the remote's `theirs`: if a device rewrote the history since this one last took it in (the marker
