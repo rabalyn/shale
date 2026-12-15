@@ -576,7 +576,7 @@ fn xwiki_102_a_page_with_children_and_attachments_lists_its_files_once() {
     clean(&space, &notes);
 }
 
-// spec: XWIKI-003, XWIKI-164
+// spec: XWIKI-003, XWIKI-164, XWIKI-172
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_164_a_page_with_two_attachments_whose_one_changed_is_not_refused_by_its_own_uploads_and_an_edit_of_another_is() {
@@ -596,7 +596,7 @@ fn xwiki_164_a_page_with_two_attachments_whose_one_changed_is_not_refused_by_its
     let first = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&first, "created"), Rig::count(&first, "attachments sent"), Rig::count(&first, "refused")), (1, 2, 0), "{}", first.text);
     let at_first = versions();
-    // spec: XWIKI-172 (#1412)
+    // (the page with its files is one version: XWIKI-172)
     assert_eq!(at_first, 1, "the page and its two files are one version, not one for the page and one for each upload");
     // one of the pictures changes: only it is sent, with the page in one save, and that version is Shale's own (exactly one: the page's history is read back, XWIKI-177)
     std::fs::write(rig.vault.join("a.png"), b"A-TWO").unwrap();
