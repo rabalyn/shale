@@ -611,11 +611,11 @@ fn edit_315_an_idle_dirty_text_tab_asks_for_no_frames() {
     w.hl.frames(&mut w.app, 3);
     assert!(w.doc("script.rs").dirty, "the key was typed into the box and the file is not saved yet");
     // the window runs only at the frames it asks for. Who asks is counted: the blink of the cursor (as in a note, for ten seconds after the last
-    // key, and it keeps its pace) and the window's own wakes (`notify_tick` and the scheduler's poll, at most one in a tenth of a second, the same
-    // with a note open); the tab asks for none, neither the colours nor the autosave
+    // key, and it keeps its pace: twenty frames) and the window's own due times (the save, the session state, the scan of the unwatched folder every
+    // 3 s, a few frames each, PERF-027); the tab asks for none itself, neither the colours nor the autosave
     let asked = w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(10), |_| {});
     assert!(asked.causes.iter().all(|(c, _)| !c.contains("text_view/")), "the tab asks for a frame itself: {:?}", asked.causes);
-    assert!(asked.frames <= 10 * 10 + 10, "{} frames in ten idle seconds, more than the window's own ten a second: {:?}", asked.frames, asked.causes);
+    assert!(asked.frames <= 20 + 25, "{} frames in ten idle seconds, more than the blink and the due times need: {:?}; waits {:?}", asked.frames, asked.causes, asked.waits);
 }
 
 // spec: EDIT-315, DEV-130, PERF-020

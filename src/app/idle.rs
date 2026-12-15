@@ -39,7 +39,7 @@ impl ShaleApp {
         let panels = self.side.settle.due();
         let graphs = self.graphs.due().filter(|_| self.vault.is_some() && self.persist_config);
         let rest = self.cursor_blink_tick(ctx);
-        let mut s = scheduler::Scheduler::default();
+        let s = &mut self.wakes;
         if let Some(secs) = rest {
             s.wake_in("cursor", now, Duration::from_secs_f64(secs));
         }

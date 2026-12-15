@@ -946,6 +946,8 @@ pub struct ShaleApp {
     pub trash_view: crate::trash::View,
     trash_auto: trash_ui::Auto,
     rescan: rescan::RescanState,
+    /// The due times of the frame and those that are past and wait for their next try (PERF-020, PERF-027)
+    wakes: crate::scheduler::Scheduler,
     /// When the session state was last looked at for a change to write, and what the file was
     /// then (NAV-041).
     /// When the session state was looked at, what was written then, and whether it may have moved since: the window
@@ -1377,8 +1379,9 @@ impl ShaleApp {
             trash_view: Default::default(),
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
+            wakes: crate::scheduler::Scheduler::default(),
             state_tick: (Instant::now(), None, false),
-            tree_wait: Duration::from_secs(30),
+            tree_wait: sync::TREE_WAIT,
             export_replace: None,
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
@@ -2807,7 +2810,9 @@ impl ShaleApp {
     fn autosave(&mut self) {
         // never save into the middle of a git merge (SYNC-013): the lock is held for the saves, and while the sync or the move has it the buffers stay
         // dirty and this frame saves nothing; a move that has ended is followed without waiting, and the next frame saves (#1372)
-        let Some(_tree) = self.try_hold_sync_tree() else { return };
+        // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
+        let wake = self.ctx.clone().filter(|_| self.autosave_due().is_some());
+        let Some(_tree) = self.try_hold_sync_tree_or_wake(wake) else { return };
         let (now, wait) = (crate::scheduler::now(), autosave_wait());
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
@@ -4857,6 +4862,8 @@ mod graph_left_out_tests;
 mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod tree_wake_tests;
 #[cfg(test)]
 mod rescan_tests;
 

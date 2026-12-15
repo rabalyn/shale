@@ -32,6 +32,9 @@ struct PullJob {
     job: busy::Job<Result<(), String>>,
 }
 
+/// How long the window waits for a running sync's merge step before it saves (SYNC-013).
+pub(crate) const TREE_WAIT: Duration = Duration::from_secs(30);
+
 /// The sync's state in the app.
 #[derive(Default)]
 pub struct SyncState {
@@ -48,7 +51,7 @@ pub struct SyncState {
     pub(crate) exit_hold: Option<crate::git::TreeGuard>,
     /// The "could not wait for the sync" message was shown and nothing was saved since.
     pub(crate) tree_told: bool,
-    /// How long the window waits for the tree lock; none: 30 s. A test sets it short, so that the wait is not a test's time (DEV-130).
+    /// How long the window waits for the tree lock; none: [`TREE_WAIT`] (the window's `tree_wait`). A test sets it short, so that the wait is not a test's time (DEV-130).
     pub(crate) tree_wait: Option<Duration>,
     /// When the last sync started (None = sync as soon as possible).
     pub(crate) last_start: Option<Instant>,
@@ -344,7 +347,15 @@ impl ShaleApp {
     /// The lock if it is free right now, for what never blocks (the autosave, Save as UTF-8): None while a sync or a move has it and while a move
     /// has ended and is not followed, which is then taken in without waiting, so the next frame saves at the new paths (#1372).
     pub(crate) fn try_hold_sync_tree(&mut self) -> Option<TreeGuard> {
-        let g = self.sync.tree.try_hold()?;
+        self.try_hold_sync_tree_or_wake(None)
+    }
+
+    /// [`Self::try_hold_sync_tree`] that, when the lock is taken and `wake` is given, wakes the window once the lock is let go (PERF-027), so a held-back save is made at once.
+    pub(crate) fn try_hold_sync_tree_or_wake(&mut self, wake: Option<egui::Context>) -> Option<TreeGuard> {
+        let g = match wake {
+            Some(ctx) => self.sync.tree.try_hold_or_wake(move || ctx.request_repaint())?,
+            None => self.sync.tree.try_hold()?,
+        };
         if !self.addons_move.ended_unfollowed() {
             return Some(g);
         }

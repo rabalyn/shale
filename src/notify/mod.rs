@@ -685,7 +685,8 @@ impl ShaleApp {
         self.notify_clicks(ctx);
         self.tasks_notify_tick();
         self.feeds_notify_tick();
-        if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {
+        // (the longest sleep means that no reminder is near: the safety frame looks again, asking for it here would be a cause in every frame, #1364)
+        if let Some(sleep) = self.calendar_notify_check(self.notify.now()).filter(|s| s.as_secs() < calendar::LOOK_AGAIN_SECS as u64) {
             ctx.request_repaint_after(sleep);
         }
         self.mail_notify_tick();

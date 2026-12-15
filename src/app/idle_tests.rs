@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 /// A window on the demo vault with a settings file of its own.
-struct W {
-    app: ShaleApp,
-    hl: Headless,
-    dir: test_dir::TestDir,
+pub(super) struct W {
+    pub(super) app: ShaleApp,
+    pub(super) hl: Headless,
+    pub(super) dir: test_dir::TestDir,
     t: TestConfig,
 }
 
@@ -26,7 +26,16 @@ impl Drop for W {
 }
 
 impl W {
-    fn new(tag: &str) -> W {
+    pub(super) fn new(tag: &str) -> W {
+        W::build(tag, true)
+    }
+
+    /// A window whose vault the system does not watch: the scan polls it (NET-021).
+    fn polled(tag: &str) -> W {
+        W::build(tag, false)
+    }
+
+    fn build(tag: &str, watched: bool) -> W {
         let t = TestConfig::new(&format!("idle-{tag}"));
         let dir = test_dir::TestDir::new(&format!("idle-{tag}"));
         crate::userguide::write_demo_vault(&dir).unwrap();
@@ -37,7 +46,9 @@ impl W {
         app.save_config();
         app.settings_file_baseline();
         let mut w = W { app, hl: Headless::new(), dir, t };
-        w.watch_the_vault();
+        if watched {
+            w.watch_the_vault();
+        }
         w.quiet();
         w
     }
@@ -52,19 +63,19 @@ impl W {
     }
 
     /// The jobs of the start are over and what the window told is gone.
-    fn quiet(&mut self) {
+    pub(super) fn quiet(&mut self) {
         self.hl.settle(&mut self.app);
         self.app.toasts.clear();
         self.hl.frames(&mut self.app, 2);
     }
 
     /// The window runs for `span` at the frames it asks for.
-    fn run(&mut self, span: Duration) -> crate::ui_test_support::Asked {
+    pub(super) fn run(&mut self, span: Duration) -> crate::ui_test_support::Asked {
         self.hl.run_asked(&mut self.app, span, |_| {})
     }
 
     /// Open the demo note with this text added, as the editor leaves it after typing: not saved yet.
-    fn type_into_start_note(&mut self, added: &str) -> (PathBuf, String) {
+    pub(super) fn type_into_start_note(&mut self, added: &str) -> (PathBuf, String) {
         let rel = PathBuf::from("Start here.md");
         self.app.open(&rel, false);
         self.quiet();
@@ -77,7 +88,7 @@ impl W {
         (rel, text)
     }
 
-    fn on_disk(&self, rel: &Path) -> String {
+    pub(super) fn on_disk(&self, rel: &Path) -> String {
         crate::fsutil::read_to_string(self.dir.join(rel)).unwrap()
     }
 }
@@ -612,4 +623,39 @@ fn edit_041_a_change_of_the_theme_does_not_make_a_resting_or_steady_cursor_blink
     w.hl.ctx().set_visuals(egui::Visuals::light());
     w.hl.frames(&mut w.app, 2);
     assert!(!w.hl.ctx().global_style().visuals.text_cursor.blink);
+}
+
+/// Every cause that asked for a frame and every wait, for the message of a failed count (#1364).
+fn named(asked: &crate::ui_test_support::Asked) -> String {
+    format!("{} frames; causes {:?}; waits {:?}", asked.frames, asked.causes, asked.waits)
+}
+
+// spec: PERF-027, PERF-021, DEV-130
+#[test]
+fn perf_027_a_save_held_back_for_a_minute_is_tried_with_growing_waits_and_saved_at_once_after_the_release() {
+    let mut w = W::new("autosave-backoff");
+    let (rel, _) = w.type_into_start_note("\nheld back for a minute\n");
+    let hold = w.app.sync.tree.clone();
+    let held = hold.try_hold().expect("the lock is free");
+    let asked = w.run(Duration::from_secs(60));
+    assert!(w.app.notes[&rel].dirty, "a sync holds the tree: nothing is saved into the middle of it");
+    // the waits grow (0.1, 0.2, 0.4 ... 3.2 s, then 5 s each): about 17 tries, not 600 at a tenth of a second
+    assert!(asked.frames <= 25, "{} frames in a minute of a held save; causes {:?}; waits {:?}", asked.frames, asked.causes, asked.waits);
+    drop(held);
+    // the release wakes the window: the save is in the first frame after it, with no wait of the backoff in between (PERF-027)
+    w.hl.frames(&mut w.app, 1);
+    assert!(!w.app.notes[&rel].dirty, "saved by the first frame after the release");
+}
+
+// spec: PERF-027, PERF-023, DEV-130
+#[test]
+fn perf_027_a_polled_window_polls_every_three_seconds_and_not_every_tenth_of_a_second() {
+    let mut w = W::polled("idle-polled");
+    w.app.open(Path::new("Start here.md"), false);
+    w.quiet();
+    let asked = w.run(Duration::from_secs(60));
+    // the scan of the vault folder is due every 3 s (twenty in a minute) and a frame takes in its result, so a few frames each
+    let short = asked.waits.iter().filter(|d| **d < Duration::from_secs(1)).count();
+    assert!(short <= 6, "waits of under a second: {short}; {}", named(&asked));
+    assert!(asked.frames <= 20 * 4, "{}", named(&asked));
 }

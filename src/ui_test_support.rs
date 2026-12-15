@@ -297,6 +297,12 @@ impl Headless {
         }
     }
 
+    /// How often something outside a frame (a thread) asked for a frame at once since the last call, and forget it: a test that
+    /// lets a thread act checks that the window was told (a frame it runs itself proves nothing).
+    pub fn take_wakes(&mut self) -> usize {
+        self.wakes.swap(0, std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn frames(&mut self, app: &mut ShaleApp, n: usize) {
         for _ in 0..n {
             self.frame(app, vec![]);
