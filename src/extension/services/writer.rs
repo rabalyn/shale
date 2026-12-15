@@ -171,6 +171,8 @@ pub struct Snapshot {
     pub layout: Option<Arc<LayoutSupport>>,
     /// The vault's lock of the window (SYNC-013): a note is written inside one hold of it (#1377).
     pub tree: TreeLock,
+    /// Where the downloads of a note wait for the lock: outside the vault, next to the spool.
+    pub scratch: PathBuf,
 }
 
 /// The thread that writes the layout notes of one add-on in one vault; dropping it stops the thread after the note it is writing.
@@ -337,7 +339,7 @@ fn write_one(shared: &Shared, snap: &Snapshot, epoch: u64, grant: &Grant, indexe
     };
     let index = index_of(shared, indexes, &snap.root, layout, &folder, &skip);
     let hold = || hold_tree(shared, &snap.tree, epoch);
-    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan), hold: &hold };
+    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan), hold: &hold, scratch: &snap.scratch };
     match layout_write::write(&snap.root, &ctx, index, parts) {
         Ok(w) => Finished {
             outcome: Outcome::Layout { account: p.account.clone(), family: layout.family_name().to_string(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },

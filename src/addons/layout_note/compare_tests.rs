@@ -388,7 +388,8 @@ fn ext_116_the_title_the_author_of_a_heading_and_a_file_not_downloaded_have_the_
     let (files_dir, rel) = (dir.join("d"), "d".to_string());
     let target = Target { root: &dir, dir: &files_dir, rel_dir: &rel, max_bytes: 1000 };
     let sections = ["11".to_string()];
-    let mut fetched = files::Fetched::new();
+    let scratch = test_dir::TestDir::new("ext-116-scratch");
+    let mut fetched = files::Fetched::new(&scratch).unwrap();
     files::fetch(None, &target, &p, &sections, &mut fetched).unwrap();
     let files::Placed::Done(done) = files::place(&target, &p, &sections, &fetched).unwrap() else { panic!("nothing is missing: the proposal has no file request") };
     let got = merge(&zammad_layout(), &p, None, &done.resolved, &Options::default()).text;

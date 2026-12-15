@@ -422,3 +422,23 @@ fn addon_028_proposals_wait_while_the_source_folders_move_and_are_written_when_t
     assert_eq!(out.len(), 2, "{out:?}");
     assert!(out.iter().all(|o| !matches!(o, Outcome::Refused { .. })), "{out:?}");
 }
+
+// spec: EXT-097, SYNC-013
+#[test]
+fn ext_097_the_downloads_wait_in_a_folder_outside_the_vault_that_is_empty_when_the_write_ends() {
+    let (mut v, dir) = vault("scratch");
+    let scratch = TestDir::new("ext-writer-scratch");
+    let gate = Arc::new(Gate::default());
+    let propose = layout_propose(Some(gate.clone() as Arc<dyn Fetch>));
+    propose.set_scratch(scratch.to_path_buf());
+    propose.set_grant(grant());
+    propose.propose(&params_with_file(1)).unwrap();
+    propose.pump(&mut v, "addons");
+    assert!(gate.entered(1, LIMIT));
+    gate.release(1);
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Layout { change: Change::New, .. }]), "{out:?}");
+    let left = std::fs::read_dir(&*scratch).unwrap().flatten().count();
+    assert_eq!(left, 0, "the folder of the write is removed");
+    assert!(dir.join("addons").is_dir());
+}

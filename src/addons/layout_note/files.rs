@@ -92,9 +92,46 @@ fn free_path(dir: &Path, file: &str, bytes: &[u8]) -> (PathBuf, String) {
     unreachable!("the numbers do not run out")
 }
 
-/// What the downloads of a proposal gave, by the key of the file (EXT-101): `None` is a file the source does not give. Nothing of it is in the
-/// vault: it waits in memory until the note is written under the vault lock (EXT-097, #1377).
-pub type Fetched = HashMap<String, Option<Vec<u8>>>;
+/// What the downloads of a proposal gave, by the key of the file (EXT-101): a file the source does not give is `None`. Nothing of it is in the vault: the
+/// bytes wait in a private folder of Shale outside the vault (a folder of its own below `base`, next to the spool) until the note is written under the
+/// vault lock (EXT-097, #1377), and `place` reads one file at a time. The folder is removed when this is dropped, on every path.
+pub struct Fetched {
+    dir: PathBuf,
+    files: HashMap<String, Option<PathBuf>>,
+}
+
+impl Fetched {
+    /// A folder of its own below `base` (made when missing).
+    pub fn new(base: &Path) -> Result<Fetched, String> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = base.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("the folder for the downloads, {}, could not be made ({e})", dir.display()))?;
+        Ok(Fetched { dir, files: HashMap::new() })
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.files.contains_key(key)
+    }
+
+    fn keep(&mut self, key: &str, bytes: Option<&[u8]>) -> Result<(), String> {
+        let path = match bytes {
+            Some(b) => {
+                let path = self.dir.join(format!("{}", self.files.len()));
+                crate::fsutil::create_new(&path, b).map_err(|e| format!("a download could not be kept in {} ({e})", self.dir.display()))?;
+                Some(path)
+            }
+            None => None,
+        };
+        self.files.insert(key.to_string(), path);
+        Ok(())
+    }
+}
+
+impl Drop for Fetched {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
 
 /// What [`place`] came to.
 pub enum Placed {
@@ -118,7 +155,7 @@ fn settled(t: &Target, file: &str, size: Option<u64>, picture: bool) -> Option<O
 pub fn fetch(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, sections: &[String], got: &mut Fetched) -> Result<(), String> {
     for f in proposal.files.iter().filter(|f| sections.contains(&f.section)) {
         let name = f.name.trim().to_string();
-        if got.contains_key(&f.key) || settled(t, &safe_name(&name), f.size, f.picture).is_some() {
+        if got.has(&f.key) || settled(t, &safe_name(&name), f.size, f.picture).is_some() {
             continue;
         }
         let fetch = fetch.ok_or("this add-on has no connection to fetch files with")?;
@@ -127,7 +164,7 @@ pub fn fetch(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, s
             Some(_) => return Err(format!("the file {name} is over the cap of {} bytes", t.max_bytes)),
             None => None,
         };
-        got.insert(f.key.clone(), bytes);
+        got.keep(&f.key, bytes.as_deref())?;
     }
     Ok(())
 }
@@ -148,14 +185,15 @@ pub fn place(t: &Target, proposal: &LayoutProposal, sections: &[String], got: &F
             done.resolved.by_key.insert(f.key.clone(), md);
             continue;
         }
-        let bytes: &[u8] = match got.get(&f.key) {
-            Some(Some(b)) => b,
+        let kept: Vec<u8> = match got.files.get(&f.key) {
+            Some(Some(path)) => crate::fsutil::read(path).map_err(|e| format!("a download could not be read again ({e})"))?,
             Some(None) => {
                 done.resolved.by_key.insert(f.key.clone(), None);
                 continue;
             }
             None => return Ok(Placed::Missing),
         };
+        let bytes: &[u8] = &kept;
         if f.skip_repeat_below.is_some_and(|l| (bytes.len() as u64) < l) && !seen.insert(hash_of(bytes)) {
             done.skipped += 1;
             done.resolved.by_key.insert(f.key.clone(), None);

@@ -84,6 +84,8 @@ impl Services {
     /// The services of add-on `id`. `net` is its connection service, whose `to_blob` answers go into `spool` (EXT-101).
     pub fn new(id: &str, manifest: Option<&Manifest>, net: Arc<NetService>, spool: Arc<Spool>) -> Arc<Services> {
         net.set_spool(Arc::clone(&spool), MAX_FILE_BYTES);
+        // what a write that ended badly left of its downloads goes with the start of the add-on
+        let _ = std::fs::remove_dir_all(spool.dir().with_file_name("addon-scratch"));
         Arc::new(Services {
             id: id.to_string(),
             layout: manifest.and_then(Families::of),
@@ -97,6 +99,11 @@ impl Services {
             tree: Mutex::new(TreeLock::default()),
             paused: AtomicBool::new(false),
         })
+    }
+
+    /// The private folder for the downloads of the notes: next to the spool, outside the vault.
+    fn scratch(&self) -> PathBuf {
+        self.spool.dir().with_file_name("addon-scratch")
     }
 
     /// The vault's lock of the window: the notes of this add-on are written inside a hold of it (SYNC-013, #1377), also by the writers that run already.
@@ -188,6 +195,7 @@ impl Services {
         let propose = match Propose::build(&self.id, Arc::clone(&self.folders), self.layout.clone().map(|l| (l, Some(fetch), MAX_FILE_BYTES))) {
             Ok(p) => {
                 p.set_tree(lock(&self.tree).clone());
+                p.set_scratch(self.scratch());
                 p.set_paused(self.paused.load(Ordering::SeqCst));
                 Some(p)
             }

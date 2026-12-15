@@ -35,6 +35,8 @@ pub struct Ctx<'a> {
     /// Takes the vault's lock (SYNC-013) for the write: the note is read again, merged and written inside one hold, never during a download
     /// (EXT-097, #1377). It may wait, and says why when it gives up (the writer's epoch is over).
     pub hold: &'a dyn Fn() -> Result<TreeGuard, String>,
+    /// A folder of Shale outside the vault where the downloads wait for the lock (#1377); the write makes a folder of its own below it and removes it.
+    pub scratch: &'a Path,
 }
 
 /// How often the note is read and planned again when it changed, or needs a file that was not fetched, between the fetch and the write.
@@ -179,7 +181,7 @@ pub fn write(root: &Path, ctx: &Ctx, index: &mut Index, proposal: &LayoutProposa
     let month = find::parse_month(&proposal.month).ok_or("layout: the month is not YYYY-MM")?;
     let folder_value = layout.files_folder_key.as_deref().and_then(|k| proposal.keys.iter().find(|x| x.key == k)).and_then(|k| identity_text(&k.value));
     let job = Job { root, ctx, proposal, identity, month, folder_value };
-    let mut got = Fetched::new();
+    let mut got = Fetched::new(ctx.scratch)?;
     for _ in 0..ROUNDS {
         // no lock: what the plan needs is downloaded (SYNC-013), and nothing is written into the vault
         let found = locate(layout, ctx, index, &job.identity)?;

@@ -148,6 +148,8 @@ pub struct Propose {
     state: Mutex<State>,
     /// The vault's lock of the window (SYNC-013): every note is written inside a hold of it (#1377).
     tree: Mutex<TreeLock>,
+    /// The folder outside the vault where the downloads of a note wait for the lock (#1377).
+    scratch: Mutex<PathBuf>,
     /// The queue of the writer (EXT-118); it stays with the proposals while the writer thread is stopped and started again.
     shared: Arc<Shared>,
 }
@@ -193,7 +195,15 @@ impl Propose {
     pub fn build(extension: &str, folders: Arc<AccountFolders>, layout: Option<LayoutParts>) -> Result<Arc<Propose>, String> {
         check_relative(folders.own()).map_err(|r| format!("the folder of {extension}: {r}"))?;
         let layout = layout.map(|(families, fetch, max_file_bytes)| Arc::new(LayoutSupport { families, fetch, max_file_bytes }));
-        Ok(Arc::new(Propose { extension: extension.to_string(), folders, layout, state: Mutex::new(State::default()), tree: Mutex::new(TreeLock::default()), shared: Arc::new(Shared::default()) }))
+        Ok(Arc::new(Propose {
+            extension: extension.to_string(),
+            folders,
+            layout,
+            state: Mutex::new(State::default()),
+            tree: Mutex::new(TreeLock::default()),
+            scratch: Mutex::new(std::env::temp_dir().join("shale-addon-scratch")),
+            shared: Arc::new(Shared::default()),
+        }))
     }
 
     /// [`Propose::new`] for an add-on whose manifest declares a `note_layout` (EXT-095): it may propose layout notes.
@@ -230,6 +240,11 @@ impl Propose {
     /// The vault's lock of the window, which every note is written under (SYNC-013); until the window tells it, a lock of its own.
     pub fn set_tree(&self, tree: TreeLock) {
         *lock(&self.tree) = tree;
+    }
+
+    /// The folder outside the vault for the downloads of the notes (next to the spool); until the app tells it, one in the system's temporary folder.
+    pub fn set_scratch(&self, scratch: PathBuf) {
+        *lock(&self.scratch) = scratch;
     }
 
     fn tree(&self) -> TreeLock {
@@ -431,7 +446,7 @@ impl Propose {
             // the writer starts with the first proposal handed over, and again after the vault was closed and opened (EXT-118)
             let mut s = lock(&self.state);
             if s.writer.is_none() && self.shared.has_work() {
-                let snapshot = Snapshot { root: vault.root.clone(), addons_folder: addons_folder.to_string(), folders: Arc::clone(&self.folders), layout: self.layout.clone(), tree: self.tree() };
+                let snapshot = Snapshot { root: vault.root.clone(), addons_folder: addons_folder.to_string(), folders: Arc::clone(&self.folders), layout: self.layout.clone(), tree: self.tree(), scratch: lock(&self.scratch).clone() };
                 s.writer = Some(Writer::start(&self.shared, snapshot));
             }
         }
