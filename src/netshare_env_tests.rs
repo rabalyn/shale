@@ -224,6 +224,40 @@ fn check_server_empty(label: &str, root: &Path) {
     assert_server_holds(label, root, &w.0, expect, "20 notes emptied (plain and checked) and 10 new empty files");
 }
 
+/// DATA-013 (#1425): the Samba server ignores letter case and the rclone mount does not, so `plan.md` next to `Plan.md` is the same file there. Another
+/// spelling of a new name is a name that is taken, whatever way makes the file; the other note is whole on the server afterwards, and a folder that only
+/// changes its letter case arrives under its new spelling with its note. Only where the server ignores case (the label says which stack).
+fn check_server_spellings(label: &str, root: &Path) {
+    if label != SMB_FUSE_LABEL {
+        return;
+    }
+    let w = Work::new(root, "server-spelling");
+    let mut expect = Vec::new();
+    for i in 0..4 {
+        let (other, mine) = (w.0.join(format!("Plan{i}.md")), w.0.join(format!("plan{i}.md")));
+        fsutil::create_new(&other, b"the other note").unwrap();
+        expect.push((format!("Plan{i}.md"), b"the other note".to_vec()));
+        let made = match i {
+            0 => fsutil::create_new(&mine, b"mine"),
+            1 => fsutil::write_atomic(&mine, b"mine"),
+            2 => fsutil::write_atomic(&mine, b""),
+            _ => {
+                fsutil::create_new(&w.0.join("src.md"), b"a third note").unwrap();
+                expect.push(("src.md".to_string(), b"a third note".to_vec()));
+                fsutil::rename_noreplace(&w.0.join("src.md"), &mine)
+            }
+        };
+        let e = made.expect_err("another spelling of a name that is there is taken");
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{label}: {e}");
+    }
+    assert_server_holds(label, root, &w.0, expect, "another spelling of a name that is there: every other note is whole");
+    // a folder that only changes its letter case
+    fs::create_dir(w.0.join("Foo")).unwrap();
+    fsutil::create_new(&w.0.join("Foo/a.md"), b"plan").unwrap();
+    fsutil::rename_noreplace(&w.0.join("Foo"), &w.0.join("foo")).unwrap();
+    assert_server_holds(label, root, &w.0.join("foo"), vec![("a.md".to_string(), b"plan".to_vec())], "a folder renamed in its letter case keeps its note");
+}
+
 /// DATA-013 (#1424): a move of an existing file or folder (a user rename, a case-only rename) leaves the whole text at the new name on the server and
 /// nothing at the old one, for a note saved just before and for notes that settled a few seconds ago.
 fn check_server_moves(label: &str, root: &Path) {
@@ -406,6 +440,7 @@ fn storage_checks(label: &str, root: &Path, expect_exclusive_lock: bool) {
     check_server_writes(label, root);
     check_server_empty(label, root);
     check_server_moves(label, root);
+    check_server_spellings(label, root);
     check_outside_change(label, root);
     check_conflict_copy(label, root);
     check_lock(label, root, expect_exclusive_lock);

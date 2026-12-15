@@ -825,6 +825,8 @@ fn data_004_an_empty_text_in_place_leaves_the_old_text_when_it_fails_before_and_
     fault::also(Step::Truncate, 0, Fault::Error);
     assert!(write_atomic(&d.join(TARGET), b"").is_err());
     assert_eq!(fs::read(d.join(TARGET)).unwrap(), OLD);
+    // the answer of a test is not remembered, and the plan of the first write is used up: say it again before each write
+    fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
     fault::also(Step::Truncate, 0, Fault::Crash);
     assert!(write_atomic(&d.join(TARGET), b"").is_err());
     assert_eq!(fs::read(d.join(TARGET)).unwrap(), OLD);
@@ -933,6 +935,116 @@ fn data_004_the_mode_of_new_files_is_kept_for_a_folder_and_its_device() {
     assert_eq!((mode_for(key(2), &d), asked()), (usual, 2), "a file system mounted over the folder is asked again");
     // and `new_file_mode` takes the device the folder is on
     assert_eq!(new_file_mode(&d), usual);
+}
+
+/// Say again that the folder has neither a rename that never replaces nor a link (the plans of a test fire once, and the answer is not remembered).
+#[cfg(unix)]
+fn direct_again() {
+    fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    fault::also(Step::NoReplace, 0, Fault::Unsupported);
+    fault::also(Step::Link, 0, Fault::Unsupported);
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_where_the_folder_has_no_exclusive_rename_another_spelling_of_a_new_name_is_a_name_that_is_taken() {
+    // A server that ignores letter case holds one file for `Plan.md` and `plan.md`: here the two are different files, so what stays tells whether the
+    // other spelling was refused (the old note whole, nothing made) or taken as an own file.
+    let d = quiet_dir("spelling-taken");
+    let (other, mine) = (d.join("Plan.md"), d.join("plan.md"));
+    fs::write(&other, b"the other note").unwrap();
+    let armed = fault::arm(Step::OpenTemp, 99, Fault::Error);
+    let refused = |what: &str, r: io::Result<()>| {
+        let e = r.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{what}: {e}");
+        assert!(e.to_string().contains("Plan.md"), "{what}: the error names the file that is there: {e}");
+        assert_eq!(fs::read(&other).unwrap(), b"the other note", "{what}");
+        assert_eq!(names(&d), vec!["Plan.md"], "{what}: nothing was made");
+    };
+    // the break for each line: delete `refuse_other_spelling(path)?;` in `create_in_place`, the block with `refuse_other_spelling(&target)?` in
+    // `write_atomic_with`, the call `case_twin_move(from, to)` in `rename_noreplace_fallback`
+    direct_again();
+    refused("create_new", create_new(&mine, b"mine"));
+    direct_again();
+    refused("create_new_private", create_new_private(&mine, b"mine"));
+    fs::write(d.join("src.bin"), b"copied").unwrap();
+    direct_again();
+    let r = copy_new(&d.join("src.bin"), &mine);
+    assert_eq!(r.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(names(&d), vec!["Plan.md", "src.bin"]);
+    fs::remove_file(d.join("src.bin")).unwrap();
+    direct_again();
+    refused("write_atomic to a missing file", write_atomic(&mine, b"mine"));
+    direct_again();
+    refused("write_atomic of an empty text", write_atomic(&mine, b""));
+    direct_again();
+    // a checked save of a file that is not there: the other spelling is "another program made it", so it is a conflict (the caller keeps its text
+    // as a conflict copy), and nothing is written over the other note
+    assert_eq!(replace_if_unchanged_in(&d, &mine, None, b"mine").unwrap(), Replaced::Changed { kept: None });
+    assert_eq!(fs::read(&other).unwrap(), b"the other note");
+    assert_eq!(names(&d), vec!["Plan.md"]);
+    // another note moved onto the other spelling
+    fs::write(d.join("src.md"), b"a third note").unwrap();
+    direct_again();
+    let e = rename_noreplace(&d.join("src.md"), &mine).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{e}");
+    assert_eq!((fs::read(&other).unwrap(), fs::read(d.join("src.md")).unwrap()), (b"the other note".to_vec(), b"a third note".to_vec()));
+    assert_eq!(names(&d), vec!["Plan.md", "src.md"]);
+    drop(armed);
+    // a local disk has two files there, and is not asked anything new
+    create_new(&mine, b"mine").unwrap();
+    assert_eq!(fs::read(&other).unwrap(), b"the other note");
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_move_that_only_changes_the_letter_case_goes_through_a_temporary_name_so_the_old_spelling_is_gone_before_the_new_one_is_made() {
+    let d = quiet_dir("spelling-order");
+    fs::write(d.join("Plan.md"), b"plan").unwrap();
+    // at the moment the copy is written, which names are in the folder? On a server that ignores letter case `Plan.md` and `PLAN.md` are one
+    // file, and a copy made while the old spelling is still there writes into the file that is then removed (the break: delete the
+    // `from.file_name() == Some(..)` branch of `case_twin_move`, the old order)
+    let seen: std::rc::Rc<std::cell::RefCell<Vec<Vec<String>>>> = Default::default();
+    let armed = fault::arm(Step::OpenTemp, 99, Fault::Error);
+    // the rename itself and its two steps are three calls of the no-replace rename: all are told that the file system has neither call
+    direct_again();
+    direct_again();
+    direct_again();
+    let (dir, log) = (d.path().to_path_buf(), seen.clone());
+    fault::also(Step::Write, 1, Fault::Run(Box::new(move || log.borrow_mut().push(names(&dir)))));
+    rename_noreplace(&d.join("Plan.md"), &d.join("PLAN.md")).unwrap();
+    drop(armed);
+    assert_eq!(names(&d), vec!["PLAN.md"]);
+    assert_eq!(fs::read(d.join("PLAN.md")).unwrap(), b"plan");
+    let at_the_second_write = seen.borrow().last().cloned().unwrap();
+    assert!(!at_the_second_write.iter().any(|n| n == "Plan.md"), "the old spelling is still there when the new one is made: {at_the_second_write:?}");
+    assert!(at_the_second_write.iter().any(|n| n.starts_with(CASE_PREFIX)) && at_the_second_write.iter().any(|n| n == "PLAN.md"), "{at_the_second_write:?}");
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_folder_that_only_changes_its_letter_case_goes_through_a_temporary_name_and_another_spelling_is_taken() {
+    let d = quiet_dir("spelling-folder");
+    fs::create_dir(d.join("Foo")).unwrap();
+    fs::write(d.join("Foo/a.md"), b"plan").unwrap();
+    let armed = fault::arm(Step::OpenTemp, 99, Fault::Error);
+    direct_again();
+    direct_again();
+    direct_again();
+    rename_noreplace(&d.join("Foo"), &d.join("foo")).unwrap();
+    assert_eq!(names(&d), vec!["foo"]);
+    assert_eq!(fs::read(d.join("foo/a.md")).unwrap(), b"plan");
+    // another folder onto another spelling of a folder that is there
+    fs::create_dir(d.join("bar")).unwrap();
+    direct_again();
+    let e = rename_noreplace(&d.join("bar"), &d.join("FOO")).unwrap_err();
+    drop(armed);
+    assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(names(&d), vec!["bar", "foo"]);
+    assert_eq!(fs::read(d.join("foo/a.md")).unwrap(), b"plan");
 }
 
 // spec: DATA-003, DATA-022, DATA-021
