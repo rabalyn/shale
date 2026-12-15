@@ -378,10 +378,10 @@ fn data_013_a_crash_between_the_two_renames_of_a_case_change_is_repaired_and_the
     assert!(left[0].ends_with("plan.md"), "the old name is part of the name: {left:?}");
     // a rename that may be running right now (another Shale on a shared folder) is left alone; an old one is given back
     let now = std::time::SystemTime::now();
-    assert_eq!(recover_interrupted_renames(&d, now, STRANDED_MIN_AGE), Recovered { given_back: 0, running: 1 });
+    assert_eq!(recover_interrupted_renames(&d, now, STRANDED_MIN_AGE), Recovered { running: 1, ..Recovered::default() });
     assert_eq!(names(&d), left);
     let later = now + STRANDED_MIN_AGE + std::time::Duration::from_secs(1);
-    assert_eq!(recover_interrupted_renames(&d, later, STRANDED_MIN_AGE), Recovered { given_back: 1, running: 0 });
+    assert_eq!(recover_interrupted_renames(&d, later, STRANDED_MIN_AGE), Recovered { given_back: 1, ..Recovered::default() });
     assert_eq!(names(&d), vec!["plan.md"]);
     assert_eq!(fs::read(&from).unwrap(), b"my plan");
 }
