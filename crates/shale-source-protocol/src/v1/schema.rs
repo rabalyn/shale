@@ -33,6 +33,10 @@ pub struct CredentialDecl {
     /// Hosts besides the account's own server that the credential may be sent to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
+    /// The account's own server (the one that gets the credential) is another host than the one of its address: the host of the address to the
+    /// host of the server (`github.com` to `api.github.com`, FRG-112). Both are plain host names; the server is reached at port 443 over https.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub own_hosts: std::collections::BTreeMap<String, String>,
 }
 
 /// The fields the host owns in every account (EXT-104); a schema field of the same id is refused.
@@ -201,7 +205,8 @@ impl Validate for CredentialDecl {
             (_, None) => {}
         }
         check_len("credential.hosts", self.hosts.len(), MAX_SMALL_LIST)?;
-        for h in &self.hosts {
+        check_len("credential.own_hosts", self.own_hosts.len(), MAX_SMALL_LIST)?;
+        for h in self.hosts.iter().chain(self.own_hosts.keys()).chain(self.own_hosts.values()) {
             check_id("credential.hosts", h)?;
             if h.contains('/') || h.chars().any(char::is_whitespace) {
                 return Err(fail("credential.hosts", format!("{h:?} is not a plain host name")));
@@ -296,7 +301,7 @@ mod tests {
     }
 
     fn credential() -> CredentialDecl {
-        CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec!["zammad.example.org".into()] }
+        CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec!["zammad.example.org".into()], own_hosts: Default::default() }
     }
 
     // spec: EXT-094
@@ -341,5 +346,20 @@ mod tests {
         assert!(CredentialDecl { hosts: vec!["https://h/".into()], ..credential() }.validate().is_err());
         assert!(CredentialDecl { hosts: vec!["a b".into()], ..credential() }.validate().is_err());
         assert!(CredentialDecl { hosts: vec!["h".into(); MAX_SMALL_LIST + 1], ..credential() }.validate().is_err());
+    }
+
+    // spec: FRG-112
+    #[test]
+    fn frg_112_a_credential_may_map_the_host_of_the_address_to_the_host_of_the_server() {
+        let c: CredentialDecl = serde_json::from_value(json!({"field": "token", "scheme": "bearer", "own_hosts": {"github.com": "api.github.com"}})).unwrap();
+        c.validate().unwrap();
+        assert_eq!(c.own_hosts.get("github.com").map(String::as_str), Some("api.github.com"));
+        assert_eq!(serde_json::from_value::<CredentialDecl>(serde_json::to_value(&c).unwrap()).unwrap(), c);
+        assert!(credential().own_hosts.is_empty() && serde_json::to_value(credential()).unwrap().get("own_hosts").is_none(), "none by default, and none written");
+        for bad in ["https://api.github.com/", "a b", ""] {
+            let mut d = credential();
+            d.own_hosts.insert("github.com".into(), bad.into());
+            assert!(d.validate().is_err(), "{bad:?}");
+        }
     }
 }

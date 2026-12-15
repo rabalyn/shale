@@ -515,7 +515,7 @@ impl Rig {
                 Incoming::Timeline(c) => self.inbox.push(Inbound::Timeline(c)),
                 Incoming::ChatRooms(r) => self.inbox.push(Inbound::Rooms(r)),
                 Incoming::Chat(n) => self.inbox.push(Inbound::Notice(n)),
-                Incoming::Changes(_) | Incoming::Progress(_) | Incoming::Notify(_) => {}
+                Incoming::Changes(_) | Incoming::Progress(_) | Incoming::Notify(_) | Incoming::Forge(_) => {}
             }
         }
     }

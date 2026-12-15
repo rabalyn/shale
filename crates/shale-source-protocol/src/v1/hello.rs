@@ -17,6 +17,9 @@ impl ProtocolVersion {
     /// Protocol 1.2 (#1021, EXT-162): the chat additions. A side that speaks it lists it next to [`ProtocolVersion::CURRENT`] and 1.1 in its `hello`.
     pub const V1_2: ProtocolVersion = ProtocolVersion { major: 1, minor: 2 };
 
+    /// Protocol 1.3 (#1329, EXT-300): the forge feature. A side that speaks it lists it next to the lower versions in its `hello`.
+    pub const V1_3: ProtocolVersion = ProtocolVersion { major: 1, minor: 3 };
+
     pub const fn new(major: u32, minor: u32) -> ProtocolVersion {
         ProtocolVersion { major, minor }
     }
@@ -175,6 +178,13 @@ pub mod feature {
     /// proposes again at the next run whatever its sync point says (EXT-289, #1390). Used only when both sides list it; within a major it changes
     /// only by adding. It is not one of [`V1_1`], like `sinks` and `importers`.
     pub const SYNC_PENDING: &str = "sync-pending";
+
+    /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/statuses`, `forge/search`, `forge/view` and
+    /// `forge/act`, and the notification `forge/changed` (EXT-301 to EXT-304, #1329). Used only when both sides list it.
+    pub const FORGE: &str = "forge";
+
+    /// Every feature of 1.3, in the order of the rows. Each is used only when both sides list it (EXT-300).
+    pub const V1_3: [&str; 1] = [FORGE];
 
     /// The manifest's `[[engines]]` and the methods `engine/check` and `engine/compile`, answered with `engine/result` (EXT-220 to EXT-222, #1026, ADR-0073).
     /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.

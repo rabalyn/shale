@@ -639,3 +639,96 @@ addons-move-yes = Verschieben
 addons-move-yes-hover = Shale merkt sich deine Antwort für diesen Ordner auf diesem Computer und verschiebt dann die Notizen und ihre Dateien.
 addons-move-not-now = Jetzt nicht
 addons-move-not-now-hover = Nichts ändert sich. Du kannst weiterhin „Jetzt verschieben“ unter Einstellungen → Tresor benutzen.
+
+# die Forge-Ansichten: Tickets, Pull Requests, Commits und CI-Läufe von GitHub-, Gitea-, Forgejo- und GitLab-Konten (FRG-130 bis FRG-139)
+forge-title = Forges
+forge-kind-issues = Tickets
+forge-kind-pulls = Pull Requests
+forge-kind-commits = Commits
+forge-kind-runs = Actions
+forge-state-open = offen
+forge-state-closed = geschlossen
+forge-state-merged = gemergt
+forge-state-draft = Entwurf
+forge-state-unknown = unbekannt
+forge-ci-passed = bestanden
+forge-ci-failed = fehlgeschlagen
+forge-ci-pending = wartet
+forge-ci-running = läuft
+forge-ci-cancelled = abgebrochen
+forge-ci-skipped = übersprungen
+forge-ci-unknown = unbekannt
+forge-ci-overall = CI
+forge-ci = CI
+forge-ci-failed-marker = CI ist bei einem Repository fehlgeschlagen, dem du folgst
+forge-ago-now = gerade eben
+forge-ago-seconds =
+    { $count ->
+        [one] vor { $shown } Sekunde
+       *[other] vor { $shown } Sekunden
+    }
+forge-ago-minutes =
+    { $count ->
+        [one] vor { $shown } Minute
+       *[other] vor { $shown } Minuten
+    }
+forge-ago-hours =
+    { $count ->
+        [one] vor { $shown } Stunde
+       *[other] vor { $shown } Stunden
+    }
+forge-ago-days =
+    { $count ->
+        [one] vor { $shown } Tag
+       *[other] vor { $shown } Tagen
+    }
+forge-comments =
+    { $count ->
+        [one] { $shown } Kommentar
+       *[other] { $shown } Kommentare
+    }
+forge-comments-title =
+    { $count ->
+        [one] { $shown } Kommentar
+       *[other] { $shown } Kommentare
+    }
+forge-chip-open = Offen
+forge-chip-closed = Geschlossen
+forge-chip-all = Alle
+forge-chip-mine = Meine
+forge-chip-assigned = Mir zugewiesen
+forge-chip-review = Review angefragt
+forge-chip-label = Label
+forge-no-labels = Keine Labels auf den geladenen Seiten
+forge-filter-hint = Filtern, Enter fragt den Server
+forge-nothing-here = Hier ist nichts.
+forge-no-match = Nichts passt.
+forge-loading = Lädt…
+forge-retry = Noch einmal versuchen
+forge-failed = Der Forge hat nicht geantwortet: { $why }
+forge-not-running = Das Forge-Add-on läuft nicht. Gezeigt wird, was geladen war.
+forge-footer-count = { $shown } von { $total }
+forge-footer-shown = { $shown } angezeigt
+forge-updated = aktualisiert { $age }
+forge-stale = veraltet, wird aktualisiert
+forge-refresh = Aktualisieren
+forge-shortened = Der Text ist länger und wurde gekürzt. Öffne ihn im Browser, um den Rest zu lesen.
+forge-no-account = Noch kein Forge-Konto. Füge eines unter Einstellungen → Add-ons → Forges hinzu.
+forge-add-account = Seite des Add-ons öffnen
+forge-choose = Wähle ein Repository in der Seitenleiste.
+forge-back = Zurück zur Liste
+forge-close = Detail schließen
+forge-opened-by = eröffnet von { $author } { $age }
+forge-assigned = Zugewiesen an { $names }
+forge-milestone = Meilenstein { $name }
+forge-branch = Branch { $name }
+forge-open-browser = Im Browser öffnen
+forge-copy-link = Link kopieren
+forge-copy-md-link = Als Markdown-Link kopieren
+forge-follow = Folgen
+forge-follow-later = Einem Eintrag als Notiz zu folgen geht noch nicht.
+forge-more-comments = Weitere Kommentare
+forge-all-repos = Alle Repos…
+forge-picker-hint = Repository suchen
+forge-addon-missing = Die Forge-Ansichten brauchen das Add-on { $name }, das nicht installiert ist.
+forge-addon-off = Die Forge-Ansichten brauchen das Add-on { $name }, das ausgeschaltet ist.

@@ -640,3 +640,96 @@ addons-move-yes = Move
 addons-move-yes-hover = Shale remembers your answer for this folder on this computer, then moves the notes and their files.
 addons-move-not-now = Not now
 addons-move-not-now-hover = Nothing changes. You can still use Move now in Settings → Vault.
+
+# the forge views: issues, pull requests, commits and CI runs of GitHub, Gitea, Forgejo and GitLab accounts (FRG-130 to FRG-139)
+forge-title = Forges
+forge-kind-issues = Issues
+forge-kind-pulls = Pull requests
+forge-kind-commits = Commits
+forge-kind-runs = Actions
+forge-state-open = open
+forge-state-closed = closed
+forge-state-merged = merged
+forge-state-draft = draft
+forge-state-unknown = unknown
+forge-ci-passed = passed
+forge-ci-failed = failed
+forge-ci-pending = pending
+forge-ci-running = running
+forge-ci-cancelled = cancelled
+forge-ci-skipped = skipped
+forge-ci-unknown = unknown
+forge-ci-overall = CI
+forge-ci = CI
+forge-ci-failed-marker = CI failed on a repository you follow
+forge-ago-now = just now
+forge-ago-seconds =
+    { $count ->
+        [one] { $shown } second ago
+       *[other] { $shown } seconds ago
+    }
+forge-ago-minutes =
+    { $count ->
+        [one] { $shown } minute ago
+       *[other] { $shown } minutes ago
+    }
+forge-ago-hours =
+    { $count ->
+        [one] { $shown } hour ago
+       *[other] { $shown } hours ago
+    }
+forge-ago-days =
+    { $count ->
+        [one] { $shown } day ago
+       *[other] { $shown } days ago
+    }
+forge-comments =
+    { $count ->
+        [one] { $shown } comment
+       *[other] { $shown } comments
+    }
+forge-comments-title =
+    { $count ->
+        [one] { $shown } comment
+       *[other] { $shown } comments
+    }
+forge-chip-open = Open
+forge-chip-closed = Closed
+forge-chip-all = All
+forge-chip-mine = Mine
+forge-chip-assigned = Assigned
+forge-chip-review = Review requested
+forge-chip-label = Label
+forge-no-labels = No labels on the pages that are loaded
+forge-filter-hint = Filter, Enter asks the server
+forge-nothing-here = Nothing here.
+forge-no-match = Nothing matches.
+forge-loading = Loading…
+forge-retry = Try again
+forge-failed = The forge did not answer: { $why }
+forge-not-running = The forge add-on is not running. What was loaded is shown.
+forge-footer-count = { $shown } of { $total }
+forge-footer-shown = { $shown } shown
+forge-updated = updated { $age }
+forge-stale = stale, refreshing
+forge-refresh = Refresh
+forge-shortened = The text is longer than this and was shortened. Open it in the browser to read the rest.
+forge-no-account = No forge account yet. Add one in Settings → Add-ons → Forges.
+forge-add-account = Open the add-on's page
+forge-choose = Choose a repository in the sidebar.
+forge-back = Back to the list
+forge-close = Close the detail
+forge-opened-by = opened by { $author } { $age }
+forge-assigned = Assigned to { $names }
+forge-milestone = Milestone { $name }
+forge-branch = Branch { $name }
+forge-open-browser = Open in browser
+forge-copy-link = Copy link
+forge-copy-md-link = Copy as Markdown link
+forge-follow = Follow
+forge-follow-later = Following an item as a note is not available yet.
+forge-more-comments = More comments
+forge-all-repos = All repos…
+forge-picker-hint = Find a repository
+forge-addon-missing = The forge views need the add-on { $name }, which is not installed.
+forge-addon-off = The forge views need the add-on { $name }, which is switched off.

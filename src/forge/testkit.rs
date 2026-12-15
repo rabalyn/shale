@@ -1,0 +1,237 @@
+//! What the tests of the forge views share: a headless window that draws the tab or the sidebar section over a source, one frame at a time, and the sources
+//! that the tests drive (a fake one with extra updates, one that never answers).
+
+use super::fake::{self, FakeSource};
+use super::sidebar::{ForgePane, PaneOut};
+use super::state::ForgeState;
+use super::view::{self, Ask};
+use super::*;
+use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use std::sync::{Arc, Mutex};
+
+/// The fake source, and updates the test puts in by hand (a `forge/changed`, a stale answer, a helper that stopped).
+pub struct Scripted {
+    pub inner: FakeSource,
+    pub extra: Arc<Mutex<Vec<ForgeUpdate>>>,
+}
+
+impl ForgeSource for Scripted {
+    fn command(&mut self, cmd: ForgeCommand) {
+        self.inner.command(cmd);
+    }
+
+    fn poll(&mut self) -> Vec<ForgeUpdate> {
+        let mut out = self.inner.poll();
+        out.extend(std::mem::take(&mut *self.extra.lock().unwrap()));
+        out
+    }
+}
+
+/// A source that is asked and never answers (but what the test puts into `extra`): it counts the commands.
+pub struct Silent {
+    pub log: Arc<Mutex<Vec<ForgeCommand>>>,
+    pub extra: Arc<Mutex<Vec<ForgeUpdate>>>,
+}
+
+impl ForgeSource for Silent {
+    fn command(&mut self, cmd: ForgeCommand) {
+        self.log.lock().unwrap().push(cmd);
+    }
+
+    fn poll(&mut self) -> Vec<ForgeUpdate> {
+        std::mem::take(&mut *self.extra.lock().unwrap())
+    }
+}
+
+fn collect_text(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect_text(s, out)),
+        _ => {}
+    }
+}
+
+/// The forge tab (and the sidebar section) in a window, one frame at a time.
+pub struct H {
+    pub ctx: egui::Context,
+    pub t: f64,
+    pub st: ForgeState,
+    pub pane: ForgePane,
+    pub r: Option<ForgeRef>,
+    pub text: Vec<String>,
+    pub width: f32,
+    pub height: f32,
+    /// The last text a frame put on the clipboard.
+    pub copied: Option<String>,
+    /// Every command the fake source was given.
+    pub log: Arc<Mutex<Vec<ForgeCommand>>>,
+    pub extra: Arc<Mutex<Vec<ForgeUpdate>>>,
+}
+
+impl H {
+    /// The two made-up accounts with the fake source, on the issues of the main repository.
+    pub fn demo(kind: ItemKind) -> H {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::new(3).unwrap());
+        let mut st = ForgeState::new();
+        st.set_ctx(&ctx);
+        st.demo = true;
+        st.sync_accounts(&fake::accounts());
+        let inner = FakeSource::new(st.waker());
+        let log = inner.log.clone();
+        let extra: Arc<Mutex<Vec<ForgeUpdate>>> = Arc::default();
+        st.set_source(Box::new(Scripted { inner, extra: extra.clone() }));
+        let r = Some(ForgeRef::new(fake::FORGEJO, fake::MAIN_REPO, kind));
+        H { ctx, t: 0.0, st, pane: ForgePane::default(), r, text: vec![], width: 1100.0, height: 700.0, copied: None, log, extra }
+    }
+
+    /// The same window over a source that never answers.
+    pub fn silent() -> (H, Arc<Mutex<Vec<ForgeCommand>>>) {
+        let mut h = H::demo(ItemKind::Issue);
+        let log: Arc<Mutex<Vec<ForgeCommand>>> = Arc::default();
+        h.st.set_source(Box::new(Silent { log: log.clone(), extra: h.extra.clone() }));
+        (h, log)
+    }
+
+    fn raw(&mut self, events: Vec<Event>) -> RawInput {
+        self.t += 0.05;
+        RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, self.height))), time: Some(self.t), events, ..Default::default() }
+    }
+
+    fn take(&mut self, mut out: egui::FullOutput) {
+        out.textures_delta.clear();
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
+        self.text.clear();
+        for s in &out.shapes {
+            collect_text(&s.shape, &mut self.text);
+        }
+    }
+
+    /// One frame of the tab, as the window does it: the source's updates first, then the view.
+    pub fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
+        self.st.now = fake::NOW;
+        self.st.tick();
+        let raw = self.raw(events);
+        let mut asks = vec![];
+        let r = self.r.clone();
+        let out = self.ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, r.as_ref()));
+        });
+        self.take(out);
+        asks
+    }
+
+    /// One frame of the sidebar section.
+    pub fn pane_frame(&mut self, events: Vec<Event>) -> PaneOut {
+        self.st.now = fake::NOW;
+        self.st.tick();
+        let raw = self.raw(events);
+        let mut res = PaneOut::default();
+        let out = self.ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| res = self.pane.show(ui, &mut self.st));
+        });
+        self.take(out);
+        res
+    }
+
+    /// Frames until `done`, or the test fails (the answers of the fake source come one frame later).
+    pub fn settle(&mut self, what: &str, done: impl Fn(&H) -> bool) {
+        for _ in 0..40 {
+            if done(self) {
+                return;
+            }
+            self.frame(vec![]);
+        }
+        panic!("never: {what}; painted: {:?}", self.text);
+    }
+
+    /// Frames until the rows of the list are there.
+    pub fn loaded(&mut self) {
+        self.settle("the list", |h| h.rect("forge:refresh").is_some() && h.rect_starting("forge:row:").is_some());
+        self.frame(vec![]);
+    }
+
+    pub fn rect(&self, key: &str) -> Option<Rect> {
+        self.st.rects.iter().rev().find(|r| r.0 == key).map(|r| r.1)
+    }
+
+    pub fn rect_starting(&self, prefix: &str) -> Option<Rect> {
+        self.st.rects.iter().rev().find(|r| r.0.starts_with(prefix)).map(|r| r.1)
+    }
+
+    pub fn pane_rect(&self, key: &str) -> Option<Rect> {
+        self.pane.rects.iter().find(|r| r.0 == key).map(|r| r.1)
+    }
+
+    pub fn has(&self, s: &str) -> bool {
+        self.text.iter().any(|t| t == s)
+    }
+
+    pub fn has_part(&self, s: &str) -> bool {
+        self.text.iter().any(|t| t.contains(s))
+    }
+
+    /// Presses and releases a key in one frame; the asks of that frame.
+    pub fn key(&mut self, key: Key) -> Vec<Ask> {
+        let down = |pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: Modifiers::NONE };
+        let mut asks = self.frame(vec![down(true), down(false)]);
+        asks.extend(self.frame(vec![]));
+        asks
+    }
+
+    pub fn click_at(&mut self, p: Pos2, pane: bool) -> (Vec<Ask>, PaneOut) {
+        let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let mut asks = vec![];
+        let mut out = PaneOut::default();
+        for events in [vec![Event::PointerMoved(p)], vec![b(true)], vec![b(false)], vec![]] {
+            if pane {
+                let o = self.pane_frame(events);
+                out.pick = out.pick.or(o.pick);
+                out.open_addon = out.open_addon.or(o.open_addon);
+            } else {
+                asks.extend(self.frame(events));
+            }
+        }
+        (asks, out)
+    }
+
+    /// A click in the middle of a control of the tab.
+    pub fn click(&mut self, key: &str) -> Vec<Ask> {
+        let p = self.rect(key).unwrap_or_else(|| panic!("no {key}: {:?}", self.st.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).center();
+        self.click_at(p, false).0
+    }
+
+    /// A click in the middle of a control of the sidebar section.
+    pub fn pane_click(&mut self, key: &str) -> PaneOut {
+        let p = self.pane_rect(key).unwrap_or_else(|| panic!("no {key}: {:?}", self.pane.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).center();
+        self.click_at(p, true).1
+    }
+
+    /// The `List` commands the source was given, in order.
+    pub fn lists(&self) -> Vec<ListKey> {
+        self.log.lock().unwrap().iter().filter_map(|c| if let ForgeCommand::List(k) = c { Some(k.clone()) } else { None }).collect()
+    }
+
+    pub fn commands(&self) -> Vec<ForgeCommand> {
+        self.log.lock().unwrap().clone()
+    }
+
+    /// The last `View` command the source was given.
+    pub fn last_view(&self) -> Option<Vec<String>> {
+        self.log.lock().unwrap().iter().rev().find_map(|c| if let ForgeCommand::View { visible } = c { Some(visible.clone()) } else { None })
+    }
+
+    pub fn views(&self) -> usize {
+        self.log.lock().unwrap().iter().filter(|c| matches!(c, ForgeCommand::View { .. })).count()
+    }
+
+    pub fn ui(&mut self) -> state::ListUi {
+        let r = self.r.clone().unwrap();
+        self.st.ui_of(&r).clone()
+    }
+}

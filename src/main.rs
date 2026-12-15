@@ -137,6 +137,7 @@ mod font_list;
 mod fonts;
 #[cfg(test)]
 mod fonts_ui_tests;
+mod forge;
 mod format;
 mod format_bar;
 #[cfg(test)]

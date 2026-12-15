@@ -5,8 +5,8 @@ use serde::de::DeserializeOwned;
 use shale_source_protocol::framing::{Message, Request, Response, RpcError, INVALID_PARAMS, METHOD_NOT_FOUND};
 use shale_source_protocol::validate::{Validate, ValidationError};
 use shale_source_protocol::{
-    check_build_id, check_timeline_changes, is_experimental, methods, Changes, ChatNotification, ChatRooms, ChatTimeline, Family, Hello, NetAck, NetClose, NetData, Notify, TaskProgress, ACCOUNT_SESSION, CHAT_ROOMS, CHAT_UPDATE,
-    MAX_STREAM_CHUNK, NET_ALLOW,
+    check_build_id, check_timeline_changes, is_experimental, methods, Changes, ChatNotification, ChatRooms, ChatTimeline, Family, ForgeChanged, Hello, NetAck, NetClose, NetData, Notify, TaskProgress, ACCOUNT_SESSION, CHAT_ROOMS, CHAT_UPDATE,
+    FORGE_CHANGED, MAX_STREAM_CHUNK, NET_ALLOW,
 };
 use std::collections::HashSet;
 
@@ -23,6 +23,8 @@ pub enum Incoming {
     ChatRooms(ChatRooms),
     /// What a chat add-on tells the window besides timelines and rooms (`chat/update`, EXT-165).
     Chat(ChatNotification),
+    /// A forge add-on refreshed what it holds under these keys (`forge/changed`, EXT-304): the window asks again for what it shows.
+    Forge(ForgeChanged),
 }
 
 /// What the extension says about a stream of `net/connect` (EXT-061), checked: the bytes are decoded and no bigger than a
@@ -142,6 +144,11 @@ pub fn check(message: Message, accounts: &HashSet<String>) -> Result<Checked, Va
                 let update: ChatNotification = parse(&n.params)?;
                 known("chat.update.account", &update.account, accounts)?;
                 Ok(Checked::Incoming(Incoming::Chat(update)))
+            }
+            FORGE_CHANGED => {
+                let changed: ForgeChanged = parse(&n.params)?;
+                known("forge.changed.account", &changed.account, accounts)?;
+                Ok(Checked::Incoming(Incoming::Forge(changed)))
             }
             methods::PROGRESS => Ok(Checked::Incoming(Incoming::Progress(parse(&n.params)?))),
             methods::NOTIFY => {

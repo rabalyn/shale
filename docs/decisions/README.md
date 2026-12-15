@@ -151,3 +151,5 @@ basis for the specs and ADRs.
 - **The lead's first draft** said rename at least handled path links. The second reviewer showed
   that it matches them but rewrites them wrongly (it drops the folder and picks links by name).
   That changed VAULT-013 into a documented defect.
+| [0078](0078-latex-engine-addon.md) | The LaTeX compile and the LaTeX templates move into the engine add-on `shale-addon-latex` (accepted 2026-12-13): the writer stays in the host, Shale downloads and the helper parses, the sandbox is kept in process, not installed by default (to confirm), Typst's templates follow in #1310 (#1239) | Accepted |
+| [0079](0079-forge-accounts-addon.md) | Forge accounts add-on (accepted 2026-12-14): GitHub, Gitea, Forgejo and GitLab through plain REST via the host's `http/request` (not the CLIs), one add-on `forge` with three backends, the Matrix pattern, live views with an in-helper cache and prefetch, a host index, notes only on Follow, writes behind preview and confirm with a per-account switch, the code view last (#1327) | Accepted |

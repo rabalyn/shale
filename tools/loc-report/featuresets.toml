@@ -52,6 +52,10 @@ name = "Chat"
 features = ["chat"]
 
 [[set]]
+name = "Forges"
+features = ["forge"]
+
+[[set]]
 name = "Import & export"
 features = ["import", "importers", "sinks", "sink_doc", "clip", "addons", "docx_export", "pdf", "typst_engine", "latex_engine", "site_export", "personal_data", "pandoc_limit", "thread", "xml_limits", "unpack", "publish_rules", "push_status"]
 

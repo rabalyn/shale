@@ -470,23 +470,23 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     let remove = w.app.side.menu.remove.expect("the right click opens the menu");
     w.click_at(remove.center());
     assert!(!w.ribbon().contains(&Item::MAIL));
-    assert_eq!(w.app.side.layout.hidden, [Item::CHAT, Item::MAIL], "the Chat icon waits for an account");
-    assert_eq!(w.app.cfg.sidebars.hidden, ["chat", "mail"], "stored");
-    assert_eq!(w.restarted("menu-2").app.side.layout.hidden, [Item::CHAT, Item::MAIL], "it stays hidden after a restart");
+    assert_eq!(w.app.side.layout.hidden, [Item::CHAT, Item::FORGE, Item::MAIL], "the Chat and Forges icons wait for an account");
+    assert_eq!(w.app.cfg.sidebars.hidden, ["chat", "forge", "mail"], "stored");
+    assert_eq!(w.restarted("menu-2").app.side.layout.hidden, [Item::CHAT, Item::FORGE, Item::MAIL], "they stay hidden after a restart");
     // remove Outline from its view
     w.right_click_at(w.bar_icon(0, panel(RightPanel::Outline)).center());
     w.click_at(w.app.side.menu.remove.unwrap().center());
     assert_eq!(w.views()[0], [panel(RightPanel::Backlinks)]);
     // the menu of another icon lists both hidden ones; restoring Mail puts it at the end of the ribbon
     w.right_click_at(w.ribbon_icon(Item::Files).center());
-    assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::CHAT, Item::MAIL, panel(RightPanel::Outline)], "the Chat icon can be brought back by hand too");
-    w.click_at(w.app.side.menu.restore[1].1.center());
+    assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::CHAT, Item::FORGE, Item::MAIL, panel(RightPanel::Outline)], "the Chat and Forges icons can be brought back by hand too");
+    w.click_at(w.app.side.menu.restore[2].1.center());
     assert_eq!(w.ribbon().last(), Some(&Item::MAIL));
     // the panel comes back at the end of the last view
     w.right_click_at(w.ribbon_icon(Item::Files).center());
-    w.click_at(w.app.side.menu.restore[1].1.center());
+    w.click_at(w.app.side.menu.restore[2].1.center());
     assert_eq!(w.views()[1].last(), Some(&panel(RightPanel::Outline)));
-    assert_eq!(w.app.side.layout.hidden, [Item::CHAT]);
+    assert_eq!(w.app.side.layout.hidden, [Item::CHAT, Item::FORGE]);
     // the last icon of the ribbon cannot be removed
     w.app.side.layout.ribbon = vec![Item::Files];
     w.frames(3);

@@ -1,0 +1,938 @@
+[
+ {
+  "number": 149,
+  "title": "Issue 149: Sidebar vault commit comment pane",
+  "body": "Markdown helper tree helper note sandbox table token editor table cache comment commit table protocol comment sandbox graph layout sidebar commit sidebar vault.\n\nVault label index layout sync vault render note link keyring graph search tree label folder comment folder sidebar markdown render search render render folder issue issue vault label image protocol branch layout vault.\n\nLabel render pane ",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/149",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 148,
+  "title": "Issue 148: Search index helper commit link sandbox tree",
+  "body": "Commit tree sandbox issue link keyring token image protocol index graph comment cache search link cache markdown commit markdown label table sidebar sidebar label comment note.\n\nMarkdown image editor markdown pane pane folder sidebar sync cache index search label search protocol vault graph sidebar table issue image render image.",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/148",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 146,
+  "title": "Issue 146: Folder vault vault render",
+  "body": "Label render pane editor table protocol tree image editor label commit folder token editor cache markdown tree sync index protocol note keyring editor sidebar cache search sidebar cache label note link sync issue commit keyring issue.\n\nSidebar link keyring graph sync commit index sidebar sandbox image.",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/146",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 145,
+  "title": "Issue 145: Commit sidebar editor index branch vault label graph",
+  "body": "Note index protocol render label sidebar graph cache token protocol image sandbox tree helper commit tree.\n\nGraph image sandbox branch cache layout editor pane helper graph editor cache token helper sidebar markdown editor keyring vault editor search table search sync sandbox render search folder.\n\nRender layout note helper graph comment branch folder editor keyring sandbox tree branch vault link ",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/145",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "docs",
+    "color": "0075ca"
+   },
+   {
+    "name": "perf",
+    "color": "fbca04"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 143,
+  "title": "Issue 143: Search note render table render sidebar image",
+  "body": "Tree render issue cache issue vault pane comment note table link keyring comment commit token.\n\nSync sidebar graph keyring branch note layout tree issue render cache label sync vault label issue tree sync cache issue cache branch image sync commit protocol tree commit tree graph tree.\n\nMarkdown tree index branch markdown render tree pane index table link table layout table keyring.\n\n| a | b |\n|---",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/143",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 142,
+  "title": "Issue 142: Token tree protocol branch cache sync",
+  "body": "Helper sync render image index note token issue comment note graph sync render search branch commit protocol sidebar sync note token render sidebar keyring branch.\n\nCommit render render render sandbox pane layout branch layout sidebar folder cache render commit image branch index note token search token graph sidebar sidebar commit pane editor image sidebar sidebar branch.\n\nIssue cache helper toke",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/142",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 140,
+  "title": "Issue 140: Search sandbox layout comment graph issue tree pane",
+  "body": "Pane search sandbox editor token folder cache graph pane comment table render pane tree commit graph graph note editor tree folder keyring branch table note layout comment sidebar layout editor commit helper render editor label render keyring search keyring link.\n\nLayout protocol note markdown folder editor label sync helper pane tree branch issue table cache pane keyring comment tree markdown edi",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/140",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 139,
+  "title": "Issue 139: Folder folder image label sync",
+  "body": "Sync comment search folder keyring folder markdown index token render branch render sync comment folder token.\n\nPane tree folder markdown search commit label folder index sync tree tree keyring markdown folder render table layout markdown keyring pane.",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/139",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 137,
+  "title": "Issue 137: Folder index tree pane branch issue",
+  "body": "Commit sidebar folder sync pane folder table label helper graph table commit search markdown editor graph sidebar markdown link token vault folder vault sidebar note label table index markdown editor commit protocol protocol comment issue.\n\nKeyring link label token tree issue protocol render render branch render keyring label search branch keyring comment editor note sandbox note sandbox graph bra",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/137",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 136,
+  "title": "Issue 136: Markdown comment layout",
+  "body": "Render protocol cache sync tree label search issue editor index keyring folder token note markdown issue index graph sidebar label.\n\nSidebar editor render image commit render tree sync render comment sync branch table pane branch issue sandbox index graph issue pane graph cache.\n\nLabel render keyring protocol protocol branch issue layout token graph note image helper pane token token branch token ",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/136",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "docs",
+    "color": "0075ca"
+   },
+   {
+    "name": "security",
+    "color": "b60205"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 134,
+  "title": "Issue 134: Image branch image keyring comment branch",
+  "body": "Cache tree helper cache sidebar graph graph index sidebar helper markdown note link image helper render comment table link tree protocol sandbox editor image folder issue render index tree editor helper pane pane protocol.\n\nLayout cache protocol layout protocol folder editor branch sidebar protocol keyring keyring helper render issue token vault editor table.\n\nProtocol token markdown keyring folde",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/134",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 133,
+  "title": "Issue 133: Pane keyring table vault label editor",
+  "body": "Render image layout issue layout folder sidebar issue markdown vault vault label label label render issue render.\n\nFolder label markdown index folder image render index image render issue token sync table sync vault.\n\nRender pane comment layout markdown keyring keyring issue search comment token index image sync render pane markdown tree vault pane commit label folder label index cache keyring pan",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:22Z",
+  "updated_at": "2026-12-14T15:31:22Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/133",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "docs",
+    "color": "0075ca"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "security",
+    "color": "b60205"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 131,
+  "title": "Issue 131: Branch helper sidebar",
+  "body": "Sync protocol issue protocol layout issue branch tree commit search comment search issue comment.\n\nRender search comment layout render comment index pane link sandbox image render vault vault search protocol commit issue protocol link token markdown image helper commit table keyring sync note pane markdown note.\n\nMarkdown commit index markdown token vault note comment comment markdown search pane ",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/131",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "perf",
+    "color": "fbca04"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 130,
+  "title": "Issue 130: Keyring tree sandbox sync issue sidebar keyring image",
+  "body": "Editor table search helper issue commit markdown search sandbox branch image link table issue vault render sidebar markdown link sidebar index label cache branch keyring sandbox folder tree pane.\n\nGraph label sidebar render link token render protocol keyring search table sidebar table layout issue label markdown vault issue note comment render table sync issue issue protocol commit branch.\n\nImage ",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/130",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 128,
+  "title": "Issue 128: Label search sync label",
+  "body": "Link commit sidebar commit folder sidebar issue keyring tree commit graph tree protocol helper table helper token cache folder sync comment editor image search label.\n\nGraph helper token comment render issue index tree table table branch branch layout.\n\nCache editor layout note markdown vault protocol render protocol pane pane issue issue note sidebar graph markdown pane token search index tree ke",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/128",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 127,
+  "title": "Issue 127: Graph search table issue table index comment sidebar",
+  "body": "Tree render label keyring commit cache sandbox sync pane token helper keyring sandbox issue vault table commit sandbox label sync cache note sidebar cache branch search index helper protocol cache link comment table.\n\nKeyring markdown graph render sandbox render protocol cache cache cache folder keyring tree keyring protocol comment folder comment sync vault note vault sync editor table helper ind",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/127",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 125,
+  "title": "Issue 125: Graph commit markdown vault editor markdown",
+  "body": "Table keyring cache note sandbox search label folder layout keyring render token commit note.\n\nTable pane layout pane protocol note tree cache helper vault cache markdown cache image cache commit keyring sandbox render helper commit commit sidebar.\n\nFolder vault render commit index label image editor sync comment protocol tree link link table keyring render table render index token editor folder h",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/125",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "ui",
+    "color": "c5def5"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 124,
+  "title": "Issue 124: Comment note graph tree pane vault",
+  "body": "Search index search folder sync tree protocol vault keyring note sidebar markdown layout label helper token label vault.",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/124",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "ui",
+    "color": "c5def5"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 122,
+  "title": "Issue 122: Label keyring graph",
+  "body": "Comment comment protocol cache tree note token branch image sandbox comment graph editor folder branch folder protocol protocol layout table folder vault table render comment helper.\n\nIssue vault markdown render table keyring table sidebar editor protocol layout index.\n\nBranch search markdown issue graph render keyring layout layout image.\n\nRender markdown issue vault note link link vault label sa",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/122",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "security",
+    "color": "b60205"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 121,
+  "title": "Issue 121: Branch search folder link protocol render",
+  "body": "Branch link label tree link markdown render vault image link link issue label branch helper index link sync branch.\n\nTable protocol sandbox sidebar cache note label pane keyring link commit note keyring token cache table keyring table image.\n\nTable render branch keyring keyring commit protocol link label search table token link markdown commit sync protocol keyring search editor helper sidebar lin",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/121",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 119,
+  "title": "Issue 119: Tree search editor",
+  "body": "Token helper folder issue editor search search comment commit commit link search index issue table.\n\n```rust\nfn main() {\n    println!(\"issue 119\");\n}\n```",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/119",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 118,
+  "title": "Issue 118: Pane sync index tree keyring",
+  "body": "Sandbox branch label graph comment editor sync label editor tree image image note helper editor folder layout tree index tree pane cache sidebar render sync keyring render index cache tree render vault search index sidebar label sandbox issue helper.\n\nBranch markdown comment index comment vault layout editor sidebar cache note table render comment label vault comment editor link sync keyring helpe",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/118",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "security",
+    "color": "b60205"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 116,
+  "title": "Issue 116: Token editor keyring sync image note graph note",
+  "body": "Helper sync label image search label markdown sync editor sync markdown tree layout label index sync cache keyring.\n\nLayout index editor note branch folder label image note keyring search comment index table graph note keyring index issue keyring folder editor protocol pane protocol search layout render search cache keyring sync label search sidebar image vault token vault protocol.\n\nComment tree ",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/116",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   },
+   {
+    "name": "feature",
+    "color": "a2eeef"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 115,
+  "title": "Issue 115: Token link sandbox graph",
+  "body": "Graph index branch keyring markdown helper vault label label sidebar keyring vault search protocol commit protocol token label render link issue index index keyring index cache commit.\n\nNote note layout render comment render index cache render layout keyring sandbox render markdown graph.\n\nMarkdown protocol vault vault markdown render sync folder markdown image.\n\nCommit vault sync image branch ren",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/115",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 113,
+  "title": "Issue 113: Link label table note table note protocol vault",
+  "body": "Tree layout search image markdown note editor label keyring image branch sync sidebar keyring token link graph editor tree label.\n\nVault layout label image note search branch render pane render.\n\nLink graph sync note sandbox commit sandbox note render layout branch table image folder search protocol render render editor token search search protocol search commit render cache image search note sear",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/113",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "perf",
+    "color": "fbca04"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "security",
+    "color": "b60205"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 112,
+  "title": "Issue 112: Label link sidebar",
+  "body": "Layout sync editor comment markdown note sidebar tree sidebar label link cache branch label commit image link comment pane sync folder graph sandbox graph graph search markdown render render render render.\n\n```rust\nfn main() {\n    println!(\"issue 112\");\n}\n```",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/112",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "docs",
+    "color": "0075ca"
+   },
+   {
+    "name": "question",
+    "color": "d876e3"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 110,
+  "title": "Issue 110: Render index token render",
+  "body": "Comment markdown index pane sync issue branch commit issue issue sidebar layout keyring markdown commit commit commit helper link search sync.\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/110",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 109,
+  "title": "Issue 109: Graph branch cache index",
+  "body": "Render label cache editor sandbox markdown index markdown sync token sidebar link label table index issue vault search protocol cache branch image tree sync token cache sandbox commit link branch markdown.\n\nLink issue commit commit label search keyring branch link tree search note comment link tree markdown editor table search note keyring sidebar cache keyring helper.",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/109",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "bug",
+    "color": "d73a4a"
+   },
+   {
+    "name": "ui",
+    "color": "c5def5"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 107,
+  "title": "Issue 107: Search token note comment search tree",
+  "body": "Markdown image tree pane comment table branch helper index graph folder pane image label link graph render vault render label keyring graph editor render protocol render commit editor render index cache editor.\n\nBranch sidebar graph render branch image link branch label sidebar commit branch image sidebar image sidebar.\n\nGraph cache sandbox graph branch note token tree folder tree markdown token i",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/107",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "question",
+    "color": "d876e3"
+   },
+   {
+    "name": "ui",
+    "color": "c5def5"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ },
+ {
+  "number": 106,
+  "title": "Issue 106: Keyring render layout commit comment helper",
+  "body": "Branch render tree search token comment layout layout helper comment image protocol keyring markdown index folder render comment image issue.\n\nLabel layout comment search index image comment token folder editor sidebar folder image protocol comment.\n\nEditor folder cache image sidebar markdown image cache sync helper label sidebar table render tree editor label index render branch search render edi",
+  "state": "open",
+  "comments": 0,
+  "created_at": "2026-12-14T15:31:21Z",
+  "updated_at": "2026-12-14T15:31:21Z",
+  "closed_at": null,
+  "html_url": "https://forge.example/labowner/forge-lab/issues/106",
+  "is_locked": false,
+  "user": {
+   "login": "labowner",
+   "full_name": "",
+   "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+  },
+  "labels": [
+   {
+    "name": "addons",
+    "color": "0e8a16"
+   }
+  ],
+  "assignees": null,
+  "milestone": null,
+  "pull_request": null,
+  "repository": {
+   "full_name": "labowner/forge-lab"
+  }
+ }
+]

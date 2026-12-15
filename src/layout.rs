@@ -40,6 +40,8 @@ pub enum Icon {
     Mail,
     Social,
     Chat,
+    /// the forge accounts: a branching line (FRG-132)
+    Forge,
     Backlinks,
     Outgoing,
     Outline,
@@ -283,6 +285,17 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             p.line_segment([cx + Vec2::new(-w * 0.34, w * 0.44), cx + Vec2::new(-w * 0.04, w * 0.33)], s);
             for dx in [-0.17f32, 0.0, 0.17] {
                 p.circle_filled(cx + Vec2::new(w * dx, -w * 0.04), w * 0.04, c);
+            }
+        }
+        Icon::Forge => {
+            // a line that forks: the trunk below, two branches above, a dot at each end
+            let (base, left, right) = (cx + Vec2::new(0.0, w * 0.34), cx + Vec2::new(-w * 0.24, -w * 0.3), cx + Vec2::new(w * 0.24, -w * 0.3));
+            let fork = cx + Vec2::new(0.0, w * 0.08);
+            p.line_segment([base, fork], s);
+            p.line_segment([fork, left], s);
+            p.line_segment([fork, right], s);
+            for dot in [base, left, right] {
+                p.circle_filled(dot, w * 0.07, c);
             }
         }
         Icon::Social => {

@@ -78,13 +78,23 @@ pub fn redirect_key(addon: &str, account: &str) -> String {
     format!("{}{addon}/{account}", crate::connector_hosts::EXTENSION_KEY_PREFIX)
 }
 
+/// The address of the account's own server (FRG-112): the account's address, or `https://` and the host that the manifest's `own_hosts` maps the host of
+/// the address to (the forge `github.com` is served by `api.github.com`), when the address is that host at port 443.
+fn own_address(decl: &CredentialDecl, base: &str) -> String {
+    let mapped = crate::http_curl::Origin::parse(base).ok().filter(|o| o.port == 443).and_then(|o| decl.own_hosts.iter().find(|(from, _)| from.eq_ignore_ascii_case(&o.host)).map(|(_, to)| to.clone()));
+    match mapped {
+        Some(host) => format!("https://{host}"),
+        None => base.to_string(),
+    }
+}
+
 /// The grant of an account: its own server (the host and port of its address), the hosts of the manifest's credential and the
 /// hosts the person approved for it when a redirect asked (the question extends this list, SEC-066); none of them gets a
 /// login (EXT-042).
 pub fn grant(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<Grant, String> {
     let name = if account.name.trim().is_empty() { account.id.as_str() } else { account.name.trim() };
     let key = redirect_key(addon, &account.id);
-    let mut grant = Grant::new().named(name).keyed(&key).own_url(&account.base()).map_err(|e| format!("the address of the account: {e}"))?;
+    let mut grant = Grant::new().named(name).keyed(&key).own_url(&own_address(decl, &account.base())).map_err(|e| format!("the address of the account: {e}"))?;
     for host in &decl.hosts {
         grant = grant.extra(host, &[443]);
     }

@@ -1,0 +1,17 @@
+{
+ "state": "pending",
+ "statuses": [
+  {
+   "context": "lab/build",
+   "state": "pending",
+   "description": "build 0",
+   "target_url": null
+  },
+  {
+   "context": "lab/lint",
+   "state": "success",
+   "description": "lint",
+   "target_url": null
+  }
+ ]
+}
