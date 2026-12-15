@@ -3903,6 +3903,9 @@ mod tests {
         let hidden = |d: &Path| fs::read_dir(d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".shale-")).count();
         // a third writer between the two exchanges
         let (mut v, d) = vault_with("save-third", &[("N.md", "aaaa")]);
+        if !shale_fsio::exchange_supported(&d) {
+            return;
+        }
         let n = d.join("N.md");
         let (n1, n2) = (n.clone(), n.clone());
         let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
@@ -3930,6 +3933,59 @@ mod tests {
         assert_eq!(texts.len(), 1);
         assert!(texts[0].contains("bbbb"));
         assert_eq!(hidden(&d), 0);
+    }
+
+    // spec: DATA-022, DATA-003
+    #[test]
+    fn data_022_a_third_writer_after_a_failed_second_exchange_leaves_all_three_versions_visible() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (mut v, d) = vault_with("save-third-writer", &[("N.md", "aaaa")]);
+        if !shale_fsio::exchange_supported(&d) {
+            return;
+        }
+        let n = d.join("N.md");
+        // another program saves before the exchange; then the exchange back fails, and a third one saves in the same moment
+        let (n1, n2) = (n.clone(), n.clone());
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
+        fault::also(Step::Exchange, 1, Fault::RunThenError(Box::new(move || fs::write(&n2, "third").unwrap())));
+        let saved = v.save_checked(Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        assert!(matches!(saved, Saved::Conflict { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&n).unwrap(), "third", "the path is left alone");
+        let names: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| !n.starts_with(".shale-")), "nothing hidden: {names:?}");
+        let mut copies: Vec<String> = names.iter().filter(|n| n.starts_with("N (conflict ")).map(|c| fs::read_to_string(d.join(c)).unwrap()).collect();
+        copies.sort();
+        assert_eq!(copies.len(), 2, "{names:?}");
+        assert!(copies[0].contains("bbbb") && copies[1] == "theirs", "{copies:?}");
+    }
+
+    // spec: DATA-022, DATA-013
+    #[test]
+    fn data_022_a_hidden_file_that_cannot_be_moved_is_tried_again_and_makes_exactly_one_copy() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (_v, d) = vault_with("settle-retry", &[("N.md", "aaaa")]);
+        let armed = fault::arm(Step::Verify, 0, Fault::Crash);
+        let crashed = fsutil::replace_if_unchanged_in(&d, &d.join("N.md"), Some(b"aaaa"), b"bbbb").is_err();
+        drop(armed);
+        if !crashed {
+            return; // no exchange here: there is no such state
+        }
+        let later = SystemTime::now() + std::time::Duration::from_secs(3600);
+        let copies = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("N (conflict ")).count();
+        let hidden = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(shale_fsio::SWAP_PREFIX)).count();
+        // the move fails at its step: nothing is copied, the file stays hidden, and the person is told where it is
+        let armed = fault::arm(Step::Rename, 0, Fault::Error);
+        let told = settle_hidden(&d, later).told;
+        drop(armed);
+        assert_eq!((copies(), hidden()), (0, 1));
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains(shale_fsio::SWAP_PREFIX), "{told:?}");
+        // the next run moves it: exactly one copy
+        let told = settle_hidden(&d, later).told;
+        assert_eq!((copies(), hidden()), (1, 0));
+        assert_eq!(told.len(), 1);
+        assert_eq!(settle_hidden(&d, later).told.len(), 0);
     }
 
     // spec: DATA-013, DATA-021

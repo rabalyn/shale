@@ -109,6 +109,39 @@ fn data_021_a_hidden_name_that_cannot_be_settled_stops_the_sync_and_names_the_fi
     assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "1", "nothing was committed");
 }
 
+// spec: SYNC-006, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_021_an_unreadable_folder_stops_the_sync_only_when_git_tracks_files_below_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new("unreadable");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "hello\n");
+    write(&v, "tracked/a.md", "a\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a `lost+found` that git knows nothing of: the sync goes on (git ignores what it cannot read only when it is no tracked folder)
+    let lost = v.join("lost+found");
+    fs::create_dir(&lost).unwrap();
+    fs::set_permissions(&lost, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&lost).is_ok() {
+        fs::set_permissions(&lost, fs::Permissions::from_mode(0o755)).unwrap();
+        return; // root reads everything
+    }
+    write(&v, "Note.md", "changed\n");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default());
+    // a tracked folder that cannot be read stops it, with an error that names the folder
+    let tracked = v.join("tracked");
+    fs::set_permissions(&tracked, fs::Permissions::from_mode(0o000)).unwrap();
+    let stopped = sync(&env.git, &v, &opts, &TreeLock::default());
+    fs::set_permissions(&tracked, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&lost, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(r.is_ok(), "an untracked unreadable folder does not stop the sync: {:?}", r.err());
+    let Err(e) = stopped else { panic!("a tracked folder that cannot be read must stop the sync") };
+    assert!(e.contains("tracked") && e.contains("cannot be read"), "{e}");
+}
+
 // spec: SYNC-007
 #[test]
 fn two_vaults_sync_through_a_bare_remote() {
