@@ -6,6 +6,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "rs_scan/cut.rs"]
+mod cut;
+
 /// (file, how many calls outside its test code, the path out)
 const READERS: [(&str, usize, &str); 13] = [
     ("src/docx_export.rs", 1, "Word (DOCX)"),
@@ -45,17 +48,9 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn code_of(text: &str) -> &str {
-    let mut from = 0;
-    while let Some(i) = text[from..].find("\n#[cfg(test)]\n") {
-        let at = from + i;
-        let next = text[at + "\n#[cfg(test)]\n".len()..].lines().next().unwrap_or("");
-        if next.contains("mod ") && next.trim_end().ends_with('{') {
-            return &text[..at];
-        }
-        from = at + 1;
-    }
-    text
+/// The code of a file: the text with every test-only item cut where it ends (`tests/rs_scan/cut.rs`). What follows a test module or a test helper is code (#1420).
+fn code_of(text: &str) -> String {
+    cut::cut_tests(text, false)
 }
 
 fn scan(patterns: &[&str]) -> Vec<(String, usize)> {
@@ -100,7 +95,7 @@ fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_
 /// The code of the exports (and the paths that send a note out): every line that reads the text of a note raw (`n.text`, `note.text` of a vault note, `read_to_string`) is listed with
 /// the reason it is safe, or the test fails. The accessor for what is read is `markdown::export_prep::note_text` (counted) and `note_text_quiet` (a title, an anchor, a property);
 /// a raw read is only safe when the text goes straight into `export_embeds::expand` (which strips first), into `sinks::stripped::bytes` or `sink_doc::build` (which strip), or is no note.
-const RAW_READS: [(&str, usize, &str); 18] = [
+const RAW_READS: [(&str, usize, &str); 19] = [
     ("src/actions/export.rs", 2, "the command line reads the file and gives the text to the export, whose `expand` strips it before anything else reads it"),
     ("src/actions/export_tex.rs", 1, "the top note's properties, read through `private_out` quietly"),
     ("src/drawing/canvas.rs", 1, "the file of a converted canvas is looked at for its mark; its text is not output"),
@@ -113,6 +108,7 @@ const RAW_READS: [(&str, usize, &str); 18] = [
     ("src/pdf/tex/setup.rs", 1, "a colour file of a set"),
     ("src/pdf/tex/setup_ui.rs", 2, "a notice of the setup window, not a note"),
     ("src/pdf/typst/book.rs", 1, "a note straight into `expand`, which strips first"),
+    ("src/pdf/typst/packages.rs", 1, "the `typst.toml` of a Typst package that was just unpacked into the package folder, not a note"),
     ("src/query_block/export.rs", 1, "the private lines of the note, to leave them out of the lines a query block lists"),
     ("src/sink_doc.rs", 1, "a line of a table of the tree, not a note"),
     ("src/sinks/choose.rs", 3, "the text goes into `sinks::stripped::bytes` or into `sink_doc::build`, which strip"),
@@ -176,4 +172,14 @@ fn own_020_no_export_reads_the_text_of_a_note_raw_unless_it_is_listed_with_its_r
     listed.sort();
     assert_eq!(raw_reads(), listed, "a raw read of a note's text in the code of an export: read it through `markdown::export_prep::note_text`, or list it in tests/own_exports.rs with the reason it is safe (OWN-020)");
     assert!(RAW_READS.iter().all(|r| !r.2.is_empty()));
+}
+
+// spec: OWN-020
+#[test]
+fn own_020_the_code_after_a_test_only_item_is_read() {
+    // #1420: the scan ended a file at its first test module (`pub(crate) mod fixtures {`), so the `read_to_string(` of `packages.rs` after it was never counted
+    let after_module = "#[cfg(test)]\npub(crate) mod fixtures {\n    fn a() { read_to_string(p); }\n}\nfn real() { read_to_string(q); }\n";
+    assert_eq!(code_of(after_module).matches("read_to_string(").count(), 1, "the call after the test module is code, the one inside it is not");
+    let after_helper = "#[cfg(test)]\nfn helper() { prepare_for_export(a); }\nfn real() { prepare_for_export(b); }\n";
+    assert_eq!(code_of(after_helper).matches("prepare_for_export(").count(), 1, "the call after a test helper is code, the one inside it is not");
 }

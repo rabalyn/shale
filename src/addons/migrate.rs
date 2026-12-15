@@ -693,7 +693,7 @@ fn rename_is_forced_to_fail() -> bool {
 /// Whether two files hold the same bytes (the size first, then in blocks).
 fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
     use io::Read;
-    let (mut fa, mut fb) = (fs::File::open(a)?, fs::File::open(b)?);
+    let (mut fa, mut fb) = (crate::fsutil::open_read(a)?, crate::fsutil::open_read(b)?);
     if fa.metadata()?.len() != fb.metadata()?.len() {
         return Ok(false);
     }
