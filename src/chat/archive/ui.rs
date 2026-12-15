@@ -474,6 +474,58 @@ pub fn prompt(ctx: &egui::Context, st: &mut ChatState, entries: &[ChatAccountEnt
     ask.map(|a| (account, typed, st.archive.prompt.take().and_then(|p| p.then), a))
 }
 
+/// What the person answered about one deleted message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Keep,
+    Delete,
+}
+
+/// The window with the question about the text below deleted messages (OWN-016): one window for the whole batch, each message with its note and the person's text as it
+/// is in the note now, and Keep or Delete for each. Closing it, or Later, answers nothing: it is never Delete. What was answered is returned (index in `st.questions`).
+pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState) -> Vec<(usize, Reply)> {
+    if !st.questions_open {
+        return vec![];
+    }
+    let (mut replies, mut later, mut open) = (vec![], false, true);
+    egui::Window::new("Your text below deleted messages")
+        .id(egui::Id::new(("chat", "archive-questions")))
+        .order(egui::Order::Foreground)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.label("This message was deleted. Your text below it may contain parts of it. Delete your text too?");
+            theme::hint(ui, "Delete takes your text out of the note and its copies. The earlier versions in the history of the note are not cleaned yet.");
+            for (i, q) in st.questions.iter().enumerate() {
+                ui.separator();
+                ui.label(RichText::new(crate::vault::rel_to_string(&q.note)).strong());
+                for b in &q.blocks {
+                    ui.add(egui::Label::new(RichText::new(b.as_str()).monospace()).wrap());
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Keep").clicked() {
+                        replies.push((i, Reply::Keep));
+                    }
+                    if ui.button("Delete").clicked() {
+                        replies.push((i, Reply::Delete));
+                    }
+                });
+            }
+            ui.separator();
+            if ui.button("Later").clicked() {
+                later = true;
+            }
+        });
+    if later || !open {
+        st.questions_open = false;
+        st.questions_later = st.questions.iter().filter(|q| !q.kept).count();
+    }
+    replies
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

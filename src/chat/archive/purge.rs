@@ -60,7 +60,12 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
 /// Every other note that holds the block id of the message (a reply on another day quotes it with a link, a note
 /// saved by hand has the message itself) loses the text the same way; the history is purged of them too.
 fn scrub_other_notes(io: &mut dyn NoteIo, root: &Path, rel: &Path, event_id: &str, also: &mut Vec<String>) -> io::Result<()> {
-    let key = format!("^{}", anchor(event_id));
+    scrub_notes_holding(io, root, rel, &anchor(event_id), &|t| super::follow::redact_keeping(t, event_id), also)
+}
+
+/// Every note but `rel` that holds the block id `anchor` is changed by `f` (the text of a note, the new text or None); the notes it changed are added to `also`.
+pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, anchor: &str, f: &dyn Fn(&str) -> Option<String>, also: &mut Vec<String>) -> io::Result<()> {
+    let key = format!("^{anchor}");
     let mut notes = vec![];
     holding::notes_below(root, Path::new(""), &mut notes);
     let mut failure = None;
@@ -69,7 +74,7 @@ fn scrub_other_notes(io: &mut dyn NoteIo, root: &Path, rel: &Path, event_id: &st
         if !text.is_some_and(|t| t.contains(&key)) {
             continue;
         }
-        if let Err(e) = io.edit(n, &|t: &str| super::follow::redact_keeping(t, event_id)) {
+        if let Err(e) = io.edit(n, f) {
             failure.get_or_insert(e);
         }
         also.push(crate::vault::rel_to_string(n));
@@ -101,6 +106,11 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> bool {
 /// The copies of the note and of the files in `.trash/<day>/` (also those the trash numbered): the note loses the text
 /// where it is, the files go. Their paths are added to what the history is purged of.
 fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>, also: &mut Vec<String>) -> io::Result<()> {
+    scrub_trash_with(root, rel, &|t| super::follow::redact_text(t, event_id), files, also)
+}
+
+/// [`scrub_trash`] for any change `f` of the text of a note's copy.
+pub(super) fn scrub_trash_with(root: &Path, rel: &Path, f: &dyn Fn(&str) -> Option<String>, files: &mut Vec<String>, also: &mut Vec<String>) -> io::Result<()> {
     // nothing is read or removed through a link: not the trash, not a day, not a folder of a copy (SEC-032, SEC-047)
     let Some(trash) = purge::confined(root, Path::new(crate::vault::TRASH_DIR)) else { return Ok(()) };
     let Ok(days) = std::fs::read_dir(&trash) else { return Ok(()) };
@@ -114,7 +124,7 @@ fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>,
         let in_trash = |copy: &Path| crate::vault::rel_to_string(&day_rel.join(copy.strip_prefix(day.path()).unwrap_or(copy)));
         for copy in variants(root, &day.path(), rel) {
             let Ok(text) = crate::fsutil::read_to_string(&copy) else { continue };
-            if let Some(new) = super::follow::redact_text(&text, event_id) {
+            if let Some(new) = f(&text) {
                 if let Err(e) = crate::fsutil::write_atomic_in(root, &copy, new.as_bytes()) {
                     failure.get_or_insert(e);
                 }

@@ -284,6 +284,11 @@ pub fn delete_first(io: &mut dyn NoteIo, rel: &Path, events: &[&EventItem]) -> i
 /// when the note changed.
 pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Result<bool> {
     let before = purge::block_of(io, rel, event_id);
+    // what the person wrote under the message may stay as a block, and then they are asked (OWN-016): the question is written down first, so that a crash between this and the
+    // change of the note cannot lose it; a record whose note shows no block is dropped later
+    if before.is_some() {
+        io.purge_store().and_then(|d| super::questions::record(&d, rel, &anchor(event_id), crate::time::now()))?;
+    }
     let changed = io.edit(rel, &|text| redact_keeping(text, event_id))?;
     if let (true, Some(old)) = (changed, before) {
         purge::after_deletion(io, rel, event_id, &old)?;

@@ -425,6 +425,13 @@ must not stay in your vault, so Shale removes it from **everything it keeps**, w
 for a message of **yours** that you delete from Shale (see [[Chat#Writing messages]]): the purge starts when the server's deletion comes
 back with the sync, not at your click.
 
+- **What you wrote under it stays, and Shale asks.** If you wrote under the message, or changed it, in its note, your text is kept
+  between `<!-- shale: mine -->` and `<!-- /shale: mine -->` below the *Message deleted* line, because Shale cannot tell your words from
+  the sender's. A window asks (when you are not typing, and from **Settings → Matrix → Deleted messages → Show**): "This message was
+  deleted. Your text below it may contain parts of it. Delete your text too?" with **Keep** or **Delete** for each message and **Later**; closing
+  the window is Later, never Delete. Keep is remembered and is not asked again by itself. Delete takes exactly the text that was shown out of the note, its undo
+  steps, its copies (`(conflict …)`) and the copies in `.trash/`; **the earlier versions of the note in the file history and the git history are not cleaned of it yet**.
+  Notes that were saved before this version have no record of what Shale wrote, so the first deletion in them asks too.
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
 - The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when any note of yours, a board or a link in another message names it).

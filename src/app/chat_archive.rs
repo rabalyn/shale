@@ -266,10 +266,77 @@ impl ShaleApp {
         }
         self.archive_sync(ctx);
         self.archive_follow(ctx);
+        self.archive_questions(ctx);
         self.archive_files(ctx, &rooms);
         self.archive_room_search();
         self.archive_menu_link();
         self.archive_room_dir();
+    }
+
+    /// The question about the text below deleted messages (OWN-016): the notes are looked at now and then, the window opens when there is something to ask and the person is not
+    /// typing (until then they are told once), and what was answered is done: Keep is remembered, Delete takes exactly the blocks that were shown out of the note and its copies.
+    fn archive_questions(&mut self, ctx: &eframe::egui::Context) {
+        let Some(vault) = self.vault.as_mut() else { return };
+        let now = crate::time::now();
+        let st = &mut self.chat.archive;
+        let due = st.questions_show || st.questions_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(30));
+        if due {
+            st.questions_checked = Some(Instant::now());
+            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+            let Ok(dir) = io.purge_store() else { return };
+            let _ = crate::chat::archive::questions::reconcile(&io, &dir);
+            let all = crate::chat::archive::questions::pending(&io, &dir);
+            st.questions_total = all.len();
+            let unanswered: Vec<_> = all.iter().filter(|q| !q.kept).cloned().collect();
+            if st.questions_show {
+                // asked for from the settings: everything, what was kept too
+                st.questions_show = false;
+                st.questions = all;
+                st.questions_open = !st.questions.is_empty();
+            } else if !st.questions_open && unanswered.len() > st.questions_later {
+                if ctx.wants_keyboard_input() {
+                    if !st.questions_told {
+                        st.questions_told = true;
+                        let n = unanswered.len();
+                        self.toast(format!("{n} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings, Matrix."));
+                    }
+                } else {
+                    st.questions = unanswered;
+                    st.questions_open = true;
+                    st.questions_told = false;
+                }
+            }
+        }
+        let replies = crate::chat::archive::ui::questions_window(ctx, &mut self.chat.archive);
+        if replies.is_empty() {
+            return;
+        }
+        let Some(vault) = self.vault.as_mut() else { return };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let Ok(dir) = io.purge_store() else { return };
+        let mut told = vec![];
+        for (i, reply) in replies {
+            let Some(q) = self.chat.archive.questions.get(i).cloned() else { continue };
+            use crate::chat::archive::{questions, ui::Reply};
+            let done = match reply {
+                Reply::Keep => questions::keep(&dir, &q.note, &q.anchor, now).map(|_| true),
+                Reply::Delete => questions::delete(&mut io, &dir, &q, now).map(|d| d == questions::Deleted::Done),
+            };
+            match done {
+                Ok(true) => {}
+                Ok(false) => told.push(format!("{} changed since it was shown: it asks again.", crate::vault::rel_to_string(&q.note))),
+                Err(e) => told.push(format!("Could not answer for {}: {e}", crate::vault::rel_to_string(&q.note))),
+            }
+        }
+        // what was answered leaves the window; the notes are looked at again at once
+        self.chat.archive.questions_checked = None;
+        self.chat.archive.questions.retain(|q| q.kept);
+        if self.chat.archive.questions.is_empty() {
+            self.chat.archive.questions_open = false;
+        }
+        for t in told {
+            self.toast(t);
+        }
     }
 
     /// The archive follows the server (CHAT-438…CHAT-441): what the sources answered (a text that could be read at last, an

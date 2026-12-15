@@ -199,6 +199,34 @@ pub fn delete(doc: &mut Doc, i: usize, keep: bool) -> bool {
     ask
 }
 
+/// `text` without the blocks `shown` of the message `anchor`, exactly those (a block that is not among them, or that changed, stays): the answer Delete of OWN-016. None
+/// when nothing changes.
+pub fn drop_blocks(text: &str, anchor: &str, shown: &[String]) -> Option<String> {
+    let mut doc = transcript::parse(text);
+    let i = doc.msgs.iter().position(|m| m.anchor == anchor)?;
+    let before = doc.msgs[i].blocks.len();
+    doc.msgs[i].blocks.retain(|b| !shown.contains(b));
+    if doc.msgs[i].blocks.len() == before {
+        return None;
+    }
+    if front_is_first_version(text) {
+        return redact_legacy_blocks(text, &doc, anchor);
+    }
+    Some(transcript::render(&doc, !by_day_is_daily(text)))
+}
+
+fn by_day_is_daily(text: &str) -> bool {
+    super::notes::is_daily(text)
+}
+
+fn front_is_first_version(text: &str) -> bool {
+    super::notes::front_value(text, "month").is_some()
+}
+
+fn redact_legacy_blocks(text: &str, doc: &Doc, anchor: &str) -> Option<String> {
+    Some(splice_legacy(&without_line(text), doc, &[anchor.to_string()]))
+}
+
 /// A message as the first version wrote it, for a note of that version (monthly): a header of its name, its time with the day and its user id, then the text,
 /// then the blocks of the person's below it.
 pub fn legacy_block(m: &Msg) -> String {
@@ -287,8 +315,7 @@ pub fn redact_legacy(text: &str, id: &str, keep: bool, forget: &dyn Fn(&str) -> 
     Some(splice_legacy(&without_line(text), &doc, &changed))
 }
 
-/// The anchors of the deleted messages of a note that have a block of the person's below them: the questions of OWN-016 that the note itself holds (the window that asks is not built yet).
-#[cfg(test)]
+/// The anchors of the deleted messages of a note that have a block of the person's below them: the questions of OWN-016 that the note itself holds.
 pub fn questions(text: &str) -> Vec<String> {
     transcript::parse(text).msgs.into_iter().filter(|m| m.body == DELETED && !m.blocks.is_empty()).map(|m| m.anchor).collect()
 }
@@ -597,6 +624,27 @@ mod tests {
         assert!(done.contains(&format!("{OPEN}\nMY LINE\n{CLOSE}")) && done.contains("**Ben**"), "{done}");
         assert_eq!(questions(&done), ["m-0000000000000001"]);
         assert_eq!(redact_legacy(&done, "m-0000000000000003", true, &|_| None), None);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_delete_takes_out_exactly_the_blocks_that_were_shown() {
+        let t = note(&three());
+        let added = t.replace("world ^m-0000000000000002", "world\n\nmy comment ^m-0000000000000002");
+        let mut doc = transcript::parse(&added);
+        delete(&mut doc, 1, true);
+        let text = transcript::render(&doc, false);
+        let shown = transcript::parse(&text).msgs[1].blocks.clone();
+        assert_eq!(shown, ["my comment"]);
+        // the person adds a block of their own after it was shown: it is not among the blocks shown, and stays
+        let more = text.replacen("<!-- /shale: mine -->", &format!("<!-- /shale: mine -->\n\n{OPEN}\nanother\n{CLOSE}"), 1);
+        let done = drop_blocks(&more, "m-0000000000000002", &shown).unwrap();
+        let back = transcript::parse(&done);
+        assert_eq!((back.msgs[1].body.as_str(), back.msgs[1].blocks.clone()), (DELETED, vec!["another".to_string()]));
+        assert!(!done.contains("my comment") && done.contains("m-0000000000000001="), "{done}");
+        // nothing that was shown: no change
+        assert_eq!(drop_blocks(&done, "m-0000000000000002", &shown), None);
+        assert_eq!(drop_blocks(&text, "m-00000000000000ff", &shown), None);
     }
 
     // spec: OWN-024
