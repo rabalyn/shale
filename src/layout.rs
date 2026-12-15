@@ -882,6 +882,8 @@ impl ShaleApp {
             }
         }
         self.template_banner(ui, rel);
+        // a note in another encoding: the banner asks whether to convert it to UTF-8 (EDIT-315, ADR-0079)
+        self.note_encoding_bar(ui, rel);
         self.sink_note_bar(ui, rel);
     }
 
