@@ -115,7 +115,7 @@ impl ShaleApp {
         // what is typed is saved first, and what could not be saved stays where it is
         self.flush_all();
         self.remember_open_files();
-        let skip: HashSet<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect();
+        let skip: HashSet<PathBuf> = self.dirty_buffers().into_iter().collect();
         let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         let hist = if self.history_active() { self.history_job_data() } else { None };
         let tree = self.sync.tree.clone();

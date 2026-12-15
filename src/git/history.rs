@@ -198,9 +198,9 @@ pub fn skipped(rel: &Path) -> bool {
     names.iter().any(|n| SKIPPED.iter().any(|p| glob_match(p, n)))
 }
 
-/// A path a snapshot takes: a note or a drawing (VAULT-002) outside hidden folders and not skipped.
+/// A path a snapshot takes: a note, a drawing (VAULT-002) or a text file (VAULT-061, [`text_wanted`]) outside hidden folders and not skipped.
 pub fn tracked(rel: &Path) -> bool {
-    !matches!(crate::vault::kind_of(rel), crate::vault::FileKind::Other | crate::vault::FileKind::Text) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !skipped(rel)
+    !matches!(crate::vault::kind_of(rel), crate::vault::FileKind::Other) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !skipped(rel)
 }
 
 /// The repository of one vault: the git to run, the vault, and the git directory when it is not
@@ -447,6 +447,23 @@ impl Plan {
     }
 }
 
+/// Is the file `p` taken by a snapshot for `reason`? A note or a drawing always; a text file (an editable one is kept like a note, EDIT-315) only
+/// when it is not over the size limit and either a save of it asks or the history knows it already, so a snapshot of a rename or an import
+/// never takes the text files of a vault into the history.
+fn text_wanted(repo: &Repo, p: &Path, abs: &Path, reason: Reason) -> Result<bool, String> {
+    if crate::vault::kind_of(p) != crate::vault::FileKind::Text {
+        return Ok(true);
+    }
+    if abs.metadata().map_or(true, |m| m.len() > crate::limits::MAX_TEXT_FILE_BYTES as u64) {
+        return Ok(false);
+    }
+    if matches!(reason, Reason::Save | Reason::Idle | Reason::Close | Reason::Restore) {
+        return Ok(true);
+    }
+    let known = repo.run(&osv!["--literal-pathspecs", "ls-files", "-z", "--", crate::vault::rel_to_string(p)])?;
+    Ok(known.ok && !known.stdout.is_empty())
+}
+
 fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
     let mut plan = Plan { literal: vec![], globs: vec![] };
     if req.reason == Reason::Initial {
@@ -464,7 +481,7 @@ fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
                 plan.globs.extend(kind_globs(&crate::vault::rel_to_string(p)));
             }
         } else if abs.symlink_metadata().is_ok() {
-            if tracked(p) {
+            if tracked(p) && text_wanted(repo, p, &abs, req.reason)? {
                 plan.literal.push(pathspec(p));
             }
         } else if !skipped(p) && !p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
