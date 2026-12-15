@@ -705,6 +705,27 @@ fn data_013_a_folder_is_moved_after_its_recent_files_were_read_and_one_that_cann
 // spec: DATA-013, DATA-021
 #[cfg(unix)]
 #[test]
+fn data_013_a_source_whose_attributes_changed_but_whose_bytes_did_not_is_still_moved() {
+    // a file system that caches attributes says the old length and time for a file that was written a moment ago (rclone, a note just emptied):
+    // the bytes decide, not the attributes (the break: make `unchanged` the only condition, without the `same_bytes` of the recheck)
+    let (d, armed) = refusing("move-copy-attrs");
+    let from = d.join("from.md");
+    fault::also(
+        Step::MoveRecheck,
+        0,
+        Fault::Run(Box::new(move || {
+            File::options().write(true).open(&from).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)).unwrap();
+        })),
+    );
+    rename_noreplace(&d.join("from.md"), &d.join("to.md")).unwrap();
+    drop(armed);
+    assert_eq!(fs::read(d.join("to.md")).unwrap(), OLD);
+    assert_eq!(names(&d), vec!["to.md"]);
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
 fn data_013_a_crash_in_a_move_by_copy_leaves_the_source_whole_and_the_copy_whole_or_half() {
     for step in [Step::Write, Step::SyncFile, Step::MoveCompare, Step::MoveRemove] {
         let (d, armed) = refusing("move-copy-crash");

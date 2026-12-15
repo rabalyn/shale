@@ -716,16 +716,30 @@ fn move_by_copy(from: &Path, to: &Path) -> io::Result<()> {
             return Err(both_stay(from, to, &e));
         }
     };
-    let same = match (now.modified(), before.modified()) {
-        (Ok(a), Ok(b)) => now.is_file() && identity(&now) == identity(&before) && now.len() == before.len() && a == b,
+    if !(now.is_file() && identity(&now) == identity(&before)) {
+        // another file under the name, or none: seen, and not the one that was copied
+        return Err(io::Error::other("the file changed while it was moved"));
+    }
+    // The length and the time of the source are what the file system said before the copy, and a file system that caches attributes (rclone: a
+    // second) says the old ones for a file that was written a moment ago (a note that was just emptied, #1421): a difference there alone is no
+    // reason to refuse. What counts is whether the source still holds what the copy holds, so a difference is settled by comparing the bytes again,
+    // right before the removal; only a source that really is different stays, and the copy is removed.
+    let unchanged = match (now.modified(), before.modified()) {
+        (Ok(a), Ok(b)) => now.len() == before.len() && a == b,
         (Err(e), _) | (_, Err(e)) => {
             own.done = true;
             return Err(both_stay(from, to, &e));
         }
     };
-    if !same {
-        // seen, and changed: the copy is stale, the source is the note
-        return Err(io::Error::other("the file changed while it was moved"));
+    if !unchanged {
+        match same_bytes(from, to) {
+            Cmp::Same => {}
+            Cmp::Differ | Cmp::Target(_) => return Err(io::Error::other("the file changed while it was moved")),
+            Cmp::Source(e) => {
+                own.done = true;
+                return Err(both_stay(from, to, &e));
+            }
+        }
     }
     // from here on the copy stays whatever the removal does
     own.done = true;
