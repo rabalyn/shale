@@ -1,6 +1,7 @@
-//! What the editable tab keeps between frames (EDIT-315, #1320, DEV-130): the layout of the text and of the numbers, made again only when a
+//! What the editable tab keeps between frames (EDIT-315, #1320, DEV-130): the layout job of the text and of the numbers, built again only when a
 //! key of the cache changed, and the colours of the text, kept (moved by the edits) while the worker colours the new text. A frame without an
-//! edit costs no layout and no colouring. Counted in the tests as layouts, never as time.
+//! edit builds no job and asks no colours. The job is given to egui at every frame all the same, so that its cache of paragraphs stays warm: a
+//! frame that did not ask would lose them, and the next key would shape the whole text again. Counted in the tests as builds, never as time.
 
 use crate::syntax::{Kind, Spans};
 use std::ops::Range;

@@ -665,3 +665,18 @@ fn edit_315_one_key_in_a_long_file_makes_two_layouts_and_asks_for_the_colours_on
     assert!(made <= 2, "{made} layouts for one key");
     assert!(asked <= 2, "{asked} passes over the text for its colours for one key");
 }
+
+// spec: EDIT-315, DEV-130
+#[test]
+fn edit_315_the_paragraphs_of_a_long_text_stay_in_the_cache_of_egui_between_keys() {
+    let mut w = W::new("warm", "# Host\n");
+    let text: String = (1..=10_000).map(|i| format!("line {i} of plain text, some words here\n")).collect();
+    std::fs::write(w.dir.join("big.txt"), &text).unwrap();
+    w.app.rescan();
+    w.open_text("big.txt");
+    w.hl.frames(&mut w.app, 5);
+    // frames without an edit: the text is asked of egui at each of them, so that what it shaped is not dropped (it drops what a frame did not use);
+    // a key then shapes the paragraph it changed and not the ten thousand of the text again
+    let kept = w.hl.ctx().fonts(|f| f.num_galleys_in_cache());
+    assert!(kept >= 5_000, "{kept} paragraphs of the text are in the cache of egui after idle frames");
+}

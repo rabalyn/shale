@@ -30,8 +30,8 @@ pub struct TextTab {
     /// the colours of the buffer: of the text as it is, or of the text before the last edits moved by them (EDIT-315)
     colours: Option<Colours>,
     /// the layouts of the text and of the numbers, kept while their key is the same (EDIT-315, DEV-130)
-    text_layout: Cache<Arc<egui::Galley>>,
-    numbers_layout: Cache<Arc<egui::Galley>>,
+    text_layout: Cache<egui::text::LayoutJob>,
+    numbers_layout: Cache<egui::text::LayoutJob>,
     /// the box was asked for the keyboard when its text was first shown (EDIT-315): a file opened is typed into at once, as a note is
     focus_asked: bool,
     /// how many edits the box made in this text since it was read: a layout is kept under it (EDIT-315)
@@ -271,8 +271,8 @@ fn refresh_colours(ui: &Ui, colours: &mut Option<Colours>, asked: &mut Option<(u
 
 /// What a frame of the edited text keeps: the layouts, the colours and the edits the box made in the frame.
 struct Layouts<'a> {
-    text: &'a mut Cache<Arc<egui::Galley>>,
-    numbers: &'a mut Cache<Arc<egui::Galley>>,
+    text: &'a mut Cache<egui::text::LayoutJob>,
+    numbers: &'a mut Cache<egui::text::LayoutJob>,
     colours: Option<&'a Colours>,
     /// the edits the box made before this frame; the box adds its own to `made`
     before: u64,
@@ -301,12 +301,14 @@ fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: O
     area.show(ui, |ui| {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            let gutter = numbers.get(key_of(ui, 0, 0, lines, size), || ui.painter().layout_job(paint::numbers_job(1, lines, size)));
+            // (the job is kept, the layout is asked of egui at every frame: it answers from its own cache, which stays warm; a frame that did not ask would
+            // lose every paragraph of the text from it, and the next key would shape the whole text again)
+            let gutter = ui.painter().layout_job(numbers.get(key_of(ui, 0, 0, lines, size), || paint::numbers_job(1, lines, size)));
             ui.add(egui::Label::new(egui::WidgetText::Galley(gutter)).selectable(false));
             let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
                 let t = buf.as_str();
                 let edits = before + made.borrow().len() as u64;
-                text_layout.get(key_of(ui, generation, edits, t.len(), size), || {
+                let job = text_layout.get(key_of(ui, generation, edits, t.len(), size), || {
                     let moved;
                     let spans: &[(std::ops::Range<usize>, crate::syntax::Kind)] = match (colours, made.borrow().as_slice()) {
                         (None, _) => &[],
@@ -318,8 +320,9 @@ fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: O
                     };
                     let mut job = paint::job(t, spans, 0..t.len(), size);
                     job.wrap.max_width = f32::INFINITY;
-                    ui.painter().layout_job(job)
-                })
+                    job
+                });
+                ui.painter().layout_job(job)
             };
             // (the text box edits through `NoteText`, which finds the byte of a char without walking the text from the start, PERF-075)
             let mut buffer = crate::text_buffer::NoteText::between(text, 0, usize::MAX).logging(made);
