@@ -39,13 +39,16 @@ pub struct Parts {
     pub parts: fn(&str) -> Vec<(String, String)>,
 }
 
+/// What `Blocks::held` is: the note on disk, its conflict copies and the copies named, what they hold below a message.
+pub type Held = fn(&std::path::Path, &str, &[String], &str) -> Result<std::collections::BTreeSet<String>, String>;
+
 /// The blocks of the person's below a deleted message, for the purge of the history (OWN-016): all pure but `held`, which reads the vault.
 #[derive(Clone, Copy)]
 pub struct Blocks {
     /// The check values of the blocks below the message `anchor` of a text.
     pub values: fn(&str, &str) -> Vec<String>,
     /// The values the note on disk, its conflict copies and the copies named hold below the message now; an error when something cannot be read.
-    pub held: fn(&std::path::Path, &str, &[String], &str) -> Result<std::collections::BTreeSet<String>, String>,
+    pub held: Held,
     /// A version of a note without the blocks whose values are in the list, or None when none goes.
     pub redact: fn(&str, &str, &[String]) -> Option<String>,
     /// Whether a version holds the message and cannot be cleaned of the listed blocks for sure.

@@ -217,13 +217,12 @@ fn addon_012_a_file_the_person_changed_is_kept_in_the_trash_before_it_is_replace
     // the person annotates the file: the source's bytes replace it, the person's file is kept in the trash (`keep_before_replacing`, #1376), once
     let file = walk_pdf(&v.root.join("addons")).unwrap();
     std::fs::write(&file, b"%PDF annotated").unwrap();
-    let in_trash = || trashed_pdfs(&v);
     run_again(&mut v, &item);
     let now = files_of(&v);
     assert_eq!(now, vec![(now[0].0.clone(), b"%PDF original".to_vec())], "the file is the source's again and there is no conflict copy beside it: {now:?}");
-    assert_eq!(in_trash(), vec![b"%PDF annotated".to_vec()], "the person's file is in the trash, once");
+    assert_eq!(trashed_pdfs(&v), vec![b"%PDF annotated".to_vec()], "the person's file is in the trash, once");
     run_again(&mut v, &item);
-    assert_eq!(in_trash().len(), 1, "the same bytes need no second copy");
+    assert_eq!(trashed_pdfs(&v).len(), 1, "the same bytes need no second copy");
 }
 
 /// The bytes of every PDF in the trash.

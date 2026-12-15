@@ -17,7 +17,7 @@ use crate::vault::Vault;
 use std::path::PathBuf;
 
 use crate::own::kinds::{body_text, front_text, read, IMPORTED_KEY};
-pub use crate::own::kinds::{import_is_start as is_start, import_parts as parts, BODY, FRONT};
+pub use crate::own::kinds::{import_is_start as is_start, BODY, FRONT};
 
 fn with_rules<R>(f: impl FnOnce(&Rules) -> R) -> R {
     let structure = |_: &str| false;
