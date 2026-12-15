@@ -1,8 +1,8 @@
 # ADR-0083: The add-on API for file formats and diagrams: the add-on knows the file, Shale paints, edits, checks and writes
 
-- **Status**: Proposed (2026-12-15; the owner asked for it, the four points under "To be confirmed by the owner" are theirs to decide)
+- **Status**: Proposed (2026-12-15; the owner asked for it, the six points under "To be confirmed by the owner" are theirs to decide)
 - **Date**: 2026-12-15
-- **Specs**: EXT-340 to EXT-365 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE); EXT-220 to EXT-227 are the precedent; DRAW-001, DRAW-006, DRAW-009, DRAW-016, DRAW-017 ([`docs/spec/features.md`](../spec/features.md))
+- **Specs**: EXT-340 to EXT-367 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE); EXT-220 to EXT-227 are the precedent; DRAW-001, DRAW-006, DRAW-009, DRAW-016, DRAW-017 ([`docs/spec/features.md`](../spec/features.md))
 - **Issues**: #1428 (this decision), #1354 (the epic), #1356 (the format-neutral drawing canvas), #1427 (the shape catalogue), #1046 (the sandbox on Windows), #1118 (size goal)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0056](0056-addon-api-source-protocol.md) (the protocol; no webview), [ADR-0073](0073-engine-contribution-point.md) (the engine contribution point: the nearest precedent), [ADR-0077](0077-addon-sdk-and-two-classes.md), [ADR-0079](0079-text-encodings.md) (the original goes to the trash before Convert), [ADR-0082](0082-shape-catalogue.md) (shapes and ports)
 
@@ -54,10 +54,12 @@ engine (EXT-222, EXT-224).
 - `diagram/page {session, page}` gives the handle of the page's display list (JSON).
 - `diagram/edit {session, revision, page, ops}` gives `{revision, changed, inverse}`; `changed` is a handle to the changed items and
   the removed ids, `inverse` the ops that undo this edit.
-- `diagram/save {session, revision, now, picture?}` gives the handle of the whole new file. `now` is a time the host gives (draw.io
-  keeps a modified time in the file); the add-on reads no clock and no random source for what it writes.
+- `diagram/save {session, revision, now, picture?}` gives the handle of the whole new file. `now` is a time the host gives, or
+  null (draw.io keeps a modified time in the file); the add-on reads no clock and no random source for what it writes. With `now:
+  null` it leaves the times in the file as they are, and without `picture` it leaves the picture as it is (decision 5, the way
+  back).
 - `diagram/index {files}` gives, per file, the texts and links of every page.
-- `diagram/relink {file, renames, now}` gives the handle of the new file.
+- `diagram/relink {file, renames, now}` gives the handle of the new file. It is only for files that are not open (decision 7).
 - `diagram/close {session}`.
 
 ### 3. The display list: what the add-on returns to be painted
@@ -84,10 +86,10 @@ host paints it with its own painter, as it paints a drawing. The add-on draws no
 
 - The ops are a neutral list: `move`, `resize`, `rotate`, `set_text`, `set_style`, `set_link`, `insert`, `paste`, `connect`,
   `set_end`, `set_waypoints`, `delete`, `restore`, `order`, `group`, `ungroup`, `set_parent`, `page_add`, `page_rename`,
-  `page_move`, `page_delete`, `layer_set`.
+  `page_move`, `page_delete`, `layer_set` and `relink` (with `renames`; it is not an undo step), 23 ops in all.
 - One `edit` is all or nothing. It names the revision it is based on; an edit on another revision is refused.
 - **The host gives the new ids**, so the same ops on the same file always give the same result (replay is deterministic).
-  For the same reason `diagram/save` gets its time as `now` from the host, and a save without an edit ignores it.
+  For the same reason `diagram/save` gets its time as `now` from the host (a time or null), and a save without an edit ignores it.
 - **No round trip per frame.** During a drag the host moves the painted items itself (edges as simple previews) and sends the ops
   on release. The add-on computes the routes.
 - **Inserting from the shape catalogue** (ADR-0082): the host resolves the shape and sends the outline, texts, ports and data
@@ -104,14 +106,38 @@ host paints it with its own painter, as it paints a drawing. The add-on draws no
 - **Nothing is written unchecked.** The host opens the returned file in a fresh session and compares the display lists of all pages
   with the edited ones. If they differ, if the file cannot be read, if it is over a limit, or if a page or an item is missing
   that no op removed, nothing is written: the original stays, and the tab says so and keeps the edits. The check compares what is
-  shown, so it cannot see the loss of data that the add-on does not show (an unknown attribute). That is covered by the add-on's own
-  round-trip tests against sample files and by the original in the trash (below).
+  shown, so it cannot see the loss of data that the add-on does not show (an unknown attribute). The add-on's own reader reads
+  both sides, so a misreading that is the same both times passes too. That is covered by the way back (below), by the add-on's own
+  round-trip tests against sample files and by the copy in the trash (below).
 - Then the vault's safe write (DATA-004), checked against the fingerprint of the file as it was opened (DATA-003, DATA-022). A file
   changed on disk with no edits in the tab is reloaded. With edits, the edited version is written to `Name (conflict …).ext`, the
   other program's version stays at `Name.ext`, and a program that writes between the check and the replace is found too.
-- **The first time Shale writes a file it did not create, the original goes into the vault's trash**, as Convert does in ADR-0079.
-  Once per file: the host keeps a list of the files it created or already backed up in its app data, not in the vault. When an
-  entry is missing (another computer, a lost list), the original goes into the trash once more, which is harmless.
+- **Bytes that Shale did not write itself are never replaced without a copy.** The host keeps, in its app data and not in the vault,
+  the fingerprint of what it last wrote to each diagram file. Whenever the bytes it is about to replace do not have that
+  fingerprint, exactly those bytes go into the vault's trash first (`Vault::trash_bytes`, as Convert does in ADR-0079); if that
+  fails, nothing is written. A missing entry (another computer, a lost list) counts as "not ours". This is so because the person
+  may edit the file in draw.io after a first backup, also a file Shale created, and that version must be kept too. The rule applies
+  to every write, also to a relink. A file edited in another program between two writes of Shale gets a second copy; two writes of
+  Shale in a row get none.
+- **The way back gives the original bytes.** Before a write that needs a trash copy by the rule above, the host opens the base
+  bytes in a separate session, applies the unsaved edits and then their `inverse` ops in reverse order, calls `diagram/save` with
+  `now: null` and no `picture`, and compares the result with the base bytes. If they are not byte for byte the same, nothing is
+  written, the original stays, the edits are kept and the tab says so. For this the add-on, with `now: null`, leaves the times as
+  they are; without `picture` leaves the picture as it is; and writes a page whose XML text is the same as it was read with its
+  original bytes, also when it is compressed (it compares the text, never a parsed model, and does not recompress). It finds
+  data that an edit dropped without putting it into the inverse. It does not find data that is dropped in the edited file but
+  carried in the inverse; for that the trash copy remains. It costs one more open and save, only on such writes, off the UI
+  thread. It does not apply to `diagram/relink`, because a rename is not always reversible; the trash copy does. An op `relink`
+  among the unsaved edits is left out of the way back, and the other edits are checked.
+- **Unsaved edits are never lost without a question** (extends DATA-009, DATA-011). A diagram is one more kind of open buffer:
+  when its save failed, the tab has a red dot, trash and switching the vault refuse, and what is still unsaved at exit goes to the
+  recovery folder. A drawing does this without a question. A diagram does two things more, because its unsaved edits are a list
+  of ops and not a readable file. (a) Closing the last tab of a diagram, or quitting Shale, while edits could not be
+  saved asks, naming the file and the number of unsaved edits: stay, or close and keep the edits for recovery. (b) The recovery
+  folder gets the base bytes and the ops (data the host wrote, as versioned JSON). Opening that diagram later offers to apply them
+  again when the file still has the base bytes, and otherwise makes a conflict copy as above. When Shale ends without asking (the
+  system shuts down), the same recovery files are written. A file that the add-on returned and the check refused is never put into
+  the vault.
 - For `.drawio.svg` the host renders the picture from the display list and passes it as `picture`; the add-on puts the model into
   it. `.drawio.png` is read-only at first.
 - A file is saved as drawings are today: after an edit settles, off the UI thread.
@@ -124,9 +150,11 @@ host paints it with its own painter, as it paints a drawing. The add-on draws no
   open file. Each file is copied into the input folder only when it is opened and removed on `diagram/close`. So a helper taken over
   by a hostile file can reach the diagrams that are open at that moment and nothing else of the vault; the check of decision 5
   applies to each of them.
-- A call that does not answer within its limit ends the helper (EXT-225). The host restarts it, opens the file again and replays the
-  unsaved ops once. If that fails again, the tab turns read-only with the last picture and the reason; unsaved ops are never dropped
-  silently, and the message says how many there are.
+- A call that does not answer within its limit ends the helper (EXT-225). The host restarts it, opens the bytes that the session
+  was opened with (or, after a save, the bytes last saved; the host keeps them in its spool until the diagram is closed) and
+  replays the unsaved ops once. It never opens what is on disk by then; when the disk has changed meanwhile, that is the conflict
+  case of decision 5 at the next write. If the replay fails too, the tab turns read-only with the last picture and the reason;
+  unsaved ops are never dropped silently, and the message says how many there are.
 - **Limits** (host ceilings): file 32 MiB, unpacked 128 MiB, 200 pages, 20,000 items per page, 500,000 path commands per page,
   10,000 characters per text, 64 MiB of display list per page, pictures 64 MiB in all per file, 1,000 ops per edit, and 10 seconds
   per call (for `diagram/index` and `diagram/relink` per file).
@@ -137,7 +165,12 @@ host paints it with its own painter, as it paints a drawing. The add-on draws no
 - **Embeds and exports.** `![[x.drawio]]` shows the first page, and `#Page name` picks one. PDF and other exports paint the same
   display list. It is kept in a cache by the digest of the file and the version of the add-on.
 - **Links.** `diagram/index` feeds backlinks, the graph, the Outgoing panel and search, as DRAW-016 does for drawings. A rename or
-  move with "update links" on calls `diagram/relink`, with the checks of decision 5, as DRAW-017 does.
+  move with "update links" on relinks a diagram that is open through its session, never around it: the op `relink` in
+  `diagram/edit`, saved with the pending edits. `diagram/relink` is only for files that are not open. Both go through the write
+  rules of decision 5 (for the way back see there). For a relink the check compares the display lists and the `diagram/index`
+  answers before and after: they must be equal except for links whose target is named in `renames`, and those must have the new
+  target. Any other difference, a missing or an extra link, writes nothing and the rename names the file as not updated (as
+  DRAW-017 does for drawings).
 - **Open in the external program.** "Open in <external_name>" opens the file with the system's program; Shale reloads the file when
   it changes. The program is not confined and not started by the add-on.
 - **Without the add-on** (EXT-187): a `.drawio` file shows the note with the install button; `.drawio.svg` and `.drawio.png` open as
@@ -159,9 +192,12 @@ host paints it with its own painter, as it paints a drawing. The add-on draws no
 - **Cost in core:** a painter for the display list (paths, texts, pictures, theme roles); pointer handling (select, move, resize,
   connect, edit text) on the format-neutral canvas of #1356; the validator of the display list; and the check of every write
   (decision 5). No new crate: the data types go into the protocol crate, which exists.
-- A diagram file is checked once before it is written, which means reading the returned file a second time. This costs time off the
-  UI thread (point 1 below). The check compares what is shown; it cannot see unshown data an add-on drops (decision 5), so the
-  add-on's round-trip tests and the trashed original carry that part.
+- A diagram file is checked once before it is written, which means reading the returned file a second time. This costs time off
+  the UI thread (point 1 below). The check compares what is shown, and the add-on's own reader reads both sides; the way back, the
+  add-on's round-trip tests and the trash copy carry the rest (decision 5). The way back costs one more open and save on a write
+  that needs a trash copy.
+- Working in turn in Shale and draw.io, or pulling changed diagrams with a sync, makes one trash copy each time Shale replaces
+  bytes it did not write.
 - The Excalidraw editor and the add-on formats share the canvas (#1356) and the catalogue; the painter of the display list is new. A
   second format is a new add-on with the same methods, not a change of core.
 - Base Shale holds no draw.io code. Without the add-on a person loses the view and the editing of a diagram, nothing else.
@@ -173,10 +209,14 @@ host paints it with its own painter, as it paints a drawing. The add-on draws no
 
 ## To be confirmed by the owner
 
-1. **The check before every write**: a second read of the file, which costs time off the UI thread (decision 5).
-2. **The original goes to the trash before Shale's first write to a file it did not create** (decision 5).
+1. **The check before every write**: a second read of the file, off the UI thread (decision 5).
+2. **Bytes that Shale did not write itself go to the trash before they are replaced**, so one copy each time another program
+   changed the file in between (decision 5).
 3. **Without the add-on, links in diagrams are not updated on a rename**, only reported (decision 7).
 4. **The limits** of decision 6.
+5. **The way back**: before Shale replaces bytes it did not write, the edits and their undo must give the original bytes, or
+   nothing is written. Stricter than point 1; it can refuse a save that would have done no harm (decision 5).
+6. **Closing a diagram, or Shale, with edits that could not be saved asks**; drawings do not ask today (decision 5).
 
 ## Not decided here
 
