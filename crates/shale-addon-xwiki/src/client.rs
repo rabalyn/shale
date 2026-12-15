@@ -69,6 +69,11 @@ pub struct Remote {
     pub version: String,
     pub author: String,
     pub modified: String,
+    /// the title, the text and the syntax of the page as the server has them, exactly (no trimming); `None` when the answer has no such element, which
+    /// is never equal to anything (XWIKI-003, XWIKI-166)
+    pub title: Option<String>,
+    pub content: Option<String>,
+    pub syntax: Option<String>,
 }
 
 /// One version of a page in its history: its number and who made it.
@@ -578,7 +583,9 @@ pub fn remote_of(text: &str) -> Result<Remote, Error> {
     let doc = crate::xml::parse(text).map_err(|e| err(Kind::Page, format!("the answer of the server could not be read ({e})")))?;
     let field = |tag: &str| doc.root_element().children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(|t| t.trim().to_string());
     let version = field("version").filter(|v| !v.is_empty()).ok_or_else(|| err(Kind::Page, "the answer of the server has no version"))?;
-    Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default() })
+    // the text of an element as it is, not trimmed: it is compared with what Shale would send (XWIKI-166)
+    let raw = |tag: &str| doc.root_element().children().find(|n| n.has_tag_name(tag)).map(|n| n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>());
+    Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default(), title: raw("title"), content: raw("content"), syntax: raw("syntax").map(|s| s.trim().to_string()) })
 }
 
 /// The versions an answer of `…/history` lists (`historySummary`), with who made each. An entry without a version is kept with an empty one, so that it

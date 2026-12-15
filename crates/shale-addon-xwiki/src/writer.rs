@@ -91,6 +91,33 @@ fn macro_of(kind: &str) -> &'static str {
     }
 }
 
+/// The title of a callout that has none, as Shale itself shows it (EDIT-158, EDIT-162): the name of the built-in type in the language of the note (`kind` is
+/// the word as written, in lower case, one of the words of the type or an alias), and for any other word, which can be a type of the vault's own, the word
+/// with a capital.
+fn callout_label(kind: &str, german: bool) -> String {
+    let word = kind.trim().to_lowercase();
+    let (en, de) = match word.as_str() {
+        "note" | "carousel" => ("Note", "Hinweis"),
+        "abstract" | "summary" | "tldr" => ("Abstract", "Zusammenfassung"),
+        "info" => ("Info", "Info"),
+        "todo" => ("Todo", "Aufgabe"),
+        "tip" | "hint" | "important" => ("Tip", "Tipp"),
+        "success" | "check" | "done" => ("Success", "Erfolg"),
+        "question" | "help" | "faq" => ("Question", "Frage"),
+        "warning" | "caution" | "attention" => ("Warning", "Warnung"),
+        "failure" | "fail" | "missing" => ("Failure", "Fehlschlag"),
+        "danger" | "error" => ("Danger", "Gefahr"),
+        "bug" => ("Bug", "Fehler"),
+        "example" => ("Example", "Beispiel"),
+        "quote" | "cite" => ("Quote", "Zitat"),
+        _ => {
+            let mut c = word.chars();
+            return c.next().map_or_else(|| "Note".to_string(), |f| f.to_uppercase().chain(c).collect());
+        }
+    };
+    (if german { de } else { en }).to_string()
+}
+
 /// The text of inlines with no markup at all.
 fn plain(list: &[Inline]) -> String {
     let mut out = String::new();
@@ -156,12 +183,16 @@ pub fn write(doc: &Doc, res: &mut dyn Resolver) -> Output {
         captions: flag(doc, "xwiki-captions"),
         side_figures: None,
         attached: Vec::new(),
+        german: prop_text(doc, "language").is_some_and(|l| l.eq_ignore_ascii_case("de")),
+        footnotes: false,
+        in_cell: false,
+        flat: 0,
     };
     let mut page = match chosen {
         None => {
             let body = w.render(&blocks);
             let toc = if flag(doc, "toc") { format!("{}\n\n", layout::toc(toc_start)) } else { String::new() };
-            format!("{toc}{}", body.trim_end())
+            format!("{toc}{body}")
         }
         Some(l) => {
             let mut words: Vec<&str> = Vec::new();
@@ -197,20 +228,22 @@ pub fn write(doc: &Doc, res: &mut dyn Resolver) -> Output {
     if flag(doc, "xwiki-children") {
         // with the list of attachments, the tree must not show its own Attachments node (XWIKI-102)
         let tree = if flag(doc, "xwiki-attachments") { layout::CHILDREN_WITHOUT_ATTACHMENTS } else { layout::CHILDREN };
-        page = format!("{}\n\n{tree}", page.trim_end());
+        page = format!("{}\n\n{tree}", page.trim_end_matches('\n'));
     }
     if flag(doc, "xwiki-attachments") {
         let mut names = std::mem::take(&mut w.attached);
         names.sort();
         let links: Vec<String> = names.iter().map(|n| format!("[[{}>>attach:{n}]]", escape_label(n))).collect();
         if let Some(list) = layout::attachment_list(&links) {
-            page = format!("{}\n\n{list}", page.trim_end());
+            page = format!("{}\n\n{list}", page.trim_end_matches('\n'));
         }
     }
-    let mut text = page.trim().to_string();
-    if !text.is_empty() {
-        text.push('\n');
+    // XWIKI-165: the footnotes of the page are put where the XWiki editor puts them, at the end
+    if w.footnotes {
+        page = format!("{}\n\n{{{{putFootnotes/}}}}", page.trim_end_matches('\n'));
     }
+    // XWIKI-165: the text has no line end at its end (the editor drops it); a space at the end stays, it can be the empty last cell of a table
+    let text = page.trim_start().trim_end_matches('\n').to_string();
     Output { text, title, warnings: w.warnings }
 }
 
@@ -229,6 +262,14 @@ struct Writer<'a> {
     side_figures: Option<Vec<String>>,
     /// the names of the files this page attaches, as the resolver gave them, in the order they were first used (XWIKI-090)
     attached: Vec<String>,
+    /// the note says `language: de`: the name of a callout kind as its title is German (as Shale shows it, EDIT-158)
+    german: bool,
+    /// a footnote was written: the page ends with `{{putFootnotes/}}` (XWIKI-165)
+    footnotes: bool,
+    /// a table cell is being written: a bar in plain text is escaped (XWIKI-033, XWIKI-165)
+    in_cell: bool,
+    /// above 0 while text is written that must stay on one line (a cell, a list item, a heading): a line break is `\\\\` alone and a soft break a space
+    flat: usize,
 }
 
 impl Writer<'_> {
@@ -255,7 +296,26 @@ impl Writer<'_> {
     fn render(&mut self, blocks: &[Block]) -> String {
         let saved = std::mem::take(&mut self.out);
         self.blocks(blocks);
-        std::mem::replace(&mut self.out, saved).trim_end().to_string()
+        std::mem::replace(&mut self.out, saved).trim_end_matches('\n').to_string()
+    }
+
+    /// The text of inlines on one line (XWIKI-165).
+    fn line(&mut self, list: &[Inline]) -> String {
+        self.flat += 1;
+        let text = self.inline(list);
+        self.flat -= 1;
+        text
+    }
+
+    /// Plain text escaped as the continuation of `before`; in a table cell its bars are escaped too. Only plain text goes through here: the bars of an
+    /// image or of a link are the markup's own and are never escaped (XWIKI-165).
+    fn esc(&self, text: &str, before: &str) -> String {
+        let out = escape_after(text, before);
+        if self.in_cell {
+            out.replace('|', "~|")
+        } else {
+            out
+        }
     }
 
     fn blocks(&mut self, blocks: &[Block]) {
@@ -263,7 +323,7 @@ impl Writer<'_> {
             match b {
                 Block::Heading { level, content } => {
                     let marks = "=".repeat(usize::from(*level).clamp(1, 6));
-                    let line = self.inline(content);
+                    let line = self.line(content);
                     self.out.push_str(&format!("{marks} {line} {marks}\n\n"));
                 }
                 Block::Paragraph { content } => self.para(content),
@@ -306,13 +366,25 @@ impl Writer<'_> {
             }
         }
         let m = macro_of(kind);
-        self.out.push_str(&format!("{{{{{m}}}}}\n"));
-        let t = self.inline(title);
-        if !t.is_empty() {
-            self.out.push_str(&format!("**{t}**\n\n"));
+        let mut head = self.inline(title);
+        let body = self.render(blocks);
+        if head.is_empty() && body.is_empty() {
+            // XWIKI-165: a macro with no content shows an error box in the XWiki ("The required content is missing"): an empty gallery is left out, any
+            // other callout shows the name of its kind as its title, as Shale itself shows it (EDIT-158)
+            if kind == "gallery" {
+                return;
+            }
+            head = escape(&callout_label(kind, self.german), false);
         }
-        self.blocks(blocks);
-        self.out.push_str(&format!("{{{{/{m}}}}}\n\n"));
+        // the form the XWiki editor keeps: the title in bold, a blank line, the body, and no blank line before the end of the macro
+        let mut inner = if head.is_empty() { String::new() } else { format!("**{head}**") };
+        if !body.is_empty() {
+            if !inner.is_empty() {
+                inner.push_str("\n\n");
+            }
+            inner.push_str(&body);
+        }
+        self.out.push_str(&format!("{{{{{m}}}}}\n{inner}\n{{{{/{m}}}}}\n\n"));
     }
 
     /// The pictures of a `[!gallery]` callout, or `None` when it holds anything else (it is then an ordinary callout, XWIKI-091).
@@ -520,6 +592,10 @@ impl Writer<'_> {
                 }
             }
         }
+        // XWIKI-165: the editor puts an empty line after a nested quote that ends the quote
+        if matches!(blocks.last(), Some(Block::Quote { .. })) {
+            self.out.push_str(&format!("{marks} \n"));
+        }
     }
 
     /// Nested lists: `*` bullets and `1.` numbers, a level more is a character more (`**`, `11.`, `1*`, `*1.`) (XWIKI-031).
@@ -532,7 +608,7 @@ impl Writer<'_> {
                 match b {
                     Block::Paragraph { content } if first => {
                         first = false;
-                        let text = self.inline(content);
+                        let text = self.line(content);
                         let task = match item.checked {
                             Some(true) => "☑ ",
                             Some(false) => "☐ ",
@@ -561,7 +637,12 @@ impl Writer<'_> {
         let attr = if lang.is_empty() { String::new() } else { format!(" language=\"{lang}\"") };
         // the text may hold the end of the macro: a zero width space keeps it from ending the block
         let body = text.replace("{{/code}}", "{{/\u{200b}code}}");
-        self.out.push_str(&format!("{{{{code{attr}}}}}\n{body}\n{{{{/code}}}}\n\n"));
+        if body.is_empty() {
+            // XWIKI-165: the editor keeps an empty code block on one line
+            self.out.push_str(&format!("{{{{code{attr}}}}}{{{{/code}}}}\n\n"));
+        } else {
+            self.out.push_str(&format!("{{{{code{attr}}}}}\n{body}\n{{{{/code}}}}\n\n"));
+        }
     }
 
     /// A table: `|=Head|=Head`, then `|cell|cell`; a cell that spans is written with the parameters of XWiki 2.1 (XWIKI-033).
@@ -587,7 +668,11 @@ impl Writer<'_> {
     }
 
     fn cell(&mut self, cell: &Cell) -> String {
-        let text = self.inline(&cell.content).replace('|', "~|");
+        self.in_cell = true;
+        let text = self.line(&cell.content);
+        self.in_cell = false;
+        // XWIKI-165: the editor writes an empty cell as one space, in a header row too
+        let text = if text.is_empty() { " ".to_string() } else { text };
         let mut span = Vec::new();
         if cell.colspan > 1 {
             span.push(format!("colspan=\"{}\"", cell.colspan));
@@ -614,10 +699,12 @@ impl Writer<'_> {
     /// One inline; `before` is what is written of the piece so far (the escaping depends on the character before and the start of a line).
     fn span(&mut self, i: &Inline, before: &str) -> String {
         match i {
-            Inline::Text { text } => escape_after(text, before),
+            Inline::Text { text } => self.esc(text, before),
             Inline::Code { text } => {
                 if text.contains("}}}") {
-                    format!("##{}##", escape(text, false))
+                    format!("##{}##", self.esc(text, ""))
+                } else if self.in_cell {
+                    format!("{{{{{{{}}}}}}}", text.replace('|', "~|"))
                 } else {
                     format!("{{{{{{{text}}}}}}}")
                 }
@@ -626,7 +713,7 @@ impl Writer<'_> {
                 self.warn("formulas are written as their TeX in a code block: the stock XWiki has no formula macro");
                 let tex = tex.trim();
                 if tex.contains("}}}") {
-                    format!("##{}##", escape(tex, false))
+                    format!("##{}##", self.esc(tex, ""))
                 } else {
                     format!("{{{{{{${tex}$}}}}}}")
                 }
@@ -644,15 +731,19 @@ impl Writer<'_> {
                 Some(p) => p,
                 None => {
                     self.warn("an embed of something that is not pushed is written as its text");
-                    escape(alt, false)
+                    self.esc(alt, "")
                 }
             },
             Inline::FootnoteRef { id } => self.footnote(id),
-            Inline::LineBreak => "\\\\\n".to_string(),
+            // XWIKI-086, XWIKI-165: a hard break is a line end and `\\` at the start of the next line, as the editor keeps it; on one line (a cell, a list
+            // item, a heading) it is `\\` alone, and a soft break a space
+            Inline::LineBreak if self.flat > 0 => "\\\\".to_string(),
+            Inline::LineBreak => "\n\\\\".to_string(),
+            Inline::SoftBreak if self.flat > 0 => " ".to_string(),
             Inline::SoftBreak => "\n".to_string(),
             Inline::Protected { source, .. } => {
                 self.warn("what has no form in XWiki 2.1 is written as its text");
-                escape(source, false)
+                self.esc(source, "")
             }
             Inline::Unknown => {
                 self.warn("a span this version does not know is left out");
@@ -671,12 +762,17 @@ impl Writer<'_> {
         let label = plain(content);
         let key = key.unwrap_or_default();
         if let Some(reference) = self.res.page(key) {
-            return format!("[[{}>>doc:{reference}]]", escape_label(&label));
+            return format!("[[{}>>doc:{reference}]]", self.label(&label));
         }
         if let Some(a) = self.attachment(key) {
-            return format!("[[{}>>attach:{}]]", escape_label(&label), a.name);
+            return format!("[[{}>>attach:{}]]", self.label(&label), a.name);
         }
-        escape(&label, false)
+        self.esc(&label, "")
+    }
+
+    /// The label of a link `[[label>>target]]`: what would end it is escaped, and in a cell its bars (they are text).
+    fn label(&self, s: &str) -> String {
+        self.esc(s, "").replace(">>", "~>~>")
     }
 
     fn footnote(&mut self, id: &str) -> String {
@@ -687,6 +783,7 @@ impl Writer<'_> {
         self.in_note = true;
         let text = self.render(&note.blocks).lines().collect::<Vec<_>>().join(" ");
         self.in_note = false;
+        self.footnotes = true;
         format!("{{{{footnote}}}}{text}{{{{/footnote}}}}")
     }
 }

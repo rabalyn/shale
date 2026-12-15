@@ -32,6 +32,8 @@ pub struct FakePage {
     pub attachments: BTreeMap<String, FakeAttachment>,
     /// the versions the page had and who made them, oldest first (the history resource lists them)
     pub history: Vec<(String, String)>,
+    /// the syntax the server says the page has; none is `xwiki/2.1`, what a put of the add-on sets
+    pub syntax: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -49,6 +51,13 @@ impl FakePage {
     pub fn bump(&mut self, who: &str) {
         self.minor += 1;
         self.history.push((self.version(), who.to_string()));
+    }
+
+    /// An edit of a colleague: a new version by them with another text. (A version with the very same text is a case of its own, XWIKI-166: a test makes it
+    /// with `bump`.)
+    pub fn colleague_edit(&mut self) {
+        self.bump("xwiki:XWiki.colleague");
+        self.content.push_str("\nedited by a colleague");
     }
 }
 
@@ -136,14 +145,28 @@ impl FakeXwiki {
     pub fn put_page(&mut self, reference: &str, title: &str, content: &str, version: (u32, u32), author: &str) {
         self.pages.insert(
             reference.to_string(),
-            FakePage { major: version.0, minor: version.1, title: title.into(), content: content.into(), author: author.into(), attachments: BTreeMap::new(), history: vec![(format!("{}.{}", version.0, version.1), author.into())] },
+            FakePage {
+                major: version.0,
+                minor: version.1,
+                title: title.into(),
+                content: content.into(),
+                author: author.into(),
+                attachments: BTreeMap::new(),
+                history: vec![(format!("{}.{}", version.0, version.1), author.into())],
+                syntax: None,
+            },
         );
     }
 
     fn page_xml(p: &FakePage) -> String {
         let content = p.content.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let title = p.title.replace('&', "&amp;").replace('<', "&lt;");
-        format!("<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified><content>{content}</content></page>", p.version(), p.author)
+        format!(
+            "<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified><syntax>{}</syntax><content>{content}</content></page>",
+            p.version(),
+            p.author,
+            p.syntax.as_deref().unwrap_or("xwiki/2.1")
+        )
     }
 
     fn user_headers(&self, token: bool) -> Vec<(&'static str, String)> {
@@ -245,12 +268,13 @@ impl FakeXwiki {
                 page.bump("xwiki:XWiki.shale");
                 page.title = title;
                 page.content = content;
+                page.syntax = None;
                 page.author = "xwiki:XWiki.shale".into();
                 let answer = Self::page_xml(page);
                 if self.colleague_after_put.as_deref() == Some(reference) {
                     self.colleague_after_put = None;
                     if let Some(p) = self.pages.get_mut(reference) {
-                        p.bump("xwiki:XWiki.colleague");
+                        p.colleague_edit();
                     }
                 }
                 response(if existed { 202 } else { 201 }, headers, &answer)
@@ -275,7 +299,7 @@ impl FakeXwiki {
                 if self.colleague_before_upload.as_deref() == Some(reference) {
                     self.colleague_before_upload = None;
                     if let Some(p) = self.pages.get_mut(reference) {
-                        p.bump("xwiki:XWiki.colleague");
+                        p.colleague_edit();
                     }
                 }
                 let after = self.colleague_after_upload.as_deref() == Some(reference);
@@ -286,7 +310,7 @@ impl FakeXwiki {
                 att.bytes = body.to_vec();
                 p.bump("xwiki:XWiki.shale");
                 if after {
-                    p.bump("xwiki:XWiki.colleague");
+                    p.colleague_edit();
                     self.colleague_after_upload = None;
                 }
                 response(if existed { 202 } else { 201 }, headers, "")

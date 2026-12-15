@@ -86,11 +86,11 @@ pub fn page_dir(output: &str, spaces: &[String]) -> PathBuf {
     spaces.iter().fold(PathBuf::from(output), |dir, part| dir.join(portable(part)))
 }
 
-/// Write the page as `WebHome.xwiki` below `dir` (EXT-133, XWIKI-041): the title, a blank line, the text. Never into a file that is there.
+/// Write the page as `WebHome.xwiki` below `dir` (EXT-133, XWIKI-041): the title, a blank line, the text and the line end of the file (the text has none, XWIKI-165). Never into a file that is there.
 pub fn write_page(dir: &Path, title: &str, content: &str) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("a folder of the export could not be made ({e})"))?;
     let file = dir.join("WebHome.xwiki");
-    shale_fsio::create_new(&file, format!("{title}\n\n{content}").as_bytes()).map_err(|e| format!("WebHome.xwiki could not be written ({e})"))
+    shale_fsio::create_new(&file, format!("{title}\n\n{content}\n").as_bytes()).map_err(|e| format!("WebHome.xwiki could not be written ({e})"))
 }
 
 /// Copy the copy `name` of the input folder as the attachment `attachment` below `dir`; never over a file that is there, and the attachment is there whole

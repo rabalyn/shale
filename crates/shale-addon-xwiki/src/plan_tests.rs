@@ -224,5 +224,5 @@ fn xwiki_161_a_link_to_a_note_of_another_home_points_at_that_homes_page() {
     let doc = Doc { blocks: vec![B::Paragraph { content: vec![link("Team B/Docs/Two.md", "b"), I::Text { text: " and ".into() }, link("Loose.md", "l")] }], ..Doc::default() };
     let page = build_page("Team A/One.md", &entries[0], &doc, &l, &by).unwrap();
     assert_eq!(page.page.reference(), "Main.A.One.WebHome");
-    assert_eq!(page.content, "[[b>>doc:Main.B.Two.WebHome]] and l\n", "the other home's page; a note in no home is its text");
+    assert_eq!(page.content, "[[b>>doc:Main.B.Two.WebHome]] and l", "the other home's page; a note in no home is its text");
 }

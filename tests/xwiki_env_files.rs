@@ -78,3 +78,22 @@ fn dev_100_the_stack_installs_the_pinned_default_flavor_without_a_wizard_and_has
     unique.dedup();
     assert_eq!(unique.len(), ids.len(), "no id twice");
 }
+
+// spec: XWIKI-170
+#[test]
+fn xwiki_170_the_stack_has_a_second_account_and_a_browser_check_that_reuses_the_pinned_playwright_image() {
+    let script = read("tests/xwiki-env/xwiki-env.sh");
+    assert!(script.contains("COLLEAGUE_NAME=colleague") && script.contains("COLLEAGUE_PASSWORD=shale-xwiki-env-colleague-1"), "the second made-up account is seeded");
+    assert!(script.contains("seed_colleague_late"), "a server seeded before gets it on the next up");
+    // the browser check takes the image and the package of the extension tests, shares the network of the computer only to reach loopback, sees nothing else
+    let browser = read("tests/xwiki-env/browser.sh");
+    assert!(browser.contains("ext-env.sh") && browser.contains("node_modules") && browser.contains("--network host"), "it reuses tests/ext-env");
+    assert!(browser.contains(":ro,Z") && !browser.contains("$HOME"), "the package and the script are read-only and nothing of the user's is mounted");
+    let check = read("tests/xwiki-env/browser/editor-check.mjs");
+    assert!(check.contains("127.0.0.1") || check.contains("spec.base"), "it only talks to the address it is given");
+    let readme = read("tests/xwiki-env/README.md");
+    assert!(readme.contains("colleague") && readme.contains("browser.sh") && readme.contains("ext-env.sh setup"), "the README documents the account and the browser check");
+    // the CI suite sets the image and the package up for the xwiki suite too
+    let ci = read(".forgejo/scripts/env-tests.sh");
+    assert!(ci.contains("[ \"$need_ext\" = yes ] || [ \"$need_xwiki\" = yes ]"), "env-tests.sh runs ext-env.sh setup for xwiki_env");
+}

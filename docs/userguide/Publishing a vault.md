@@ -324,6 +324,15 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
+  **One exception, for a page nobody really changed:** when the page has another version, but its title and its text on the server are
+  **exactly** what Shale would send now (and its files are the ones Shale sent, each in its version), the version is simply taken over: nothing is
+  sent, and the page counts as unchanged. That is what happens after somebody opened the page in XWiki's editor and pressed "Done" with nothing
+  typed. A page with any difference at all, in the title, the text (also one space or one line end), the syntax or a file, stays refused.
+- **Pages are written the way XWiki's own editor keeps them.** Opening a pushed page in the editor and pressing "Done" without typing makes no new
+  version and no change in the text, so the next push does not see a foreign change. (Pages pushed by an older Shale are sent once more after the
+  update, one version each.) An **empty callout** (`> [!note]` with no text) shows its type as its title, as Shale shows it, because an empty
+  box is an error in the XWiki; an empty `[!gallery]` is left out. A size after the bar of a picture (`|120`, `|120x90`) is its width; of a
+  video, sound or PDF it is no link text.
 - **A file that is lost in the XWiki is sent again.** If somebody deleted a picture or file that Shale sent, or the XWiki keeps it
   without its content, the next push sends it again, and **Dry run** lists it. After every upload Shale downloads the file once
   and compares it, so a file that did not arrive intact is reported as a failed page and sent again next time. A page that is

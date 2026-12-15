@@ -34,8 +34,8 @@ writes_back = ["state", "status"]
 # the host parses the note with Shale's own Markdown dialect and hands over the tree (EXT-149); the add-on has no Markdown parser
 note_form = "blocks"
 # the front-matter keys of the page options the writer reads (XWIKI-073 to XWIKI-092): the layout, the table of contents, the children and attachments
-# macros, the grid, the captions, and the five properties of the technical documentation (XWIKI-083)
-page_keys = ["xwiki-layout", "toc", "toc-start", "xwiki-children", "xwiki-attachments", "xwiki-grid", "xwiki-captions", "dokumenttyp", "service", "servicekoordinator", "team", "status"]
+# macros, the grid, the captions, and the five properties of the technical documentation (XWIKI-083) and `language`, which names the language of the title of an empty callout (XWIKI-167)
+page_keys = ["xwiki-layout", "toc", "toc-start", "xwiki-children", "xwiki-attachments", "xwiki-grid", "xwiki-captions", "dokumenttyp", "service", "servicekoordinator", "team", "status", "language"]
 # the home folders are the rows of `homes`, so the host's plan, the marks of the file list and the hook of new notes take the union of them (EXT-152, XWIKI-160);
 # a vault whose settings still have the one `home` is read as one row until the person makes a row
 home_keys = "homes[].home"
@@ -153,4 +153,4 @@ name = "Technische Dokumentation"
 group = "XWiki"
 file = "templates/techdoc.md"
 needs_sink = "push"
-front_keys = ["xwiki-layout", "dokumenttyp", "service", "servicekoordinator", "team", "status"]
+front_keys = ["xwiki-layout", "dokumenttyp", "service", "servicekoordinator", "team", "status", "language"]

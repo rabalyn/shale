@@ -4,7 +4,7 @@
 //! server only about the pages of the plan, and nothing is read back into a note. The one `DELETE` it sends is of an attachment that a note no longer uses
 //! (XWIKI-063 to XWIKI-067, [`clean_up_attachments`]).
 
-use crate::client::{Client, Error, Kind, Put, Remote, Revision};
+use crate::client::{Client, Error, Kind, Put, Remote, RemoteAttachment, Revision};
 use crate::config::Config;
 use crate::files;
 use crate::names::PageRef;
@@ -102,16 +102,32 @@ pub enum Decision {
     Update,
     /// the text and the version are the stored ones (the attachments may still differ)
     Same,
+    /// XWIKI-166: the version is not the stored one, but the server's title and text are exactly what Shale would send now: the version is taken over and
+    /// nothing is sent. It holds the reason of the refusal for the case that the attachments do not allow it (see [`attachments_as_sent`]).
+    TakeOver(String),
     Refuse(String),
 }
 
-/// XWIKI-003: compare what the server has with what was stored at the last push.
-pub fn decide(remote: Option<&Remote>, stored: Option<&Stored>, hash: &str) -> Decision {
+/// Whether the page on the server is exactly what Shale would send now: the same title, the same text and the syntax `xwiki/2.1`, compared as they are (no
+/// trimming, no change of line ends). What the answer does not show is not equal (XWIKI-166).
+fn is_what_we_send(remote: &Remote, (title, content): (&str, &str)) -> bool {
+    remote.title.as_deref() == Some(title) && remote.content.as_deref() == Some(content) && remote.syntax.as_deref() == Some("xwiki/2.1")
+}
+
+/// XWIKI-003: compare what the server has with what was stored at the last push; `sent` is the title and the text Shale would send now (XWIKI-166).
+pub fn decide(remote: Option<&Remote>, stored: Option<&Stored>, hash: &str, sent: (&str, &str)) -> Decision {
     match (remote, stored) {
         (None, None) => Decision::Create,
         (None, Some(_)) => Decision::Refuse("it was deleted in the XWiki after Shale pushed it".into()),
         (Some(r), None) => Decision::Refuse(format!("it is in the XWiki and Shale did not make it (version {}, by {}, {})", r.version, who(&r.author), r.modified)),
-        (Some(r), Some(s)) if r.version != s.version => Decision::Refuse(format!("it was changed in the XWiki since Shale's last push (version {} instead of {}, by {}, {})", r.version, s.version, who(&r.author), r.modified)),
+        (Some(r), Some(s)) if r.version != s.version => {
+            let why = format!("it was changed in the XWiki since Shale's last push (version {} instead of {}, by {}, {})", r.version, s.version, who(&r.author), r.modified);
+            if is_what_we_send(r, sent) {
+                Decision::TakeOver(why)
+            } else {
+                Decision::Refuse(why)
+            }
+        }
         (Some(_), Some(s)) if s.hash == hash => Decision::Same,
         (Some(_), Some(_)) => Decision::Update,
     }
@@ -271,7 +287,16 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
             Err(e) => return Err(stopped(r, state, e)),
         };
         let stored = state.pages.get(&reference).cloned();
-        let decision = decide(remote.as_ref(), stored.as_ref(), &hash);
+        let mut decision = decide(remote.as_ref(), stored.as_ref(), &hash, (&page.title, &page.content));
+        // XWIKI-166: a version is only taken over when no attachment of the page was touched either (a colleague's file is never overwritten or deleted)
+        if let (Decision::TakeOver(why), Some(st)) = (decision.clone(), &stored) {
+            match attachments_as_sent(host, client, &page.page, st) {
+                Ok(true) => {}
+                Ok(false) => decision = Decision::Refuse(why),
+                Err(e) if e.kind == Kind::Page => decision = Decision::Refuse(why),
+                Err(e) => return Err(stopped(r, state, e)),
+            }
+        }
         let mut now = stored.clone().unwrap_or_default();
         match &decision {
             Decision::Refuse(why) => {
@@ -302,6 +327,13 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
                     }
                 }
             }
+            Decision::TakeOver(_) => {
+                // XWIKI-166: nothing is sent; the version and the hash are the ones of the page as it is
+                if let Some(rem) = &remote {
+                    now.version = rem.version.clone();
+                    now.hash = hash.clone();
+                }
+            }
             Decision::Same => {}
         }
         // the attachments whose hash is not the stored one, or that the server does not have (XWIKI-141)
@@ -314,12 +346,12 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         let deleted = if upload_failed { 0 } else { clean_up_attachments(host, client, r, &page, &reference, &mut now, out).map_err(|e| stopped(r, state, e))? };
         if r.dry_run {
             // XWIKI-144: a page with an attachment that would be sent is not unchanged
-            if matches!(decision, Decision::Same) && out.attachments == planned_before {
+            if matches!(decision, Decision::Same | Decision::TakeOver(_)) && out.attachments == planned_before {
                 out.unchanged += 1;
             }
             continue;
         }
-        if matches!(decision, Decision::Same) && sent == 0 {
+        if matches!(decision, Decision::Same | Decision::TakeOver(_)) && sent == 0 {
             out.unchanged += 1;
         }
         // an attachment makes a new version of the page too: the stored version is the one the server has now, or the next run would
@@ -351,6 +383,16 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         }
     }
     Ok(())
+}
+
+/// XWIKI-166: whether the attachments of the page on the server are exactly the ones Shale sent, each still in the version it got: no name more, none
+/// missing, none with another version. Only then may a page whose text is Shale's own be taken over although its version moved on: the version also moves
+/// when a colleague replaces, adds or deletes a file, and the push that follows must never overwrite or delete such a file (XWIKI-064, #1388). A state with
+/// no version stored for an attachment (an older Shale) cannot tell, so it does not allow it. The error is the one of the listing.
+fn attachments_as_sent(host: &mut dyn Host, client: &mut Client, page: &PageRef, stored: &Stored) -> Result<bool, Error> {
+    let list = client.attachments(host, page)?;
+    let same_version = |a: &RemoteAttachment| stored.attachment_versions.get(&a.name) == Some(&a.version);
+    Ok(list.len() == stored.attachments.len() && list.iter().all(|a| stored.attachments.contains_key(&a.name) && same_version(a)) && stored.attachments.keys().all(|n| list.iter().any(|a| &a.name == n)))
 }
 
 /// The version the server gave each attachment just sent is the one a later delete compares (XWIKI-064).

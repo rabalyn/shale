@@ -1,0 +1,30 @@
+{{box cssClass="box floatinginfobox" title="**Summary**"}}
+{{toc start="2"/}}
+{{/box}}
+
+= Layout minutes =
+
+{{info}}
+The lead.
+{{/info}}
+
+{{info}}
+Facts.
+{{/info}}
+
+{{info}}
+**Short**
+
+A summary.
+{{/info}}
+
+== Part ==
+
+Body.
+
+(% class="figure" %)
+(((
+[[image:pic.png]]
+
+//Figure 1: Sea//
+)))

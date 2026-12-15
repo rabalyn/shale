@@ -13,6 +13,7 @@
 //! helper script documents.
 
 mod cookie;
+mod editor;
 mod export;
 mod recorder;
 

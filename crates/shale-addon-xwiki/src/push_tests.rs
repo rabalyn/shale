@@ -97,7 +97,7 @@ fn xwiki_003_a_new_page_is_made_a_changed_one_is_updated_and_an_unchanged_one_is
     let first = w.go();
     assert_eq!((first.outcome.clone(), count(&first, "created"), count(&first, "changed"), count(&first, "unchanged")), (SinkOutcome::Done, 1, 0, 0), "{first:?}");
     assert!(first.summary.starts_with("XWiki 18.4.8 at https://wiki.example.test, space Docs: 1 created, 0 changed, 0 unchanged"), "{}", first.summary);
-    assert_eq!(w.host.xwiki.pages["Docs.Guide"].content, "First\n");
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].content, "First");
     assert_eq!(w.host.xwiki.pages["Docs.Guide"].title, "Guide");
     let stored = w.state();
     assert_eq!((stored.server.as_str(), stored.wiki.as_str(), stored.pages["Docs.Guide.WebHome"].version.as_str(), stored.pages["Docs.Guide.WebHome"].note.as_str()), (SERVER, "xwiki", "1.1", "Guide.md"));
@@ -111,7 +111,7 @@ fn xwiki_003_a_new_page_is_made_a_changed_one_is_updated_and_an_unchanged_one_is
     w.host.note("Guide.md", &text_doc("Guide", "Second"));
     let changed = w.go();
     assert_eq!((count(&changed, "created"), count(&changed, "changed")), (0, 1), "{changed:?}");
-    assert_eq!(w.host.xwiki.pages["Docs.Guide"].content, "Second\n");
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].content, "Second");
     assert!(w.host.requests.last().is_some_and(|r| r.url.contains("minorRevision=true")) || w.host.requests.iter().any(|r| r.url.contains("minorRevision=true")));
     assert_eq!(w.state().pages["Docs.Guide.WebHome"].version, "1.2");
 }
@@ -134,8 +134,8 @@ fn xwiki_003_a_page_changed_in_the_xwiki_is_refused_and_reported_and_the_others_
     assert_eq!((count(&r, "refused"), count(&r, "changed")), (1, 1));
     assert!(lines(&r, LineLevel::Error).iter().any(|l| l.contains("refused Docs.A.WebHome") && l.contains("changed in the XWiki") && l.contains("by ada")), "{:?}", r.lines);
     assert_eq!(r.lines.iter().find(|l| l.level == LineLevel::Error).and_then(|l| l.entry.clone()), Some("A.md".into()), "the line names the note");
-    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a\n", "never overwritten");
-    assert_eq!(w.host.xwiki.pages["Docs.B"].content, "b changed\n");
+    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a", "never overwritten");
+    assert_eq!(w.host.xwiki.pages["Docs.B"].content, "b changed");
     // the status says edited remotely for A (the stored hash stays what it was)
     let s = w.status();
     let a = s.entries.iter().find(|e| e.entry == "A.md").unwrap();
@@ -213,7 +213,7 @@ fn ext_142_a_page_outside_the_space_is_never_requested_and_a_link_to_an_unchosen
     let r = w.go();
     assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
     let page = &w.host.xwiki.pages["Docs.Page"].content;
-    assert_eq!(page, "[[in>>doc:Docs.Other.WebHome]] and unchosen and outside\n");
+    assert_eq!(page, "[[in>>doc:Docs.Other.WebHome]] and unchosen and outside");
     // every request goes below the one space of the settings, except the version of the server
     for r in &w.host.requests {
         let path = r.url.strip_prefix(SERVER).unwrap();
@@ -247,7 +247,7 @@ fn xwiki_041_a_dry_run_asks_the_server_and_changes_nothing_here_or_there() {
     let r = w.dry();
     assert_eq!(count(&r, "changed"), 1);
     assert_eq!(std::fs::read(w.output.join("state.json")).unwrap(), state);
-    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a\n");
+    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a");
 }
 
 // spec: XWIKI-003, XWIKI-011, EXT-138
@@ -369,7 +369,7 @@ fn xwiki_023_the_files_a_note_shows_are_its_attachments_sent_by_the_copy_and_aga
     let r = w.go();
     assert_eq!((r.outcome.clone(), count(&r, "attachments sent")), (SinkOutcome::Done, 3), "{r:?}");
     let p = &w.host.xwiki.pages["Docs.Guide"];
-    assert_eq!(p.content, "[[image:pic.png||alt=\"a sea\"]][[Manual>>attach:Manual.pdf]]\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]\n");
+    assert_eq!(p.content, "[[image:pic.png||alt=\"a sea\"]][[Manual>>attach:Manual.pdf]]\n\n[[image:mermaid-1.png||alt=\"Diagram 1\"]]");
     assert_eq!(p.attachments["pic.png"].bytes, b"PNG-BYTES");
     assert_eq!(p.attachments["Manual.pdf"].bytes, b"PDF-BYTES");
     assert_eq!(p.attachments["mermaid-1.png"].bytes, b"RENDERED");
@@ -834,6 +834,7 @@ fn xwiki_144_a_page_changed_in_the_wiki_is_refused_in_the_dry_run_too() {
     w.host.note("A.md", &text_doc("A", "a"));
     w.go();
     w.host.xwiki.pages.get_mut("Docs.A").unwrap().minor += 1;
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().content = "a, edited".into();
     w.host.xwiki.pages.get_mut("Docs.A").unwrap().author = "xwiki:XWiki.ada".into();
     let puts = w.put_count();
     let dry = w.dry();
@@ -975,8 +976,8 @@ fn ext_151_a_full_push_then_an_only_push_of_one_note_then_a_full_dry_run_finds_t
     w.host.note("C.md", &text_doc("C", "c"));
     let r = w.only(false, &["A.md"]);
     assert_eq!((r.outcome.clone(), count(&r, "created"), count(&r, "changed"), count(&r, "unchanged")), (SinkOutcome::Done, 0, 1, 0), "{r:?}");
-    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a changed\n");
-    assert_eq!(w.host.xwiki.pages["Docs.B"].content, "b\n", "B was not written");
+    assert_eq!(w.host.xwiki.pages["Docs.A"].content, "a changed");
+    assert_eq!(w.host.xwiki.pages["Docs.B"].content, "b", "B was not written");
     // the state keeps the entry of every other page as it was, and A's is new
     let after = w.state();
     assert_eq!(after.pages["Docs.B.WebHome"], before.pages["Docs.B.WebHome"]);
@@ -1093,8 +1094,8 @@ fn xwiki_161_two_homes_are_pushed_into_two_trees_and_a_one_note_push_uses_the_no
     p.only = Some(vec!["Team B/Two.md".to_string()]);
     let r = push(&mut w.host, &p);
     assert_eq!((count(&r, "created"), count(&r, "changed")), (0, 1), "{r:?}");
-    assert_eq!(w.host.xwiki.pages["Docs.B.Two"].content, "2 again\n");
-    assert_eq!(w.host.xwiki.pages["Docs.A.One"].content, "1\n");
+    assert_eq!(w.host.xwiki.pages["Docs.B.Two"].content, "2 again");
+    assert_eq!(w.host.xwiki.pages["Docs.A.One"].content, "1");
 }
 
 // spec: XWIKI-160
@@ -1280,4 +1281,152 @@ fn xwiki_114_a_state_that_is_not_one_or_cannot_be_read_stops_the_push_and_nothin
     let err = crate::files::read_state(&folder.to_string_lossy()).map(|_| ()).unwrap_err();
     assert!(err.contains("cannot be read") && err.contains("nothing was pushed") && folder.is_dir(), "{err}");
     assert!(crate::files::read_state(&w.output.join("missing.json").to_string_lossy()).is_ok_and(|s| s.pages.is_empty()), "a missing file is the first push");
+}
+
+/// A page pushed once, then a new version of it on the server by somebody that changed nothing of the title and the text (`bump`, as the editor's "Done" or a
+/// change of an object or a tag does).
+fn pushed_then_bumped(tag: &str) -> World {
+    let mut w = world(tag);
+    w.host.note("A.md", &text_doc("A", "a"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().bump("xwiki:XWiki.ada");
+    w
+}
+
+// spec: XWIKI-003, XWIKI-166
+#[test]
+fn xwiki_166_a_page_with_a_new_version_but_the_very_text_shale_sends_is_taken_over_and_nothing_is_sent() {
+    let mut w = pushed_then_bumped("xwiki-166-take");
+    let (puts, version) = (w.put_count(), w.host.xwiki.pages["Docs.A"].version());
+    assert_ne!(w.state().pages["Docs.A.WebHome"].version, version);
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "refused"), count(&r, "changed"), count(&r, "unchanged")), (SinkOutcome::Done, 0, 0, 1), "{r:?}");
+    assert_eq!(w.put_count(), puts, "no PUT");
+    assert_eq!(w.state().pages["Docs.A.WebHome"].version, version, "the state has the server's version");
+    // the next push finds it as it is
+    let again = w.go();
+    assert_eq!((count(&again, "refused"), count(&again, "unchanged")), (0, 1), "{again:?}");
+    // a dry run says the same
+    let mut w = pushed_then_bumped("xwiki-166-dry");
+    let dry = w.dry();
+    assert_eq!((count(&dry, "refused"), count(&dry, "unchanged")), (0, 1), "{dry:?}");
+}
+
+// spec: XWIKI-003, XWIKI-166
+#[test]
+fn xwiki_166_the_note_changed_too_and_the_server_has_the_new_text_already_is_taken_over() {
+    let mut w = pushed_then_bumped("xwiki-166-new-text");
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().content = "a changed".into();
+    w.host.entries.clear();
+    w.host.note("A.md", &text_doc("A", "a changed"));
+    let puts = w.put_count();
+    let r = w.go();
+    assert_eq!((count(&r, "refused"), count(&r, "unchanged"), w.put_count()), (0, 1, puts), "{r:?}");
+}
+
+// spec: XWIKI-003, XWIKI-166
+#[test]
+fn xwiki_166_any_difference_at_all_is_still_a_refusal() {
+    // the text by one space at the end, one line end, the title, the syntax
+    for (n, change) in ["trailing space", "line end", "title", "syntax", "case"].iter().enumerate() {
+        let mut w = pushed_then_bumped(&format!("xwiki-166-diff-{n}"));
+        let page = w.host.xwiki.pages.get_mut("Docs.A").unwrap();
+        match *change {
+            "trailing space" => page.content.push(' '),
+            "line end" => page.content.push('\n'),
+            "title" => page.title = "A ".into(),
+            "syntax" => page.syntax = Some("markdown/1.2".into()),
+            _ => page.content = "A".into(),
+        }
+        let before = page.content.clone();
+        let r = w.go();
+        assert_eq!((count(&r, "refused"), count(&r, "unchanged")), (1, 0), "{change}: {r:?}");
+        assert_eq!(w.host.xwiki.pages["Docs.A"].content, before, "{change}: never overwritten");
+        assert_ne!(w.state().pages["Docs.A.WebHome"].version, w.host.xwiki.pages["Docs.A"].version(), "{change}: the old version stays");
+    }
+}
+
+// spec: XWIKI-003, XWIKI-166
+#[test]
+fn xwiki_166_a_page_without_a_stored_entry_is_refused_although_its_text_is_the_same() {
+    let mut w = world("xwiki-166-no-entry");
+    w.host.xwiki.put_page("Docs.A", "A", "a", (3, 4), "xwiki:XWiki.bob");
+    w.host.note("A.md", &text_doc("A", "a"));
+    let r = w.go();
+    assert_eq!((count(&r, "refused"), count(&r, "unchanged")), (1, 0), "{r:?}");
+    // a state of another server or wiki is no entry either
+    let mut w = pushed_then_bumped("xwiki-166-other-server");
+    let mut state = w.state();
+    state.server = "https://other.example.test".into();
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+}
+
+// spec: XWIKI-064, XWIKI-142, XWIKI-166, #1388
+#[test]
+fn xwiki_166_a_file_a_colleague_replaced_added_or_deleted_keeps_the_page_refused_and_is_never_overwritten_or_deleted() {
+    for case in ["replaced", "added", "deleted"] {
+        let mut w = world(&format!("xwiki-166-files-{case}"));
+        with_picture(&mut w, &["a.png", "b.png"]);
+        w.go();
+        let stored = w.state().pages["Docs.Note.WebHome"].clone();
+        {
+            let page = w.host.xwiki.pages.get_mut("Docs.Note").unwrap();
+            match case {
+                "replaced" => {
+                    let a = page.attachments.get_mut("a.png").unwrap();
+                    a.minor += 1;
+                    a.bytes = b"theirs".to_vec();
+                }
+                "added" => {
+                    page.attachments.insert("theirs.pdf".into(), Default::default());
+                }
+                _ => {
+                    page.attachments.remove("b.png");
+                }
+            }
+            page.bump("xwiki:XWiki.ada");
+        }
+        // the note's own file changed too, and the note stops using b.png: both would touch the colleague's change
+        w.host.entries.clear();
+        w.host.file("a.png", b"our new bytes");
+        let doc = Doc {
+            blocks: vec![B::Figure { key: "a.png".into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }],
+            files: vec![shale_source_protocol::doc::FileRef { key: "a.png".into(), name: "a.png".into() }],
+            ..Doc::default()
+        };
+        w.host.note("Note.md", &doc);
+        let attachments_before: Vec<(String, Vec<u8>)> = w.host.xwiki.pages["Docs.Note"].attachments.iter().map(|(n, a)| (n.clone(), a.bytes.clone())).collect();
+        // the text of the server is what Shale would send now: the case is the files alone
+        w.host.xwiki.pages.get_mut("Docs.Note").unwrap().content = "[[image:a.png]]".into();
+        let puts = w.put_count();
+        let r = w.go();
+        assert_eq!((count(&r, "refused"), count(&r, "unchanged"), count(&r, "attachments sent"), count(&r, "attachments deleted")), (1, 0, 0, 0), "{case}: {r:?}");
+        let attachments_after: Vec<(String, Vec<u8>)> = w.host.xwiki.pages["Docs.Note"].attachments.iter().map(|(n, a)| (n.clone(), a.bytes.clone())).collect();
+        assert_eq!(attachments_before, attachments_after, "{case}: no attachment was written or deleted");
+        assert_eq!(w.put_count(), puts, "{case}: nothing was sent");
+        assert_eq!(w.state().pages["Docs.Note.WebHome"], stored, "{case}: the stored entry is as it was");
+    }
+}
+
+// spec: XWIKI-166
+#[test]
+fn xwiki_166_a_state_with_no_attachment_versions_cannot_tell_and_refuses() {
+    let mut w = world("xwiki-166-old-state");
+    with_picture(&mut w, &["a.png"]);
+    w.go();
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().bump("xwiki:XWiki.ada");
+    let mut state = w.state();
+    state.pages.get_mut("Docs.Note.WebHome").unwrap().attachment_versions.clear();
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+    // with the versions it is taken over
+    let mut w = world("xwiki-166-new-state");
+    with_picture(&mut w, &["a.png"]);
+    w.go();
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().bump("xwiki:XWiki.ada");
+    let r = w.go();
+    assert_eq!((count(&r, "refused"), count(&r, "unchanged"), count(&r, "attachments sent")), (0, 1, 0), "{r:?}");
 }

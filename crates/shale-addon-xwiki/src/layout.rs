@@ -76,11 +76,11 @@ pub struct Parts {
     pub properties: Vec<String>,
 }
 
-/// The table of contents macro: `{{toc /}}`, or from a level on `{{toc start='2'/}}` (XWIKI-077).
+/// The table of contents macro in the form the XWiki editor keeps: `{{toc/}}`, or from a level on `{{toc start="2"/}}` (XWIKI-077, XWIKI-165).
 pub fn toc(start: Option<u8>) -> String {
     match start {
-        Some(n) => format!("{{{{toc start='{n}'/}}}}"),
-        None => "{{toc /}}".to_string(),
+        Some(n) => format!("{{{{toc start=\"{n}\"/}}}}"),
+        None => "{{toc/}}".to_string(),
     }
 }
 
@@ -102,7 +102,7 @@ pub const CHILDREN: &str = "{{children/}}";
 ///
 /// and `documentTree` shows attachments by default (`showAttachments`, `XWiki/DocumentTree.xml`). With no `root` and no `sort` that is
 /// `root="document:"` and an empty `sortDocumentsBy`; this adds `showAttachments="false"`. `documentTree` is on the office's macro list.
-pub const CHILDREN_WITHOUT_ATTACHMENTS: &str = "{{documentTree root=\"document:\" sortDocumentsBy=\"\" showAttachments=\"false\" /}}";
+pub const CHILDREN_WITHOUT_ATTACHMENTS: &str = "{{documentTree root=\"document:\" sortDocumentsBy=\"\" showAttachments=\"false\"/}}";
 
 /// A picture with its caption, as plain XWiki 2.1 that needs no macro (XWIKI-087): a group of the class `figure` that holds the image
 /// and, below it, the caption in italics.
@@ -120,21 +120,23 @@ pub fn attachment_list(links: &[String]) -> Option<String> {
     Some(format!("**Attachments**\n\n{}", items.join("\n")))
 }
 
-/// The non-empty parts, each without the blank lines at its end, with one blank line between them.
+/// The non-empty parts, each without the line ends at its end (a space stays: the last cell of a table can be empty, XWIKI-165), with one blank line
+/// between them.
 fn blank_join(parts: &[&str]) -> String {
-    parts.iter().map(|p| p.trim_end()).filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join("\n\n")
+    parts.iter().map(|p| p.trim_end_matches('\n')).filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// A group `(% class="…" %)((( … )))` of the parts.
+/// A group `(% class="…" %)((( … )))` of the parts, in the form the XWiki editor keeps (XWIKI-165): the parameters and the three brackets on two
+/// lines, and no blank line before the closing brackets.
 fn group(class: &str, parts: &[&str]) -> String {
-    format!("(% class=\"{class}\" %)(((\n{}\n)))", blank_join(parts))
+    format!("(% class=\"{class}\" %)\n(((\n{}\n)))", blank_join(parts))
 }
 
-/// A box of the stock XWiki with a fixed title and the table of contents in it.
+/// A box of the stock XWiki with a fixed title and the table of contents in it, on three lines as the XWiki editor keeps it (XWIKI-165).
 fn contents_box(css: Option<&str>, title: &str, toc: &str) -> String {
     match css {
-        Some(css) => format!("{{{{box cssClass=\"{css}\" title=\"**{title}**\"}}}}{toc}{{{{/box}}}}"),
-        None => format!("{{{{box title=\"**{title}**\"}}}}{toc}{{{{/box}}}}"),
+        Some(css) => format!("{{{{box cssClass=\"{css}\" title=\"**{title}**\"}}}}\n{toc}\n{{{{/box}}}}"),
+        None => format!("{{{{box title=\"**{title}**\"}}}}\n{toc}\n{{{{/box}}}}"),
     }
 }
 
@@ -169,7 +171,7 @@ pub fn wrap(layout: Layout, p: &Parts) -> String {
             group("row", &[&aside, &main])
         }
         Layout::Techdoc => {
-            let table: String = PROPERTIES.iter().enumerate().map(|(i, (_, head))| format!("|={head}|{}\n", p.properties.get(i).map_or("", String::as_str))).collect();
+            let table: String = PROPERTIES.iter().enumerate().map(|(i, (_, head))| format!("|={head}|{}\n", p.properties.get(i).map(String::as_str).filter(|v| !v.is_empty()).unwrap_or(" "))).collect();
             let summary = match &p.summary {
                 Some((title, body)) => {
                     let head = title.as_deref().map(|t| format!("**{t}**")).unwrap_or_default();
