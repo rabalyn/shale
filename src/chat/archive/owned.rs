@@ -933,7 +933,7 @@ pub(crate) mod tests {
         assert!(t.trim_end().lines().last().is_some_and(|l| l.starts_with("<!-- shale: check 2 ")), "{t}");
         assert!(t.contains("^m-0000000000000001") && transcript::parse(&t).msgs[0].blocks.len() == 1, "{t}");
         // a foreign line that sits in the middle of the text is kept whole and goes last
-        let mid = n.replace(&line, "").trim_end().to_string() + "\n\n" + &line + "\ntyped below\n";
+        let mid = n.replace(&line, "").trim_end().to_string() + "\n\n" + line.as_str() + "\ntyped below\n";
         let d = transcript::parse(&mid);
         assert_eq!(d.foreign.as_deref(), Some(line.as_str()));
         assert!(transcript::render(&d, false).contains("typed below"));

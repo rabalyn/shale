@@ -51,6 +51,8 @@ pub enum Step {
     ProbeWrite,
     /// making an existing file empty in place (an empty text on a file system with no rename that never replaces, #1421): nothing is changed before it
     Truncate,
+    /// each look at a note that was emptied in place, whether it reads empty yet (`Fault::Run`: the file system shows the old text again)
+    EmptyCheck,
     /// the read of one recent file below a folder before the folder is renamed (#1424)
     SettleRead,
     /// the question, asked once per folder before a new file is made, whether its file system has a rename that never replaces or a hard link
@@ -124,6 +126,15 @@ pub fn also(step: Step, skip: usize, fault: Fault) {
 /// Forget the plan, the steps seen and a crash.
 pub fn reset() {
     STATE.with(|s| *s.borrow_mut() = State::default());
+}
+
+/// Whether a fault is armed on this thread (or a crash fired): only then do the waits of the crate shorten themselves, so that a test of a fault does not
+/// wait seconds, while a test against a real file system (the mounts of `smb_fuse_env`) waits as long as the program does.
+pub fn armed() -> bool {
+    STATE.with(|s| {
+        let s = s.borrow();
+        s.crashed || !s.plans.is_empty()
+    })
 }
 
 /// The steps this thread went through since the last [`reset`] or [`arm`], in order.
