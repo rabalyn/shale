@@ -10,26 +10,26 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn put(root: &Path, rel: &str, text: &str) {
+pub(super) fn put(root: &Path, rel: &str, text: &str) {
     let p = root.join(rel);
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(p, text).unwrap();
 }
 
-fn read(root: &Path, rel: &str) -> String {
+pub(super) fn read(root: &Path, rel: &str) -> String {
     fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-fn there(root: &Path, rel: &str) -> bool {
+pub(super) fn there(root: &Path, rel: &str) -> bool {
     root.join(rel).exists()
 }
 
-fn inputs() -> Inputs {
+pub(super) fn inputs() -> Inputs {
     // the two global settings are below the addons folder, whatever folder the old notes lie in (ADDON-039)
     Inputs { settings: VaultSettings::default(), chat: "Chat".into(), clips: Some("webclipper".into()), social: String::new() }
 }
 
-fn go(root: &Path, inputs: &Inputs) -> Report {
+pub(super) fn go(root: &Path, inputs: &Inputs) -> Report {
     migrate::run(root, inputs, &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap()
 }
 
@@ -39,7 +39,7 @@ const POST: &str = "---\ntype: social-post\nsource: social\ndate: 2026-10-05 12:
 const CLIP: &str = "---\ntype: web-clip\nurl: \"https://example.org\"\ndate: 2026-09-01 08:00\n---\n\n# Page\n\n![[z_media/2026/09/h1.png]]\n![[z_media/2026/09/h2.png]]\n";
 
 /// Every released source in its old layout, the person's own notes that link to them and that must stay.
-fn old_vault(tag: &str) -> test_dir::TestDir {
+pub(super) fn old_vault(tag: &str) -> test_dir::TestDir {
     let d = test_dir::TestDir::new(tag);
     put(&d, "Archiv/Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", CHAT);
     put(&d, "Mail/2026-12-01 Hello.md", MAIL);
@@ -509,7 +509,7 @@ fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a
 }
 
 /// Every file and folder of `root` with its bytes (None: a folder).
-fn bytes_of(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+pub(super) fn bytes_of(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut out = std::collections::BTreeMap::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -588,7 +588,7 @@ fn addon_041_only_the_window_runs_the_move_the_command_line_never_moves() {
 
 /// A run that changes `rel` on the first call of its progress, as a person editing the note while the move runs: the link pass finds the note
 /// changed since it was noted and leaves it alone. Natural and portable: no permissions, no clock.
-fn go_while_editing(root: &Path, rel: &str, text: &str, inputs: &Inputs) -> Result<Report, String> {
+pub(super) fn go_while_editing(root: &Path, rel: &str, text: &str, inputs: &Inputs) -> Result<Report, String> {
     let done = std::cell::Cell::new(false);
     migrate::run(root, inputs, &HashSet::new(), &Cancel::default(), &|_, _| {
         if !done.replace(true) {
@@ -783,7 +783,7 @@ fn open_entry(note: &str, old: &str, new: &str) -> open_links::Open {
     open_links::Open { note: note.into(), old: old.into(), new: new.into(), was: note.into(), cross: false, why: "earlier".into() }
 }
 
-const CANVAS: &str = r#"{"nodes":[{"id":"a","type":"file","file":"Mail/2026-12-01 Hello.md","x":0,"y":0,"width":240,"height":70}],"edges":[]}"#;
+pub(super) const CANVAS: &str = r#"{"nodes":[{"id":"a","type":"file","file":"Mail/2026-12-01 Hello.md","x":0,"y":0,"width":240,"height":70}],"edges":[]}"#;
 const CANVAS_EDITED: &str = r#"{"nodes":[{"id":"a","type":"file","file":"Mail/2026-12-01 Hello.md","x":0,"y":0,"width":240,"height":70},{"id":"c","type":"file","file":"Home.md","x":0,"y":320,"width":240,"height":70}],"edges":[]}"#;
 
 // spec: ADDON-042

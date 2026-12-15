@@ -33,6 +33,8 @@ pub mod shared;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod migrate_fault_tests;
+#[cfg(test)]
 mod migrate_tests;
 #[cfg(test)]
 mod migrate_zammad_tests;
