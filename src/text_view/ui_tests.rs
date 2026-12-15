@@ -99,6 +99,24 @@ impl W {
         doc.last_edit = crate::scheduler::now();
     }
 
+    /// The read of `rel` the cache of the tabs holds now (it looks at the disk at most once a second, EDIT-204).
+    fn read_of(&self, rel: &str) -> std::sync::Arc<file::Loaded> {
+        file::cached(&self.app.vault.as_ref().unwrap().abs(Path::new(rel)))
+    }
+
+    /// Draw frames, by condition and never by a time, until the cache holds a newer read of `rel` than `before` and the tab of `rel`, which must be the
+    /// one shown, has been drawn with it twice: its `sync` has met the new `Arc<Loaded>` (#1372). Without this a "nothing changed" check after a few
+    /// frames passes because the cache still hands out the old read, and no guard of the tab is reached.
+    fn takes_in_the_new_read(&mut self, rel: &str, before: &std::sync::Arc<file::Loaded>) {
+        let abs = self.app.vault.as_ref().unwrap().abs(Path::new(rel));
+        let (app, hl) = (&mut self.app, &mut self.hl);
+        poll_until(&format!("the cache holds a new read of {rel}"), || {
+            hl.frame(app, vec![]);
+            !std::sync::Arc::ptr_eq(&file::cached(&abs), before)
+        });
+        self.hl.frames(&mut self.app, 2);
+    }
+
     fn on_disk(&self, rel: &str) -> Vec<u8> {
         std::fs::read(self.dir.join(rel)).unwrap()
     }
@@ -774,17 +792,26 @@ fn synced(rels: &[&str]) -> crate::gitsync::Report {
 #[test]
 fn sync_013_after_a_sync_that_changed_text_files_a_tab_without_edits_shows_the_new_text_and_unsaved_edits_become_a_conflict_copy() {
     let mut w = W::new("after-sync-text", "# Host\n");
-    // the file with unsaved edits is open first, the file without is open and shown
+    // the file without edits is open first; the file with unsaved edits is open last, so it is the tab that is drawn
+    w.open_text("plain.txt");
     w.open_text("conf.yml");
     w.append("conf.yml", "mine: 1\n");
-    w.open_text("plain.txt");
+    w.doc("conf.yml").last_edit = crate::scheduler::now() + std::time::Duration::from_secs(3600);
+    let base = w.doc("conf.yml").base;
+    let before = w.read_of("conf.yml");
     std::fs::write(w.dir.join("conf.yml"), "synced: 1\n").unwrap();
     std::fs::write(w.dir.join("plain.txt"), "synced plain\n").unwrap();
     let root = w.dir.to_path_buf();
     w.app.after_sync(&root, Ok(synced(&["conf.yml", "plain.txt"])));
+    // the drawn tab of conf.yml has taken in the new read, and kept its edits and its old base: the guard of `TextTab::sync` and of `TextTab::take_disk`
+    // (break line: `if !self.doc.as_ref().is_some_and(|d| d.dirty) {` in `sync` as `if true`, and the early `return` on `dirty` in `take_disk` removed)
+    w.takes_in_the_new_read("conf.yml", &before);
+    assert_eq!((w.doc("conf.yml").text.to_string(), w.doc("conf.yml").dirty), ("name: x\nlist:\n  - a\nmine: 1\n".to_string(), true), "the edits are kept in the buffer");
+    assert_eq!(w.doc("conf.yml").base, base, "and its base is the file as it was read, so the save finds the change");
+    // the tab without edits, shown now, takes the new text
+    w.open_text("plain.txt");
     w.shows("synced plain");
     assert_eq!((w.doc("plain.txt").text.to_string(), w.doc("plain.txt").dirty), ("synced plain\n".to_string(), false), "the tab without edits shows the new text");
-    assert_eq!((w.doc("conf.yml").text.to_string(), w.doc("conf.yml").dirty), ("name: x\nlist:\n  - a\nmine: 1\n".to_string(), true), "the edits are kept in the buffer");
     // the next save: the edits go to a conflict copy and the synced file stays
     w.app.save_text(Path::new("conf.yml"));
     assert_eq!(w.on_disk("conf.yml"), b"synced: 1\n", "the synced file stays");
@@ -800,11 +827,18 @@ fn sync_013_after_a_sync_a_text_the_set_cannot_hold_stays_in_the_buffer_and_save
     let mut w = W::new("after-sync-latin", "# Host\n");
     w.open_text("latin.txt");
     w.append("latin.txt", "\u{141}");
+    w.doc("latin.txt").last_edit = crate::scheduler::now() + std::time::Duration::from_secs(3600);
+    let base = w.doc("latin.txt").base;
+    let before = w.read_of("latin.txt");
     std::fs::write(w.dir.join("latin.txt"), b"caf\xe9 synced\n").unwrap();
     let root = w.dir.to_path_buf();
     w.app.after_sync(&root, Ok(synced(&["latin.txt"])));
-    w.hl.frames(&mut w.app, 3);
+    // the tab (it is the one drawn) has taken in the new read, by condition: the cache looks at the disk once a second, so a fixed number of frames
+    // would draw the old read and prove nothing (#1372). The guard of `TextTab::sync` and the early `return` of `TextTab::take_disk` keep the buffer
+    // (break line: the early `return` on `dirty` in `take_disk` removed and `if !self.doc.as_ref().is_some_and(|d| d.dirty)` in `sync` as `if true`)
+    w.takes_in_the_new_read("latin.txt", &before);
     assert_eq!((w.doc("latin.txt").text.to_string(), w.doc("latin.txt").dirty), ("café\n\u{141}".to_string(), true), "the text stays in the buffer");
+    assert_eq!(w.doc("latin.txt").base, base, "with the base of the file as it was read, so the save finds the change");
     let abs = w.dir.join("latin.txt");
     w.app.text_act(Path::new("latin.txt"), &abs, super::ui::Act::SaveUtf8);
     assert_eq!(w.on_disk("latin.txt"), b"caf\xe9 synced\n", "the synced file stays");

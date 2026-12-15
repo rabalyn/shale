@@ -123,6 +123,7 @@ fn data_009_reload_buffer_keeps_a_text_buffer_that_could_not_be_saved_and_save_a
     doc.dirty = true;
     std::fs::write(d.join("T.txt"), b"caf\xe9 changed\n").unwrap();
     std::fs::write(d.join("C.txt"), b"clean, changed\n").unwrap();
+    // break line: the early `return` on `dirty` in `TextTab::take_disk` (src/text_view/ui.rs) removed: T.txt takes the file and its unsaved text is lost
     for rel in ["T.txt", "C.txt"] {
         app.reload_buffer(Path::new(rel));
     }
