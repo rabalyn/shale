@@ -87,9 +87,10 @@ fn xwiki_041_a_page_is_never_written_over_a_page() {
     let d = TestDir::new("xwiki-pages");
     let dir = d.path().join("Space").join("Page");
     write_page(&dir, "Title", "text").unwrap();
-    assert_eq!(fs::read_to_string(dir.join("WebHome.xwiki")).unwrap(), "Title\n\ntext");
+    // the file has the line end of a file; the text that is pushed has none (XWIKI-165)
+    assert_eq!(fs::read_to_string(dir.join("WebHome.xwiki")).unwrap(), "Title\n\ntext\n");
     assert!(write_page(&dir, "Other", "other text").is_err());
-    assert_eq!(fs::read_to_string(dir.join("WebHome.xwiki")).unwrap(), "Title\n\ntext");
+    assert_eq!(fs::read_to_string(dir.join("WebHome.xwiki")).unwrap(), "Title\n\ntext\n");
     assert_eq!(names(&dir), vec!["WebHome.xwiki"]);
 }
 
