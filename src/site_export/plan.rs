@@ -114,7 +114,9 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     if !settings.publish.enabled {
         return Ok(empty_site("Publishing is off for this vault (publish.enabled in .shale/settings.json), so the site has no note".into(), address.as_deref()));
     }
-    let published = chosen_notes(vault, &settings);
+    // a note with a marker of the person's version that has no partner is left out of the site, and the result says so (OWN-020)
+    let (published, refused): (Vec<PathBuf>, Vec<PathBuf>) = chosen_notes(vault, &settings).into_iter().partition(|rel| markdown::export_prep::refusal(vault, rel).is_none());
+    let refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
     if published.is_empty() {
         return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref()));
     }
@@ -143,6 +145,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let private_files = rules::private_linked_files(vault, &settings, &chosen);
     let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files };
     let mut st = State::default();
+    st.warnings.extend(refused);
     let mut files: Vec<OutFile> = Vec::new();
     let mut notes = Vec::new();
     let mut board_data: BTreeMap<String, Value> = BTreeMap::new();

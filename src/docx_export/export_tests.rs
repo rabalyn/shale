@@ -2158,3 +2158,24 @@ fn sec_038_a_style_id_of_the_original_is_written_escaped_into_the_merged_styles(
     let based: Vec<&str> = doc.descendants().filter(|n| n.tag_name().name() == "basedOn").filter_map(|n| n.attribute((W, "val"))).collect();
     assert_eq!(based, ["Kopf\"><x"], "{merged}");
 }
+
+// spec: OWN-020
+#[test]
+fn own_020_the_text_pandoc_reads_has_no_version_of_the_person_not_even_through_an_embedding_note_and_a_marker_without_a_partner_ends_the_export() {
+    let dir = temp_dir("own020");
+    std::fs::write(dir.join("A.md"), "# A\n\ntext of a\n\n<!-- shale: mine -->\n## h\nSECRET\n<!-- /shale: mine -->\n").unwrap();
+    std::fs::write(dir.join("B.md"), "# B\n\n![[A#h]]\n\n![[A]]\n").unwrap();
+    std::fs::write(dir.join("C.md"), "# C\n\n<!-- shale: mine -->\nSECRET\n").unwrap();
+    let vault = crate::vault::Vault::open(&dir).unwrap();
+    let job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("B.md"), &vault.notes[Path::new("B.md")].text, None, false, false);
+    assert!(!job.text.contains("SECRET") && job.text.contains("text of a"), "{}", job.text);
+    assert!(job.warnings.iter().any(|w| w.contains("1 of your versions was not exported")), "{:?}", job.warnings);
+    assert!(job.refused.is_none());
+    // a failed export does not leave its count to the next one
+    let bad = Job::new(PathBuf::from("pandoc"), &vault, Path::new("C.md"), &vault.notes[Path::new("C.md")].text, None, false, false);
+    assert!(bad.refused.as_deref().is_some_and(|w| w.contains("line 3")), "{:?}", bad.refused);
+    assert!(!bad.text.contains("SECRET"));
+    assert!(export(&bad, &AtomicBool::new(false)).is_err());
+    let again = Job::new(PathBuf::from("pandoc"), &vault, Path::new("B.md"), &vault.notes[Path::new("B.md")].text, None, false, false);
+    assert_eq!(again.warnings.iter().filter(|w| w.contains("of your versions")).count(), 1, "{:?}", again.warnings);
+}

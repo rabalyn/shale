@@ -17,8 +17,8 @@ const READERS: [(&str, usize, &str); 13] = [
     ("src/pdf/typst/export.rs", 1, "Typst of a note"),
     ("src/site_export/plan.rs", 1, "the site export and the publishing of the site (SITE)"),
     ("src/sink_doc.rs", 1, "every sink in the block form, XWiki too: the tree of a note"),
-    ("src/sinks/choose.rs", 1, "every sink in the file form: the bytes of a note and their hash"),
-    ("src/sinks/outside.rs", 1, "the notes that left the homes of a sink: the hash of what would be sent"),
+    ("src/sinks/choose.rs", 2, "every sink: a note with a marker that has no partner is not sent, and in the file form the bytes of a note and their hash"),
+    ("src/sinks/outside.rs", 2, "the notes that left the homes of a sink: the hash of what would be sent, and the same refusal"),
     ("src/sinks/stripped.rs", 1, "the strip for a sink, by the same function"),
     ("src/markdown/export_prep.rs", 1, "the one pass itself"),
 ];
@@ -87,6 +87,10 @@ fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_
     assert_eq!(calls, listed, "an export that reads the text of a note must read it through `prepare_for_export` (or a sink through `stripped::bytes`): add it to the table of tests/own_exports.rs, with the reason (OWN-020)");
     let pass = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/markdown/export_prep.rs")).unwrap();
     assert!(code_of(&pass).contains("strip_for_export("), "the one pass drops the line and the versions");
+    let embeds = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/markdown/export_embeds.rs")).unwrap();
+    let (host, embedded) = (embeds.find("private_out(text").unwrap(), embeds.find("note_text(vault, &rel)").unwrap());
+    let first_read = embeds.find("query_block::export::expand(").unwrap();
+    assert!(host < first_read && embedded > 0, "`expand` strips the host note before it reads anything, and every embedded note before it cuts a heading out of it");
     assert!(READERS.iter().all(|r| !r.2.is_empty()) && NOT_READERS.iter().all(|r| !r.1.is_empty()));
     for (path, _) in NOT_READERS {
         assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(path).exists(), "{path} is gone: take it out of the table");

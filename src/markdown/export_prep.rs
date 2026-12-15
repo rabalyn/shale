@@ -98,6 +98,17 @@ pub fn notices(name: &str) -> Vec<String> {
     out
 }
 
+/// The words of the refusal of a note whose markers of the person's versions have a partner missing (OWN-020), or None: for a book or a site that leaves such a note out before it
+/// reads anything of it. `name` is the note's.
+pub fn refusal(vault: &crate::vault::Vault, rel: &std::path::Path) -> Option<String> {
+    let text = &vault.notes.get(rel)?.text;
+    if !crate::own::output::mentions_marker(text) {
+        return None;
+    }
+    let e = crate::own::output::strip_for_export(text).err()?;
+    Some(format!("“{}” is left out: line {} has a marker of your version without its partner, so Shale cannot tell what is private", crate::vault::rel_to_string(rel), e.line))
+}
+
 /// A note of the vault as an export reads it: [`private_out`] of its text. **The one accessor** that the code of the exports uses instead of `vault.notes[..].text`.
 pub fn note_text<'a>(vault: &'a crate::vault::Vault, rel: &std::path::Path) -> Cow<'a, str> {
     match vault.notes.get(rel) {
