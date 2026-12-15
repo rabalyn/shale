@@ -145,6 +145,7 @@ notify feature
 oauth_loopback base
 open_sources shell
 opener base
+own base
 outline_follow shared
 overlay shared
 palette shared
