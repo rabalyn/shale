@@ -201,7 +201,7 @@ fn a_confirmed_purge_rewrites_the_remote_with_a_lease_and_another_device_takes_i
     gc(&d.env, &d.remote);
     assert!(!objects(&d.env, &d.remote).contains("hunter2") && !objects(&d.env, &d.a).contains("hunter2"));
     // the rewrite is taken in once
-    assert!(!adopt(&history::Repo { git: d.env.git.clone(), vault: d.b.clone(), git_dir: None }, &d.env.opts("b"), &TreeLock::default(), None, &d.env.git(&d.remote, &["rev-parse", "main"])).unwrap());
+    assert!(!adopt(&history::Repo { git: d.env.git.clone(), vault: d.b.clone(), git_dir: None }, &d.env.opts("b"), &TreeLock::default(), None, &d.env.git(&d.remote, &["rev-parse", "main"]), &mut vec![]).unwrap());
 }
 
 // spec: CHAT-449

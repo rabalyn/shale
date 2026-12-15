@@ -770,8 +770,9 @@ fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, their
 /// [`MARKER`] names a rewrite this device has not applied), take the rewrite in. The text is scrubbed from the files
 /// first; if the histories diverged, the unsynced commits are rebased onto the rewritten branch (when that is not
 /// possible, the history is only scrubbed and the sync's normal merge follows, #1378) and scrubbed; then the old objects are collected.
-/// `before` is the remote's commit before the fetch. True when a rewrite was taken in.
-pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>, theirs: &str) -> Result<bool, String> {
+/// `before` is the remote's commit before the fetch; an ignored file of the device that the rewritten branch has too is
+/// kept as a conflict copy first and listed in `kept` (SYNC-121). True when a rewrite was taken in.
+pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>, theirs: &str, kept: &mut Vec<(PathBuf, PathBuf)>) -> Result<bool, String> {
     let marker = repo.run(&os(&["show", &format!("{theirs}:{MARKER}")]))?;
     if !marker.ok {
         return Ok(false);
@@ -804,6 +805,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
             Ok(())
         };
         commit_all(&format!("Sync from {}: before taking in the rewritten history", opts.host))?;
+        kept.extend(super::incoming::keep_clashing(&repo.git, &repo.vault, &opts.stamp, theirs)?);
         let local_commits = match before {
             Some(b) if repo.run(&os(&["merge-base", "--is-ancestor", b, "HEAD"]))?.ok => repo.ok(&os(&["rev-list", "--count", &format!("{b}..HEAD")]))?.text().parse::<usize>().unwrap_or(0),
             _ => usize::MAX,

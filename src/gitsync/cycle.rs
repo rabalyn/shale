@@ -145,7 +145,12 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
             // another device rewrote the history to remove deleted chat messages (CHAT-449)
             let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
-            tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs))?;
+            let mut kept = vec![];
+            tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs, &mut kept))?;
+            for (file, copy) in kept {
+                report.changed.push(copy.clone());
+                report.conflicts.push((file, copy));
+            }
         }
         let local = rev(git, vault, "HEAD")?;
         if let Some(theirs) = remote_tip {
@@ -250,6 +255,8 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         }
     }
     let _tree = tree.hold();
+    // SYNC-121: an ignored file of this device that the incoming commit has too is kept as a copy first
+    let kept = git::incoming::keep_clashing(git, vault, &opts.stamp, theirs)?;
     let fast = match local {
         None => true,
         Some(l) => git.run(vault, args!["merge-base", "--is-ancestor", l, theirs])?.ok,
@@ -285,7 +292,15 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, &new])?,
         None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", &new])?,
     };
-    report.changed = changed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())).collect();
+    for name in changed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())) {
+        if !report.changed.contains(&name) {
+            report.changed.push(name);
+        }
+    }
+    for (file, copy) in kept {
+        report.changed.push(copy.clone());
+        report.conflicts.push((file, copy));
+    }
     Ok(())
 }
 

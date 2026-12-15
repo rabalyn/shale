@@ -1070,3 +1070,40 @@ fn a_merge_is_checked_for_deletions_of_files_the_person_never_had_here() {
     assert_eq!(foreign, vec!["Theirs.md".to_string()], "Gone.md was deleted by the person, Theirs.md was never here");
     assert!(crate::gitsync::cycle::foreign_deletions(&env.git, &v, &ours, &theirs, &theirs).unwrap().is_empty());
 }
+
+// spec: SYNC-121
+#[test]
+fn a_merge_and_a_fast_forward_keep_an_ignored_file_of_this_device_as_a_copy_before_they_replace_it() {
+    let env = Env::new("ignored-clash");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    // a (no ignore rule) syncs an address book file; b ignores that folder and holds its own, never committed file there
+    write(&a, "Adressbuch/Max.md", "a's Max\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    write(&b, ".gitignore", "/Adressbuch/\n");
+    write(&b, "Adressbuch/Max.md", "b's own Max\n");
+    write(&b, "Own.md", "b's note\n");
+    // a merge (unrelated histories): git would replace the ignored file and say nothing
+    let r = env.sync(&b);
+    // the line to undo: the `keep_clashing` call at the top of `integrate` (without it the local text is gone)
+    assert_eq!(read(&b, "Adressbuch/Max.md"), "a's Max\n", "the shared one is in place");
+    assert_eq!(read(&b, "Adressbuch/Max (conflict 2026-11-14 1200).md"), "b's own Max\n", "and the local text is kept next to it");
+    assert_eq!(r.conflicts, vec![(PathBuf::from("Adressbuch/Max.md"), PathBuf::from("Adressbuch/Max (conflict 2026-11-14 1200).md"))]);
+    assert!(r.changed.contains(&PathBuf::from("Adressbuch/Max (conflict 2026-11-14 1200).md")), "{r:?}");
+    assert!(!env.git(&b, &["ls-files"]).contains("conflict"), "an ignored copy stays out of the history");
+    // a fast-forward: a adds another file, b has an ignored one at the same path and nothing of its own to merge
+    write(&a, "Adressbuch/Eva.md", "a's Eva\n");
+    env.git(&a, &["add", "-f", "Adressbuch/Eva.md"]);
+    env.sync(&a);
+    env.sync(&b);
+    // now b is level with the remote; the next change of a is a fast-forward for b
+    write(&b, "Adressbuch/Zoe.md", "b's own Zoe\n");
+    write(&a, "Adressbuch/Zoe.md", "a's Zoe\n");
+    env.git(&a, &["add", "-f", "Adressbuch/Zoe.md"]);
+    env.sync(&a);
+    env.sync(&b);
+    assert_eq!(read(&b, "Adressbuch/Zoe.md"), "a's Zoe\n");
+    assert_eq!(read(&b, "Adressbuch/Zoe (conflict 2026-11-14 1200).md"), "b's own Zoe\n");
+    assert_eq!(read(&b, "Adressbuch/Eva.md"), "a's Eva\n");
+}

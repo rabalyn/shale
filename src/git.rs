@@ -775,6 +775,7 @@ pub mod history;
 pub mod holding;
 pub mod host;
 pub mod ignore;
+pub mod incoming;
 pub mod install;
 pub mod install_ui;
 pub mod known;
