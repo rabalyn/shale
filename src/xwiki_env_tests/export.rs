@@ -304,7 +304,7 @@ fn xwiki_078_a_page_of_each_layout_and_each_mapping_renders_on_the_flavor_stack_
     }
     // the pages of the macros of the flavor are checked by the text the add-on wrote
     let (_, article) = body_of(&[&space, "Article"]);
-    assert!(article.contains("(% class=\"figure\" %)(((") && article.contains("//Figure 1: Sea//") && !article.contains("{{figure"), "{article}");
+    assert!(article.contains("(% class=\"figure\" %)\n(((") && article.contains("//Figure 1: Sea//") && !article.contains("{{figure"), "{article}");
     let (_, mappings) = body_of(&[&space, "Mappings"]);
     assert!(
         mappings.contains("{{documentTree root=\"document:\"")

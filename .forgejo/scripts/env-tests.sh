@@ -25,7 +25,7 @@
 #       `setup-certs.sh` of the mail and CalDAV stacks (the fence and the fresh profile of the UI tests, DEV-084 to DEV-087: it builds the
 #       image of `tests/ui-env/` and needs no stack), `matrix_env` for `crates/shale-addon-matrix/`, `src/extension/chat/`,
 #       `tools/matrix-seed/` and `Cargo.lock` (the SDK and its crypto are in the lock file), `zammad::env_tests` (a name that `cargo test` takes as part of a path: it selects `addon_zammad::env_tests::`) for `src/addon_zammad/`, `src/addons/`,
-#       `crates/shale-addon-zammad/` and `tests/zammad-env/` (the Zammad add-on against a real Zammad 7.2 in a podman stack, in process and as the real helper in the sandbox, ZAM-088, EXT-109, the helper built first by `cargo build -p shale-addon-zammad`, about 4 GB of memory), part of the "all" of the CI since the Forgejo runner brought its stack up and passed it (#855); land.sh runs it whenever those files change), `xwiki_env` for `src/xwiki_export/`, `src/xwiki_env_tests.rs` and `tests/xwiki-env/` (the XWiki export against a stock XWiki 17.10 LTS in a podman stack, DEV-100, about 2 GB of memory; the tag CI does not run it, like `extension_env`: not tried on the runner); all ten when
+#       `crates/shale-addon-zammad/` and `tests/zammad-env/` (the Zammad add-on against a real Zammad 7.2 in a podman stack, in process and as the real helper in the sandbox, ZAM-088, EXT-109, the helper built first by `cargo build -p shale-addon-zammad`, about 4 GB of memory), part of the "all" of the CI since the Forgejo runner brought its stack up and passed it (#855); land.sh runs it whenever those files change), `xwiki_env` for `src/xwiki_export/`, `src/xwiki_env_tests.rs` and `tests/xwiki-env/` (the XWiki export against a stock XWiki 17.10 LTS in a podman stack, DEV-100, about 2 GB of memory, and a browser check of the pushed pages in the pinned Playwright image of `tests/ext-env/`, XWIKI-170, so `run` calls `ext-env.sh setup` for it too; the tag CI does not run it, like `extension_env`: not tried on the runner); all ten when
 #       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it); all ten when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
@@ -759,7 +759,8 @@ EOF
     if [ "$need_tex" = yes ]; then start_job tex-build sh "$texenv" build $refresh; prepare="$prepare tex-build"; fi
     # the extension tests (CLIP-016 to CLIP-031, tests/ext-env/): the pinned image and the one npm package, fetched on the
     # first run only (`setup` does nothing when both are there); the tests themselves run with no network
-    if [ "$need_ext" = yes ]; then start_job ext-setup sh "$ext_sh" setup; prepare="$prepare ext-setup"; fi
+    # (the `xwiki_env` suite also needs them: its browser check of the pushed pages runs in the same image, tests/xwiki-env/browser.sh, XWIKI-170)
+    if [ "$need_ext" = yes ] || [ "$need_xwiki" = yes ]; then start_job ext-setup sh "$ext_sh" setup; prepare="$prepare ext-setup"; fi
     # the image of the UI tests (tests/ui-env/, DEV-086): built once here, the tests use it
     if [ "$need_ui" = yes ]; then start_job ui-image bash "$ui_sh" image; prepare="$prepare ui-image"; fi
     # shellcheck disable=SC2086 # the names are words
@@ -785,7 +786,7 @@ EOF
       echo "the image of the UI tests could not be built (tests/ui-env/ui-env.sh image)" >&2
       exit 1
     fi
-    if [ "$need_ext" = yes ] && [ -n "$(failed_of ext-setup)" ]; then
+    if { [ "$need_ext" = yes ] || [ "$need_xwiki" = yes ]; } && [ -n "$(failed_of ext-setup)" ]; then
       echo "the extension test environment could not be set up (tests/ext-env/ext-env.sh setup)" >&2
       exit 1
     fi

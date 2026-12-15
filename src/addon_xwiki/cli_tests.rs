@@ -43,8 +43,8 @@ fn ext_133_publish_xwiki_pushes_the_chosen_notes_through_the_add_on_and_the_stat
     {
         let x = xwiki.lock().unwrap();
         let guide = &x.pages["Docs.Guide"];
-        assert_eq!((guide.title.as_str(), guide.content.as_str()), ("The guide", "Some **text** and [[Other>>doc:Docs.Other.WebHome]].\n"));
-        assert_eq!(x.pages["Docs.Other"].content, "Another note.\n");
+        assert_eq!((guide.title.as_str(), guide.content.as_str()), ("The guide", "Some **text** and [[Other>>doc:Docs.Other.WebHome]]."));
+        assert_eq!(x.pages["Docs.Other"].content, "Another note.");
     }
     let seen = server.join().unwrap();
     assert_eq!(seen.len(), 6);

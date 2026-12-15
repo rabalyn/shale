@@ -55,6 +55,26 @@ pub fn write_body(output: &str, text: &str) -> Result<String, String> {
     Ok(name)
 }
 
+/// The name of the file the body of an upload is written as (XWIKI-175): one file for the whole run, replaced for each upload and emptied after it.
+pub const UPLOAD_NAME: &str = "upload.part";
+
+/// The body of an upload (a file in a `multipart/form-data` body, [`crate::multipart`]) as [`UPLOAD_NAME`] in the output folder, whole or not at all, for the
+/// host to stream (`from_output`, EXT-134): its plain name.
+pub fn write_upload(output: &str, bytes: &[u8]) -> Result<String, String> {
+    write_output(output, UPLOAD_NAME, bytes)?;
+    Ok(UPLOAD_NAME.to_string())
+}
+
+/// Takes the content out of the file `name` of the output folder that was written for one request (an upload, a body too big for a message), so that no copy of
+/// a file of up to 50 MB stays there after it was sent, also when the request failed. This crate removes no file (EXT-136): the file is replaced by an empty
+/// one, and the host removes the whole folder when the run ends.
+pub fn empty_output(output: &str, name: &str) -> Result<(), String> {
+    if !plain(name) {
+        return Err("the file of the output folder has no plain name".into());
+    }
+    write_output(output, name, b"")
+}
+
 /// Leave the state of the push in the output folder, for the host to keep per vault (EXT-138).
 pub fn save_state(output: &str, state: &State) -> Result<(), String> {
     // compact: the state of 20 000 pages must fit the cap of the host (EXT-138)
@@ -86,11 +106,11 @@ pub fn page_dir(output: &str, spaces: &[String]) -> PathBuf {
     spaces.iter().fold(PathBuf::from(output), |dir, part| dir.join(portable(part)))
 }
 
-/// Write the page as `WebHome.xwiki` below `dir` (EXT-133, XWIKI-041): the title, a blank line, the text. Never into a file that is there.
+/// Write the page as `WebHome.xwiki` below `dir` (EXT-133, XWIKI-041): the title, a blank line, the text and the line end of the file (the text has none, XWIKI-165). Never into a file that is there.
 pub fn write_page(dir: &Path, title: &str, content: &str) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("a folder of the export could not be made ({e})"))?;
     let file = dir.join("WebHome.xwiki");
-    shale_fsio::create_new(&file, format!("{title}\n\n{content}").as_bytes()).map_err(|e| format!("WebHome.xwiki could not be written ({e})"))
+    shale_fsio::create_new(&file, format!("{title}\n\n{content}\n").as_bytes()).map_err(|e| format!("WebHome.xwiki could not be written ({e})"))
 }
 
 /// Copy the copy `name` of the input folder as the attachment `attachment` below `dir`; never over a file that is there, and the attachment is there whole

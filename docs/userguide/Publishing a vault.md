@@ -324,10 +324,37 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   gave it (in `.shale/sinks/xwiki/push.json`). A page that has another version now (a colleague edited it), that was deleted there, or
   that exists and was not made by Shale is **refused and listed** with who changed it and when; the other pages go on, and the
   command ends with exit code 3. To take Shale's version, delete that page in the XWiki. Nothing is read back from the XWiki into a note.
+  **One exception, for a page nobody really changed:** when the page has another version, but its title and its text on the server are
+  **exactly** what Shale would send now (and its files are the ones Shale sent, each in its version), the version is simply taken over: nothing is
+  sent, and the page counts as unchanged. That is what happens after somebody opened the page in XWiki's editor and pressed "Done" with nothing
+  typed. A page with any difference at all, in the title, the text (also one space or one line end), the syntax or a file, stays refused.
+- **Pages are written the way XWiki's own editor keeps them.** Opening a pushed page in the editor and pressing "Done" without typing makes no new
+  version and no change in the text, so the next push does not see a foreign change. (Pages pushed by an older Shale are sent once more after the
+  update, one version each.) An **empty callout** (`> [!note]` with no text) shows its type as its title, as Shale shows it, because an empty
+  box is an error in the XWiki; an empty `[!gallery]` is left out. A size after the bar of a picture (`|120`, `|120x90`) is its width; of a
+  video, sound or PDF it is no link text.
 - **A file that is lost in the XWiki is sent again.** If somebody deleted a picture or file that Shale sent, or the XWiki keeps it
   without its content, the next push sends it again, and **Dry run** lists it. After every upload Shale downloads the file once
   and compares it, so a file that did not arrive intact is reported as a failed page and sent again next time. A page that is
   refused because it changed in the XWiki says which of the pictures and files were deleted or changed there.
+  **A file counts as lost only when the XWiki answers 404 for the file itself.** A page marked *hidden* in the XWiki lists no file at all
+  although they are there, so Shale asks for each file by its name: a hidden page whose files are all there is sent nothing, a file of it
+  that the note no longer shows is **never deleted** (it is listed as "not deleted": the XWiki does not list it, so Shale cannot tell
+  whether it is still the one it sent) on an older XWiki. A current XWiki gives the page and its files in one answer, also for a hidden
+  page, so there a hidden page is handled like any other: its files are not sent again, and a hidden page whose only change is the hiding is taken over.
+- **A page with pictures or files is one version in the XWiki.** Shale uploads each file as the XWiki's own editor does (the XWiki keeps it until the
+  page is saved) and then saves the text and the files with one form post, so a page with two pictures has **one** new version, not three. After
+  every such save Shale reads the page back: the title and text must be what it sent, the new version must be its own and the only one, and each
+  file must be there with its content. Only then does it remember the page as pushed. If a colleague changed the page at the same moment, the XWiki
+  keeps both changes (nothing is lost) and Shale tells you so, does not call the page its own, and refuses it at the next push until you have
+  looked at it; a page that was made in the XWiki while Shale was sending it is reported with the versions where the other text is. A file a
+  colleague replaced, or a file of the same name that Shale did not send, makes the page refused before anything is sent, and Shale looks at the files
+  once more right before the save. A new page is saved so that the XWiki refuses it if somebody made a page of that name in the meantime (nothing of theirs is overwritten).
+  Only the moment of the save itself stays open: if a colleague replaces a file in that very moment, the report names the file and says that his earlier content
+  is kept in the history of that file in the XWiki, in the version the report names. When one version is
+  not possible (a server that stores an upload at once, a text over the server's form limit, a file near the 50 MB limit, an answer that is not
+  clear) nothing is written and the page goes the old way (the text, then one version for each file), with a line in the result. The files a note
+  no longer shows are still deleted afterwards, each as a version of its own.
 - **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes a page.
 - **A picture or file a note no longer shows is deleted from its page**, after the page's new text was saved, and only
   when Shale sent it itself: a file a colleague attached is never touched, nor one that somebody replaced in the XWiki (it is

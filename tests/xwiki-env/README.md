@@ -56,6 +56,22 @@ by git). The image copies a `xwiki.cfg` that it finds in its data folder over th
 file is bind-mounted there. HTTP Basic over plain `http` works because the server is on this computer (the
 HTTP client of Shale allows `http://` for localhost only, SEC-001).
 
+A second made-up account, `colleague` (password `shale-xwiki-env-colleague-1`), may edit like `shale`: the browser check below opens and edits a pushed
+page as a person who did not push it. `up` makes it also on a server that was seeded before it existed. Both are throw-away test accounts of a server on
+`127.0.0.1`.
+
+## The browser check of the pushed pages (XWIKI-170)
+
+`browser.sh` runs a real Chromium (Playwright, driven by `browser/editor-check.mjs`) against the stack: it logs in as `colleague` and as `shale`, views each page
+Shale pushed, opens XWiki's editor and presses "Done" with nothing typed, and says the version of the page before, after the view and after the editor, whether
+the text is the same, and the macro errors of the view. The test `xwiki_env_tests::editor` pushes the notes of `crates/shale-addon-xwiki/tests/golden/` (every
+feature, the media note, the page options, the five layouts) and fails if any of that makes a version or changes the text (#1410, #1411).
+
+It reuses the pinned image and the one npm package of `tests/ext-env/`, so run `tests/ext-env/ext-env.sh setup` once (the only step with the network;
+`.forgejo/scripts/env-tests.sh run` does it for the `xwiki_env` suite). `tests/xwiki-env/browser.sh status` says whether it is set up (exit 3 and the words
+when not); the test fails with the same hint. The container shares the computer's network (`--network host`) to reach `127.0.0.1:18190`, sees only the package
+and the script, read-only. `SHALE_EXT_ENV_ENGINE=docker` selects Docker. Each page takes about half a minute, so the test runs for a few minutes.
+
 ## What is in it
 
 The space `ShaleEnvSeed`: a home page (`ShaleEnvSeed.WebHome`) with one attachment (`seed-note.txt`), and the

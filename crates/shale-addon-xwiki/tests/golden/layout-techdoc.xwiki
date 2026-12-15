@@ -1,0 +1,31 @@
+|=Dokumenttyp| 
+|=Service|Mail
+|=Servicekoordinator:in| 
+|=Verantwortliches Team (ggf. Triade)| 
+|=Status der Dokumentation|Draft
+
+(% class="box infomessage" %)
+(((
+**Short**
+
+A summary.
+)))
+
+{{info}}
+The lead.
+{{/info}}
+
+{{info}}
+Facts.
+{{/info}}
+
+== Part ==
+
+Body.
+
+(% class="figure" %)
+(((
+[[image:pic.png]]
+
+//Figure 1: Sea//
+)))
