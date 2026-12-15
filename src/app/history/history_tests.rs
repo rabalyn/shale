@@ -1111,3 +1111,15 @@ fn a_note_converted_to_utf8_is_kept_in_the_history_like_any_save() {
     assert_eq!(t.reasons()[0], Some(Reason::Save), "{:?}", t.reasons());
     assert_eq!(t.repo().run_for_test(&["show", "HEAD:Old.md"]), "# Café\n", "the converted note is the newest version");
 }
+
+// spec: SYNC-124
+#[test]
+fn a_snapshot_that_waits_for_something_the_person_must_settle_says_why_once_and_a_passing_wait_says_nothing() {
+    let merge = "git is in the middle of a merge; finish or abort it in the vault first (sync paused)";
+    let lock = "git's lock file /v/.git/index.lock is left over from a git program that ended; if no git program runs, delete it (sync paused)";
+    let notice = waiting_notice(merge, None).expect("a merge in the way is said");
+    assert!(notice.contains("The file history waits") && notice.contains("middle of a merge"), "{notice}");
+    assert_eq!(waiting_notice(merge, Some(merge)), None, "the same reason once");
+    assert!(waiting_notice(lock, Some(merge)).is_some(), "another reason is said");
+    assert_eq!(waiting_notice("the vault's files are in use", None), None, "a wait that passes is no message");
+}

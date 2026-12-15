@@ -653,14 +653,15 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
             });
         }
     };
-    // where the refs stand now, written down: `recover` puts a ref back only while it is there (#1381)
-    let now = commit_refs(repo)?;
-    note.moved = rewritten.old_refs.iter().filter_map(|(n, _)| now.iter().find(|(m, _)| m == n).cloned()).collect();
-    write_recovery(&file, &note)?;
     let marker = repo.vault.join(MARKER);
     let before = crate::fsutil::read(&marker).ok();
     let id = crate::random::random_hex(8);
     let attempt = (|| -> Result<(), String> {
+        // where the refs stand now, written down: `recover` puts a ref back only while it is there (#1381); a failure goes the way of every
+        // other failure of this closure, the refs are put back
+        let now = commit_refs(repo)?;
+        note.moved = rewritten.old_refs.iter().filter_map(|(n, _)| now.iter().find(|(m, _)| m == n).cloned()).collect();
+        write_recovery(&file, &note)?;
         let mut m: Marker = before.as_deref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
         m.rewrites.push(Entry { id: id.clone(), time: now_secs(), redactions: reds.to_vec() });
         let skip = m.rewrites.len().saturating_sub(KEEP);

@@ -882,6 +882,8 @@ mod credentials_tests;
 mod detect_tests;
 #[cfg(test)]
 pub(crate) mod ignore_tests;
+#[cfg(test)]
+mod incoming_tests;
 #[cfg(all(test, unix))]
 mod install_tests;
 #[cfg(all(test, unix))]

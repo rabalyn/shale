@@ -93,19 +93,22 @@ pub fn new_pairs(kept: &[Kept]) -> Vec<(PathBuf, PathBuf)> {
 }
 
 /// The names next to `orig` that are conflict copies of it, whatever the stamp: `Name (conflict …).ext`.
-fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
+/// Compared without regard to case: on a file system that ignores case (Windows, macOS) another computer may have spelled the name otherwise, and a copy with
+/// the same text is a copy whatever its spelling.
+pub(super) fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
     let probe = conflict_name(orig, "", |_| false);
     let full = probe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // (the last one: `orig` may be a conflict copy itself, `Note (conflict …).md`)
     let (Some(open), Some(close)) = (full.rfind("(conflict "), full.rfind(')')) else { return vec![] };
-    let (prefix, suffix) = (full[..open + "(conflict ".len()].to_string(), full[close..].to_string());
+    let (prefix, suffix) = (full[..open + "(conflict ".len()].to_lowercase(), full[close..].to_lowercase());
     let dir = orig.parent().unwrap_or(Path::new(""));
     let Ok(rd) = std::fs::read_dir(vault.join(dir)) else { return vec![] };
     let mut out: Vec<PathBuf> = rd
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            (name.len() > prefix.len() + suffix.len() && name.starts_with(&prefix) && name.ends_with(&suffix)).then(|| dir.join(name)).filter(|p| p != orig)
+            let lower = name.to_lowercase();
+            (lower.len() > prefix.len() + suffix.len() && lower.starts_with(&prefix) && lower.ends_with(&suffix)).then(|| dir.join(name)).filter(|p| !p.to_string_lossy().eq_ignore_ascii_case(&orig.to_string_lossy()))
         })
         .collect();
     out.sort();

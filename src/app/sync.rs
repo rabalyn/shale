@@ -134,6 +134,13 @@ impl SyncState {
     }
 }
 
+/// The lock of the vault's files that the program keeps from the end of `on_exit` until the process is gone (SYNC-124): a merge that runs
+/// ends first, for at most `wait`; a sync job that is about to merge finds the lock taken and waits for ever, so no merge is started that the
+/// exit would cut off. None: a merge was still running after `wait` (the exit goes on, and the next start undoes what is left).
+pub(crate) fn hold_tree_at_exit(tree: &crate::git::TreeLock, wait: Duration) -> Option<crate::git::TreeGuard> {
+    tree.hold_for(wait)
+}
+
 impl ShaleApp {
     /// A vault was opened: sync it soon, show its remote.
     pub(crate) fn sync_vault_opened(&mut self) {
@@ -730,6 +737,23 @@ mod tests {
         wait(&mut app);
         gitsync::sync(&git, &a, &opts, &busy).unwrap();
         assert_eq!(crate::fsutil::read_to_string(a.join(&copies[0])).unwrap(), "typed during the sync\n");
+    }
+
+    // spec: SYNC-124
+    #[test]
+    fn the_exit_takes_the_lock_of_the_files_so_that_no_merge_starts_and_gives_up_on_one_that_still_runs() {
+        let tree = TreeLock::default();
+        // nothing runs: the lock is taken at once and kept (the guard of `exit_hold`)
+        let held = hold_tree_at_exit(&tree, Duration::ZERO).expect("a free lock is taken");
+        assert!(tree.try_hold().is_none(), "the lock is held");
+        // a sync job that is about to merge finds it taken (it waits, `TreeLock::hold`, for as long as the process lives)
+        assert!(tree.hold_for(Duration::ZERO).is_none(), "no merge can start");
+        drop(held);
+        // a merge that still runs when the wait is over: the exit goes on without the lock (the next start undoes what is left)
+        let running = tree.hold();
+        assert!(hold_tree_at_exit(&tree, Duration::ZERO).is_none());
+        drop(running);
+        assert!(hold_tree_at_exit(&tree, Duration::ZERO).is_some(), "and once the merge is done the lock is free again");
     }
 
     // spec: SYNC-123, SYNC-014

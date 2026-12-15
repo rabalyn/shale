@@ -8,9 +8,9 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
 
-/// Two devices with `Note.md` and `Other.md`; both changed the note, a pushed; b has fetched and started the merge as
-/// the sync does (the note of the sync's own first, then git's merge) and the program ended there.
-fn cut_off(tag: &str) -> (Env, PathBuf, PathBuf) {
+/// Two devices with `Note.md` and `Other.md`; a changed both and pushed; b changed `Note.md` in a commit of its own (`conflict`: the same
+/// note as a, else `Mine.md`) and has fetched. Returns the environment, the remote, b, and b's commit and the remote's.
+pub(super) fn diverge(tag: &str, conflict: bool) -> (Env, PathBuf, PathBuf, String, String) {
     let env = Env::new(tag);
     let remote = env.bare();
     let a = env.vault("a", &remote);
@@ -22,16 +22,39 @@ fn cut_off(tag: &str) -> (Env, PathBuf, PathBuf) {
     write(&a, "Note.md", "one\ntwo by a\nthree\n");
     write(&a, "Other.md", "other\nby a\n");
     env.sync(&a);
-    write(&b, "Note.md", "one\ntwo by b\nthree\n");
+    if conflict {
+        write(&b, "Note.md", "one\ntwo by b\nthree\n");
+    } else {
+        write(&b, "Mine.md", "mine\n");
+    }
     env.git(&b, &["add", "-A"]);
     env.git(&b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's change"]);
     env.git(&b, &["fetch", "-q", "origin"]);
     let (ours, theirs) = (env.git(&b, &["rev-parse", "HEAD"]), env.git(&b, &["rev-parse", "refs/remotes/origin/main"]));
-    super::interrupted::begin(&env.git, &b, &ours, &theirs, &[]).unwrap();
-    let m = env.git.run(&b, &[OsStr::new("-c"), OsStr::new("user.name=t"), OsStr::new("-c"), OsStr::new("user.email=t@example.org"), OsStr::new("merge"), OsStr::new("--no-ff"), OsStr::new("--no-edit"), OsStr::new(&theirs)]).unwrap();
-    assert!(!m.ok, "the merge stops with a conflict");
-    assert!(read(&b, "Note.md").contains("<<<<<<<"), "the note shows markers: {} {}", m.stderr, m.text());
+    (env, remote, b, ours, theirs)
+}
+
+/// The note of the sync's merge, then git's merge, and the program ends there (`--no-commit`: the merge stops before its commit even without a conflict).
+fn start_merge(env: &Env, b: &std::path::Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)]) -> bool {
+    super::interrupted::begin(&env.git, b, ours, theirs, kept).unwrap();
+    let m = env.git.run(b, &[OsStr::new("-c"), OsStr::new("user.name=t"), OsStr::new("-c"), OsStr::new("user.email=t@example.org"), OsStr::new("merge"), OsStr::new("--no-ff"), OsStr::new("--no-commit"), OsStr::new(theirs)]).unwrap();
+    assert!(b.join(".git").join("MERGE_HEAD").exists(), "the merge is going: {} {}", m.stderr, m.text());
+    m.ok
+}
+
+/// [`diverge`] with a conflict, then the merge cut off: the note shows markers.
+pub(super) fn cut_off(tag: &str) -> (Env, PathBuf, PathBuf) {
+    let (env, remote, b, ours, theirs) = diverge(tag, true);
+    assert!(!start_merge(&env, &b, &ours, &theirs, &[]), "the merge stops with a conflict");
+    assert!(read(&b, "Note.md").contains("<<<<<<<"), "the note shows markers");
     (env, remote, b)
+}
+
+/// [`diverge`] without a conflict, then the merge cut off before its commit: every file merged cleanly (staged), none has markers.
+pub(super) fn cut_off_clean(tag: &str) -> (Env, PathBuf, PathBuf, String) {
+    let (env, remote, b, ours, theirs) = diverge(tag, false);
+    assert!(start_merge(&env, &b, &ours, &theirs, &[]), "the merge has no conflict");
+    (env, remote, b, ours)
 }
 
 // spec: SYNC-124

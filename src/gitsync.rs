@@ -51,6 +51,8 @@ mod holding_tests;
 mod ignore_sync_tests;
 #[cfg(test)]
 mod interrupted_tests;
+#[cfg(all(test, unix))]
+mod no_loss_fault_tests;
 #[cfg(test)]
 mod purge_sync_tests;
 #[cfg(test)]

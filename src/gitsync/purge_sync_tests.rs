@@ -629,3 +629,188 @@ fn sec_056_the_rewrites_marker_is_not_written_through_a_link() {
     assert!(r.is_err(), "the purge stops at a linked marker");
     assert_eq!(fs::read_to_string(outside.join("target")).unwrap(), "keep", "nothing was written behind the link");
 }
+
+// spec: SYNC-128, CHAT-448
+#[test]
+fn a_write_of_the_purge_that_fails_puts_everything_back_and_the_next_run_purges() {
+    use shale_fsio::fault::{self, Fault, Step};
+    // the writes of a synced purge, in order: the note of the refs (0), where the refs stand after the rewrite (1), the marker file (2), the note with the marker commit (3)
+    for skip in 0..4 {
+        let d = devices(&format!("purge-fault-{skip}"));
+        let repo = a_repo(&d);
+        let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+        let tip = a.tip.unwrap();
+        let (remote_before, local_before) = (d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.a, &["rev-parse", "HEAD"]));
+        let marker_before = d.a.join(MARKER).exists();
+        let armed = fault::arm(Step::OpenTemp, skip, Fault::Error);
+        let e = run(&repo, &d.env.opts("a"), &TreeLock::default(), &[red()], &Consent::Given { tip: tip.clone() }).unwrap_err();
+        assert!(fault::seen().iter().filter(|s| **s == Step::OpenTemp).count() > skip, "write {skip} was tried: {:?}", fault::seen());
+        drop(armed);
+        assert!(!e.is_empty(), "the error is shown");
+        assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), remote_before, "write {skip}: nothing was pushed");
+        assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), local_before, "write {skip}: the branch is where it was");
+        assert_eq!(d.a.join(MARKER).exists(), marker_before, "write {skip}: no marker is left");
+        assert!(!d.a.join(".git").join("shale-purge-recovery.json").exists(), "write {skip}: nothing is left to roll back");
+        assert!(objects(&d.env, &d.a).contains("hunter2"), "write {skip}: the history is as it was");
+        assert!(d.env.git(&d.a, &["status", "--porcelain"]).is_empty());
+        // the next run, without the fault, purges
+        let out = run_ok(&repo, &d.env, &[red()], &Consent::Given { tip });
+        assert!(matches!(out, Outcome::Purged { pushed: true, .. }), "write {skip}: {out:?}");
+    }
+}
+
+/// `(ref, commit)` of every branch, tag and remote-tracking branch, as `purge::recover` keeps them.
+fn refs_of(d: &Devices) -> Vec<(String, String)> {
+    d.env.git(&d.a, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags", "refs/remotes"]).lines().filter_map(|l| l.split_once(' ')).map(|(n, s)| (n.to_string(), s.to_string())).collect()
+}
+
+fn write_note(d: &Devices, refs: &[(String, String)], moved: &[(String, String)], marker: Option<&str>) {
+    let note = serde_json::json!({ "refs": refs, "moved": moved, "marker": marker });
+    fs::write(d.a.join(".git").join("shale-purge-recovery.json"), note.to_string()).unwrap();
+}
+
+/// What a state of `purge::recover` is checked for: the file's bytes, the branch tip, the stash.
+struct Seen {
+    keep: String,
+    stashes: usize,
+    refs: Vec<(String, String)>,
+}
+
+fn before_the_purge(tag: &str) -> (Devices, history::Repo, Seen) {
+    let d = devices(tag);
+    let repo = a_repo(&d);
+    // a stash and an uncommitted file of the person, which no state of the purge may touch
+    write(&d.a, "Tracked.md", "tracked\n");
+    d.env.git(&d.a, &["add", "-A"]);
+    d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "tracked"]);
+    write(&d.a, "Tracked.md", "tracked, changed for the stash\n");
+    d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "stash", "push", "-q", "-m", "mine"]);
+    write(&d.a, "Keep.md", "uncommitted bytes of the person\n");
+    let seen = Seen { keep: read(&d.a, "Keep.md"), stashes: d.env.git(&d.a, &["stash", "list"]).lines().count(), refs: vec![] };
+    let seen = Seen { refs: refs_of(&d), ..seen };
+    (d, repo, seen)
+}
+
+fn after_recover(d: &Devices, repo: &history::Repo, seen: &Seen, tip_expected: &str, what: &str) {
+    assert!(recover(repo).unwrap(), "{what}: there was a note");
+    assert_eq!(d.env.git(&d.a, &["rev-parse", "HEAD"]), tip_expected, "{what}: the branch tip");
+    assert_eq!(read(&d.a, "Keep.md"), seen.keep, "{what}: the person's file");
+    assert_eq!(d.env.git(&d.a, &["stash", "list"]).lines().count(), seen.stashes, "{what}: the stash");
+    assert!(!d.a.join(".git").join("shale-purge-recovery.json").exists(), "{what}: the note is gone");
+    assert!(!recover(repo).unwrap(), "{what}: nothing more to do");
+}
+
+// spec: SYNC-128, CHAT-448
+#[test]
+fn recover_finds_a_purge_cut_off_before_the_rewrite_and_changes_nothing() {
+    let (d, repo, seen) = before_the_purge("recover-before");
+    let tip = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    write_note(&d, &seen.refs, &[], None);
+    after_recover(&d, &repo, &seen, &tip, "before the rewrite");
+    assert_eq!(refs_of(&d), seen.refs, "no ref moved");
+}
+
+// spec: SYNC-128, CHAT-448
+#[test]
+fn recover_puts_the_branches_back_after_a_rewrite_that_was_cut_off_before_it_noted_where_the_refs_stood() {
+    let (d, repo, seen) = before_the_purge("recover-rewritten");
+    let tip = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    write_note(&d, &seen.refs, &[], None);
+    let done = rewrite(&repo, &[red()]).unwrap();
+    assert!(done.commits > 0 && d.env.git(&d.a, &["rev-parse", "HEAD"]) != tip, "the refs were moved");
+    // (the line to undo: `early` in `recover`)
+    after_recover(&d, &repo, &seen, &tip, "after the rewrite, before the note of the moved refs");
+    assert_eq!(refs_of(&d), seen.refs);
+}
+
+// spec: SYNC-128, CHAT-448
+#[test]
+fn recover_puts_the_branches_back_while_they_stand_where_the_rewrite_left_them_or_on_the_marker_commit() {
+    // (a) the refs as the rewrite left them
+    let (d, repo, seen) = before_the_purge("recover-moved");
+    let tip = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    let done = rewrite(&repo, &[red()]).unwrap();
+    let after = refs_of(&d);
+    let moved: Vec<(String, String)> = done.old_refs.iter().filter_map(|(n, _)| after.iter().find(|(m, _)| m == n).cloned()).collect();
+    write_note(&d, &seen.refs, &moved, None);
+    // (the line to undo: the `moved` clause of `left_by_us`)
+    after_recover(&d, &repo, &seen, &tip, "the refs as the rewrite left them");
+    assert_eq!(refs_of(&d), seen.refs);
+    // (b) the marker commit on top of the rewritten branch
+    let (d, repo, seen) = before_the_purge("recover-marker");
+    let tip = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    let done = rewrite(&repo, &[red()]).unwrap();
+    let after = refs_of(&d);
+    let moved: Vec<(String, String)> = done.old_refs.iter().filter_map(|(n, _)| after.iter().find(|(m, _)| m == n).cloned()).collect();
+    write(&d.a, MARKER, "{\"rewrites\":[]}\n");
+    d.env.git(&d.a, &["add", MARKER]);
+    d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "marker", "--only", "--", MARKER]);
+    let marker = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    write_note(&d, &seen.refs, &moved, Some(&marker));
+    // (the line to undo: the `marker` clause of `left_by_us`)
+    after_recover(&d, &repo, &seen, &tip, "on the marker commit");
+    assert_eq!(refs_of(&d), seen.refs);
+    assert!(!d.a.join(MARKER).exists(), "the marker file is not left");
+}
+
+// spec: SYNC-128, CHAT-448
+#[test]
+fn recover_never_moves_the_branch_back_over_a_commit_the_person_made_on_top() {
+    let (d, repo, seen) = before_the_purge("recover-newer");
+    let done = rewrite(&repo, &[red()]).unwrap();
+    let after = refs_of(&d);
+    let moved: Vec<(String, String)> = done.old_refs.iter().filter_map(|(n, _)| after.iter().find(|(m, _)| m == n).cloned()).collect();
+    write_note(&d, &seen.refs, &moved, None);
+    write(&d.a, "Newer.md", "written after the crash\n");
+    d.env.git(&d.a, &["add", "Newer.md"]);
+    d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "a newer snapshot", "--only", "--", "Newer.md"]);
+    let newer = d.env.git(&d.a, &["rev-parse", "HEAD"]);
+    // (the line to undo: `left_by_us` in `recover`, which then moves the branch back and the commit is off it)
+    after_recover(&d, &repo, &seen, &newer, "a newer commit on top");
+    assert!(d.env.git(&d.a, &["log", "--format=%s", "main"]).contains("a newer snapshot"));
+    assert_eq!(read(&d.a, "Newer.md"), "written after the crash\n");
+    // the remote-tracking branch, which still stood where the rewrite left it, is back
+    let tracking = |refs: &[(String, String)]| refs.iter().find(|(n, _)| n == "refs/remotes/origin/main").cloned();
+    assert_eq!(tracking(&refs_of(&d)), tracking(&seen.refs));
+}
+
+// spec: SYNC-128, CHAT-449, SYNC-124
+#[cfg(unix)]
+#[test]
+fn a_rebase_abort_that_git_refuses_in_the_adoption_stops_the_sync_and_the_next_one_finishes_with_nothing_lost() {
+    let mut d = devices("purge-abort-refused");
+    let repo = a_repo(&d);
+    write(&d.a, "Shared.md", "shared by a\n");
+    d.env.sync(&d.a);
+    d.env.sync(&d.b);
+    write(&d.b, "Shared.md", "shared by a\nb's line\n");
+    write(&d.b, "Own.md", "b's own note\n");
+    d.env.git(&d.b, &["add", "-A"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b changes the shared note"]);
+    let b_commit = d.env.git(&d.b, &["rev-parse", "HEAD"]);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    write(&d.a, "After.md", "a's new note\n");
+    write(&d.a, "Shared.md", "shared by a, edited\n");
+    d.env.sync(&d.a);
+    // b's sync: the rebase of its commit conflicts, and git refuses to abort it
+    let real = d.env.git.clone();
+    let scratch = d.env.folder("scripts");
+    d.env.git = super::no_loss_fault_tests::refusing_git(&d.env, &scratch, " rebase --abort ");
+    let e = d.env.try_sync(&d.b).unwrap_err();
+    assert!(e.contains("could not undo a rebase"), "the message says what happened: {e}");
+    assert!(d.b.join(".git").join("shale-rebase.json").exists(), "the note of the rebase stays");
+    assert_eq!(d.env.git(&d.b, &["show", &format!("{b_commit}:Shared.md")]), "shared by a\nb's line", "b's text is in its commit");
+    assert!(d.env.git(&d.remote, &["log", "--format=%s", "main"]).lines().all(|l| l != "b changes the shared note"), "nothing of the half state was pushed");
+    // the next sync, with a real git, undoes the rebase and goes on as it always did
+    d.env.git = real;
+    d.env.sync(&d.b);
+    assert_eq!(read(&d.b, "After.md"), "a's new note\n");
+    assert_eq!(read(&d.b, "Shared.md"), "shared by a, edited\n");
+    assert_eq!(read(&d.b, "Shared (conflict 2026-11-14 1200).md"), "shared by a\nb's line\n");
+    assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
+    assert!(!objects(&d.env, &d.b).contains("hunter2"));
+    assert!(!d.b.join(".git").join("shale-rebase.json").exists());
+    assert_no_markers(&d.b);
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
+}
