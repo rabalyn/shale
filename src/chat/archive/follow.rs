@@ -598,6 +598,27 @@ mod tests {
         assert_eq!(text(&v, &note), t);
     }
 
+    /// A note of the head `front` with one message (`kept`) and a check line that holds the value of `kept` and of the message `gone`, which the note does not have.
+    fn note_with_a_value_of_no_message(front: &str, kept: &str, gone: &str) -> String {
+        format!("---\n{front}---\n\n# Dev\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{kept}\n\nfirst\n\n<!-- shale: check 1 sha256-64 {kept}=aaaaaaaaaaaaaaaa {gone}=bbbbbbbbbbbbbbbb -->\n")
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_the_value_of_a_message_leaves_the_check_line_of_a_note_that_has_no_block_of_it() {
+        let event = "$gone:x";
+        let gone = anchor(event);
+        let kept = "m-0000000000000001";
+        // nothing but the value changes here (no block, no quote), so the text of the note goes through no other step that would take the value out:
+        // (the line that makes it fail: the `crate::own::line::forget` at the end of `redacted`, for a note of a day, and the one after `redact_legacy`, for a monthly note of the first version)
+        for (what, front) in [("a note of a day", "type: chat-archive\ndate: 2026-11-20\n"), ("a monthly note", "type: chat-archive\nmonth: 2026-11\n")] {
+            let note = note_with_a_value_of_no_message(front, kept, &gone);
+            let out = redact_text(&note, event).unwrap_or_else(|| panic!("{what}: the value of the message is taken out, so the note changes"));
+            assert!(!out.contains(&format!("{gone}=")), "{what}: {out}");
+            assert!(out.contains(&format!("{kept}=aaaaaaaaaaaaaaaa")) && out.contains("\nfirst\n"), "{what}: the value and the text of the other message stay: {out}");
+        }
+    }
+
     /// The archived demo room with the file of its picture saved and linked: the vault, the account, the note of the
     /// picture's message, its event and the file's vault path.
     fn with_picture(tag: &str) -> (Vault, test_dir::TestDir, ChatAccountEntry, PathBuf, EventItem, PathBuf) {

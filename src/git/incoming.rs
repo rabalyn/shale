@@ -108,7 +108,8 @@ pub(super) fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let lower = name.to_lowercase();
-            (lower.len() > prefix.len() + suffix.len() && lower.starts_with(&prefix) && lower.ends_with(&suffix)).then(|| dir.join(name)).filter(|p| !p.to_string_lossy().eq_ignore_ascii_case(&orig.to_string_lossy()))
+            // (`orig` itself never matches: the prefix is its whole stem and then " (conflict ", and `conflict_name` shortens nothing, so after its stem `orig` has "." or ends)
+            (lower.len() > prefix.len() + suffix.len() && lower.starts_with(&prefix) && lower.ends_with(&suffix)).then(|| dir.join(name))
         })
         .collect();
     out.sort();

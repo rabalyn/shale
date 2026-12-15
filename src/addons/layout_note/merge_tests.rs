@@ -307,3 +307,33 @@ fn ext_097_the_links_of_the_files_are_written_below_the_body_only_for_a_section_
     let after = merge(&layout, &p, Some(&e), &only_b, &Options::default()).text;
     assert!(after.contains("eins\n\n- ![[d/a.png]]\n\n## 2.") && after.contains("ZWEI\n\n- [[d/b2.pdf]]\n"), "{after}");
 }
+
+/// The ids of the check line of `note`, in the order it has them.
+fn check_ids(note: &str) -> Vec<String> {
+    let line = note.lines().rev().find(|l| crate::own::line::is_shaped(l)).unwrap_or_else(|| panic!("no check line: {note}"));
+    match crate::own::line::parse(line) {
+        crate::own::line::State::Entries(e) => e.into_iter().map(|e| e.id).collect(),
+        other => panic!("the check line reads as {other:?}: {line}"),
+    }
+}
+
+// spec: OWN-003, OWN-025
+#[test]
+fn own_003_a_new_check_line_has_its_entries_sorted_by_id_not_in_the_order_the_parts_stand_in_the_note() {
+    let mut p = sample();
+    p.sections = vec![section("1", "one"), section("2", "two"), section("3", "three"), section("4", "four")];
+    let note = go(&p, None);
+    let ids = check_ids(&note);
+    // (the parts stand in the note as fields, title, then a section and its heading each: more than a dozen, and their ids are no such order)
+    assert!(ids.len() >= 12, "{ids:?}");
+    let mut sorted = ids.clone();
+    sorted.sort();
+    // (the line that makes it fail: `entries.sort_by(|a, b| a.id.cmp(&b.id));` in `in_line_order`, `merge.rs`)
+    assert_eq!(ids, sorted, "two devices that write the same note write the same line: {note}");
+    // one more section: the line changes, so it is sorted by id again
+    p.sections.push(section("5", "five"));
+    let more = check_ids(&go(&p, Some(&note)));
+    let mut more_sorted = more.clone();
+    more_sorted.sort();
+    assert_eq!(more, more_sorted, "a changed line is sorted by id");
+}
