@@ -50,6 +50,10 @@ pub struct Record {
     /// What Delete takes out, as check values of the blocks (never their text), so that the copies and the trash can be finished without the text.
     #[serde(default)]
     pub intent: Vec<String>,
+    /// When the person answered Delete (seconds), written with the intent: a Delete that was finished later by `finish` still queues this time, not the time of finishing
+    /// (a draft of the deleted text is a block older than the answer, `git::purge::Redaction::answered`).
+    #[serde(default)]
+    pub answered: i64,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -99,7 +103,7 @@ pub fn record(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()>
     if all.iter().any(|r| r.note == key && r.anchor == anchor) {
         return Ok(());
     }
-    all.push(Record { note: key, anchor: anchor.to_string(), asked: now, kept: false, deleted: false, deleting: false, intent: vec![] });
+    all.push(Record { note: key, anchor: anchor.to_string(), asked: now, kept: false, deleted: false, deleting: false, intent: vec![], answered: 0 });
     write(dir, all)
 }
 
@@ -109,7 +113,7 @@ fn update(dir: &Path, note: &Path, anchor: &str, now: i64, f: impl Fn(&mut Recor
     match all.iter_mut().find(|r| r.note == key && r.anchor == anchor) {
         Some(r) => f(r),
         None => {
-            let mut r = Record { note: key, anchor: anchor.to_string(), asked: now, kept: false, deleted: false, deleting: false, intent: vec![] };
+            let mut r = Record { note: key, anchor: anchor.to_string(), asked: now, kept: false, deleted: false, deleting: false, intent: vec![], answered: 0 };
             f(&mut r);
             all.push(r);
         }
@@ -129,13 +133,14 @@ pub fn keep(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
 /// **The one place where the removal of the blocks from the history is queued** (OWN-016). The record says that the blocks of this message were deleted from the note and that
 /// earlier versions of the note, in the file history and in the git history, may still hold them. The purge of the history (`git::purge`) takes them out with the flag
 /// `Redaction::blocks_of`; only this answer queues it (Keep and Later never touch the history).
-pub fn queue_history_purge(dir: &Path, note: &Path, anchor: &str, values: &[String], now: i64) -> io::Result<()> {
+pub fn queue_history_purge(dir: &Path, note: &Path, anchor: &str, values: &[String], answered: i64, now: i64) -> io::Result<()> {
     // the purge is queued first: a record that says `deleted` without it would say the history is to be cleaned and nothing would do it
-    crate::git::purge::queue_blocks(dir, &crate::vault::rel_to_string(note), anchor, values)?;
+    crate::git::purge::queue_blocks(dir, &crate::vault::rel_to_string(note), anchor, values, answered)?;
     update(dir, note, anchor, now, |r| {
         r.deleted = true;
         r.deleting = false;
         r.intent.clear();
+        r.answered = 0;
     })
 }
 
@@ -256,7 +261,12 @@ pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Re
     update(dir, &q.note, &q.anchor, now, |r| {
         r.deleting = true;
         r.intent = values.clone();
+        // the time of the first answer stays when the same Delete is tried again
+        if r.answered == 0 {
+            r.answered = now;
+        }
     })?;
+    let answered = read(dir)?.iter().find(|r| r.anchor == q.anchor && r.note == key).map_or(now, |r| r.answered);
     let changed = io.edit(&q.note, &|text| {
         let doc = transcript::parse(text);
         let Some(m) = doc.msgs.iter().find(|m| m.anchor == q.anchor) else {
@@ -278,15 +288,16 @@ pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Re
         update(dir, &q.note, &q.anchor, now, |r| {
             r.deleting = r.deleted;
             r.intent.clear();
+            r.answered = 0;
         })?;
         return Ok(if stale.get() { Deleted::Changed } else { Deleted::Nothing });
     }
-    finish_steps(io, dir, &q.note, &q.anchor, &values, now).map(|_| Deleted::Done)
+    finish_steps(io, dir, &q.note, &q.anchor, &values, answered, now).map(|_| Deleted::Done)
 }
 
 /// What follows the change of the note itself: its undo steps, its conflict copies, the copies in the trash, and the queue of the purge of the history. The blocks are
 /// found by their check values, so it can be done again after a crash without any text. It does everything it can and returns the first failure.
-fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, values: &[String], now: i64) -> io::Result<()> {
+fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, values: &[String], answered: i64, now: i64) -> io::Result<()> {
     io.forget_undo(note);
     let root = io.vault().root.clone();
     let drop = |t: &str| {
@@ -307,7 +318,7 @@ fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, valu
     }
     // the queue is the last step, and only when the copies and the trash are done: a failure leaves the intent, and the next scan does it again
     match failure {
-        None => queue_history_purge(dir, note, anchor, values, now),
+        None => queue_history_purge(dir, note, anchor, values, answered, now),
         Some(e) => Err(e),
     }
 }
@@ -363,7 +374,7 @@ pub fn finish(io: &mut dyn NoteIo, dir: &Path, now: i64) -> io::Result<usize> {
                 continue;
             }
         }
-        match finish_steps(io, dir, &note, &r.anchor, &r.intent, now) {
+        match finish_steps(io, dir, &note, &r.anchor, &r.intent, r.answered, now) {
             Ok(()) => done += 1,
             Err(e) => {
                 failure.get_or_insert(e);
@@ -441,7 +452,7 @@ mod tests {
         assert_eq!(read(&dir).unwrap(), vec![]);
         // a record with a `deleted` in it
         record(&dir, Path::new("Chat/a.md"), "m-0000000000000001", 1).unwrap();
-        queue_history_purge(&dir, Path::new("Chat/a.md"), "m-0000000000000001", &[], 2).unwrap();
+        queue_history_purge(&dir, Path::new("Chat/a.md"), "m-0000000000000001", &[], 1, 2).unwrap();
         // it cannot be read (a folder where the file is): an error, and nothing is written over it
         let file = dir.join("questions.json");
         let good = std::fs::read(&file).unwrap();
@@ -476,8 +487,8 @@ mod tests {
         let flagged = |dir: &Path| crate::git::purge::pending(dir).into_iter().filter(|r| r.blocks_of.is_some()).collect::<Vec<_>>();
         keep(&dir, &note, &id, 1).unwrap();
         assert!(flagged(&dir).is_empty(), "Keep never touches the history");
-        queue_history_purge(&dir, &note, &id, &[], 2).unwrap();
-        queue_history_purge(&dir, &note, &id, &[], 3).unwrap();
+        queue_history_purge(&dir, &note, &id, &[], 1, 2).unwrap();
+        queue_history_purge(&dir, &note, &id, &[], 1, 3).unwrap();
         let queued = flagged(&dir);
         assert_eq!(queued.len(), 1, "once");
         assert_eq!((queued[0].blocks_of.as_deref(), queued[0].note.as_str()), (Some(id.as_str()), crate::vault::rel_to_string(&note).as_str()));
@@ -523,6 +534,20 @@ mod tests {
         assert!(r.deleted && !r.deleting && r.intent.is_empty() && r.anchor == id && r.note == crate::vault::rel_to_string(&note));
         assert_eq!(finish(&mut v, &dir, 6).unwrap(), 0, "a second time finds nothing");
         assert_eq!(flagged(&dir), 1);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_crashed_delete_that_is_finished_later_queues_the_time_of_the_answer_not_the_time_of_finishing_and_a_second_answer_adds_its_values() {
+        let (mut v, _d, note, id, _copy, dir) = interrupted("chat-questions-answered", true);
+        update(&dir, &note, &id, 1, |r| r.answered = 100).unwrap();
+        assert_eq!(finish(&mut v, &dir, 999).unwrap(), 1);
+        let queued: Vec<_> = crate::git::purge::pending(&dir).into_iter().filter(|r| r.blocks_of.is_some()).collect();
+        assert_eq!((queued.len(), queued[0].answered), (1, 100));
+        // a second answer for the same message: its values join the entry
+        queue_history_purge(&dir, &note, &id, &["0123456789abcdef".to_string()], 500, 1000).unwrap();
+        let queued: Vec<_> = crate::git::purge::pending(&dir).into_iter().filter(|r| r.blocks_of.is_some()).collect();
+        assert_eq!((queued.len(), queued[0].blocks.contains(&"0123456789abcdef".to_string()), queued[0].answered), (1, true, 100));
     }
 
     // spec: OWN-016

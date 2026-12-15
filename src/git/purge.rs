@@ -65,6 +65,11 @@ pub struct Redaction {
     /// An older draft that only another device's unsynced commits hold is not in the list (the limit), and no text is lost by that.
     #[serde(default)]
     pub blocks: Vec<String>,
+    /// When the person answered Delete (seconds since 1970; the answer's own time, not the time a crashed Delete was finished): an older draft is a block in a commit whose
+    /// **author date** is at or before it. With several answers for one message it is the **earliest**: a remark written between two answers is then never taken for a draft
+    /// of the later one (it deletes less). 0: not known, and then only the values of the answers go, no draft. The rewrite keeps author dates.
+    #[serde(default)]
+    pub answered: i64,
 }
 
 impl Redaction {
@@ -86,11 +91,24 @@ pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, Strin
         let tips = tips(&commit_refs(repo)?);
         if !tips.is_empty() && !t.notes.is_empty() {
             let (commits, blobs) = gather(repo, &t, &tips)?;
-            let seen: BTreeSet<(&String, &String)> = commits.iter().flat_map(|c| c.notes.iter().map(|(p, b)| (p, b))).collect();
-            for (path, blob) in seen {
+            // the author date of every commit: a draft is older than the answer, a block of a later commit is a remark written after it (and maybe edited since)
+            let mut args = os(&["log", "--format=%H %at"]);
+            args.extend(tips.iter().map(OsString::from));
+            let dates: HashMap<String, i64> = String::from_utf8_lossy(&repo.ok(&args)?.stdout).lines().filter_map(|l| l.split_once(' ').and_then(|(h, t)| Some((h.to_string(), t.trim().parse().ok()?)))).collect();
+            let mut seen: BTreeMap<(&String, &String), i64> = BTreeMap::new();
+            for c in &commits {
+                // the oldest commit that holds a version of a note decides
+                let at = dates.get(&c.sha).copied().unwrap_or(i64::MAX);
+                for (p, b) in &c.notes {
+                    let e = seen.entry((p, b)).or_insert(at);
+                    *e = (*e).min(at);
+                }
+            }
+            for ((path, blob), at) in seen {
                 let Some(text) = blobs.get(blob).and_then(|b| String::from_utf8(b.clone()).ok()) else { continue };
                 for (i, r) in reds.iter().enumerate() {
-                    if let (Some(anchor), true) = (&r.blocks_of, r.note_paths().any(|p| p == path)) {
+                    // without the time of the answer there is no draft: only the values of the answers go
+                    if let (Some(anchor), true, true) = (&r.blocks_of, r.answered > 0 && at <= r.answered, r.note_paths().any(|p| p == path)) {
                         drafts.entry(i).or_default().extend(crate::chat::archive::owned::block_values(&text, anchor));
                     }
                 }
@@ -234,25 +252,38 @@ fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
     crate::fsutil::write_atomic(&dir.join("pending.json"), &bytes)
 }
 
-/// Remember a deletion until the history is purged of it.
-pub fn queue(dir: &Path, r: Redaction) -> io::Result<()> {
-    let mut q = read_queue_to_write(dir)?;
-    if !q.redactions.iter().any(|x| x.note == r.note && x.event_id == r.event_id && x.blocks_of == r.blocks_of) {
-        q.redactions.push(r);
-        write_queue(dir, &q)?;
+/// The one lock of the read-change-write of the queue: the window (a Delete, a deletion that arrives) and the job of the purge (`done`) are two threads of one process.
+static QUEUE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Add what `r` says to a queued entry of the same deletion: the values of a second answer for the same message join the first (the union), and the earliest time of an answer
+/// stays.
+fn join(entry: &mut Redaction, r: &Redaction) {
+    for v in &r.blocks {
+        if !entry.blocks.contains(v) {
+            entry.blocks.push(v.clone());
+        }
     }
-    Ok(())
+    entry.answered = match (entry.answered, r.answered) {
+        (0, t) | (t, 0) => t,
+        (a, b) => a.min(b),
+    };
 }
 
-/// Remember that the blocks of the message `anchor` below it in `note` are to be taken out of the history too (the person answered Delete, OWN-016). A queued purge of that
-/// note gets the flag, and a purge that is queued already for it is not made twice.
-pub fn queue_blocks(dir: &Path, note: &str, anchor: &str, blocks: &[String]) -> io::Result<()> {
+/// Remember a deletion until the history is purged of it.
+pub fn queue(dir: &Path, r: Redaction) -> io::Result<()> {
+    let _lock = QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut q = read_queue_to_write(dir)?;
-    if q.redactions.iter().any(|x| x.note == note && x.blocks_of.as_deref() == Some(anchor)) {
-        return Ok(());
+    match q.redactions.iter_mut().find(|x| x.note == r.note && x.event_id == r.event_id && x.blocks_of == r.blocks_of) {
+        Some(entry) => join(entry, &r),
+        None => q.redactions.push(r),
     }
-    q.redactions.push(Redaction { note: note.to_string(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(anchor.to_string()), blocks: blocks.to_vec() });
     write_queue(dir, &q)
+}
+
+/// Remember that the blocks of the message `anchor` below it in `note` are to be taken out of the history too (the person answered Delete, OWN-016): `blocks` are the values of
+/// what was deleted, `answered` the time of the answer. An entry that is queued already for the message gets the values added (a second answer is not lost).
+pub fn queue_blocks(dir: &Path, note: &str, anchor: &str, blocks: &[String], answered: i64) -> io::Result<()> {
+    queue(dir, Redaction { note: note.to_string(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(anchor.to_string()), blocks: blocks.to_vec(), answered })
 }
 
 /// The queue as a reader that must not mistake it for empty needs it (#1407): `Err` with the reason when `pending.json` cannot be read or is damaged (what it names may still be
@@ -277,8 +308,10 @@ pub fn pending(dir: &Path) -> Vec<Redaction> {
 
 /// The deletions are done (or given up): forget them, and the time of this run.
 pub fn done(dir: &Path, gone: &[Redaction], now: i64) -> io::Result<()> {
+    let _lock = QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut q = read_queue_to_write(dir)?;
-    q.redactions.retain(|r| !gone.iter().any(|g| g.same_as(r)));
+    // an entry that got values while the run went (a second answer) stays queued: it goes only when every value it holds now was in the list the run started with
+    q.redactions.retain(|r| !gone.iter().any(|g| g.same_as(r) && r.blocks.iter().all(|v| g.blocks.contains(v))));
     q.last_run = now;
     write_queue(dir, &q)
 }
@@ -534,6 +567,12 @@ fn tips(refs: &[(String, String)]) -> Vec<String> {
 
 /// Look through the history for what the deletions left.
 pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
+    // the consent is asked for what the complete list finds, not for the answer's own values alone (a draft may be the only thing a remote holds)
+    assess_completed(repo, &complete(repo, reds)?)
+}
+
+/// [`assess`] for deletions whose list is complete already (`run` made it under its lock).
+fn assess_completed(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
     let s = scan(repo, &t, &tips(&refs))?;
@@ -763,7 +802,7 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     if repo.git_dir.is_none() {
         recover(repo)?;
     }
-    let a = assess(repo, reds)?;
+    let a = assess_completed(repo, reds)?;
     if a.commits == 0 {
         return Ok(if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) });
     }
@@ -771,13 +810,13 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
         let r = rewrite(repo, reds)?;
         collect(repo, &r)?;
         let stashes = stashes_holding(repo, reds)?;
-        let left = assess(repo, reds)?.commits;
+        let left = assess_completed(repo, reds)?.commits;
         return Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits: r.commits, pushed: false, stashes, unclear: a.unclear } });
     }
     let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
     let unclear = a.unclear.clone();
     let (commits, stashes) = synced(repo, opts, reds, &branch, tip)?;
-    let left = assess(repo, reds)?.commits;
+    let left = assess_completed(repo, reds)?.commits;
     Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear } })
 }
 

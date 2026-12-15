@@ -16,6 +16,8 @@ const SECRET: &str = "secret below two";
 const NEIGHBOUR: &str = "neighbour below three";
 const MINE: &str = "mine, above every message";
 const TWO: &str = "m-0000000000000002";
+/// An answer that is later than every commit of a test: all the history is "older than the answer".
+const ANSWERED: i64 = 4_000_000_000;
 
 fn msg(id: u64, body: &str, blocks: &[&str]) -> Msg {
     Msg { anchor: format!("m-{id:016x}"), stamp: "09:00".into(), sec: 0, name: "ada".into(), user: "@ada:x".into(), body: body.into(), blocks: blocks.iter().map(|b| b.to_string()).collect() }
@@ -36,7 +38,7 @@ fn versions() -> [String; 3] {
 }
 
 fn red() -> Redaction {
-    Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)] }
+    Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)], answered: ANSWERED }
 }
 
 fn all_objects(repo: &history::Repo) -> String {
@@ -62,8 +64,8 @@ fn own_016_the_history_loses_the_text_the_block_and_the_value_and_nothing_else_a
     assert!(all_objects(&repo).contains(SECRET) && all_objects(&repo).contains(&format!("{TWO}=")));
     // the answer was Delete: queued on the device, and a restart finds it there
     let dir = env.folder("data/purge/id");
-    queue_blocks(&dir, NOTE, TWO, &[value(SECRET)]).unwrap();
-    queue_blocks(&dir, NOTE, TWO, &[value(SECRET)]).unwrap();
+    queue_blocks(&dir, NOTE, TWO, &[value(SECRET)], ANSWERED).unwrap();
+    queue_blocks(&dir, NOTE, TWO, &[value(SECRET)], ANSWERED).unwrap();
     let reds = pending(&dir);
     assert_eq!(reds, vec![red()], "once");
     let Outcome::Purged { commits, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("purged") };
@@ -122,14 +124,14 @@ fn chat_447_a_queue_that_cannot_be_read_is_never_written_over_and_a_damaged_one_
     let file = dir.join("pending.json");
     // cannot be read (a folder where the file is): an error, nothing written
     std::fs::create_dir(&file).unwrap();
-    assert!(queue_blocks(&dir, NOTE, TWO, &[value(SECRET)]).is_err() && done(&dir, &[], 1).is_err());
+    assert!(queue_blocks(&dir, NOTE, TWO, &[value(SECRET)], ANSWERED).is_err() && done(&dir, &[], 1).is_err());
     assert!(pending_checked(&dir).is_err(), "an unreadable queue is not an empty one");
     assert!(file.is_dir());
     std::fs::remove_dir(&file).unwrap();
     // damaged: set aside with what it held, the queue starts new and holds the new purge
     std::fs::write(&file, b"{ \"redactions\": [ not json").unwrap();
     assert!(pending_checked(&dir).is_err() && damaged(&dir).is_empty(), "damaged is no empty queue either");
-    queue_blocks(&dir, NOTE, TWO, &[value(SECRET)]).unwrap();
+    queue_blocks(&dir, NOTE, TWO, &[value(SECRET)], ANSWERED).unwrap();
     assert_eq!(damaged(&dir).len(), 1);
     assert_eq!(pending_checked(&dir).unwrap(), vec![red()]);
     assert_eq!(std::fs::read(dir.join("pending.json.damaged-1")).unwrap(), b"{ \"redactions\": [ not json");
@@ -357,4 +359,109 @@ fn own_016_a_note_that_cannot_be_read_stops_the_purge_and_changes_nothing() {
     assert!(out.is_err(), "{out:?}");
     assert_eq!(repo.run_for_test(&["log", "--format=%H"]), before, "nothing was rewritten");
     assert!(all_objects(&repo).contains(SECRET));
+}
+
+// spec: OWN-016
+#[test]
+fn own_016_a_second_answer_for_the_same_message_joins_the_queued_one_and_an_answer_that_comes_while_the_purge_runs_stays_queued() {
+    let d = test_dir::TestDir::new("purge-blocks-second-answer");
+    let dir = d.join("purge").join("id");
+    let (first, second) = (value("first text"), value("second text"));
+    queue_blocks(&dir, NOTE, TWO, &[first.clone()], 100).unwrap();
+    let started_with = pending(&dir);
+    // the person answers again while the run goes: the values join the entry, the earliest time stays
+    queue_blocks(&dir, NOTE, TWO, &[second.clone()], 50).unwrap();
+    queue_blocks(&dir, NOTE, TWO, &[second.clone()], 200).unwrap();
+    let queued = pending(&dir);
+    assert_eq!(queued.len(), 1);
+    assert_eq!((queued[0].blocks.clone(), queued[0].answered), (vec![first.clone(), second.clone()], 50));
+    // the run ends with the list it started with: the entry has a value that was not in it, so it stays
+    done(&dir, &started_with, 1).unwrap();
+    assert_eq!(pending(&dir).len(), 1, "the second answer is not forgotten");
+    done(&dir, &queued, 2).unwrap();
+    assert!(pending(&dir).is_empty());
+}
+
+// spec: OWN-016
+#[test]
+fn own_016_both_deleted_texts_are_gone_when_two_answers_were_queued_before_the_purge() {
+    let env = Env::new("purge-blocks-two-answers");
+    let vault = env.folder("vault");
+    let repo = history::locate(&env.git, &vault, &env.folder("data/history")).unwrap();
+    history::ensure(&repo).unwrap();
+    let snap = || history::snapshot(&repo, &env.opts("laptop"), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    const SECOND: &str = "a second remark that was deleted";
+    for blocks in [&[][..], &[SECRET][..], &[SECRET, SECOND][..]] {
+        write(&vault, NOTE, &with_blocks(blocks));
+        snap();
+    }
+    write(&vault, NOTE, &with_blocks(&[]));
+    let dir = env.folder("data/purge/id");
+    queue_blocks(&dir, NOTE, TWO, &[value(SECRET)], ANSWERED).unwrap();
+    queue_blocks(&dir, NOTE, TWO, &[value(SECOND)], ANSWERED).unwrap();
+    let reds = pending(&dir);
+    assert_eq!(reds.len(), 1);
+    let Outcome::Purged { .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("purged") };
+    let all = all_objects(&repo);
+    assert!(!all.contains(SECRET) && !all.contains(SECOND), "both texts are gone");
+}
+
+// spec: OWN-016
+#[test]
+fn own_016_when_only_a_draft_is_pushed_the_consent_is_asked_once_and_one_yes_is_enough() {
+    // (at 9615a675a the consent was worked out from the list as queued: the answer's own values were in no commit, 0 commits, no tip, and the person was asked after every yes)
+    let env = Env::new("purge-blocks-only-a-draft");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, NOTE, &with_blocks(&[DRAFT]));
+    env.sync(&a);
+    write(&a, NOTE, &with_blocks(&[]));
+    env.sync(&a);
+    let repo = history::locate(&env.git, &a, &env.folder("data/history")).unwrap();
+    // the deleted text was never captured by any commit: its value is in no version
+    let reds = [Redaction { blocks: vec![value("the text that was deleted before anything captured it")], ..red() }];
+    let found = assess(&repo, &reds).unwrap();
+    assert!(found.commits >= 1 && found.pushed && found.tip.is_some(), "{found:?}");
+    let Outcome::Purged { pushed, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::Given { tip: found.tip.unwrap() }).unwrap() else { panic!("one yes is enough") };
+    assert!(pushed);
+}
+
+// spec: OWN-016
+#[test]
+fn own_016_a_remark_written_after_the_answer_and_edited_since_stays_in_the_history_on_both_devices_and_in_a_copy_while_the_older_draft_goes() {
+    // (at 9615a675a every value of any version that was not on disk now was a draft: the remark N was cut from the history, and from a copy on another device)
+    const N: &str = "the remark N, written after the answer";
+    const N2: &str = "the remark N, edited afterwards";
+    let wait = || std::thread::sleep(Duration::from_millis(1100));
+    let env = Env::new("purge-blocks-n-then-n2");
+    let remote = env.bare();
+    let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
+    write(&a, NOTE, &with_blocks(&[DRAFT]));
+    env.sync(&a);
+    write(&a, NOTE, &with_blocks(&[SECRET]));
+    env.sync(&a);
+    env.sync(&b);
+    wait();
+    // the answer: the deleted block, and the time
+    let answered = crate::time::now();
+    wait();
+    write(&a, NOTE, &with_blocks(&[N]));
+    env.sync(&a);
+    write(&a, NOTE, &with_blocks(&[N2]));
+    env.sync(&a);
+    // a copy on b still holds N
+    let copy = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27 (conflict 2026-12-01 1015).md";
+    let mine = with_blocks(&[N]);
+    write(&b, copy, &mine);
+    let repo = history::locate(&env.git, &a, &env.folder("data/history-a")).unwrap();
+    let reds = [Redaction { blocks: vec![value(SECRET)], answered, ..red() }];
+    let Outcome::NeedsConsent(ask) = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("asks") };
+    let Outcome::Purged { .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::Given { tip: ask.tip.unwrap() }).unwrap() else { panic!("purged") };
+    gc(&env, &remote);
+    env.sync(&b);
+    for (who, objects) in [("the server", objects_of(&env, &remote)), ("a", objects_of(&env, &a)), ("b", objects_of(&env, &b))] {
+        assert!(!objects.contains(SECRET) && !objects.contains(DRAFT), "{who}: the deleted block and its older draft are gone");
+        assert!(objects.contains(N), "{who}: the remark N is still in the history");
+    }
+    assert_eq!(read(&b, copy), mine, "the copy on b is as it was");
 }
