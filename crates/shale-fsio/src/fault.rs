@@ -35,6 +35,8 @@ pub enum Step {
     Exchange,
     /// the hard link of the no-replace fallback
     Link,
+    /// the no-replace fallback has taken the name of the target and the rename follows
+    Reserve,
     /// syncing the folder after a rename
     SyncDir,
 }

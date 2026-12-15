@@ -45,11 +45,19 @@ macro_rules! hit {
 
 /// Remove a file that is no longer wanted (a temporary file). Not after a simulated crash: a dead process cleans up nothing.
 fn cleanup_remove(p: &Path) {
-    #[cfg(any(test, feature = "fault-injection"))]
-    if fault::crashed() {
-        return;
+    if !simulated_crash() {
+        let _ = fs::remove_file(p);
     }
-    let _ = fs::remove_file(p);
+}
+
+/// Whether the tests made the process "crash" (`fault::Fault::Crash`): cleanup and undoing do nothing then.
+#[cfg(any(test, feature = "fault-injection"))]
+fn simulated_crash() -> bool {
+    fault::crashed()
+}
+#[cfg(not(any(test, feature = "fault-injection")))]
+fn simulated_crash() -> bool {
+    false
 }
 
 /// Permission bits of a new file before the umask is applied (what `fs::write` uses).
@@ -325,16 +333,14 @@ fn rename_through_temp_name(from: &Path, to: &Path) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))?;
     rename_noreplace_once(from, &tmp)?;
     rename_noreplace_once(&tmp, to).inspect_err(|_| {
-        #[cfg(any(test, feature = "fault-injection"))]
-        if fault::crashed() {
-            return;
+        if !simulated_crash() {
+            let _ = rename_noreplace_once(&tmp, from);
         }
-        let _ = rename_noreplace_once(&tmp, from);
     })
 }
 
-/// The way without `renameat2`: a hard link fails if the target exists (files only), else check
-/// first and rename.
+/// The way without `renameat2` (a file system that has no "rename, never replace": some network and FUSE ones): a hard link fails if
+/// the target exists (files only), else the name is taken first ([`rename_noreplace_reserving`]).
 fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(unix)]
     if fs::symlink_metadata(from).map(|m| m.is_file()).unwrap_or(false) {
@@ -344,10 +350,72 @@ fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
             Err(_) => {}
         }
     }
-    if fs::symlink_metadata(to).is_ok() {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "the target exists"));
+    rename_noreplace_reserving(from, to)
+}
+
+/// What tells one file from another on this system (the device and the inode; elsewhere nothing, and the size has to do).
+fn identity(m: &fs::Metadata) -> (u64, u64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (m.dev(), m.ino())
     }
-    fs::rename(from, to)
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        (0, 0)
+    }
+}
+
+/// Move `from` to `to` without a check that a program could slip in behind (DATA-013, #1398): the name `to` is **taken first** (an empty
+/// file made with `create_new`, an empty folder made with `create_dir`; both fail when the name exists, and nobody can take it from then on),
+/// and the rename then replaces only our own placeholder.
+///
+/// - A folder: `rename` replaces an empty folder atomically and fails when another program put something in it meanwhile; that is then
+///   `AlreadyExists` and what it put there stays.
+/// - A file: the placeholder is looked at once more right before the rename. A program that deleted it and made a file of its own in
+///   the same microseconds is seen and its file stays (`AlreadyExists`); the one window left is between that look and the rename, and
+///   only a program that replaces a file without asking can hit it, one that makes it with `create_new` can not.
+/// - A crash in between leaves an empty file or folder at `to` and `from` whole: nothing is lost, and the move can be done again after
+///   the empty placeholder is removed.
+fn rename_noreplace_reserving(from: &Path, to: &Path) -> io::Result<()> {
+    // a missing source is `NotFound` before anything is made
+    let is_dir = fs::symlink_metadata(from)?.is_dir();
+    let mine = if is_dir {
+        fs::create_dir(to)?;
+        None
+    } else {
+        let f = OpenOptions::new().write(true).create_new(true).open(to)?;
+        Some(identity(&f.metadata()?))
+    };
+    let undo = |e: io::Error| {
+        // take the placeholder away again, but only while it is still ours and empty
+        let ours = match mine {
+            None => !simulated_crash() && fs::remove_dir(to).is_ok(),
+            Some(id) => match fs::symlink_metadata(to) {
+                Ok(m) if m.is_file() && m.len() == 0 && identity(&m) == id => {
+                    cleanup_remove(to);
+                    true
+                }
+                _ => false,
+            },
+        };
+        if ours {
+            e
+        } else {
+            io::Error::new(io::ErrorKind::AlreadyExists, "the target appeared while it was moved")
+        }
+    };
+    if let Err(e) = hit!(Reserve) {
+        return Err(undo(e));
+    }
+    if let Some(id) = mine {
+        match fs::symlink_metadata(to) {
+            Ok(m) if m.is_file() && m.len() == 0 && identity(&m) == id => {}
+            _ => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "the target appeared while it was moved")),
+        }
+    }
+    fs::rename(from, to).map_err(undo)
 }
 
 /// `renameat2(RENAME_NOREPLACE)` on Linux. `None` when it is not available here (old kernels,

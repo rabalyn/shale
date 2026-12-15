@@ -3,7 +3,9 @@
 
 use super::fault::{self, Fault, Step};
 use super::*;
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 const TARGET: &str = "note.md";
 const OLD: &[u8] = b"the old text of the note";
@@ -139,4 +141,92 @@ fn check_case(e: &Entry, step: Step, nth: usize, kind: Kind) {
         Err(_) if !crashed => assert_eq!(target, e.old, "{what}: failed, but the target changed"),
         Err(_) => {}
     }
+}
+
+fn quiet_dir(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("fsio-fault-{tag}"))
+}
+
+// spec: DATA-013, DATA-016
+#[test]
+fn data_013_the_fallback_takes_the_name_first_so_no_program_can_slip_in_and_be_replaced() {
+    let d = quiet_dir("reserve-file");
+    let (from, to) = (d.join("from.md"), d.join("to.md"));
+    fs::write(&from, b"mine").unwrap();
+    // another program that makes the file with create_new in the moment between our check and our rename finds the name taken
+    let other = Rc::new(Cell::new(None));
+    let seen = other.clone();
+    let to2 = to.clone();
+    let armed = fault::arm(
+        Step::Reserve,
+        0,
+        Fault::Run(Box::new(move || {
+            seen.set(Some(OpenOptions::new().write(true).create_new(true).open(&to2).map(|_| ()).unwrap_err().kind()));
+        })),
+    );
+    rename_noreplace_reserving(&from, &to).unwrap();
+    drop(armed);
+    assert_eq!(other.get(), Some(io::ErrorKind::AlreadyExists), "the name was free in the middle of the move");
+    assert_eq!(fs::read(&to).unwrap(), b"mine");
+    assert!(!from.exists());
+}
+
+// spec: DATA-013, DATA-016
+#[test]
+fn data_013_a_file_that_replaces_the_reserved_name_is_kept_and_nothing_is_moved_over_it() {
+    let d = quiet_dir("reserve-replaced");
+    let (from, to) = (d.join("from.md"), d.join("to.md"));
+    fs::write(&from, b"mine").unwrap();
+    let to2 = to.clone();
+    let armed = fault::arm(
+        Step::Reserve,
+        0,
+        Fault::Run(Box::new(move || {
+            fs::remove_file(&to2).unwrap();
+            fs::write(&to2, b"theirs").unwrap();
+        })),
+    );
+    let err = rename_noreplace_reserving(&from, &to).unwrap_err();
+    drop(armed);
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&to).unwrap(), b"theirs", "their file is not replaced");
+    assert_eq!(fs::read(&from).unwrap(), b"mine", "mine is still where it was");
+}
+
+// spec: DATA-013, DATA-016
+#[cfg(unix)]
+#[test]
+fn data_013_a_folder_that_got_content_while_it_was_reserved_is_not_replaced() {
+    let d = quiet_dir("reserve-dir");
+    let (from, to) = (d.join("from"), d.join("to"));
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("a.md"), b"A").unwrap();
+    let to2 = to.clone();
+    let armed = fault::arm(Step::Reserve, 0, Fault::Run(Box::new(move || fs::write(to2.join("theirs.md"), b"T").unwrap())));
+    let err = rename_noreplace_reserving(&from, &to).unwrap_err();
+    drop(armed);
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(to.join("theirs.md")).unwrap(), b"T");
+    assert_eq!(fs::read(from.join("a.md")).unwrap(), b"A");
+    // without a program in between it is a plain move
+    let (from2, to2) = (d.join("from2"), d.join("to2"));
+    fs::create_dir(&from2).unwrap();
+    fs::write(from2.join("b.md"), b"B").unwrap();
+    rename_noreplace_reserving(&from2, &to2).unwrap();
+    assert_eq!(fs::read(to2.join("b.md")).unwrap(), b"B");
+    assert!(!from2.exists());
+}
+
+// spec: DATA-013, DATA-016
+#[test]
+fn data_013_a_crash_after_the_name_was_taken_loses_nothing() {
+    let d = quiet_dir("reserve-crash");
+    let (from, to) = (d.join("from.md"), d.join("to.md"));
+    fs::write(&from, b"mine").unwrap();
+    let armed = fault::arm(Step::Reserve, 0, Fault::Crash);
+    assert!(rename_noreplace_reserving(&from, &to).is_err());
+    assert!(fault::crashed());
+    drop(armed);
+    assert_eq!(fs::read(&from).unwrap(), b"mine");
+    assert_eq!(fs::read(&to).unwrap(), b"", "an empty placeholder, nothing of the person's");
 }
