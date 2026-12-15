@@ -284,7 +284,8 @@ fn a_device_whose_commit_cannot_be_replayed_merges_and_keeps_the_new_notes_and_t
     assert_eq!(read(&d.b, "After.md"), "a's new note\n", "the others' new note is not deleted");
     assert_eq!(read(&d.b, "Shared.md"), "shared by a, edited\n", "the others' edit is not reverted");
     assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
-    assert!(!objects(&d.env, &d.b).contains("hunter2") && !read(&d.b, NOTE).contains("hunter2"));
+    // b's own deletion of the chat note stands (a changed nothing in it after the purge); no text of it is left anywhere
+    assert!(!objects(&d.env, &d.b).contains("hunter2") && !d.b.join(NOTE).exists());
     let at_remote = files(&d.env, &d.remote, "main");
     assert!(["After.md", "Shared.md", "Own.md"].iter().all(|f| at_remote.contains(&f.to_string())), "{at_remote:?}");
     assert_no_markers(&d.b);
