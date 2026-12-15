@@ -506,6 +506,23 @@ fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a
     assert!(migrate::repair_links(&mut vault, &[], &gone).is_empty());
 }
 
+// spec: ADDON-023, ADDON-038
+#[test]
+fn addon_038_after_an_interrupted_move_a_path_link_to_a_note_follows_it_also_when_another_note_has_its_name() {
+    let d = test_dir::TestDir::new("addons-move-note-links");
+    // two notes of one name moved; the links name the old paths, with and without `.md` (the repair by file name cannot tell the two apart)
+    put(&d, "addons/Mail/2026/B.md", "mail\n");
+    put(&d, "addons/Social/2026/B.md", "post\n");
+    put(&d, "A.md", "[[Mail/B.md]] [[Social/B]] [m](Mail/B.md) [[Mail/Other]]\n");
+    let mut vault = crate::vault::Vault::open(&d).unwrap();
+    let done = [("Mail/B.md", "addons/Mail/2026/B.md"), ("Social/B.md", "addons/Social/2026/B.md")].map(|(f, t)| (PathBuf::from(f), PathBuf::from(t)));
+    assert!(migrate::repair_links(&mut vault, &done, &[]).is_empty());
+    let mail = PathBuf::from("addons/Mail/2026/B.md");
+    let resolved = &vault.notes[Path::new("A.md")].resolved;
+    assert_eq!(resolved[..], [Some(mail.clone()), Some(PathBuf::from("addons/Social/2026/B.md")), Some(mail), None], "{}", read(&d, "A.md"));
+    assert!(read(&d, "A.md").ends_with("[[Mail/Other]]\n"), "a link that names no moved file stays as it was");
+}
+
 /// Every file and folder of `root` with its bytes (None: a folder).
 fn bytes_of(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut out = std::collections::BTreeMap::new();

@@ -2519,13 +2519,24 @@ impl Vault {
         done
     }
 
+    /// The keys of the old paths of `done` (from, to) whose file is at `to` now, as [`Vault::resolve`] looks a path up: a note is found with its `.md` and
+    /// without it (the index keeps the target of a link without it), and an exact file name wins over the short form of a note.
+    fn by_old_path<'a>(&self, done: &'a [(PathBuf, PathBuf)]) -> HashMap<String, &'a PathBuf> {
+        let mut out: HashMap<String, &PathBuf> = done.iter().filter(|(_, t)| self.abs(t).is_file()).map(|(f, t)| (name_key(&rel_to_string(f)), t)).collect();
+        let short: Vec<(String, &PathBuf)> = out.iter().filter_map(|(k, t)| Some((crate::drawing::excalidraw_md::strip_suffix_ci(k, ".md")?.to_string(), *t))).collect();
+        for (key, to) in short {
+            out.entry(key).or_insert(to);
+        }
+        out
+    }
+
     /// After an interrupted batch of moves (ADDON-038): rewrite the links that name a path of `done` (from, to) by that old path, so they
     /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
     /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
     /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name
     /// (LINK-012) cannot do. Returns whether every note that needed it was rewritten.
     pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> bool {
-        let by_old: HashMap<String, &PathBuf> = done.iter().map(|(f, t)| (name_key(&rel_to_string(f)), t)).filter(|(_, t)| self.abs(t).is_file()).collect();
+        let by_old = self.by_old_path(done);
         let old_of: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
         let mut ok = true;
         let paths: Vec<PathBuf> = self.notes.keys().cloned().collect();
