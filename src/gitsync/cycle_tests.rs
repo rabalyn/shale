@@ -86,6 +86,12 @@ fn data_021_a_half_renamed_note_gets_its_name_back_before_the_commit_and_hidden_
     let files = env.git(&v, &["ls-files"]);
     let files: Vec<&str> = files.lines().collect();
     assert!(files.len() == 2 && files.contains(&"Plan.md") && files.iter().any(|f| f.starts_with("Other (conflict ")), "{files:?}");
+    // a young swap file (a save that may be running now) and a temporary file are left out of the commit, and the sync does not wait for them
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    write(&v, &format!("{}1-9-{now}-{:016x}-Young.md", shale_fsio::SWAP_PREFIX, 0), "running");
+    write(&v, &format!("{}1-9-9", shale_fsio::TMP_PREFIX), "half written");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    assert_eq!(r.committed, 0);
     // a name that is too young may belong to a rename that is running now: the sync stops with an error and commits nothing
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     fs::rename(v.join("Plan.md"), v.join(format!("{}1-4-{now}-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();

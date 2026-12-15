@@ -234,7 +234,7 @@ pub fn sweep(root: &Path, now: SystemTime, tree: &crate::git::TreeLock) -> Swept
             out.renames = s.renames;
             out.told = s.told;
             out.told.extend(s.stuck.iter().map(|p| format!("“{}” is left under a hidden name and could not be given back. The sync of this vault stops until it is.", p.display())));
-            out.again = s.young;
+            out.again = s.young || s.young_swaps;
         }
         None => out.again = true,
     }

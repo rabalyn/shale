@@ -230,8 +230,10 @@ pub struct Settled {
     pub renames: usize,
     /// what the person has to be told (a conflict copy that was made)
     pub told: Vec<String>,
-    /// names too young to touch (a rename or save of another Shale may be running now): look again when they are old enough
+    /// case-rename names too young to touch (a rename of another Shale may be running now): a sync waits for them
     pub young: bool,
+    /// swap files too young to touch (a save of another Shale may be running now): look again when they are old enough, a sync need not wait
+    pub young_swaps: bool,
     /// old hidden names that could not be settled: a sync must not go on while this is not empty, because a note under a hidden name is
     /// left out of a commit and looks deleted
     pub stuck: Vec<PathBuf>,
@@ -255,7 +257,7 @@ pub fn settle_hidden(root: &Path, now: SystemTime) -> Settled {
         settle_taken(root, t, &mut out);
     }
     let swaps = shale_fsio::stranded_swaps(root, now, shale_fsio::STRANDED_MIN_AGE);
-    out.young |= swaps.young > 0;
+    out.young_swaps = swaps.young > 0;
     for s in swaps.ready {
         // the same bytes as the file it belongs to: nothing to keep (a swap file that cannot be read is not compared, only kept)
         let same = fsutil::read(&s.swap).ok().is_some_and(|bytes| s.target.as_ref().and_then(|t| fsutil::read(t).ok()).is_some_and(|t| t == bytes));
