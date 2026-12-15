@@ -66,7 +66,9 @@ pub fn plan(vault: &Vault, board: &Resolved) -> Plan {
 
 /// A card as a chapter: titled as a note of a book is (BOOK-004), left out with `export: false`.
 fn chapter(vault: &Vault, card: &Card) -> Chapter {
-    let text = vault.notes.get(&card.rel).map(|n| n.text.as_str()).unwrap_or_default();
+    // (the properties of the card's note: read without its versions of the person's, OWN-020)
+    let text = crate::markdown::export_prep::note_text_quiet(vault, &card.rel);
+    let text = &*text;
     Chapter { rel: card.rel.clone(), title: book::property(text, "title").unwrap_or_else(|| card.title.clone()), left_out: book::left_out(text), part: crate::markdown::labels::Role::of_note(text) }
 }
 

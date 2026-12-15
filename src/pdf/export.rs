@@ -2126,6 +2126,7 @@ pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpt
 }
 
 fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
+    markdown::export_prep::begin();
     // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
     // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
     let embedded = markdown::export_embeds::expand(vault, rel, text);
@@ -2139,6 +2140,7 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
     warnings.extend(web.warnings);
     warnings.extend(markdown::export_prep::left_out_words(markdown::export_prep::take_left_out(), "exported"));
+    markdown::export_prep::refused_as_error()?;
     let opts = &opts;
     // the title line's text: no `.md`, no date prefix (VAULT-025)
     let name = vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string());

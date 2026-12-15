@@ -140,7 +140,7 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool, web_images: bool, warnin
                 }
             }
             let text = markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
-            if let Some(w) = markdown::export_prep::left_out_note(&rel.to_string_lossy()) {
+            for w in markdown::export_prep::notices(&rel.to_string_lossy()) {
                 web_warnings.borrow_mut().push(w);
             }
             text
@@ -295,7 +295,8 @@ fn thesis_views(vault: &Vault, plan: &Plan, secs: &[Section], opts: &ExportOptio
             let first = at[0];
             (secs[first].nested.as_ref().and_then(|(_, note)| note.as_deref()), secs[first].rel.as_ref().map(|_| 0))
         };
-        let top_text = top_rel.and_then(|rel| vault.notes.get(rel)).map(|n| n.text.as_str());
+        let top_cow = top_rel.map(|rel| markdown::export_prep::note_text_quiet(vault, rel));
+        let top_text = top_cow.as_deref();
         let sources: Vec<Source> = at
             .iter()
             .map(|&i| {
@@ -434,6 +435,7 @@ pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Op
 /// [`export_book`] with the warnings about fonts (PDF-037, BOOK-022).
 pub fn export_book_made(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
     let _flow = tracing::info_span!("flow.book_export", peer = "export").entered();
+    markdown::export_prep::begin();
     // the engine Typst (TYP-005): its own writer and compile, in this process
     if opts.typst.is_some() {
         return crate::pdf::typst::book::export_book(vault, dir, opts, progress);
@@ -446,10 +448,10 @@ pub fn export_book_made(vault: &Vault, dir: &Path, opts: &ExportOptions, progres
 /// pages come after the title page and the contents and before the first note.
 pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress: Option<&Progress>, board: Option<&Resolved>) -> Result<Made, String> {
     // one font for the whole book: the top folder note's, else the vault's; a chapter's own is ignored (BOOK-022)
-    let note_of = |rel: &Path| vault.notes.get(rel).map(|n| n.text.as_str()).unwrap_or_default();
+    let note_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel).into_owned();
     let top = plan.note.as_deref().or(plan.intro.as_deref());
-    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(note_of(rel)))).collect();
-    let top = top.map(|rel| Values::of_note(note_of(rel))).unwrap_or_default();
+    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(&note_of(rel)))).collect();
+    let top = top.map(|rel| Values::of_note(&note_of(rel))).unwrap_or_default();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(opts, &vault.root, top, Some(chapters));
     let opts = &opts;
     let mut secs = tracing::info_span!("flow.book_export.read_notes", peer = "vault").in_scope(|| sections(vault, plan, opts.numbered_headings, opts.web_images, &mut warnings));
@@ -578,7 +580,11 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             starts[i] = Some(Dest { page: w.page, y: w.y });
         }
         w.set_thesis(theses.get_mut(i).and_then(Option::take));
-        w.block_lines = s.rel.as_ref().and_then(|rel| vault.notes.get(rel).map(|n| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text)).into_iter().map(|b| b.target).collect())).unwrap_or_default();
+        w.block_lines = s
+            .rel
+            .as_ref()
+            .and_then(|rel| vault.notes.get(rel).map(|n| markdown::export_prep::quietly(|| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text))).into_iter().map(|b| b.target).collect()))
+            .unwrap_or_default();
         let first_jump = w.jumps.len();
         let here = match &s.rel {
             Some(rel) => w.note_body(vault, rel, &s.text, &s.numbers, Some(&s.levels)),
@@ -671,7 +677,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             });
             // the blocks that have an ID are places too (LINK-009)
             let mut heads = heads;
-            for b in vault.notes.get(rel).map(|n| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text))).unwrap_or_default() {
+            for b in vault.notes.get(rel).map(|n| markdown::export_prep::quietly(|| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text)))).unwrap_or_default() {
                 if let Some(d) = places[i].get(&b.target) {
                     heads.entry(format!("^{}", b.id.to_lowercase())).or_insert(*d);
                 }
@@ -719,7 +725,7 @@ pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typ
 /// reads the properties of the book from it as the dialog does (`print-include-books`, BOOK-029).
 pub fn top_note_text(vault: &Vault, dir: &Path) -> String {
     let Ok(plan) = book::plan(vault, dir) else { return String::new() };
-    plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| n.text.clone()).unwrap_or_default()
+    plan.note.as_deref().map(|n| markdown::export_prep::note_text_quiet(vault, n).into_owned()).unwrap_or_default()
 }
 
 /// Write `bytes` to `file`, with its folders, all or nothing; inside the vault at `root` no link is followed (SEC-047).

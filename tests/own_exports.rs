@@ -92,3 +92,84 @@ fn own_020_every_reader_of_a_note_for_an_export_or_a_sink_goes_through_the_pass_
         assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(path).exists(), "{path} is gone: take it out of the table");
     }
 }
+
+/// The code of the exports (and the paths that send a note out): every line that reads the text of a note raw (`n.text`, `note.text` of a vault note, `read_to_string`) is listed with
+/// the reason it is safe, or the test fails. The accessor for what is read is `markdown::export_prep::note_text` (counted) and `note_text_quiet` (a title, an anchor, a property);
+/// a raw read is only safe when the text goes straight into `export_embeds::expand` (which strips first), into `sinks::stripped::bytes` or `sink_doc::build` (which strip), or is no note.
+const RAW_READS: [(&str, usize, &str); 18] = [
+    ("src/actions/export.rs", 2, "the command line reads the file and gives the text to the export, whose `expand` strips it before anything else reads it"),
+    ("src/actions/export_tex.rs", 1, "the top note's properties, read through `private_out` quietly"),
+    ("src/drawing/canvas.rs", 1, "the file of a converted canvas is looked at for its mark; its text is not output"),
+    ("src/markdown/export_prep.rs", 1, "the accessor itself"),
+    ("src/pdf/book_export.rs", 3, "a note straight into `expand`, which strips first (the others are the anchors of the same text, read quietly)"),
+    ("src/pdf/tex/book.rs", 2, "a note straight into `expand`, which strips first (the second reads the anchors of the same text quietly)"),
+    ("src/pdf/tex/newdoc.rs", 1, "a starter file of a set, not a note"),
+    ("src/pdf/tex/sets.rs", 3, "files of a set, not notes"),
+    ("src/pdf/tex/settings_ui.rs", 2, "a notice of the settings window, not a note"),
+    ("src/pdf/tex/setup.rs", 1, "a colour file of a set"),
+    ("src/pdf/tex/setup_ui.rs", 2, "a notice of the setup window, not a note"),
+    ("src/pdf/typst/book.rs", 1, "a note straight into `expand`, which strips first"),
+    ("src/query_block/export.rs", 1, "the private lines of the note, to leave them out of the lines a query block lists"),
+    ("src/sink_doc.rs", 1, "a line of a table of the tree, not a note"),
+    ("src/sinks/choose.rs", 3, "the text goes into `sinks::stripped::bytes` or into `sink_doc::build`, which strip"),
+    ("src/sinks/new_note.rs", 1, "the properties a sink gives a new note, a rewrite of the vault, not an export"),
+    ("src/sinks/outside.rs", 5, "the same as `choose.rs`, and the properties the rules read (front matter)"),
+    ("src/site_export/plan.rs", 1, "the text goes straight into `expand`, which strips first"),
+];
+
+/// More raw reads of the same code that are state files of the publishing, not notes.
+const RAW_READS_OTHER: [(&str, usize, &str); 1] = [("src/site_export/publish.rs", 2, "the files of the publishing state, not notes")];
+
+fn raw_reads() -> Vec<(String, usize)> {
+    let roots = [
+        "src/pdf",
+        "src/site_export",
+        "src/sinks",
+        "src/sink_doc.rs",
+        "src/docx_export",
+        "src/docx_export.rs",
+        "src/drawing/canvas.rs",
+        "src/query_block/export.rs",
+        "src/markdown/export_embeds.rs",
+        "src/markdown/export_prep.rs",
+        "src/markdown/transclusion.rs",
+        "src/actions",
+        "src/mail/compose.rs",
+        "src/text_view/export.rs",
+    ];
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![];
+    for r in roots {
+        let p = base.join(r);
+        if p.is_dir() {
+            sources(&p, &mut files);
+        } else if p.exists() {
+            files.push(p);
+        }
+    }
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found: Vec<(String, usize)> = vec![];
+    for f in files {
+        let text = fs::read_to_string(&f).unwrap();
+        let n = code_of(&text)
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .filter(|l| l.contains("read_to_string(") || ["n.text", "note.text"].iter().any(|p| l.match_indices(p).any(|(i, _)| !l[..i].chars().next_back().is_some_and(is_word) && !l[i + p.len()..].chars().next().is_some_and(is_word))))
+            .count();
+        if n > 0 {
+            let rel = f.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+            found.push((rel.trim_start_matches('/').to_string(), n));
+        }
+    }
+    found.sort();
+    found
+}
+
+// spec: OWN-020
+#[test]
+fn own_020_no_export_reads_the_text_of_a_note_raw_unless_it_is_listed_with_its_reason() {
+    let mut listed: Vec<(String, usize)> = RAW_READS.iter().chain(RAW_READS_OTHER.iter()).map(|r| (r.0.to_string(), r.1)).collect();
+    listed.sort();
+    assert_eq!(raw_reads(), listed, "a raw read of a note's text in the code of an export: read it through `markdown::export_prep::note_text`, or list it in tests/own_exports.rs with the reason it is safe (OWN-020)");
+    assert!(RAW_READS.iter().all(|r| !r.2.is_empty()));
+}

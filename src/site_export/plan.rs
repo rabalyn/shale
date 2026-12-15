@@ -108,6 +108,7 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
 
 /// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
 pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
+    markdown::export_prep::begin();
     let settings = rules::read_settings(&vault.root)?;
     let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
     if !settings.publish.enabled {
@@ -117,19 +118,21 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     if published.is_empty() {
         return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref()));
     }
-    let text_of = |rel: &Path| vault.notes.get(rel).map_or("", |n| n.text.as_str());
+    // what is read of a note for its title, its flags and its place is read without its versions of the person's (OWN-020); the page itself is made by `expand`, which strips first
+    let text_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel);
+    let raw_of = |rel: &Path| vault.notes.get(rel).map_or("", |n| n.text.as_str());
     let name = vault_name(vault);
-    let layout = Layout::build(&published, &name, &|n| flagged(text_of(n)));
+    let layout = Layout::build(&published, &name, &|n| flagged(&text_of(n)));
     let folder_title = |dir: &Path| if dir.as_os_str().is_empty() { name.clone() } else { dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
     // the title of a page: a folder note is its folder's page
     let section_of: HashMap<&PathBuf, &PathBuf> = layout.folder_notes.iter().map(|(dir, note)| (note, dir)).collect();
     let titles: HashMap<PathBuf, String> = published
         .iter()
         .map(|rel| {
-            let own = markdown::front_matter_values(text_of(rel)).iter().any(|(k, v)| k == "title" && v.iter().any(|t| !t.trim().is_empty()));
+            let own = markdown::front_matter_values(&text_of(rel)).iter().any(|(k, v)| k == "title" && v.iter().any(|t| !t.trim().is_empty()));
             let title = match section_of.get(rel) {
                 Some(dir) if !own => folder_title(dir),
-                _ => front::page_title(rel, text_of(rel)),
+                _ => front::page_title(rel, &text_of(rel)),
             };
             // a title with a link in it could name a note that is not published: the title line is the title then
             let title = if title.contains("[[") || title.contains("](") { crate::vault::title_of(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string() } else { title };
@@ -148,13 +151,13 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
         // (a block that has an ID gets an anchor where the marker was, LINK-009)
         // the embedded notes are written out first (LINK-019, #766)
-        let embedded = markdown::export_embeds::expand(vault, rel, text_of(rel));
+        let embedded = markdown::export_embeds::expand(vault, rel, raw_of(rel));
         // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
         let web = crate::web_images::for_export(&embedded, web_images || settings.publish.web_images, None);
         st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
         let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
-        st.warnings.extend(markdown::export_prep::left_out_note(&rel_to_string(rel)));
+        st.warnings.extend(markdown::export_prep::notices(&rel_to_string(rel)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);

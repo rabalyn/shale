@@ -1185,6 +1185,7 @@ fn word(md: &str, toc: bool) -> Option<Made> {
         warnings: vec![],
         web_images: false,
         web_warnings: Default::default(),
+        refused: None,
         note: String::new(),
     };
     let bytes = export_valid(&job);
@@ -1400,6 +1401,7 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
             warnings: vec![],
             web_images: false,
             web_warnings: Default::default(),
+            refused: None,
             note: String::new(),
         };
         let bytes = export_valid(&job);
@@ -1551,7 +1553,21 @@ fn docx_023_only_pictures_of_the_vault_and_the_ones_shale_wrote_reach_the_word_f
         outside.display(),
         crate::media::testdata::file_address(&outside)
     );
-    let job = Job { pandoc, root: vault_dir.clone(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default(), note: String::new() };
+    let job = Job {
+        pandoc,
+        root: vault_dir.clone(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
     let bytes = export_valid(&job);
     let media: Vec<String> = Package::read(&bytes).unwrap().names().filter(|n| n.starts_with("word/media/")).map(String::from).collect();
     assert_eq!(media.len(), 1, "only the picture of the vault: {media:?}");
@@ -1575,7 +1591,21 @@ fn sec_095_a_link_of_the_word_file_goes_to_a_web_mail_or_phone_address_or_a_plac
     let Some(pandoc) = real_pandoc() else { return };
     let dir = temp_dir("links");
     let text = "[w](https://example.org/a) [m](mailto:a@example.org) [t](tel:+4912345) [h](#head) [f](file:///etc/passwd) [u](<\\\\host\\share>) [j](JavaScript:alert(1)) [r](other.txt)\n\n# Head\n".to_string();
-    let job = Job { pandoc, root: dir.to_path_buf(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default(), note: String::new() };
+    let job = Job {
+        pandoc,
+        root: dir.to_path_buf(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
     let bytes = export_valid(&job);
     let rels = part(&bytes, "word/_rels/document.xml.rels");
     for kept in ["https://example.org/a", "mailto:a@example.org", "tel:+4912345"] {
@@ -1648,6 +1678,7 @@ fn job_with(pandoc: PathBuf, root: &Path, text: &str) -> Job {
         warnings: vec![],
         web_images: false,
         web_warnings: Default::default(),
+        refused: None,
         note: String::new(),
     }
 }

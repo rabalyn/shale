@@ -64,7 +64,12 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
         Some(_) => (None, String::new()),
         None => {
             let plan = crate::pdf::book::plan_with(&vault, rel, false)?;
-            let top = plan.note.as_deref().map(|n| crate::fsutil::read_to_string(root.join(n)).unwrap_or_default()).unwrap_or_default();
+            let top = plan
+                .note
+                .as_deref()
+                .map(|n| crate::fsutil::read_to_string(root.join(n)).unwrap_or_default())
+                .map(|t| crate::markdown::export_prep::quietly(|| crate::markdown::export_prep::private_out(&t, "").into_owned()))
+                .unwrap_or_default();
             // the books of their own are parts when the top folder note says so, as in the dialog (BOOK-026, BOOK-029)
             let plan = if crate::pdf::export::include_books_property(&top) { crate::pdf::book::plan_with(&vault, rel, true)? } else { plan };
             (Some(plan), top)

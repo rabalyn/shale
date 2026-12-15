@@ -246,6 +246,8 @@ pub struct Job {
     pub thesis: Option<thesis::Setup>,
     /// what the export has to say about the thesis syntax (DOCX-016)
     pub warnings: Vec<String>,
+    /// A note of the export has a marker of the person's version without its partner (OWN-020): nothing is exported, and this says which note and line.
+    pub refused: Option<String>,
     /// the dialog's box "Include images from the web" (EDIT-186, #793): the export downloads them through the cache; off, they are links
     pub web_images: bool,
     /// the images that could not be had, written by the export when it ran, for the dialog to say
@@ -271,6 +273,7 @@ impl Job {
     pub fn new(pandoc: PathBuf, vault: &Vault, rel: &Path, text: &str, original: Option<&Path>, toc: bool, toc_break: bool) -> Job {
         // the comments are gone, a carousel of images shows every image, with its caption (DOCX-020, DOCX-018)
         // the embedded notes are written out first (LINK-019, #766)
+        crate::markdown::export_prep::begin();
         let embedded = crate::markdown::export_embeds::expand(vault, rel, text);
         // a picture or PDF that is still an LFS pointer is left out, with a warning: pandoc would read the pointer's text (SYNC-099)
         let (embedded, pointers) = crate::markdown::export_embeds::leave_out_pointers(vault, rel, &embedded);
@@ -279,6 +282,7 @@ impl Job {
         let mut thesis = thesis::prepare(vault, rel, text);
         thesis.warnings.extend(pointers);
         thesis.warnings.extend(crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "exported"));
+        let refused = crate::markdown::export_prep::refused_as_error().err();
         let svg_tex = |target: &str| {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
             crate::math::svg::cached(&abs).map(|f| f.tex.clone())
@@ -297,6 +301,7 @@ impl Job {
             timeout: TIMEOUT,
             thesis: thesis.setup,
             warnings: thesis.warnings,
+            refused,
             web_images: false,
             web_warnings: Default::default(),
             note: rel_to_string(rel),
@@ -319,6 +324,9 @@ fn ended(run: &proc_run::Run, timeout: Duration) -> Result<(), String> {
 /// Make the Word file of the job (DOCX-002): in a private temporary folder, removed afterwards. Returns the
 /// finished file; nothing is written outside the folder. `cancel` stops it.
 pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
+    if let Some(why) = &job.refused {
+        return Err(why.clone());
+    }
     let work = WorkDir::new().map_err(|e| format!("could not make a temporary folder: {e}"))?;
     let write = |name: &str, bytes: &[u8]| work.write(name, bytes).map_err(|e| format!("could not write {name} to the temporary folder: {e}"));
     write("filter.lua", FILTER.as_bytes())?;

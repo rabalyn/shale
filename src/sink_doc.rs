@@ -571,9 +571,11 @@ fn property(key: &str, value: &str) -> Option<PropValue> {
 pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Built {
     // the check line and the person's versions are not in the tree (OWN-020); a note without them is read as it is
     let own = crate::sinks::stripped::bytes(text);
-    let (text, left_out) = match &own {
-        Some((bytes, left)) => (std::str::from_utf8(bytes).unwrap_or(text), *left),
-        None => (text, 0),
+    let (text, left_out, refused) = match &own {
+        Ok(Some((bytes, left))) => (std::str::from_utf8(bytes).unwrap_or(""), *left, None),
+        Ok(None) => (text, 0, None),
+        // a marker without a partner: nothing of the note is read (the callers do not send it; this is the guard behind them)
+        Err(why) => ("", 0, Some(why.clone())),
     };
     let parsed = blocks::parse_anchored(text, &Default::default());
     let fm = markdown::front_matter_values(text);
@@ -608,6 +610,7 @@ pub fn build(text: &str, page_keys: &[String], targets: &mut dyn Targets) -> Bui
     }
     let mut warnings = cx.warnings;
     warnings.extend(crate::sinks::stripped::words(left_out));
+    warnings.extend(refused);
     Built { doc: Doc { version: DOC_VERSION, title, properties, blocks: body, footnotes, files: cx.files }, warnings }
 }
 
