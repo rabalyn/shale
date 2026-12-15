@@ -154,7 +154,12 @@ pub struct Taken {
 /// line before it when nothing but blank lines follows it. Text typed right at the end of the line, or in front of it, becomes a line of its own
 /// and stays (`glued`). A last line that lost its ` -->` and holds nothing a person could have typed (`is_cut`) is taken out as a damaged line.
 pub fn take(text: &str, is_start: &dyn Fn(&str) -> bool) -> Taken {
-    take_at(text, is_start).0
+    let (mut taken, _) = take_at(text, is_start);
+    // (a foreign note is returned as it is, as it always was; only `take_at` splits the glued lines, for a reader that must find the line again)
+    if taken.state == State::Foreign {
+        taken.text = text.to_string();
+    }
+    taken
 }
 
 /// [`take`], and for a **foreign** line the index of the line it judged in the text it returns (that text has the glued lines split, so the index is for it): a reader that
