@@ -802,6 +802,9 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
         _ => PathBuf::from("."),
     };
     hit!(OpenTemp).map_err(|e| named(target, e))?;
+    // only Windows sets the owner-only list on the empty file; everywhere else the file starts 0600 for every kind
+    #[cfg(not(windows))]
+    let _ = perms;
     for _ in 0..100 {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
