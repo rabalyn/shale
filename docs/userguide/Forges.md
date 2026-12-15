@@ -26,7 +26,7 @@ The **Forges** icon in the ribbon (a forking line) comes once the first account 
 
 - Filter chips: **Open / Closed / All**, **Mine**, **Assigned**, **Review requested** (pull requests) and **Label**.
 - The filter box narrows the page you see at once; Enter asks the forge to search for the text.
-- A row shows the state as an icon **and** a word, the number, the title, labels, the author, how long ago, the number of comments and, for pull requests, a CI chip with its state in words. The commits list shows the short id and the subject; Actions shows the workflow, the branch and what started the run.
+- A row shows the state as an icon **and** a word, the number, the title, labels, the author, how long ago and the number of comments. A run in Actions also has a CI chip with its state in words. The commits list shows the short id and the subject; Actions shows the workflow, the branch and what started the run.
 - `j` and `k` move, Enter opens the item, `n` and `p` turn the page, `/` goes to the filter box. **Review requested** is on the pull request lists; GitLab has no such filter, so on a GitLab account the chip has no effect. The footer says how many items are shown, when the list was updated and, when it is older than it should be, that it is refreshing.
 
 # The detail
