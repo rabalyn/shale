@@ -5,7 +5,6 @@
 
 use crate::app::ShaleApp;
 use crate::busy::Key;
-use crate::drawing::DrawingDoc;
 use crate::git::host::diagnose;
 use crate::git::host::test_sync::Problem;
 use crate::git::{self, lfs, Git};
@@ -183,46 +182,7 @@ impl ShaleApp {
                 }
                 continue;
             }
-            let abs = root.join(rel);
-            // edited while the sync ran: the buffer goes to a conflict copy, never over the file
-            let note_copy = match self.notes.get(rel) {
-                Some(doc) if doc.dirty => Some(doc.text.clone().into_bytes()),
-                _ => None,
-            };
-            let drawing_copy = match self.drawings.get(rel) {
-                Some(d) if d.dirty => d.file_text().ok().map(String::into_bytes),
-                _ => None,
-            };
-            let mut keep_buffer = false;
-            if let Some(bytes) = note_copy.or(drawing_copy) {
-                match crate::vault::write_conflict_copy(root, rel, &bytes) {
-                    Ok(copy) => copies.push(copy),
-                    Err(e) => {
-                        failures.push(format!("Could not save your edits of “{}” as a copy: {e}", rel_to_string(rel)));
-                        keep_buffer = true;
-                    }
-                }
-            }
-            if keep_buffer {
-                continue;
-            }
-            let text = match crate::fsutil::read_to_string(&abs) {
-                Ok(t) => t,
-                Err(e) => {
-                    // read-only with the reason, never an empty buffer (DATA-008)
-                    if let Some(doc) = self.notes.get_mut(rel) {
-                        doc.reload(String::new(), Some(e.to_string()));
-                    }
-                    continue;
-                }
-            };
-            if let Some(doc) = self.notes.get_mut(rel) {
-                doc.reload(text, None);
-            } else if self.drawings.contains_key(rel) {
-                let d = DrawingDoc::new(rel.clone(), &text);
-                self.scenes.put(rel, d.scene.clone());
-                self.drawings.insert(rel.clone(), d);
-            }
+            self.sync_buffer(root, rel, &mut copies, &mut failures);
         }
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
@@ -242,6 +202,60 @@ impl ShaleApp {
         }
         for f in failures {
             self.toast(f);
+        }
+    }
+
+    /// One file the sync changed: an open note or drawing with unsaved edits goes to a conflict copy first, then the buffer takes the file (SYNC-013).
+    /// A buffer whose edits could not be put in a copy stays as it is, and the failure is told.
+    fn sync_buffer(&mut self, root: &Path, rel: &Path, copies: &mut Vec<PathBuf>, failures: &mut Vec<String>) {
+        let abs = root.join(rel);
+        // edited while the sync ran: the buffer goes to a conflict copy, never over the file
+        let note_copy = match self.notes.get(rel) {
+            Some(doc) if doc.dirty => Some(doc.text.clone().into_bytes()),
+            _ => None,
+        };
+        // a drawing that gives no bytes stays in its buffer, and the person is told (#1372)
+        let mut keep_buffer = false;
+        let drawing_copy = match self.drawings.get(rel) {
+            Some(d) if d.dirty => match d.file_text() {
+                Ok(text) => Some(text.into_bytes()),
+                Err(e) => {
+                    failures.push(format!("Could not save your edits of “{}” as a copy ({e}), so they stay in the open drawing", rel_to_string(rel)));
+                    keep_buffer = true;
+                    None
+                }
+            },
+            _ => None,
+        };
+        if let Some(bytes) = note_copy.or(drawing_copy) {
+            match crate::vault::write_conflict_copy(root, rel, &bytes) {
+                Ok(copy) => copies.push(copy),
+                Err(e) => {
+                    failures.push(format!("Could not save your edits of “{}” as a copy: {e}", rel_to_string(rel)));
+                    keep_buffer = true;
+                }
+            }
+        }
+        if keep_buffer {
+            return;
+        }
+        // a note is read as the vault reads it, in its own encoding (DATA-008): a Windows-1252 note shows its text, not an empty read-only buffer (#1372)
+        let read = if self.notes.contains_key(rel) { crate::vault::read_note_file(&abs).map(|(text, _)| text) } else { crate::fsutil::read_to_string(&abs) };
+        let text = match read {
+            Ok(t) => t,
+            Err(e) => {
+                // read-only with the reason, never an empty buffer (DATA-008)
+                if let Some(doc) = self.notes.get_mut(rel) {
+                    doc.reload_dropping_edits(String::new(), Some(e.to_string()));
+                }
+                return;
+            }
+        };
+        // the edits were written to a copy above, so the buffer takes the file
+        if let Some(doc) = self.notes.get_mut(rel) {
+            doc.reload_dropping_edits(text, None);
+        } else if self.drawings.contains_key(rel) {
+            self.reload_drawing_dropping_edits(rel);
         }
     }
 }

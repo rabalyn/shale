@@ -912,7 +912,7 @@ fn edit_137_a_change_from_outside_switches_the_range_off() {
     fx.find("a");
     fx.click_label("[ ]");
     assert!(fx.bar().within.is_some());
-    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().reload("a\na\na\nnew\n".to_string(), None);
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().reload_dropping_edits("a\na\na\nnew\n".to_string(), None);
     fx.frames(3);
     assert_eq!(fx.bar().within, None);
     assert_eq!(fx.bar().matches().len(), 3, "searching the whole note again");

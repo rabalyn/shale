@@ -73,6 +73,8 @@ pub struct Report {
     pub unmoved: Vec<Unmoved>,
     /// Where each moved note and file went: (from, to), vault-relative; the window follows its open tabs with it.
     pub moves: Vec<(PathBuf, PathBuf)>,
+    /// The originals of the files in `moves` that were copied, not moved: they stay for good, so no open buffer follows them (#1372).
+    pub kept: Vec<PathBuf>,
     /// The notes whose links were rewritten.
     pub rewritten: Vec<PathBuf>,
     /// Problems with links that are not in the list of open links (a drawing that could not be rewritten, an original that could not be removed), with the reason.
@@ -237,6 +239,9 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
             Ok(Some(target)) => {
                 report.files += 1;
                 report.copied += usize::from(f.copy);
+                if f.copy {
+                    report.kept.push(f.from.clone());
+                }
                 report.moves.push((f.from.clone(), target));
             }
             Ok(None) => {}
@@ -567,6 +572,7 @@ pub(in crate::addons) fn move_item(vault: &mut Vault, inputs: &Inputs, item: &It
                 report.files += 1;
                 if f.copy {
                     report.copied += 1;
+                    report.kept.push(f.from.clone());
                 }
                 report.moves.push((f.from.clone(), target));
             }

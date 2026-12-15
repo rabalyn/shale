@@ -410,8 +410,8 @@ impl crate::app::ShaleApp {
                     doc.use_utf8();
                 }
                 // written like the autosave writes: not while a sync has the files (SYNC-013); the buffer is dirty, so the autosave saves it when it is free
-                let tree = self.sync.tree.clone();
-                if let Some(_held) = tree.try_hold() {
+                // and not at the old path while a move of the source folders has ended and is not followed yet (#1372)
+                if let Some(_held) = self.try_hold_sync_tree() {
                     self.save_text(rel);
                 }
             }

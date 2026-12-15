@@ -56,6 +56,35 @@ pub fn interrupted(root: &Path) -> bool {
     journal_path(root).is_file()
 }
 
+/// The pairs (from, to) of the journal of the vault at `root` whose move really happened, for a window that must follow a run that ended in
+/// an error or a panic with files already at their new places (#1372). Read only: it removes no partial copy and writes nothing (that is
+/// [`Journal::open`], at the next run). Decided by the disk, as the next run decides: a `move` or `done` line whose `to` is there and whose
+/// `from` is gone; a `done` line with both there (a file that crossed a mount) only when the bytes are the same. A `copy` line is none (its
+/// original stays for good). No journal is no pair; one that cannot be read is an error.
+pub fn moved(root: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
+    let text = match crate::fsutil::read_to_string(journal_path(root)) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for line in text.lines() {
+        let (crossed, pair) = match (line.strip_prefix("move "), line.strip_prefix("done ")) {
+            (Some(p), _) => (false, p),
+            (_, Some(p)) => (true, p),
+            _ => continue,
+        };
+        let Some((from, to)) = pair.split_once('\t') else { continue };
+        let (from, to) = (PathBuf::from(from), PathBuf::from(to));
+        let (to_there, from_there) = (root.join(&to).exists(), root.join(&from).exists());
+        let same = || matches!((crate::fsutil::read(root.join(&from)), crate::fsutil::read(root.join(&to))), (Ok(a), Ok(b)) if a == b);
+        if to_there && (!from_there || (crossed && same())) && !out.contains(&(from.clone(), to.clone())) {
+            out.push((from, to));
+        }
+    }
+    Ok(out)
+}
+
 impl Journal {
     /// Open the journal of the vault at `root` for a run. A journal an earlier run left is read: its partial copies
     /// are removed and its finished steps are returned, and the run appends to it; only [`Journal::finish`] removes it, so a crash during

@@ -1263,3 +1263,77 @@ fn a_text_file_the_history_leaves_out_goes_to_the_trash_before_a_restore_writes_
     assert_eq!(std::fs::read_to_string(t.vault.join("desktop.ini")).unwrap(), "old\n", "the restore went on");
     assert_eq!(trash_contents(&t), [b"one\n".to_vec()], "what it replaced is in the trash");
 }
+
+/// A note that is not open, with an old version in the history, and its text on disk now ("three").
+fn closed_note_with_a_version(t: &mut T) -> crate::git::history::Version {
+    t.start();
+    t.app.close_tab(0);
+    t.app.notes.remove(Path::new("Note.md"));
+    write(&t.vault, "Note.md", "two\n");
+    t.app.history.note_saved(Path::new("Note.md"));
+    t.settle();
+    let old = t.versions("Note.md").last().unwrap().clone();
+    write(&t.vault, "Note.md", "three\n");
+    old
+}
+
+/// A move of the source folders that has put `from` at `to` and let go of the lock, and that the window has not followed.
+fn move_ended(t: &mut T, from: &str, to: &str) -> crate::app::addons_move::MoveGates {
+    let report = crate::addons::migrate::Report { moves: vec![(PathBuf::from(from), PathBuf::from(to))], ..Default::default() };
+    let gates = t.app.addons_move_test_job(report);
+    let vault = t.vault.clone();
+    gates.run_to_the_end(|| {
+        std::fs::create_dir_all(vault.join(to).parent().unwrap()).unwrap();
+        std::fs::rename(vault.join(from), vault.join(to)).unwrap();
+    });
+    gates
+}
+
+fn restores(t: &T) -> usize {
+    t.reasons().iter().filter(|r| **r == Some(Reason::Restore)).count()
+}
+
+// spec: SYNC-038, ADDON-023, DATA-003
+#[test]
+fn sync_038_a_restore_with_the_path_from_before_a_move_that_ended_makes_no_file_at_the_old_path() {
+    let _cfg = crate::config::testing::TestConfig::new("history-restore-move-ended");
+    let mut t = setup("restore-move-ended", false);
+    let old = closed_note_with_a_version(&mut t);
+    let _gates = move_ended(&mut t, "Note.md", "addons/Note.md");
+    // the restore is applied now: the moved note is at its new path, and the window has not followed the move
+    t.app.history_apply_restore(Path::new("Note.md"), &old.commit, "one\n".into());
+    assert!(!t.app.addons_move.running(), "the move was followed");
+    assert!(!t.vault.join("Note.md").exists(), "nothing was written at the old path");
+    assert_eq!(std::fs::read_to_string(t.vault.join("addons/Note.md")).unwrap(), "three\n", "the moved file keeps its bytes");
+    assert!(t.toasted("were just moved into the addons folder, so this was not done"), "{:?}", t.app.toasts);
+    t.settle();
+    assert_eq!(restores(&t), 0, "no version is recorded as restored");
+}
+
+// spec: SYNC-038, ADDON-023, DATA-003
+#[test]
+fn sync_038_a_note_and_a_text_file_are_not_restored_at_a_place_they_were_moved_from_when_the_move_was_followed_before_the_restore() {
+    for (kind, rel) in [("note", "Note.md"), ("text file", "Plain.txt")] {
+        let tag = format!("restore-moved-{}", kind.replace(' ', "-"));
+        let _cfg = crate::config::testing::TestConfig::new(&tag);
+        let mut t = setup(&tag, false);
+        write(&t.vault, "Plain.txt", "three\n");
+        t.app.vault.as_mut().unwrap().rescan();
+        let old = closed_note_with_a_version(&mut t);
+        let target = format!("addons/{rel}");
+        let _gates = move_ended(&mut t, rel, &target);
+        // a frame follows the move; then the restore, read in a job before it, is applied
+        t.app.addons_move_follow();
+        assert!(!t.app.addons_move.running(), "{kind}: followed");
+        if rel == "Note.md" {
+            t.app.history_apply_restore(Path::new(rel), &old.commit, "one\n".into());
+        } else {
+            t.app.history_apply_restore_text(Path::new(rel), &old.commit, b"one\n");
+        }
+        assert!(!t.vault.join(rel).exists(), "{kind}: nothing was written at the old path");
+        assert_eq!(std::fs::read_to_string(t.vault.join(&target)).unwrap(), "three\n", "{kind}: the moved file keeps its bytes");
+        assert!(t.toasted("is not at this place any more, so it is not restored to the version"), "{kind}: {:?}", t.app.toasts);
+        t.settle();
+        assert_eq!(restores(&t), 0, "{kind}: no version is recorded as restored");
+    }
+}

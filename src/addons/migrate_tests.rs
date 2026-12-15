@@ -708,6 +708,45 @@ fn addon_043_a_journal_in_the_old_format_and_one_in_the_new_are_both_read() {
     assert_eq!(left.copies.len(), 1);
 }
 
+// spec: ADDON-043, ADDON-023
+#[test]
+fn addon_043_the_pairs_that_really_moved_are_read_from_the_disk_and_nothing_is_changed() {
+    let d = test_dir::TestDir::new("addons-move-journal-moved");
+    put(&d, "addons/A.md", "a"); // a move that happened: `from` is gone
+    put(&d, "B.md", "b"); // one that never happened
+    put(&d, "C.md", "c");
+    put(&d, "addons/C.md", "other"); // both there: a `move` line claims nothing
+    put(&d, "E.png", "same");
+    put(&d, "addons/E.png", "same"); // a `done` line of a file that crossed a mount, the same bytes
+    put(&d, "F.png", "one");
+    put(&d, "addons/F.png", "two"); // the same line, other bytes
+    put(&d, "G.png", "g");
+    put(&d, "addons/G.png", "g"); // a copy: its original stays for good
+    put(&d, "addons/H.md.shale-move", "partial");
+    let path = crate::device_local::local_dir(&d).join(journal::FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = "move A.md\taddons/A.md\nmove B.md\taddons/B.md\nmove C.md\taddons/C.md\ndone E.png\taddons/E.png\ndone F.png\taddons/F.png\ncopy G.png\taddons/G.png\tN.md\ntmp addons/H.md.shale-move\n";
+    fs::write(&path, text).unwrap();
+    let want = vec![(PathBuf::from("A.md"), PathBuf::from("addons/A.md")), (PathBuf::from("E.png"), PathBuf::from("addons/E.png"))];
+    assert_eq!(journal::moved(&d).unwrap(), want);
+    assert!(there(&d, "addons/H.md.shale-move"), "a partial copy is not removed by reading");
+    assert_eq!(fs::read_to_string(&path).unwrap(), text, "the journal is not changed");
+    // no journal: no pair; one that cannot be read: an error
+    fs::remove_file(&path).unwrap();
+    assert!(journal::moved(&d).unwrap().is_empty());
+    fs::create_dir_all(&path).unwrap();
+    assert!(journal::moved(&d).is_err());
+}
+
+// spec: ADDON-021, ADDON-023
+#[test]
+fn addon_021_the_report_names_the_originals_of_the_copies_so_that_nothing_follows_them() {
+    let d = old_vault("addons-move-kept");
+    let r = go(&d, &inputs());
+    assert_eq!(r.kept, vec![PathBuf::from("z_media/2026/09/h2.png")], "{r:?}");
+    assert!(r.moves.iter().any(|(from, _)| from == Path::new("z_media/2026/09/h2.png")), "the copy is in the moves, for the history");
+}
+
 // spec: ADDON-042
 #[test]
 fn addon_042_a_note_that_cannot_be_rewritten_is_listed_by_path_blocks_nothing_and_the_next_run_finishes_it() {

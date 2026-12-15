@@ -152,8 +152,9 @@ impl NoteDoc {
         NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
-    /// Take the text now on disk (the buffer had no edits to keep, or they are saved elsewhere).
-    pub fn reload(&mut self, text: String, unreadable: Option<String>) {
+    /// Take the text now on disk and drop what the buffer held: its unsaved edits go with it. Only for a caller that has no edits to keep, or has put them
+    /// somewhere else (a conflict copy that was written); for a file that Shale changed itself it is [`NoteDoc::reload_clean`] (#1372).
+    pub fn reload_dropping_edits(&mut self, text: String, unreadable: Option<String>) {
         self.base = crate::vault::Stamp::of(&text);
         self.text = text.into();
         self.dirty = false;
@@ -162,14 +163,14 @@ impl NoteDoc {
         self.reloads += 1;
     }
 
-    /// [`NoteDoc::reload`] for a file that Shale itself changed on disk (links rewritten by a rename, a move or an import) and whose buffer nobody has
+    /// [`NoteDoc::reload_dropping_edits`] for a file that Shale itself changed on disk (links rewritten by a rename, a move or an import) and whose buffer nobody has
     /// put elsewhere: a buffer with unsaved edits is not replaced (false). It keeps its text and its old base, so its next save finds the file changed
     /// and writes a conflict copy that holds the edits (#1372, DATA-003, DATA-009).
     pub fn reload_clean(&mut self, text: String, unreadable: Option<String>) -> bool {
         if self.dirty {
             return false;
         }
-        self.reload(text, unreadable);
+        self.reload_dropping_edits(text, unreadable);
         true
     }
 }
@@ -219,6 +220,8 @@ mod addons_tests;
 pub(crate) mod bib;
 mod boards;
 mod buffers;
+#[cfg(test)]
+mod buffers_outside_tests;
 #[cfg(test)]
 mod buffers_reload_tests;
 #[cfg(test)]
@@ -2131,7 +2134,7 @@ impl ShaleApp {
         // was loaded) takes the index text instead of showing a stale one
         if let (Some(doc), Some(n)) = (self.notes.get_mut(rel), self.vault.as_ref().and_then(|v| v.notes.get(rel))) {
             if !doc.dirty && (doc.unreadable != n.unreadable || doc.base != crate::vault::Stamp::of(&n.text)) {
-                doc.reload(n.text.clone(), n.unreadable.clone());
+                doc.reload_dropping_edits(n.text.clone(), n.unreadable.clone());
             }
         }
         if !self.notes.contains_key(rel) {
@@ -2688,7 +2691,7 @@ impl ShaleApp {
                     Ok(t) => (t, None),
                     Err(why) => (String::new(), Some(why)),
                 };
-                doc.reload(text, unreadable);
+                doc.reload_dropping_edits(text, unreadable);
                 Some(conflict_message(&name, &rel_to_string(&copy)))
             }
             Err(e) => {
@@ -2754,8 +2757,9 @@ impl ShaleApp {
     }
 
     pub fn flush_all(&mut self) {
-        // after the wait limit nothing is saved into the merge: the buffers stay dirty
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        // after the wait limit nothing is saved into the merge: the buffers stay dirty. A move of the source folders that ended is followed first: the
+        // paths are read from the buffers afterwards, so they are saved at the new places (#1372)
+        let Some(_tree) = self.hold_sync_tree_following() else { return };
         self.flush_dirty();
     }
 
@@ -2801,10 +2805,9 @@ impl ShaleApp {
     }
 
     fn autosave(&mut self) {
-        // never save into the middle of a git merge (SYNC-013): the lock is held for the saves,
-        // and while the sync has it the buffers stay dirty and this frame saves nothing
-        let tree = self.sync.tree.clone();
-        let Some(_tree) = tree.try_hold() else { return };
+        // never save into the middle of a git merge (SYNC-013): the lock is held for the saves, and while the sync or the move has it the buffers stay
+        // dirty and this frame saves nothing; a move that has ended is followed without waiting, and the next frame saves (#1372)
+        let Some(_tree) = self.try_hold_sync_tree() else { return };
         let (now, wait) = (crate::scheduler::now(), autosave_wait());
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
         for rel in notes {

@@ -60,7 +60,9 @@ impl ShaleApp {
                 return Err(format!("“{name}” could not be read, so it is not changed"));
             }
             let (seen, was_dirty, was_error) = (doc.text.clone(), doc.dirty, doc.save_error.clone());
-            self.edit_note_text(rel, &seen, |t| Some(change(t)));
+            if let Err(why) = self.try_edit_note_text(rel, &seen, |t| Some(change(t))) {
+                return Err(format!("{why}, so the choice is not kept"));
+            }
             // a note that could not be saved goes back to what it was: the choice is kept nowhere. What was typed before stays unsaved as it was (#1372, DATA-009)
             if self.notes.get(rel).is_some_and(|d| d.dirty && d.text != seen) {
                 if let Some(doc) = self.notes.get_mut(rel) {

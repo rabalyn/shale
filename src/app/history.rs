@@ -730,6 +730,9 @@ impl ShaleApp {
             self.save_drawing(rel);
             self.drawings.get(rel).is_some_and(|d| !d.dirty)
         } else {
+            if self.restore_target_gone(rel) {
+                return;
+            }
             // what is on disk now stays in the history first (or goes to the trash: a program may have written it after the last snapshot, or the history
             // leaves the path out); when it cannot be kept, nothing is replaced (#1372)
             if let Err(why) = self.keep_original(rel, false) {
@@ -763,6 +766,17 @@ impl ShaleApp {
         self.history.queue.push_back(Queued { req, then: None, scheduled: false });
     }
 
+    /// Is there no file at `rel` any more, so that a restore would make it again? The restore was read in a job and is applied a frame later, and the file
+    /// may have been moved in between (the move of the source folders, followed by a frame); the caller holds the tree lock. Says so and writes
+    /// nothing (#1372, SYNC-038, DATA-003).
+    fn restore_target_gone(&mut self, rel: &Path) -> bool {
+        let gone = self.vault.as_ref().is_some_and(|v| v.abs(rel).symlink_metadata().is_err());
+        if gone {
+            self.toast(format!("“{}” is not at this place any more, so it is not restored to the version", rel_to_string(rel)));
+        }
+        gone
+    }
+
     /// Put the bytes of an old version over the text file `rel` (SYNC-038, EDIT-315): written through the vault's safe write as they are, then the
     /// open tab reads the file again; a snapshot with reason `restore` names the version. What was on the screen was saved before (`flush_all`).
     fn history_apply_restore_text(&mut self, rel: &Path, commit: &str, bytes: &[u8]) {
@@ -771,6 +785,9 @@ impl ShaleApp {
         // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is (DATA-009)
         if self.is_dirty_at(rel) {
             return self.toast(format!("“{name}” has changes that are not saved, so it is not restored to the version"));
+        }
+        if !self.text_tabs.contains_key(rel) && self.restore_target_gone(rel) {
+            return;
         }
         // what is on disk now stays in the history first, or goes to the trash when the history leaves the file out, so that the restore loses nothing
         // (SYNC-038, #1403); when it cannot be kept, nothing is replaced

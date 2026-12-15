@@ -200,7 +200,7 @@ impl ShaleApp {
             }
             self.history.note_saved(rel);
             if let Some(doc) = self.notes.get_mut(rel).filter(|d| !d.dirty) {
-                doc.reload(text.clone(), None);
+                doc.reload_dropping_edits(text.clone(), None);
             }
         }
         for (rel, why) in &done.failed {

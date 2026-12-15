@@ -231,7 +231,7 @@ impl ShaleApp {
             if let Some(doc) = self.notes.get_mut(&rel) {
                 if !doc.dirty {
                     if let Some(n) = v.notes.get(&rel) {
-                        doc.reload(n.text.clone(), n.unreadable.clone());
+                        doc.reload_dropping_edits(n.text.clone(), n.unreadable.clone());
                     }
                 }
             }

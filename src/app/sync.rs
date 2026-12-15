@@ -91,6 +91,15 @@ pub struct SyncState {
     pub(crate) rects: Vec<(&'static str, egui::Rect)>,
 }
 
+/// What taking the lock of the vault's files found.
+enum TreeHold {
+    Held(TreeGuard),
+    /// A sync or a move still has it after the wait.
+    Busy,
+    /// A move had ended and was followed: the lock is not held.
+    Followed,
+}
+
 impl SyncState {
     /// A state with this managed git (the window's, SYNC-023).
     pub fn with_managed(managed: crate::git::install_ui::ManagedState) -> SyncState {
@@ -285,18 +294,63 @@ impl ShaleApp {
         self.sync.git_version.clone().flatten()
     }
 
-    /// Take the lock on the vault's files before the window writes to them, waiting (a local
-    /// merge is quick) up to 30 seconds for a running sync. None: the sync is still changing
-    /// files; the caller writes nothing and the buffers stay dirty (SYNC-013).
-    pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
-        let g = self.sync.tree.hold_for(self.sync.tree_wait.unwrap_or(self.tree_wait));
-        if g.is_some() {
+    /// The lock of [`Self::hold_sync_tree`] and what to do about a move of the source folders that ended while it waited (#1372).
+    fn hold_or_follow(&mut self) -> TreeHold {
+        let Some(g) = self.sync.tree.hold_for(self.sync.tree_wait.unwrap_or(self.tree_wait)) else {
+            if !std::mem::replace(&mut self.sync.tree_told, true) {
+                self.toast("The sync is still changing files in the vault, so nothing was saved yet. Your edits are kept and are saved when it is done".to_string());
+            }
+            return TreeHold::Busy;
+        };
+        if !self.addons_move.ended_unfollowed() {
             self.sync.tree_told = false;
-        } else if !self.sync.tree_told {
-            self.sync.tree_told = true;
-            self.toast("The sync is still changing files in the vault, so nothing was saved yet. Your edits are kept and are saved when it is done".to_string());
+            return TreeHold::Held(g);
         }
-        g
+        // the files are at their new paths and the buffers at the old ones: the lock is let go (following takes it) and the move is followed
+        drop(g);
+        self.addons_move_follow();
+        TreeHold::Followed
+    }
+
+    /// Take the lock on the vault's files before the window writes to them, waiting (a local
+    /// merge is quick) up to 30 seconds for a running sync or move. None: the sync is still changing
+    /// files; the caller writes nothing and the buffers stay dirty (SYNC-013). None also when a move of the
+    /// source folders had ended and was followed just now: the caller has a path from before the move, so it writes
+    /// nothing and the person is told to try again (#1372, ADDON-023). It never gives the lock after following a move.
+    pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
+        match self.hold_or_follow() {
+            TreeHold::Held(g) => Some(g),
+            TreeHold::Busy => None,
+            TreeHold::Followed => {
+                self.toast("The source folders were just moved into the addons folder, so this was not done. Please try again.".to_string());
+                None
+            }
+        }
+    }
+
+    /// [`Self::hold_sync_tree`] for `flush_all`, which reads its paths from the buffers after it has the lock: a move that ended is followed, and the
+    /// lock is taken again, so the buffers (now at the new paths) are saved there (#1372).
+    pub(crate) fn hold_sync_tree_following(&mut self) -> Option<TreeGuard> {
+        match self.hold_or_follow() {
+            TreeHold::Held(g) => Some(g),
+            TreeHold::Busy => None,
+            TreeHold::Followed => match self.hold_or_follow() {
+                TreeHold::Held(g) => Some(g),
+                TreeHold::Busy | TreeHold::Followed => None,
+            },
+        }
+    }
+
+    /// The lock if it is free right now, for what never blocks (the autosave, Save as UTF-8): None while a sync or a move has it and while a move
+    /// has ended and is not followed, which is then taken in without waiting, so the next frame saves at the new paths (#1372).
+    pub(crate) fn try_hold_sync_tree(&mut self) -> Option<TreeGuard> {
+        let g = self.sync.tree.try_hold()?;
+        if !self.addons_move.ended_unfollowed() {
+            return Some(g);
+        }
+        drop(g);
+        self.addons_move_poll();
+        None
     }
 
     /// A sync that runs until `gate` gets a message (or its sender is dropped) and then reports `ok` (a panic
