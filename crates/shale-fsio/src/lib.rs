@@ -25,6 +25,33 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(windows)]
 pub mod winacl;
 
+/// The fault hook of the tests (#1398): in a test build of this crate and with the feature `fault-injection`, never in a release build.
+#[cfg(any(test, feature = "fault-injection"))]
+pub mod fault;
+
+/// A step where the tests can make something fail or stop (`fault::Step`): an `io::Result<()>`, always `Ok` in a build without the hook.
+#[cfg(any(test, feature = "fault-injection"))]
+macro_rules! hit {
+    ($step:ident) => {
+        fault::hit(fault::Step::$step)
+    };
+}
+#[cfg(not(any(test, feature = "fault-injection")))]
+macro_rules! hit {
+    ($step:ident) => {
+        Ok::<(), io::Error>(())
+    };
+}
+
+/// Remove a file that is no longer wanted (a temporary file). Not after a simulated crash: a dead process cleans up nothing.
+fn cleanup_remove(p: &Path) {
+    #[cfg(any(test, feature = "fault-injection"))]
+    if fault::crashed() {
+        return;
+    }
+    let _ = fs::remove_file(p);
+}
+
 /// Permission bits of a new file before the umask is applied (what `fs::write` uses).
 #[cfg(unix)]
 const DEFAULT_MODE: u32 = 0o666;
@@ -261,6 +288,7 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 fn rename_noreplace_once(from: &Path, to: &Path) -> io::Result<()> {
+    hit!(Rename)?;
     match renameat2_noreplace(from, to) {
         Some(r) => r,
         None => rename_noreplace_fallback(from, to),
@@ -297,6 +325,10 @@ fn rename_through_temp_name(from: &Path, to: &Path) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))?;
     rename_noreplace_once(from, &tmp)?;
     rename_noreplace_once(&tmp, to).inspect_err(|_| {
+        #[cfg(any(test, feature = "fault-injection"))]
+        if fault::crashed() {
+            return;
+        }
         let _ = rename_noreplace_once(&tmp, from);
     })
 }
@@ -306,7 +338,7 @@ fn rename_through_temp_name(from: &Path, to: &Path) -> io::Result<()> {
 fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(unix)]
     if fs::symlink_metadata(from).map(|m| m.is_file()).unwrap_or(false) {
-        match fs::hard_link(from, to) {
+        match hit!(Link).and_then(|_| fs::hard_link(from, to)) {
             Ok(()) => return fs::remove_file(from),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
             Err(_) => {}
@@ -436,7 +468,7 @@ impl TempGuard {
 impl Drop for TempGuard {
     fn drop(&mut self) {
         if let Some(p) = self.0.take() {
-            let _ = fs::remove_file(p);
+            cleanup_remove(&p);
         }
     }
 }
@@ -457,6 +489,7 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
         Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
         _ => PathBuf::from("."),
     };
+    hit!(OpenTemp).map_err(|e| named(target, e))?;
     for _ in 0..100 {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
@@ -475,7 +508,7 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
                 Ok(()) => return Ok((f, tmp)),
                 Err(e) => {
                     drop(f);
-                    let _ = fs::remove_file(&tmp);
+                    cleanup_remove(&tmp);
                     return Err(named(target, e));
                 }
             },
@@ -491,7 +524,16 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
 fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, durable: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
     let (mut f, tmp) = make_temp(target, perms)?;
     let guard = TempGuard(Some(tmp.clone()));
+    hit!(Write).map_err(|e| named(target, e))?;
     fill(&mut f).map_err(|e| named(target, e))?;
+    #[cfg(any(test, feature = "fault-injection"))]
+    if let Err(e) = hit!(ShortWrite) {
+        // the write stopped half way: the temporary file keeps half of the content
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let _ = f.set_len(len / 2);
+        return Err(named(target, e));
+    }
+    hit!(SetMode).map_err(|e| named(target, e))?;
     #[cfg(unix)]
     {
         if perms == Perms::Private {
@@ -504,7 +546,7 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, durab
     #[cfg(not(unix))]
     let _ = keep;
     if durable {
-        f.sync_all().map_err(|e| named(target, e))?;
+        hit!(SyncFile).and_then(|_| f.sync_all()).map_err(|e| named(target, e))?;
     }
     Ok((guard, tmp))
 }
@@ -512,6 +554,9 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, durab
 /// Make the rename of a file in `dir` durable. Best effort: the content is already in place and
 /// some file systems can't sync a folder, so a failure here is not reported as a failed save.
 fn sync_dir(dir: &Path) {
+    if hit!(SyncDir).is_err() {
+        return;
+    }
     #[cfg(unix)]
     {
         let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
@@ -530,6 +575,7 @@ fn sync_dir(dir: &Path) {
 /// update puts the program files in place (UPD-014 to UPD-017; a running program can be replaced
 /// like this on Linux and macOS).
 pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
+    hit!(Rename)?;
     #[cfg(windows)]
     {
         let mut tries = 0;
@@ -573,6 +619,9 @@ fn create_new_with(path: &Path, perms: Perms, durable: bool, fill: impl FnOnce(&
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod fault_tests;
 
 #[cfg(test)]
 mod tests {

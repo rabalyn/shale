@@ -21,3 +21,5 @@ test-dir = { path = "../test-dir" }
 [features]
 # the helpers that check an access list (Windows), for the tests of the program that uses this crate
 testing = []
+# the fault hook (`fault::arm`): makes any step of any write function fail or stop as a crash would, for tests only (#1398, #1392)
+fault-injection = []
