@@ -624,9 +624,13 @@ pub(crate) fn temp_excludes() -> Vec<String> {
 /// deletion on to the other devices (DATA-021). A rename that may be running right now (the name is too young) stops the sync with an error;
 /// the next cycle finds it settled.
 pub(crate) fn settle_hidden_names(vault: &Path) -> Result<(), String> {
-    let r = shale_fsio::recover_interrupted_renames(vault, std::time::SystemTime::now(), shale_fsio::STRANDED_MIN_AGE);
-    if r.running > 0 {
-        return Err(format!("{} file(s) of the vault are being renamed or were left half renamed a moment ago; the sync waits for the next cycle", r.running));
+    let s = crate::vault::settle_hidden(vault, std::time::SystemTime::now());
+    crate::device_local::tell(s.told);
+    if let Some(first) = s.stuck.first() {
+        return Err(format!("“{}” is left under a hidden name or cannot be read and could not be given back ({} in all); the sync stops, or it would see a note as deleted", first.display(), s.stuck.len()));
+    }
+    if s.young {
+        return Err("a file of the vault is being renamed or was left half renamed a moment ago; the sync waits for the next cycle".into());
     }
     Ok(())
 }
@@ -674,8 +678,9 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     }
     ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
+    settle_hidden_names(vault)?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
-        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && keep(p)).map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))).collect()
+        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p)).map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))).collect()
     };
     // a path that is gone and that git never knew would make `git add` fail as a whole: only what is there or tracked is named
     let mut ls: Vec<OsString> = ["ls-files", "-z", "--"].iter().map(OsString::from).collect();

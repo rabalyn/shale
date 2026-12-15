@@ -119,6 +119,44 @@ pub struct Swept {
     pub renames: usize,
     /// what the person has to be told: an interrupted save whose text was kept as a conflict copy (DATA-022)
     pub told: Vec<String>,
+    /// hidden names that are too young (a rename or save of another Shale may be running), or the tree lock was busy: look again later
+    pub again: bool,
+}
+
+/// When the sweep is to look again at names that were too young (set from the thread of the sweep, taken by the window).
+static AGAIN_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// The sweep is to run again in `after` (once; a second call before it ran moves nothing later).
+pub fn sweep_again_in(after: Duration) {
+    let at = std::time::Instant::now() + after;
+    let mut slot = AGAIN_AT.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none_or(|s| s > at) {
+        *slot = Some(at);
+    }
+}
+
+/// What the window does about a sweep that wanted to look again.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Due {
+    /// nothing is waiting
+    Nothing,
+    /// not yet: wake the window after this long
+    Wait(Duration),
+    /// now: run the sweep again (the call took the schedule away)
+    Now,
+}
+
+/// Asked by the window in each frame; cheap.
+pub fn sweep_due() -> Due {
+    let mut slot = AGAIN_AT.lock().unwrap_or_else(|e| e.into_inner());
+    match *slot {
+        None => Due::Nothing,
+        Some(at) if at <= std::time::Instant::now() => {
+            *slot = None;
+            Due::Now
+        }
+        Some(at) => Due::Wait(at - std::time::Instant::now()),
+    }
 }
 
 /// What the sweep has to tell the person (an interrupted save whose text is kept as a conflict copy), until the window takes it.
@@ -138,7 +176,7 @@ static GAPS_TOLD: Mutex<Vec<(PathBuf, shale_fsio::Durability)>> = Mutex::new(Vec
 /// What the file system of the vault `root` could not promise since the program started (`shale_fsio::durability_gaps`, DATA-025), as a
 /// notice, **once per vault** (and again when another kind of gap shows up). `None` when there is no gap or the person was told.
 pub fn durability_notice(root: &Path) -> Option<String> {
-    let gaps = shale_fsio::durability_gaps();
+    let gaps = shale_fsio::durability_gaps_in(root);
     if gaps == shale_fsio::Durability::default() {
         return None;
     }
@@ -172,12 +210,21 @@ pub fn take_notices() -> Vec<String> {
 ///
 /// Notes are never touched, and neither is a conflict copy of the settings or of the tag words:
 /// those hold the other device's change.
-pub fn sweep(root: &Path, now: SystemTime) -> Swept {
-    let mut out = Swept {
-        renames: shale_fsio::recover_interrupted_renames(root, now, shale_fsio::STRANDED_MIN_AGE).given_back,
-        told: crate::vault::settle_stranded_swaps(root, now),
-        ..Swept::default()
-    };
+///
+/// What changes notes (the hidden names, `vault::settle_hidden`) runs under the tree lock `tree`, so it never lands in the middle of a merge or
+/// a checkout of the sync; when the lock is busy, or a name is too young, `again` says to look once more later.
+pub fn sweep(root: &Path, now: SystemTime, tree: &crate::git::TreeLock) -> Swept {
+    let mut out = Swept::default();
+    match tree.try_hold() {
+        Some(_held) => {
+            let s = crate::vault::settle_hidden(root, now);
+            out.renames = s.renames;
+            out.told = s.told;
+            out.told.extend(s.stuck.iter().map(|p| format!("“{}” is left under a hidden name and could not be given back. The sync of this vault stops until it is.", p.display())));
+            out.again = s.young;
+        }
+        None => out.again = true,
+    }
     sweep_temp(root, now, &mut out);
     let local = local_dir(root);
     let mut dirs = vec![root.join(".shale")];
@@ -252,7 +299,7 @@ mod tests {
         // a young one may belong to a save that is running right now
         let young = root.join(format!("sub/{}1-4-{}-{:016x}-new.md", shale_fsio::SWAP_PREFIX, std::time::UNIX_EPOCH.elapsed().unwrap().as_secs(), 0));
         put(&young, "running");
-        let swept = sweep(&root, SystemTime::now());
+        let swept = sweep(&root, SystemTime::now(), &crate::git::TreeLock::default());
         assert_eq!((swept.temp, swept.renames), (0, 1));
         assert_eq!(std::fs::read_to_string(root.join("sub/plan.md")).unwrap(), "my plan");
         assert!(!swapped.exists(), "settled");
@@ -265,16 +312,42 @@ mod tests {
 
     // spec: DATA-025
     #[test]
-    fn data_025_a_sync_gap_is_told_once_per_vault() {
+    fn data_025_a_sync_gap_is_told_once_and_only_for_the_vault_that_has_it() {
         use shale_fsio::fault::{self, Fault, Step};
-        let (one, two) = (tmp("gap-one"), tmp("gap-two"));
+        let (one, two, elsewhere) = (tmp("gap-one"), tmp("gap-two"), tmp("gap-settings"));
+        // a gap of another folder (the settings folder, another vault) is nobody's here
+        let armed = fault::arm(Step::SyncFile, 0, Fault::Unsupported);
+        shale_fsio::write_atomic(&elsewhere.join("settings.json"), b"x").unwrap();
+        drop(armed);
+        assert_eq!(durability_notice(&one), None);
         let armed = fault::arm(Step::SyncFile, 0, Fault::Unsupported);
         shale_fsio::write_atomic(&one.join("a.md"), b"x").unwrap();
         drop(armed);
         let first = durability_notice(&one).expect("told");
         assert!(first.contains("write a file"), "{first}");
         assert_eq!(durability_notice(&one), None, "once per vault");
-        assert!(durability_notice(&two).is_some(), "another vault is told again");
+        assert_eq!(durability_notice(&two), None, "the other vault has no gap");
+    }
+
+    // spec: DATA-013, DATA-022
+    #[test]
+    fn data_013_the_sweep_waits_for_the_tree_lock_and_for_young_names_and_says_so() {
+        let root = tmp("again");
+        let young = root.join(format!("{}1-2-{}-plan.md", shale_fsio::CASE_PREFIX, std::time::UNIX_EPOCH.elapsed().unwrap().as_secs()));
+        put(&young, "n");
+        let tree = crate::git::TreeLock::default();
+        // young: left alone, look again
+        let s = sweep(&root, SystemTime::now(), &tree);
+        assert!(s.again && young.exists(), "{s:?}");
+        // the lock is held by a merge: nothing is touched, look again
+        let old = root.join(format!("{}1-3-0-old.md", shale_fsio::CASE_PREFIX));
+        put(&old, "o");
+        let held = tree.try_hold().unwrap();
+        let s = sweep(&root, SystemTime::now(), &tree);
+        assert!(s.again && old.exists() && s.renames == 0, "{s:?}");
+        drop(held);
+        let s = sweep(&root, SystemTime::now() + Duration::from_secs(600), &tree);
+        assert!(!s.again && root.join("old.md").exists() && root.join("plan.md").exists(), "{s:?}");
     }
 
     // spec: NET-016
@@ -396,7 +469,7 @@ mod tests {
         for n in gone.iter().chain(&kept) {
             put(&root.join(n), "x");
         }
-        let swept = sweep(&root, SystemTime::now());
+        let swept = sweep(&root, SystemTime::now(), &crate::git::TreeLock::default());
         assert_eq!(swept, Swept { temp: 2, conflicts: 2, ..Swept::default() });
         assert!(!old_tmp.exists() && !old_tmp_shale.exists());
         assert!(new_tmp.exists(), "a young temp file may belong to a running save");
@@ -407,7 +480,7 @@ mod tests {
         for n in gone {
             assert!(!root.join(n).exists(), "{n} must go");
         }
-        assert_eq!(sweep(&root, SystemTime::now()), Swept::default());
+        assert_eq!(sweep(&root, SystemTime::now(), &crate::git::TreeLock::default()), Swept::default());
     }
 
     // spec: NET-016
@@ -419,7 +492,7 @@ mod tests {
         put(&out.join("state.sync-conflict-20260101-000000-ABC.json"), "x");
         put(&out.join("undo/1.sync-conflict-20260101-000000-ABC.json"), "x");
         put(&out.join("state.json"), "{}");
-        assert_eq!(sweep(&root, SystemTime::now()), Swept { temp: 0, conflicts: 2, ..Swept::default() });
+        assert_eq!(sweep(&root, SystemTime::now(), &crate::git::TreeLock::default()), Swept { temp: 0, conflicts: 2, ..Swept::default() });
         assert!(out.join("state.json").is_file());
     }
 }

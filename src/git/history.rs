@@ -562,6 +562,12 @@ pub fn snapshot_held(repo: &Repo, opts: &Options, req: &Request) -> Result<Outco
 }
 
 fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
+    // the whole tree is taken: a note under a hidden name of an interrupted rename would be left out and look deleted (DATA-021)
+    if req.reason == Reason::Initial && repo.git_dir.is_none() {
+        if let Err(e) = super::settle_hidden_names(&repo.vault) {
+            return Ok(Outcome::Busy(e));
+        }
+    }
     let mut plan = plan(repo, req)?;
     // the holding window (CHAT-443): young chat notes and their files are not committed yet
     let held = opts.holding.as_ref().map(|h| super::holding::held(&repo.vault, h)).unwrap_or_default();

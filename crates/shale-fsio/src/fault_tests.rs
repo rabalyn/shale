@@ -584,8 +584,9 @@ fn data_022_a_swap_file_knows_its_target_and_its_age_and_a_young_one_is_not_stra
         assert!(file.starts_with(SWAP_PREFIX) && file.len() <= MAX_NAME_BYTES, "{file}: {}", file.len());
         fs::write(&swap, NEW).unwrap();
         let now = std::time::SystemTime::now();
-        assert!(stranded_swaps(&d, now, STRANDED_MIN_AGE).is_empty(), "too young: a save may be running");
-        let found = stranded_swaps(&d, now + STRANDED_MIN_AGE + std::time::Duration::from_secs(1), STRANDED_MIN_AGE);
+        let young = stranded_swaps(&d, now, STRANDED_MIN_AGE);
+        assert_eq!((young.ready.len(), young.young), (0, 1), "too young: a save may be running");
+        let found = stranded_swaps(&d, now + STRANDED_MIN_AGE + std::time::Duration::from_secs(1), STRANDED_MIN_AGE).ready;
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].swap, swap);
         assert_eq!(found[0].target.as_deref(), Some(p.as_path()), "the target is found by the hash of its whole name");
@@ -641,4 +642,101 @@ fn data_022_a_replace_that_failed_after_the_old_file_moved_puts_it_back_but_neve
     assert!(e.to_string().contains("backup.md"), "{e}");
     assert_eq!(fs::read(&path).unwrap(), OLD);
     assert_eq!(fs::read(&backup).unwrap(), b"older");
+}
+
+// spec: DATA-013, DATA-022
+#[test]
+fn data_013_a_time_far_in_the_future_in_a_name_is_stranded_not_running_and_a_small_lead_is_young() {
+    let d = quiet_dir("future");
+    let now = std::time::SystemTime::now();
+    let secs = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    // a clock that was set back: the name says an hour ahead
+    fs::write(d.join(format!("{CASE_PREFIX}1-2-{}-plan.md", secs + 3600)), b"a").unwrap();
+    // a clock a few seconds ahead
+    fs::write(d.join(format!("{CASE_PREFIX}1-3-{}-near.md", secs + 5)), b"b").unwrap();
+    let r = recover_interrupted_renames(&d, now, STRANDED_MIN_AGE);
+    assert_eq!((r.given_back, r.running), (1, 1), "{r:?}");
+    assert!(d.join("plan.md").exists());
+    // the same for a swap file
+    let swap_at = |secs: u64, n: u32| fs::write(d.join(format!("{SWAP_PREFIX}1-{n}-{secs}-{:016x}-x.md", 0)), b"s").unwrap();
+    swap_at(secs + 3600, 4);
+    swap_at(secs + 5, 5);
+    let found = stranded_swaps(&d, now, STRANDED_MIN_AGE);
+    assert_eq!((found.ready.len(), found.young), (1, 1), "{found:?}");
+}
+
+// spec: DATA-013
+#[test]
+fn data_013_a_name_that_cannot_be_given_back_is_counted_and_an_unreadable_folder_is_not_nothing_found() {
+    let d = quiet_dir("stuck");
+    let old = std::time::SystemTime::now();
+    // the old name is taken by another file
+    fs::write(d.join(format!("{CASE_PREFIX}1-2-0-plan.md")), b"mine").unwrap();
+    fs::write(d.join("plan.md"), b"theirs").unwrap();
+    let r = recover_interrupted_renames(&d, old, STRANDED_MIN_AGE);
+    assert_eq!(r.given_back, 0);
+    assert_eq!(r.taken, vec![Taken { hidden: d.join(format!("{CASE_PREFIX}1-2-0-plan.md")), wanted: d.join("plan.md") }]);
+    assert!(r.stuck.is_empty());
+    assert_eq!(fs::read(d.join("plan.md")).unwrap(), b"theirs");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // a folder that cannot be read may hold anything
+        let sub = d.join("closed");
+        fs::create_dir(&sub).unwrap();
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+        let closed = fs::read_dir(&sub).is_err();
+        let r = recover_interrupted_renames(&d, old, STRANDED_MIN_AGE);
+        let s = stranded_swaps(&d, old, STRANDED_MIN_AGE);
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+        if closed {
+            assert_eq!(r.stuck, vec![sub.clone()]);
+            assert_eq!(s.unreadable, vec![sub]);
+        }
+        // a name that cannot be renamed (a folder that cannot be written) is stuck
+        let ro = d.join("ro");
+        fs::create_dir(&ro).unwrap();
+        fs::write(ro.join(format!("{CASE_PREFIX}1-3-0-note.md")), b"n").unwrap();
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
+        let cannot = File::create(ro.join("probe")).is_err();
+        let r = recover_interrupted_renames(&d, old, STRANDED_MIN_AGE);
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).unwrap();
+        if cannot {
+            assert_eq!(r.stuck, vec![ro.join(format!("{CASE_PREFIX}1-3-0-note.md"))]);
+        }
+    }
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_a_third_version_that_comes_out_of_the_second_exchange_is_kept_and_a_failed_second_exchange_keeps_theirs() {
+    let d = quiet_dir("replace-third");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // another program writes before the first exchange, and a third one in the moment before the second
+    let (p1, p2) = (p.clone(), p.clone());
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&p1, b"theirs").unwrap())));
+    fault::also(Step::Exchange, 1, Fault::Run(Box::new(move || fs::write(&p2, b"third").unwrap())));
+    let r = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap();
+    drop(armed);
+    let Replaced::Changed { kept: Some(third) } = r else { panic!("{r:?}") };
+    assert_eq!(fs::read(&third).unwrap(), b"third", "the third version is kept");
+    assert!(third.file_name().unwrap().to_string_lossy().starts_with(SWAP_PREFIX));
+    assert_eq!(fs::read(&p).unwrap(), b"theirs", "their version is back at the path");
+
+    // the second exchange fails: ours is at the path and theirs is kept hidden
+    let d = quiet_dir("replace-swapped");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p1 = p.clone();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&p1, b"theirs").unwrap())));
+    fault::also(Step::Exchange, 1, Fault::Error);
+    let r = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap();
+    drop(armed);
+    let Replaced::Swapped { theirs } = r else { panic!("{r:?}") };
+    assert_eq!(fs::read(&theirs).unwrap(), b"theirs");
+    assert_eq!(fs::read(&p).unwrap(), NEW);
 }

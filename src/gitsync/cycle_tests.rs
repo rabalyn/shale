@@ -90,6 +90,25 @@ fn data_021_a_half_renamed_note_gets_its_name_back_before_the_commit_and_hidden_
     assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "1");
 }
 
+// spec: SYNC-006, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_021_a_hidden_name_that_cannot_be_settled_stops_the_sync_and_names_the_file() {
+    let env = Env::new("hidden-stuck");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "hello\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a hidden link whose old name is taken: it is neither a file nor a folder, so nothing can be done with it
+    let hidden = v.join(format!("{}1-2-0-Link.md", shale_fsio::CASE_PREFIX));
+    std::os::unix::fs::symlink("Note.md", &hidden).unwrap();
+    write(&v, "Link.md", "taken\n");
+    let Err(e) = sync(&env.git, &v, &opts, &TreeLock::default()) else { panic!("the sync must stop") };
+    assert!(e.contains(".shale-case-") && e.contains("hidden name"), "{e}");
+    assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "1", "nothing was committed");
+}
+
 // spec: SYNC-007
 #[test]
 fn two_vaults_sync_through_a_bare_remote() {
