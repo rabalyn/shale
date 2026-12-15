@@ -665,6 +665,13 @@ pub(crate) fn ensure_idle(git: &Git, vault: &Path) -> Result<String, String> {
             return Err(format!("git is in the middle of {what}; finish or abort it in the vault first (sync paused)"));
         }
     }
+    // SYNC-124: a lock file of git that no program holds any more (it is old) stops every commit: said with its reason, never deleted
+    let lock = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "index.lock"])?.text());
+    if let Ok(age) = std::fs::metadata(&lock).and_then(|m| m.modified()).map(|t| t.elapsed().unwrap_or_default()) {
+        if age > Duration::from_secs(600) {
+            return Err(format!("git's lock file {} is left over from a git program that ended; if no git program runs, delete it (sync paused)", lock.display()));
+        }
+    }
     let head = git.run(vault, args!["symbolic-ref", "--quiet", "--short", "HEAD"])?;
     if !head.ok {
         return Err("HEAD is detached; check out a branch in the vault first (sync paused)".into());
@@ -820,6 +827,7 @@ pub mod history;
 pub mod holding;
 pub mod host;
 pub mod ignore;
+pub mod incoming;
 pub mod install;
 pub mod install_ui;
 pub mod known;
@@ -874,6 +882,8 @@ mod credentials_tests;
 mod detect_tests;
 #[cfg(test)]
 pub(crate) mod ignore_tests;
+#[cfg(test)]
+mod incoming_tests;
 #[cfg(all(test, unix))]
 mod install_tests;
 #[cfg(all(test, unix))]

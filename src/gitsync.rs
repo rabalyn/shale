@@ -8,12 +8,13 @@ use std::path::Path;
 
 pub mod action;
 mod cycle;
+mod interrupted;
 pub mod movein;
 pub mod moveout;
 pub mod schedule;
 pub mod wizard;
 
-pub use cycle::{connect, sync, Report};
+pub use cycle::{connect, sync, sync_report, Report, SyncFailure};
 
 /// [`connect`], after the local-only history of the vault was moved into its new `.git`
 /// (SYNC-072, SYNC-073). True: a history was moved. A failure of the move connects nothing and
@@ -49,6 +50,12 @@ mod holding_tests;
 #[cfg(test)]
 mod ignore_sync_tests;
 #[cfg(test)]
+mod interrupted_tests;
+#[cfg(all(test, unix))]
+mod no_loss_fault_tests;
+#[cfg(test)]
 mod purge_sync_tests;
+#[cfg(test)]
+mod random_sync_tests;
 #[cfg(all(test, unix))]
 mod trust_sync_tests;

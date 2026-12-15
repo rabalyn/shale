@@ -26,6 +26,11 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
     ("src/import/tagwords.rs", "std::fs::create_dir_all(d)?;", "the `.shale` folder; the file itself is written with `write_atomic_in`"),
     ("src/git/guard.rs", r#"std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;"#, "the `.shale` folder; the file itself is written with `write_atomic_in`"),
     ("src/media/dedup/index.rs", "fs::create_dir_all(dir)?;", "the `.shale` folder, after `ensure_no_links`; the file itself is written with `write_atomic_in`"),
+    (
+        "src/git/incoming.rs",
+        r#"std::fs::create_dir_all(path).map_err(|e| format!("could not make {}: {e}", path.display()))"#,
+        "the folder of a conflict copy (the path went through `vault::write_path` just before) or of the kept text in the git folder; the file itself is made with `create_new` or `write_atomic`",
+    ),
     ("src/git/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];
 

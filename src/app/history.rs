@@ -441,6 +441,11 @@ impl ShaleApp {
         match r {
             Ok(Outcome::Busy(why)) => {
                 tracing::info!("snapshot later: {why}");
+                // SYNC-124: a history that is blocked by something the person has to settle (a merge or a lock of git left over) is said, once
+                if let Some(notice) = waiting_notice(&why, self.history.last_error.as_deref()) {
+                    self.history.last_error = Some(why.clone());
+                    self.toast(notice);
+                }
                 self.history.not_before = now + RETRY_SECS;
                 if queued.scheduled {
                     self.history.sched.again(&queued.req.paths, now);
@@ -915,3 +920,9 @@ fn run_query(repo: &Repo, q: &Query) -> Result<Answer, String> {
 mod history_tests;
 #[cfg(test)]
 mod history_ui_tests;
+
+/// The message when a snapshot waits for something the person has to settle (git is in the middle of an operation, an old lock file): said once
+/// for each reason, never for the passing "the vault's files are in use" (SYNC-124).
+pub(crate) fn waiting_notice(why: &str, already_said: Option<&str>) -> Option<String> {
+    (why.contains("sync paused") && already_said != Some(why)).then(|| format!("The file history waits: {why}"))
+}

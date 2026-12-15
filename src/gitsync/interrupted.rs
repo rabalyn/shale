@@ -1,0 +1,93 @@
+//! A merge of the sync that was cut off (#1381, SYNC-124): the window was closed or the program died between git's merge
+//! and the commit that settles it, so the notes show `<<<<<<<` and every later sync refused ("git is in the middle of a merge").
+//!
+//! Before the sync merges it writes a note into the git folder (`shale-merge.json`: the two commits and the copies of ignored files it made);
+//! it removes it when the merge is committed or undone. The next sync that finds the note undoes what is left:
+//!
+//! - **the merge is still going** (`MERGE_HEAD` is the note's commit): every file that differs from the local commit and is none of the texts git
+//!   knows is written as a conflict copy **first** (a text with conflict markers goes to `<git folder>/shale-recovered/<stamp>/<path>` and is
+//!   reported with its path), every source is read again, and only then the tree is reset to the local commit (`git reset --hard`, which, unlike
+//!   `merge --abort`, does not fail on a file that merged cleanly and was edited since); an ignored file the merge replaced is put back from its copy;
+//! - **the program died while git wrote the files, before it was a merge** (no `MERGE_HEAD`, `HEAD` is the note's commit): nothing is reset (the
+//!   person may have aborted and gone on working); a file with markers that `HEAD`'s version does not have is kept in the git folder, reported, and restored from `HEAD`.
+//!
+//! A merge without our note (one the person started in git) is left alone (SYNC-005).
+
+use crate::git::incoming::{self, Saved};
+use crate::git::{rev, Git, Options, TreeLock};
+use serde::{Deserialize, Serialize};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+macro_rules! args {
+    ($($a:expr),* $(,)?) => { &[$(AsRef::<OsStr>::as_ref(&$a)),*] };
+}
+
+/// The note, in the git folder.
+const NOTE: &str = "shale-merge.json";
+
+#[derive(Serialize, Deserialize)]
+struct Note {
+    ours: String,
+    theirs: String,
+    /// (file, copy) of the ignored files the sync copied aside before the merge (SYNC-121).
+    #[serde(default)]
+    kept: Vec<(PathBuf, PathBuf)>,
+}
+
+fn note_path(git: &Git, vault: &Path) -> Result<PathBuf, String> {
+    Ok(vault.join(git.ok(vault, args!["rev-parse", "--git-path", NOTE])?.text()))
+}
+
+/// Before the sync's merge of `theirs` into `ours`.
+pub(super) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let path = note_path(git, vault)?;
+    let bytes = serde_json::to_vec(&Note { ours: ours.into(), theirs: theirs.into(), kept: kept.to_vec() }).map_err(|e| e.to_string())?;
+    crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// The merge is committed or undone.
+pub(super) fn end(git: &Git, vault: &Path) -> Result<(), String> {
+    let path = note_path(git, vault)?;
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("could not remove {}: {e}", path.display())),
+        _ => Ok(()),
+    }
+}
+
+/// Undo a merge of the sync that was cut off, if there is one (see the module). The tree lock is taken here, only when there is something to undo.
+pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Saved, String> {
+    let path = note_path(git, vault)?;
+    let Ok(bytes) = crate::fsutil::read(&path) else { return Ok(Saved::default()) };
+    let Ok(note) = serde_json::from_slice::<Note>(&bytes) else {
+        end(git, vault)?;
+        return Ok(Saved::default());
+    };
+    let merge_head = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text());
+    let going = crate::fsutil::read_to_string(&merge_head).ok().map(|t| t.trim().to_string());
+    let head = rev(git, vault, "HEAD")?;
+    let at_ours = head.as_deref() == Some(note.ours.as_str());
+    if going.as_deref() == Some(note.theirs.as_str()) && at_ours {
+        let _tree = tree.hold();
+        // 1. everything the person may have written is on disk as a copy, and checked, before anything is undone
+        let saved = incoming::save_edits(git, vault, &opts.stamp, &[note.theirs.as_str()], Some((note.ours.as_str(), note.theirs.as_str())))?;
+        // 2. then the tree goes back to the local commit
+        let undo = git.run(vault, args!["reset", "--hard", "--quiet", note.ours])?;
+        if !undo.ok || merge_head.exists() {
+            return Err(format!("a merge of the sync was cut off and git could not undo it: {}; your texts are kept as copies; run `git reset --hard` in the vault folder", undo.stderr));
+        }
+        incoming::restore_kept(vault, &note.kept)?;
+        end(git, vault)?;
+        return Ok(saved);
+    }
+    if going.is_none() && at_ours {
+        let _tree = tree.hold();
+        let saved = incoming::restore_marker_files(git, vault, &opts.stamp)?;
+        incoming::restore_kept(vault, &note.kept)?;
+        end(git, vault)?;
+        return Ok(saved);
+    }
+    tracing::info!("the note of a merge is stale: the merge is done, or it is not ours");
+    end(git, vault)?;
+    Ok(Saved::default())
+}

@@ -6,7 +6,7 @@ use super::{muted, ShaleApp};
 use crate::busy::{self, Key};
 use crate::git::host::test_sync;
 use crate::git::{self, lfs, Git, TreeGuard, TreeLock};
-use crate::gitsync::{self, Report};
+use crate::gitsync::{self, Report, SyncFailure};
 use crate::theme;
 use crate::vault_state::LfsDownload;
 use eframe::egui::{self, Ui};
@@ -39,10 +39,13 @@ pub struct SyncState {
     /// The managed git and the choice of git (SYNC-023…SYNC-029).
     pub managed: crate::git::install_ui::ManagedState,
     /// A running sync: its vault and where its result arrives.
-    pub(crate) job: Option<(PathBuf, busy::Job<Result<Report, String>>)>,
+    pub(crate) job: Option<(PathBuf, busy::Job<Result<Report, SyncFailure>>)>,
     /// Held by the job while it changes files in the vault, and by the window while it writes
     /// notes (SYNC-013).
     pub tree: TreeLock,
+    /// Held from the end of `on_exit` until the process ends: a sync job that is about to merge waits on it and never starts a
+    /// merge that the exit would cut off (SYNC-124).
+    pub(crate) exit_hold: Option<crate::git::TreeGuard>,
     /// The "could not wait for the sync" message was shown and nothing was saved since.
     pub(crate) tree_told: bool,
     /// When the last sync started (None = sync as soon as possible).
@@ -129,6 +132,13 @@ impl SyncState {
     pub(crate) fn forget_git_version(&mut self) {
         self.git_version = None;
     }
+}
+
+/// The lock of the vault's files that the program keeps from the end of `on_exit` until the process is gone (SYNC-124): a merge that runs
+/// ends first, for at most `wait`; a sync job that is about to merge finds the lock taken and waits for ever, so no merge is started that the
+/// exit would cut off. None: a merge was still running after `wait` (the exit goes on, and the next start undoes what is left).
+pub(crate) fn hold_tree_at_exit(tree: &crate::git::TreeLock, wait: Duration) -> Option<crate::git::TreeGuard> {
+    tree.hold_for(wait)
 }
 
 impl ShaleApp {
@@ -727,6 +737,55 @@ mod tests {
         wait(&mut app);
         gitsync::sync(&git, &a, &opts, &busy).unwrap();
         assert_eq!(crate::fsutil::read_to_string(a.join(&copies[0])).unwrap(), "typed during the sync\n");
+    }
+
+    // spec: SYNC-124
+    #[test]
+    fn the_exit_takes_the_lock_of_the_files_so_that_no_merge_starts_and_gives_up_on_one_that_still_runs() {
+        let tree = TreeLock::default();
+        // nothing runs: the lock is taken at once and kept (the guard of `exit_hold`)
+        let held = hold_tree_at_exit(&tree, Duration::ZERO).expect("a free lock is taken");
+        assert!(tree.try_hold().is_none(), "the lock is held");
+        // a sync job that is about to merge finds it taken (it waits, `TreeLock::hold`, for as long as the process lives)
+        assert!(tree.hold_for(Duration::ZERO).is_none(), "no merge can start");
+        drop(held);
+        // a merge that still runs when the wait is over: the exit goes on without the lock (the next start undoes what is left)
+        let running = tree.hold();
+        assert!(hold_tree_at_exit(&tree, Duration::ZERO).is_none());
+        drop(running);
+        assert!(hold_tree_at_exit(&tree, Duration::ZERO).is_some(), "and once the merge is done the lock is free again");
+    }
+
+    // spec: SYNC-123, SYNC-014
+    #[test]
+    fn a_sync_that_fails_after_the_merge_still_brings_the_buffers_in_line_and_says_what_came_in() {
+        let root = test_dir::TestDir::new("app-sync-failed");
+        let git = hermetic();
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let (a, b) = (root.join("a"), root.join("b"));
+        for v in [&a, &b] {
+            std::fs::create_dir_all(v).unwrap();
+            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+        }
+        crate::fsutil::write_atomic(&a.join("Clean.md"), b"base\n").unwrap();
+        let busy = TreeLock::default();
+        let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        let mut app = app_on(&b);
+        app.start_sync();
+        wait(&mut app);
+        app.open(Path::new("Clean.md"), false);
+        crate::fsutil::write_atomic(&a.join("Clean.md"), b"remote clean\n").unwrap();
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        let rep = gitsync::sync(&git, &b, &opts, &busy).unwrap();
+        // the push after the merge failed: the report comes back with the error
+        // (the line to undo: the `take_in` call in the error branch of `after_sync`)
+        app.after_sync(&b, Err(gitsync::SyncFailure { error: "git push: the remote said no".into(), report: Box::new(rep) }));
+        assert_eq!(app.notes[Path::new("Clean.md")].text, "remote clean\n", "the buffer follows the file the merge changed");
+        assert!(matches!(&app.sync.last, Some((_, Err(e))) if e.contains("the remote said no")), "{:?}", app.sync.last);
+        assert!(app.toasts.iter().any(|(t, _)| t.contains("1 file(s) updated from the remote")), "{:?}", app.toasts);
     }
 
     // spec: DATA-003, SYNC-013

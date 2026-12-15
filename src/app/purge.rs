@@ -129,8 +129,13 @@ impl ShaleApp {
         self.sync.purge.looked = None;
         match r {
             Ok(Outcome::Clean) => self.sync.purge.status = None,
-            Ok(Outcome::Purged { pushed, .. }) => {
-                let msg = if pushed { "Removed deleted chat messages from the synced history and pushed it; your other devices follow when they sync" } else { "Removed deleted chat messages from the file history" };
+            Ok(Outcome::Purged { pushed, stashes, .. }) => {
+                let mut msg = if pushed { "Removed deleted chat messages from the synced history and pushed it; your other devices follow when they sync" } else { "Removed deleted chat messages from the file history" }.to_string();
+                if stashes > 0 {
+                    // a stash is not rewritten and is not touched either (SYNC-125, CHAT-450)
+                    msg.push_str(&format!(". {stashes} git stash(es) of the vault still hold the deleted text: drop them with git stash drop when you no longer need them"));
+                }
+                let msg = msg.as_str();
                 self.sync.purge.status = Some(msg.into());
                 self.toast(msg);
                 self.sync.last_start = None;
@@ -317,7 +322,7 @@ mod tests {
         finish(&mut app, Err("the remote moved".into()));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("the remote moved")));
         // a pushed purge says so
-        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true }));
+        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true, stashes: 0 }));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("synced history")));
     }
 }

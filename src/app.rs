@@ -4455,6 +4455,11 @@ impl eframe::App for ShaleApp {
         self.save_config();
         // "Restart now" of an update: the new program starts when everything is saved (UPD-019)
         self.update.start_restart();
+        // SYNC-124: a merge that is running ends first (waiting up to half a minute); one that is about to start finds the lock taken
+        // and waits until the process is gone, so no merge is cut off in the middle and left with conflict markers
+        // NOTHING MAY SAVE AFTER THIS LINE: the hold is kept until the process ends, so anything that takes the tree lock (a save of the settings
+        // among them) would wait for ever. Keep it the last thing `on_exit` does, after `save_config`.
+        self.sync.exit_hold = sync::hold_tree_at_exit(&self.sync.tree, std::time::Duration::from_secs(30));
     }
 }
 

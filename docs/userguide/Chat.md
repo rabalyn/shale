@@ -454,7 +454,7 @@ sync (a file `.shale/rewrites.json` in the vault tells them, and Shale believes 
 synced yet is kept and put on top, and nothing is merged back from the old history. Until then, and on a device
 that is off, the old history is still there.
 
-**What no purge can reach** (Settings and this guide say it so you do not rely on it): annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. Shale
+**What no purge can reach** (Settings and this guide say it so you do not rely on it): annotated tags and stashes of the repository (they are not rewritten, and Shale does not touch them either: when a stash still holds deleted text, the message of the purge or of the next sync says so and how to drop it), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. Shale
 removes what it keeps, and leaves a deleted message in the Matrix server's hands (a redaction is the server's job).
 
 Related: [[Settings reference]] lists what Settings → Matrix keeps.

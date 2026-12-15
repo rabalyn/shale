@@ -538,14 +538,54 @@ pub fn restore(repo: &Repo, done: &Rewritten) -> Result<(), String> {
     Ok(())
 }
 
-/// Forget the old commits: reflogs expired, leftovers of operations removed, the repository collected.
-pub fn collect(repo: &Repo) -> Result<(), String> {
-    repo.ok(&os(&["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all"]))?;
+/// Forget the old commits: the reflogs of the branches, the remote-tracking branches, the tags and `HEAD` expired, leftovers of operations
+/// removed, the repository collected. **Nothing else of the repository is touched** (#1383): the stashes live in the reflog
+/// of `refs/stash`, so `reflog expire --all` and a collection with the default reflog expiry would drop them; the reflogs of
+/// other refs stay as they are. A stash whose commits still hold the deleted text keeps those objects alive: see [`stashes_holding`].
+pub fn collect(repo: &Repo, done: &Rewritten) -> Result<(), String> {
+    // the refs that were rewritten, every branch, remote-tracking branch and tag (a fetch moved one of them past an old commit: its reflog
+    // still names it) and `HEAD`; never `refs/stash`
+    let all = repo.ok(&os(&["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"]))?;
+    let mut names: Vec<String> = String::from_utf8_lossy(&all.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    names.extend(done.old_refs.iter().map(|(n, _)| n.clone()).filter(|n| n != "refs/stash"));
+    names.push("HEAD".into());
+    names.sort();
+    names.dedup();
+    let mut expire = os(&["reflog", "expire", "--expire=now", "--expire-unreachable=now"]);
+    expire.extend(names.iter().map(OsString::from));
+    repo.ok(&expire)?;
     for r in ["ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD"] {
         let _ = repo.run(&os(&["update-ref", "-d", r]));
     }
-    repo.ok(&os(&["gc", "--prune=now", "--quiet"]))?;
+    repo.ok(&os(&["-c", "gc.reflogExpire=never", "-c", "gc.reflogExpireUnreachable=never", "gc", "--prune=now", "--quiet"]))?;
     Ok(())
+}
+
+/// How many stashes of the repository still hold text or files of the deletions in their own commits or in the history they
+/// hang on (a stash is not rewritten, CHAT-450). Zero without stashes.
+pub fn stashes_holding(repo: &Repo, reds: &[Redaction]) -> Result<usize, String> {
+    let list = repo.run(&os(&["reflog", "show", "--format=%H", "refs/stash"]))?;
+    if !list.ok {
+        return Ok(0);
+    }
+    let stashes: Vec<String> = list.text().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    if stashes.is_empty() {
+        return Ok(0);
+    }
+    let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+    let s = scan(repo, &t, &stashes)?;
+    let bad: HashSet<&str> = s.commits.iter().filter(|c| c.bad(&s.fixed)).map(|c| c.sha.as_str()).collect();
+    if bad.is_empty() {
+        return Ok(0);
+    }
+    let mut n = 0;
+    for stash in &stashes {
+        let reach = repo.ok(&os(&["rev-list", stash.as_str()]))?;
+        if String::from_utf8_lossy(&reach.stdout).lines().any(|c| bad.contains(c)) {
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -565,7 +605,8 @@ pub enum Outcome {
     /// No commit holds anything of the deletions.
     Clean,
     /// The commits were rewritten here (and on the remote when `pushed`).
-    Purged { commits: usize, pushed: bool },
+    /// `stashes`: stashes of the repository that still hold the deleted text or files (git does not let a rewrite reach them, CHAT-450).
+    Purged { commits: usize, pushed: bool, stashes: usize },
     /// A remote has commits with it, and there is no consent for this run: nothing was changed.
     NeedsConsent(Assessment),
 }
@@ -587,33 +628,40 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     }
     if !a.pushed {
         let r = rewrite(repo, reds)?;
-        collect(repo)?;
-        return Ok(Outcome::Purged { commits: r.commits, pushed: false });
+        collect(repo, &r)?;
+        return Ok(Outcome::Purged { commits: r.commits, pushed: false, stashes: stashes_holding(repo, reds)? });
     }
     let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
-    let commits = synced(repo, opts, reds, &branch, tip)?;
-    Ok(Outcome::Purged { commits, pushed: true })
+    let (commits, stashes) = synced(repo, opts, reds, &branch, tip)?;
+    Ok(Outcome::Purged { commits, pushed: true, stashes })
 }
 
-fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<usize, String> {
+fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize), String> {
     if !repo.run(&os(&["merge-base", "--is-ancestor", tip, "HEAD"]))?.ok {
         return Err("this device has not taken in what the remote has yet; sync first, then purge again".into());
     }
     // a note of the refs as they are, on disk before anything moves: a crash is rolled back by `recover` (CHAT-448)
     let file = recovery_file(repo)?;
-    let note = Recovery { refs: commit_refs(repo)? };
-    crate::fsutil::write_atomic(&file, &serde_json::to_vec(&note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    let mut note = Recovery { refs: commit_refs(repo)?, ..Default::default() };
+    write_recovery(&file, &note)?;
     let rewritten = match rewrite(repo, reds) {
         Ok(r) => r,
         Err(e) => {
-            let _ = recover(repo);
-            return Err(e);
+            return Err(match recover(repo) {
+                Ok(_) => e,
+                Err(u) => format!("{e} (and the refs could not be put back: {u}; the next sync tries again)"),
+            });
         }
     };
     let marker = repo.vault.join(MARKER);
     let before = crate::fsutil::read(&marker).ok();
     let id = crate::random::random_hex(8);
     let attempt = (|| -> Result<(), String> {
+        // where the refs stand now, written down: `recover` puts a ref back only while it is there (#1381); a failure goes the way of every
+        // other failure of this closure, the refs are put back
+        let now = commit_refs(repo)?;
+        note.moved = rewritten.old_refs.iter().filter_map(|(n, _)| now.iter().find(|(m, _)| m == n).cloned()).collect();
+        write_recovery(&file, &note)?;
         let mut m: Marker = before.as_deref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
         m.rewrites.push(Entry { id: id.clone(), time: now_secs(), redactions: reds.to_vec() });
         let skip = m.rewrites.len().saturating_sub(KEEP);
@@ -629,6 +677,8 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         let msg = opts.message("Removed deleted chat messages from the history", super::history::Reason::Sync);
         c.extend(os(&["-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", &msg, "--only", "--", &spec]));
         repo.ok(&c)?;
+        note.marker = Some(repo.ok(&os(&["rev-parse", "HEAD"]))?.text());
+        write_recovery(&file, &note)?;
         #[cfg(test)]
         if tests_crash::take() {
             return Err(tests_crash::MESSAGE.into());
@@ -647,28 +697,51 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         return Err(tests_crash::MESSAGE.into()); // the process "died": nothing is cleaned up
     }
     if let Err(e) = attempt {
-        let _ = restore(repo, &rewritten);
-        let _ = std::fs::remove_file(&file);
-        match before {
-            Some(b) => {
-                let _ = crate::fsutil::write_atomic_in(&repo.vault, &marker, &b);
+        // every undo is checked (SYNC-123): what failed to go back is said, and the note for `recover` stays then
+        let mut failed: Vec<String> = vec![];
+        match restore(repo, &rewritten) {
+            Ok(()) => {
+                if let Err(u) = std::fs::remove_file(&file) {
+                    failed.push(format!("the note of the rewrite could not be removed: {u}"));
+                }
             }
-            None => {
-                let _ = std::fs::remove_file(&marker);
-            }
+            Err(u) => failed.push(format!("the branches could not be put back: {u}")),
         }
-        return Err(format!("{e} (nothing was changed: the history is as it was; the remote is as it is)"));
+        let marker_back = match before {
+            Some(b) => crate::fsutil::write_atomic_in(&repo.vault, &marker, &b),
+            None => match std::fs::remove_file(&marker) {
+                Err(u) if u.kind() != io::ErrorKind::NotFound => Err(u),
+                _ => Ok(()),
+            },
+        };
+        if let Err(u) = marker_back {
+            failed.push(format!("the marker file could not be put back: {u}"));
+        }
+        if failed.is_empty() {
+            return Err(format!("{e} (nothing was changed: the history is as it was; the remote is as it is)"));
+        }
+        return Err(format!("{e} (NOT undone completely: {}; the next sync tries to put the branches back)", failed.join("; ")));
     }
     let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
     let _ = std::fs::remove_file(&file);
-    collect(repo)?;
-    Ok(rewritten.commits)
+    collect(repo, &rewritten)?;
+    Ok((rewritten.commits, stashes_holding(repo, reds)?))
 }
 
 /// The refs before a synced rewrite, kept in the git directory until the rewrite is done or undone.
 #[derive(Default, Serialize, Deserialize)]
 struct Recovery {
     refs: Vec<(String, String)>,
+    /// (ref, commit) of the refs the rewrite moved, as it left them.
+    #[serde(default)]
+    moved: Vec<(String, String)>,
+    /// The commit of the marker, once it is made.
+    #[serde(default)]
+    marker: Option<String>,
+}
+
+fn write_recovery(file: &Path, note: &Recovery) -> Result<(), String> {
+    crate::fsutil::write_atomic(file, &serde_json::to_vec(note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", file.display()))
 }
 
 fn recovery_file(repo: &Repo) -> Result<PathBuf, String> {
@@ -683,12 +756,32 @@ pub fn recover(repo: &Repo) -> Result<bool, String> {
     let file = recovery_file(repo)?;
     let Ok(bytes) = crate::fsutil::read(&file) else { return Ok(false) };
     let note: Recovery = serde_json::from_slice(&bytes).unwrap_or_default();
-    restore(repo, &Rewritten { old_refs: note.refs, commits: 0 })?;
-    let at_head = repo.run(&os(&["cat-file", "-e", &format!("HEAD:{MARKER}")]))?.ok;
-    if at_head {
-        repo.ok(&os(&["checkout", "--quiet", "HEAD", "--", MARKER]))?;
-    } else {
-        let _ = std::fs::remove_file(repo.vault.join(MARKER));
+    // #1381: a ref goes back only while it stands where the purge left it (the rewritten branch, or the marker commit on top
+    // of it); a snapshot or a commit made since stays on the branch. A note from the instant before the refs moved has
+    // neither: nothing can have been made yet.
+    let early = note.moved.is_empty() && note.marker.is_none();
+    let mut skipped = false;
+    for (name, old) in &note.refs {
+        let cur = repo.run(&os(&["rev-parse", "--verify", "--quiet", name]))?;
+        let cur = cur.ok.then(|| cur.text());
+        if cur.as_deref() == Some(old.as_str()) {
+            continue;
+        }
+        let left_by_us = early || cur.as_ref().is_some_and(|c| note.marker.as_ref() == Some(c) || note.moved.iter().any(|(n, v)| n == name && v == c));
+        if left_by_us {
+            repo.ok(&os(&["update-ref", name, old]))?;
+        } else {
+            skipped = true;
+        }
+    }
+    let _ = repo.run(&os(&["reset", "--quiet"]));
+    if !skipped {
+        let at_head = repo.run(&os(&["cat-file", "-e", &format!("HEAD:{MARKER}")]))?.ok;
+        if at_head {
+            repo.ok(&os(&["checkout", "--quiet", "HEAD", "--", MARKER]))?;
+        } else {
+            let _ = std::fs::remove_file(repo.vault.join(MARKER));
+        }
     }
     let _ = std::fs::remove_file(&file);
     Ok(true)
@@ -758,20 +851,30 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
 /// what this device saw before the fetch (a rewrite makes new commits), and no commit of it may still hold the notes'
 /// text or the files of the redactions.
 fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, theirs: &str) -> Result<bool, String> {
-    if before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok)) {
-        return Ok(false);
-    }
+    let continuation = before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok));
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let s = scan(repo, &t, &[theirs.to_string()])?;
-    Ok(!s.commits.iter().any(|c| c.bad(&s.fixed)))
+    if s.commits.iter().any(|c| c.bad(&s.fixed)) {
+        return Ok(false);
+    }
+    if continuation {
+        // a plain continuation of what this device saw is no rewrite, unless this device still holds the text in commits of its own: a first try
+        // to take the rewrite in failed after the fetch, and `before` is the new tip now (SYNC-128). Without that the old history would be merged
+        // back and pushed.
+        let local = scan(repo, &t, &tips(&commit_refs(repo)?))?;
+        return Ok(local.commits.iter().any(|c| c.bad(&local.fixed)));
+    }
+    Ok(true)
 }
 
 /// A sync found the remote's `theirs`: if a device rewrote the history since this one last took it in (the marker
 /// [`MARKER`] names a rewrite this device has not applied), take the rewrite in. The text is scrubbed from the files
 /// first; if the histories diverged, the unsynced commits are rebased onto the rewritten branch (when that is not
-/// possible, the files are kept and committed on top, never dropped) and scrubbed; then the old objects are collected.
-/// `before` is the remote's commit before the fetch. True when a rewrite was taken in.
-pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>, theirs: &str) -> Result<bool, String> {
+/// possible, the history is only scrubbed and the sync's normal merge follows, #1378) and scrubbed; then the old objects are collected.
+/// `before` is the remote's commit before the fetch; an ignored file of the device that the rewritten branch has too is
+/// kept as a conflict copy first and listed in `adopted.kept` (SYNC-121); `adopted.stashes` counts the stashes that still hold
+/// the deleted text (SYNC-125). True when a rewrite was taken in.
+pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>, theirs: &str, adopted: &mut Adopted) -> Result<bool, String> {
     let marker = repo.run(&os(&["show", &format!("{theirs}:{MARKER}")]))?;
     if !marker.ok {
         return Ok(false);
@@ -792,6 +895,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     scrub_tree(&repo.vault, &reds).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
     let head = repo.run(&os(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))?;
     let diverged = head.ok && !repo.run(&os(&["merge-base", "--is-ancestor", &head.text(), theirs]))?.ok;
+    let mut rewritten = Rewritten { old_refs: vec![], commits: 0 };
     if diverged {
         // everything of this device is committed first (what is held back too), so a rebase has a clean tree
         let commit_all = |why: &str| -> Result<(), String> {
@@ -807,35 +911,106 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
             Ok(())
         };
         commit_all(&format!("Sync from {}: before taking in the rewritten history", opts.host))?;
+        adopted.kept.extend(super::incoming::new_pairs(&super::incoming::keep_clashing(&repo.git, &repo.vault, &opts.stamp, theirs)?));
         let local_commits = match before {
             Some(b) if repo.run(&os(&["merge-base", "--is-ancestor", b, "HEAD"]))?.ok => repo.ok(&os(&["rev-list", "--count", &format!("{b}..HEAD")]))?.text().parse::<usize>().unwrap_or(0),
             _ => usize::MAX,
         };
-        let mut rebased = false;
         if local_commits == 0 {
+            // SYNC-126: what another program wrote since the commit above is kept as a copy; the reset puts the commit's text over it
+            adopted.kept.extend(super::incoming::keep_edited(&repo.git, &repo.vault, &opts.stamp)?);
             repo.ok(&os(&["reset", "--hard", "--quiet", theirs]))?;
-            rebased = true;
         } else if let Some(b) = before.filter(|_| local_commits != usize::MAX) {
             let mut a = ident.clone();
             a.extend(os(&["rebase", "--quiet", "--onto", theirs, b]));
-            if repo.run(&a)?.ok {
-                rebased = true;
-            } else {
-                let _ = repo.run(&os(&["rebase", "--abort"]));
+            // SYNC-124: a note of our own, so a rebase that is cut off is recognised and undone by the next sync (`recover_rebase`)
+            let note = rebase_note(repo)?;
+            write_json(&note, &RebaseNote { orig: repo.ok(&os(&["rev-parse", "HEAD"]))?.text(), onto: theirs.to_string() })?;
+            if !repo.run(&a)?.ok {
+                // the undo is checked: a rewrite never runs in the middle of a rebase
+                let undo = repo.run(&os(&["rebase", "--abort"]))?;
+                if !undo.ok {
+                    return Err(format!("git could not undo a rebase of the sync ({}); the next sync tries again", undo.stderr));
+                }
             }
+            let _ = std::fs::remove_file(&note);
         }
-        if !rebased {
-            // the files are what counts: HEAD goes to the rewritten branch and the files are committed on top
-            repo.ok(&os(&["reset", "--mixed", "--quiet", theirs]))?;
-            commit_all(&format!("Sync from {}: local changes after taking in the rewritten history", opts.host))?;
-        }
-        rewrite(repo, &reds)?;
+        // #1378 (CHAT-449): with no common past (`before` is None) or commits that cannot be replayed, nothing is reset and
+        // nothing is committed on top of the remote's branch (that recorded every file of the others as deleted): the
+        // device's own history is only scrubbed of the text, here, so the merge that follows cannot bring it back, and
+        // the normal merge of the sync (conflict copies, no lost side) takes the rest in.
+        rewritten = rewrite(repo, &reds)?;
     }
     for e in &fresh {
         repo.ok(&os(&["config", "--add", APPLIED, &e.id]))?;
     }
     if diverged {
-        collect(repo)?;
+        collect(repo, &rewritten)?;
     }
+    adopted.stashes = stashes_holding(repo, &reds)?;
     Ok(true)
+}
+
+/// The refs a rebase of `adopt` started from, in the git folder while it runs (SYNC-124).
+#[derive(Serialize, Deserialize)]
+struct RebaseNote {
+    orig: String,
+    onto: String,
+}
+
+fn rebase_note(repo: &Repo) -> Result<PathBuf, String> {
+    Ok(repo.vault.join(repo.ok(&os(&["rev-parse", "--git-path", "shale-rebase.json"]))?.text()))
+}
+
+fn write_json(path: &Path, note: &RebaseNote) -> Result<(), String> {
+    crate::fsutil::write_atomic(path, &serde_json::to_vec(note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// A rebase of `adopt` that was cut off (the program ended in the middle of it) is undone: what the person may have written since is kept first
+/// (`incoming::save_edits`: copies on disk, text with markers in the git folder, all checked), then the tree goes back to the commit the rebase
+/// started from and the rebase is aborted (both checked). Without a rebase in progress the note is simply stale. The tree lock is taken here.
+pub fn recover_rebase(repo: &Repo, stamp: &str, tree: &TreeLock) -> Result<super::incoming::Saved, String> {
+    let path = rebase_note(repo)?;
+    let Ok(bytes) = crate::fsutil::read(&path) else { return Ok(Default::default()) };
+    let Ok(note) = serde_json::from_slice::<RebaseNote>(&bytes) else {
+        let _ = std::fs::remove_file(&path);
+        return Ok(Default::default());
+    };
+    // a rebase that is going on is ours only when its `onto` and `orig-head` are those of our note; else it is the person's, and is left alone
+    let mut going = false;
+    let mut ours = false;
+    for d in ["rebase-merge", "rebase-apply"] {
+        let dir = repo.vault.join(repo.ok(&os(&["rev-parse", "--git-path", d]))?.text());
+        if !dir.exists() {
+            continue;
+        }
+        going = true;
+        let read = |f: &str| crate::fsutil::read_to_string(dir.join(f)).map(|t| t.trim().to_string()).unwrap_or_default();
+        ours |= read("onto") == note.onto && read("orig-head") == note.orig;
+    }
+    if !going || !ours {
+        let _ = std::fs::remove_file(&path);
+        return Ok(Default::default());
+    }
+    let _tree = tree.hold();
+    let saved = super::incoming::save_edits(&repo.git, &repo.vault, stamp, &[note.orig.as_str(), note.onto.as_str()], None)?;
+    let reset = repo.run(&os(&["reset", "--hard", "--quiet", &note.orig]))?;
+    if !reset.ok {
+        return Err(format!("a rebase of the sync was cut off and git could not reset the files: {}; your texts are kept as copies", reset.stderr));
+    }
+    let undo = repo.run(&os(&["rebase", "--abort"]))?;
+    if !undo.ok {
+        return Err(format!("a rebase of the sync was cut off and git could not undo it: {}; run `git rebase --abort` in the vault folder", undo.stderr));
+    }
+    let _ = std::fs::remove_file(&path);
+    Ok(saved)
+}
+
+/// What taking in a rewrite left to tell the sync.
+#[derive(Debug, Default)]
+pub struct Adopted {
+    /// (file, copy) of the ignored files of this device that the rewritten branch would have replaced (SYNC-121).
+    pub kept: Vec<(PathBuf, PathBuf)>,
+    /// Stashes that still hold the deleted text (SYNC-125).
+    pub stashes: usize,
 }

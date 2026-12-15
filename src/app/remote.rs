@@ -314,11 +314,11 @@ impl ShaleApp {
     }
 
     /// The window's sync ended: whoever waited for it gets its report (called where the sync is collected).
-    pub(crate) fn remote_sync_done(&mut self, result: &Result<crate::gitsync::Report, String>) {
+    pub(crate) fn remote_sync_done(&mut self, result: &Result<crate::gitsync::Report, crate::gitsync::SyncFailure>) {
         for (vault, call) in std::mem::take(&mut self.remote.syncing) {
             call.done(match result {
                 Ok(report) => Ok(crate::gitsync::action::outcome_of_report(&vault, report)),
-                Err(e) => Err(Failure::failed(e.clone())),
+                Err(f) => Err(Failure::failed(f.error.clone())),
             });
         }
     }
