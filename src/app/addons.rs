@@ -152,6 +152,15 @@ impl ShaleApp {
         }
     }
 
+    /// At the start: a profile with Matrix accounts gets the Matrix add-on switched on, once (#1359, EXT-174: `chat::migrate::enable_once`). Saved when it changed.
+    pub(crate) fn migrate_matrix(&mut self) {
+        let Some(data) = crate::userdirs::data_dir() else { return };
+        let installed = self.addons_app.is_installed(crate::extension::chat::MATRIX);
+        if crate::extension::chat::migrate::enable_once(&mut self.cfg, &data, installed) {
+            self.save_config();
+        }
+    }
+
     /// `--view zammad-settings` (a screenshot run only): the page of the Zammad add-on, switched on, with a made-up account with two
     /// queries, as the page lists the accounts of an add-on (EXT-104, EXT-232).
     pub(crate) fn show_zammad_demo(&mut self) {
@@ -224,6 +233,7 @@ impl ShaleApp {
     /// records that it uses it (EXT-088). A start that is refused says why and records nothing.
     pub(crate) fn addon_start(&mut self, ctx: &Context, id: &str) -> Result<(), String> {
         self.addons_claims(true);
+        self.addons_app.allow_start(id);
         self.addons_app.start(id, &self.cfg.enabled_addons, &waker_of(ctx))?;
         if self.vault.is_some() && requires::record(&mut self.vdata.settings, id) {
             self.save_config();
@@ -238,6 +248,7 @@ impl ShaleApp {
                 let list = &mut self.cfg.enabled_addons;
                 let was = list.contains(&id);
                 if on && !was {
+                    self.addons_app.allow_start(&id);
                     list.push(id);
                     list.sort();
                 } else if !on && was {
@@ -257,7 +268,7 @@ impl ShaleApp {
                 false
             }
             Action::Stop(id) => {
-                self.addons_app.stop(&id);
+                self.addons_app.stop_by_person(&id);
                 false
             }
             Action::Retry(id) => {
