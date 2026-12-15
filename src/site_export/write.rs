@@ -92,8 +92,12 @@ fn make_tree(export: &Export, work: &Path) -> Result<(), String> {
         }
     }
     let files: Vec<&str> = export.files.iter().map(|f| f.path.as_str()).collect();
-    let manifest = format!("{}\n", serde_json::to_string_pretty(&json!({"version": 1, "files": files})).unwrap_or_default());
-    crate::fsutil::write_atomic(&work.join(MANIFEST), manifest.as_bytes()).map_err(|e| io_error("write", &work.join(MANIFEST), e))
+    crate::fsutil::write_atomic(&work.join(MANIFEST), manifest_text(&files).as_bytes()).map_err(|e| io_error("write", &work.join(MANIFEST), e))
+}
+
+/// The text of a manifest that lists `files`.
+fn manifest_text(files: &[&str]) -> String {
+    format!("{}\n", serde_json::to_string_pretty(&json!({"version": 1, "files": files})).unwrap_or_default())
 }
 
 /// The finished tree into `out`: its files replace those of the earlier export, the files of the
@@ -103,6 +107,12 @@ fn move_in(export: &Export, work: &Path, out: &Path, earlier: &BTreeSet<String>)
         return crate::fsutil::rename_noreplace(work, out).map_err(|e| io_error("move the site to", out, e));
     }
     let mut paths: Vec<&str> = export.files.iter().map(|f| f.path.as_str()).collect();
+    // the manifest first names the old and the new files (#1391, DATA-018): the files are moved one by one, and after a failure
+    // in the middle the next export must find its own files in the manifest, not refuse them as foreign; the final
+    // manifest, which names only the new files, comes last
+    let both: Vec<&str> = earlier.iter().map(String::as_str).chain(paths.iter().copied()).collect::<BTreeSet<&str>>().into_iter().collect();
+    let first = out.join(MANIFEST);
+    crate::fsutil::write_atomic(&first, manifest_text(&both).as_bytes()).map_err(|e| io_error("write", &first, e))?;
     paths.push(MANIFEST);
     for path in &paths {
         let target = out.join(path);
@@ -124,6 +134,32 @@ fn move_in(export: &Export, work: &Path, out: &Path, earlier: &BTreeSet<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::site_export::plan::OutFile;
+
+    fn export_of(files: &[(&str, &str)]) -> Export {
+        Export { files: files.iter().map(|(p, t)| OutFile { path: (*p).to_string(), content: Content::Text((*t).to_string()) }).collect(), notes: vec![], media: vec![], links: 0, plain: 0, warnings: vec![], empty_because: None }
+    }
+
+    // spec: DATA-018
+    #[test]
+    fn data_018_after_a_failure_in_the_middle_of_the_move_the_next_export_finds_its_own_files_in_the_manifest() {
+        let d = test_dir::TestDir::new("site-move-fails");
+        let out = d.join("site");
+        write(&export_of(&[("old.html", "1")]), &out).unwrap();
+        // the second export fails after `new.html` is in: a file stands where its folder `sub` is to be made
+        fs::write(out.join("sub"), "not a folder").unwrap();
+        let second = export_of(&[("new.html", "2"), ("sub/page.html", "3")]);
+        assert!(write(&second, &out).is_err());
+        assert_eq!(fs::read_to_string(out.join("new.html")).unwrap(), "2", "the file that was moved in before the failure is there");
+        // the person clears the way; the same export must not take its own `new.html` for a foreign file
+        fs::remove_file(out.join("sub")).unwrap();
+        write(&second, &out).unwrap();
+        assert_eq!(fs::read_to_string(out.join("sub").join("page.html")).unwrap(), "3");
+        assert!(!out.join("old.html").exists(), "the file of the first export that the last one does not have is gone");
+        let manifest = fs::read_to_string(out.join(MANIFEST)).unwrap();
+        assert!(manifest.contains("new.html") && manifest.contains("sub/page.html") && !manifest.contains("old.html"), "{manifest}");
+    }
 
     // spec: SEC-049
     #[test]

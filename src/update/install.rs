@@ -147,6 +147,28 @@ fn remove_any(path: &Path) -> Result<(), String> {
     }
 }
 
+/// The new folder `new` in the place of `to` (#1391, DATA-018): the old folder is first moved aside, never removed, and put back when `put`
+/// cannot move the new one in; only when the new one is in place is the old one removed. A failure at any point leaves a complete
+/// folder at `to`.
+pub(super) fn put_dir(new: &Path, to: &Path, put: impl FnOnce(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    let aside = sibling(to, ".old");
+    remove_any(&aside)?;
+    let moved = match std::fs::symlink_metadata(to) {
+        Ok(_) => {
+            crate::fsutil::rename_replace(to, &aside).map_err(|e| io_err("could not move the old folder aside:", to, e))?;
+            true
+        }
+        Err(_) => false,
+    };
+    if let Err(e) = put(new, to) {
+        if moved {
+            let _ = crate::fsutil::rename_replace(&aside, to);
+        }
+        return Err(io_err("could not put the new folder in place:", to, e));
+    }
+    remove_any(&aside)
+}
+
 fn run_op(op: &Op, cancel: &AtomicBool) -> Result<(), String> {
     match op {
         Op::CopyFile { from, to } => {
@@ -187,8 +209,7 @@ fn run_op(op: &Op, cancel: &AtomicBool) -> Result<(), String> {
             remove_any(&tmp)?;
             std::fs::create_dir(&tmp).map_err(|e| io_err("could not make", &tmp, e))?;
             archive::copy_folder(from, &tmp)?;
-            remove_any(to)?;
-            crate::fsutil::rename_replace(&tmp, to).map_err(|e| io_err("could not put the new folder in place:", to, e))
+            put_dir(&tmp, to, crate::fsutil::rename_replace)
         }
         Op::Swap { new, current, old, keep_old } => {
             crate::fsutil::rename_replace(current, old).map_err(|e| io_err("could not move the old version aside:", current, e))?;

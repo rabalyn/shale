@@ -617,6 +617,29 @@ fn upd_014_a_folder_that_cannot_be_copied_leaves_the_old_folder_and_a_folder_in_
     assert_eq!(std::fs::read(d.join("locked/to/old")).unwrap(), b"old", "the old folder is still there");
 }
 
+// spec: DATA-018
+#[test]
+fn data_018_a_folder_that_cannot_be_put_in_place_is_replaced_by_nothing_the_old_one_is_back() {
+    let d = temp("put-dir-fails");
+    std::fs::create_dir_all(d.join("new")).unwrap();
+    std::fs::write(d.join("new/file"), b"new").unwrap();
+    std::fs::create_dir_all(d.join("to")).unwrap();
+    std::fs::write(d.join("to/old"), b"old").unwrap();
+    let e = put_dir(&d.join("new"), &d.join("to"), |_, to| {
+        // at this moment the old folder is aside and the place is free; the move of the new one fails
+        assert!(!to.exists());
+        Err(std::io::Error::other("the disk went away"))
+    })
+    .unwrap_err();
+    assert!(e.contains("could not put the new folder in place") && e.contains("the disk went away"), "{e}");
+    assert_eq!(std::fs::read(d.join("to/old")).unwrap(), b"old", "the old folder is back, complete");
+    assert!(!d.join("to.old").exists(), "and nothing is left aside");
+    // and when it works, the new folder is there and the old one is gone
+    put_dir(&d.join("new"), &d.join("to"), crate::fsutil::rename_replace).unwrap();
+    assert_eq!(std::fs::read(d.join("to/file")).unwrap(), b"new");
+    assert!(!d.join("to/old").exists() && !d.join("to.old").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn upd_016_a_swap_without_a_current_version_fails_in_words_and_changes_nothing() {
