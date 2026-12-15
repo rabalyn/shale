@@ -179,7 +179,11 @@ impl ShaleApp {
     /// Starts a task: a review of `keys` (`review`), or only the hashes of the plan with the marks of `mark` in memory.
     fn spawn(&mut self, ui: &mut ReviewUi, keys: Vec<String>, mark: Vec<String>, review: bool) {
         let fail = |ui: &mut ReviewUi, why: String| {
-            ui.problem = Some(why);
+            if review {
+                ui.window.review_failed(why);
+            } else {
+                ui.problem = Some(why);
+            }
             if !review {
                 ui.stage = Stage::Shown;
                 ui.go = None;
@@ -225,6 +229,7 @@ impl ShaleApp {
         );
         match job {
             Some(job) => ui.task = Some((asked, job)),
+            None if review => ui.window.review_failed("another review is running".into()),
             None => ui.problem = Some("another review is running".into()),
         }
         if ui.task.is_none() && !review {

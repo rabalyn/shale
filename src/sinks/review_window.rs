@@ -209,6 +209,14 @@ impl Window {
         self.failed.as_deref()
     }
 
+    /// A review could not even be started (the add-on cannot be launched, no data folder): the window says so and does not ask again (XWIKI-186).
+    pub fn review_failed(&mut self, why: String) {
+        self.in_flight = None;
+        self.failed = Some(why);
+        self.answer = None;
+        self.overwrite.clear();
+    }
+
     /// A review ended. One for another set than the one asked now is dropped (its keys differ from the current ones, or the person ticked since): `true` when it
     /// was taken. `hashes` are those of the plan it was made from.
     pub fn review_arrived(&mut self, keys: &[String], reviewed: Reviewed, hashes: BTreeMap<String, String>, src: &dyn LinkSource) -> bool {

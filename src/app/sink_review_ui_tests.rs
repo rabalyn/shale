@@ -1,0 +1,110 @@
+//! The window before a push of a sink in the app (XWIKI-179, XWIKI-181, XWIKI-186, XWIKI-189), headless: it opens for a link that would be plain text, and Cancel and
+//! Escape leave the vault, the sinks' results and the push exactly as they were. The review runs the real add-on in process against an address that nothing listens on, so
+//! it fails and the window says so.
+
+use crate::addon_xwiki::kit::{addons_in, ADDON};
+use crate::app::{Options, ShaleApp};
+use crate::ui_test_support::{poll_until, Headless};
+use eframe::egui::{vec2, Event, Key, Modifiers, PointerButton};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+const SETTINGS: &str = "{\"version\": 1, \"sinks\": {\"xwiki\": {\"push\": {\"enabled\": true, \"url\": \"http://127.0.0.1:1\", \"login\": \"cookie\", \"home\": \"Wiki\", \"rules\": {\"all_notes\": true}}}}}";
+
+const FILES: &[(&str, &str)] = &[("Wiki/Edited.md", "# Edited\n\nsee [[Outside]]\n"), ("Outside.md", "# Outside\n\nnot in the home folder\n")];
+
+fn window(tag: &str) -> (test_dir::TestDir, ShaleApp, Headless, PathBuf) {
+    let d = test_dir::TestDir::new(tag);
+    let root = d.join("vault");
+    std::fs::create_dir_all(root.join(".shale")).unwrap();
+    std::fs::write(root.join(".shale").join("settings.json"), SETTINGS).unwrap();
+    for (rel, text) in FILES {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(root.clone()), view: None, keys: None }, false);
+    app.addons_app = addons_in(&d).0;
+    app.cfg.enabled_addons = vec![ADDON.to_string()];
+    app.sink_marks.clock = Some(0.0);
+    let mut hl = Headless::new();
+    hl.set_size(vec2(1500.0, 1200.0));
+    hl.settle(&mut app);
+    poll_until("the marks of the file list", || {
+        hl.frame(&mut app, vec![]);
+        !app.tree.marks.is_empty()
+    });
+    hl.settle(&mut app);
+    (d, app, hl, root)
+}
+
+/// Every file of the vault by path and bytes: what Cancel must leave as it was.
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, root, out);
+            } else if !p.starts_with(root.join(".shale").join("sinks")) {
+                out.insert(p.strip_prefix(root).unwrap().to_path_buf(), std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+fn painted(hl: &Headless, part: &str) -> bool {
+    hl.text.iter().any(|(t, _)| t.contains(part))
+}
+
+fn click(app: &mut ShaleApp, hl: &mut Headless, what: &str) {
+    let found = hl.text.iter().rev().find(|(t, _)| t == what).map(|(_, p)| *p + vec2(6.0, 6.0));
+    hl.click(app, found.unwrap_or_else(|| panic!("{what:?} is not painted: {:?}", hl.text)), PointerButton::Primary);
+    hl.frames(app, 4);
+}
+
+fn opened(app: &mut ShaleApp, hl: &mut Headless) {
+    app.open(Path::new("Wiki/Edited.md"), false);
+    hl.settle(app);
+    hl.frames(app, 4);
+    click(app, hl, "Publish this note");
+    poll_until("the window before publishing", || {
+        hl.frame(app, vec![]);
+        painted(hl, "Before publishing")
+    });
+}
+
+// spec: XWIKI-179, XWIKI-181, XWIKI-186, XWIKI-189
+#[test]
+fn xwiki_179_a_link_that_would_be_plain_text_opens_the_window_and_the_failed_review_says_so_and_offers_no_overwrite() {
+    let (_d, mut app, mut hl, _root) = window("sink-review-opens");
+    opened(&mut app, &mut hl);
+    assert!(painted(&hl, "published as plain text, without a link"), "{:?}", hl.text);
+    assert!(painted(&hl, "The review could not be made"), "{:?}", hl.text);
+    assert!(!painted(&hl, "Overwrite "), "no overwrite is offered without a review: {:?}", hl.text);
+    assert!(painted(&hl, "Publish 1 page") && painted(&hl, "Cancel"));
+    assert!(app.addons_app.sinks.pushing("xwiki/push").is_none(), "nothing is pushed until the person says so");
+}
+
+// spec: XWIKI-179, XWIKI-189
+#[test]
+fn xwiki_179_cancel_and_escape_leave_the_vault_the_results_and_the_push_as_they_were() {
+    for how in ["Cancel", "Escape"] {
+        let (_d, mut app, mut hl, root) = window(&format!("sink-review-{how}"));
+        let before = files(&root);
+        opened(&mut app, &mut hl);
+        if how == "Cancel" {
+            click(&mut app, &mut hl, "Cancel");
+        } else {
+            for pressed in [true, false] {
+                hl.frame(&mut app, vec![Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE }]);
+            }
+            hl.frames(&mut app, 4);
+        }
+        assert!(app.sink_marks.review.is_none(), "{how}: the window is gone");
+        assert_eq!(files(&root), before, "{how}: not a note, not a setting, not a mark was written");
+        assert!(app.addons_app.sinks.pushing("xwiki/push").is_none() && app.addons_app.sinks.last.is_empty(), "{how}: no push was started");
+    }
+}
