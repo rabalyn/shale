@@ -1,6 +1,6 @@
 # ADR-0082: The shape catalogue: shapes are data in sets of files that Shale loads, shows and searches
 
-- **Status**: Accepted (2026-12-15, the owner, on #1354 / #1427): the design; decided while writing and still to be confirmed by the owner: that Shale loads the sets (decision 1), the lists of port kinds and roles and the fit rule (decision 4), the limits (decision 9)
+- **Status**: Accepted (2026-12-15, the owner, on #1354 / #1427), with the points decided while writing: that Shale loads the sets (decision 1), the lists of port kinds and roles and the fit rule (decision 4), the limits (decision 9)
 - **Date**: 2026-12-15
 - **Specs**: SHAPE-001 to SHAPE-028 ([`docs/spec/shapes.md`](../spec/shapes.md)); EXT-127 ([`docs/spec/addon-api.md`](../spec/addon-api.md)) is the precedent; DRAW-001, DRAW-003, DRAW-009 ([`docs/spec/features.md`](../spec/features.md))
 - **Issues**: #1427 (this decision), #1354 (the epic), #1426 (groups in the Excalidraw editor), #1356 (the format-neutral drawing canvas), #1118 (size goal)
