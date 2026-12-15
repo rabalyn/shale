@@ -36,6 +36,10 @@ fn xwiki_041_an_attachment_appears_whole_never_replaces_a_file_and_a_failed_copy
     // a copy that cannot be read leaves no file and no part of one
     assert!(write_attachment(&page, input, "9.bin", "gone.png").is_err());
     assert!(write_attachment(&page, input, "../1.bin", "gone.png").is_err(), "a name that is no plain name of the input folder");
+    // a copy that fails after it has begun (the copy is a folder, which opens but cannot be read) leaves no part of a file either
+    fs::create_dir(std::path::Path::new(input).join("adir")).unwrap();
+    assert!(write_attachment(&page, input, "adir", "half.png").is_err());
+    assert!(!page.join("half.png").exists(), "no part of an attachment");
     // (the target is a folder: the copy cannot be made, and the folder is as it was)
     fs::create_dir(page.join("folder")).unwrap();
     assert!(write_attachment(&page, input, "1.bin", "folder").is_err());
