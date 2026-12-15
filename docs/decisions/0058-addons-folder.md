@@ -112,10 +112,26 @@ capture time (CLIP-012; the `YYYY-MM-DD <title>` name stays), and the pictures g
 name, the re-encoding and the dedupe of the same picture twice stay, now per clip folder instead of
 vault-wide). The clip target (CLIP-057) is a vault and a folder **relative to its addons folder**.
 
-### 5. Moving existing vaults, once, automatically (owner decision, 2026-11-30)
+### 5. Moving existing vaults, once, automatically (owner decision, 2026-11-30), after a question (owner decision, 2026-12-15)
 
 On the first start of the version that brings this, **per vault**, Shale finds the source folders
-outside the addons folder and moves them into the layout:
+outside the addons folder and moves them into the layout.
+
+**Shale asks before the first move in a folder it does not know** (owner decision, 2026-12-15, #1389: "yes,
+ask before the first move in an unknown folder"; this changes "at once, without asking" of the 2026-11-30 decision for the first move;
+the vault is moved automatically from then on). A folder is unknown while **this device has no recorded
+yes for the vault**. The yes is kept in Shale's own settings of this device, by the resolved path of the vault
+(`known_vaults::canonical`), and **never in the vault**: a folder that comes from elsewhere can bring its own `.shale/` with the
+marker (6.) and a journal (4.). Neither is a yes, and being in the list of known vaults is none either. With nothing to move and no journal Shale asks
+nothing; with a recorded yes it moves as below, also at every later start and for an interrupted move. **A journal without a recorded yes is not a
+confirmed move:** Shale asks, and reads, repairs and removes nothing of it (not even a partial copy) before the yes. The question
+shows the folder with its full path, how many notes and files move from which folder to which, and how many notes get their links
+rewritten (counted in the background, reading only); its buttons are Move and Not now. The yes is saved before the first change, and when it cannot
+be saved nothing moves and the person is told. Not now changes nothing, and Shale asks again at the next start, not again in
+this session; Move now in Settings → Vault stays, and its click is the yes. Until the answer, and after Not now, the sources and the add-ons write
+nothing into the vault and say why (`sources_blocked()`), proposals wait, and no add-on matching of contacts starts; this holds from the first
+frame on, so a folder that was not looked at yet blocks as well. A sync of the vault runs as usual unless a journal is there. The command
+line never moves: only the window (`app/addons_move.rs`) runs the move, and a test scans for it. The steps:
 
 1. **Finding**: from the settings (the one function that names the source folders, shared with #891 and
    #878), and by type (`chat-*`, `type: email`, a note with the mark `imported:` (IMP-076), `social-post`; never by the Import dialog's last folder, which is the person's own, #913)
@@ -140,7 +156,8 @@ outside the addons folder and moves them into the layout:
    a second device sees a rename, not a delete and a new tree.
 6. **Once**: the done state is a per-vault marker (`addons-moved` with a version in the vault's
    settings, so a second device of the same synced vault finds the files moved already and does
-   nothing). The move happens **at once**, without waiting for other devices. A Shale that knows the
+   nothing). The move happens **at once after the yes**, without waiting for other devices. The marker is information about the files, **not a
+   yes** (a copied folder can carry it). A Shale that knows the
    marker, on a device that did not move itself, **warns "update Shale" and stops writing into the
    sources** until the device runs the new version. **An older Shale cannot know the marker, so it may
    recreate the old source folders (and write new items there) until it updates.** For the released
