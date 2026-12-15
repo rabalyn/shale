@@ -1,7 +1,7 @@
 //! EXT-141 (the tests of the add-on moved with its code), XWIKI-010, XWIKI-012, XWIKI-013, XWIKI-020, XWIKI-047 to XWIKI-050, XWIKI-058, XWIKI-062 to XWIKI-066: the REST calls as `http/request`s of the host,
 //! against the pretend XWiki of `fake_host.rs`. What the helper sends is read from the host's record, never from a clock.
 
-use crate::client::{attachments_of, edit_right_of, history_of, pages_found, remote_of, Client, Kind, Put, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
+use crate::client::{attachments_of, edit_right_of, history_of, pages_found, remote_of, Client, Here, Kind, Put, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
 use crate::config::{Config, Home, Login};
 use crate::fake_host::{FakeHost, SERVER, TOKEN};
 use crate::names::PageRef;
@@ -307,4 +307,35 @@ fn xwiki_003_a_history_entry_without_a_version_is_kept_with_an_empty_one_and_exp
     assert_eq!((list[1].version.as_str(), list[1].modifier.as_str()), ("", "XWiki.colleague"));
     assert!(!crate::push::explained_by_us("1.1", Some(&list[..]), 3, Some("XWiki.me")), "the entry that could be an edit of another explains nothing");
     assert!(crate::push::explained_by_us("1.1", Some(&[list[0].clone(), list[2].clone()][..]), 1, Some("XWiki.me")), "the opposite: without it, our own version is explained");
+}
+
+// spec: XWIKI-141, XWIKI-064, XWIKI-171, #1413
+#[test]
+fn xwiki_141_a_name_the_listing_lacks_is_asked_for_itself_and_only_404_says_it_is_gone() {
+    let (_d, mut h) = host("xwiki-client-named");
+    h.xwiki.put_page("Docs.Note", "T", "x", (1, 1), "a");
+    {
+        let p = h.xwiki.pages.get_mut("Docs.Note").unwrap();
+        p.attachments.insert("a.png".into(), Default::default());
+        p.attachments.insert("b.png".into(), Default::default());
+    }
+    let mut c = client(Login::Basic);
+    // a visible page: the listing has both, and no request for a file itself is made
+    let found = c.attachments_named(&mut h, &page(), &["a.png", "b.png", "c.png"]).unwrap();
+    assert_eq!(found, [("a.png".to_string(), Here::Listed("1.0".into())), ("b.png".to_string(), Here::Listed("1.0".into())), ("c.png".to_string(), Here::Gone)]);
+    let asks = |h: &FakeHost| h.seen().into_iter().filter(|r| r.ends_with("/attachments/c.png") || r.ends_with("/attachments/a.png")).collect::<Vec<_>>();
+    assert_eq!(asks(&h).len(), 1, "only the name the listing lacks was asked for: {:?}", h.seen());
+    // a hidden page lists nothing: each file is there (200), the one that is not answers 404
+    h.xwiki.pages.get_mut("Docs.Note").unwrap().hidden = true;
+    let found = c.attachments_named(&mut h, &page(), &["a.png", "c.png"]).unwrap();
+    assert_eq!(found, [("a.png".to_string(), Here::Unlisted), ("c.png".to_string(), Here::Gone)]);
+    // any other answer proves nothing: neither there nor missing
+    // (a server that is too busy stops the call: that is no answer about the file)
+    h.xwiki.attachment_get_status = Some(503);
+    assert_eq!(c.attachments_named(&mut h, &page(), &["a.png"]).unwrap_err().kind, Kind::Server);
+    h.xwiki.attachment_get_status = Some(500);
+    let found = c.attachments_named(&mut h, &page(), &["a.png"]).unwrap();
+    assert!(matches!(found.as_slice(), [(_, Here::Unclear(why))] if why.contains("500")), "{found:?}");
+    // the page is marked hidden in what the server says of it
+    assert!(c.page(&mut h, &page()).unwrap().unwrap().hidden);
 }

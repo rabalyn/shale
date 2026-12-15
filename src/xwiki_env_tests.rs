@@ -15,6 +15,7 @@
 mod cookie;
 mod editor;
 mod export;
+mod hidden;
 mod recorder;
 
 use crate::actions::sink::publish_with;

@@ -74,6 +74,8 @@ pub struct Remote {
     pub title: Option<String>,
     pub content: Option<String>,
     pub syntax: Option<String>,
+    /// the page is marked hidden: the listing of its attachments is empty although the files are there (#1413)
+    pub hidden: bool,
 }
 
 /// One version of a page in its history: its number and who made it.
@@ -88,6 +90,20 @@ pub struct Revision {
 pub struct RemoteAttachment {
     pub name: String,
     pub version: String,
+}
+
+/// What the server says of one attachment asked for by its name (XWIKI-141, #1413). The listing of a hidden page is empty although every file is there, so a
+/// name the listing lacks is asked for singly, and only a `404` for the file itself says that it is missing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Here {
+    /// in the listing, with its version
+    Listed(String),
+    /// not in the listing, but the request for the file itself is answered 200: it is there, and what version it has is not known
+    Unlisted,
+    /// the request for the file itself is answered 404
+    Gone,
+    /// the file could not be asked for (another answer, or one that could not be read): it is neither known to be there nor to be missing
+    Unclear(String),
 }
 
 /// What the server says of the target page (XWIKI-058).
@@ -451,6 +467,37 @@ impl Client {
         }
     }
 
+    /// Each of `names` as the server has it (XWIKI-141, #1413): its version when the listing has it; else the file itself is asked for, because the listing of
+    /// a hidden page is empty although the files are there: 200 is [`Here::Unlisted`], 404 is [`Here::Gone`] (the only proof that it is missing), anything
+    /// else is [`Here::Unclear`]. A listing that fails is the error of the listing; a login or server problem of a single request ends the call.
+    pub fn attachments_named(&mut self, host: &mut dyn Host, page: &PageRef, names: &[&str]) -> Result<Vec<(String, Here)>, Error> {
+        let list = self.attachments(host, page)?;
+        let mut out = Vec::new();
+        for name in names {
+            let here = match list.iter().find(|a| a.name == *name) {
+                Some(a) => Here::Listed(a.version.clone()),
+                None => self.asked_for(host, page, name)?,
+            };
+            out.push(((*name).to_string(), here));
+        }
+        Ok(out)
+    }
+
+    /// `GET` of the file itself, `…/attachments/{name}`: the answer is the file, up to the size of an attachment.
+    fn asked_for(&mut self, host: &mut dyn Host, page: &PageRef, name: &str) -> Result<Here, Error> {
+        let url = self.attachment_url(page, name);
+        self.max_answer = MAX_ATTACHMENT + 1;
+        let got = self.send(host, "GET", &url, &[], &Body::None);
+        self.max_answer = MAX_ANSWER;
+        match got {
+            Ok(r) if r.status == 200 => Ok(Here::Unlisted),
+            Ok(r) if r.status == 404 => Ok(Here::Gone),
+            Ok(r) => Ok(Here::Unclear(format!("the server answered with status {}", r.status))),
+            Err(e) if e.kind == Kind::Page => Ok(Here::Unclear(e.message)),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Delete the attachment `name` of the page (XWIKI-063): `DELETE …/pages/WebHome/attachments/{name}`, no body, the form token of a cookie
     /// login (XWIKI-049). The only `DELETE` the add-on sends, and only to an attachment address (XWIKI-004, EXT-142). 204 (or 200) deleted it, 404
     /// says it is gone already. A refusal (401 of a signed-in user as the stock 18.4.8 answers, or 403: the person has no right to delete) is an
@@ -585,7 +632,8 @@ pub fn remote_of(text: &str) -> Result<Remote, Error> {
     let version = field("version").filter(|v| !v.is_empty()).ok_or_else(|| err(Kind::Page, "the answer of the server has no version"))?;
     // the text of an element as it is, not trimmed: it is compared with what Shale would send (XWIKI-166)
     let raw = |tag: &str| doc.root_element().children().find(|n| n.has_tag_name(tag)).map(|n| n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>());
-    Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default(), title: raw("title"), content: raw("content"), syntax: raw("syntax").map(|s| s.trim().to_string()) })
+    let hidden = field("hidden").is_some_and(|h| h.eq_ignore_ascii_case("true"));
+    Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default(), title: raw("title"), content: raw("content"), syntax: raw("syntax").map(|s| s.trim().to_string()), hidden })
 }
 
 /// The versions an answer of `…/history` lists (`historySummary`), with who made each. An entry without a version is kept with an empty one, so that it

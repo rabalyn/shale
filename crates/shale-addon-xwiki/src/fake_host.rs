@@ -34,6 +34,8 @@ pub struct FakePage {
     pub history: Vec<(String, String)>,
     /// the syntax the server says the page has; none is `xwiki/2.1`, what a put of the add-on sets
     pub syntax: Option<String>,
+    /// the page is marked hidden: its `…/attachments` listing is empty although the files are there, and a request for each file is answered (#1413, measured on 18.4.8)
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -91,6 +93,8 @@ pub struct FakeXwiki {
     pub colleague_after_upload: Option<String>,
     /// a colleague edits this page directly after the next put of the page, after the answer of that put was made
     pub colleague_after_put: Option<String>,
+    /// a request for a single attachment (`…/attachments/{name}`) is answered with this status instead of the file or 404
+    pub attachment_get_status: Option<u16>,
 }
 
 impl Default for FakeXwiki {
@@ -110,6 +114,7 @@ impl Default for FakeXwiki {
             colleague_before_upload: None,
             colleague_after_upload: None,
             colleague_after_put: None,
+            attachment_get_status: None,
         }
     }
 }
@@ -154,6 +159,7 @@ impl FakeXwiki {
                 attachments: BTreeMap::new(),
                 history: vec![(format!("{}.{}", version.0, version.1), author.into())],
                 syntax: None,
+                hidden: false,
             },
         );
     }
@@ -162,10 +168,11 @@ impl FakeXwiki {
         let content = p.content.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let title = p.title.replace('&', "&amp;").replace('<', "&lt;");
         format!(
-            "<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified><syntax>{}</syntax><content>{content}</content></page>",
+            "<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified><syntax>{}</syntax><hidden>{}</hidden><content>{content}</content></page>",
             p.version(),
             p.author,
-            p.syntax.as_deref().unwrap_or("xwiki/2.1")
+            p.syntax.as_deref().unwrap_or("xwiki/2.1"),
+            p.hidden
         )
     }
 
@@ -282,9 +289,17 @@ impl FakeXwiki {
             ("GET", [a]) if a.as_str() == "attachments" => match self.pages.get(reference) {
                 None => response(404, vec![], ""),
                 Some(p) => {
-                    let list: String = p.attachments.iter().map(|(n, a)| format!("<attachment><name>{n}</name><version>1.{}</version></attachment>", a.minor)).collect();
+                    // a hidden page lists none (#1413)
+                    let shown = p.attachments.iter().filter(|_| !p.hidden);
+                    let list: String = shown.map(|(n, a)| format!("<attachment><name>{n}</name><version>1.{}</version></attachment>", a.minor)).collect();
                     response(200, headers, &format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"))
                 }
+            },
+            // the file itself: 200 with its bytes whether or not the page is hidden, 404 when it is not there (#1413)
+            ("GET", [a, name]) if a.as_str() == "attachments" => match (self.attachment_get_status, self.pages.get(reference).and_then(|p| p.attachments.get(name.as_str()))) {
+                (Some(status), _) => response(status, vec![], ""),
+                (None, Some(file)) => response_bytes(200, &file.bytes),
+                (None, None) => response(404, vec![], ""),
             },
             ("GET", [h]) if h.as_str() == "history" => match self.pages.get(reference) {
                 None => response(404, vec![], ""),

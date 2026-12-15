@@ -337,6 +337,10 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   without its content, the next push sends it again, and **Dry run** lists it. After every upload Shale downloads the file once
   and compares it, so a file that did not arrive intact is reported as a failed page and sent again next time. A page that is
   refused because it changed in the XWiki says which of the pictures and files were deleted or changed there.
+  **A file counts as lost only when the XWiki answers 404 for the file itself.** A page marked *hidden* in the XWiki lists no file at all
+  although they are there, so Shale asks for each file by its name: a hidden page whose files are all there is sent nothing, a file of it
+  that the note no longer shows is **never deleted** (it is listed as "not deleted": the XWiki does not list it, so Shale cannot tell
+  whether it is still the one it sent), and a hidden page that somebody changed is refused, never taken over.
 - **Deleted notes** leave their pages where they are; the command lists them ("stays in the XWiki"), it never deletes a page.
 - **A picture or file a note no longer shows is deleted from its page**, after the page's new text was saved, and only
   when Shale sent it itself: a file a colleague attached is never touched, nor one that somebody replaced in the XWiki (it is
