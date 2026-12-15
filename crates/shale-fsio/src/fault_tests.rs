@@ -146,6 +146,9 @@ fn check_case(e: &Entry, step: Step, nth: usize, kind: Kind) {
     let target = after.get(TARGET).map(|b| b.as_slice());
     let ok_states: Vec<Option<&[u8]>> = vec![e.old, Some(NEW)];
     assert!(ok_states.contains(&target), "{what}: the target is {target:?}, neither old nor new");
+    if matches!(kind, Kind::Unsupported) {
+        assert!(result.is_ok(), "{what}: a file system that cannot do this is no reason to fail the save: {result:?}");
+    }
     match result {
         Ok(()) => assert_eq!(target, Some(NEW), "{what}: reported done, but the new content is not there"),
         Err(_) if !crashed => assert_eq!(target, e.old, "{what}: failed, but the target changed"),
@@ -529,4 +532,37 @@ fn data_019_a_read_only_file_is_refused_by_every_function_that_replaces_and_noth
         fs::set_permissions(&p, perms).unwrap();
     }
     write_atomic(&p, NEW).unwrap();
+}
+
+// spec: DATA-020, DATA-016
+#[test]
+fn data_020_a_file_system_that_cannot_sync_does_not_fail_the_save_but_a_real_error_does_and_the_program_can_learn_it() {
+    let d = quiet_dir("sync");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // not supported here: the save goes on
+    let armed = fault::arm(Step::SyncFile, 0, Fault::Unsupported);
+    write_atomic(&p, NEW).unwrap();
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert!(durability_gaps().file_sync_unsupported);
+    let armed = fault::arm(Step::SyncDir, 0, Fault::Unsupported);
+    write_atomic(&p, OLD).unwrap();
+    drop(armed);
+    assert!(durability_gaps().folder_sync_gap);
+    // a real error of the disk fails it, and the old text stays
+    for kind in [Fault::Error, Fault::NoSpace] {
+        let armed = fault::arm(Step::SyncFile, 0, kind);
+        assert!(write_atomic(&p, NEW).is_err());
+        drop(armed);
+        assert_eq!(fs::read(&p).unwrap(), OLD);
+        assert_eq!(names(&d), vec![TARGET]);
+    }
+    assert!(is_unsupported(&io::Error::from_raw_os_error(
+        #[cfg(unix)]
+        libc::ENOSYS,
+        #[cfg(windows)]
+        50,
+    )));
+    assert!(!is_unsupported(&io::Error::other("EIO")));
 }

@@ -20,7 +20,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[cfg(windows)]
 pub mod winacl;
@@ -799,26 +799,79 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: 
     #[cfg(not(unix))]
     let _ = keep;
     if durable {
-        hit!(SyncFile).and_then(|_| f.sync_all()).map_err(|e| named(target, e))?;
+        match hit!(SyncFile).and_then(|_| f.sync_all()) {
+            Ok(()) => {}
+            // a file system that cannot sync a file: the save goes on, and the program can learn it (DATA-020)
+            Err(e) if is_unsupported(&e) => FILE_SYNC_UNSUPPORTED.store(true, Ordering::Relaxed),
+            // a real error (the disk, EIO, a full disk) fails the save
+            Err(e) => return Err(named(target, e)),
+        }
     }
     Ok((guard, tmp))
 }
 
-/// Make the rename of a file in `dir` durable. Best effort: the content is already in place and
-/// some file systems can't sync a folder, so a failure here is not reported as a failed save.
-fn sync_dir(dir: &Path) {
-    if hit!(SyncDir).is_err() {
-        return;
+/// Set when a file system said it cannot sync a file (the sync of a temporary file was "not supported": a save went on without it).
+static FILE_SYNC_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
+/// Set when a file system said it cannot sync a folder, or the sync of a folder failed.
+static DIR_SYNC_GAP: AtomicBool = AtomicBool::new(false);
+
+/// What this program could not promise since it started (DATA-020): the saves worked, but the file system gave no guarantee that they
+/// survive a power cut. The program tells the person once per vault.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Durability {
+    /// a file system refused to sync a file (a network or FUSE file system, some others): a save may be lost in a power cut
+    pub file_sync_unsupported: bool,
+    /// a folder could not be synced after a rename: the rename may be lost in a power cut (Windows has no folder sync and is not counted)
+    pub folder_sync_gap: bool,
+}
+
+/// What could not be promised so far. Only ever turns on.
+pub fn durability_gaps() -> Durability {
+    Durability { file_sync_unsupported: FILE_SYNC_UNSUPPORTED.load(Ordering::Relaxed), folder_sync_gap: DIR_SYNC_GAP.load(Ordering::Relaxed) }
+}
+
+/// Whether the error says the system cannot do the call at all (`ENOSYS`, `ENOTSUP`, `EOPNOTSUPP`, `EINVAL`; on Windows
+/// `ERROR_INVALID_FUNCTION` and `ERROR_NOT_SUPPORTED`), not that something went wrong with the disk.
+fn is_unsupported(e: &io::Error) -> bool {
+    if e.kind() == io::ErrorKind::Unsupported {
+        return true;
     }
+    let code = e.raw_os_error();
+    #[cfg(unix)]
+    {
+        code == Some(libc::ENOSYS) || code == Some(libc::ENOTSUP) || code == Some(libc::EOPNOTSUPP) || code == Some(libc::EINVAL)
+    }
+    #[cfg(windows)]
+    {
+        code == Some(1) || code == Some(50)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = code;
+        false
+    }
+}
+
+/// Make the rename of a file in `dir` durable. Best effort: the content is already in place and some file systems can't sync a folder, so a
+/// failure here is not reported as a failed save; it is remembered ([`durability_gaps`]).
+fn sync_dir(dir: &Path) {
+    let synced = hit!(SyncDir).and_then(|_| sync_dir_now(dir));
+    if synced.is_err() && !simulated_crash() {
+        DIR_SYNC_GAP.store(true, Ordering::Relaxed);
+    }
+}
+
+fn sync_dir_now(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-        if let Ok(d) = File::open(dir) {
-            let _ = d.sync_all();
-        }
+        File::open(dir).and_then(|d| d.sync_all())
     }
     #[cfg(not(unix))]
-    let _ = dir;
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 /// Rename `from` over `to` (the replacing rename of an atomic save, DATA-013). On Windows the
