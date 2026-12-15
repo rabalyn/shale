@@ -146,6 +146,7 @@ impl AddonsApp {
     /// before an add-on writes; the services of the add-ons started already get it too.
     pub fn set_tree(&mut self, tree: &crate::git::TreeLock) {
         self.tree = tree.clone();
+        self.matching.set_tree(tree.clone());
         for running in self.hosts.values() {
             running.services.set_tree(tree.clone());
         }
