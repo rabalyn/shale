@@ -340,6 +340,18 @@ struct Done<'a> {
     made: u32,
 }
 
+/// The entries of the check line in one order for every device: the line of a note whose entries are the same as before keeps its order (the order alone is no change and
+/// no reason to write a note), any other line is sorted by id. Two devices that write the same note, one part at a time or whole, get the same line.
+fn in_line_order(mut entries: Vec<crate::own::line::Entry>, existing: Option<&Existing>) -> Vec<crate::own::line::Entry> {
+    if let Some(State::Entries(old)) = existing.map(|e| &e.state) {
+        if old.len() == entries.len() && old.iter().all(|o| entries.contains(o)) {
+            return old.clone();
+        }
+    }
+    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    entries
+}
+
 /// The finished note with its check line last and its legacy fingerprint (OWN-003, OWN-009, OWN-015, OWN-017).
 fn finish(layout: &NoteLayout, existing: Option<&Existing>, done: &Done, ends: &dyn Fn(String) -> String) -> Merged {
     let Done { front, persons, body, stored, decisions, written, made } = *done;
@@ -368,7 +380,7 @@ fn finish(layout: &NoteLayout, existing: Option<&Existing>, done: &Done, ends: &
         })
         .collect();
     let copy = needs_copy(&decisions.iter().map(|d| d.1.clone()).collect::<Vec<_>>());
-    let entries = settle(&parts, copy);
+    let entries = in_line_order(settle(&parts, copy), existing);
     // the legacy fingerprint is the proof that nobody edited the note (OWN-017): it is true only when every part has a value and holds what it was written with. A part that the
     // person edited and the update left as it is (OWN-009 a), or that is of unknown state, makes it another one, so that neither an older Shale nor this one takes the note for unedited
     let consistent = parts.iter().all(|p| entries.iter().any(|e| e.id == p.id && e.value == p.of_text));

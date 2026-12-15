@@ -272,12 +272,14 @@ pub(crate) fn own_books(settings: &crate::vault_state::VaultSettings) -> Vec<Own
 }
 
 /// The notes of a contact family on disk: the files below `folder` that have a value for every identity key of the family, so a note the person
-/// moved below the folder is found and a stray file is not (ADDON-012, EXT-115). In path order.
+/// moved below the folder is found and a stray file is not (ADDON-012, EXT-115). A copy of a note (a conflict copy of the sync or of a re-import, OWN-017, or the copy of an
+/// edited version, EXT-098) is no contact: it would count the name twice and the matching would write its keys into the safety copy. In path order.
 pub(crate) fn family_notes(root: &Path, folder: &Path, identity_keys: &[String]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     notes_below(&root.join(folder), 0, &mut files);
     files
         .into_iter()
+        .filter(|p| !is_copy_of_a_note(p))
         .filter(|p| {
             let Ok(mut file) = crate::fsutil::open_read(p) else { return false };
             let mut buf = Vec::new();
@@ -288,6 +290,14 @@ pub(crate) fn family_notes(root: &Path, folder: &Path, identity_keys: &[String])
             identity_keys.iter().all(|k| values.iter().any(|(key, v)| key == k && v.iter().any(|x| !x.trim().is_empty())))
         })
         .collect()
+}
+
+/// Whether a file is a copy of a note by its name (the names `crate::conflict` knows, and `X (my edit …).md`, EXT-098).
+fn is_copy_of_a_note(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| {
+        let name = n.to_string_lossy();
+        name.contains(" (my edit ") || crate::conflict::original_of(&name).is_some()
+    })
 }
 
 /// Match the contact notes `contacts` (the files of the contacts book) with the own address book `own`, and write the result

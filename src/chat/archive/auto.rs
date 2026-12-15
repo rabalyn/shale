@@ -353,10 +353,10 @@ mod tests {
         let bare = crate::own::line::take(&text(&v, &note), &|l| crate::chat::archive::render::anchor_of_line(l).is_some()).text;
         v.edit_note(&note, |_| Some(bare.clone())).unwrap();
         // the first message is deleted and the second changed in the same round
+        let lunch = events.iter().position(|e| matches!(&e.content, Content::Message(m) if m.body.starts_with("Back from lunch"))).expect("the message of the lunch is in the range");
         events[0].content = Content::Redacted;
-        if let Content::Message(m) = &mut events[1].content {
-            m.body = "Back from lunch, changed".into();
-        }
+        let Content::Message(m) = &mut events[lunch].content else { unreachable!("found by its body") };
+        m.body = "Back from lunch, changed".into();
         sync_room(&mut v, &room(&entry, 0), &events).unwrap();
         let t = text(&v, &note);
         // (the state of the message was unknown: its whole text is the person's version and stays in a block below the tombstone, OWN-016; outside a block it is gone)
