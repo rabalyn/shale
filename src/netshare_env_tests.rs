@@ -71,38 +71,64 @@ fn wait_until(secs: u64, what: &str, mut f: impl FnMut() -> bool) -> Duration {
 
 /// What the Samba server itself holds in the folder `dir` of the share that is mounted at `root` (#1421): the names (hidden ones too, sorted)
 /// and the bytes, read inside the server's container, not through the mount. A mount that shows a text the server does not hold is a lost save
-/// that only a restart of the mount would show. `None` for every stack that has no such server (the label says which one has). For the rclone
+/// that only a restart of the mount would show. `Server::None` for every stack that has no such server (the label says which one has). For the rclone
 /// stack a container engine that cannot be run **fails the test**: an unchecked server is no proof.
-fn server_side(label: &str, root: &Path, dir: &Path) -> Option<Vec<(String, Vec<u8>)>> {
+fn server_side(label: &str, root: &Path, dir: &Path) -> Server {
     if label != SMB_FUSE_LABEL {
-        return None;
+        return Server::None;
     }
     let rel: Vec<String> = dir.strip_prefix(root).expect("the folder is below the mount").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     let folder = format!("/share/{}", rel.join("/"));
     let engine = std::env::var("SHALE_SMB_ENV_ENGINE").unwrap_or_else(|_| "podman".to_string());
     let run = |args: &[&str]| {
         let out = Command::new(&engine).args(["exec", "shale-smb-env"]).args(args).output().unwrap_or_else(|e| panic!("{label}: cannot run `{engine} exec`, so the server was not checked (an unchecked server is no proof): {e}"));
-        assert!(out.status.success(), "{label}: `{engine} exec shale-smb-env {args:?}` failed, so the server was not checked: {}", String::from_utf8_lossy(&out.stderr));
-        out.stdout
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned(), out.stdout)
     };
+    let (ok, why, listed) = run(&["ls", "-1A", &folder]);
+    assert!(ok, "{label}: `{engine} exec shale-smb-env ls {folder}` failed, so the server was not checked: {why}");
     let mut out = Vec::new();
-    for name in String::from_utf8_lossy(&run(&["ls", "-1A", &folder])).lines().filter(|n| !n.is_empty()) {
-        out.push((name.to_string(), run(&["cat", &format!("{folder}/{name}")])));
+    for name in String::from_utf8_lossy(&listed).lines().filter(|n| !n.is_empty()) {
+        let (ok, why, bytes) = run(&["cat", &format!("{folder}/{name}")]);
+        if !ok && why.contains("No such file or directory") {
+            // the server renamed or removed the name between the listing and the read (rclone's `.partial` names while it uploads): this look
+            // proves nothing, and is never counted as "held"; the caller looks again
+            return Server::Unstable;
+        }
+        assert!(ok, "{label}: `{engine} exec shale-smb-env cat {name}` failed, so the server was not checked: {why}");
+        out.push((name.to_string(), bytes));
     }
     out.sort();
-    Some(out)
+    Server::Files(out)
 }
 
-/// The server holds exactly `expect` (names and bytes) in `dir`, once the client had a few seconds to finish its uploads (#1421). A stack with
-/// no server side passes.
+/// What one look at the server's folder showed.
+enum Server {
+    /// there is no server side on this stack
+    None,
+    /// a name disappeared between the listing and the read: look again
+    Unstable,
+    Files(Vec<(String, Vec<u8>)>),
+}
+
+/// How long the client gets to finish its uploads before a difference counts: rclone's default `--vfs-write-back` is 5 s, and a vault of
+/// 40 files and more is uploaded one after the other (#1421).
+const SERVER_WAIT: Duration = Duration::from_secs(25);
+
+/// The server holds exactly `expect` (names and bytes) in `dir`, once the client had [`SERVER_WAIT`] to finish its uploads (#1421). A leftover or an
+/// older text still fails after that wait, and so does a listing that never settles. A stack with no server side passes.
 fn assert_server_holds(label: &str, root: &Path, dir: &Path, mut expect: Vec<(String, Vec<u8>)>, what: &str) {
     expect.sort();
-    let Some(mut held) = server_side(label, root, dir) else { return };
     let start = Instant::now();
-    while held != expect && start.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(50));
-        held = server_side(label, root, dir).unwrap_or_default();
-    }
+    let mut held = loop {
+        match server_side(label, root, dir) {
+            Server::None => return,
+            Server::Files(held) if held == expect => break Some(held),
+            Server::Files(held) if start.elapsed() >= SERVER_WAIT => break Some(held),
+            Server::Unstable if start.elapsed() >= SERVER_WAIT => break None,
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    let held = held.take().unwrap_or_else(|| panic!("{label}: the server's listing never settled in {} s ({what})", SERVER_WAIT.as_secs()));
     let show = |v: &[(String, Vec<u8>)]| v.iter().map(|(n, b)| format!("{n} ({} bytes)", b.len())).collect::<Vec<_>>();
     assert_eq!(show(&held), show(&expect), "{label}: the server's own folder holds what the mount shows ({what})");
     assert!(held == expect, "{label}: the server holds the right bytes ({what}), not older ones");
@@ -167,6 +193,35 @@ fn check_server_writes(label: &str, root: &Path) {
     let fresh = fs::read(w.0.join("fresh.md")).unwrap();
     expect.push(("fresh.md".to_string(), fresh));
     assert_server_holds(label, root, &w.0, expect, "40 new files, a copy and a new note");
+}
+
+/// DATA-004, DATA-022 (#1421): an existing note that is emptied (a plain write and a checked save of an empty text) is empty on the server too: not the
+/// old text that the mount no longer shows, and no hidden file. A read of nothing does not wait for an upload, so this is the case a read-back cannot settle.
+fn check_server_empty(label: &str, root: &Path) {
+    let w = Work::new(root, "server-empty");
+    let mut expect = Vec::new();
+    for i in 0..20 {
+        let p = w.0.join(format!("e{i}.md"));
+        fsutil::create_new(&p, note(i).as_bytes()).unwrap();
+        // half of them settle first, half are emptied right after they were saved
+        if i % 2 == 0 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        if i % 4 < 2 {
+            fsutil::write_atomic(&p, b"").unwrap();
+        } else {
+            let done = fsutil::replace_if_unchanged_in(&w.0, &p, Some(note(i).as_bytes()), b"").unwrap();
+            assert!(matches!(done, fsutil::Replaced::Done), "{label}: {done:?}");
+        }
+        assert!(fs::read(&p).unwrap().is_empty(), "{label}: the mount shows an empty note");
+        expect.push((format!("e{i}.md"), Vec::new()));
+    }
+    // a new empty file
+    for i in 0..10 {
+        fsutil::write_atomic(&w.0.join(format!("n{i}.md")), b"").unwrap();
+        expect.push((format!("n{i}.md"), Vec::new()));
+    }
+    assert_server_holds(label, root, &w.0, expect, "20 notes emptied (plain and checked) and 10 new empty files");
 }
 
 /// DATA-013 (#1424): a move of an existing file or folder (a user rename, a case-only rename) leaves the whole text at the new name on the server and
@@ -349,6 +404,7 @@ fn check_names(label: &str, root: &Path) {
 fn storage_checks(label: &str, root: &Path, expect_exclusive_lock: bool) {
     check_atomic_save(label, root);
     check_server_writes(label, root);
+    check_server_empty(label, root);
     check_server_moves(label, root);
     check_outside_change(label, root);
     check_conflict_copy(label, root);
@@ -382,7 +438,7 @@ fn smb_env_storage_checks() {
 /// The label of the rootless stand-in: its observations are rclone's SMB client and VFS layer, not the kernel CIFS client's.
 const SMB_FUSE_LABEL: &str = "smb, rclone FUSE, not the kernel CIFS client";
 
-// spec: NET-006, NET-011, NET-018
+// spec: NET-006, NET-011, NET-018, NET-001, DATA-022
 #[test]
 #[ignore = "needs the Samba share mounted by rclone: tests/smb-env/smb-env.sh up, then fuse-mount (rootless)"]
 fn smb_fuse_env_storage_checks() {

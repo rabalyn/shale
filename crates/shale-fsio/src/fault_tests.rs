@@ -747,6 +747,173 @@ fn data_013_the_answers_about_a_folder_are_kept_for_its_path_and_its_device() {
     assert_eq!(known.get(&b), None, "a file system mounted over the same folder is asked again");
 }
 
+/// A folder whose file system has neither a rename that never replaces nor an exchange (an rclone mount), for the tests of an empty text.
+#[cfg(unix)]
+fn no_rename_folder(tag: &str) -> (test_dir::TestDir, fault::Armed) {
+    let d = quiet_dir(tag);
+    fs::write(d.join(TARGET), OLD).unwrap();
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
+    (d, armed)
+}
+
+// spec: DATA-004, DATA-022, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_004_an_empty_text_where_the_folder_has_no_exclusive_rename_is_made_in_place_with_no_temporary_file_and_no_rename() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (d, armed) = no_rename_folder("empty-in-place");
+    fs::set_permissions(d.join(TARGET), fs::Permissions::from_mode(0o640)).unwrap();
+    let inode = fs::metadata(d.join(TARGET)).unwrap().ino();
+    write_atomic(&d.join(TARGET), b"").unwrap();
+    let steps = fault::seen();
+    drop(armed);
+    // the break: delete the block `if bytes.is_empty() && !folder_renames_noreplace(…) { return empty_in_place(…) }` of `write_atomic_with`; the
+    // rename of an empty temporary file is then seen
+    assert!(!steps.contains(&Step::Rename) && !steps.contains(&Step::OpenTemp), "{steps:?}");
+    assert!(fs::read(d.join(TARGET)).unwrap().is_empty());
+    let m = fs::metadata(d.join(TARGET)).unwrap();
+    assert_eq!((m.ino(), m.mode() & 0o777), (inode, 0o640), "the same file, with its mode");
+    assert_eq!(names(&d), vec![TARGET]);
+    // a file that is not there is made, in place
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    write_atomic(&d.join("new.md"), b"").unwrap();
+    assert!(!fault::seen().contains(&Step::Rename));
+    drop(armed);
+    assert_eq!(fs::read(d.join("new.md")).unwrap(), b"");
+    // a private file is owner only afterwards
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    write_atomic_private(&d.join(TARGET), b"").unwrap();
+    drop(armed);
+    assert_eq!(fs::metadata(d.join(TARGET)).unwrap().mode() & 0o777, 0o600);
+    // a text that is not empty keeps the temporary file and the rename, and a local folder keeps its way for the empty one
+    fault::reset();
+    write_atomic(&d.join(TARGET), b"x").unwrap();
+    assert!(fault::seen().contains(&Step::Rename));
+    fault::reset();
+    write_atomic(&d.join(TARGET), b"").unwrap();
+    assert!(fault::seen().contains(&Step::Rename), "a local disk is not asked to do anything new");
+}
+
+// spec: DATA-004, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_004_an_empty_text_in_place_leaves_the_old_text_when_it_fails_before_and_refuses_what_the_rename_refuses() {
+    let (d, armed) = no_rename_folder("empty-in-place-fail");
+    // nothing is changed before the truncation (the break: truncate before `hit!(Truncate)` in `truncate_in_place`)
+    fault::also(Step::Truncate, 0, Fault::Error);
+    assert!(write_atomic(&d.join(TARGET), b"").is_err());
+    assert_eq!(fs::read(d.join(TARGET)).unwrap(), OLD);
+    fault::also(Step::Truncate, 0, Fault::Crash);
+    assert!(write_atomic(&d.join(TARGET), b"").is_err());
+    assert_eq!(fs::read(d.join(TARGET)).unwrap(), OLD);
+    drop(armed);
+    // a link is refused by `write_atomic`, and followed (the link stays a link) by `write_atomic_follow`
+    let (d, armed) = no_rename_folder("empty-in-place-link");
+    std::os::unix::fs::symlink(TARGET, d.join("ln.md")).unwrap();
+    assert!(write_atomic(&d.join("ln.md"), b"").is_err());
+    assert_eq!(fs::read(d.join(TARGET)).unwrap(), OLD);
+    fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    write_atomic_follow(&d.join("ln.md"), b"").unwrap();
+    drop(armed);
+    assert!(fs::symlink_metadata(d.join("ln.md")).unwrap().file_type().is_symlink());
+    assert!(fs::read(d.join(TARGET)).unwrap().is_empty());
+    // a read-only file is refused, as before
+    let (d, armed) = no_rename_folder("empty-in-place-ro");
+    fs::set_permissions(d.join(TARGET), std::os::unix::fs::PermissionsExt::from_mode(0o444)).unwrap();
+    assert!(write_atomic(&d.join(TARGET), b"").is_err());
+    drop(armed);
+    assert_eq!(fs::read(d.join(TARGET)).unwrap(), OLD);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_022_a_checked_save_of_an_empty_text_truncates_in_place_only_what_it_checked() {
+    let (d, armed) = no_rename_folder("empty-checked");
+    let p = d.join(TARGET);
+    // another program changed the note: it stays (the break: truncate without the `fs::read` comparison in `replace_empty_in_place`)
+    fs::write(&p, b"theirs").unwrap();
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), b"").unwrap(), Replaced::Changed { kept: None });
+    assert_eq!(fs::read(&p).unwrap(), b"theirs");
+    fs::write(&p, OLD).unwrap();
+    fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), b"").unwrap(), Replaced::Done);
+    let steps = fault::seen();
+    assert!(!steps.contains(&Step::Rename) && !steps.contains(&Step::OpenTemp), "{steps:?}");
+    assert!(fs::read(&p).unwrap().is_empty());
+    // deleted meanwhile: made anew
+    fs::remove_file(&p).unwrap();
+    fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), b"").unwrap(), Replaced::Done);
+    drop(armed);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-013, DATA-022
+#[cfg(unix)]
+#[test]
+fn data_022_a_probe_file_holds_a_byte_so_that_removing_it_at_once_leaves_nothing_on_a_mount_that_keeps_empty_files() {
+    let d = quiet_dir("probe-byte");
+    // the break: delete `f.write_all(b"x")?;` in `make_probe_file`; the probes of the folder are then empty files that are made and removed at once
+    let f = make_probe_file(&d.join("probe-a"), None).unwrap();
+    assert_eq!(f.metadata().unwrap().len(), 1);
+    drop(f);
+    fs::remove_file(d.join("probe-a")).unwrap();
+    // the probes themselves leave nothing behind, and the one of the mode probe too
+    let _ = folder_exchanges(&d);
+    let _ = folder_renames_noreplace(&d);
+    let _ = new_file_mode(&d);
+    assert_eq!(names(&d), Vec::<String>::new());
+}
+
+// spec: DATA-013, DATA-022, DATA-004
+#[cfg(unix)]
+#[test]
+fn data_022_a_probe_file_whose_byte_cannot_be_written_is_removed_and_says_nothing() {
+    let d = quiet_dir("probe-full");
+    // a full disk at the byte of a probe file: the file is removed again (the break: delete `cleanup_remove(path)` in the error arm of `make_probe_file`)
+    let armed = fault::arm(Step::ProbeWrite, 0, Fault::NoSpace);
+    assert!(make_probe_file(&d.join("probe-a"), None).is_err());
+    drop(armed);
+    assert_eq!(names(&d), Vec::<String>::new());
+    // every probe of a folder treats it as "says nothing": the usual answer, nothing remembered, no file left behind
+    let armed = fault::arm(Step::ProbeWrite, 0, Fault::NoSpace);
+    fault::also(Step::ProbeWrite, 1, Fault::NoSpace);
+    fault::also(Step::ProbeWrite, 2, Fault::NoSpace);
+    assert!(folder_exchanges(&d), "an exchange is tried for real then");
+    assert!(folder_renames_noreplace(&d), "so is a rename that never replaces");
+    assert_eq!(new_file_mode(&d), PRIVATE_MODE, "the safe mode");
+    drop(armed);
+    assert_eq!(names(&d), Vec::<String>::new());
+    // nothing was remembered: the next look asks again, and the one after that does not
+    fault::reset();
+    let (a, b, c) = (folder_exchanges(&d), folder_renames_noreplace(&d), new_file_mode(&d));
+    let asked = |step| fault::seen().iter().filter(|s| **s == step).count();
+    assert_eq!((asked(Step::ProbeExchange), asked(Step::ProbeNoReplace)), (1, 1));
+    assert_eq!((folder_exchanges(&d), folder_renames_noreplace(&d), new_file_mode(&d)), (a, b, c));
+    assert_eq!((asked(Step::ProbeExchange), asked(Step::ProbeNoReplace)), (1, 1), "now it is remembered");
+    assert_eq!(names(&d), Vec::<String>::new());
+}
+
+// spec: DATA-004
+#[cfg(unix)]
+#[test]
+fn data_004_the_mode_of_new_files_is_kept_for_a_folder_and_its_device() {
+    let d = quiet_dir("mode-device");
+    fault::reset();
+    let key = |dev| (d.path().to_path_buf(), dev);
+    let asked = || fault::seen().iter().filter(|s| **s == Step::ProbeWrite).count();
+    let usual = mode_for(key(1), &d);
+    assert_eq!((mode_for(key(1), &d), asked()), (usual, 1), "the same folder on the same device is asked once");
+    // the break: let `mode_for` look the answer up under `(key.0.clone(), 0)`
+    assert_eq!((mode_for(key(2), &d), asked()), (usual, 2), "a file system mounted over the folder is asked again");
+    // and `new_file_mode` takes the device the folder is on
+    assert_eq!(new_file_mode(&d), usual);
+}
+
 // spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
