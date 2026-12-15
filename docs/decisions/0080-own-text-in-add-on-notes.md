@@ -1,8 +1,8 @@
 # ADR-0080: The person's own text in notes that add-ons, imports and the chat archive write
 
-Status: proposed (design for the owner's review); the rule itself is the owner's decision of 2026-12-15 on #1396.
+Status: proposed (design for the owner's review); the rule itself is the owner's decision of 2026-12-15 on #1396. Revised the same day after the orchestrator's review (nine findings, below); its decisions on the open points are marked "owner to confirm".
 
-Issue: #1396. Spec: [`docs/spec/own-text.md`](../spec/own-text.md) (OWN-001 to OWN-024, all SHOULD BE). Builds on
+Issue: #1396. Spec: [`docs/spec/own-text.md`](../spec/own-text.md) (OWN-001 to OWN-027, all SHOULD BE). Builds on
 [ADR-0003](0003-data-safety.md) (never lose a user's file), #1377 (add-on writes under the tree lock) and ADR-0056 (layout notes).
 
 ## Context
@@ -42,6 +42,7 @@ the note holds it) and **N** (the version the source gives now) are those of the
 <!-- shale: check 1 sha256-64 m-0123456789abcdef=3a7f09c1d2e45b68 m-fedcba9876543210=00ff12ab34cd56ef -->
 ```
 
+- **The note's line is the last line of this shape outside the blocks, wherever it stands** (finding 1 of the review). A person who types at the end of the note types *below* the hidden line; that must not make the note "unknown state", it is the most common edit of all. The text below the line belongs where it would belong without the line (a layout note: the tail; a chat note: below the last message, which is added text of that message, decision 5) and the next write puts the line last again. The editor does nothing special: Ctrl+End goes after the line, which the reading view hides and the source view shows muted; no cursor trap. Outside text cannot forge the line because it cannot contain an exact line of this shape (decision 2).
 - `1` is the version, `sha256-64` the algorithm. A reader that meets another version or algorithm leaves the note as it is and says "written
   by a newer Shale" (the way ADDON-028 treats a newer marker): the line is data of a format it does not know, and a write would destroy it.
 - **64 bits**, not the 128 of today's `zammad-hash`. The value is not a secret and not a defence against an attacker: it separates "the text
@@ -58,6 +59,7 @@ the note holds it) and **N** (the version the source gives now) are those of the
   thread counter and `*(edited)*` are hashed**: they are in the body and Shale rewrites them, so a new reaction is an update; this costs at
   most one block per message, because after the person's edit is in a block the part is Shale's again (decision 5). Excluding them would make
   a person's edit of such a line invisible and overwritten without a copy.
+- **The heading and the time line are generated, but a change of them by the person counts** (finding 4). The caller compares the heading as the note has it with what Shale would write from the values it read, the time zone aside; if it differs, it is the person's: it is put in front of the text that is hashed (so no prefix of the text is what Shale wrote, the added-text rule does not apply) and the whole part, heading as a bold line, goes into the block. With nothing new from the source (`hash(N) == S`) the person's heading stays. (`parts::Current::odd_heading`.)
 - The check value is of what **Shale wrote** (the canonical text of `N` at the write), never of what it read back: so the value does not
   depend on how the note round-trips.
 - **A render after a parse gives the same bytes**: the layout notes already do (EXT-097 b: head, intro, tail written as read). The chat
@@ -86,9 +88,10 @@ the note holds it) and **N** (the version the source gives now) are those of the
   (the person removed the closing line) is therefore text, and the part above is an edit: nothing is swallowed, nothing is lost, and the
   update writes a proper block. A pair that would swallow a part start (a deleted closing marker, then the next part's own block closes it)
   is the case this rule exists for: the part in between would otherwise vanish into a block, never be updated and be added twice.
-- **The check line** is the last non-blank line only. A shaped line elsewhere is text. Two shaped lines at the end (a union merge): the last
+- **The check line** is the last line of its shape outside the blocks (decision 1); a shaped line inside a block is text. Two shaped lines at the end (a union merge): the last
   is the note's, the other is text; the mismatch that may follow is an extra block, not a loss. The line is read by `own::split` before
   anything else, so a forged line in an article can neither hide the real one nor make a part match.
+- **A heading of a message without a block id** (a person pastes `#### 09:12 · Ben` below a message, or into an unclosed block): it is no part, because a part start is a heading **with** a block id (`resolve` already drops a header without one: "its text stays with the message above"). The parser keeps it as text of the message above, byte for byte; an update that replaces that part moves it into the block with a backslash before it (`Rules::is_structure`), and a second run reads the backslash line as text and changes nothing. The random test pastes such lines.
 - **No reader sees a block's inside** (OWN-008): `own::split` removes the line and the blocks before any parser looks at the text. This is
   what keeps a block id, a heading and a section's `id:` line from being read twice by `anchors`, the chat index, the layout parser, the
   identity scan or the search.
@@ -117,6 +120,7 @@ else in the person's text is touched; links, tasks and tags in a block count as 
   moves its blocks. A block belongs to the part directly above; a block at no part is plain text of the person.
 - No update removes a part: layout sections the source does not name stay (EXT-097 c), a deleted chat message stays as `*Message deleted*`
   (CHAT-440), `vault/retire` takes a whole note. So a block never loses its part.
+- **Text the person added below is not an edit of the part** (finding 2; replaces open point 11 of the first version). If a line-wise prefix of `C` has the value `S`, the rest is text the person *added* below what Shale wrote. The part is then updated as untouched and only the added lines are kept, as a block below it; the old message is not dragged along. The prefix is found in one pass over the line ends (the hash state is copied and finished at each line end that has text, so the cost is linear), reading blank lines as the canonical rule does (a blank line at the end of a prefix is not part of it). Text added **in front** is an edit of the whole part: a search for a matching suffix would hash from every line start, which is quadratic, and the case is rare. (`canon::added_after`, OWN-026.)
 - **Updates only when the source changed** (the three ways of OWN-009): if `hash(N) == S` the part is left alone even when the person edited
   it. Without this the next sync would replace the person's edit each run (today's `holds_current` compares the note with the proposal and so
   it would). With it, running the same sync twice writes nothing and makes no block. (Open point 1.)
@@ -143,21 +147,27 @@ What it needs so that the person's words are kept byte for byte: (a) such text i
 of that part makes the block, and (b) until then the part is written back with its raw bytes (`Msg.raw`, no `defang`, no trim of its inside)
 by every rewrite of the note, which today re-renders the whole note on any change (`notes::merge`, `set_nav`). A part that the update replaces
 becomes `N` and its old text goes whole into the block. The cost: a person's comment below a message is attached to that message, even if
-they meant it for the note. That is what the structure says today too.
+they meant it for the note. That is what the structure says today too. **Added text does not drag the message along** (decision 5): when that message changes, only the comment goes into a block.
 
-### 7. Two devices (OWN-014)
+### 7. Two devices (OWN-014, OWN-025)
 
 `gitsync/cycle.rs` runs a real `git merge`; a content conflict becomes a conflict copy (SYNC-008), the remote version at the path and the
 local one as `Name (conflict …).md`, **never conflict markers**; the other sync tools (Syncthing, ownCloud) make whole-file conflict copies
-of their own (`crate::conflict`). The check line is one line, so a change of it on both sides is always a conflict of that line: the file is
-split as a whole, each version complete with its own consistent line. Two devices that update the same ticket write the **same bytes** and
-merge cleanly. A clean merge in which only one side touched the line: a part whose text and value both came from one side matches; a part both
-sides touched in different lines of its text has the other side's text and the first side's value, so it **does not match** and is read as an
-edit: its text is kept (in the part or its block). A false match would need a merged text that hashes to a value Shale did not write for it,
-and a value changes only together with its part in one commit, so a false match is the same text. The line is never merged by hand and git
-never gets `merge=union` for it (it would give two lines, which OWN-003 reads as last-wins plus text).
-The cost is size: the line is 36 bytes per part and is a conflict magnet for two devices that write different states of one note. A line per
-part would merge better but would not be "one hidden line at the end". (Open point 7.)
+of their own (`crate::conflict`). Two devices that update the same ticket write the **same bytes** and merge cleanly. A clean merge in which only one
+side touched the line: a part whose text and value both came from one side matches; a part both sides touched in different lines of its text
+has the other side's text and the first side's value, so it **does not match** and is read as an edit: its text is kept (in the part or its
+block). A false match would need a merged text that hashes to a value Shale did not write for it, and a value changes only together with its part in
+one commit, so a false match is the same text.
+
+**Correction (finding 6 of the review; the first version said the line is never merged by hand).** Two devices that update *different* parts of one
+note merge cleanly today, because the text of different parts is different lines. With one check line that changes on both sides they would
+**always** conflict and leave a copy. `zammad-hash`, also one line, has the same conflict today. So when the **only** conflict of a note is its
+check line, the core settles it entry by entry (`line::merge_lines(base, ours, theirs)`, three-way): an entry that changed on one side is that
+side's value; the same on both sides is kept; changed on both sides to different values it is dropped (the part is unknown state, which the next
+write handles by decision 10); an entry only one side has is kept, in the order of the merged note. No other conflict is settled this way: a
+conflict of the text of any part stays a conflict copy, and a damaged or foreign line on any side is not settled. This is **lane 6**, built on
+`claude/sync-no-loss-1378` after that is merged; the pure function and its tests are in lane 1. git never gets `merge=union` for notes (it would
+give two lines, which decision 2 reads as last-wins plus text). The size remains: 36 bytes per part in one line. (Open point 7.)
 
 ### 8. An older Shale (OWN-015)
 
@@ -179,7 +189,9 @@ two minor releases after the first release with this rule. (Open points 3 and 9.
 `follow::redact_block` is the one place (CHAT-440); `redact_text` is the pure function that the purge applies to every earlier version
 (CHAT-446). Both now also take the message's **entry out of the line**. The same function runs on every other note that holds the block id,
 which includes the **whole-note copies and conflict copies** of the note (they are ordinary notes, `scrub_other_notes`), the trash copies and
-the history. A value would confirm a guessed text, so it goes with the text. The person's block below is not deleted automatically: it is the
+the history. A value would confirm a guessed text, so it goes with the text. **What happens to the person's text (finding 3 of the review).** Without care, redaction would replace the body of a message that the person had edited or added to, and their text would go with it, unasked. So `parts::on_delete` first keeps it: text added below the message (decision 5) is kept as a block; a message that was edited, or whose state is unknown, is kept whole as a block (it may hold the sender's text, so the question says so); then the question covers both. **On disk and in the history until the answer:** the part is the tombstone, the block waits, and the history purge rewrites the old versions of the message as before but reports the note as "waiting for your answer", never as purged, because a block that may hold the sender's text is still on disk. A deletion that arrives on **another device**, or is made by **the other person in the room**, goes through the same `redact_block` on every device, each with its own text. A note whose line is **foreign** (a newer Shale) is not updated, but the deletion must still work (finding 7, OWN-027): the text of the message is removed from the part, the line is left as it is, and the person is told that the newer Shale must finish it (the entry and the question); the deletion stays queued and the purge does not report it done.
+
+The person's block below is not deleted automatically: it is the
 person's, and may hold the sender's old text too, so Shale asks: "Delete your text below the deleted message too? It may hold the text of the
 message." The question is a notification and a dialog; it is kept on this device (note, event id, no text) until answered and can be opened
 again in Settings → Matrix → Deleted messages. Delete removes the block and queues the note for the purge of the history like the message;
@@ -196,10 +208,9 @@ first change) is applied in the narrowest way that still never loses text:
    the parts as they are, no copy, no block. This is the owner's "an existing matching hash proves the note is unedited". The same for a
    whole-note proposal whose file still has the hash the host kept (EXT-057).
 2. Otherwise the whole note is copied **only when the update would replace the text of a part of unknown state**. A part whose `N` equals its
-   text is adopted (`S = hash(C)`), and a note whose update changes nothing is not copied and not written. So the chat archive, which has no
+   text is adopted (`S = hash(C)`), and a note whose update changes nothing is not copied and not written. **A part of unknown state that the update did not name** (a proposal with some sections, a sync with some messages) gets **no entry** and stays unknown; it takes the value of its own text only if the note was copied whole in this same write (finding 5): otherwise the person's edit in a part nobody looked at would count as Shale's text and be overwritten later without a copy (`parts::settle`). So the chat archive, which has no
    hash, makes a copy of a day note only when a reaction, an edit or a deletion arrives for one of its old messages, not when a new message is
-   put in or when the sync looks at it; most old notes are never touched again and never copied. After the write every part has a value, so a
-   note is copied at most once.
+   put in or when the sync looks at it; most old notes are never touched again and never copied. A note is therefore copied at most once for the parts a copy covers; a part still unknown and not covered by a copy is copied for when a later write would replace it.
 3. The contacts (no hash key) get a copy at their first real change, where today they get none (EXT-112). That is the rule being applied, one
    copy per contact that really changes.
 4. Old `(my edit …)` copies stay and are still skipped by name.
@@ -254,13 +265,14 @@ One test per answer; each carries its row's ID (DEV-014):
 | 11 | `own_018_a_crash_between_the_copy_and_the_note_makes_no_second_copy`, `own_018_the_note_is_one_atomic_write` |
 | 12 | `own_020_the_output_has_no_line_no_marker_and_no_block` (one per export path), `own_021_*` |
 | 13 | `own_022_the_wire_is_unchanged`, `own_022_an_addon_without_a_hash_key_gets_blocks` |
+| findings 1 to 8 | `own_003_text_typed_below_the_line_is_the_persons_and_stays_where_it_is`, `own_026_*`, `own_016_a_deletion_keeps_what_the_person_wrote_in_a_block_and_asks`, `own_004_an_edited_heading_counts_and_the_time_zone_does_not`, `own_017_unknown_state_copies_once_and_only_when_a_part_would_change`, `own_025_*`, `own_027_*` (lane 3), the pasted heading in the random test |
 | all | `own_024_the_persons_lines_are_never_lost` (random, seeded, the seed is printed) |
 
 The random test (OWN-024) makes layout notes, chat days and whole-note proposals and runs random steps: the person edits a part, a field, the
 tail, adds a block, deletes a marker or the line; parts are reordered and inserted; add-ons update with changed and unchanged parts; two devices
 update and merge (a git merge of two versions or a conflict copy); an older Shale rewrites a note; a message is deleted and the person answers
 the question. **Invariant after every step: every line the person wrote is in the note, in one of its blocks, in a named copy, or was
-deleted by an answer of OWN-016.** Also: every part once, no block id or heading twice, a second run of the same update writes nothing, the
+deleted by an answer of OWN-016, and so is every character of it, with only the changes the rows name: trailing blanks, the heading of a part made a bold line, the block id at the end of a line cut, a backslash before a line that looks like structure or like a marker.** Also: every part once, no block id or heading twice, a second run of the same update writes nothing, the
 line parses and covers every part that has a value.
 
 ## Every writer of a note, and whether the rule covers it (OWN-023)
@@ -301,35 +313,26 @@ No other writer of the text of an add-on's or an import's note was found in `src
 
 ## Points that change the owner's decision or that only the owner can decide
 
-1. **Updates only when the source changed** (decision 5, OWN-009 a): the owner's text says an edited part "gets the new version". Taken
-   literally, every sync run would replace an edited part and add a block again. The design gives the new version when `N` is new (`hash(N) != S`),
-   and leaves an edited part alone while the source says nothing new. Recommend: yes.
-2. **A further edit of the part after a block exists** makes a further block (deduplicated); the alternative (append inside the first block)
-   would change what is between the markers. Recommend: further block.
-3. **Release order / reading first**: whether to ship a release that only understands the markers and the line before the one that writes them
-   (decision 8). Recommend: ship together, but update every device before the first block is written; the vault is the owner's, the product is
-   in beta with one user; if a second user exists, ship reading first. Also: **how long to keep writing `zammad-hash`** (recommend two minor
-   releases after the first release with the rule).
-4. **Blocks in exports** (decision 12): content of blocks left out of every export and publishing path, including PDF and Word. Recommend:
-   leave out everywhere, since a person's version of a mail should not leave by accident; an option can follow.
-5. **Anonymising changes a block** (decision 9): the anonymise of ZAM-048 is the one writer allowed to change a block, because the point of it is
-   that personal data is gone. Recommend: yes; otherwise the person's version of an article keeps the very names the retention removes.
-6. **Importers** (writer 10): ADDON-012 (owner, 2026-12-02) says an item imported again **replaces** its note. The rule keeps that for an unedited
-   note and gives an edited one the new import plus a block, with the person's own front-matter keys and tail kept. That needs built-in layouts for
-   the mail, event, post and clip notes (owned keys, one part `note`). It is a bigger change than the add-ons and chat; recommend doing it in the
-   same issue but as the last lane, and in the order: layout notes, chat, whole-note proposals, importers.
-7. **Value length and one line**: 64 bits per part, one line for the whole note, as decided: a conflict magnet for two devices that write
-   different states, and 18 KB for a very long chat day. Recommend: keep (the decision is the owner's); the alternative of a second line for
-   chat is a spec change only.
-8. **Whole-note copy name**: `Name (conflict date time).md`, the sync's naming, so conflict handling and the finders already know it. The chat
-   archive's index does not skip such copies today; that is a defect found on the way (a copy could be taken for the note of an event) and is
-   fixed first (OWN-019). Recommend: yes.
-9. **Chat notes written by an older Shale** may lose a block (decision 8). Recommend: accept and say so in the release notes.
-10. **Copy only when a change would touch a part of unknown state** (decision 10): the owner's text copies "before its first change"; the narrower
-    reading copies far less (most old notes are never changed) and loses nothing. Recommend: yes.
-11. **Person's text under a chat message belongs to that message** (decision 6): a comment at the end of a day note is an edit of the last
-    message. Recommend: keep, and tell the person in the user guide to write their own text above the first message or in a block.
-12. **The question about the block of a deleted message** (decision 9): notification and dialog; the wording and where it can be called again
-    are the owner's.
-13. **The backslash in a block** (decision 2): a marker-shaped line in text that is moved into a block gets a backslash; that is the one change to
-    the person's words besides the heading and the block id.
+The orchestrator decided these on 2026-12-15 (**owner to confirm** each).
+
+1. **Updates only when the source changed** (decision 5): yes. *Owner to confirm.*
+2. **A further edit of the part after a block exists** makes a further block, deduplicated: yes. *Owner to confirm.*
+3. **Release order**: ship together; keep writing `zammad-hash` (without the blocks) for **two minor releases** after the first release with the rule. *Owner to confirm.*
+4. **Blocks in exports**: left out of every export and publishing path, **never silently**: the export's result says how many of the person's versions
+   were left out (OWN-020). *Owner to confirm.*
+5. **Anonymising changes a block**: yes. *Owner to confirm.*
+6. **Importers** (writer 10): yes, as the last lane. *Owner to confirm.*
+7. **One line, 64 bits**: keep one line, with the settling of lines in lane 6 (decision 7, OWN-025). *Owner to confirm.*
+8. **Whole-note copy name** `Name (conflict date time).md`: yes (the index fix for conflict copies is a commit of its own, OWN-019). *Owner to confirm.*
+9. **Chat notes written by an older Shale may lose a block**: accepted, with a clear release note. *Owner to confirm.*
+10. **Copy only when a change would touch a part of unknown state**: yes, with the rule of finding 5 (decision 10). *Owner to confirm.*
+11. **Person's text under a chat message**: see decision 5 (added text does not drag the message along). *Owner to confirm.*
+12. **The question about the block of a deleted message**: the proposed wording is fine. *Owner to confirm.*
+13. **The backslash in a block**: yes. *Owner to confirm.*
+
+## Lanes
+
+1. `src/own/`: pure functions on text with their tests and the random test on them (this commit; compiled for the tests until lane 2 calls it).
+2. Layout notes (merge, parse, write; the legacy hash). 3. Chat archive (`Msg.raw`, transcript, follow, purge, the question). 4. Whole-note proposals.
+5. Importers. 6. The settling of the check line in the sync (built on `claude/sync-no-loss-1378`).
+The index fix for conflict copies (OWN-019) came first, as its own commit.
