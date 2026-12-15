@@ -4,7 +4,7 @@ use super::incoming::conflict_siblings;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-// spec: SYNC-121
+// spec: SYNC-121, SYNC-128
 #[test]
 fn the_copies_of_a_file_are_found_whatever_the_stamp_and_the_case_and_never_the_file_itself() {
     let d = test_dir::TestDir::new("incoming-names");

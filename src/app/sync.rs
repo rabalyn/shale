@@ -806,7 +806,7 @@ mod tests {
         assert_eq!(crate::fsutil::read_to_string(a.join(&copies[0])).unwrap(), "typed during the sync\n");
     }
 
-    // spec: SYNC-124
+    // spec: SYNC-124, SYNC-128
     #[test]
     fn the_exit_takes_the_lock_of_the_files_so_that_no_merge_starts_and_gives_up_on_one_that_still_runs() {
         let tree = TreeLock::default();

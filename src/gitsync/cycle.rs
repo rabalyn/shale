@@ -193,6 +193,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     let current = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
     // CHAT-449, SEC-033: the tip this device last finished taking in, which a try that failed after its fetch must not lose (a note in the git folder)
     let mut before = taken_in::before(git, vault, &branch, current.as_deref())?;
+    let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
     for attempt in 0..3 {
         tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", REMOTE]))?;
         if attempt == 0 {
@@ -201,21 +202,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         let remote_ref = format!("refs/remotes/{REMOTE}/{branch}");
         let remote_tip = rev(git, vault, &remote_ref)?;
         let push_base = remote_tip.clone();
-        let mut rewrote = false;
-        if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
-            // another device rewrote the history to remove deleted chat messages (CHAT-449)
-            let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
-            let mut adopted = purge::Adopted::default();
-            rewrote = tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
-            absorb(report, Saved { copies: adopted.kept, shelved: vec![] });
-            report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
-        }
-        if let Some(theirs) = &remote_tip {
-            // taken in up to here: a rewrite was taken in, or none was found, or the device is level with the remote already (the person pulled by hand: nothing of its
-            // own that a marker could delete, nothing to merge back); the note moves on, and so does what the next attempt compares with
-            taken_in::moved_on(git, vault, &branch, theirs, rewrote)?;
-            before = Some(theirs.clone());
-        }
+        take_in_rewrite(&repo, opts, tree, &mut before, &branch, remote_tip.as_deref(), report)?;
         let local = rev(git, vault, "HEAD")?;
         if let Some(theirs) = remote_tip {
             if local.as_deref() != Some(theirs.as_str()) {
@@ -261,6 +248,24 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
             return Err(format!("git push: {}", push.stderr));
         }
     }
+    Ok(())
+}
+
+/// CHAT-449: the rewrite of another device, if there is one, is taken in; then the note of the tip taken in moves on to the remote's (SEC-033, SYNC-128), and so does
+/// `before`, which the next attempt compares with. The note moves on after a rewrite was taken in, after none was found, and when the device is level with the
+/// remote already (the person pulled by hand: nothing of its own that a marker could delete, nothing to merge back).
+fn take_in_rewrite(repo: &history::Repo, opts: &Options, tree: &TreeLock, before: &mut Option<String>, branch: &str, remote_tip: Option<&str>, report: &mut Report) -> Result<(), String> {
+    let (git, vault) = (&repo.git, repo.vault.as_path());
+    let Some(theirs) = remote_tip else { return Ok(()) };
+    let mut rewrote = false;
+    if rev(git, vault, "HEAD")?.as_deref() != Some(theirs) {
+        let mut adopted = purge::Adopted::default();
+        rewrote = tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
+        absorb(report, Saved { copies: adopted.kept, shelved: vec![] });
+        report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
+    }
+    taken_in::moved_on(git, vault, branch, theirs, rewrote)?;
+    *before = Some(theirs.to_string());
     Ok(())
 }
 

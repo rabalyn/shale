@@ -832,6 +832,12 @@ fn a_rebase_abort_that_git_refuses_in_the_adoption_stops_the_sync_and_the_next_o
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
 }
 
+/// The tip that the note `shale-before.json` of a vault names (None: none, or no note).
+fn taken_in_tip(vault: &Path) -> Option<String> {
+    let text = fs::read_to_string(vault.join(".git").join("shale-before.json")).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()?["tip"].as_str().map(str::to_string)
+}
+
 // spec: SEC-033, CHAT-449, SYNC-128
 #[test]
 fn a_marker_on_a_plain_continuation_that_names_what_only_unpushed_local_commits_hold_deletes_and_rewrites_nothing() {
@@ -859,7 +865,8 @@ fn a_marker_on_a_plain_continuation_that_names_what_only_unpushed_local_commits_
     assert!(!env.git.run(&b, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap().ok, "no rewrite was taken in");
     assert!(r.pushed, "{r:?}");
     assert!(files(&env, &remote, "main").contains(&"z_media/plan.pdf".to_string()), "pushed as it was");
-    assert!(!b.join(".git").join("shale-before.json").exists());
+    // the note stays and says the tip b took in: the remote's, which is b's now
+    assert_eq!(taken_in_tip(&b), Some(env.git(&remote, &["rev-parse", "main"])));
 }
 
 // spec: CHAT-449, SYNC-128
@@ -887,7 +894,7 @@ fn a_try_that_ended_after_the_fetch_or_a_fetch_by_hand_leaves_the_tip_it_had_and
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
     gc(&d.env, &d.remote);
     assert!(!objects(&d.env, &d.remote).contains("hunter2"), "and nothing of it went back to the remote");
-    assert!(!d.b.join(".git").join("shale-before.json").exists(), "the note is gone: the taking in is done");
+    assert_eq!(taken_in_tip(&d.b), Some(d.env.git(&d.remote, &["rev-parse", "main"])), "the note moved on to the tip taken in");
 }
 
 // spec: SEC-033, SYNC-128
