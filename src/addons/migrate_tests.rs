@@ -696,6 +696,25 @@ fn addon_043_the_line_comes_before_the_rename_and_a_stop_right_after_it_is_resum
 
 // spec: ADDON-043
 #[test]
+fn addon_043_a_move_line_whose_from_is_still_there_claims_nothing_even_when_its_to_is_there() {
+    let d = old_vault("addons-move-line-both-there");
+    put(&d, "Both.md", "from");
+    put(&d, "addons/Both.md", "something else, there for another reason");
+    let path = crate::device_local::local_dir(&d).join(journal::FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "move Both.md\taddons/Both.md\n").unwrap();
+    // (the line that makes it fail: `&& !root.join(&from).exists()` in `Journal::open`, `journal.rs`)
+    let (_j, left) = journal::Journal::open(&d).unwrap();
+    assert!(left.done.is_empty(), "a rename that did not happen (the file is where it was) is not claimed: {left:?}");
+    drop(_j);
+    // the same line, with the file gone from its place: the rename happened, and the disk says so
+    fs::remove_file(d.join("Both.md")).unwrap();
+    let (_j, left) = journal::Journal::open(&d).unwrap();
+    assert_eq!(left.done, vec![(PathBuf::from("Both.md"), PathBuf::from("addons/Both.md"))]);
+}
+
+// spec: ADDON-043
+#[test]
 fn addon_043_a_journal_in_the_old_format_and_one_in_the_new_are_both_read() {
     let d = old_vault("addons-move-journal-formats");
     put(&d, "addons/B.md", "b");
@@ -897,6 +916,22 @@ fn addon_042_a_note_that_was_edited_or_whose_file_moved_again_meanwhile_is_not_p
     assert_eq!(left.len(), 1, "{left:?}");
     assert!(left[0].note == Path::new("Renamed.md") && left[0].why.contains("not there any more"), "{left:?}");
     assert_eq!(r.open_links, left);
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_a_note_with_an_entry_of_its_own_for_the_old_path_is_not_pointed_at_the_target_of_another_entry() {
+    let d = test_dir::TestDir::new("addons-move-open-own-entry");
+    put(&d, "addons/f.png", "f");
+    put(&d, "addons/g.png", "g");
+    put(&d, "Z-Mine.md", "# Mine\n\n![[old/f.png]]\n");
+    // the note of the first entry is gone; the second note has its own entry for the same old path, with another target (a note that is gone comes first in the list)
+    open_links::write(&d, &[open_entry("A-Gone.md", "old/f.png", "addons/f.png"), open_entry("Z-Mine.md", "old/f.png", "addons/g.png")]).unwrap();
+    go(&d, &inputs());
+    // (the line that makes it fail: ` && !own.contains(&((*p).clone(), e.old.clone()))` in `follow_open`, `migrate.rs`)
+    let mine = read(&d, "Z-Mine.md");
+    assert!(mine.contains("addons/g.png") && !mine.contains("addons/f.png"), "the note goes where its own entry says: {mine}");
+    assert!(open_of(&d).is_empty(), "{:?}", open_of(&d));
 }
 
 fn open_entry(note: &str, old: &str, new: &str) -> open_links::Open {
