@@ -265,7 +265,7 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         tracing::info_span!("flow.git_sync.fast_forward", peer = "git").in_scope(|| git.ok(vault, args!["merge", "--ff-only", "--quiet", theirs]))?;
     } else {
         let msg = opts.message(&format!("Sync from {}: merge", opts.host), history::Reason::Merge);
-        let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
+        let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-X", "no-renames", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
         let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
         if !m.ok {
             let in_merge = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text()).exists();
@@ -326,13 +326,17 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
         if stages.values().any(|(mode, _)| !mode.starts_with("100")) {
             return Err(format!("“{path}” is a link or submodule in conflict; resolve it with git"));
         }
-        let blob = |s: u8| -> Result<Option<Vec<u8>>, String> {
-            match stages.get(&s) {
-                Some((_, b)) => Ok(Some(git.ok(vault, args!["cat-file", "blob", b])?.stdout)),
-                None => Ok(None),
+        // the text of each side is the commit's own file, never git's stage: in a rename/rename conflict the stages hold the
+        // merged text with conflict markers (#1380, SYNC-122)
+        let side = |rev: &str| -> Result<Option<Vec<u8>>, String> {
+            let o = git.run(vault, args!["rev-parse", "--verify", "--quiet", format!("{rev}:{path}")])?;
+            if o.ok {
+                Ok(Some(git.ok(vault, args!["cat-file", "blob", o.text()])?.stdout))
+            } else {
+                Ok(None)
             }
         };
-        let (ours, theirs) = (blob(2)?, blob(3)?);
+        let (ours, theirs) = (side("HEAD")?, side("MERGE_HEAD")?);
         // a link in the way (also in a folder of the path) is never written through (SEC-047)
         let abs = crate::vault::write_path(vault, &vault.join(path)).map_err(|e| e.to_string())?;
         match (ours, theirs) {

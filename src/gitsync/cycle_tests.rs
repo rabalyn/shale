@@ -1107,3 +1107,35 @@ fn a_merge_and_a_fast_forward_keep_an_ignored_file_of_this_device_as_a_copy_befo
     assert_eq!(read(&b, "Adressbuch/Zoe (conflict 2026-11-14 1200).md"), "b's own Zoe\n");
     assert_eq!(read(&b, "Adressbuch/Eva.md"), "a's Eva\n");
 }
+
+// spec: SYNC-122, SYNC-008
+#[test]
+fn a_note_renamed_differently_on_two_devices_stays_whole_under_both_names_without_markers() {
+    let env = Env::new("rename-rename");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    let base: String = (1..=12).map(|n| format!("line {n} of the note, long enough for git to see the same file\n")).collect();
+    write(&a, "Note.md", &base);
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    // each device renames the note and edits another line of it
+    let (a_text, b_text) = (base.replace("line 2 ", "a's line 2 "), base.replace("line 10 ", "b's line 10 "));
+    fs::remove_file(a.join("Note.md")).unwrap();
+    write(&a, "Renamed by a.md", &a_text);
+    env.sync(&a);
+    fs::remove_file(b.join("Note.md")).unwrap();
+    write(&b, "Renamed by b.md", &b_text);
+    let r = env.sync(&b);
+    // the lines to undo: `-X no-renames` of the merge and the `side` function of `resolve`, which takes the commit's text and not git's stage
+    assert_eq!(read(&b, "Renamed by a.md"), a_text);
+    assert_eq!(read(&b, "Renamed by b.md"), b_text);
+    assert!(!b.join("Note.md").exists());
+    assert_no_markers(&b);
+    assert!(r.pushed, "{r:?}");
+    env.sync(&a);
+    assert_eq!(read(&a, "Renamed by b.md"), b_text);
+    assert_eq!(read(&a, "Renamed by a.md"), a_text);
+    assert_no_markers(&a);
+    assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
+}
