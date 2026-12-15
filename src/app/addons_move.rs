@@ -287,9 +287,8 @@ impl ShaleApp {
         self.addons_move.phase = Phase::Open;
         self.addons_move.counting = None;
         self.addons_move.question = None;
-        if !self.addons_move_start(asked) {
-            self.addons_move.pending = Some(asked);
-        }
+        // (a start that waited is replaced by this one, so the move never runs twice for one yes)
+        self.addons_move.pending = if self.addons_move_start(asked) { None } else { Some(asked) };
     }
 
     /// "Move now" in Settings → Vault, or Move in the question: the yes of the person for the vault that is open now.
