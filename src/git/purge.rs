@@ -681,7 +681,7 @@ fn recovery_file(repo: &Repo) -> Result<PathBuf, String> {
 /// next sync finds the marker on the remote and takes the rewrite in like any other device. True when it rolled back.
 pub fn recover(repo: &Repo) -> Result<bool, String> {
     let file = recovery_file(repo)?;
-    let Ok(bytes) = std::fs::read(&file) else { return Ok(false) };
+    let Ok(bytes) = crate::fsutil::read(&file) else { return Ok(false) };
     let note: Recovery = serde_json::from_slice(&bytes).unwrap_or_default();
     restore(repo, &Rewritten { old_refs: note.refs, commits: 0 })?;
     let at_head = repo.run(&os(&["cat-file", "-e", &format!("HEAD:{MARKER}")]))?.ok;

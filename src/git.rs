@@ -311,7 +311,8 @@ fn hooks_blocker() -> &'static Path {
     static FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     FILE.get_or_init(|| {
         let file = no_hooks_dir().join("not-a-folder");
-        let _ = std::fs::write(&file, b"core.hooksPath of every git call of Shale points below this file\n");
+        // made once and kept: a file that is there already is as good (it only has to be a plain file), so nothing is rewritten at every start
+        let _ = crate::fsutil::create_new(&file, b"core.hooksPath of every git call of Shale points below this file\n");
         file.join("hooks")
     })
 }

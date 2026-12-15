@@ -757,7 +757,7 @@ pub fn disguised_program(name: &str, head: &[u8]) -> Option<&'static str> {
 fn head_of(path: &Path) -> Vec<u8> {
     use std::io::Read;
     let mut buf = vec![0u8; SNIFF_LEN];
-    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
+    let n = crate::fsutil::open_read(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
     buf.truncate(n);
     buf
 }

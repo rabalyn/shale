@@ -147,9 +147,9 @@ impl InputFolder {
     /// A file the host writes itself: `main.typ`, `refs.bib`.
     pub fn put_text(&mut self, rel: &str, bytes: &[u8]) -> Result<(), String> {
         let path = self.place(rel)?;
-        // (the folder is the run's own and goes with it: no temporary name, no sync of the file and its folder, which a durable write costs at every compile; a file that is there is refused)
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| format!("{rel}: {e}"))?;
-        io::Write::write_all(&mut file, bytes).map_err(|e| format!("{rel}: {e}"))?;
+        // (the folder is the run's own and goes with it: the file appears whole or not at all, a file that is there is refused, but there is no sync of the
+        // file and its folder, which a durable write costs at every compile)
+        crate::fsutil::create_new_scratch(&path, bytes).map_err(|e| format!("{rel}: {e}"))?;
         self.prepared.written += 1;
         Ok(())
     }

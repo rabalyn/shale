@@ -77,7 +77,7 @@ impl Folder {
         if !real.starts_with(&self.root) {
             return Err(ReadError::Refused(format!("{rel:?} is outside the input folder")));
         }
-        fs::read(&path).map_err(|e| ReadError::Refused(e.to_string()))
+        shale_fsio::read(&path).map_err(|e| ReadError::Refused(e.to_string()))
     }
 
     /// The names of the regular files directly in the folder `rel` (no links), sorted, as relative paths; none when it is not there.

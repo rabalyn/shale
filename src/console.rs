@@ -7,7 +7,6 @@
 //! show up there. A stream that already has a handle (a pipe or a file: `shale … > out.txt`, git's
 //! askpass helper, SYNC-054) is left alone.
 
-use std::fs::OpenOptions;
 use std::os::windows::io::IntoRawHandle;
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::System::Console::{AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
@@ -30,7 +29,7 @@ pub fn attach_parent() {
         if !is_missing(unsafe { GetStdHandle(id) }) {
             continue;
         }
-        if let Ok(file) = OpenOptions::new().read(!write).write(write).open(device) {
+        if let Ok(file) = std::fs::OpenOptions::new().read(!write).write(write).open(device) {
             // the handle stays open for the life of the process: it is the stream
             // SAFETY: the handle is valid and owned by nobody else after `into_raw_handle`
             unsafe { SetStdHandle(id, file.into_raw_handle()) };
