@@ -101,7 +101,6 @@ fn glued(line: &str) -> Option<Vec<String>> {
     ok.then(|| [(b, before), (true, check), (a, after)].into_iter().filter(|(keep, _)| *keep).map(|(_, l)| l.to_string()).collect())
 }
 
-#[cfg(test)]
 /// The text with every glued check line (see `glued`) split into the text and the line, outside the blocks.
 pub fn unglue(text: &str, is_start: &dyn Fn(&str) -> bool) -> String {
     let lines: Vec<&str> = text.split('\n').collect();

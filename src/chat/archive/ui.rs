@@ -484,7 +484,7 @@ pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState
     }
     let (mut replies, mut later, mut open) = (vec![], false, true);
     egui::Window::new("Your text below deleted messages")
-        .id(egui::Id::new(("chat", "archive-questions")))
+        .id(egui::Id::unique(("chat", "archive-questions")))
         .order(egui::Order::Foreground)
         .collapsible(false)
         .resizable(false)

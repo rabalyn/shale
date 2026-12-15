@@ -22,7 +22,7 @@ use crate::pdf::export::ExportOptions;
 use crate::vault::{FileKind, Vault};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Why a kind is greyed in the dialog of a folder (BOOK-013).
 pub const ONLY_ARTICLES_AND_BOOKS: &str = "A folder is printed as an article or a book: slides, letters and posters take a single note";

@@ -301,7 +301,7 @@ impl ShaleApp {
         let settled = st.questions_seen.as_ref().is_some_and(|s| s.1.elapsed() > Duration::from_secs(1));
         let scan = st.questions_show || (settled && st.questions_key != Some(key));
         // the questions that waited for the person to stop typing are shown as soon as they have (no scan for that)
-        if !st.questions_ready.is_empty() && !ctx.wants_keyboard_input() && !st.questions_open {
+        if !st.questions_ready.is_empty() && !ctx.egui_wants_keyboard_input() && !st.questions_open {
             st.questions = std::mem::take(&mut st.questions_ready);
             st.questions_open = true;
             st.questions_told = false;
@@ -385,7 +385,7 @@ impl ShaleApp {
                 st.questions = all;
                 st.questions_open = !st.questions.is_empty();
             } else if !st.questions_open && fresh {
-                if ctx.wants_keyboard_input() {
+                if ctx.egui_wants_keyboard_input() {
                     // (not while the person types: the result of this scan is kept and shown when they stop)
                     st.questions_ready = unanswered.clone();
                     if !st.questions_told {

@@ -45,7 +45,7 @@ impl GraphView {
     /// The search field with its row of kinds, its Depth and its notices, in the line above the graph (LINK-077, LINK-079, LINK-084). A change of the text is taken into the
     /// view when the typing has settled (`search_tick`), one of the kind or of the depth at once; each is a step of the history.
     pub(super) fn search_group(&mut self, ui: &mut Ui) {
-        let id = egui::Id::new(("graph-search", self.id.as_str()));
+        let id = egui::Id::unique(("graph-search", self.id.as_str()));
         if std::mem::take(&mut self.search.focus) {
             crate::field_select::select_all(ui.ctx(), id, self.search.edit.chars().count());
             ui.ctx().memory_mut(|m| m.request_focus(id));
@@ -57,6 +57,8 @@ impl GraphView {
         let field = egui::TextEdit::singleline(&mut self.search.edit).id(id).hint_text(tr("graph-search-hint")).desired_width(FIELD_WIDTH).layouter(&mut layout);
         // what is wrong with the text is told in the tooltip too
         let r = ui.add(field).on_hover_text(judged.reason.clone().unwrap_or_else(|| tr("graph-search-tip")));
+        // the layouter holds the checker until it is dropped: the rest of the group changes the search again
+        drop(layout);
         let now = crate::scheduler::now();
         if r.changed() {
             // the text is taken into the view when the typing has settled (LINK-083)

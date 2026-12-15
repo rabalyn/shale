@@ -151,7 +151,7 @@ pub(in crate::calendar::store) fn content(parts: &[Event]) -> Vec<String> {
             let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
             let mut attendees: Vec<String> = e.attendees.iter().map(|a| words(a)).collect();
             attendees.sort();
-            format!("{:?}", (&e.uid, e.recurrence_id, &e.summary, &e.description, &e.location, &e.url, words(&e.organizer), attendees, &e.status, e.start, e.end, e.all_day, &e.rrule, exdates, &e.categories, e.transparent))
+            format!("{:?}", ((&e.uid, e.recurrence_id, &e.summary, &e.description, &e.location, &e.url, words(&e.organizer), attendees), (&e.status, e.start, e.end, e.all_day, &e.rrule, exdates, &e.categories, e.transparent)))
         })
         .collect();
     v.sort();

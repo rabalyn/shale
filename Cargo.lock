@@ -7325,6 +7325,7 @@ name = "shale-addon-forge"
 version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
+ "serde",
  "serde_json",
  "shale-addon-sdk",
  "shale-source-protocol",

@@ -66,7 +66,7 @@ impl ShaleApp {
             // a note that could not be saved goes back to what it was: the choice is kept nowhere. What was typed before stays unsaved as it was (#1372, DATA-009)
             if self.notes.get(rel).is_some_and(|d| d.dirty && d.text != seen) {
                 if let Some(doc) = self.notes.get_mut(rel) {
-                    doc.text = seen.clone();
+                    doc.text = seen.clone().into();
                     doc.dirty = was_dirty;
                     doc.save_error = was_error;
                 }
