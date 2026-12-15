@@ -1547,7 +1547,9 @@ mod tests {
         assert!(ev.contains("location: \"Raum 1.12\"\n") && ev.contains("attendees:\n  - \"A\"\n  - \"B\"\n"), "{ev}");
         assert!(ev.contains("original: \"[[addons/Mail/data/2026/12/2026-12-02 Baubesprechung files/x.ics]]\"\n"), "{ev}");
         assert_eq!(made[0], PathBuf::from("addons/Mail/2026/12/2026-12-02 Baubesprechung.md"), "an event goes by its start (ADDON-010)");
-        assert!(ev.ends_with("---\n\n# Baubesprechung\n\nAgenda: Medientechnik\n"), "properties, title, notes: {ev}");
+        // (a mail, an event and a post carry the check line of the rule of the person's own text last, OWN-003: without it the note is the properties, the title and the notes)
+        let (plain_ev, _) = (crate::own::line::take(&ev, &own_text::is_start).text, ());
+        assert!(plain_ev.trim_end().ends_with("---\n\n# Baubesprechung\n\nAgenda: Medientechnik") && ev.trim_end().lines().last().is_some_and(|l| l.starts_with("<!-- shale: check 1 ")), "properties, title, notes, line: {ev}");
         assert!(!ev.contains("**Where:**") && !ev.contains("## Notes") && !ev.contains("Calendar file:"), "{ev}");
         let f = std::fs::read_to_string(v.abs(&made[1])).unwrap();
         assert!(f.contains("type: files") && f.contains(".txt]]"), "{f}");

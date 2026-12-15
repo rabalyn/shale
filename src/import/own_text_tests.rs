@@ -118,7 +118,7 @@ fn addon_012_two_notes_that_say_they_are_the_mail_the_first_by_path_is_updated_a
     let item = mail("1", "first");
     let rel = run(&mut v, &item);
     let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
-    std::fs::write(v.abs(std::path::Path::new("Zz copy.md")), &text).unwrap();
+    std::fs::write(v.abs(std::path::Path::new("zz copy.md")), &text).unwrap();
     v.rescan();
     let mut again = item.clone();
     mark_duplicates(&v, std::slice::from_mut(&mut again));
@@ -128,7 +128,7 @@ fn addon_012_two_notes_that_say_they_are_the_mail_the_first_by_path_is_updated_a
     let done = import(&mut v, &[changed], &options());
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert!(std::fs::read_to_string(v.abs(&rel)).unwrap().contains("second"));
-    assert_eq!(std::fs::read_to_string(v.abs(std::path::Path::new("Zz copy.md"))).unwrap(), text, "the other one is theirs");
+    assert_eq!(std::fs::read_to_string(v.abs(std::path::Path::new("zz copy.md"))).unwrap(), text, "the other one is theirs");
 }
 
 // spec: ADDON-012, OWN-017, OWN-019, OWN-028
@@ -205,23 +205,41 @@ fn own_013_the_thread_link_of_a_neighbour_stays_when_the_same_mail_is_imported_a
 
 // spec: ADDON-012, OWN-019, OWN-028
 #[test]
-fn addon_012_a_file_the_person_changed_is_kept_as_a_copy_before_it_is_replaced_and_an_equal_one_is_not_written() {
+fn addon_012_a_file_the_person_changed_is_kept_in_the_trash_before_it_is_replaced_and_an_equal_one_is_not_written() {
     let (mut v, _d) = vault("file-changed");
     let item = with_files("1", "first", &[("plan.pdf", b"%PDF original")]);
-    let rel = run(&mut v, &item);
+    run(&mut v, &item);
     let before = files_of(&v);
     assert_eq!(before.len(), 1);
     // the same bytes again: nothing written, no copy
     run_again(&mut v, &item);
     assert_eq!(files_of(&v), before);
-    // the person annotates the file: the source's bytes replace it, the person's file is kept as a copy
-    let on_disk = v.root.join("addons").join(rel.strip_prefix("addons").unwrap()).parent().unwrap().to_path_buf();
+    // the person annotates the file: the source's bytes replace it, the person's file is kept in the trash (`keep_before_replacing`, #1376), once
     let file = walk_pdf(&v.root.join("addons")).unwrap();
     std::fs::write(&file, b"%PDF annotated").unwrap();
+    let in_trash = || trashed_pdfs(&v);
     run_again(&mut v, &item);
     let now = files_of(&v);
-    assert_eq!(now.len(), 2, "{now:?} {on_disk:?}");
-    assert!(now.iter().any(|(n, d)| n.contains("(conflict") && d == b"%PDF annotated") && now.iter().any(|(n, d)| !n.contains("(conflict") && d == b"%PDF original"), "{now:?}");
+    assert_eq!(now, vec![(now[0].0.clone(), b"%PDF original".to_vec())], "the file is the source's again and there is no conflict copy beside it: {now:?}");
+    assert_eq!(in_trash(), vec![b"%PDF annotated".to_vec()], "the person's file is in the trash, once");
+    run_again(&mut v, &item);
+    assert_eq!(in_trash().len(), 1, "the same bytes need no second copy");
+}
+
+/// The bytes of every PDF in the trash.
+fn trashed_pdfs(v: &Vault) -> Vec<Vec<u8>> {
+    let mut found = vec![];
+    let mut stack = vec![v.root.join(crate::vault::TRASH_DIR)];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            match e.path() {
+                p if p.is_dir() => stack.push(p),
+                p if p.extension().is_some_and(|x| x == "pdf") => found.push(std::fs::read(p).unwrap()),
+                _ => {}
+            }
+        }
+    }
+    found
 }
 
 fn walk_pdf(dir: &std::path::Path) -> Option<PathBuf> {
@@ -342,7 +360,7 @@ fn addon_012_a_file_that_is_reused_keeps_its_name_taken_and_no_other_file_of_the
     let now = files_of(&v);
     assert!(now.iter().any(|(n, d)| n == "plan.pdf" && d == b"%PDF A"), "A is as it was: {now:?}");
     assert!(now.iter().any(|(n, d)| n == "plan 2.pdf" && d == b"%PDF B"), "{now:?}");
-    assert!(now.iter().any(|(n, d)| n.contains("(conflict") && d == b"%PDF B annotated"), "the person's file is kept: {now:?}");
+    assert!(trashed_pdfs(&v).contains(&b"%PDF B annotated".to_vec()), "the person's file is kept in the trash");
 }
 
 // spec: ADDON-012, OWN-028
@@ -352,7 +370,9 @@ fn addon_012_names_that_differ_only_in_case_are_two_files_with_two_names_on_ever
     let item = with_files("1", "first", &[("Plan.pdf", b"%PDF one"), ("plan.pdf", b"%PDF two")]);
     run(&mut v, &item);
     let first = files_of(&v);
-    assert_eq!(first.iter().map(|f| f.0.to_lowercase()).collect::<Vec<_>>(), vec!["plan 2.pdf", "plan.pdf"], "{first:?}");
+    let mut lower: Vec<String> = first.iter().map(|f| f.0.to_lowercase()).collect();
+    lower.sort();
+    assert_eq!(lower, vec!["plan 2.pdf", "plan.pdf"], "{first:?}");
     run_again(&mut v, &item);
     assert_eq!(files_of(&v), first);
     assert_eq!(copies(&v), 0);

@@ -144,9 +144,7 @@ fn name_taken(dir: &Path, name: &str) -> bool {
 /// post), so a type that does not open at once gets the harmless suffix and the file is marked as downloaded
 /// (SEC-091). Returns the vault-relative path.
 pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> io::Result<PathBuf> {
-    let abs = root.join(dir);
-    crate::vault::write_path(root, &abs)?;
-    std::fs::create_dir_all(&abs)?;
+    let abs = files_folder(root, dir)?;
     let portable = portable_of(name);
     if replace {
         // (what is there and differs went to the trash before the item began, `keep_before_replacing`, #1376)
@@ -167,6 +165,14 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
         }
     }
     Err(io::Error::other("no free name for the file"))
+}
+
+/// The folder `dir` (vault-relative) of an item's files, made when needed: its path is checked first, never through a link (SEC-047).
+pub(super) fn files_folder(root: &Path, dir: &Path) -> io::Result<PathBuf> {
+    let abs = root.join(dir);
+    crate::vault::write_path(root, &abs)?;
+    std::fs::create_dir_all(&abs)?;
+    Ok(abs)
 }
 
 /// The name a file called `name` is saved under (ADDON-013, DATA-013).
