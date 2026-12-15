@@ -361,7 +361,10 @@ mod tests {
         let t = text(&v, &note);
         // (the state of the message was unknown: its whole text is the person's version and stays in a block below the tombstone, OWN-016; outside a block it is gone)
         let (outside, blocks) = crate::own::blocks::extract(&t, &super::owned::is_part_start);
-        assert!(t.contains("*Message deleted*") && !outside.contains("Standup") && t.contains("changed"), "{t}");
+        assert!(t.contains("*Message deleted*") && !outside.contains("Standup"), "{t}");
+        // (the message of the lunch is of the next day: the note of the first day only links to it, its change is in the note of its own day)
+        let lunch_note = text(&v, &day_note(&v, &events[lunch]));
+        assert!(lunch_note.contains("Back from lunch, changed"), "{lunch_note}");
         assert!(blocks.iter().any(|b| b.inner.contains("Standup")), "{t}");
         // no copy of the note holds the deleted text outside a block, and the deletion was queued for the history like any other
         for f in std::fs::read_dir(v.root.join(&note).parent().unwrap()).unwrap().flatten() {

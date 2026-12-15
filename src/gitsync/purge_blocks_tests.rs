@@ -86,10 +86,19 @@ fn own_016_the_history_loses_the_text_the_block_and_the_value_and_nothing_else_a
     // (only the block purge ran: message 2 itself, "world", and its value stay in the first version, which was not touched; the value says nothing that the text beside it does not say.
     // The purge of the message takes both out: `own_016_the_purge_of_the_message_takes_the_text_and_the_value_out_of_every_version_the_first_included`)
     assert!(!show(0).contains(&format!("{TWO}=")) && !show(1).contains(&format!("{TWO}=")), "no version that was rewritten has the value of message 2 (the check line forgot it with the blocks)");
-    for i in [0, 1] {
-        let expect = crate::chat::archive::owned::redact_history(if i == 0 { &v2 } else { &v1 }, TWO, &[]).unwrap();
-        assert_eq!(show(i), expect, "the rest of the version is what it was");
-    }
+    // the expected text is made independently of the code under test: the version as `text()` renders it from the same messages without the block of the secret, with the
+    // entry of message 2 taken out of the check line by plain string replacement (its value is the one of the message without the block); the neighbour's block and mine stay
+    let above = format!("\n\n{}\n{MINE}\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE);
+    let entry_of_two = format!(" {TWO}={}", value(&crate::chat::archive::owned::hashed(&msg(2, "world", &[]))));
+    let expected = |msgs: &[Msg]| {
+        let rendered = text(msgs, &above);
+        assert!(rendered.contains(&entry_of_two), "the check line of the rendering holds the entry of message 2: {rendered}");
+        rendered.replace(&entry_of_two, "")
+    };
+    let newest = [msg(1, "hello", &[]), msg(2, "world", &[]), msg(3, "bye", &[NEIGHBOUR]), msg(4, "and later", &[])];
+    let middle = [msg(1, "hello", &[]), msg(2, "world", &[]), msg(3, "bye", &[NEIGHBOUR])];
+    assert_eq!(show(0), expected(&newest), "the rest of the newest version is what it was");
+    assert_eq!(show(1), expected(&middle), "the rest of the middle version is what it was");
 }
 
 /// The note of three messages, the second one the message of `event`, with the line of every message.

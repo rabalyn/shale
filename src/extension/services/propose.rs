@@ -1176,9 +1176,17 @@ mod tests {
         // the source changed the name: the new one is written and the person's value goes into a block (OWN-010), still no conflict copy
         propose.propose(&contact_params(7, "Julia Agent-Meyer", &["julia@acme.example"])).unwrap();
         let out = propose.apply(&mut v, "addons");
-        assert!(matches!(&out[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{out:?}");
+        // (`conflicts` counts the blocks made too, EXT-098: the one block of the person's old value)
+        assert!(matches!(&out[..], [Outcome::Layout { change: Change::Changed, conflicts: 1, .. }]), "{out:?}");
         let now = std::fs::read_to_string(dir.join(&notes[0].2)).unwrap();
-        assert!(now.contains("name: Julia Agent-Meyer\n") && !now.contains("name: Julia A.\n") && now.contains("Julia A."), "{now}");
+        assert!(now.contains("name: Julia Agent-Meyer\n"), "{now}");
+        // the old value is inside a block, and nowhere else in the note
+        let (open, close) = (now.find(crate::own::blocks::OPEN).expect("a block was made"), now.find(crate::own::blocks::CLOSE).expect("the block is closed"));
+        assert!(open < close && now[open..close].contains("Julia A."), "the old value is in the block: {now}");
+        assert!(!format!("{}{}", &now[..open], &now[close..]).contains("Julia A."), "and outside it nowhere: {now}");
+        // no copy of the note is beside it
+        let beside: Vec<String> = std::fs::read_dir(dir.join(&notes[0].2).parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains("(conflict") || n.contains("(my edit")).collect();
+        assert!(beside.is_empty(), "no copy file: {beside:?}");
     }
 
     // spec: EXT-112, EXT-113
