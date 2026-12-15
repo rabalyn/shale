@@ -1386,10 +1386,15 @@ impl VaultData {
         }
     }
 
-    /// Keep the settings as changed here, with what they were changed from, in `dir` (one file for each vault, replaced by the next rescue).
+    /// Keep the settings as changed here, with what they were changed from, in `dir` (one file for each vault; the file of an earlier exit that was not taken over is
+    /// never replaced: this one gets another name next to it). An error means nothing was kept.
     pub fn rescue_settings(&self, dir: &Path) -> Result<PathBuf, String> {
-        let file = rescue_file(dir, &self.root);
-        let doc = serde_json::json!({"vault": self.root.to_string_lossy(), "base": self.settings_base, "ours": serde_json::to_value(&self.settings).unwrap_or(Value::Null)});
+        let mut file = rescue_file(dir, &self.root);
+        if std::fs::symlink_metadata(&file).is_ok() && self.rescued.as_ref() != Some(&file) {
+            file = aside_name(&file, "newer");
+        }
+        let ours = serde_json::to_value(&self.settings).map_err(|e| format!("the settings could not be written down: {e}"))?;
+        let doc = serde_json::json!({"vault": self.root.to_string_lossy(), "base": self.settings_base, "ours": ours});
         let bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
         crate::fsutil::ensure_private_dir(dir).map_err(|e| e.to_string())?;
         crate::fsutil::write_atomic_private(&file, &bytes).map_err(|e| e.to_string())?;
@@ -1398,19 +1403,34 @@ impl VaultData {
 
     /// Take over what [`rescue_settings`](Self::rescue_settings) kept for this vault at an earlier exit: the settings as they were changed become the settings in memory
     /// and what they were changed from the base, so the next save merges them three ways with whatever the file holds now. Returns what to tell the person; the file
-    /// is removed when they are saved.
+    /// is removed when they are saved. Only a file that is not there is silent: one that cannot be read or used is moved aside under another name (never over a file), and
+    /// the message says where it is, so a later exit does not write over it.
     pub fn take_rescued(&mut self, dir: &Path) -> Option<String> {
         let file = rescue_file(dir, &self.root);
-        let bytes = crate::fsutil::read(&file).ok()?;
-        let doc: Value = serde_json::from_slice(&bytes).ok()?;
-        if doc.get("vault").and_then(Value::as_str) != Some(&*self.root.to_string_lossy()) || !self.settings_writable {
-            return None;
-        }
-        let Ok(ours) = serde_json::from_value::<VaultSettings>(doc.get("ours")?.clone()) else {
-            return Some(format!("Settings kept at an earlier exit could not be read: {}", file.display()));
+        let bytes = match crate::fsutil::read(&file) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => return Some(set_aside_rescue(&file, &format!("it could not be read: {e}"))),
         };
+        let root = self.root.to_string_lossy().into_owned();
+        let parsed: Result<(VaultSettings, Value), String> = (|| {
+            let doc: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            if doc.get("vault").and_then(Value::as_str) != Some(root.as_str()) {
+                return Err("it is of another vault".to_string());
+            }
+            let ours = doc.get("ours").cloned().filter(Value::is_object).ok_or("it has no changed settings")?;
+            let base = doc.get("base").cloned().filter(Value::is_object).ok_or("it has no base settings")?;
+            Ok((serde_json::from_value::<VaultSettings>(ours).map_err(|e| e.to_string())?, base))
+        })();
+        let (ours, base) = match parsed {
+            Ok(both) => both,
+            Err(why) => return Some(set_aside_rescue(&file, &why)),
+        };
+        if !self.settings_writable {
+            return Some(format!("Settings changed when Shale was last closed could not be merged, the vault's settings file is of a newer Shale or cannot be read. They stay in {}.", file.display()));
+        }
         self.settings = ours;
-        self.settings_base = doc.get("base")?.clone();
+        self.settings_base = base;
         // (a stamp no file has: the first save reads the file again and merges)
         self.settings_stamp = Some(Vec::new());
         self.rescued = Some(file);
@@ -1509,6 +1529,15 @@ impl VaultData {
         self.settings_stamp = Some(bytes);
         self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
         Ok(if wrote { SettingsSave::Written } else { SettingsSave::Unchanged })
+    }
+}
+
+/// A kept file of settings that cannot be used: moved next to itself under another name, never over a file. The words for the person.
+fn set_aside_rescue(file: &Path, why: &str) -> String {
+    let kept = aside_name(file, "unusable");
+    match crate::fsutil::rename_noreplace(file, &kept) {
+        Ok(()) => format!("Settings kept when Shale was last closed could not be used ({why}). The file was moved to {}.", kept.display()),
+        Err(e) => format!("Settings kept when Shale was last closed could not be used ({why}) and the file could not be moved aside ({e}). It stays at {}.", file.display()),
     }
 }
 
@@ -2346,5 +2375,29 @@ mod tests {
         d.settings.bibliography = "x.bib".into();
         d.save_settings_final(&rescue, short).unwrap();
         assert_eq!(on_disk(&root)["bibliography"], "x.bib");
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_a_kept_file_that_cannot_be_used_is_told_and_moved_aside_and_a_later_rescue_does_not_write_over_it() {
+        let (root, mut d) = vault_with("rescue-bad", r#"{"version": 1}"#);
+        let dir = tmp("rescue-bad-dir");
+        let kept = rescue_file(&dir, &root);
+        assert!(d.take_rescued(&dir).is_none(), "no file: nothing to say");
+        for (n, bad) in [&b"{ not json"[..], br#"{"vault": "elsewhere", "base": {}, "ours": {}}"#, br#"{"vault": "V", "base": {}}"#].into_iter().enumerate() {
+            let text = String::from_utf8_lossy(bad).replace("\"V\"", &format!("{:?}", root.to_string_lossy()));
+            crate::fsutil::write_atomic(&kept, text.as_bytes()).unwrap();
+            let said = d.take_rescued(&dir).unwrap_or_else(|| panic!("case {n} is silent"));
+            assert!(said.contains("could not be used") && said.contains(".unusable-"), "{said}");
+            assert!(!kept.exists(), "moved away from the name a rescue writes to");
+        }
+        let aside: Vec<_> = std::fs::read_dir(&*dir).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(aside.len(), 3, "each one is kept: {aside:?}");
+        // a file that is there and was not taken over is never written over by a rescue
+        crate::fsutil::write_atomic(&kept, b"{ still not used").unwrap();
+        d.settings.bibliography = "mine.bib".into();
+        let made = d.rescue_settings(&dir).unwrap();
+        assert_ne!(made, kept);
+        assert_eq!(std::fs::read(&kept).unwrap(), b"{ still not used");
     }
 }

@@ -20,6 +20,8 @@ pub(crate) const LEAVE_WAIT: Key = Key::new("vault-leave-wait");
 pub(crate) enum Leave {
     Open(PathBuf, After),
     Close(PathBuf, Remove),
+    /// "Close this vault (back to the start screen)" of the settings: the vault is left, and stays in the list
+    Start,
 }
 
 /// A close or switch that waits for a running sync. Nothing blocks: the window keeps drawing, and
@@ -155,6 +157,7 @@ impl ShaleApp {
             match p.what {
                 Leave::Open(path, after) => self.open_vault_in_background(&path, after),
                 Leave::Close(path, remove) => self.close_vault(&path, remove),
+                Leave::Start => self.leave_open_vault(),
             }
         }
     }
@@ -172,6 +175,18 @@ impl ShaleApp {
         self.calendar.tree = None;
         self.vault = None;
         self.vdata = Default::default();
+    }
+
+    /// "Close this vault (back to the start screen)" of the settings (VAULT-036): the way of [`close_vault`](Self::close_vault) without forgetting the vault. A running sync
+    /// is waited for, a buffer that could not be saved keeps the vault open with its text (DATA-009), then the vault's state and settings are saved
+    /// (the settings are kept for the next start when they cannot be) and everything the window keeps for it is dropped. The vault is not the one to open at the next start.
+    pub(crate) fn leave_open_vault(&mut self) {
+        if self.vault.is_none() || self.defer_leave(Leave::Start) || !self.prepare_vault_switch() {
+            return;
+        }
+        self.drop_open_vault();
+        self.cfg.vault = None;
+        self.save_config();
     }
 
     pub(crate) fn close_vault(&mut self, path: &Path, remove: Remove) {

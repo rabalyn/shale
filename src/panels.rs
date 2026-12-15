@@ -1303,6 +1303,9 @@ impl ShaleApp {
                     },
                 );
                 let done = st.6;
+                if asks.leave {
+                    self.leave_open_vault();
+                }
                 if done || asks.close {
                     keep = false;
                 }

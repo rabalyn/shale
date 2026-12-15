@@ -61,14 +61,8 @@ impl ShaleApp {
         });
         crate::theme::section_break(ui);
         if anchor(ui, "vault.close", |ui| ui.button("Close this vault (back to the start screen)").clicked()) {
-            self.flush_all();
-            self.remember_open_files();
-            self.save_config();
-            self.vdata = crate::vault_state::VaultData::default();
-            self.media.stop();
-            self.vault = None;
-            self.tabbar.tabs.clear();
-            self.cfg.vault = None;
+            // (the window leaves the vault once the page no longer borrows it: `leave_open_vault`)
+            asks.leave = true;
             asks.close = true;
         }
         changed |= self.addons_folder_ui(ui);

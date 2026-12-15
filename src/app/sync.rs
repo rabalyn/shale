@@ -277,7 +277,7 @@ impl ShaleApp {
     /// merge is quick) up to 30 seconds for a running sync. None: the sync is still changing
     /// files; the caller writes nothing and the buffers stay dirty (SYNC-013).
     pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
-        let g = self.sync.tree.hold_for(Duration::from_secs(30));
+        let g = self.sync.tree.hold_for(self.tree_wait);
         if g.is_some() {
             self.sync.tree_told = false;
         } else if !self.sync.tree_told {

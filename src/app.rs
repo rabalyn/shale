@@ -930,6 +930,8 @@ pub struct ShaleApp {
     /// When the session state was looked at, what was written then, and whether it may have moved since: the window
     /// wakes to look again only then (PERF-021).
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
+    /// How long a save at an exit or a leave waits for the vault's tree lock (30 seconds; a test makes it short).
+    pub(crate) tree_wait: Duration,
     /// The export that the person was told would replace a file, and pressed Export again for: the note or folder and the file (DATA-016, #1387).
     /// (the file's size and time when the person was asked: the question is void when the file changed since).
     pub(crate) export_replace: Option<(PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>)>,
@@ -1353,6 +1355,7 @@ impl ShaleApp {
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
             state_tick: (Instant::now(), None, false),
+            tree_wait: Duration::from_secs(30),
             export_replace: None,
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
@@ -1624,7 +1627,7 @@ impl ShaleApp {
             self.toast(e);
         }
         let dir = self.settings_rescue_dir();
-        if let Err(e) = self.vdata.save_settings_final(&dir, Duration::from_secs(30)) {
+        if let Err(e) = self.vdata.save_settings_final(&dir, self.tree_wait) {
             self.toast(e);
         }
     }
