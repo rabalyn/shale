@@ -487,3 +487,20 @@ fn sec_056_the_retry_list_is_not_written_through_a_linked_local_folder() {
     assert!(migrate::retry::write(&d, &left).is_err());
     assert!(fs::read_dir(&*outside).unwrap().next().is_none(), "nothing reached the folder behind the link");
 }
+
+// spec: ADDON-023
+#[test]
+fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a_failure() {
+    let d = old_vault("addons-move-repair-fails");
+    put(&d, "Notes/A.md", "See [[Mail/B.md]]\n");
+    put(&d, "addons/Mail/B.md", "b\n");
+    let mut vault = crate::vault::Vault::open(&d).unwrap();
+    let done = vec![(PathBuf::from("Mail/B.md"), PathBuf::from("addons/Mail/B.md"))];
+    // (the note is a folder now: it cannot be rewritten, the repair says so)
+    fs::remove_file(d.join("Notes/A.md")).unwrap();
+    fs::create_dir_all(d.join("Notes/A.md")).unwrap();
+    assert!(!migrate::repair_links(&mut vault, &done, &[]).is_empty());
+    // a note that is gone since is no failure
+    let gone = vec![(PathBuf::from("Mail/Gone.md"), PathBuf::from("addons/Mail/Gone.md"), Some(PathBuf::from("Notes/Gone.md")))];
+    assert!(migrate::repair_links(&mut vault, &[], &gone).is_empty());
+}
