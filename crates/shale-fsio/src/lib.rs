@@ -1132,7 +1132,7 @@ fn dir_of(p: &Path) -> &Path {
 /// When the probe file cannot be made the answer is `0600`, the safe side, and it is tried again next time.
 #[cfg(unix)]
 fn new_file_mode(dir: &Path) -> u32 {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
     static KNOWN: Mutex<Vec<(PathBuf, u32)>> = Mutex::new(Vec::new());
     if let Some((_, mode)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| d == dir) {
@@ -1140,7 +1140,7 @@ fn new_file_mode(dir: &Path) -> u32 {
     }
     let probe = || -> io::Result<u32> {
         let name = dir.join(format!("{TMP_PREFIX}umask-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
-        let f = OpenOptions::new().write(true).create_new(true).mode(DEFAULT_MODE).open(&name)?;
+        let f = make_probe_file(&name, Some(DEFAULT_MODE))?;
         let mode = f.metadata().map(|m| m.permissions().mode() & 0o777);
         drop(f);
         cleanup_remove(&name);
@@ -1358,6 +1358,11 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8],
         Err(_) => None,
     };
     refuse_read_only(path, existing.as_ref())?;
+    // an empty text on a file system with no rename that never replaces (an rclone mount): no temporary file, see `empty_in_place` (#1421)
+    #[cfg(unix)]
+    if bytes.is_empty() && !folder_renames_noreplace(target.parent().unwrap_or(Path::new(""))) {
+        return empty_in_place(&target, perms);
+    }
     let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, Some(bytes), fill)?;
     rename_replace(&tmp, &target).map_err(|e| named(path, e))?;
     guard.disarm();
@@ -1429,6 +1434,13 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     }
     // decided before the new file gets a name: a file system without an exchange never sees a swap name
     let exchange = expected.is_none() || folder_exchanges(dir);
+    // an empty new text where the folder has neither an exchange nor a rename that never replaces: no temporary file, see `empty_in_place`
+    #[cfg(unix)]
+    if let (Some(want), true, false) = (expected, bytes.is_empty(), exchange) {
+        if !folder_renames_noreplace(dir) {
+            return replace_empty_in_place(path, want);
+        }
+    }
     let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, Some(bytes), |f| f.write_all(bytes))?;
     let Some(want) = expected else {
         // there was no file: the rename that never replaces decides, so nothing of another program can be replaced
@@ -1540,6 +1552,24 @@ fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path,
     }
 }
 
+/// Make the probe file `path` (a name that does not exist yet, made with `O_EXCL`) hold one byte, synced and read back. A probe file is made and
+/// removed within milliseconds, and an EMPTY file that is made and removed at once stays on the server on an rclone mount with
+/// `--vfs-cache-mode minimal` or `off` (the default): 40 of 40 probes were left there. One byte, read back before the removal, left none (#1421).
+#[cfg(unix)]
+fn make_probe_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = OpenOptions::new();
+    o.write(true).create_new(true);
+    if let Some(mode) = mode {
+        o.mode(mode);
+    }
+    let mut f = o.open(path)?;
+    f.write_all(b"x")?;
+    let _ = f.sync_all();
+    let _ = fs::read(path);
+    Ok(f)
+}
+
 /// Whether the file system of `dir` can exchange two files in one step, found out by trying it on two empty probe files (`.shale-tmp-probe-…`,
 /// removed again, swept after a day when a crash leaves one) and remembered **for that folder only**, at most 64 folders: a mount below it is
 /// another folder, and its answer is asked for itself. A probe that cannot be made or that fails for another reason than "not supported" (no
@@ -1571,7 +1601,7 @@ fn probe_exchange(dir: &Path) -> Option<bool> {
     let make = |tag: &str| -> Option<PathBuf> {
         for _ in 0..100 {
             let p = dir.join(format!("{TMP_PREFIX}probe-{}-{}-{tag}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
-            match OpenOptions::new().write(true).create_new(true).open(&p) {
+            match make_probe_file(&p, None) {
                 Ok(_) => return Some(p),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(_) => return None,
@@ -1711,6 +1741,69 @@ fn exchange_files(_: &Path, _: &Path) -> Option<io::Result<PathBuf>> {
     None
 }
 
+/// Make the file `target` empty where the file system has neither an exchange nor a rename that never replaces (an rclone mount, #1421), and
+/// the new content is nothing. The rename of a temporary file loses an empty file there: a read of nothing never waits for the upload that rclone
+/// starts at the close, and the rename that follows is lost, so the OLD text stays on the server while the mount shows an empty note. So there
+/// is no temporary file: a file that is not there is made in place ([`create_in_place`]), one that is there is **truncated in place**; the whole
+/// new content is nothing, so no half state exists. The read-only refusal and the link check were made by the caller; a link is not followed
+/// here (`O_NOFOLLOW`), the file keeps its mode (`Perms::Private`: owner only), it is synced, and an error says which file.
+#[cfg(unix)]
+fn empty_in_place(target: &Path, perms: Perms) -> io::Result<()> {
+    // a file that comes and goes between the two steps is tried a few times, not for ever
+    for _ in 0..5 {
+        match truncate_in_place(target, perms) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match create_in_place(target, perms, true, None, Some(b""), |_| Ok(())) {
+                // another program made it in this moment: truncate that one, as the rename would have replaced it
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                r => return r,
+            },
+            r => return r,
+        }
+    }
+    Err(named(target, io::Error::other("the file keeps appearing and disappearing")))
+}
+
+/// Truncate the existing file `target` to nothing, in place. `NotFound` when it is not there.
+#[cfg(unix)]
+fn truncate_in_place(target: &Path, perms: Perms) -> io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    // nothing is changed before this step: an error leaves the old text
+    hit!(Truncate).map_err(|e| named(target, e))?;
+    let f = OpenOptions::new().write(true).truncate(true).custom_flags(libc::O_NOFOLLOW).open(target).map_err(|e| named(target, e))?;
+    if perms == Perms::Private {
+        if let Err(e) = f.set_permissions(fs::Permissions::from_mode(PRIVATE_MODE)) {
+            if !tolerated(&e) {
+                return Err(named(target, e));
+            }
+        }
+    }
+    match hit!(SyncFile).and_then(|_| f.sync_all()) {
+        Ok(()) => Ok(()),
+        Err(e) if is_unsupported(&e) => {
+            note_gap(target.parent().unwrap_or(Path::new("")), true);
+            Ok(())
+        }
+        Err(e) => Err(named(target, e)),
+    }
+}
+
+/// The checked save of an empty text where the folder cannot exchange and has no rename that never replaces: look at the note again, and
+/// truncate it in place when it still is what the caller expected (the window between the look and the truncation is the one of the rename
+/// way); a note that was deleted meanwhile is made anew, only into a free name.
+#[cfg(unix)]
+fn replace_empty_in_place(path: &Path, want: &[u8]) -> io::Result<Replaced> {
+    match fs::read(path) {
+        Ok(now) if now == want => truncate_in_place(path, Perms::Normal).map(|()| Replaced::Done),
+        Ok(_) => Ok(Replaced::Changed { kept: None }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match create_in_place(path, Perms::Normal, true, None, Some(b""), |_| Ok(())) {
+            Ok(()) => Ok(Replaced::Done),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+            Err(e) => Err(e),
+        },
+        Err(e) => Err(named(path, e)),
+    }
+}
+
 fn create_new_with(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::Permissions>, expect: Option<&[u8]>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, "the file exists")));
@@ -1824,7 +1917,7 @@ impl Remembered {
 fn probe_noreplace(dir: &Path) -> Option<bool> {
     let name = |tag: &str| dir.join(format!("{TMP_PREFIX}probe-{}-{}-{tag}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
     let (a, b) = (name("a"), name("b"));
-    OpenOptions::new().write(true).create_new(true).open(&a).ok()?;
+    make_probe_file(&a, None).ok()?;
     let answer = match renameat2_noreplace(&a, &b) {
         Some(Ok(())) => Some(true),
         Some(Err(_)) => None,
