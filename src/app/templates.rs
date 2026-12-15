@@ -11,6 +11,7 @@ use crate::palette::{self, Answer, Step};
 use crate::pdf::tex::catalogue::Package;
 use crate::templates::{self as tpl, Context, Flow, Mode, Newer, Pick, Stamp, Target, Template};
 use crate::theme;
+use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
 use shale_source_protocol::validate::Validate;
 use std::path::{Path, PathBuf};
@@ -362,10 +363,15 @@ impl ShaleApp {
         let Some(_tree) = self.hold_sync_tree() else { return };
         self.flush_dirty();
         let rel = tpl::copy_rel(id);
+        // typing that could not be saved must not go away with the buffer (#1372, DATA-009): the copy stays where it is
+        if let Some(bad) = self.first_dirty_buffer(&rel).map(|k| rel_to_string(&k)) {
+            self.toast(format!("“{bad}” has changes that could not be saved, so the original is not restored over it"));
+            return;
+        }
         match source.restore(&root, id) {
             Ok(in_trash) => {
                 self.trashed.push(in_trash);
-                self.notes.retain(|k, _| *k != rel);
+                self.drop_buffers_below(&rel);
                 for t in self.all_tabs_mut() {
                     if t.view.path() == Some(rel.as_path()) {
                         t.view = t.back.pop().unwrap_or(View::Empty);

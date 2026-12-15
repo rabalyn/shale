@@ -161,6 +161,17 @@ impl NoteDoc {
         self.save_error = None;
         self.reloads += 1;
     }
+
+    /// [`NoteDoc::reload`] for a file that Shale itself changed on disk (links rewritten by a rename, a move or an import) and whose buffer nobody has
+    /// put elsewhere: a buffer with unsaved edits is not replaced (false). It keeps its text and its old base, so its next save finds the file changed
+    /// and writes a conflict copy that holds the edits (#1372, DATA-003, DATA-009).
+    pub fn reload_clean(&mut self, text: String, unreadable: Option<String>) -> bool {
+        if self.dirty {
+            return false;
+        }
+        self.reload(text, unreadable);
+        true
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -208,6 +219,8 @@ mod addons_tests;
 pub(crate) mod bib;
 mod boards;
 mod buffers;
+#[cfg(test)]
+mod buffers_reload_tests;
 #[cfg(test)]
 mod buffers_tests;
 #[cfg(test)]
@@ -2907,9 +2920,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_mut() else { return };
         match v.fix_link(note, target, to) {
             Ok(n) => {
-                if let (Some(doc), Some(idx)) = (self.notes.get_mut(note), v.notes.get(note)) {
-                    doc.reload(idx.text.clone(), idx.unreadable.clone());
-                }
+                self.reload_buffer(note);
                 let shown = markdown::strip_md_ext(&rel_to_string(to)).to_string();
                 self.toast(if n > 0 { format!("The link now points to “{shown}”") } else { "Nothing to fix".to_string() });
             }
@@ -2974,18 +2985,9 @@ impl ShaleApp {
             }
             t.title_for = None;
         }
-        let v = self.vault.as_ref().unwrap();
+        // the notes and drawings whose links were rewritten show the file as it is now, unless they hold unsaved edits (#1372)
         for c in changed {
-            if let (Some(doc), Some(n)) = (self.notes.get_mut(c), v.notes.get(c)) {
-                doc.reload(n.text.clone(), n.unreadable.clone());
-            }
-            // an open drawing whose links were rewritten shows the file as it is now (it was saved
-            // before the rename, so nothing is lost)
-            if self.drawings.contains_key(c) {
-                if let Ok(text) = fsutil::read_to_string(v.abs(c)) {
-                    self.drawings.insert(c.clone(), DrawingDoc::new(c.clone(), &text));
-                }
-            }
+            self.reload_buffer(c);
         }
         // open folders in the file list move along
         let exp: Vec<PathBuf> = self.tree.expanded.iter().cloned().collect();

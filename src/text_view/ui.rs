@@ -54,8 +54,17 @@ impl TextTab {
         }
     }
 
-    /// The buffer is what is on disk: kept when it holds that already (an edit's own save), else read anew.
+    /// The buffer is what is on disk: kept when it holds that already (an edit's own save), else read anew. A buffer with unsaved edits is never replaced
+    /// (#1372, DATA-009): it keeps its text and its base, and its next save finds the file changed and makes a conflict copy.
     pub(crate) fn take_disk(&mut self, abs: &Path) {
+        if self.doc.as_ref().is_some_and(|d| d.dirty) {
+            return;
+        }
+        self.take_disk_dropping_edits(abs);
+    }
+
+    /// [`TextTab::take_disk`] for a caller that has put the unsaved edits somewhere else: the conflict copy of a save was written.
+    pub(crate) fn take_disk_dropping_edits(&mut self, abs: &Path) {
         match TextDoc::open(abs, self.forced) {
             Ok(fresh) if self.doc.as_ref().is_some_and(|d| d.base == fresh.base) => {}
             Ok(fresh) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout, self.asked) = (Some(fresh), None, None, Cache::default(), Cache::default(), None),

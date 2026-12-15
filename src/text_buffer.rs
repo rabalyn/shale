@@ -131,6 +131,11 @@ impl TextBuffer for NoteText<'_> {
     }
 
     fn replace_with(&mut self, text: &str) {
+        // the same text is no edit (#1402): egui's undo puts back the text it was given when there is nothing to undo, and an edit that
+        // changes nothing would mark the file as edited and make the autosave and a conflict out of nothing
+        if self.slice() == text {
+            return;
+        }
         let (base, end) = (self.base, self.end());
         self.note.replace_range(base..end, text);
         self.moved(base, end - base, text.len());
@@ -196,6 +201,19 @@ mod tests {
             assert_eq!(note.take(), "neu ä");
             assert_eq!(note.as_str(), "");
         }
+    }
+
+    // spec: PERF-075, EDIT-315
+    #[test]
+    fn edit_315_replacing_the_text_with_the_same_text_is_no_edit_and_logs_none() {
+        let log = EditLog::default();
+        let mut note = String::from("one\ntwo\n");
+        let mut text = NoteText::between(&mut note, 0, usize::MAX).logging(&log);
+        text.replace_with("one\ntwo\n");
+        assert!(text.edits().is_empty() && log.borrow().is_empty(), "no edit for the same text");
+        text.replace_with("one\n");
+        assert_eq!((text.edits().len(), log.borrow().len()), (1, 1), "a different text is one edit");
+        assert_eq!(text.as_str(), "one\n");
     }
 
     // spec: PERF-075

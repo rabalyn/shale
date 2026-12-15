@@ -747,3 +747,68 @@ fn vault_037_the_undo_of_a_text_file_does_not_cross_into_the_same_path_of_anothe
     w.hl.frames(&mut w.app, 3);
     assert_eq!(std::fs::read(other.join("plain.txt")).unwrap(), b"B text\n", "and its file is as it was");
 }
+
+// spec: EDIT-315, DATA-009
+#[test]
+fn edit_315_undo_with_nothing_to_undo_changes_nothing_and_does_not_mark_the_file_as_edited() {
+    let mut w = W::new("undo-nothing", "# Host\n");
+    w.open_text("plain.txt");
+    w.shows("hello");
+    // a click moves the cursor, so egui's undo has a state to go back to that holds the same text
+    let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("hello")).unwrap().1 + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.hl.frames(&mut w.app, 2);
+    w.hl.frame(&mut w.app, vec![key(egui::Key::Z, CTRL)]);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.doc("plain.txt").text, "hello\n");
+    assert!(!w.doc("plain.txt").dirty, "no edit was made, so the buffer is not unsaved");
+    assert!(w.painted("Saved") && !w.painted("Edited"), "{:?}", w.hl.text);
+}
+
+/// What a sync that changed `rels` reports.
+fn synced(rels: &[&str]) -> crate::gitsync::Report {
+    crate::gitsync::Report { changed: rels.iter().map(|r| Path::new(r).to_path_buf()).collect(), ..Default::default() }
+}
+
+// spec: SYNC-013, SYNC-014, EDIT-315, DATA-003
+#[test]
+fn sync_013_after_a_sync_that_changed_text_files_a_tab_without_edits_shows_the_new_text_and_unsaved_edits_become_a_conflict_copy() {
+    let mut w = W::new("after-sync-text", "# Host\n");
+    // the file with unsaved edits is open first, the file without is open and shown
+    w.open_text("conf.yml");
+    w.append("conf.yml", "mine: 1\n");
+    w.open_text("plain.txt");
+    std::fs::write(w.dir.join("conf.yml"), "synced: 1\n").unwrap();
+    std::fs::write(w.dir.join("plain.txt"), "synced plain\n").unwrap();
+    let root = w.dir.to_path_buf();
+    w.app.after_sync(&root, Ok(synced(&["conf.yml", "plain.txt"])));
+    w.shows("synced plain");
+    assert_eq!((w.doc("plain.txt").text.to_string(), w.doc("plain.txt").dirty), ("synced plain\n".to_string(), false), "the tab without edits shows the new text");
+    assert_eq!((w.doc("conf.yml").text.to_string(), w.doc("conf.yml").dirty), ("name: x\nlist:\n  - a\nmine: 1\n".to_string(), true), "the edits are kept in the buffer");
+    // the next save: the edits go to a conflict copy and the synced file stays
+    w.app.save_text(Path::new("conf.yml"));
+    assert_eq!(w.on_disk("conf.yml"), b"synced: 1\n", "the synced file stays");
+    let copies: Vec<String> = std::fs::read_dir(&*w.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(w.dir.join(&copies[0])).unwrap(), b"name: x\nlist:\n  - a\nmine: 1\n", "the edits are in the copy");
+    assert_eq!(w.doc("conf.yml").text, "synced: 1\n", "and the buffer takes the synced file");
+}
+
+// spec: SYNC-013, SYNC-014, EDIT-315, DATA-009
+#[test]
+fn sync_013_after_a_sync_a_text_the_set_cannot_hold_stays_in_the_buffer_and_save_as_utf8_makes_the_conflict_copy() {
+    let mut w = W::new("after-sync-latin", "# Host\n");
+    w.open_text("latin.txt");
+    w.append("latin.txt", "\u{141}");
+    std::fs::write(w.dir.join("latin.txt"), b"caf\xe9 synced\n").unwrap();
+    let root = w.dir.to_path_buf();
+    w.app.after_sync(&root, Ok(synced(&["latin.txt"])));
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!((w.doc("latin.txt").text.to_string(), w.doc("latin.txt").dirty), ("café\n\u{141}".to_string(), true), "the text stays in the buffer");
+    let abs = w.dir.join("latin.txt");
+    w.app.text_act(Path::new("latin.txt"), &abs, super::ui::Act::SaveUtf8);
+    assert_eq!(w.on_disk("latin.txt"), b"caf\xe9 synced\n", "the synced file stays");
+    let copies: Vec<String> = std::fs::read_dir(&*w.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(w.dir.join(&copies[0])).unwrap(), "café\n\u{141}".as_bytes(), "the edits are in the copy, as UTF-8");
+}
