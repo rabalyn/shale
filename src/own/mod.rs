@@ -6,15 +6,17 @@
 //! * [`line`]: the hidden check line at the end of a note (OWN-003) and the three-way merge of two such lines (OWN-025).
 //! * [`blocks`]: the markers of the person's version, how they pair, how text is made safe (OWN-006, OWN-007).
 //! * [`parts`]: the three-way update of one part, text the person added, unknown state, deletion (OWN-009, OWN-017, OWN-026).
+//! * [`merge`]: the merge of two versions of a note, text and line, for the sync (OWN-025).
 //! * [`rebase`]: the check values after a rewrite by the host that is no edit (OWN-013).
 //! * [`output`]: a note for an export: no line, no marker, no block (OWN-020).
 //!
 //! Lane 2 (the layout notes) calls the check line, the blocks, the three-way update and the settling of the entries. What no caller has yet stays
-//! for the tests only: the deletion and the output (lane 3 and the exports), the rebase (the host's rewrites), the merge of two lines (lane 6).
+//! for the tests only: the output (the exports) and `line::merge_lines`; the rebase is called by `host_rewrite`, the merge of two notes by the sync (`merge`).
 
 pub mod blocks;
 pub mod canon;
 pub mod line;
+pub mod merge;
 #[cfg(test)]
 pub mod output;
 pub mod parts;

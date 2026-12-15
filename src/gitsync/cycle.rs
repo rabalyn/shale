@@ -4,6 +4,7 @@
 //! commit, the history, the ignore rules, LFS, the purge's rollback and adoption) and is the add-on's part:
 //! the core never calls it.
 
+use super::own_merge;
 use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, Git, Options, TreeLock, REMOTE};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -314,8 +315,12 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
         let abs = crate::vault::write_path(vault, &vault.join(path)).map_err(|e| e.to_string())?;
         match (ours, theirs) {
             (Some(o), Some(t)) => {
+                // two devices that changed different parts of a note with a check line make one note, no copy (OWN-025)
+                let merged = own_merge::resolved(path, blob(1)?.as_deref(), &o, &t);
                 if path == git::STATE_PATH {
                     crate::fsutil::write_atomic_in(vault, &abs, &o).map_err(|e| e.to_string())?;
+                } else if let Some(m) = merged {
+                    crate::fsutil::write_atomic_in(vault, &abs, &m).map_err(|e| e.to_string())?;
                 } else {
                     // a pointer whose file this repository holds is written as the file, so a
                     // copy of an LFS file is playable and goes back into LFS (SYNC-022)

@@ -10,6 +10,7 @@ pub mod action;
 mod cycle;
 pub mod movein;
 pub mod moveout;
+mod own_merge;
 pub mod schedule;
 pub mod wizard;
 

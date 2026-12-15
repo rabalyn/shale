@@ -224,7 +224,6 @@ pub fn attach(text: &str, entries: &[Entry]) -> String {
     t
 }
 
-#[cfg(test)]
 /// The entries of two sides of a merge and their common ancestor, settled one by one (OWN-025): a value changed on one side only is that value;
 /// changed on both sides to different values the entry is dropped (the part is of unknown state); the same on both sides is kept. The result
 /// has the order of `ours`, then the ids that only `theirs` has, in their order; the caller puts them in the order of the merged note.
