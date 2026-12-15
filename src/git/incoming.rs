@@ -133,10 +133,7 @@ fn place_copy(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)
 
 /// The files of a placed copy.
 fn kept_of(orig: &str, root: &Path, items: &[(PathBuf, Vec<u8>)], new: bool) -> Vec<Kept> {
-    items
-        .iter()
-        .map(|(rel, _)| if rel.as_os_str().is_empty() { Kept { file: PathBuf::from(orig), copy: root.to_path_buf(), new } } else { Kept { file: Path::new(orig).join(rel), copy: root.join(rel), new } })
-        .collect()
+    items.iter().map(|(rel, _)| if rel.as_os_str().is_empty() { Kept { file: PathBuf::from(orig), copy: root.to_path_buf(), new } } else { Kept { file: Path::new(orig).join(rel), copy: root.join(rel), new } }).collect()
 }
 
 /// A plain file's text; anything else (a link, a folder) or a failure to read is an error: the caller stops before git touches it.
