@@ -37,6 +37,8 @@ mod movein_tests;
 mod moveout_tests;
 
 #[cfg(test)]
+mod before_tests;
+#[cfg(test)]
 mod cycle_tests;
 #[cfg(test)]
 mod decisions_tests;

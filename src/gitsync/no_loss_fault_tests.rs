@@ -34,7 +34,8 @@ fn head(env: &Env, b: &Path) -> String {
 #[test]
 fn a_note_of_the_merge_that_cannot_be_written_stops_the_sync_before_a_merge_starts() {
     let (env, remote, b, ours, _theirs) = diverge("fault-begin", true);
-    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    // (the writes of this sync: the note of the tip it started from (0, before the fetch), the same note moved on (1), the note of the merge (2))
+    let armed = fault::arm(Step::OpenTemp, 2, Fault::Error);
     let e = env.try_sync(&b).unwrap_err();
     assert!(fault::seen().contains(&Step::OpenTemp), "the write was tried");
     drop(armed);
@@ -135,7 +136,8 @@ fn a_copy_of_an_ignored_file_that_cannot_be_written_stops_the_sync_before_the_me
     write(&b, ".gitignore", "/Adressbuch/\n");
     write(&b, "Adressbuch/Max.md", "b's own Max\n");
     write(&b, "Own.md", "own\n");
-    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    // (write 0 is the note of the tip the sync started from, write 1 that note moved on, write 2 the copy)
+    let armed = fault::arm(Step::OpenTemp, 2, Fault::Error);
     let e = env.try_sync(&b).unwrap_err();
     assert!(fault::seen().contains(&Step::OpenTemp));
     drop(armed);
@@ -157,20 +159,22 @@ fn whichever_write_of_a_merge_with_a_conflict_fails_the_merge_is_undone_or_never
     env.sync(&b);
     let writes = fault::seen().iter().filter(|s| **s == Step::OpenTemp).count();
     drop(armed);
-    assert!(writes >= 3, "{writes} writes");
+    assert!(writes >= 5, "{writes} writes");
     for skip in 0..writes {
         let (env, remote, b, ours, _theirs) = diverge(&format!("fault-resolve-{skip}"), true);
         let armed = fault::arm(Step::OpenTemp, skip, Fault::Error);
-        let e = env.try_sync(&b).unwrap_err();
+        let res = env.try_sync(&b);
         drop(armed);
-        assert!(!e.is_empty(), "write {skip}: the error is shown");
-        assert!(!merge_going(&b), "write {skip}: no merge is left going: {e}");
-        if skip <= 2 {
-            // the note, the text at the path and the conflict copy: the merge is undone (or never started), the person's text is in its file
-            assert_eq!(head(&env, &b), ours, "write {skip}: the branch is where it was: {e}");
-            assert_eq!(read(&b, "Note.md"), "one\ntwo by b\nthree\n", "write {skip}: the person's text is in its file");
-            assert!(!note_exists(&b), "write {skip}: no note is left");
-            assert!(skip == 0 || e.contains("the merge was undone"), "write {skip}: the error says what is true: {e}");
+        // a failing write of the note that moves on (write 1, and the one after the push) is no error of the sync: the note is removed and the sync goes on
+        if let Err(e) = res {
+            assert!(!e.is_empty() && !merge_going(&b), "write {skip}: the error is shown and no merge is left going: {e}");
+            if e.contains("shale-before.json") || e.contains("shale-merge.json") || e.contains("the merge was undone") {
+                // the notes, the text at the path and the conflict copy: the merge is undone (or never started), the person's text is in its file
+                assert_eq!(head(&env, &b), ours, "write {skip}: the branch is where it was: {e}");
+                assert_eq!(read(&b, "Note.md"), "one\ntwo by b\nthree\n", "write {skip}: the person's text is in its file");
+                assert!(!note_exists(&b), "write {skip}: no note of the merge is left");
+            }
+            assert!(skip == 0 || skip == 2 || e.contains("the merge was undone"), "write {skip}: the error says what is true: {e}");
         }
         // the next run, without the fault, finishes with nothing lost
         let r = env.sync(&b);

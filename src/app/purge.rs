@@ -160,7 +160,7 @@ impl ShaleApp {
                 self.sync.purge.status = Some(msg.clone());
                 self.toast(msg);
             }
-            Ok(Outcome::Purged { pushed, stashes, unclear, .. }) => {
+            Ok(Outcome::Purged { pushed, stashes, unclear, note, .. }) => {
                 let mut msg = if pushed { "Removed deleted chat messages from the synced history and pushed it; your other devices follow when they sync" } else { "Removed deleted chat messages from the file history" }.to_string();
                 if stashes > 0 {
                     // a stash is not rewritten and is not touched either (SYNC-125, CHAT-450)
@@ -173,6 +173,10 @@ impl ShaleApp {
                 // a message whose question is not answered is not said to be gone: its text below it may be the sender's (OWN-016)
                 if let Some(w) = self.waiting_for_answer() {
                     msg.push_str(&format!(". {w}"));
+                }
+                if let Some(why) = note {
+                    // the rewrite is done and pushed; what could not be written is only the note of the tip taken in (SYNC-128)
+                    msg.push_str(&format!(". The rewrite is done, but a note of this device could not be kept ({why}); the next sync starts from the tip it finds"));
                 }
                 let msg = msg.as_str();
                 self.sync.purge.status = Some(msg.into());
@@ -371,7 +375,7 @@ mod tests {
         finish(&mut app, Err("the remote moved".into()));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("the remote moved")));
         // a pushed purge says so
-        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true, stashes: 0, unclear: vec![] }));
+        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true, stashes: 0, unclear: vec![], note: None }));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("synced history")));
     }
 }

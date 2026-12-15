@@ -871,6 +871,7 @@ pub mod purge;
 pub mod scan;
 pub mod sources;
 pub mod status;
+pub mod taken_in;
 
 /// Marks a `Git` whose `git lfs …` calls fail (see `hide_lfs`).
 #[cfg(test)]

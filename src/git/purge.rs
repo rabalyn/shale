@@ -784,8 +784,9 @@ pub enum Outcome {
     Unclear(Vec<(String, usize)>),
     /// The commits were rewritten here (and on the remote when `pushed`).
     /// `stashes`: stashes of the repository that still hold the deleted text or files (git does not let a rewrite reach them, CHAT-450).
+    /// `note`: why the note of the tip taken in could not be kept after the push (the purge is done and stays; the next sync does not believe the old note, SYNC-128).
     /// `unclear`: versions that were left as they are because they could not be read for sure (see [`Assessment::unclear`]).
-    Purged { commits: usize, pushed: bool, stashes: usize, unclear: Vec<(String, usize)> },
+    Purged { commits: usize, pushed: bool, stashes: usize, unclear: Vec<(String, usize)>, note: Option<String> },
     /// The rewrite was made, but a fresh look at **every** ref finds `left` commits that still hold what was to go: the deletions stay queued, and it is said.
     Incomplete { left: usize },
     /// A remote has commits with it, and there is no consent for this run: nothing was changed.
@@ -815,16 +816,16 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
         collect(repo, &r)?;
         let stashes = stashes_holding(repo, reds)?;
         let left = assess_completed(repo, reds)?.commits;
-        return Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits: r.commits, pushed: false, stashes, unclear: a.unclear } });
+        return Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits: r.commits, pushed: false, stashes, unclear: a.unclear, note: None } });
     }
     let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
     let unclear = a.unclear.clone();
-    let (commits, stashes) = synced(repo, opts, reds, &branch, tip)?;
+    let (commits, stashes, note) = synced(repo, opts, reds, &branch, tip)?;
     let left = assess_completed(repo, reds)?.commits;
-    Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear } })
+    Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear, note } })
 }
 
-fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize), String> {
+fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize, Option<String>), String> {
     if !repo.run(&os(&["merge-base", "--is-ancestor", tip, "HEAD"]))?.ok {
         return Err("this device has not taken in what the remote has yet; sync first, then purge again".into());
     }
@@ -912,8 +913,14 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     }
     let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
     let _ = std::fs::remove_file(&file);
+    // the rewritten tip is on the remote and is this device's: the note of the tip taken in moves on to it (the tip before the rewrite is no ancestor of it)
+    // (the tip the push moved, not HEAD). The purge is done and is not rolled back when the note cannot be kept: the person is told, and the next sync does not believe the old note
+    let notice = match repo.ok(&os(&["rev-parse", &format!("refs/remotes/{REMOTE}/{branch}")])) {
+        Ok(pushed) => super::taken_in::moved_on(&repo.git, &repo.vault, branch, &pushed.text(), true).err(),
+        Err(e) => Some(e),
+    };
     collect(repo, &rewritten)?;
-    Ok((rewritten.commits, stashes_holding(repo, reds)?))
+    Ok((rewritten.commits, stashes_holding(repo, reds)?, notice))
 }
 
 /// The refs before a synced rewrite, kept in the git directory until the rewrite is done or undone.
@@ -1041,20 +1048,14 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
 /// what this device saw before the fetch (a rewrite makes new commits), and no commit of it may still hold the notes'
 /// text or the files of the redactions.
 fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, theirs: &str) -> Result<bool, String> {
-    let continuation = before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok));
-    let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
-    let s = scan(repo, &t, &[theirs.to_string()])?;
-    if s.commits.iter().any(|c| c.bad(&s.fixed)) {
+    // SEC-033, unchanged: a plain continuation of what this device had is no rewrite, whatever its own commits hold. `before` is the tip this device last
+    // finished taking in (the note of `git::taken_in`), so a try that failed after the fetch does not turn the new tip into a "continuation".
+    if before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok)) {
         return Ok(false);
     }
-    if continuation {
-        // a plain continuation of what this device saw is no rewrite, unless this device still holds the text in commits of its own: a first try
-        // to take the rewrite in failed after the fetch, and `before` is the new tip now (SYNC-128). Without that the old history would be merged
-        // back and pushed.
-        let local = scan(repo, &t, &tips(&commit_refs(repo)?))?;
-        return Ok(local.commits.iter().any(|c| c.bad(&local.fixed)));
-    }
-    Ok(true)
+    let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+    let s = scan(repo, &t, &[theirs.to_string()])?;
+    Ok(!s.commits.iter().any(|c| c.bad(&s.fixed)))
 }
 
 /// A sync found the remote's `theirs`: if a device rewrote the history since this one last took it in (the marker
