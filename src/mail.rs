@@ -128,18 +128,37 @@ pub fn qp_decode(s: &[u8], header: bool) -> Vec<u8> {
     out
 }
 
-/// Bytes in a charset → text. UTF-8, US-ASCII and the single-byte sets of `encoding` (Latin-1, -2 and -15, Windows-1250, -1251 and
-/// -1252, KOI8-R) are read exactly; anything else is read as UTF-8 where possible.
+/// Bytes in a charset → text. UTF-8, US-ASCII, Latin-1/-15 and Windows-1252 are read exactly;
+/// anything else is read as UTF-8 where possible.
 pub fn decode_charset(data: &[u8], charset: &str) -> String {
     let cs = charset.trim().trim_matches('"').to_ascii_lowercase();
-    if let Some(set) = crate::encoding::Charset::from_label(&cs) {
-        return set.decode_single(data);
-    }
-    match std::str::from_utf8(data) {
-        Ok(s) => s.to_string(),
-        // not UTF-8 after all: most mails that lie about it are Windows-1252
-        Err(_) if cs.is_empty() || cs == "utf-8" || cs == "us-ascii" => decode_charset(data, "windows-1252"),
-        Err(_) => String::from_utf8_lossy(data).into_owned(),
+    let latin = |b: u8| b as char;
+    match cs.as_str() {
+        "iso-8859-1" | "latin1" | "latin-1" | "iso8859-1" | "l1" => data.iter().map(|&b| latin(b)).collect(),
+        "iso-8859-15" | "latin9" | "iso8859-15" => data
+            .iter()
+            .map(|&b| match b {
+                0xA4 => '€',
+                0xA6 => 'Š',
+                0xA8 => 'š',
+                0xB4 => 'Ž',
+                0xB8 => 'ž',
+                0xBC => 'Œ',
+                0xBD => 'œ',
+                0xBE => 'Ÿ',
+                _ => latin(b),
+            })
+            .collect(),
+        "windows-1252" | "cp1252" | "x-cp1252" => {
+            const HIGH: [char; 32] = ['€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ'];
+            data.iter().map(|&b| if (0x80..0xA0).contains(&b) { HIGH[(b - 0x80) as usize] } else { latin(b) }).collect()
+        }
+        _ => match std::str::from_utf8(data) {
+            Ok(s) => s.to_string(),
+            // not UTF-8 after all: most mails that lie about it are Windows-1252
+            Err(_) if cs.is_empty() || cs == "utf-8" || cs == "us-ascii" => decode_charset(data, "windows-1252"),
+            Err(_) => String::from_utf8_lossy(data).into_owned(),
+        },
     }
 }
 
@@ -994,12 +1013,8 @@ pub(crate) mod tests {
             assert_eq!(decode_charset(&[b'a', 0xfc, 0x80], cs), "aü€", "{cs:?} that is not UTF-8");
         }
         // a charset we do not know: UTF-8 if it is, else the bytes with replacement characters
-        assert_eq!(decode_charset("Grüße".as_bytes(), "x-unknown"), "Grüße");
-        assert_eq!(decode_charset(&[b'a', 0xff, b'b'], "x-unknown"), "a\u{fffd}b");
-        // the sets of `encoding` are read by their tables, also the Cyrillic and Central European ones
-        assert_eq!(decode_charset(&[0xF0, 0xD2], "KOI8-R"), "Пр");
-        assert_eq!(decode_charset(&[0xCF, 0xF0], "windows-1251"), "Пр");
-        assert_eq!(decode_charset(&[0xB3, 0xB1], "iso-8859-2"), "łą");
+        assert_eq!(decode_charset("Grüße".as_bytes(), "koi8-r"), "Grüße");
+        assert_eq!(decode_charset(&[b'a', 0xff, b'b'], "koi8-r"), "a\u{fffd}b");
         assert_eq!(decode_charset(&[], "iso-8859-2"), "");
         assert_eq!(decode_charset(&[], "iso-8859-1"), "");
     }
