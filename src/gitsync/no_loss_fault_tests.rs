@@ -189,6 +189,7 @@ fn whichever_write_of_a_merge_with_a_conflict_fails_the_merge_is_undone_or_never
             }
             never_started |= started_not;
             undone |= e.contains("the merge was undone");
+            assert!(started_not || e.contains("the merge was undone"), "write {skip}: the error says what is true: {e}");
         }
         // the next run, without the fault, finishes with nothing lost
         let r = env.sync(&b);
