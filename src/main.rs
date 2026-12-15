@@ -155,13 +155,13 @@ mod git;
 mod gitsync;
 mod grant;
 mod graph;
-mod host_rewrite;
 mod graph_tree;
 mod heading_levels;
 #[cfg(test)]
 mod heading_levels_ui_tests;
 mod heading_list;
 mod history;
+mod host_rewrite;
 mod html_markdown;
 mod http_curl;
 mod http_redirect;
