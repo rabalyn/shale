@@ -1,6 +1,6 @@
 # ADR-0083: The add-on API for file formats and diagrams: the add-on knows the file, Shale paints, edits, checks and writes
 
-- **Status**: Proposed (2026-12-15; the owner asked for it, the six points under "To be confirmed by the owner" are theirs to decide)
+- **Status**: Accepted (2026-12-15; the owner asked for it and confirmed the six points under "Confirmed by the owner")
 - **Date**: 2026-12-15
 - **Specs**: EXT-340 to EXT-367 ([`docs/spec/addon-api.md`](../spec/addon-api.md), all SHOULD BE); EXT-220 to EXT-227 are the precedent; DRAW-001, DRAW-006, DRAW-009, DRAW-016, DRAW-017 ([`docs/spec/features.md`](../spec/features.md))
 - **Issues**: #1428 (this decision), #1354 (the epic), #1356 (the format-neutral drawing canvas), #1427 (the shape catalogue), #1046 (the sandbox on Windows), #1118 (size goal)
@@ -207,7 +207,7 @@ host paints it with its own painter, as it paints a drawing. The add-on draws no
   (EXT-032, EXT-255) until the owner decides whether a third-party add-on may offer one. `diagrams` is one more loose feature flag,
   which folds into the numbered version at the freeze like the others (EXT-263).
 
-## To be confirmed by the owner
+## Confirmed by the owner (2026-12-15)
 
 1. **The check before every write**: a second read of the file, off the UI thread (decision 5).
 2. **Bytes that Shale did not write itself go to the trash before they are replaced**, so one copy each time another program

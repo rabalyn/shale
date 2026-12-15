@@ -385,7 +385,7 @@ Proposed in [ADR-0077](../decisions/0077-addon-sdk-and-two-classes.md); the rows
 
 ## File formats and diagrams (#1428, ADR-0083)
 
-[ADR-0083](../decisions/0083-addon-file-formats-and-diagrams.md) (**Proposed**): an add-on knows a file format (draw.io first); Shale paints a display list, handles the pointer, keeps undo, checks every answer and is the only one that writes. The precedent is the engine contribution point (EXT-220 to EXT-227). All rows are `SHOULD BE`: nothing is built yet. Issues: #1428, #1354, #1356.
+[ADR-0083](../decisions/0083-addon-file-formats-and-diagrams.md) (**Accepted**): an add-on knows a file format (draw.io first); Shale paints a display list, handles the pointer, keeps undo, checks every answer and is the only one that writes. The precedent is the engine contribution point (EXT-220 to EXT-227). All rows are `SHOULD BE`: nothing is built yet. Issues: #1428, #1354, #1356.
 
 | ID | Rule | Status | Code | Test |
 |---|---|---|---|---|
