@@ -11,10 +11,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
-const PIC: &str = "z_media/2026/11/pw.png";
+pub(super) const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
+pub(super) const PIC: &str = "z_media/2026/11/pw.png";
 const EVENT: &str = "$secret:x";
-const SECRET: &str = "The password is hunter2";
+pub(super) const SECRET: &str = "The password is hunter2";
 
 fn head() -> &'static str {
     "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n"
@@ -25,21 +25,21 @@ fn note(body: &str) -> String {
     format!("{}\n*09:13*\n\n{body} ^{}\n", head(), anchor(EVENT))
 }
 
-fn secret_note() -> String {
+pub(super) fn secret_note() -> String {
     note(&format!("{SECRET}\n\n![[{PIC}]]"))
 }
 
-fn red() -> Redaction {
+pub(super) fn red() -> Redaction {
     Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![PIC.into()] }
 }
 
 /// Every object of the repository (also those no ref reaches) as text.
-fn objects(env: &Env, dir: &Path) -> String {
+pub(super) fn objects(env: &Env, dir: &Path) -> String {
     let o = env.git.run(dir, &[OsStr::new("cat-file"), OsStr::new("--batch-all-objects"), OsStr::new("--batch")]).unwrap();
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
-fn gc(env: &Env, dir: &Path) {
+pub(super) fn gc(env: &Env, dir: &Path) {
     env.git(dir, &["reflog", "expire", "--expire=now", "--all"]);
     env.git(dir, &["gc", "--prune=now", "--quiet"]);
 }

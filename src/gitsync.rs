@@ -53,5 +53,7 @@ mod holding_tests;
 mod ignore_sync_tests;
 #[cfg(test)]
 mod purge_sync_tests;
+#[cfg(test)]
+mod random_sync_tests;
 #[cfg(all(test, unix))]
 mod trust_sync_tests;
