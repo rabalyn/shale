@@ -133,6 +133,13 @@ fn until(t: &mut T, what: &str, done: impl Fn(&T) -> bool) {
     panic!("timed out waiting for: {what}; {state}");
 }
 
+/// Export to a file that is there already (DATA-016, #1387): the first press says so and starts nothing, the second replaces it.
+fn export_over(t: &mut T) {
+    click(t, "export");
+    assert!(matches!(&t.app.modal, Some(Modal::Export(d)) if d.error.as_deref().is_some_and(|e| e.contains("is there already") && e.contains("Press Export again"))), "the first press asks");
+    click(t, "export");
+}
+
 fn usable() -> super::engine::Detection {
     found(Ok(good(Kind::System, &[])), Err("not installed"), None)
 }
@@ -867,7 +874,7 @@ mod fake {
         assert_eq!((dialog(&t).engine, dialog(&t).tex.as_ref().unwrap().kind.as_str()), (ExportEngine::Latex, "pub"));
         // the built-in export is remembered too
         click(&mut t, "engine:builtin");
-        click(&mut t, "export");
+        export_over(&mut t);
         assert!(!t.app.vdata.state.latex_export.latex && t.app.vdata.state.latex_export.kind == "pub");
         t.app.open_export_dialog(Path::new("Report.md"));
         t.hl.frames(&mut t.app, 3);
@@ -946,7 +953,7 @@ mod fake {
         std::fs::remove_file(keep.join("main.tex")).unwrap();
         open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
         click(&mut t, "only-note");
-        click(&mut t, "export");
+        export_over(&mut t);
         until(&mut t, "the note is exported", |t| t.app.modal.is_none());
         let alone = std::fs::read_to_string(keep.join("main.tex")).unwrap();
         assert!(alone.contains("\\title{Die schiefe Ebene}") && alone.contains("\\reviewer{Prof. Babbage}"), "the title page:\n{alone}");
@@ -1016,7 +1023,7 @@ mod fake {
         open_on_folder(&mut t);
         assert_eq!((dialog(&t).engine, dialog(&t).tex.as_ref().unwrap().kind.as_str()), (ExportEngine::Latex, "report"));
         click(&mut t, "engine:builtin");
-        click(&mut t, "export");
+        export_over(&mut t);
         until(&mut t, "the built-in book is done", |t| t.app.modal.is_none());
         assert!(!t.app.vdata.state.latex_export.latex);
         open_on_folder(&mut t);

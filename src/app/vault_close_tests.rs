@@ -315,10 +315,12 @@ fn cfg_094_the_settings_button_that_leaves_the_vault_keeps_a_changed_setting_whi
     assert_eq!(kept.len(), 1, "the changed setting is kept on this device");
     assert!(!std::fs::read_to_string(a.join(".shale/settings.json")).unwrap_or_default().contains("mine.bib"), "and was not written behind the sync");
     drop(held);
-    // the next time the vault opens, it is merged in
+    // the next time the vault opens, it is merged in; the lock is free, so opening saves it (`finish_open_vault` ends with `save_config`) and the kept file goes
     app.open_vault(&a);
     assert_eq!(app.vdata.settings.bibliography, "mine.bib");
-    assert!(app.vdata.settings_dirty());
+    assert!(std::fs::read_to_string(a.join(".shale/settings.json")).unwrap().contains("mine.bib"), "the setting is in the file now, not lost");
+    assert!(!app.vdata.settings_dirty(), "nothing is waiting any more");
+    assert_eq!(std::fs::read_dir(b.join("pending-settings")).unwrap().count(), 0, "the kept file is gone once it is saved");
 }
 
 // spec: CFG-094
@@ -343,7 +345,7 @@ fn cfg_094_a_switch_while_a_sync_holds_the_lock_leaves_exactly_one_kept_file_of_
     drop(held);
 }
 
-// spec: VAULT-036, DATA-009
+// spec: VAULT-036, DATA-009, CFG-094
 #[cfg(unix)]
 #[test]
 fn vault_036_the_settings_button_keeps_the_vault_open_and_the_text_in_memory_when_a_note_cannot_be_saved() {
@@ -364,7 +366,7 @@ fn vault_036_the_settings_button_keeps_the_vault_open_and_the_text_in_memory_whe
     assert!(app.notes[Path::new("Welcome.md")].dirty);
 }
 
-// spec: VAULT-036
+// spec: VAULT-036, CFG-094
 #[test]
 fn vault_036_the_settings_button_waits_for_a_running_sync_and_then_leaves_without_forgetting_the_vault() {
     let (_b, mut app, _a, _c, gate) = with_running_sync("sync-leave");

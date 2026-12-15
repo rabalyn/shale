@@ -792,7 +792,11 @@ pub fn write_export_new(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()
         if inside {
             write_path(root, dir)?;
         }
-        fs::create_dir_all(dir).map_err(|e| io::Error::new(e.kind(), format!("Could not create the folder: {e}")))?;
+        // (a file where the folder should be is `AlreadyExists` of the folder: that is no taken name, so it must not read as one)
+        fs::create_dir_all(dir).map_err(|e| {
+            let kind = if e.kind() == io::ErrorKind::AlreadyExists { io::ErrorKind::Other } else { e.kind() };
+            io::Error::new(kind, format!("Could not create the folder: {e}"))
+        })?;
     }
     if inside {
         fsutil::ensure_no_links(root, file)?;
