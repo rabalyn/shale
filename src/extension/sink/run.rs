@@ -142,7 +142,7 @@ pub struct Report {
 }
 
 fn failed(summary: impl Into<String>, outcome: SinkOutcome) -> SinkResult {
-    SinkResult { outcome, counts: Vec::new(), summary: summary.into(), lines: Vec::new() }
+    SinkResult { outcome, counts: Vec::new(), summary: summary.into(), lines: Vec::new(), stale: Vec::new() }
 }
 
 /// Waits for the hello of the helper and checks that it speaks the sinks (EXT-139); an error says it in words.
@@ -246,6 +246,8 @@ pub fn push(launcher: Box<dyn Launcher>, job: Push, cancel: &Cancel, progress: &
         only: job.only.clone(),
         outside,
         outside_truncated,
+        // (the confirmed overwrites of a review, EXT-321, come with the host side of the window)
+        overwrite: Vec::new(),
     };
     let key = push_task_key(&job.addon, &job.decl.id);
     let (outcome, cancelled) = {

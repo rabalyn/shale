@@ -211,6 +211,7 @@ fn ext_137_lines_and_texts_over_their_limits_are_cut_and_control_characters_are_
                 url: Some(if i == 1 { "javascript:alert(1)".into() } else { "https://wiki.example/x".into() }),
             })
             .collect(),
+        stale: Vec::new(),
     };
     let c = r.cleaned();
     assert_eq!(c.counts.len(), MAX_COUNTS);

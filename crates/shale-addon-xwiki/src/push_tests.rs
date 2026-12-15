@@ -54,6 +54,7 @@ impl World {
             only: None,
             outside: Vec::new(),
             outside_truncated: false,
+            overwrite: Vec::new(),
         }
     }
 

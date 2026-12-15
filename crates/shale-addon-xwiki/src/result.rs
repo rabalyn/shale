@@ -103,5 +103,5 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
         None if !out.refused.is_empty() || !out.failed.is_empty() => (SinkOutcome::Partly, line_of_counts),
         None => (SinkOutcome::Done, line_of_counts),
     };
-    SinkResult { outcome, counts, summary, lines }
+    SinkResult { outcome, counts, summary, lines, stale: Vec::new() }
 }

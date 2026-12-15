@@ -15,7 +15,7 @@ use std::collections::HashSet;
 
 /// A result that says why nothing was done.
 fn failed(outcome: SinkOutcome, why: impl Into<String>) -> SinkResult {
-    SinkResult { outcome, counts: Vec::new(), summary: why.into(), lines: Vec::new() }
+    SinkResult { outcome, counts: Vec::new(), summary: why.into(), lines: Vec::new(), stale: Vec::new() }
 }
 
 /// The whole plan of the run, page by page (`sink/entries`, EXT-134).

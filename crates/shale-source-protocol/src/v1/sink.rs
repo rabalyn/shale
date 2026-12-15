@@ -7,6 +7,8 @@ use crate::validate::{check_id, check_key, check_len, check_text, fail, Validate
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::sink_review::{check_overwrite, cut_stale, SinkOverwrite};
+
 /// `sink/check` (host to helper): "Check the connection", one line back (EXT-140).
 pub const SINK_CHECK: &str = "sink/check";
 /// `sink/push` (host to helper): the run; its answer is the [`SinkResult`] (EXT-137).
@@ -17,8 +19,11 @@ pub const SINK_ENTRIES: &str = "sink/entries";
 pub const SINK_OPEN: &str = "sink/open";
 /// `sink/describe` (host to helper): the description lines drawn under the sink's settings, answered from the settings alone (EXT-150).
 pub const SINK_DESCRIBE: &str = "sink/describe";
+/// `sink/review` (host to helper): what a push of some notes would do to each page, read-only; the answer is a [`SinkReviewed`] (EXT-320). Used only when
+/// the manifest says `review = true` and both sides list the feature `sink-review`; never a mode of `sink/push`.
+pub const SINK_REVIEW: &str = "sink/review";
 /// Every method of the sink point.
-pub const SINK_METHODS: [&str; 5] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN, SINK_DESCRIBE];
+pub const SINK_METHODS: [&str; 6] = [SINK_CHECK, SINK_PUSH, SINK_ENTRIES, SINK_OPEN, SINK_DESCRIBE, SINK_REVIEW];
 /// The most lines a `sink/describe` answer may hold (EXT-150).
 pub const MAX_DESCRIBE_LINES: usize = 3;
 /// The most characters of one such line (EXT-150).
@@ -227,6 +232,9 @@ pub struct SinkDecl {
     /// The sink gives the host description lines to draw under its settings: the host asks `sink/describe` (EXT-150). An older host ignores it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub describe: bool,
+    /// The sink answers `sink/review` (EXT-320): the host asks it for a review before a push and draws the window of XWIKI-179. An older host ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub review: bool,
     /// Where the sink's home folders are in its settings (EXT-152): a plain key (`"home"`) or the key of a field of the rows of a list
     /// (`"homes[].home"`). The host's plan and the marks of the file list then hold the notes of the union of those folders; none or an empty
     /// folder is the whole vault. Absent: the host reads the plain key `home` for the marks and does not narrow the plan (an older host ignores it).
@@ -532,6 +540,11 @@ pub struct SinkPush {
     /// There were more notes outside the homes than `outside` holds (EXT-156).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outside_truncated: bool,
+    /// The pages the person confirmed to overwrite, as they were shown in a review (EXT-321, XWIKI-183): only these refused pages may be written, and only when the
+    /// page is still exactly what was shown. Absent: nothing is overwritten. An older helper ignores the field and refuses as always; the host sends it only when
+    /// both sides list `sink-review`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overwrite: Vec<SinkOverwrite>,
 }
 
 /// A note outside every home folder that carries the sink's note property (EXT-156): its key and the hash the plan would give it (of the file, or
@@ -675,6 +688,10 @@ pub struct SinkResult {
     pub summary: String,
     #[serde(default)]
     pub lines: Vec<SinkLine>,
+    /// The keys of the notes whose confirmed overwrite was **not** written because the page is no longer what was shown (EXT-321): the host shows them again.
+    /// An older host ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale: Vec<String>,
 }
 
 fn plain(text: &str, max: usize) -> String {
@@ -691,6 +708,7 @@ impl SinkResult {
             c.label = plain(&c.label, MAX_COUNT_LABEL);
         }
         self.summary = plain(&self.summary, MAX_LINE);
+        self.stale = cut_stale(std::mem::take(&mut self.stale)).iter().map(|k| plain(k, MAX_LINE)).filter(|k| !k.is_empty()).collect();
         self.lines.truncate(MAX_LINES);
         for l in &mut self.lines {
             l.text = plain(&l.text, MAX_LINE);
@@ -726,6 +744,7 @@ impl Validate for SinkPush {
         if let Some(only) = &self.only {
             check_only(only).map_err(|why| fail("push.only", why))?;
         }
+        check_overwrite(&self.overwrite, self.only.as_deref()).map_err(|why| fail("push.overwrite", why))?;
         check_len("outside", self.outside.len(), MAX_OUTSIDE)?;
         Ok(())
     }
