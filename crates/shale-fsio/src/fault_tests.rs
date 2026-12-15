@@ -1097,6 +1097,37 @@ fn data_013_a_folder_with_another_spelling_above_a_new_name_makes_the_name_a_nam
     assert_eq!(fs::read(d.join("Foo/b.md")).unwrap(), b"in its own folder");
 }
 
+// spec: DATA-004, DATA-022, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_004_a_note_that_was_emptied_but_still_reads_as_its_old_text_is_an_error_and_not_a_done() {
+    let (d, armed) = no_rename_folder("empty-old-text");
+    let p = d.join(TARGET);
+    // the file system answers the old text at every look of the bounded wait (a mount that did not catch up)
+    for k in 0..3 {
+        let again = p.clone();
+        fault::also(Step::EmptyCheck, k, Fault::Run(Box::new(move || fs::write(&again, OLD).unwrap())));
+    }
+    // the break: delete the call `wait_until_empty(target)` at the end of `truncate_in_place`; the save then reports "done" over the old text
+    let e = write_atomic(&p, b"").unwrap_err();
+    assert!(e.to_string().contains("still shows its old text") && e.to_string().contains(TARGET), "{e}");
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    // the same for the checked save, which must not say `Done`
+    fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
+    for k in 0..3 {
+        let again = p.clone();
+        fault::also(Step::EmptyCheck, k, Fault::Run(Box::new(move || fs::write(&again, OLD).unwrap())));
+    }
+    assert!(replace_if_unchanged_in(&d, &p, Some(OLD), b"").is_err());
+    drop(armed);
+    // and plainly: with nothing in the way the note is empty when `Ok` comes back
+    let (d, armed) = no_rename_folder("empty-old-text-ok");
+    write_atomic(&d.join(TARGET), b"").unwrap();
+    drop(armed);
+    assert!(fs::read(d.join(TARGET)).unwrap().is_empty());
+}
+
 // spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {

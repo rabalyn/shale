@@ -1467,16 +1467,18 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8])
         Err(_) => None,
     };
     refuse_read_only(path, existing.as_ref())?;
-    // a file that is not there, on a file system with no rename that never replaces: another spelling of its name is the file that is there
-    // (a server that ignores letter case), and the rename of the temporary file would replace it (#1425)
+    // Where the folder has no rename that never replaces (an rclone mount), asked ONCE for both decisions below, so they cannot disagree:
+    // - a file that is not there: another spelling of its name is the file that is there (a server that ignores letter case), and the rename of
+    //   the temporary file would replace it (#1425);
+    // - an empty text: no temporary file, see `empty_in_place` (#1421).
     #[cfg(unix)]
-    if existing.is_none() && !folder_renames_noreplace(target.parent().unwrap_or(Path::new(""))) {
-        refuse_other_spelling(&target)?;
-    }
-    // an empty text on a file system with no rename that never replaces (an rclone mount): no temporary file, see `empty_in_place` (#1421)
-    #[cfg(unix)]
-    if bytes.is_empty() && !folder_renames_noreplace(target.parent().unwrap_or(Path::new(""))) {
-        return empty_in_place(&target, perms);
+    if (existing.is_none() || bytes.is_empty()) && !folder_renames_noreplace(target.parent().unwrap_or(Path::new(""))) {
+        if existing.is_none() {
+            refuse_other_spelling(&target)?;
+        }
+        if bytes.is_empty() {
+            return empty_in_place(&target, perms);
+        }
     }
     let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, Some(bytes), |f| f.write_all(bytes))?;
     rename_replace(&tmp, &target).map_err(|e| named(path, e))?;
@@ -1898,13 +1900,43 @@ fn truncate_in_place(target: &Path, perms: Perms) -> io::Result<()> {
         }
     }
     match hit!(SyncFile).and_then(|_| f.sync_all()) {
-        Ok(()) => Ok(()),
-        Err(e) if is_unsupported(&e) => {
-            note_gap(target.parent().unwrap_or(Path::new("")), true);
-            Ok(())
-        }
-        Err(e) => Err(named(target, e)),
+        Ok(()) => {}
+        Err(e) if is_unsupported(&e) => note_gap(target.parent().unwrap_or(Path::new("")), true),
+        Err(e) => return Err(named(target, e)),
     }
+    drop(f);
+    wait_until_empty(target)
+}
+
+/// How long [`wait_until_empty`] waits: the tries and the pause between them. A mount that caches what it read (rclone with `--vfs-cache-mode off` or
+/// `minimal`) answered the OLD text for up to 1 to 5 ms after the file was emptied, and nothing later (40 of 40 notes empty from 5 ms on, #1421);
+/// 400 tries of 5 ms are 2 s, which is ample. The tests wait for a few milliseconds only.
+#[cfg(any(test, feature = "fault-injection"))]
+const EMPTY_WAIT: (u32, std::time::Duration) = (3, std::time::Duration::from_millis(1));
+#[cfg(not(any(test, feature = "fault-injection")))]
+const EMPTY_WAIT: (u32, std::time::Duration) = (400, std::time::Duration::from_millis(5));
+
+/// `Ok` only when the file reads back **empty**. The truncation is done and synced, and the file system the next read goes through may still show the
+/// old text for a moment; a save that reported "done" at that moment would be taken for a change of another program by the next scan (the old text
+/// comes back into the editor, or the person's text becomes a conflict copy). So the file is read until it is empty, for a bounded time; an error that
+/// names the file when it is not (the caller keeps the edit as unsaved and tries again, DATA-009). Only called where the folder has no rename that
+/// never replaces.
+#[cfg(unix)]
+fn wait_until_empty(target: &Path) -> io::Result<()> {
+    let (tries, pause) = EMPTY_WAIT;
+    for attempt in 0..tries {
+        if attempt > 0 {
+            std::thread::sleep(pause);
+        }
+        // a test leaves the old text in place here (the file system that does not catch up)
+        hit!(EmptyCheck).map_err(|e| named(target, e))?;
+        match fs::read(target) {
+            Ok(b) if b.is_empty() => return Ok(()),
+            Ok(_) => {}
+            Err(e) => return Err(named(target, e)),
+        }
+    }
+    Err(named(target, io::Error::other("it was emptied, but it still shows its old text: the file system has not caught up, and the save will be tried again")))
 }
 
 /// The checked save of an empty text where the folder cannot exchange and has no rename that never replaces: look at the note again, and
