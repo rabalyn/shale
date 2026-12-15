@@ -103,6 +103,7 @@ impl ShaleApp {
     /// they proposed are handed to the background writers and what they finished is taken on this thread, which owns the vault (EXT-118), and the settings of the vault are read again when an add-on kept
     /// a value of its own in them.
     fn addons_serve(&mut self, ctx: &Context, root: Option<&std::path::Path>) {
+        self.addons_app.set_tree(&self.sync.tree);
         self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
         self.addons_claims(false);
         if let Some(vault) = self.vault.as_mut() {

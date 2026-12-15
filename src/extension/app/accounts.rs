@@ -142,6 +142,15 @@ impl AddonsApp {
 
     // ---------------------------------------------------------------- the vault the services are bound to
 
+    /// The window's lock on the vault's files (SYNC-013): the notes of the add-ons are written inside a hold of it (#1377). Told once, by the window,
+    /// before an add-on writes; the services of the add-ons started already get it too.
+    pub fn set_tree(&mut self, tree: &crate::git::TreeLock) {
+        self.tree = tree.clone();
+        for running in self.hosts.values() {
+            running.services.set_tree(tree.clone());
+        }
+    }
+
     /// Every frame: the open vault (none: no vault is open) and its addons folder setting, which the services of every started add-on
     /// are bound to (EXT-057, EXT-102, EXT-103); nothing changes while they stay the same.
     pub fn bind_vault(&mut self, root: Option<&Path>, addons_folder: &str) {

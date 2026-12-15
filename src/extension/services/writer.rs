@@ -19,6 +19,7 @@ use crate::addons::layout_note::find::Index;
 use crate::addons::layout_note::write::{self as layout_write};
 use crate::addons::layout_note::{check as layout_check, collide, link, Families};
 use crate::addons::path::addon_path;
+use crate::git::{TreeGuard, TreeLock};
 use shale_source_protocol::{LayoutProposal, NoteLayout, VaultPropose};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -153,6 +154,8 @@ pub struct Snapshot {
     pub addons_folder: String,
     pub folders: Arc<AccountFolders>,
     pub layout: Option<Arc<LayoutSupport>>,
+    /// The vault's lock of the window (SYNC-013): a note is written inside one hold of it (#1377).
+    pub tree: TreeLock,
 }
 
 /// The thread that writes the layout notes of one add-on in one vault; dropping it stops the thread after the note it is writing.
@@ -224,7 +227,7 @@ fn run(shared: &Shared, snap: &Snapshot, epoch: u64) {
             indexes.expired = expired;
         }
         let id = p.id.clone();
-        let finished = crate::jobs::catch(|| write_one(shared, snap, &grant, &mut indexes.by_family, &p)).unwrap_or_else(|why| Finished { outcome: Outcome::Refused { id, why }, text: None });
+        let finished = crate::jobs::catch(|| write_one(shared, snap, epoch, &grant, &mut indexes.by_family, &p)).unwrap_or_else(|why| Finished { outcome: Outcome::Refused { id, why }, text: None });
         let mut q = lock(&shared.q);
         q.done.push_back(finished);
         q.finished += 1;
@@ -273,7 +276,27 @@ fn with_links(shared: &Shared, snap: &Snapshot, support: &LayoutSupport, grant: 
     })
 }
 
-fn write_one(shared: &Shared, snap: &Snapshot, grant: &Grant, indexes: &mut HashMap<(PathBuf, String), Index>, p: &VaultPropose) -> Finished {
+/// How long the writer waits for the vault's lock before it looks at its epoch again.
+const HOLD_STEP: Duration = Duration::from_millis(250);
+
+/// The vault's lock for one note: the writer may wait for it (a sync or a save holds it for a while), but it ends when its epoch is over (the
+/// vault was closed), so a closed vault is never kept open by a held lock. Nothing is written then; the answer says why (#1377).
+fn hold_tree(shared: &Shared, tree: &TreeLock, epoch: u64) -> Result<TreeGuard, String> {
+    loop {
+        // (a free lock is taken whatever the epoch: the note in hand is written, the thread stops after it)
+        if let Some(guard) = tree.try_hold() {
+            return Ok(guard);
+        }
+        if lock(&shared.q).epoch != epoch {
+            return Err("the vault was closed before the note was written: nothing was written".into());
+        }
+        if let Some(guard) = tree.hold_for(HOLD_STEP) {
+            return Ok(guard);
+        }
+    }
+}
+
+fn write_one(shared: &Shared, snap: &Snapshot, epoch: u64, grant: &Grant, indexes: &mut HashMap<(PathBuf, String), Index>, p: &VaultPropose) -> Finished {
     let refused = |why: String| Finished { outcome: Outcome::Refused { id: p.id.clone(), why }, text: None };
     let (Some(support), Some(parts)) = (&snap.layout, &p.layout) else { return refused("the manifest of this add-on has no note_layout".into()) };
     let layout = match support.families.get(p.family.as_deref()) {
@@ -298,7 +321,8 @@ fn write_one(shared: &Shared, snap: &Snapshot, grant: &Grant, indexes: &mut Hash
         Index::scan(&snap.root.join(&folder), layout, &skip)
     };
     let index = index_of(shared, indexes, &snap.root, layout, &folder, &skip);
-    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan) };
+    let hold = || hold_tree(shared, &snap.tree, epoch);
+    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan), hold: &hold };
     match layout_write::write(&snap.root, &ctx, index, parts) {
         Ok(w) => Finished {
             outcome: Outcome::Layout { account: p.account.clone(), family: layout.family_name().to_string(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },

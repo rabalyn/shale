@@ -7,7 +7,7 @@
 
 use super::section::{not_downloaded, Resolved};
 use shale_source_protocol::{HttpRequest, LayoutProposal};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Runs the request of a file through the account's `http/request` with `to_blob` and hands over the bytes of the blob
@@ -92,9 +92,49 @@ fn free_path(dir: &Path, file: &str, bytes: &[u8]) -> (PathBuf, String) {
     unreachable!("the numbers do not run out")
 }
 
-/// Run the file requests of the sections `sections` (the ids that are new or changed, EXT-097 c) and write what they give.
-/// The files of any other section are not looked at again.
-pub fn run(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, sections: &[String]) -> Result<Done, String> {
+/// What the downloads of a proposal gave, by the key of the file (EXT-101): `None` is a file the source does not give. Nothing of it is in the
+/// vault: it waits in memory until the note is written under the vault lock (EXT-097, #1377).
+pub type Fetched = HashMap<String, Option<Vec<u8>>>;
+
+/// What [`place`] came to.
+pub enum Placed {
+    Done(Done),
+    /// A file that the note needs now was not fetched (the note changed while the files came): fetch it and place again.
+    Missing,
+}
+
+/// A file that needs no download: the one that is there with the size the source reports (its link), or one over the cap (left out: `None`).
+fn settled(t: &Target, file: &str, size: Option<u64>, picture: bool) -> Option<Option<String>> {
+    let size = size?;
+    if std::fs::metadata(t.dir.join(file)).is_ok_and(|m| m.len() == size) {
+        let rel = format!("{}/{file}", t.rel_dir);
+        return Some(Some(if picture { format!("![[{rel}]]") } else { format!("[[{rel}]]") }));
+    }
+    (size > t.max_bytes).then_some(None)
+}
+
+/// Download the files of the sections `sections` (the ids that are new or changed, EXT-097 c) that are not in `got` yet and need a download.
+/// Nothing is written into the vault, and the vault lock is not held (SYNC-013: never during a download).
+pub fn fetch(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, sections: &[String], got: &mut Fetched) -> Result<(), String> {
+    for f in proposal.files.iter().filter(|f| sections.contains(&f.section)) {
+        let name = f.name.trim().to_string();
+        if got.contains_key(&f.key) || settled(t, &safe_name(&name), f.size, f.picture).is_some() {
+            continue;
+        }
+        let fetch = fetch.ok_or("this add-on has no connection to fetch files with")?;
+        let bytes = match fetch.fetch(&f.request, t.max_bytes)? {
+            Some(b) if b.len() as u64 <= t.max_bytes => Some(b),
+            Some(_) => return Err(format!("the file {name} is over the cap of {} bytes", t.max_bytes)),
+            None => None,
+        };
+        got.insert(f.key.clone(), bytes);
+    }
+    Ok(())
+}
+
+/// Write what [`fetch`] gave for the sections `sections` into the item's files folder and link it (the caller holds the vault lock). The files
+/// of any other section are not looked at again.
+pub fn place(t: &Target, proposal: &LayoutProposal, sections: &[String], got: &Fetched) -> Result<Placed, String> {
     let mut done = Done::default();
     let below = proposal.files.iter().filter(|f| sections.contains(&f.section)).filter_map(|f| f.skip_repeat_below).max().unwrap_or(0);
     let mut seen = if below > 0 { seen_in(t.dir, below) } else { HashSet::new() };
@@ -104,38 +144,30 @@ pub fn run(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, sec
         let file = safe_name(&name);
         let picture = f.picture;
         // a file that is there with its size is not downloaded again
-        if let Some(size) = f.size {
-            if std::fs::metadata(t.dir.join(&file)).is_ok_and(|m| m.len() == size) {
-                let rel = format!("{}/{file}", t.rel_dir);
-                done.resolved.by_key.insert(f.key.clone(), Some(if picture { format!("![[{rel}]]") } else { format!("[[{rel}]]") }));
-                continue;
-            }
-            if size > t.max_bytes {
-                done.resolved.by_key.insert(f.key.clone(), None);
-                continue;
-            }
+        if let Some(md) = settled(t, &file, f.size, picture) {
+            done.resolved.by_key.insert(f.key.clone(), md);
+            continue;
         }
-        let fetch = fetch.ok_or("this add-on has no connection to fetch files with")?;
-        let bytes = match fetch.fetch(&f.request, t.max_bytes)? {
-            Some(b) if b.len() as u64 <= t.max_bytes => b,
-            Some(_) => return Err(format!("the file {name} is over the cap of {} bytes", t.max_bytes)),
-            None => {
+        let bytes: &[u8] = match got.get(&f.key) {
+            Some(Some(b)) => b,
+            Some(None) => {
                 done.resolved.by_key.insert(f.key.clone(), None);
                 continue;
             }
+            None => return Ok(Placed::Missing),
         };
-        if f.skip_repeat_below.is_some_and(|l| (bytes.len() as u64) < l) && !seen.insert(hash_of(&bytes)) {
+        if f.skip_repeat_below.is_some_and(|l| (bytes.len() as u64) < l) && !seen.insert(hash_of(bytes)) {
             done.skipped += 1;
             done.resolved.by_key.insert(f.key.clone(), None);
             continue;
         }
         // the same bytes anywhere in the vault are linked, not saved again (ZAM-121, IMP-102)
         crate::vault::write_path(t.root, t.dir).map_err(|e| format!("{}: {e}", t.dir.display()))?;
-        let stored = crate::media::dedup::store(t.root, &bytes, || {
-            let (path, file) = free_path(t.dir, &file, &bytes);
+        let stored = crate::media::dedup::store(t.root, bytes, || {
+            let (path, file) = free_path(t.dir, &file, bytes);
             if !path.exists() {
                 std::fs::create_dir_all(t.dir)?;
-                match crate::fsutil::create_new(&path, &bytes) {
+                match crate::fsutil::create_new(&path, bytes) {
                     Ok(()) => {}
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(e),
@@ -162,5 +194,5 @@ pub fn run(fetch: Option<&dyn Fetch>, t: &Target, proposal: &LayoutProposal, sec
     }
     // the index is written once the files are (IMP-100)
     let _ = crate::media::dedup::flush(t.root);
-    Ok(done)
+    Ok(Placed::Done(done))
 }

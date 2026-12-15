@@ -21,6 +21,7 @@ use crate::extension::services::spool::Spool;
 use crate::extension::services::state::StateService;
 use crate::extension::services::vault::VaultService;
 use crate::extension::services::{Dispatch, ServiceHandler};
+use crate::git::TreeLock;
 use crate::vault::Vault;
 use serde_json::Value;
 use shale_source_protocol::framing::{Request, RpcError, INTERNAL_ERROR};
@@ -44,6 +45,7 @@ struct Bound {
     addons_folder: String,
     dispatch: Arc<Dispatch>,
     propose: Option<Arc<Propose>>,
+    vault: Option<Arc<VaultService>>,
 }
 
 impl Bound {
@@ -72,6 +74,8 @@ pub struct Services {
     parked: Mutex<Option<Bound>>,
     /// The requests only a chat add-on sends (`account/session`, `net/allow`, EXT-171, EXT-172): they need no vault, so they are answered before one is asked for.
     chat: Mutex<Option<Arc<ChatServices>>>,
+    /// The vault's lock of the window (SYNC-013), which the writes of the notes hold; the window sets it once, before it writes anything.
+    tree: Mutex<TreeLock>,
 }
 
 impl Services {
@@ -88,7 +92,23 @@ impl Services {
             bound: Mutex::new(None),
             parked: Mutex::new(None),
             chat: Mutex::new(None),
+            tree: Mutex::new(TreeLock::default()),
         })
+    }
+
+    /// The vault's lock of the window: the notes of this add-on are written inside a hold of it (SYNC-013, #1377), also by the writers that run already.
+    pub fn set_tree(&self, tree: TreeLock) {
+        for bound in [&self.bound, &self.parked] {
+            if let Some(b) = lock(bound).as_ref() {
+                if let Some(p) = &b.propose {
+                    p.set_tree(tree.clone());
+                }
+                if let Some(v) = &b.vault {
+                    v.set_tree(tree.clone());
+                }
+            }
+        }
+        *lock(&self.tree) = tree;
     }
 
     /// The add-on is a chat add-on: its session and run-time host requests are answered by `chat` (EXT-171, EXT-172).
@@ -147,7 +167,10 @@ impl Services {
     fn make(&self, root: &Path, addons_folder: &str) -> Bound {
         let fetch: Arc<dyn Fetch> = Arc::new(NetFetch { net: Arc::clone(&self.net), spool: Arc::clone(&self.spool) });
         let propose = match Propose::build(&self.id, Arc::clone(&self.folders), self.layout.clone().map(|l| (l, Some(fetch), MAX_FILE_BYTES))) {
-            Ok(p) => Some(p),
+            Ok(p) => {
+                p.set_tree(lock(&self.tree).clone());
+                Some(p)
+            }
             Err(why) => {
                 tracing::warn!("the add-on {} cannot propose notes: {why}", self.id);
                 None
@@ -162,15 +185,18 @@ impl Services {
                 uses_links,
             );
         }
+        let mut vault_service = None;
         if let Some(families) = &self.layout {
             let vault = VaultService::new(root, addons_folder, Arc::clone(&self.folders), families.clone());
+            vault.set_tree(lock(&self.tree).clone());
+            vault_service = Some(Arc::clone(&vault));
             dispatch = dispatch
                 .route_feature(methods::VAULT_LIST, feature::VAULT_RETIRE, vault.route_list())
                 .route_feature(methods::VAULT_RETIRE, feature::VAULT_RETIRE, vault.route_retire())
                 .gate_param(methods::VAULT_LIST, "family", feature::VAULT_FAMILIES)
                 .gate_param(methods::VAULT_RETIRE, "family", feature::VAULT_FAMILIES);
         }
-        Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose }
+        Bound { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), dispatch: Arc::new(dispatch), propose, vault: vault_service }
     }
 
     /// The call of every frame, on the thread that owns `vault` (EXT-057, EXT-118): hands what `grant` allows to the background writer, writes the

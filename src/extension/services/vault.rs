@@ -9,6 +9,7 @@
 use super::folders::AccountFolders;
 use crate::addons::layout_note::Families;
 use crate::addons::retire::Retirer;
+use crate::git::TreeLock;
 use serde_json::Value;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
 use shale_source_protocol::validate::Validate;
@@ -16,6 +17,10 @@ use shale_source_protocol::{VaultList, VaultListed, VaultRetire, VaultRetired};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// How long a retirement waits for the vault's lock (a sync, a save) before it answers an error that the add-on can repeat (SYNC-013, #1390).
+const TREE_WAIT: Duration = Duration::from_secs(30);
 
 /// The notes of one add-on in one vault: each account's notes are below that account's own folder (ZAM-045, EXT-099), so the
 /// list and the retirement of an account look there and nowhere else.
@@ -27,6 +32,8 @@ pub struct VaultService {
     families: Families,
     /// One retirer per folder and family, one retirement at a time: the link index of the vault it keeps is not shared.
     retirers: Mutex<HashMap<(String, String), Retirer>>,
+    /// The vault's lock of the window (SYNC-013): a retirement is carried out inside one hold of it.
+    tree: Mutex<TreeLock>,
 }
 
 fn invalid(why: impl Into<String>) -> RpcError {
@@ -40,7 +47,12 @@ fn failed(why: impl Into<String>) -> RpcError {
 impl VaultService {
     /// `addons_folder` is the vault's addons folder setting and `folders` the folders of the accounts below it (EXT-038).
     pub fn new(root: &Path, addons_folder: &str, folders: Arc<AccountFolders>, families: Families) -> Arc<VaultService> {
-        Arc::new(VaultService { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), folders, families, retirers: Mutex::new(HashMap::new()) })
+        Arc::new(VaultService { root: root.to_path_buf(), addons_folder: addons_folder.to_string(), folders, families, retirers: Mutex::new(HashMap::new()), tree: Mutex::new(TreeLock::default()) })
+    }
+
+    /// The vault's lock of the window, which a retirement holds while it moves, trashes or rewrites notes.
+    pub fn set_tree(&self, tree: TreeLock) {
+        *self.tree.lock().unwrap_or_else(|e| e.into_inner()) = tree;
     }
 
     /// Runs `f` with the retirer of the folder of `account`'s notes of family `family` (none: the main one).
@@ -74,6 +86,9 @@ impl VaultService {
     pub fn retire(&self, params: &Value) -> Result<VaultRetired, RpcError> {
         let r: VaultRetire = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         r.validate().map_err(|e| invalid(e.to_string()))?;
+        let tree = self.tree.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // (the whole carrying out, the keeping of shared files, the trash and the replace, is inside one hold: no save lands in between)
+        let _held = tree.hold_for(TREE_WAIT).ok_or_else(|| failed("the vault's files are being changed (a sync or a save): nothing was changed, try again in a moment"))?;
         self.with_retirer(&r.account, r.family.as_deref(), |ret| ret.retire(&r))?.map_err(failed)
     }
 }
