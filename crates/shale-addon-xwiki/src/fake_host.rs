@@ -80,6 +80,8 @@ pub struct FakeXwiki {
     pub colleague_before_upload: Option<String>,
     /// a colleague edits this page just after the next upload of an attachment to it was taken
     pub colleague_after_upload: Option<String>,
+    /// a colleague edits this page directly after the next put of the page, after the answer of that put was made
+    pub colleague_after_put: Option<String>,
 }
 
 impl Default for FakeXwiki {
@@ -98,6 +100,7 @@ impl Default for FakeXwiki {
             wikis: vec!["xwiki".into()],
             colleague_before_upload: None,
             colleague_after_upload: None,
+            colleague_after_put: None,
         }
     }
 }
@@ -243,7 +246,14 @@ impl FakeXwiki {
                 page.title = title;
                 page.content = content;
                 page.author = "xwiki:XWiki.shale".into();
-                response(if existed { 202 } else { 201 }, headers, &Self::page_xml(page))
+                let answer = Self::page_xml(page);
+                if self.colleague_after_put.as_deref() == Some(reference) {
+                    self.colleague_after_put = None;
+                    if let Some(p) = self.pages.get_mut(reference) {
+                        p.bump("xwiki:XWiki.colleague");
+                    }
+                }
+                response(if existed { 202 } else { 201 }, headers, &answer)
             }
             ("GET", [a]) if a.as_str() == "attachments" => match self.pages.get(reference) {
                 None => response(404, vec![], ""),
@@ -255,7 +265,9 @@ impl FakeXwiki {
             ("GET", [h]) if h.as_str() == "history" => match self.pages.get(reference) {
                 None => response(404, vec![], ""),
                 Some(p) => {
-                    let list: String = p.history.iter().rev().map(|(v, who)| format!("<historySummary><version>{v}</version><modifier>{who}</modifier></historySummary>")).collect();
+                    // (like the server: the newest first, and a page of 5 when no number is asked for)
+                    let number: usize = query.split('&').find_map(|q| q.strip_prefix("number=")).and_then(|n| n.parse().ok()).unwrap_or(5);
+                    let list: String = p.history.iter().rev().take(number).map(|(v, who)| format!("<historySummary><version>{v}</version><modifier>{who}</modifier></historySummary>")).collect();
                     response(200, headers, &format!("<history xmlns=\"http://www.xwiki.org\">{list}</history>"))
                 }
             },

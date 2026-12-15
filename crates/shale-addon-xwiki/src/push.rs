@@ -306,8 +306,8 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         }
         // the attachments whose hash is not the stored one, or that the server does not have (XWIKI-141)
         let planned_before = out.attachments;
-        // XWIKI-003: the versions the page has before the uploads and deletes, to tell afterwards which versions are Shale's own
-        let versions_before = (!r.dry_run && (!page.attachments.is_empty() || !now.attachments.is_empty())).then(|| client.history(host, &page.page).ok().map(|h| h.into_iter().map(|v| v.version).collect::<HashSet<String>>())).flatten();
+        // XWIKI-003: the version we know now (the put's answer, or the stored one) is the base: only versions above it can be Shale's own uploads
+        let known_version = now.version.clone();
         let Uploaded { sent, puts, names: sent_names, failed: upload_failed, stored_one } = upload_attachments(host, client, r, (key, &reference, &page), matches!(decision, Decision::Create), (&mut now, &*state), out)?;
         out.attachments += sent;
         // XWIKI-065: the text and the uploads came first; a page that had a failure deletes nothing
@@ -329,8 +329,8 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         if sent > 0 || deleted > 0 || stored_one {
             if let Ok(Some(remote)) = client.page(host, &page.page) {
                 let me = client.session_user().map(str::to_string);
-                let history = client.history(host, &page.page).ok();
-                if explained_by_us(versions_before.as_ref(), history.as_deref(), puts + deleted, me.as_deref()) {
+                let history = client.history(host, &page.page, puts + deleted + HISTORY_SLACK).ok();
+                if explained_by_us(&known_version, history.as_deref(), puts + deleted, me.as_deref()) {
                     now.version = remote.version;
                 } else {
                     out.warnings.push(format!("{reference}: the page has versions that Shale's own uploads do not explain (or the history could not be read): the next push refuses it until its version is taken in"));
@@ -367,13 +367,27 @@ fn remember_attachment_versions(host: &mut dyn Host, client: &mut Client, page: 
     }
 }
 
-/// Whether every version of the page that came since `before` was made by this session's user and there are not more than `ops` of them (the uploads
-/// and deletes Shale made, each makes one): then the page's new version is Shale's own and may be stored (XWIKI-003, #1388). When the versions before
-/// or the history after could not be read, or the session's user is not known, nothing is explained.
-fn explained_by_us(before: Option<&HashSet<String>>, after: Option<&[Revision]>, ops: usize, me: Option<&str>) -> bool {
-    let (Some(before), Some(after), Some(me)) = (before, after, me) else { return false };
+/// How many more versions than Shale's own operations the history is asked for (XWiki's REST history lists the newest first, in pages).
+const HISTORY_SLACK: usize = 10;
+
+/// A version `<major>.<minor>` as numbers, to compare them as numbers (`1.10` is above `1.9`).
+fn version_parts(v: &str) -> Option<(u32, u32)> {
+    let (major, minor) = v.trim().split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// Whether every version of the page above `known` (the version Shale knew before its uploads and deletes) was made by this session's user and there
+/// are not more of them than `ops`, the uploads and deletes Shale made (each makes one): then the page's new version is Shale's own and may be stored
+/// (XWIKI-003, #1388). `known` itself must be in the list, else the list is cut off and nothing is explained; a history that could not be read, or an
+/// unknown session user, explain nothing.
+pub(crate) fn explained_by_us(known: &str, history: Option<&[Revision]>, ops: usize, me: Option<&str>) -> bool {
+    let (Some(history), Some(me), Some(base)) = (history, me, version_parts(known)) else { return false };
     let user = |u: &str| u.trim().trim_start_matches("xwiki:").to_ascii_lowercase();
-    let newer: Vec<&Revision> = after.iter().filter(|v| !before.contains(&v.version)).collect();
+    let parsed: Vec<((u32, u32), &Revision)> = history.iter().filter_map(|v| Some((version_parts(&v.version)?, v))).collect();
+    if !parsed.iter().any(|(p, _)| *p == base) {
+        return false;
+    }
+    let newer: Vec<&Revision> = parsed.iter().filter(|(p, _)| *p > base).map(|(_, v)| *v).collect();
     newer.len() <= ops && newer.iter().all(|v| user(&v.modifier) == user(me))
 }
 

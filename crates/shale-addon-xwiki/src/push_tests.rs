@@ -1262,3 +1262,26 @@ fn xwiki_114_a_damaged_state_is_kept_beside_it_and_a_state_that_cannot_be_read_s
     assert!(err.contains("cannot be read") && err.contains("nothing was pushed") && folder.is_dir(), "{err}");
     assert!(crate::files::read_state(&w.output.join("missing.json").to_string_lossy()).is_ok_and(|(s, said)| s.pages.is_empty() && said.is_none()), "a missing file is the first push");
 }
+
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_an_edit_of_a_colleague_directly_after_the_put_of_the_page_is_not_taken_for_ours_and_the_page_is_refused_at_the_next_push() {
+    let mut w = pushed_then_changed("xwiki-003-after-put");
+    w.host.xwiki.colleague_after_put = Some("Docs.Note".into());
+    w.go();
+    assert_ne!(w.state().pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version());
+    let next = w.go();
+    assert_eq!(count(&next, "refused"), 1, "{next:?}");
+}
+
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_a_history_that_does_not_reach_back_to_the_known_version_explains_nothing() {
+    use crate::client::Revision;
+    let rev = |v: &str, who: &str| Revision { version: v.into(), modifier: who.into() };
+    let ours = [rev("1.12", "xwiki:XWiki.shale"), rev("1.11", "xwiki:XWiki.shale"), rev("1.10", "xwiki:XWiki.shale")];
+    assert!(crate::push::explained_by_us("1.10", Some(&ours), 2, Some("xwiki:XWiki.shale")), "1.10 is above 1.9: compared as numbers, and ours");
+    assert!(!crate::push::explained_by_us("1.9", Some(&ours), 2, Some("xwiki:XWiki.shale")), "the list does not hold the known version: it is cut off");
+    assert!(!crate::push::explained_by_us("1.10", Some(&ours), 1, Some("xwiki:XWiki.shale")), "more versions than operations");
+    assert!(!crate::push::explained_by_us("1.10", Some(&[rev("1.11", "xwiki:XWiki.colleague"), rev("1.10", "xwiki:XWiki.shale")]), 2, Some("xwiki:XWiki.shale")));
+}

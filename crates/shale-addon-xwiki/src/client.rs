@@ -423,10 +423,10 @@ impl Client {
         format!("{}/attachments/{}", self.page_url(page), encode(name))
     }
 
-    /// The versions of the page and who made them (`GET …/pages/WebHome/history`, XWIKI-003, #1388); a page that is not there has none. The order of the
-    /// list is not relied on.
-    pub fn history(&mut self, host: &mut dyn Host, page: &PageRef) -> Result<Vec<Revision>, Error> {
-        let url = format!("{}/history", self.page_url(page));
+    /// The versions of the page and who made them (`GET …/pages/WebHome/history`, XWIKI-003, #1388); a page that is not there has none. `number` is how many versions are asked for.
+    pub fn history(&mut self, host: &mut dyn Host, page: &PageRef, number: usize) -> Result<Vec<Revision>, Error> {
+        // (the server lists the newest first and in pages: `number` asks for at least that many)
+        let url = format!("{}/history?number={number}", self.page_url(page));
         let r = self.send(host, "GET", &url, &[("Accept", "application/xml")], &Body::None)?;
         match r.status {
             404 => Ok(Vec::new()),
