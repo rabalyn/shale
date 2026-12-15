@@ -234,3 +234,19 @@ fn ext_321_the_stale_keys_of_a_result_are_cut_and_made_plain() {
     assert_eq!(c.stale.len(), MAX_STALE);
     assert!(c.stale.iter().all(|k| !k.contains('\n')));
 }
+
+// spec: EXT-320, XWIKI-183
+#[test]
+fn ext_320_a_page_whose_text_was_left_out_of_the_answer_cannot_be_ticked_and_the_two_new_kinds_of_file_are_read() {
+    let mut p = page("a.md", ReviewState::Refused);
+    p.refusal = Some(Refusal { kind: RefusalKind::RemoteChanged, why: "w".into() });
+    p.remote = Some(ReviewRemote { version: "3.2".into(), author: "ada".into(), modified: "m".into() });
+    p.remote_text = text("old");
+    assert!(p.overwrite().is_some());
+    p.remote_text = ReviewText { sha256: fake(b"old"), bytes: 3, text: None, text_omitted: true, ..ReviewText::default() };
+    assert!(p.overwrite().is_none(), "left out: loaded first");
+    for (name, kind) in [("changed", FileChange::Changed), ("unknown", FileChange::Unknown)] {
+        let f: ReviewFile = serde_json::from_value(json!({"name": "x.png", "change": name, "server": "present", "sent_sha256": fake(b"x")})).unwrap();
+        assert_eq!(f.change, kind);
+    }
+}

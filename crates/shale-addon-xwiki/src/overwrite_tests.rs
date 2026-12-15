@@ -292,3 +292,35 @@ fn xwiki_183_only_the_attachment_changed_after_the_window_is_found_too() {
     let r = overwrite(&mut w, "Guide.md", vec![o]);
     assert_eq!(r.stale, ["Guide.md"], "{r:?}");
 }
+
+// spec: XWIKI-183, EXT-321
+#[test]
+fn xwiki_183_a_file_to_send_that_was_not_shown_or_shown_without_its_hash_or_changed_here_since_stops_the_page() {
+    // a file whose local content changed (Shale's own copy is on the server in the version that was sent) is shown as changed, and passes as shown
+    let mut w = pushed_guide("xwiki-overwrite-changed");
+    w.host.xwiki.pages.get_mut("Docs.Guide").unwrap().colleague_edit();
+    guide(&mut w, " More text.");
+    new_picture(&mut w, b"NEW");
+    let p = page_of(&reviewed(&mut w, &["Guide.md"]), "Guide.md");
+    assert_eq!(p.files.iter().map(|f| (f.name.as_str(), f.change.clone())).collect::<Vec<_>>(), [("pic.png", shale_source_protocol::FileChange::Changed)]);
+    let o = p.overwrite().unwrap();
+    // not shown: the confirmation names no file, but one is sent
+    let mut bare = o.clone();
+    bare.files.clear();
+    let r = overwrite(&mut w, "Guide.md", vec![bare]);
+    assert_eq!((r.stale.clone(), saves_sent(&w)), (vec!["Guide.md".to_string()], 0), "{r:?}");
+    // shown without the hash of what it sends
+    let mut nohash = o.clone();
+    nohash.files[0].sent_sha256 = String::new();
+    let r = overwrite(&mut w, "Guide.md", vec![nohash]);
+    assert_eq!((r.stale.clone(), saves_sent(&w)), (vec!["Guide.md".to_string()], 0), "{r:?}");
+    // the local file changed again after the window
+    new_picture(&mut w, b"NEWER");
+    let r = overwrite(&mut w, "Guide.md", vec![o.clone()]);
+    assert_eq!((r.stale.clone(), saves_sent(&w)), (vec!["Guide.md".to_string()], 0), "{r:?}");
+    // as shown: it goes
+    new_picture(&mut w, b"NEW");
+    let r = overwrite(&mut w, "Guide.md", vec![o]);
+    assert!(r.stale.is_empty() && count(&r, "changed") == 1, "{r:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"NEW");
+}

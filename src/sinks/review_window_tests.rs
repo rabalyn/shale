@@ -234,3 +234,59 @@ fn xwiki_179_the_window_of_a_report_lists_only_the_refused_pages_and_the_button_
     assert!(w.button(&v).enabled && w.button(&v).label == "Overwrite 1 page");
     assert!(w.go(&v).unwrap().only.is_empty(), "nothing else is pushed");
 }
+
+// spec: EXT-320, XWIKI-183
+#[test]
+fn xwiki_183_a_page_whose_texts_were_left_out_cannot_be_ticked_until_it_is_loaded_and_only_the_same_page_replaces_it() {
+    let v = vault();
+    let mut w = window();
+    w.confirm_plain(true);
+    let mut omitted = page("a.md", ReviewState::Refused, NEW);
+    omitted.remote_text.text = None;
+    omitted.remote_text.text_omitted = true;
+    omitted.new_text.text = None;
+    omitted.new_text.text_omitted = true;
+    answer(&mut w, &v, vec![omitted, page("p.md", ReviewState::Same, NEW)]);
+    assert!(w.tick_overwrite("a.md", true, &v).is_err(), "not before its texts are there");
+    // another page (its text changed since) does not replace it
+    let mut other = page("a.md", ReviewState::Refused, NEWER);
+    other.remote_text.sha256 = OLD.into();
+    assert!(!w.loaded(other));
+    assert!(w.tick_overwrite("a.md", true, &v).is_err());
+    // the same page with its texts does
+    assert!(w.loaded(page("a.md", ReviewState::Refused, NEW)));
+    w.tick_overwrite("a.md", true, &v).unwrap();
+    assert_eq!(w.go(&v).unwrap().overwrite.len(), 1);
+}
+
+// spec: XWIKI-180, XWIKI-182, XWIKI-184
+#[test]
+fn xwiki_182_ticking_an_unmarked_note_and_overwriting_a_page_that_links_to_it_goes_through_in_one_go() {
+    let v = vault();
+    let mut w = window();
+    w.confirm_plain(true);
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEW), page("p.md", ReviewState::Same, NEW)]);
+    w.tick_overwrite("a.md", true, &v).unwrap();
+    // the tick changes the text a.md would get (the link to b is a link now): the review comes again, the tick is taken back and made again
+    w.tick("b.md", true, &v).unwrap();
+    assert!(!w.button(&v).enabled);
+    answer(&mut w, &v, vec![page("a.md", ReviewState::Refused, NEWER), page("b.md", ReviewState::New, NEW), page("p.md", ReviewState::Same, NEW)]);
+    assert!(w.taken_back.iter().any(|(k, _)| k == "a.md"));
+    w.tick_overwrite("a.md", true, &v).unwrap();
+    let go = w.go(&v).unwrap();
+    assert_eq!((go.only.as_slice(), go.mark.as_slice()), (["a.md".to_string(), "b.md".to_string()].as_slice(), ["b.md".to_string()].as_slice()));
+    assert_eq!((go.overwrite[0].key.as_str(), go.overwrite[0].new_sha256.as_str(), go.overwrite[0].version.as_str()), ("a.md", NEWER, "3.2"), "the confirmation carries the text of the second review");
+}
+
+// spec: XWIKI-180
+#[test]
+fn xwiki_180_a_private_note_that_nobody_ticked_is_not_asked_about_and_ticked_it_is_labelled_private() {
+    let mut private = linked("m.md", Standing::Unmarked);
+    private.private = true;
+    let v = Vault(HashMap::from([("a.md", vec![private, linked("p.md", Standing::Published)])]));
+    let mut w = window();
+    assert_eq!(w.ask_keys(&v), ["a.md", "p.md"], "no key or name of the private note goes to the add-on");
+    assert!(w.listing(&v).unmarked[0].linked.private);
+    w.tick("m.md", true, &v).unwrap();
+    assert!(w.ask_keys(&v).contains(&"m.md".to_string()));
+}

@@ -6,7 +6,7 @@ use super::testkit::{decl, launcher as sink, plan_of, values, Script, ADDON};
 use crate::busy::Cancel;
 use crate::sinks::writeback::{state_path, status_path};
 use crate::ui_test_support::poll_until;
-use shale_source_protocol::{feature, LineLevel, SinkOutcome};
+use shale_source_protocol::{feature, LineLevel, SinkOutcome, SinkOverwrite};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
@@ -282,4 +282,25 @@ fn ext_156_the_push_and_its_dry_run_carry_outside_whatever_only_says() {
         let opened: Vec<String> = seen.contents.lock().unwrap().iter().map(|(k, _)| k.clone()).collect();
         assert_eq!(opened, ["A.md"], "the note outside is no entry: the helper is never offered it, nothing of it is copied");
     }
+}
+
+// spec: EXT-321, XWIKI-186
+#[test]
+fn ext_321_a_helper_without_sink_review_is_never_sent_an_overwrite_and_the_run_does_not_start() {
+    let r = rig("sink-run-no-review");
+    let (launcher, seen) = sink(Script { features: vec![feature::SINKS], ..Script::default() });
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.only = Some(vec!["A.md".into()]);
+    job.overwrite = vec![SinkOverwrite { key: "A.md".into(), version: "1.2".into(), modified: "m".into(), remote_sha256: hash('a'), new_sha256: hash('b'), files: vec![] }];
+    let report = push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(report.result.outcome, SinkOutcome::Failed);
+    assert!(report.result.summary.contains("cannot overwrite a page") && report.result.summary.contains("nothing was written"), "{}", report.result.summary);
+    assert!(seen.params.lock().unwrap().is_none(), "sink/push was never sent: nothing is overwritten and nothing silently left out");
+    // a helper that lists the review gets the confirmation as it is
+    let (launcher, seen) = sink(Script { features: vec![feature::SINKS, feature::SINK_REVIEW], ..Script::default() });
+    let mut job = r.job(&[("A.md", "# A")]);
+    job.only = Some(vec!["A.md".into()]);
+    job.overwrite = vec![SinkOverwrite { key: "A.md".into(), version: "1.2".into(), modified: "m".into(), remote_sha256: hash('a'), new_sha256: hash('b'), files: vec![] }];
+    push(launcher, job, &Cancel::default(), &no_progress).unwrap();
+    assert_eq!(seen.params.lock().unwrap().clone().unwrap().overwrite.len(), 1);
 }
