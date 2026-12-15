@@ -1,7 +1,7 @@
 //! EXT-134: the plan of a push from the vault: the choice by the publishing rules, files only when a chosen note shows them, the diagrams the
 //! host draws, the hashes kept by size and time.
 
-use super::choose::{build, build_with, fences, Built, Docs};
+use super::choose::{build, build_with, fences, Built, DocInputs, Docs};
 use super::plan::HashCache;
 use super::settings::SinkSettings;
 use crate::vault::Vault;
@@ -364,4 +364,57 @@ fn ext_156_a_private_kind_note_is_named_only_when_the_rules_allow_that_kind() {
         json!({ "home": "Team" }),
     );
     assert_eq!(names(&allowed), ["Other/Mail.md", "Other/Plain.md"], "listed once the sink's rules take e-mails");
+}
+
+struct NoTargets;
+
+impl crate::sink_doc::Targets for NoTargets {
+    fn page(&mut self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn file(&mut self, _: &str) -> Option<crate::sink_doc::FileTarget> {
+        None
+    }
+
+    fn drawn(&mut self, _: u32) -> bool {
+        false
+    }
+}
+
+// spec: OWN-020
+#[test]
+fn own_020_a_note_with_a_version_of_the_person_goes_to_a_sink_without_it_in_both_forms_and_one_with_a_marker_without_a_partner_does_not_go_at_all() {
+    let dir = TestDir::new("sinks-own-020");
+    let vault = vault_of(
+        &dir,
+        &[
+            ("A.md", "# A\n\ntext\n\n<!-- shale: mine -->\n## h\nSECRET\n<!-- /shale: mine -->\n"),
+            ("B.md", "# B\n\n![[A]]\n"),
+            ("C.md", "# C\n\n<!-- shale: mine -->\nSECRET\n"),
+            ("D.md", "# D\n\n  <!--shale: MINE -->  \nSECRET\n<!-- /shale: mine -->\n"),
+        ],
+    );
+    let sink = rules(|r| r.all_notes = true);
+    // the file form: the hash is the hash of what is sent, which has no version of the person's
+    let built = build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut HashCache::default()).unwrap();
+    let entries = built.plan.page(0).entries;
+    let key_list: Vec<&str> = entries.iter().map(|e| e.key.as_str()).collect();
+    assert!(!key_list.contains(&"C.md"), "{key_list:?}");
+    assert!(built.warnings.iter().any(|w| w.contains("C.md is not sent") && w.contains("line 3")), "{:?}", built.warnings);
+    let sha = |key: &str| entries.iter().find(|e| e.key == key).unwrap().sha256.clone();
+    assert_eq!(sha("A.md"), crate::digest::sha256_hex(b"# A\n\ntext\n"));
+    assert_eq!(sha("D.md"), crate::digest::sha256_hex(b"# D\n"));
+    assert_eq!(sha("B.md"), crate::digest::sha256_hex(&std::fs::read(dir.join("B.md")).unwrap()), "a note without any is sent as it is");
+    // the block form: no tree holds the text
+    let trees = std::cell::RefCell::new(Vec::<String>::new());
+    let make = |_: &Vault, _: &std::path::Path, text: &str, _: &DocInputs| {
+        let built = crate::sink_doc::build(text, &[], &mut NoTargets);
+        trees.borrow_mut().push(serde_json::to_string(&built.doc).unwrap());
+        (serde_json::to_vec(&built.doc).unwrap(), built.warnings)
+    };
+    let blocks = decl(json!({"note_form": "blocks"}));
+    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Docs { make: Some(&make), render_version: "" }, &mut HashCache::default()).unwrap();
+    assert!(trees.borrow().iter().all(|t| !t.contains("SECRET")), "{:?}", trees.borrow());
+    assert!(!built.plan.page(0).entries.iter().any(|e| e.key == "C.md"));
 }

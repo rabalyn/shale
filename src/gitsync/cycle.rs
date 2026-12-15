@@ -5,6 +5,7 @@
 //! the core never calls it.
 
 use super::interrupted;
+use super::own_merge;
 use crate::git::incoming::Saved;
 use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, Git, Options, TreeLock, REMOTE};
 use std::collections::BTreeMap;
@@ -421,8 +422,16 @@ pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String],
         }
         match (ours, theirs) {
             (Some(o), Some(t)) => {
+                // two devices that changed different parts of a note with a check line make one note, no copy (OWN-025). The base is the file of the merge base at this very
+                // path: all three stages must be here (in a rename/rename conflict stage 1 is of another path), else there is no merge and the copy is made as before.
+                let merged = match (stages.get(&1), stages.get(&2), stages.get(&3)) {
+                    (Some((_, b)), Some(_), Some(_)) if path != git::STATE_PATH => own_merge::resolved(path, Some(&git.ok(vault, args!["cat-file", "blob", b])?.stdout), &o, &t),
+                    _ => None,
+                };
                 if path == git::STATE_PATH {
                     crate::fsutil::write_atomic_in(vault, &abs, &o).map_err(|e| e.to_string())?;
+                } else if let Some(m) = merged {
+                    crate::fsutil::write_atomic_in(vault, &abs, &m).map_err(|e| e.to_string())?;
                 } else {
                     // a pointer whose file this repository holds is written as the file, so a
                     // copy of an LFS file is playable and goes back into LFS (SYNC-022)

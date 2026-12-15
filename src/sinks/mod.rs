@@ -21,6 +21,7 @@ pub mod outside;
 pub mod plan;
 pub mod settings;
 pub mod spool;
+pub mod stripped;
 pub mod writeback;
 
 #[cfg(test)]

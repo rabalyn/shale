@@ -34,6 +34,8 @@ pub struct PurgeState {
     /// What the last run found, for the settings.
     pub(crate) status: Option<String>,
     looked: Option<Instant>,
+    /// The person was told that the queue was set aside as damaged.
+    damaged_told: bool,
 }
 
 impl PurgeState {
@@ -42,12 +44,19 @@ impl PurgeState {
     }
 }
 
+/// What the report says of earlier versions that were left as they are because their check line could not be read for sure.
+fn unclear_words(versions: &[(String, usize)]) -> String {
+    let parts: Vec<String> = versions.iter().map(|(note, n)| format!("{n} earlier version(s) of “{note}”")).collect();
+    format!("{} could not be read for sure and may still hold the text of a deleted message", parts.join(", "))
+}
+
 /// The background job: look through the history for the deletions of the queue and purge it. With `confirmed` the
 /// person said yes to rewriting what a remote has: the repository is synced first, so the rewrite starts from what the
 /// remote has, and pushed with a lease on that.
 pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Options, tree: &TreeLock, confirmed: bool) -> Result<Outcome, String> {
     let Some(dir) = purge::existing_store(root) else { return Ok(Outcome::Clean) };
-    let reds = purge::pending(&dir);
+    // a queue that cannot be read is an error, not an empty queue
+    let reds = purge::pending_checked(&dir)?;
     if reds.is_empty() {
         return Ok(Outcome::Clean);
     }
@@ -63,8 +72,8 @@ pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Option
     let now = crate::time::now();
     // a run that found nothing or purged is done; one that asks or failed is tried again in an hour
     let _ = match &result {
-        Ok(Outcome::Clean | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
-        Ok(Outcome::NeedsConsent(_)) | Err(_) => purge::done(&dir, &[], now),
+        Ok(Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
+        Ok(Outcome::NeedsConsent(_) | Outcome::Incomplete { .. }) | Err(_) => purge::done(&dir, &[], now),
     };
     result
 }
@@ -85,7 +94,18 @@ impl ShaleApp {
         }
         self.sync.purge.looked = Some(Instant::now());
         let Some(dir) = purge::existing_store(&root) else { return };
-        let waiting = purge::pending(&dir).len();
+        // a queue that cannot be read is no empty queue: the purges it names may still be due, and nothing says that the history is clean
+        let queue = purge::pending_checked(&dir);
+        if let Err(e) = &queue {
+            self.sync.purge.status = Some(format!("{e}: the purges it names may still be due"));
+        } else if !self.sync.purge.damaged_told && !purge::damaged(&dir).is_empty() {
+            self.sync.purge.damaged_told = true;
+            let at = purge::damaged(&dir).first().map(|p| p.display().to_string()).unwrap_or_default();
+            let msg = format!("The queue of deleted messages was damaged and was set aside as {at}: the purges named in it may still be due");
+            self.sync.purge.status = Some(msg.clone());
+            self.toast(msg);
+        }
+        let waiting = queue.map(|q| q.len()).unwrap_or(0);
         self.sync.purge.waiting = waiting;
         let due = asked || crate::time::now() - purge::last_run(&dir) >= EVERY_SECS;
         if waiting == 0 || !due || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
@@ -128,12 +148,31 @@ impl ShaleApp {
         self.sync.purge.job = None;
         self.sync.purge.looked = None;
         match r {
-            Ok(Outcome::Clean) => self.sync.purge.status = None,
-            Ok(Outcome::Purged { pushed, stashes, .. }) => {
+            Ok(Outcome::Clean) => self.sync.purge.status = self.waiting_for_answer(),
+            Ok(Outcome::Incomplete { left }) => {
+                // a fresh look at every ref still finds a deleted block: it is not clean, and the deletions stay queued
+                let msg = format!("{left} commit(s) still hold text of a deleted chat message after the rewrite; it stays queued and is tried again");
+                self.sync.purge.status = Some(msg.clone());
+                self.toast(msg);
+            }
+            Ok(Outcome::Unclear(versions)) => {
+                let msg = format!("{}{}", unclear_words(&versions), self.waiting_for_answer().map(|w| format!(". {w}")).unwrap_or_default());
+                self.sync.purge.status = Some(msg.clone());
+                self.toast(msg);
+            }
+            Ok(Outcome::Purged { pushed, stashes, unclear, .. }) => {
                 let mut msg = if pushed { "Removed deleted chat messages from the synced history and pushed it; your other devices follow when they sync" } else { "Removed deleted chat messages from the file history" }.to_string();
                 if stashes > 0 {
                     // a stash is not rewritten and is not touched either (SYNC-125, CHAT-450)
                     msg.push_str(&format!(". {stashes} git stash(es) of the vault still hold the deleted text: drop them with git stash drop when you no longer need them"));
+                }
+                // versions that could not be read for sure are said, not hidden: they are not rewritten and may still hold the text
+                if !unclear.is_empty() {
+                    msg.push_str(&format!(". {}", unclear_words(&unclear)));
+                }
+                // a message whose question is not answered is not said to be gone: its text below it may be the sender's (OWN-016)
+                if let Some(w) = self.waiting_for_answer() {
+                    msg.push_str(&format!(". {w}"));
                 }
                 let msg = msg.as_str();
                 self.sync.purge.status = Some(msg.into());
@@ -150,6 +189,16 @@ impl ShaleApp {
             }
         }
         true
+    }
+
+    /// What the report says of the deleted messages whose question about the person's text below them is not answered: they wait for the answer, and the history is not
+    /// said to be clean of them (OWN-016).
+    fn waiting_for_answer(&self) -> Option<String> {
+        let Some(dir) = self.vault.as_ref().and_then(|v| purge::existing_store(&v.root)) else { return None };
+        match crate::chat::archive::questions::waiting_count(&dir) {
+            None => Some("The record of the questions about deleted messages cannot be read: messages may wait for your answer, and the history is not known to be clean".into()),
+            Some(n) => (n > 0).then(|| format!("{n} deleted message(s) wait for your answer about your text below them: the history is not clean of it yet")),
+        }
     }
 
     /// The question before each rewrite of the synced history (CHAT-448): what is rewritten, where it is pushed, what
@@ -214,7 +263,7 @@ mod tests {
     }
 
     fn red() -> Redaction {
-        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![] }
+        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], answered: 0 }
     }
 
     fn wait(app: &mut ShaleApp, ctx: &egui::Context) {
@@ -322,7 +371,7 @@ mod tests {
         finish(&mut app, Err("the remote moved".into()));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("the remote moved")));
         // a pushed purge says so
-        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true, stashes: 0 }));
+        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true, stashes: 0, unclear: vec![] }));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("synced history")));
     }
 }

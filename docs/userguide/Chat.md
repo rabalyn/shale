@@ -425,6 +425,13 @@ must not stay in your vault, so Shale removes it from **everything it keeps**, w
 for a message of **yours** that you delete from Shale (see [[Chat#Writing messages]]): the purge starts when the server's deletion comes
 back with the sync, not at your click.
 
+- **What you wrote under it stays, and Shale asks.** If you wrote under the message, or changed it, in its note, your text is kept
+  between `<!-- shale: mine -->` and `<!-- /shale: mine -->` below the *Message deleted* line, because Shale cannot tell your words from
+  the sender's. A window asks (when you are not typing, and from **Settings → Matrix → Deleted messages → Show**): "This message was
+  deleted. Your text below it may contain parts of it. Delete your text too?" with **Keep** or **Delete** for each message and **Later**; closing
+  the window is Later, never Delete. Keep is remembered and is not asked again by itself. The window says what Delete does: your text below the message is deleted, also from the earlier versions of the note in its history. Delete takes exactly the text that was shown out of the note, its undo
+  steps, its copies (`(conflict …)`) and the copies in `.trash/`; **the earlier versions of the note in the file history and the git history are cleaned of every block below that message by the next purge of the history**, the newest version and a copy on the server too (with your yes, as for the message itself): only text you wrote after your answer stays (also when you edited it since), on every device and in every copy, and so does any block whose text is not one of the deleted ones or of the older drafts of them. Versions with a damaged or newer check line are left as they are and the report of the purge says how many; it also says while a question is open that the message waits for your answer.
+  Notes that were saved before this version have no record of what Shale wrote, so the first deletion in them asks too.
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
 - The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when anything else in your vault uses it: a note that links it by its path, by its short name or by a relative link, a canvas, a drawing, a base or a text file; when in doubt the file stays).

@@ -132,6 +132,11 @@ fn split_date(title: &str) -> (&str, &str) {
     }
 }
 
+/// Whether `dir` holds a file called `name`, case ignored.
+fn name_taken(dir: &Path, name: &str) -> bool {
+    dir.join(name).exists() || std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_lowercase() == name.to_lowercase())
+}
+
 /// Save `data` as a file called `name` in the vault-relative folder `dir` (made when needed): a
 /// portable name, a taken name gets a number and nothing is overwritten (ADDON-013, DATA-013),
 /// never through a link (SEC-047), never a note (SEC-041). With `replace` (a re-import, ADDON-012) a
@@ -150,7 +155,8 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
         return Ok(dir.join(&portable));
     }
     for _ in 0..10_000 {
-        let free = layout::free_name(&abs, &portable, false);
+        // two names that differ in case are one file on Windows and macOS: they are numbered here on every system, so a vault gives the same names everywhere
+        let free = crate::vault_check::free_name(&portable, false, |n| name_taken(&abs, n));
         match crate::fsutil::create_new(&abs.join(&free), data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => {

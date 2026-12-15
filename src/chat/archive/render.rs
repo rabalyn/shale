@@ -109,6 +109,8 @@ pub struct Msg {
     pub user: String,
     /// the paragraphs of the message, without blank lines around them and without its block id
     pub body: String,
+    /// the person's blocks directly below the message, as they stand between their markers (OWN-006)
+    pub blocks: Vec<String>,
 }
 
 /// What an event's content says, as the parts of its block (CHAT-405): the text and the attachment of a message
@@ -228,7 +230,7 @@ pub fn message(e: &EventItem, attachment: Option<&str>, cx: &Cx) -> Option<Msg> 
         parts.push(reactions_line(e));
     }
     parts.extend(shield_line(e));
-    Some(Msg { anchor: anchor(&e.event_id), stamp: local_stamp(e.ts, false), sec: e.ts.rem_euclid(60) as u32, name: inline(&e.sender.name), user: e.sender.user_id.replace(char::is_whitespace, ""), body: parts.join("\n\n") })
+    Some(Msg { anchor: anchor(&e.event_id), stamp: local_stamp(e.ts, false), sec: e.ts.rem_euclid(60) as u32, name: inline(&e.sender.name), user: e.sender.user_id.replace(char::is_whitespace, ""), body: parts.join("\n\n"), blocks: vec![] })
 }
 
 #[cfg(test)]

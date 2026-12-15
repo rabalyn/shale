@@ -110,25 +110,20 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
     assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{:?}", rig.written);
     assert!(contacts_of(&rig.written).iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "the people of the ticket are proposed again and have not changed: {:?}", rig.written);
     let now = rig.note(1);
-    assert!(now.contains("rating: 5\n") && now.ends_with("## My notes\nMeine Notiz.\n") && now.contains("state: closed\n"), "{now}");
+    assert!(now.contains("rating: 5\n") && now.contains("## My notes\n\nMeine Notiz.\n\n<!-- shale: check 1 ") && now.contains("state: closed\n"), "{now}");
     assert_eq!(same_server(rig.all_notes(), &rig.base), same_server(golden.notes(), &golden.base()), "the update is the one of today");
     assert_eq!(rig.files().len(), 3, "no copy");
-    // the person corrects a word in an article: an owned part
+    // the person corrects a word in an article: an owned part. The ticket changes at the source, the article does not: the source says nothing new
+    // about the article, so the person's word stays, nothing is copied and no block is made (OWN-009 a; the block of an article that the source changed is
+    // in `addons/layout_note/owned_tests.rs`)
     let fix = |text: String| text.replace("Hello from ticket 1", "Hello, I changed this");
     rig.write(&path, &fix(rig.note(1)));
     rig.server(|z| touch(z, 1, 2, "open"));
     rig.sync();
-    golden.run();
-    assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { conflicts: 1, .. }]), "{:?}", rig.written);
-    assert!(rig.result_line().unwrap().contains("1 conflict copies"), "{:?}", rig.result_line());
-    let files = rig.files();
-    assert_eq!(files.len(), 4);
-    let copy = files.iter().find(|f| f.contains("(my edit ")).expect("a conflict copy");
-    assert!(std::fs::read_to_string(rig.root.join(copy)).unwrap().contains("Hello, I changed this"), "their version is kept");
+    assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { conflicts: 0, .. }]), "{:?}", rig.written);
+    assert_eq!(rig.files().len(), 3, "no copy");
     let fresh = rig.note(1);
-    assert!(fresh.contains("Hello from ticket 1") && !fresh.contains("I changed this") && fresh.contains("state: open\n") && fresh.contains("rating: 5\n") && fresh.ends_with("## My notes\nMeine Notiz.\n"), "{fresh}");
-    let main_notes = |notes: std::collections::BTreeMap<String, String>| notes.into_iter().filter(|(p, _)| !p.contains("(my edit ")).collect::<std::collections::BTreeMap<_, _>>();
-    assert_eq!(same_server(main_notes(rig.all_notes()), &rig.base), same_server(main_notes(golden.notes()), &golden.base()));
+    assert!(fresh.contains("Hello, I changed this") && fresh.contains("state: open\n") && fresh.contains("rating: 5\n") && fresh.contains("## My notes\n\nMeine Notiz.\n"), "{fresh}");
 }
 
 // spec: ZAM-053, ZAM-054, ZAM-121, EXT-101

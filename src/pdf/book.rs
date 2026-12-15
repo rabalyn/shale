@@ -321,8 +321,9 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn text(&self, rel: &Path) -> &str {
-        self.vault.notes.get(rel).map(|n| n.text.as_str()).unwrap_or("")
+    /// The text of a note for the plan of a book: without the check line and the person's versions (OWN-020), not counted (it is not the output).
+    fn text(&self, rel: &Path) -> std::borrow::Cow<'_, str> {
+        markdown::export_prep::note_text_quiet(self.vault, rel)
     }
 
     /// The notes directly in `dir`, as `(rel, file name without .md)`.
@@ -356,7 +357,7 @@ impl Ctx<'_> {
                 return Some(n.clone());
             }
         }
-        notes.iter().find(|n| stem(n) == folder).or_else(|| notes.iter().find(|n| flag(self.text(n), "folder-note"))).cloned()
+        notes.iter().find(|n| stem(n) == folder).or_else(|| notes.iter().find(|n| flag(&self.text(n), "folder-note"))).cloned()
     }
 
     fn vault_name(&self) -> String {
@@ -369,7 +370,7 @@ impl Ctx<'_> {
 
     /// A chapter's title (BOOK-004): `title:`, else the title line.
     fn chapter_title(&self, rel: &Path) -> String {
-        property(self.text(rel), "title").unwrap_or_else(|| self.vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string()))
+        property(&self.text(rel), "title").unwrap_or_else(|| self.vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string()))
     }
 
     /// The entries of `dir` in reading order (BOOK-003); `note` is its folder note, which is not an entry.
@@ -388,6 +389,7 @@ impl Ctx<'_> {
             }
         } else if let Some(note) = note {
             let text = self.text(note);
+            let text = &*text;
             let named = markdown::front_matter_values(text).into_iter().find(|(k, _)| k.eq_ignore_ascii_case("order")).map(|(_, v)| v).unwrap_or_default();
             let named: Vec<String> = named.iter().map(|n| markdown::strip_md_ext(n.trim().trim_start_matches("[[").trim_end_matches("]]").trim_end_matches('/')).to_lowercase()).filter(|n| !n.is_empty()).collect();
             if !named.is_empty() {
@@ -426,8 +428,8 @@ impl Ctx<'_> {
         if !has_chapter(&items) {
             return None;
         }
-        let title = note.as_deref().and_then(|n| property(self.text(n), "title")).unwrap_or_else(|| self.folder_name(dir));
-        let book = note.as_deref().is_some_and(|n| is_book_note(self.text(n)));
+        let title = note.as_deref().and_then(|n| property(&self.text(n), "title")).unwrap_or_else(|| self.folder_name(dir));
+        let book = note.as_deref().is_some_and(|n| is_book_note(&self.text(n)));
         if book && !self.include_books {
             return Some(Part { dir: dir.to_path_buf(), title, note: None, items: Vec::new(), nested: Nested::LeftOut, folder_note: note });
         }
@@ -435,7 +437,7 @@ impl Ctx<'_> {
             // a book of its own has its front matter first and its appendix last (PDF-033)
             thesis_order(&mut items);
         }
-        let printed = note.clone().filter(|n| !left_out(self.text(n)));
+        let printed = note.clone().filter(|n| !left_out(&self.text(n)));
         Some(Part { dir: dir.to_path_buf(), title, note: printed, items, nested: if book { Nested::Included } else { Nested::No }, folder_note: note })
     }
 
@@ -443,7 +445,7 @@ impl Ctx<'_> {
         self.ordered(dir, note)
             .into_iter()
             .filter_map(|e| match e {
-                Entry::Note(rel) => Some(Item::Chapter(Chapter { title: self.chapter_title(&rel), left_out: left_out(self.text(&rel)), part: Role::of_note(self.text(&rel)), rel })),
+                Entry::Note(rel) => Some(Item::Chapter(Chapter { title: self.chapter_title(&rel), left_out: left_out(&self.text(&rel)), part: Role::of_note(&self.text(&rel)), rel })),
                 Entry::Folder(f) => self.part(&f).map(Item::Part),
             })
             .collect()
@@ -495,8 +497,9 @@ pub fn plan_ordered(vault: &Vault, dir: &Path, include_books: bool, order: &Orde
     if !has_chapter(&items) {
         return Err(format!("“{name}” has no notes to export"));
     }
-    let text = note.as_deref().map(|n| cx.text(n)).unwrap_or("");
-    let intro = note.clone().filter(|n| !left_out(cx.text(n)));
+    let text = note.as_deref().map(|n| cx.text(n)).unwrap_or_default();
+    let text = &*text;
+    let intro = note.clone().filter(|n| !left_out(&cx.text(n)));
     Ok(Plan {
         dir: dir.to_path_buf(),
         title: property(text, "title").unwrap_or(name),
@@ -530,7 +533,7 @@ pub struct BookNote {
 pub fn book_of_note(vault: &Vault, rel: &Path) -> Option<BookNote> {
     let dir = rel.parent().filter(|d| !d.as_os_str().is_empty())?;
     let cx = Ctx { vault, include_books: false, order: &NO_ORDER };
-    if cx.folder_note(dir).as_deref() != Some(rel) || !is_book_note(cx.text(rel)) {
+    if cx.folder_note(dir).as_deref() != Some(rel) || !is_book_note(&cx.text(rel)) {
         return None;
     }
     let plan = plan(vault, dir).ok()?;
@@ -557,8 +560,9 @@ pub fn book_of_chapter(vault: &Vault, rel: &Path) -> Option<Enclosing> {
     let cx = Ctx { vault, include_books: false, order: &NO_ORDER };
     let mut dir = rel.parent();
     while let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
-        if let Some(note) = cx.folder_note(d).filter(|n| n.as_path() != rel && is_book_note(cx.text(n))) {
+        if let Some(note) = cx.folder_note(d).filter(|n| n.as_path() != rel && is_book_note(&cx.text(n))) {
             let text = cx.text(&note);
+            let text = &*text;
             let title = property(text, "title").unwrap_or_else(|| cx.folder_name(d));
             let mut props = markdown::front_matter_values(text);
             // the book's title is the title page's, also when the book note has no `title:` (BOOK-004)
@@ -577,7 +581,7 @@ pub fn picked_bibliography(vault: &Vault, dir: &Path) -> Option<PathBuf> {
     let cx = Ctx { vault, include_books: false, order: &NO_ORDER };
     let note = cx.folder_note(dir)?;
     let default = crate::publish_rules::rules::read_settings(&vault.root).map(|s| s.bibliography).unwrap_or_default();
-    crate::bibliography::resolve::picked(vault, Some((&note, cx.text(&note))), &default)
+    crate::bibliography::resolve::picked(vault, Some((&note, &*cx.text(&note))), &default)
 }
 
 /// What a note has that only a folder's note reads (BOOK-034): the reading order, the template and the
@@ -635,6 +639,7 @@ pub fn warnings(vault: &Vault, dir: &Path, only: Option<&Path>) -> Vec<Warning> 
     let mut out = Vec::new();
     for rel in &notes {
         let text = cx.text(rel);
+        let text = &*text;
         if folder_note.as_deref() == Some(rel.as_path()) || standalone_top {
             continue;
         }
@@ -650,7 +655,7 @@ pub fn warnings(vault: &Vault, dir: &Path, only: Option<&Path>) -> Vec<Warning> 
     let checked = only.map(Path::to_path_buf).or(folder_note);
     if let Some(rel) = checked {
         let folder = rel.parent().unwrap_or(Path::new(""));
-        for file in crate::bibliography::resolve::property(cx.text(&rel)) {
+        for file in crate::bibliography::resolve::property(&cx.text(&rel)) {
             if vault.resolve(&file, Some(&rel)).is_none() {
                 let mut found: Vec<String> =
                     vault.files.iter().filter(|f| f.rel.parent() == Some(folder) && f.rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("bib"))).filter_map(|f| f.rel.file_name().map(|n| n.to_string_lossy().into_owned())).collect();

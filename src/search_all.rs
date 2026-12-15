@@ -310,7 +310,7 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut
     let name = f.display_name();
     let before = out.len();
     if let (Some(n), false) = (&s.note, texts.is_empty()) {
-        for (i, line) in n.text.lines().enumerate() {
+        for (i, line) in crate::own::output::search_lines(&n.text).enumerate() {
             let mut found = None;
             for pat in texts {
                 if found.is_none() {

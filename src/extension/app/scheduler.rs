@@ -125,7 +125,7 @@ pub struct Scheduler {
     /// the result of the last run of each account in this session, and what it counted
     last: HashMap<Key, Finished>,
     /// what the host counted while it wrote the notes of the account's last run: conflict copies and repeated logos left out
-    written: HashMap<Key, (u32, u32)>,
+    written: HashMap<Key, (u32, u32, u32)>,
     /// the runs that wait for a yes
     pub(super) asks: BTreeMap<Key, NeedsConfirm>,
     /// when each account started in each vault, for the interval
@@ -218,19 +218,22 @@ impl Scheduler {
     /// The last result of the account in words, with what the run counted (ZAM-035): `The last sync finished: 7 new, ...`.
     pub fn last_text(&self, addon: &str, account: &str) -> Option<String> {
         let (outcome, counts) = self.last.get(&key(addon, account))?;
-        let (conflicts, logos) = self.written.get(&key(addon, account)).copied().unwrap_or_default();
-        Some(match counts {
+        let (conflicts, logos, left) = self.written.get(&key(addon, account)).copied().unwrap_or_default();
+        let text = match counts {
             Some(c) => format!("{}. {}", outcome.text().trim_end_matches('.'), counts_line(c, conflicts, logos)),
             None => outcome.text(),
-        })
+        };
+        // a note that a newer Shale wrote is left as it is: said once for the run, never per note (OWN-003)
+        Some(if left > 0 { format!("{text}. {left} notes were left as they are: a newer Shale wrote their check line. Update Shale.") } else { text })
     }
 
     /// The host wrote notes of the account's run: `conflicts` copies of notes the person had edited and `logos` repeated files left
     /// out (EXT-098, EXT-101) are added to what the run counted.
-    pub fn wrote(&mut self, addon: &str, account: &str, conflicts: u32, logos: u32) {
+    pub fn wrote(&mut self, addon: &str, account: &str, conflicts: u32, logos: u32, left: u32) {
         let w = self.written.entry(key(addon, account)).or_default();
         w.0 += conflicts;
         w.1 += logos;
+        w.2 += left;
     }
 
     /// The question of a run that waits for the person's yes (EXT-105).

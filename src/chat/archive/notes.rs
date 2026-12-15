@@ -5,9 +5,10 @@
 //! the messages are laid out is [`super::transcript`]'s.
 
 use super::super::*;
-use super::render::{anchor, anchor_of_line, Msg};
-use super::transcript;
+use super::render::{self, anchor, anchor_of_line, Msg};
+use super::{owned, transcript};
 use crate::import::{front, local_stamp, safe_title, yaml};
+use crate::own::line::Entry;
 use crate::thread::set_property;
 use crate::time as t;
 
@@ -81,83 +82,66 @@ pub fn find(text: &str, id: &str) -> Option<Msg> {
 
 /// The ids of the messages of a note.
 pub fn anchors(text: &str) -> Vec<String> {
-    text.lines().filter_map(anchor_of_line).map(String::from).collect()
-}
-
-/// A message as the first version wrote it, for a note of that version: a header of its name, its
-/// time with the day and its user id, then the text.
-fn legacy_block(m: &Msg) -> String {
-    let head = format!("**{}** · {} · {} ^{}", m.name, m.stamp, m.user, m.anchor);
-    if m.body.is_empty() {
-        head
-    } else {
-        format!("{head}\n\n{}", m.body)
-    }
+    // a block id inside a block of the person's is no message (OWN-008)
+    let (without, _) = crate::own::blocks::extract(text, &|l| anchor_of_line(l).is_some());
+    without.lines().filter_map(anchor_of_line).map(String::from).collect()
 }
 
 /// `text` with the message `new` in the place of the one with its id; None when there is none, or it
 /// already reads so. A note of the first version (monthly) is changed where the message is and
-/// nothing else of it, any other note is written again from its messages.
+/// nothing else of it, any other note is written again from its messages. A message the person edited
+/// is replaced by the three ways of OWN-009: `new` is what the source gives now, and their version goes
+/// into a block below it, unless the source says nothing new.
 pub fn replace_message(text: &str, new: &Msg) -> Option<String> {
-    let mut doc = transcript::parse(text);
-    let old = doc.msgs.iter_mut().find(|m| m.anchor == new.anchor)?;
-    if old.name == new.name && old.user == new.user && old.stamp == new.stamp && old.body == new.body {
-        return None;
-    }
-    if front_value(text, "month").is_some() {
-        let mut at = 0;
-        let mut span: Option<(usize, usize)> = None;
-        for line in text.split_inclusive('\n') {
-            let l = line.trim_end_matches(['\n', '\r']);
-            match (span, anchor_of_line(l)) {
-                (None, Some(id)) if id == new.anchor => span = Some((at, text.len())),
-                (Some((s, _)), Some(_)) => {
-                    span = Some((s, at));
-                    break;
-                }
-                _ => {}
-            }
-            at += line.len();
-        }
-        let (s, e) = span?;
-        let end = s + text[s..e].trim_end().len();
-        return Some(format!("{}{}{}", &text[..s], legacy_block(new), &text[end..]));
-    }
-    *old = Msg { sec: old.sec, ..new.clone() };
-    Some(transcript::render(&doc, !is_daily(text)))
+    replace_message_owned(text, new).map(|(t, _)| t)
 }
 
+/// [`replace_message`], and whether the note is to be copied whole before the text is written (a message of unknown state is replaced, OWN-017).
+pub fn replace_message_owned(text: &str, new: &Msg) -> Option<(String, bool)> {
+    let mut doc = transcript::parse(text);
+    if doc.foreign.is_some() {
+        return None;
+    }
+    let i = doc.msgs.iter().position(|m| m.anchor == new.anchor)?;
+    if front_value(text, "month").is_some() {
+        return owned::replace_legacy(text, new);
+    }
+    let sec = doc.msgs[i].sec;
+    let copy = match owned::update(&mut doc, i, new) {
+        owned::Update::Same => return None,
+        owned::Update::Changed { copy } => copy,
+    };
+    doc.msgs[i].sec = sec;
+    if copy {
+        owned::after_copy(&mut doc);
+    }
+    Some((transcript::render(&doc, !is_daily(text)), copy))
+}
+
+#[cfg(test)]
 /// `text` with these messages in it, each at its place in time: one that is in the note is replaced
 /// where it is when it changed, a new one is put in. Returns the text and how many were added and
 /// changed; the text itself when nothing was.
 pub fn merge(text: &str, msgs: &[Msg]) -> (String, usize, usize) {
-    let mut doc = transcript::parse(text);
-    let (mut added, mut changed) = (0, 0);
-    for m in msgs {
-        match doc.msgs.iter_mut().find(|o| o.anchor == m.anchor) {
-            Some(o) if (&o.name, &o.user, &o.stamp, &o.body) == (&m.name, &m.user, &m.stamp, &m.body) => o.sec = m.sec,
-            Some(o) => {
-                *o = m.clone();
-                changed += 1;
-            }
-            None => {
-                doc.msgs.push(m.clone());
-                added += 1;
-            }
-        }
+    let m = merge_owned(text, msgs);
+    (m.text, m.added, m.changed)
+}
+
+/// [`merge`] with the rule of OWN-001: a message that is in the note is updated by the three ways, a note of a newer Shale is left as it is. `copy` of the
+/// result: the note is to be copied whole before the text is written (OWN-017, OWN-019).
+pub fn merge_owned(text: &str, msgs: &[Msg]) -> owned::Merged {
+    let m = owned::merge(text, msgs, !is_daily(text));
+    if m.added + m.changed == 0 {
+        return m;
     }
-    if added + changed == 0 {
-        return (text.to_string(), 0, 0);
-    }
-    transcript::sort(&mut doc.msgs);
-    (refresh(&transcript::render(&doc, !is_daily(text))), added, changed)
+    owned::Merged { text: refresh(&m.text), ..m }
 }
 
 /// `text` with the line to the neighbouring days set (None takes it away); None when it says so
 /// already.
 pub fn set_nav(text: &str, nav: Option<String>) -> Option<String> {
     let mut doc = transcript::parse(text);
-    if doc.nav == nav {
+    if doc.foreign.is_some() || doc.nav == nav {
         return None;
     }
     doc.nav = nav;
@@ -294,7 +278,9 @@ pub fn new_note(h: &Head, title: &str, events: &[&EventItem], msgs: &[Msg], nav:
     let ids: Vec<&str> = events.iter().map(|e| e.event_id.as_str()).collect();
     let mut sorted = msgs.to_vec();
     transcript::sort(&mut sorted);
-    let doc = transcript::Doc { pre: format!("{}\n# {title}", front_matter(h, first, &ids)), msgs: sorted, nav };
+    // what Shale wrote of each message is in the check line (OWN-003); a deleted message has no value
+    let line = sorted.iter().filter(|m| m.body != render::DELETED).map(|m| Entry { id: m.anchor.clone(), value: crate::own::canon::value(&owned::hashed(m)) }).collect();
+    let doc = transcript::Doc { pre: format!("{}\n# {title}", front_matter(h, first, &ids)), msgs: sorted, nav, line, foreign: None };
     refresh(&transcript::render(&doc, h.day.is_none()))
 }
 
@@ -514,6 +500,10 @@ mod tests {
         let changed = replace_message(&old, &new).unwrap();
         assert_eq!(changed, old.replace("first\n", "first, edited\n"), "only the message changed, in the first version's layout");
         assert!(!is_daily(&old));
+        // the state of its messages is unknown: the note is copied whole before a text that differs is written, and not when it is the same (OWN-017)
+        let (done, copy) = replace_message_owned(&old, &new).unwrap();
+        assert!(copy && done == changed);
+        assert_eq!(replace_message_owned(&done, &new), None, "the same text is no change and no copy");
     }
 
     // spec: CHAT-433
@@ -523,7 +513,7 @@ mod tests {
         let text = new_note(&head(Kind::Archive), "T", &[&e], &[m], None);
         let nav = transcript::nav_line(Some("Development 2026-11-26"), None);
         let with = set_nav(&text, nav.clone()).unwrap();
-        assert!(with.contains("# T\n\n← [[Development 2026-11-26]]\n\n#### ") && with.trim_end().ends_with("← [[Development 2026-11-26]]"), "{with}");
+        assert!(with.contains("# T\n\n← [[Development 2026-11-26]]\n\n#### ") && crate::own::line::take(&with, &|_| false).text.trim_end().ends_with("← [[Development 2026-11-26]]"), "{with}");
         assert_eq!(set_nav(&with, nav), None, "already so");
         let both = set_nav(&with, transcript::nav_line(Some("Development 2026-11-26"), Some("Development 2026-11-28"))).unwrap();
         assert_eq!(both.matches("[[Development 2026-11-28]]").count(), 2, "the top and the bottom: {both}");

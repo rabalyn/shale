@@ -197,17 +197,32 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         let key = rel_to_string(rel);
         let Some(note) = vault.notes.get(rel) else { continue };
         if notes {
-            let (renders, drawn) = renders_of(&note.text, &key, render, render_version, &mut built.warnings);
+            // the diagrams are drawn from the text that is sent, without the person's versions (OWN-020)
+            let plain = crate::markdown::export_prep::note_text_quiet(vault, rel);
+            let (renders, drawn) = renders_of(&plain, &key, render, render_version, &mut built.warnings);
             let title = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let entry = SinkEntry { key: key.clone(), kind: EntryKind::Note, size: 0, sha256: String::new(), title, block: None, source_sha256: None, format: None };
+            // a note with a marker that has no partner is not sent in any form (OWN-020)
+            if let (Some(_), Err(why)) = (make_doc, super::stripped::bytes(&note.text)) {
+                built.warnings.push(format!("{key} is not sent: {why}"));
+                continue;
+            }
             match make_doc {
                 Some(make) => {
                     let (json, warnings) = make(vault, rel, &note.text, &DocInputs { notes: &notes_all, files: &files_all, drawn: &drawn, page_keys: &decl.page_keys });
                     built.warnings.extend(warnings.into_iter().map(|w| format!("{key}: {w}")));
                     items.push(memory_entry(entry, json));
                 }
-                None => match cache.hash(&vault.abs(rel)) {
-                    Ok((size, sha256)) => items.push(PlanEntry { entry: SinkEntry { size, sha256, ..entry }, content: Content::File(vault.abs(rel)) }),
+                // a note that holds a check line or a block of the person's is sent without them, and its hash is the hash of what is sent (OWN-020)
+                None => match super::stripped::bytes(&note.text) {
+                    Ok(Some((bytes, left))) => {
+                        built.warnings.extend(super::stripped::words(left).map(|w| format!("{key}: {w}")));
+                        items.push(memory_entry(entry, bytes));
+                    }
+                    Ok(None) => match cache.hash(&vault.abs(rel)) {
+                        Ok((size, sha256)) => items.push(PlanEntry { entry: SinkEntry { size, sha256, ..entry }, content: Content::File(vault.abs(rel)) }),
+                        Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),
+                    },
                     Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),
                 },
             }

@@ -11,6 +11,7 @@ mod cycle;
 mod interrupted;
 pub mod movein;
 pub mod moveout;
+mod own_merge;
 pub mod schedule;
 pub mod wizard;
 
@@ -53,6 +54,8 @@ mod ignore_sync_tests;
 mod interrupted_tests;
 #[cfg(all(test, unix))]
 mod no_loss_fault_tests;
+#[cfg(test)]
+mod purge_blocks_tests;
 #[cfg(test)]
 mod purge_sync_tests;
 #[cfg(test)]

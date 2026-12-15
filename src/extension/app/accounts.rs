@@ -194,8 +194,8 @@ impl AddonsApp {
             self.batch_done |= pumped.batch_done;
             idle &= pumped.idle;
             for outcome in pumped.outcomes {
-                if let Written::Layout { account, conflicts, files_skipped, .. } = &outcome {
-                    self.scheduler.wrote(id, account, *conflicts, *files_skipped);
+                if let Written::Layout { account, conflicts, files_skipped, change, .. } = &outcome {
+                    self.scheduler.wrote(id, account, *conflicts, *files_skipped, u32::from(*change == crate::addons::layout_note::write::Change::Foreign));
                 }
                 out.push((id.clone(), outcome));
             }
@@ -212,8 +212,8 @@ impl AddonsApp {
         for (id, running) in &self.hosts {
             let grant = grants.get(id).map(|g| Grant { folders: g.folders.clone() }).unwrap_or_default();
             for outcome in running.services.apply(vault, grant) {
-                if let Written::Layout { account, conflicts, files_skipped, .. } = &outcome {
-                    self.scheduler.wrote(id, account, *conflicts, *files_skipped);
+                if let Written::Layout { account, conflicts, files_skipped, change, .. } = &outcome {
+                    self.scheduler.wrote(id, account, *conflicts, *files_skipped, u32::from(*change == crate::addons::layout_note::write::Change::Foreign));
                 }
                 out.push((id.clone(), outcome));
             }

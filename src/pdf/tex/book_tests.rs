@@ -573,3 +573,24 @@ fn book_032_a_starred_chapter_sets_the_running_head_and_the_text_after_the_conte
     let tex = tex_of(&v, "report", &ExportOptions { numbered_headings: false, ..ExportOptions::for_note() });
     assert!(!tex.contains("\\markboth"), "{tex}");
 }
+
+// spec: OWN-020, BOOK-013
+#[test]
+fn own_020_no_file_of_a_latex_book_holds_a_version_of_the_person_not_even_the_chapter_that_embeds_the_note_and_a_marker_without_a_partner_ends_the_book_with_the_note_named() {
+    let (v, _dir) = vault(
+        "own020",
+        &[
+            ("Book/index.md", b"---\ntitle: Handbook\n---\nIntro text\n"),
+            ("Book/A.md", b"# A\ntext of a\n\n<!-- shale: mine -->\n## h\nSECRET\n<!-- /shale: mine -->\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n"),
+            ("Book/B.md", b"# B\n![[A#h]]\n\n![[A]]\n"),
+        ],
+    );
+    let doc = write_as(&v, "thesis", &ExportOptions::for_note(), &[("author", "Ada")]).unwrap();
+    assert!(!doc.tex.contains("SECRET") && !doc.tex.contains("shale: check") && doc.tex.contains("text of a"), "{}", doc.tex);
+    assert!(doc.warnings.iter().any(|w| w.contains("of your versions") && w.contains("not exported")), "{:?}", doc.warnings);
+    // the chapter with a marker that has no partner: its text is not read, the book says which note and line
+    let (v, _dir) = vault("own020-bad", &[("Book/index.md", b"---\ntitle: H\n---\nIntro\n"), ("Book/C.md", b"# C\n\n<!-- shale: mine -->\nSECRET\n")]);
+    let doc = write_as(&v, "thesis", &ExportOptions::for_note(), &[("author", "Ada")]).unwrap();
+    assert!(!doc.tex.contains("SECRET"), "{}", doc.tex);
+    assert!(doc.warnings.iter().any(|w| w.contains("C.md") && w.contains("line 3")), "{:?}", doc.warnings);
+}

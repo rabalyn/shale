@@ -61,6 +61,7 @@ fn docx_025_a_note_with_a_webp_picture_exports_to_a_word_file_with_a_png_media_p
         warnings: vec![],
         web_images: false,
         web_warnings: Default::default(),
+        refused: None,
         note: String::new(),
     };
     let bytes = export(&job, &AtomicBool::new(false)).unwrap();

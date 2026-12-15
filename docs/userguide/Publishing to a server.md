@@ -151,3 +151,5 @@ without the password of the site.
   server collects the files that nothing uses; Forgejo does it on its schedule (the *LFS garbage collection*
   of its administration page).
 - Pagefind's search index is made on the server, from the published notes only, and holds nothing else.
+
+A note that goes to a server (a sink, XWiki) is sent without its hidden check line and without your own versions between `<!-- shale: mine -->` and `<!-- /shale: mine -->`; the push says how many, and a change of the check line alone makes no new version of the page.

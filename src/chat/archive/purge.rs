@@ -52,7 +52,7 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
     note(scrub_trash(&root, rel, event_id, &mut files, &mut also));
     io.forget_undo(rel);
     io.forget_text(&texts_of(old_body));
-    let queued = io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: crate::vault::rel_to_string(rel), event_id: event_id.to_string(), also, files }));
+    let queued = io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: crate::vault::rel_to_string(rel), event_id: event_id.to_string(), also, files, blocks_of: None, blocks: vec![], answered: 0 }));
     note(queued);
     failure.map_or(Ok(()), Err)
 }
@@ -60,7 +60,12 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
 /// Every other note that holds the block id of the message (a reply on another day quotes it with a link, a note
 /// saved by hand has the message itself) loses the text the same way; the history is purged of them too.
 fn scrub_other_notes(io: &mut dyn NoteIo, root: &Path, rel: &Path, event_id: &str, also: &mut Vec<String>) -> io::Result<()> {
-    let key = format!("^{}", anchor(event_id));
+    scrub_notes_holding(io, root, rel, &anchor(event_id), &|t| super::follow::redact_keeping(t, event_id), also)
+}
+
+/// Every note but `rel` that holds the block id `anchor` is changed by `f` (the text of a note, the new text or None); the notes it changed are added to `also`.
+pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, anchor: &str, f: &dyn Fn(&str) -> Option<String>, also: &mut Vec<String>) -> io::Result<()> {
+    let key = format!("^{anchor}");
     let mut notes = vec![];
     holding::notes_below(root, Path::new(""), &mut notes);
     let mut failure = None;
@@ -69,7 +74,7 @@ fn scrub_other_notes(io: &mut dyn NoteIo, root: &Path, rel: &Path, event_id: &st
         if !text.is_some_and(|t| t.contains(&key)) {
             continue;
         }
-        if let Err(e) = io.edit(n, &|t: &str| super::follow::redact_text(t, event_id)) {
+        if let Err(e) = io.edit(n, f) {
             failure.get_or_insert(e);
         }
         also.push(crate::vault::rel_to_string(n));
@@ -144,6 +149,11 @@ fn others_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
 /// The copies of the note and of the files in `.trash/<day>/` (also those the trash numbered): the note loses the text
 /// where it is, the files go. Their paths are added to what the history is purged of.
 fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>, also: &mut Vec<String>) -> io::Result<()> {
+    scrub_trash_with(root, rel, &|t| super::follow::redact_text(t, event_id), files, also)
+}
+
+/// [`scrub_trash`] for any change `f` of the text of a note's copy.
+pub(super) fn scrub_trash_with(root: &Path, rel: &Path, f: &dyn Fn(&str) -> Option<String>, files: &mut Vec<String>, also: &mut Vec<String>) -> io::Result<()> {
     // nothing is read or removed through a link: not the trash, not a day, not a folder of a copy (SEC-032, SEC-047)
     let Some(trash) = purge::confined(root, Path::new(crate::vault::TRASH_DIR)) else { return Ok(()) };
     let Ok(days) = std::fs::read_dir(&trash) else { return Ok(()) };
@@ -157,7 +167,7 @@ fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>,
         let in_trash = |copy: &Path| crate::vault::rel_to_string(&day_rel.join(copy.strip_prefix(day.path()).unwrap_or(copy)));
         for copy in variants(root, &day.path(), rel) {
             let Ok(text) = crate::fsutil::read_to_string(&copy) else { continue };
-            if let Some(new) = super::follow::redact_text(&text, event_id) {
+            if let Some(new) = f(&text) {
                 if let Err(e) = crate::fsutil::write_atomic_in(root, &copy, new.as_bytes()) {
                     failure.get_or_insert(e);
                 }
@@ -177,7 +187,7 @@ fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>,
     failure.map_or(Ok(()), Err)
 }
 
-/// The file `rel` below `base` (in the vault `root`) and the copies the trash numbered (`name (2).md`); none when a folder
+/// The file `rel` below `base` (in the vault `root`) and the copies the trash numbered (`name (2).md`) and its conflict copies (`name (conflict …).md`); none when a folder
 /// of the way is a link, and never a link as a file.
 fn variants(root: &Path, base: &Path, rel: &Path) -> Vec<PathBuf> {
     let (Some(parent), Some(name)) = (rel.parent(), rel.file_name().map(|n| n.to_string_lossy().into_owned())) else { return vec![] };
@@ -196,7 +206,10 @@ fn variants(root: &Path, base: &Path, rel: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
-            n == name || n.strip_prefix(&format!("{stem} (")).and_then(|r| r.strip_suffix(&format!("){ext}"))).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+            // the note, the copies the trash numbered, and the copies of the sync and of the rule of OWN-019 (`Name (conflict …).md`): a copy holds the text too
+            n == name
+                || n.strip_prefix(&format!("{stem} (")).and_then(|r| r.strip_suffix(&format!("){ext}"))).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+                || crate::conflict::original_of(&n).is_some_and(|(_, base)| base == name)
         })
         .map(|e| e.path())
         .collect();
@@ -246,6 +259,20 @@ mod tests {
         let names: Vec<String> = variants(&d, &d.join("2026-11-28"), &Path::new("Chat").join("Day.md")).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, vec!["Day (2).md", "Day.md"]);
         assert!(variants(&d, &d.join("2026-11-28"), Path::new("Nowhere/Day.md")).is_empty());
+    }
+
+    // spec: OWN-016, OWN-019
+    #[test]
+    fn own_016_the_copies_of_a_note_in_the_trash_include_its_conflict_copies() {
+        let d = test_dir::TestDir::new("chat-purge-variants-conflict");
+        let dir = d.join("2026-11-28").join("Chat");
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["Day.md", "Day (conflict 2026-12-01 1015).md", "Day (conflict 2026-12-01 1015 2).md", "Day (sync-conflict).md", "Other (conflict 2026-12-01 1015).md", "Day (x).md"] {
+            std::fs::write(dir.join(n), "x").unwrap();
+        }
+        let mut names: Vec<String> = variants(&d, &d.join("2026-11-28"), &Path::new("Chat").join("Day.md")).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["Day (conflict 2026-12-01 1015 2).md", "Day (conflict 2026-12-01 1015).md", "Day.md"]);
     }
 
     // spec: SEC-032, SEC-047, SEC-079

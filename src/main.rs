@@ -161,6 +161,7 @@ mod heading_levels;
 mod heading_levels_ui_tests;
 mod heading_list;
 mod history;
+mod host_rewrite;
 mod html_markdown;
 mod http_curl;
 mod http_redirect;
@@ -240,6 +241,7 @@ mod open_sources_tests;
 mod opener;
 mod outline_follow;
 mod overlay;
+mod own;
 #[cfg(test)]
 mod page_break_ui_tests;
 mod palette;

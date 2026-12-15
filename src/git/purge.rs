@@ -43,7 +43,7 @@ const KEEP: usize = 20;
 const APPLIED: &str = "shale.rewriteApplied";
 
 /// What a deleted message leaves to remove: the note, the event, and the files its block linked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Redaction {
     /// The note of the archive (vault path with `/`).
     pub note: String,
@@ -55,6 +55,79 @@ pub struct Redaction {
     /// Files of `z_media/` (and copies in `.trash/`) that belonged to the message: removed from every commit.
     #[serde(default)]
     pub files: Vec<String>,
+    /// The block id `m-…` of a message whose **blocks of the person's** (and its check value) are also taken out of the earlier versions of the note, set only when the person
+    /// answered Delete to the question about their text below the deleted message (OWN-016). Then `event_id` may be empty (the message's own text is queued by its deletion).
+    #[serde(default)]
+    pub blocks_of: Option<String>,
+    /// The check values of **every block that goes** (never their text): the ones the person answered Delete for, and the older drafts of them that the history holds
+    /// (made by [`complete`] on the device of the answer, under the lock, before anything is rewritten, and written into the marker). **Only this list is used**, on every
+    /// device: a block goes when its value is in it, whatever the note of that device holds; a block with a value that is not in it is never cut and never "bad".
+    /// An older draft that only another device's unsynced commits hold is not in the list (the limit), and no text is lost by that.
+    #[serde(default)]
+    pub blocks: Vec<String>,
+    /// When the person answered Delete (seconds since 1970; the answer's own time, not the time a crashed Delete was finished): an older draft is a block in a commit whose
+    /// **author date** is at or before it. With several answers for one message it is the **earliest**: a remark written between two answers is then never taken for a draft
+    /// of the later one (it deletes less). 0: not known, and then only the values of the answers go, no draft. The rewrite keeps author dates.
+    #[serde(default)]
+    pub answered: i64,
+}
+
+impl Redaction {
+    /// The same deletion, whatever list of blocks each has made of it (the list grows when a purge completes it).
+    pub fn same_as(&self, o: &Redaction) -> bool {
+        (&self.note, &self.event_id, &self.also, &self.files, &self.blocks_of) == (&o.note, &o.event_id, &o.also, &o.files, &o.blocks_of)
+    }
+}
+
+/// `reds` with the **complete** list of the blocks that go (see [`Redaction::blocks`]), for each deletion that takes blocks out: the values of the blocks the person deleted, and
+/// those of every block below the message in any version of the history (the older drafts of the deleted text), without the values of the blocks that the note **and its copies**
+/// on disk hold now (what the person wrote after the answer). Made under the lock of the run. `Err` when a note, a copy or a folder cannot be read or the history cannot be
+/// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer.
+pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, String> {
+    let wants: Vec<&Redaction> = reds.iter().filter(|r| r.blocks_of.is_some()).collect();
+    let mut drafts: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    if !wants.is_empty() {
+        let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+        let tips = tips(&commit_refs(repo)?);
+        if !tips.is_empty() && !t.notes.is_empty() {
+            let (commits, blobs) = gather(repo, &t, &tips)?;
+            // the author date of every commit: a draft is older than the answer, a block of a later commit is a remark written after it (and maybe edited since)
+            let mut args = os(&["log", "--format=%H %at"]);
+            args.extend(tips.iter().map(OsString::from));
+            let dates: HashMap<String, i64> = String::from_utf8_lossy(&repo.ok(&args)?.stdout).lines().filter_map(|l| l.split_once(' ').and_then(|(h, t)| Some((h.to_string(), t.trim().parse().ok()?)))).collect();
+            let mut seen: BTreeMap<(&String, &String), i64> = BTreeMap::new();
+            for c in &commits {
+                // the oldest commit that holds a version of a note decides
+                let at = dates.get(&c.sha).copied().unwrap_or(i64::MAX);
+                for (p, b) in &c.notes {
+                    let e = seen.entry((p, b)).or_insert(at);
+                    *e = (*e).min(at);
+                }
+            }
+            for ((path, blob), at) in seen {
+                let Some(text) = blobs.get(blob).and_then(|b| String::from_utf8(b.clone()).ok()) else { continue };
+                for (i, r) in reds.iter().enumerate() {
+                    // without the time of the answer there is no draft: only the values of the answers go
+                    if let (Some(anchor), true, true) = (&r.blocks_of, r.answered > 0 && at <= r.answered, r.note_paths().any(|p| p == path)) {
+                        drafts.entry(i).or_default().extend(crate::chat::archive::owned::block_values(&text, anchor));
+                    }
+                }
+            }
+        }
+    }
+    reds.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut r = r.clone();
+            if let Some(anchor) = r.blocks_of.clone() {
+                let held = crate::chat::archive::owned::held_values(&repo.vault, &r.note, &r.also, &anchor)?;
+                let mut all: BTreeSet<String> = drafts.remove(&i).unwrap_or_default().into_iter().filter(|v| !held.contains(v)).collect();
+                all.extend(r.blocks.iter().cloned());
+                r.blocks = all.into_iter().collect();
+            }
+            Ok(r)
+        })
+        .collect()
 }
 
 impl Redaction {
@@ -154,20 +227,78 @@ fn read_queue(dir: &Path) -> Queue {
     crate::fsutil::read(dir.join("pending.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+/// The queue as a writer needs it (#1407): a file that is not there is an empty queue; one that cannot be read is an **error** and nothing is written over it; one that is damaged
+/// is set aside as `pending.json.damaged-N` with what it held (the purges it named may be the only record of text that is still in the history), and the queue starts new.
+fn read_queue_to_write(dir: &Path) -> io::Result<Queue> {
+    let file = dir.join("pending.json");
+    let bytes = match crate::fsutil::read(&file) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Queue::default()),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(q) => Ok(q),
+        Err(_) => {
+            let aside = (1..).map(|n| dir.join(format!("pending.json.damaged-{n}"))).find(|p| std::fs::symlink_metadata(p).is_err()).expect("a free name");
+            std::fs::rename(&file, &aside)?;
+            Ok(Queue::default())
+        }
+    }
+}
+
 fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let bytes = serde_json::to_vec_pretty(q).map_err(io::Error::other)?;
     crate::fsutil::write_atomic(&dir.join("pending.json"), &bytes)
 }
 
+/// The one lock of the read-change-write of the queue: the window (a Delete, a deletion that arrives) and the job of the purge (`done`) are two threads of one process.
+static QUEUE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Add what `r` says to a queued entry of the same deletion: the values of a second answer for the same message join the first (the union), and the earliest time of an answer
+/// stays.
+fn join(entry: &mut Redaction, r: &Redaction) {
+    for v in &r.blocks {
+        if !entry.blocks.contains(v) {
+            entry.blocks.push(v.clone());
+        }
+    }
+    entry.answered = match (entry.answered, r.answered) {
+        (0, t) | (t, 0) => t,
+        (a, b) => a.min(b),
+    };
+}
+
 /// Remember a deletion until the history is purged of it.
 pub fn queue(dir: &Path, r: Redaction) -> io::Result<()> {
-    let mut q = read_queue(dir);
-    if !q.redactions.iter().any(|x| x.note == r.note && x.event_id == r.event_id) {
-        q.redactions.push(r);
-        write_queue(dir, &q)?;
+    let _lock = QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut q = read_queue_to_write(dir)?;
+    match q.redactions.iter_mut().find(|x| x.note == r.note && x.event_id == r.event_id && x.blocks_of == r.blocks_of) {
+        Some(entry) => join(entry, &r),
+        None => q.redactions.push(r),
     }
-    Ok(())
+    write_queue(dir, &q)
+}
+
+/// Remember that the blocks of the message `anchor` below it in `note` are to be taken out of the history too (the person answered Delete, OWN-016): `blocks` are the values of
+/// what was deleted, `answered` the time of the answer. An entry that is queued already for the message gets the values added (a second answer is not lost).
+pub fn queue_blocks(dir: &Path, note: &str, anchor: &str, blocks: &[String], answered: i64) -> io::Result<()> {
+    queue(dir, Redaction { note: note.to_string(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(anchor.to_string()), blocks: blocks.to_vec(), answered })
+}
+
+/// The queue as a reader that must not mistake it for empty needs it (#1407): `Err` with the reason when `pending.json` cannot be read or is damaged (what it names may still be
+/// due), an empty list only when there is no file.
+pub fn pending_checked(dir: &Path) -> Result<Vec<Redaction>, String> {
+    match crate::fsutil::read(dir.join("pending.json")) {
+        Ok(b) => serde_json::from_slice::<Queue>(&b).map(|q| q.redactions).map_err(|_| "the queue of deleted messages is damaged".to_string()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("the queue of deleted messages cannot be read: {e}")),
+    }
+}
+
+/// The files that hold queues that were damaged and set aside (the person is told, once).
+pub fn damaged(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("pending.json.damaged-"))).collect()
 }
 
 /// The deletions whose purge of the history is still to be done.
@@ -177,8 +308,10 @@ pub fn pending(dir: &Path) -> Vec<Redaction> {
 
 /// The deletions are done (or given up): forget them, and the time of this run.
 pub fn done(dir: &Path, gone: &[Redaction], now: i64) -> io::Result<()> {
-    let mut q = read_queue(dir);
-    q.redactions.retain(|r| !gone.contains(r));
+    let _lock = QUEUE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut q = read_queue_to_write(dir)?;
+    // an entry that got values while the run went (a second answer) stays queued: it goes only when every value it holds now was in the list the run started with
+    q.redactions.retain(|r| !gone.iter().any(|g| g.same_as(r) && r.blocks.iter().all(|v| g.blocks.contains(v))));
     q.last_run = now;
     write_queue(dir, &q)
 }
@@ -275,6 +408,8 @@ struct Seen {
 
 struct Scan {
     commits: Vec<Seen>,
+    /// The earlier versions of the notes that hold a message whose blocks are to go and that cannot be cleaned of it for sure: `(note, how many versions)`.
+    unclear: Vec<(String, usize)>,
     /// `path NUL blob` → the blob with the deletions made, for the blobs that change
     fixed: HashMap<String, Vec<u8>>,
 }
@@ -289,12 +424,8 @@ impl Seen {
     }
 }
 
-/// Every commit reachable from `tips`, with what it holds of the targets and what the deletions make of it.
-fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
-    let empty = Scan { commits: vec![], fixed: HashMap::new() };
-    if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
-        return Ok(empty);
-    }
+/// Every commit reachable from `tips` with the target notes and files it holds, and the content of every note blob.
+fn gather(repo: &Repo, t: &Targets, tips: &[String]) -> Result<(Vec<Seen>, HashMap<String, Vec<u8>>), String> {
     let mut args = os(&["rev-list", "--topo-order", "--reverse", "--parents"]);
     args.extend(tips.iter().map(OsString::from));
     let listing = String::from_utf8_lossy(&repo.ok(&args)?.stdout).into_owned();
@@ -332,7 +463,18 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
     }
     let wanted: BTreeSet<&String> = commits.iter().flat_map(|c| c.notes.iter().map(|(_, b)| b)).collect();
     let blobs = read_blobs(repo, &wanted.into_iter().cloned().collect::<Vec<_>>())?;
+    Ok((commits, blobs))
+}
+
+/// Every commit reachable from `tips`, with what it holds of the targets and what the deletions make of it.
+fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
+    let empty = Scan { commits: vec![], unclear: vec![], fixed: HashMap::new() };
+    if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
+        return Ok(empty);
+    }
+    let (commits, blobs) = gather(repo, t, tips)?;
     let mut fixed = HashMap::new();
+    let mut unclear: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for c in &commits {
         for (path, blob) in &c.notes {
             let key = fix_key(path, blob);
@@ -340,9 +482,12 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
                 continue;
             }
             let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
+            if t.notes[path].iter().filter(|r| r.blocks_of.is_some()).any(|r| crate::chat::archive::owned::history_unclear(&text, r.blocks_of.as_deref().unwrap_or_default(), &r.blocks)) {
+                unclear.entry(path.clone()).or_default().insert(blob.clone());
+            }
             let mut now = text.clone();
             for r in &t.notes[path] {
-                if let Some(next) = crate::note_rules::redact(&now, &r.event_id) {
+                if let Some(next) = redact_note(&now, r) {
                     now = next;
                 }
             }
@@ -351,7 +496,24 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
             }
         }
     }
-    Ok(Scan { commits, fixed })
+    Ok(Scan { commits, unclear: unclear.into_iter().map(|(p, b)| (p, b.len())).collect(), fixed })
+}
+
+/// What the deletion `r` makes of an earlier version of a note: the text of the message (its own deletion), and when the person answered Delete, the blocks below the message
+/// and its check value (`owned::redact_history`; a version that is not understood, with a foreign or damaged line, is left as it is).
+fn redact_note(text: &str, r: &Redaction) -> Option<String> {
+    let mut now = text.to_string();
+    if !r.event_id.is_empty() {
+        if let Some(next) = crate::note_rules::redact(&now, &r.event_id) {
+            now = next;
+        }
+    }
+    if let Some(anchor) = &r.blocks_of {
+        if let Some(next) = crate::chat::archive::owned::redact_history(&now, anchor, &r.blocks) {
+            now = next;
+        }
+    }
+    (now != text).then_some(now)
 }
 
 /// The content of blobs, by their ids.
@@ -393,6 +555,9 @@ pub struct Assessment {
     pub remote: Option<String>,
     /// The commit the remote has for the branch now: the push is only made while the remote still has this one.
     pub tip: Option<String>,
+    /// The earlier versions of notes that hold a deleted message whose blocks are to go and cannot be cleaned of it for sure (a foreign, damaged or cut check line): `(note,
+    /// how many versions)`. They are not rewritten, and they are no reason to rewrite (`commits` does not count them), so another device that checks the rewrite agrees.
+    pub unclear: Vec<(String, usize)>,
 }
 
 fn tips(refs: &[(String, String)]) -> Vec<String> {
@@ -402,6 +567,12 @@ fn tips(refs: &[(String, String)]) -> Vec<String> {
 
 /// Look through the history for what the deletions left.
 pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
+    // the consent is asked for what the complete list finds, not for the answer's own values alone (a draft may be the only thing a remote holds)
+    assess_completed(repo, &complete(repo, reds)?)
+}
+
+/// [`assess`] for deletions whose list is complete already (`run` made it under its lock).
+fn assess_completed(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
     let s = scan(repo, &t, &tips(&refs))?;
@@ -419,7 +590,7 @@ pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
         }
         tip = refs.iter().find(|(n, _)| *n == format!("refs/remotes/{REMOTE}/{branch}")).map(|(_, s)| s.clone());
     }
-    Ok(Assessment { commits: bad.len(), pushed, branch, remote: super::remote_url(&repo.git, &repo.vault).map(|u| super::hide_passwords(&u)), tip })
+    Ok(Assessment { commits: bad.len(), pushed, branch, remote: super::remote_url(&repo.git, &repo.vault).map(|u| super::hide_passwords(&u)), tip, unclear: s.unclear.clone() })
 }
 
 /// The refs as they were before a rewrite, to put them back.
@@ -604,9 +775,15 @@ pub enum Consent {
 pub enum Outcome {
     /// No commit holds anything of the deletions.
     Clean,
+    /// No commit holds anything that can be taken out, but earlier versions of notes could not be read for sure and may still hold the text of a deleted message: `(note,
+    /// how many versions)`.
+    Unclear(Vec<(String, usize)>),
     /// The commits were rewritten here (and on the remote when `pushed`).
     /// `stashes`: stashes of the repository that still hold the deleted text or files (git does not let a rewrite reach them, CHAT-450).
-    Purged { commits: usize, pushed: bool, stashes: usize },
+    /// `unclear`: versions that were left as they are because they could not be read for sure (see [`Assessment::unclear`]).
+    Purged { commits: usize, pushed: bool, stashes: usize, unclear: Vec<(String, usize)> },
+    /// The rewrite was made, but a fresh look at **every** ref finds `left` commits that still hold what was to go: the deletions stay queued, and it is said.
+    Incomplete { left: usize },
     /// A remote has commits with it, and there is no consent for this run: nothing was changed.
     NeedsConsent(Assessment),
 }
@@ -618,22 +795,29 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
         return Ok(Outcome::Clean); // a local history that was never made holds nothing
     }
     let Some(_tree) = tree.hold_for(Duration::from_secs(60)) else { return Err("the vault's files are in use".into()) };
+    // the complete list of the blocks that go is made under the lock, before anything is rewritten (it goes into the marker); a note that cannot be read stops the run
+    let completed = complete(repo, reds)?;
+    let reds = &completed[..];
     let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
     if repo.git_dir.is_none() {
         recover(repo)?;
     }
-    let a = assess(repo, reds)?;
+    let a = assess_completed(repo, reds)?;
     if a.commits == 0 {
-        return Ok(Outcome::Clean);
+        return Ok(if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) });
     }
     if !a.pushed {
         let r = rewrite(repo, reds)?;
         collect(repo, &r)?;
-        return Ok(Outcome::Purged { commits: r.commits, pushed: false, stashes: stashes_holding(repo, reds)? });
+        let stashes = stashes_holding(repo, reds)?;
+        let left = assess_completed(repo, reds)?.commits;
+        return Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits: r.commits, pushed: false, stashes, unclear: a.unclear } });
     }
     let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
+    let unclear = a.unclear.clone();
     let (commits, stashes) = synced(repo, opts, reds, &branch, tip)?;
-    Ok(Outcome::Purged { commits, pushed: true, stashes })
+    let left = assess_completed(repo, reds)?.commits;
+    Ok(if left > 0 { Outcome::Incomplete { left } } else { Outcome::Purged { commits, pushed: true, stashes, unclear } })
 }
 
 fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize), String> {
@@ -829,7 +1013,9 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
         for p in r.note_paths() {
             let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
             let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
-            if let Some(new) = crate::note_rules::redact(&text, &r.event_id) {
+            // the blocks of the list go from the notes on disk too, the copies included (they would come back into the history with the next commit); a block that is not in
+            // the list stays, wherever it is
+            if let Some(new) = redact_note(&text, r) {
                 crate::fsutil::write_atomic_in(vault, &abs, new.as_bytes())?;
             }
         }

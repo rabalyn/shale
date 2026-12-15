@@ -544,6 +544,17 @@ pub fn att_from_note(file_name: &str, markdown: &str) -> Att {
     Att { name, mime: "text/markdown".into(), data: Arc::new(markdown.as_bytes().to_vec()), ..Att::default() }
 }
 
+/// [`att_from_note`] for a note of the vault that goes out by mail: without its check line and the person's versions (OWN-020), and **not at all** (an error that names the line) when
+/// a marker has no partner.
+pub fn att_from_note_checked(file_name: &str, markdown: &str) -> Result<(Att, Option<String>), String> {
+    crate::markdown::export_prep::begin();
+    let own = crate::markdown::export_prep::private_out(markdown, file_name);
+    crate::markdown::export_prep::refused_as_error()?;
+    // what was left out is said in the notice line of the compose window ("1 of your versions was not attached")
+    let said = crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "attached").map(|w| format!("{file_name}: {w}"));
+    Ok((att_from_note(file_name, &own), said))
+}
+
 /// The name of an attachment as a safe file name (for the files beside a draft).
 pub fn safe_file_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).take(80).collect();

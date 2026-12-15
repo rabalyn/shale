@@ -68,6 +68,10 @@ impl Index {
         paths.sort();
         for rel in paths {
             let Some(n) = io.vault().notes.get(rel) else { continue };
+            // a conflict copy holds the same block ids as its note and is never the note of an event (OWN-019)
+            if rel.file_name().is_some_and(|f| crate::conflict::original_of(&f.to_string_lossy()).is_some()) {
+                continue;
+            }
             if !looks_like_archive(&n.text) {
                 continue;
             }
@@ -180,6 +184,21 @@ mod tests {
 
     fn daily(rel: &str) -> PathBuf {
         Path::new("Chat").join("Dev").join("2026-11").join(rel)
+    }
+
+    // spec: OWN-019
+    #[test]
+    fn own_019_a_conflict_copy_is_not_the_note_of_an_event() {
+        let dir = test_dir::TestDir::new("chat-archive-index-copy");
+        let mut v = Vault::open(&dir).unwrap();
+        let (b, id) = note(Kind::Archive, "@ada:x", "!r:x", "Back from lunch");
+        // the copy sorts before nothing and after the note, and a copy alone must not be found either
+        v.create_file(&daily("Dev 2026-11-27 (conflict 2026-11-28 1015).md"), &b).unwrap();
+        assert_eq!(Index::read(&v).find("@ada:x", &id), None, "a copy alone archives nothing");
+        v.create_file(&daily("Dev 2026-11-27.md"), &b).unwrap();
+        let ix = Index::read(&v);
+        assert_eq!(ix.find("@ada:x", &id).map(|f| f.0.clone()), Some(daily("Dev 2026-11-27.md")));
+        assert_eq!(ix.days("@ada:x", "!r:x").len(), 1);
     }
 
     // spec: CHAT-406

@@ -965,3 +965,5 @@ block on its own, and set by LuaLaTeX. A formula SVG is written the same way, as
 not copied into the work folder. A formula Shale cannot read is written as code, as it is, and never
 reaches TeX: a note cannot run TeX commands through a formula. In a `\text{…}` a `%`, `#`, `&`, `^`, `_`,
 `$` or `~` must be written with a backslash (`\%`), else the formula is refused.
+
+PDF, Word, LaTeX and book exports leave out the hidden check line of a note and your own versions between `<!-- shale: mine -->` and `<!-- /shale: mine -->`; the export says how many ("3 of your versions were not exported").

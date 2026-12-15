@@ -2929,6 +2929,8 @@ impl Vault {
         if on_disk != old {
             return Err(io::Error::other("it was changed by another program meanwhile"));
         }
+        // a rewrite by the host is no edit of a part that an add-on, an import or the chat archive keeps a check value for (OWN-013)
+        let new = &crate::host_rewrite::rewritten(old, new);
         write_note_file(&self.root, &abs, new, charset)?;
         self.index_written(rel, new);
         Ok(())
@@ -2966,7 +2968,11 @@ impl Vault {
             return None;
         }
         let new = apply_edits(&text, edits);
-        (new != text).then_some((text, new))
+        // what the buffer takes over is what the vault writes for the same rewrite (OWN-013)
+        (new != text).then(|| {
+            let new = crate::host_rewrite::rewritten(&text, &new);
+            (text, new)
+        })
     }
 
     /// Fix the red path links of the note `rel` whose file name exists exactly once in the vault

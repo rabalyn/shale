@@ -362,6 +362,7 @@ pub fn write(req: &Request) -> Result<Document, String> {
 }
 
 fn write_in_shale(req: &Request) -> Result<Document, String> {
+    markdown::export_prep::begin();
     // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
     // the embedded notes are written out first (LINK-019, #766)
     let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text);
@@ -513,6 +514,8 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     files.list.extend(thesis.bib_files());
     files.warnings.extend(thesis.warnings());
     files.warnings.extend(web.warnings);
+    files.warnings.extend(markdown::export_prep::left_out_words(markdown::export_prep::take_left_out(), "exported"));
+    markdown::export_prep::refused_as_error()?;
     Ok(Document { max_pages: kind.max_pages, ..Document::new(tex, files, font_lines) })
 }
 

@@ -52,12 +52,21 @@ pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, cache: &mut HashCache, w
         let Some(note) = ctx.vault.notes.get(rel) else { continue };
         match ctx.make_doc {
             Some(make) => {
-                let (_, drawn) = renders_of(&note.text, &key, ctx.render, ctx.render_version, &mut Vec::new());
+                if super::stripped::bytes(&note.text).is_err() {
+                    warnings.push(format!("{key} is not listed as outside the homes: a marker of your version has no partner"));
+                    continue;
+                }
+                let plain = crate::markdown::export_prep::note_text_quiet(ctx.vault, rel);
+                let (_, drawn) = renders_of(&plain, &key, ctx.render, ctx.render_version, &mut Vec::new());
                 let (json, _) = make(ctx.vault, rel, &note.text, &DocInputs { notes: ctx.notes, files: ctx.files, drawn: &drawn, page_keys: &ctx.decl.page_keys });
                 out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(&json) });
             }
-            None => match cache.hash(&ctx.vault.abs(rel)) {
-                Ok((_, sha256)) => out.push(SinkOutside { key, sha256 }),
+            None => match super::stripped::bytes(&note.text) {
+                Ok(Some((bytes, _))) => out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(&bytes) }),
+                Ok(None) => match cache.hash(&ctx.vault.abs(rel)) {
+                    Ok((_, sha256)) => out.push(SinkOutside { key, sha256 }),
+                    Err(why) => warnings.push(format!("{key} is not listed as outside the homes: {why}")),
+                },
                 Err(why) => warnings.push(format!("{key} is not listed as outside the homes: {why}")),
             },
         }

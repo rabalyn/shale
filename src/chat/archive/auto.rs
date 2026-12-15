@@ -12,6 +12,7 @@
 
 use super::index::Index;
 use super::notes::{self, Head, Kind};
+use super::owned;
 use super::render::{self, anchor};
 use super::save::dir_for;
 use super::transcript;
@@ -42,6 +43,8 @@ pub struct Written {
     pub added: usize,
     /// messages rewritten where they were
     pub changed: usize,
+    /// the note's check line is of a newer Shale: the note was left as it is and nothing was written (OWN-003)
+    pub left: bool,
 }
 
 /// The local day of a moment.
@@ -122,32 +125,36 @@ pub fn sync_room(io: &mut dyn NoteIo, room: &Room, events: &[EventItem]) -> Resu
             let text = notes::new_note(&head, &notes::day_title(room.room_name, p.ymd), &p.mine, &msgs, nav);
             let text = notes::track_undecrypted(&text, &unreadable_of(&p.mine));
             let path = io.create(&p.rel, &text).map_err(|e| format!("Could not write {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
-            written.push(Written { path, created: true, added: msgs.len(), changed: 0 });
+            written.push(Written { path, created: true, added: msgs.len(), changed: 0, left: false });
             continue;
         }
+        // a deletion has one way in: the message goes through the steps of `follow::redact_block`, in a write of its own and first, so that no copy of the note made for
+        // another message holds the deleted text (OWN-016)
+        super::follow::delete_first(io, &p.rel, &p.mine).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
         let (added, changed) = (Cell::new(0), Cell::new(0));
-        let did = io
-            .edit(&p.rel, &|text| {
-                let doc = transcript::parse(text);
-                // a message the note shows already is never put back to "cannot be decrypted" (a device without the keys loads it again)
-                let live: Vec<&EventItem> = p.mine.iter().copied().filter(|e| !(matches!(e.content, Content::Undecryptable(_)) && doc.msgs.iter().any(|m| m.anchor == anchor(&e.event_id) && !m.body.starts_with(render::WARNING)))).collect();
-                let msgs: Vec<_> = live
-                    .iter()
-                    .filter_map(|e| {
-                        let kept = doc.msgs.iter().find(|m| m.anchor == anchor(&e.event_id)).and_then(|m| render::saved_attachment_line(&m.body, &media));
-                        render::message(e, kept.as_deref(), &cx)
-                    })
-                    .collect();
-                let (merged, a, c) = notes::merge(text, &msgs);
-                added.set(a);
-                changed.set(c);
-                let merged = notes::track_undecrypted(&merged, &unreadable_of(&live));
-                let done = notes::set_nav(&merged, nav.clone()).unwrap_or(merged);
-                (done != text).then_some(done)
-            })
-            .map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
-        if did && added.get() + changed.get() > 0 {
-            written.push(Written { path: p.rel.clone(), created: false, added: added.get(), changed: changed.get() });
+        let did = owned::edit(io, &p.rel, &|text| {
+            let doc = transcript::parse(text);
+            // a message the note shows already is never put back to "cannot be decrypted" (a device without the keys loads it again)
+            let live: Vec<&EventItem> = p.mine.iter().copied().filter(|e| !(matches!(e.content, Content::Undecryptable(_)) && doc.msgs.iter().any(|m| m.anchor == anchor(&e.event_id) && !m.body.starts_with(render::WARNING)))).collect();
+            let msgs: Vec<_> = live
+                .iter()
+                .filter_map(|e| {
+                    let kept = doc.msgs.iter().find(|m| m.anchor == anchor(&e.event_id)).and_then(|m| render::saved_attachment_line(&m.body, &media));
+                    render::message(e, kept.as_deref(), &cx)
+                })
+                .collect();
+            let m = notes::merge_owned(text, &msgs);
+            added.set(m.added);
+            changed.set(m.changed);
+            let merged = notes::track_undecrypted(&m.text, &unreadable_of(&live));
+            let done = notes::set_nav(&merged, nav.clone()).unwrap_or(merged);
+            (done != text).then_some((done, m.copy))
+        })
+        .map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&p.rel)))?;
+        if did == owned::Edited::Foreign {
+            written.push(Written { path: p.rel.clone(), created: false, added: 0, changed: 0, left: true });
+        } else if did.changed() && added.get() + changed.get() > 0 {
+            written.push(Written { path: p.rel.clone(), created: false, added: added.get(), changed: changed.get(), left: false });
         }
     }
     // the days next to a new one say so, whether or not they had news of their own
@@ -256,7 +263,7 @@ mod tests {
         assert!(text(&v, &note).contains("messages: 2\n"));
         events.push(later(0, "$new:x", "Fresh news"));
         let w = sync_room(&mut v, &room(&entry, 0), &events).unwrap();
-        assert_eq!(w, [Written { path: note.clone(), created: false, added: 1, changed: 0 }]);
+        assert_eq!(w, [Written { path: note.clone(), created: false, added: 1, changed: 0, left: false }]);
         let t = text(&v, &note);
         assert!(t.contains("messages: 3\n") && t.find("Back from lunch").unwrap() < t.find("Merged").unwrap() && t.find("Merged").unwrap() < t.find("Fresh news").unwrap(), "{t}");
         // an older message that arrives afterwards (a page of history, a late event) is inserted where it belongs
@@ -332,6 +339,49 @@ mod tests {
         let last = day_note(&v, &events[j]);
         assert!(text(&v, &last).contains("Reactions: 🎉 1 (Ben Weber)"));
         assert_eq!(notes::anchors(&text(&v, &note)), anchors_before);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_deletion_that_the_room_sync_brings_goes_the_way_of_every_deletion_and_before_another_message_is_written() {
+        let (mut v, _d) = vault("chat-auto-own-delete");
+        let entry = consenting();
+        let mut events = demo_events("Standup", "Back from lunch");
+        sync_room(&mut v, &room(&entry, 0), &events).unwrap();
+        let note = day_note(&v, &events[0]);
+        // a note from before: no check line, so the state of its messages is unknown
+        let bare = crate::own::line::take(&text(&v, &note), &|l| crate::chat::archive::render::anchor_of_line(l).is_some()).text;
+        v.edit_note(&note, |_| Some(bare.clone())).unwrap();
+        // the first message is deleted and the second changed in the same round
+        events[0].content = Content::Redacted;
+        if let Content::Message(m) = &mut events[1].content {
+            m.body = "Back from lunch, changed".into();
+        }
+        sync_room(&mut v, &room(&entry, 0), &events).unwrap();
+        let t = text(&v, &note);
+        assert!(t.contains("*Message deleted*") && !t.contains("Standup") && t.contains("changed"), "{t}");
+        // no copy of the note holds the deleted text, and the deletion was queued for the history like any other
+        for f in std::fs::read_dir(v.root.join(&note).parent().unwrap()).unwrap().flatten() {
+            let body = std::fs::read_to_string(f.path()).unwrap_or_default();
+            assert!(!body.contains("Standup"), "{}: {body}", f.path().display());
+        }
+        assert!(crate::git::purge::pending(&v.purge_store().unwrap()).iter().any(|r| r.event_id == events[0].event_id));
+    }
+
+    // spec: OWN-003, OWN-027
+    #[test]
+    fn own_003_a_note_of_a_newer_shale_is_left_as_it_is_by_the_room_sync_and_said() {
+        let (mut v, _d) = vault("chat-auto-own-foreign");
+        let entry = consenting();
+        let mut events = demo_events("Standup", "Back from lunch");
+        sync_room(&mut v, &room(&entry, 0), &events).unwrap();
+        let note = day_note(&v, &events[0]);
+        let foreign = text(&v, &note).replace("shale: check 1 ", "shale: check 2 ");
+        v.edit_note(&note, |_| Some(foreign.clone())).unwrap();
+        events[1].content = Content::Message(Message { kind: MsgKind::Text, body: "Back from lunch, changed".into(), formatted: None, edited: false, attachment: None });
+        let w = sync_room(&mut v, &room(&entry, 0), &events).unwrap();
+        assert_eq!(text(&v, &note), foreign, "not a byte of it changes");
+        assert!(w.iter().any(|w| w.path == note && w.left && w.added + w.changed == 0), "{w:?}");
     }
 
     // spec: CHAT-538, CHAT-405, CHAT-408, CHAT-410, CHAT-511

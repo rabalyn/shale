@@ -322,3 +322,21 @@ fn sec_086_a_citation_key_and_a_code_language_never_end_what_they_are_in() {
     let o = typst("# T\n\n~~~ rust```x\ncode\n~~~\n", &template::THESIS, None);
     assert!(!o.source.contains("rust```x"), "{}", o.source);
 }
+
+// spec: OWN-020, TYP-001
+#[test]
+fn own_020_the_source_of_a_typst_note_is_made_from_the_note_without_its_versions_of_the_person_also_through_an_embedding_note() {
+    let dir = test_dir::TestDir::with_name("typst-note-own020", "vault");
+    std::fs::write(dir.join("A.md"), "# A\n\ntext of a\n\n<!-- shale: mine -->\n## h\nSECRET ![[web.png]]\n<!-- /shale: mine -->\n").unwrap();
+    std::fs::write(dir.join("B.md"), "# B\n\n![[A#h]]\n\n![[A]]\n").unwrap();
+    let vault = crate::vault::Vault::open(&dir).unwrap();
+    // the first steps of the export of a note (`export::export_note`), then the writer
+    let rel = std::path::Path::new("B.md");
+    crate::markdown::export_prep::begin();
+    let embedded = crate::markdown::export_embeds::expand(&vault, rel, &vault.notes[rel].text);
+    let flat = crate::markdown::export_prep::prepare_for_export(&embedded);
+    let out = typst(&flat, &template::THESIS, None);
+    assert!(!out.source.contains("SECRET") && !out.source.contains("web.png") && out.source.contains("text of a"), "{}", out.source);
+    assert!(out.files.is_empty(), "no file of a version of the person's is read: {:?}", out.files);
+    assert_eq!(crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "exported").as_deref(), Some("1 of your versions was not exported"));
+}

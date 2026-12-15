@@ -516,7 +516,8 @@ fn retarget(vault: &mut Vault, note: &Path, old: &Path, new: &Path) -> io::Resul
             for (range, new_text) in &edits {
                 out.replace_range(range.clone(), new_text);
             }
-            Some(out)
+            // a rewrite by the host is no edit of a part the rule of the person's own text keeps (OWN-013)
+            Some(crate::host_rewrite::rewritten(current, &out))
         })
         .map(|_| ())
 }

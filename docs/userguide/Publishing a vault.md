@@ -518,3 +518,5 @@ What to know:
   `JSESSIONID` if you want a session that ends when the wiki or you end it.
 - **Treat the cookie like a password for the wiki**: anyone who has it can read and write in the wiki as you until the session
   ends (it is not your company password and opens nothing else). Share it with nobody and do not paste it into chats or tickets.
+
+The site export leaves out the hidden check line of a note and your own versions between `<!-- shale: mine -->` and `<!-- /shale: mine -->`, and the result says how many ("3 of your versions were not exported"). To publish one of them, take it out of its two marker lines.

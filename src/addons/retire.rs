@@ -367,6 +367,12 @@ fn anonymize(layout: &NoteLayout, e: &mut Existing, pairs: &[[String; 2]], dirs:
         }
         s.text = out.join("\n");
     }
+    // the person's blocks are their text too, and the run exists to take personal data out (OWN-016); they are the one text of the person's a writer changes
+    for b in e.sections.iter_mut().flat_map(|s| s.blocks.iter_mut()).chain(e.title_blocks.iter_mut()) {
+        let mut v: Vec<String> = b.split('\n').map(String::from).collect();
+        lines(&mut v, true);
+        *b = v.join("\n");
+    }
 }
 
 #[cfg(test)]
