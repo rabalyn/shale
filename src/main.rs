@@ -240,8 +240,6 @@ mod open_sources_tests;
 mod opener;
 mod outline_follow;
 mod overlay;
-// compiled for the tests only until lane 2 of #1396 calls it (ADR-0080), as `addons::layout_note` was
-#[cfg(test)]
 mod own;
 #[cfg(test)]
 mod page_break_ui_tests;

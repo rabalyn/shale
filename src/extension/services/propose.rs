@@ -947,7 +947,7 @@ mod tests {
 
     // spec: EXT-098
     #[test]
-    fn ext_098_a_person_edit_of_an_owned_part_is_kept_as_a_copy_and_a_text_of_the_persons_part_is_not() {
+    fn ext_098_a_person_edit_of_an_owned_part_is_kept_in_a_block_below_it_and_a_text_of_the_persons_part_is_not() {
         let (mut v, dir) = vault("layout-conflict");
         let propose = layout_propose(None);
         propose.propose(&layout_params(&sample())).unwrap();
@@ -961,8 +961,8 @@ mod tests {
         propose.propose(&layout_params(&changed)).unwrap();
         let out = propose.apply(&mut v, "addons");
         assert_eq!((written(&out).1, written(&out).2), (Change::Changed, 0));
-        assert!(std::fs::read_to_string(&note).unwrap().ends_with("## My notes\nmy own thoughts\n"));
-        // an edit of an owned part: the person's version is kept next to the note
+        assert!(std::fs::read_to_string(&note).unwrap().contains("## My notes\n\nmy own thoughts\n\n<!-- shale: check 1 "));
+        // an edit of an owned part that the source then changes: the new version, and the person's version in a block below it (OWN-009)
         let edited = std::fs::read_to_string(&note).unwrap().replace("works again", "was fixed by me");
         std::fs::write(&note, &edited).unwrap();
         changed.sections[0].body.text = "Third text.".into();
@@ -970,11 +970,12 @@ mod tests {
         let out = propose.apply(&mut v, "addons");
         let (_, change, conflicts, _) = written(&out);
         assert_eq!((change, conflicts), (Change::Changed, 1));
-        let copies: Vec<String> = std::fs::read_dir(note.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains(" (my edit ")).collect();
-        assert_eq!(copies.len(), 1, "{copies:?}");
-        assert_eq!(std::fs::read_to_string(note.with_file_name(&copies[0])).unwrap(), edited);
+        let copies: Vec<String> = std::fs::read_dir(note.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains(" (conflict ") || n.contains(" (my edit ")).collect();
+        assert!(copies.is_empty(), "a block, no copy of the note: {copies:?}");
         let text = std::fs::read_to_string(&note).unwrap();
-        assert!(text.contains("Third text.") && !text.contains("was fixed by me") && text.ends_with("my own thoughts\n"), "{text}");
+        let at = |n: &str| text.find(n).unwrap_or_else(|| panic!("{n}: {text}"));
+        assert!(at("Third text.") < at("<!-- shale: mine -->") && at("<!-- shale: mine -->") < at("was fixed by me") && at("was fixed by me") < at("<!-- /shale: mine -->"), "{text}");
+        assert!(text.contains("my own thoughts\n\n<!-- shale: check 1 "), "{text}");
     }
 
     // spec: EXT-101

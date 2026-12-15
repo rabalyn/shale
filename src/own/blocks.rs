@@ -55,9 +55,15 @@ pub fn escape_markers(text: &str) -> String {
         .join("\n")
 }
 
+#[cfg(test)]
 /// The block that holds `inner`: the two marker lines around it, its marker-shaped lines made safe.
 pub fn make(inner: &str) -> String {
     format!("{OPEN}\n{}\n{CLOSE}", escape_markers(inner.trim_matches('\n')))
+}
+
+/// A block as it stands in a note, with its marker lines and `inner` exactly as it was read (no line is changed: what is between the markers is the person's).
+pub fn wrap(inner: &str) -> String {
+    format!("{OPEN}\n{inner}\n{CLOSE}")
 }
 
 /// A block found in a text: before which line of the text without the blocks it stood, and what was between its markers.

@@ -29,6 +29,7 @@ pub enum State {
 
 impl State {
     /// The value of a part, when the note has one.
+    #[cfg(test)]
     pub fn get(&self, id: &str) -> Option<&str> {
         match self {
             State::Entries(e) => e.iter().find(|e| e.id == id).map(|e| e.value.as_str()),
@@ -96,6 +97,7 @@ fn glued(line: &str) -> Option<Vec<String>> {
     ok.then(|| [(b, before), (true, check), (a, after)].into_iter().filter(|(keep, _)| *keep).map(|(_, l)| l.to_string()).collect())
 }
 
+#[cfg(test)]
 /// The text with every glued check line (see `glued`) split into the text and the line, outside the blocks.
 pub fn unglue(text: &str, is_start: &dyn Fn(&str) -> bool) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
@@ -125,6 +127,7 @@ pub fn is_cut(line: &str) -> bool {
     header && tokens.all(|t| t.split_once('=').is_some_and(|(id, hex)| valid_id(id) && hex.len() <= 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))))
 }
 
+#[cfg(test)]
 /// `text` without the entry of a part in every check line of it, a broken or cut one included (OWN-016: a value would confirm a guessed text). The lines inside a block are
 /// the person's and stay.
 pub fn forget(text: &str, id: &str, is_start: &dyn Fn(&str) -> bool) -> String {
@@ -207,6 +210,7 @@ pub fn attach(text: &str, entries: &[Entry]) -> String {
     t
 }
 
+#[cfg(test)]
 /// The entries of two sides of a merge and their common ancestor, settled one by one (OWN-025): a value changed on one side only is that value;
 /// changed on both sides to different values the entry is dropped (the part is of unknown state); the same on both sides is kept. The result
 /// has the order of `ours`, then the ids that only `theirs` has, in their order; the caller puts them in the order of the merged note.
@@ -233,6 +237,7 @@ pub fn merge_entries(base: &[Entry], ours: &[Entry], theirs: &[Entry]) -> Vec<En
         .collect()
 }
 
+#[cfg(test)]
 /// The merge of three lines (OWN-025): None when one of them is not a line that reads (a foreign, damaged or missing one is not settled here).
 pub fn merge_lines(base: &str, ours: &str, theirs: &str) -> Option<String> {
     let read = |l: &str| match parse(l) {

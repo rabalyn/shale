@@ -400,7 +400,7 @@ fn ext_057_a_whole_note_the_person_edited_is_kept_as_a_copy_before_it_is_replace
     let out = propose.apply(&mut v, "addons");
     assert!(matches!(&out[..], [Outcome::Written { replaced: true, .. }]), "{out:?}");
     assert!(std::fs::read_to_string(dir.join(&path)).unwrap().contains("second"));
-    let copy = std::fs::read_dir(dir.join(path.parent().unwrap())).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("(my edit ")).expect("the person's version is kept as a copy");
+    let copy = std::fs::read_dir(dir.join(path.parent().unwrap())).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("(conflict ")).expect("the person's version is kept as a copy");
     assert_eq!(std::fs::read_to_string(copy.path()).unwrap(), typed);
 }
 

@@ -332,7 +332,7 @@ The orchestrator decided these on 2026-12-15 (**owner to confirm** each).
 
 ## Lanes
 
-1. `src/own/`: pure functions on text with their tests and the random test on them (this commit; compiled for the tests until lane 2 calls it).
-2. Layout notes (merge, parse, write; the legacy hash). 3. Chat archive (`Msg.raw`, transcript, follow, purge, the question). 4. Whole-note proposals.
+1. `src/own/`: pure functions on text with their tests and the random test on them.
+2. Layout notes (parse, merge, write, retire; the legacy hash): **built**. The legacy hash is true only when every part holds what Shale wrote for it, else it is another value (a part the person edited that an update left as it is would otherwise be read as unedited, OWN-015, OWN-017); the heading of a section is a part of its own (`h:<id>`, compared with the value Shale wrote, so a time zone is no edit); a foreign line plans the note as frozen (no message to the person yet). 3. Chat archive (`Msg.raw`, transcript, follow, purge, the question). 4. Whole-note proposals.
 5. Importers. 6. The settling of the check line in the sync (built on `claude/sync-no-loss-1378`).
 The index fix for conflict copies (OWN-019) came first, as its own commit.

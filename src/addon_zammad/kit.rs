@@ -409,6 +409,9 @@ pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeM
 /// `created:` of a person, which the host takes from the month folder. The built-in Zammad, whose notes the golden files hold, wrote neither. A
 /// ticket's own `created:` and `updated:` stay in the comparison.
 fn without_host_dates(text: &str) -> String {
+    // (and without the check line that the host writes last, OWN-003: the golden files are the notes of the built-in renderer, which had none)
+    let text = crate::own::line::take(text, &|_| false).text;
+    let text = text.as_str();
     let front = crate::markdown::front_matter_lines(text);
     let person = text.starts_with("---\ntype: person\n");
     text.split_inclusive('\n').enumerate().filter(|(i, line)| !(*i < front && (line.starts_with("modified:") || (person && line.starts_with("created:"))))).map(|(_, l)| l).collect()

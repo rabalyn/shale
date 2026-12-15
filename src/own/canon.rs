@@ -66,7 +66,7 @@ pub fn trim_blank_edges(text: &str) -> String {
 }
 
 /// The id of a part from the source's id (OWN-002): characters outside `A-Z a-z 0-9 _ . : -` are written `%XX`; over 64 characters it is
-/// `h:` and 16 hex digits of the SHA-256 of the source's id.
+/// `%h` and 16 hex digits of the SHA-256 of the source's id.
 pub fn id_of(source: &str) -> String {
     let mut out = String::new();
     for b in source.bytes() {
@@ -79,7 +79,7 @@ pub fn id_of(source: &str) -> String {
     if out.is_empty() || out.len() > 64 {
         let mut ctx = Context::new(&SHA256);
         ctx.update(source.as_bytes());
-        return format!("h:{}", hex16(ctx.finish().as_ref()));
+        return format!("%h{}", hex16(ctx.finish().as_ref()));
     }
     out
 }
@@ -112,7 +112,7 @@ mod tests {
         assert!(valid_id(&id_of("$ev:ent!x")));
         let long = "x".repeat(200);
         let id = id_of(&long);
-        assert!(id.starts_with("h:") && id.len() == 18 && valid_id(&id));
+        assert!(id.starts_with("%h") && id.len() == 18 && valid_id(&id));
         assert_ne!(id_of(&long), id_of(&format!("{long}y")));
         assert!(!valid_id("") && !valid_id("a b") && !valid_id("a=b") && !valid_id(&"a".repeat(65)));
     }

@@ -2,14 +2,16 @@
 //! (OWN-016). `S` is the check value of the part, `C` the part as the note holds it, `N` what the source gives now.
 
 use super::blocks::{bold, has, Rules};
-use super::canon::{added_after, canonical, value};
+use super::canon::{added_after, value};
 use super::line::Entry;
 
 /// The part as the note holds it now (`C`).
 #[derive(Clone, Debug)]
 pub struct Current<'a> {
-    /// The text of the part without its heading, as the note has it.
+    /// The text of the part that is hashed (without its heading): for a section of a layout note its compare form, which leaves out what the vault changes.
     pub body: &'a str,
+    /// The text of the part as the person had it, for the block: the whole of it without its heading. None: the same as `body`.
+    pub shown: Option<&'a str>,
     /// The heading line (`## 3. …`, `#### 09:12 · Ben`) as the note has it, when the part has one.
     pub heading: Option<&'a str>,
     /// The heading is not what Shale would write from the values it read (the time zone aside, decided by the caller): the person changed it (OWN-004).
@@ -27,7 +29,7 @@ impl Current<'_> {
 
     /// The person's version of the whole part as a block holds it: the heading as a bold line, the body with its block id cut and its lines of structure made safe.
     fn version(&self, rules: &Rules) -> String {
-        let body = rules.lines(self.body);
+        let body = rules.lines(self.shown.unwrap_or(self.body));
         match self.heading {
             Some(h) => format!("{}\n\n{body}", bold(h)),
             None => body,
@@ -35,6 +37,7 @@ impl Current<'_> {
     }
 }
 
+#[cfg(test)]
 /// Whether the heading differs from the one Shale would write (both as the caller read them, with the time already left out).
 pub fn heading_is_odd(actual: &str, expected: &str) -> bool {
     actual.trim_end() != expected.trim_end()
@@ -87,6 +90,7 @@ pub fn decide(stored: Option<&str>, current: &Current, new: &str, blocks: &[Stri
     Decision::Replace { value: hn, block: (!has(blocks, &kept)).then_some(kept) }
 }
 
+#[cfg(test)]
 /// What a deletion of the part does to the person's text (OWN-016).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Deleted {
@@ -97,6 +101,7 @@ pub struct Deleted {
     pub ask: bool,
 }
 
+#[cfg(test)]
 /// The deletion of a part whose deleted form is `tombstone` (`*Message deleted*`). A part that is the tombstone already, with nothing of the person's
 /// around it, has no block and no question. The text of the message does not stay in the note anywhere but in such a block, which waits for an answer.
 pub fn on_delete(stored: Option<&str>, current: &Current, tombstone: &str, blocks: &[String], rules: &Rules) -> Deleted {
@@ -139,9 +144,10 @@ pub fn entries_of(parts: &[(String, String)]) -> Vec<Entry> {
     parts.iter().map(|(id, text)| Entry { id: id.clone(), value: value(text) }).collect()
 }
 
+#[cfg(test)]
 /// Whether two texts are the same part text for the update.
 pub fn same(a: &str, b: &str) -> bool {
-    canonical(a) == canonical(b)
+    super::canon::canonical(a) == super::canon::canonical(b)
 }
 
 #[cfg(test)]
@@ -153,7 +159,7 @@ mod tests {
     }
 
     fn cur(body: &str) -> Current<'_> {
-        Current { body, heading: Some("## 3. Max, 2026-10-14 08:00"), odd_heading: false }
+        Current { body, shown: None, heading: Some("## 3. Max, 2026-10-14 08:00"), odd_heading: false }
     }
 
     // spec: OWN-009
@@ -201,7 +207,7 @@ mod tests {
         let Decision::Replace { block: Some(b), .. } = front else { panic!("a block") };
         assert!(b.contains("The message") && b.contains("my comment") && b.starts_with("**3."));
         // and an odd heading makes it an edit even when the body is as it was
-        let odd = Current { body: wrote, heading: Some("## 3. Someone else"), odd_heading: true };
+        let odd = Current { body: wrote, shown: None, heading: Some("## 3. Someone else"), odd_heading: true };
         let Decision::Replace { block: Some(b), .. } = decide(Some(&s), &odd, "x", &[], &rules()) else { panic!("a block") };
         assert!(b.starts_with("**3. Someone else**"));
     }
@@ -212,10 +218,10 @@ mod tests {
         assert!(!heading_is_odd("## 3. Max, 08:00  ", "## 3. Max, 08:00"));
         assert!(heading_is_odd("## 3. Max (my note), 08:00", "## 3. Max, 08:00"));
         let s = value("text");
-        let odd = Current { body: "text", heading: Some("## 3. Max (mine)"), odd_heading: true };
+        let odd = Current { body: "text", shown: None, heading: Some("## 3. Max (mine)"), odd_heading: true };
         assert_eq!(decide(Some(&s), &odd, "text", &[], &rules()), Decision::Keep, "nothing new at the source: the person's heading stays");
         assert!(matches!(decide(Some(&s), &odd, "new text", &[], &rules()), Decision::Replace { block: Some(_), .. }));
-        let plain = Current { body: "text", heading: Some("## 3. Max"), odd_heading: false };
+        let plain = Current { body: "text", shown: None, heading: Some("## 3. Max"), odd_heading: false };
         assert_eq!(decide(Some(&s), &plain, "new text", &[], &rules()), Decision::Replace { value: value("new text"), block: None });
     }
 

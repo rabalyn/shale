@@ -9,13 +9,16 @@
 //! * [`rebase`]: the check values after a rewrite by the host that is no edit (OWN-013).
 //! * [`output`]: a note for an export: no line, no marker, no block (OWN-020).
 //!
-//! Compiled for the tests only until lane 2 calls it (the way `addons::layout_note` was).
+//! Lane 2 (the layout notes) calls the check line, the blocks, the three-way update and the settling of the entries. What no caller has yet stays
+//! for the tests only: the deletion and the output (lane 3 and the exports), the rebase (the host's rewrites), the merge of two lines (lane 6).
 
 pub mod blocks;
 pub mod canon;
 pub mod line;
+#[cfg(test)]
 pub mod output;
 pub mod parts;
+#[cfg(test)]
 pub mod rebase;
 
 #[cfg(test)]

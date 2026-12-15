@@ -112,7 +112,7 @@ fn update(text: &str, props: &[(String, String)], reorder: bool) -> Option<Out> 
     for (id, n) in props {
         match note.parts.iter().find(|p| &p.id == id) {
             Some(p) => {
-                let cur = Current { body: &p.body, heading: Some(&p.heading), odd_heading: heading_is_odd(&p.heading, &format!("## {id}")) };
+                let cur = Current { body: &p.body, shown: None, heading: Some(&p.heading), odd_heading: heading_is_odd(&p.heading, &format!("## {id}")) };
                 decisions.push((id.clone(), decide(state.get(id), &cur, n, &p.blocks, &rules)));
             }
             None => fresh.push(P { id: id.clone(), heading: format!("## {id}"), body: n.clone(), blocks: vec![] }),
@@ -168,7 +168,7 @@ fn delete(text: &str, at: usize) -> Option<Out> {
     let at = at % note.parts.len();
     let (id, d) = {
         let p = &note.parts[at];
-        let cur = Current { body: &p.body, heading: Some(&p.heading), odd_heading: heading_is_odd(&p.heading, &format!("## {}", p.id)) };
+        let cur = Current { body: &p.body, shown: None, heading: Some(&p.heading), odd_heading: heading_is_odd(&p.heading, &format!("## {}", p.id)) };
         (p.id.clone(), on_delete(t.state.get(&p.id), &cur, TOMB, &p.blocks, &rules()))
     };
     let p = &mut note.parts[at];
