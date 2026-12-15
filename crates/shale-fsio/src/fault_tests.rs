@@ -376,8 +376,12 @@ fn data_013_a_crash_between_the_two_renames_of_a_case_change_is_repaired_and_the
     assert!(left[0].starts_with(CASE_PREFIX), "{left:?}");
     assert!(!left[0].starts_with(".shale-tmp-"), "the sweep of old temporary files would delete it");
     assert!(left[0].ends_with("plan.md"), "the old name is part of the name: {left:?}");
-    // the next start gives the name back
-    assert_eq!(recover_interrupted_renames(&d), 1);
+    // a rename that may be running right now (another Shale on a shared folder) is left alone; an old one is given back
+    let now = std::time::SystemTime::now();
+    assert_eq!(recover_interrupted_renames(&d, now, STRANDED_MIN_AGE), Recovered { given_back: 0, running: 1 });
+    assert_eq!(names(&d), left);
+    let later = now + STRANDED_MIN_AGE + std::time::Duration::from_secs(1);
+    assert_eq!(recover_interrupted_renames(&d, later, STRANDED_MIN_AGE), Recovered { given_back: 1, running: 0 });
     assert_eq!(names(&d), vec!["plan.md"]);
     assert_eq!(fs::read(&from).unwrap(), b"my plan");
 }
@@ -393,9 +397,9 @@ fn data_013_a_case_change_that_fails_is_undone_at_once_and_a_taken_old_name_is_n
     drop(armed);
     assert_eq!(names(&d), vec!["plan.md"], "undone");
     // a stranded file whose old name is taken again stays as it is
-    fs::write(d.join(format!("{CASE_PREFIX}1-2-plan.md")), b"stranded").unwrap();
-    assert_eq!(recover_interrupted_renames(&d), 0);
-    assert_eq!(fs::read(d.join(format!("{CASE_PREFIX}1-2-plan.md"))).unwrap(), b"stranded");
+    fs::write(d.join(format!("{CASE_PREFIX}1-2-0-plan.md")), b"stranded").unwrap();
+    assert_eq!(recover_interrupted_renames(&d, std::time::SystemTime::now(), STRANDED_MIN_AGE), Recovered::default());
+    assert_eq!(fs::read(d.join(format!("{CASE_PREFIX}1-2-0-plan.md"))).unwrap(), b"stranded");
     assert_eq!(fs::read(&from).unwrap(), b"my plan");
 }
 
@@ -564,4 +568,76 @@ fn data_025_a_file_system_that_cannot_sync_does_not_fail_the_save_but_a_real_err
     let not_supported = 50;
     assert!(is_unsupported(&io::Error::from_raw_os_error(not_supported)));
     assert!(!is_unsupported(&io::Error::other("EIO")));
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_a_swap_file_knows_its_target_and_its_age_and_a_young_one_is_not_stranded_yet() {
+    let d = quiet_dir("swap-name");
+    let long = format!("{}.md", "n".repeat(240));
+    for name in [TARGET.to_string(), "ü ünï.md".to_string(), long] {
+        let p = d.join(&name);
+        fs::write(&p, OLD).unwrap();
+        let swap = swap_name(&p).unwrap();
+        let file = swap.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(file.starts_with(SWAP_PREFIX) && file.len() <= MAX_NAME_BYTES, "{file}: {}", file.len());
+        fs::write(&swap, NEW).unwrap();
+        let now = std::time::SystemTime::now();
+        assert!(stranded_swaps(&d, now, STRANDED_MIN_AGE).is_empty(), "too young: a save may be running");
+        let found = stranded_swaps(&d, now + STRANDED_MIN_AGE + std::time::Duration::from_secs(1), STRANDED_MIN_AGE);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].swap, swap);
+        assert_eq!(found[0].target.as_deref(), Some(p.as_path()), "the target is found by the hash of its whole name");
+        fs::remove_file(&swap).unwrap();
+        fs::remove_file(&p).unwrap();
+    }
+    assert!(names(&d).is_empty());
+}
+
+// spec: DATA-021
+#[test]
+fn data_021_the_one_list_of_hidden_names_matches_every_name_the_crate_makes() {
+    let d = quiet_dir("hidden-list");
+    let swap = swap_name(&d.join(TARGET)).unwrap();
+    for name in [swap.file_name().unwrap().to_string_lossy().into_owned(), format!("{CASE_PREFIX}1-2-0-x.md"), format!("{TMP_PREFIX}1-2-3")] {
+        assert!(is_hidden_name(&name), "{name}");
+        assert!(HIDDEN_GLOBS.iter().any(|g| name.starts_with(g.trim_end_matches('*'))), "{name}");
+    }
+    assert!(!is_hidden_name("note.md") && !is_hidden_name(".shale-tmpfile"));
+}
+
+// spec: DATA-004
+#[cfg(unix)]
+#[test]
+fn data_004_the_mode_of_new_files_is_found_for_each_folder_and_never_taken_from_another() {
+    use std::os::unix::fs::PermissionsExt;
+    let (a, b) = (quiet_dir("mode-a"), quiet_dir("mode-b"));
+    let usual = new_file_mode(&a);
+    // a folder where no file can be made says 0600, the safe side, though another folder said otherwise before
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o555)).unwrap();
+    let closed = File::create(b.join("probe")).is_err();
+    let in_b = new_file_mode(&b);
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o755)).unwrap();
+    if closed {
+        assert_eq!(in_b, PRIVATE_MODE);
+    }
+    assert_eq!(new_file_mode(&a), usual);
+}
+
+// spec: DATA-022
+#[test]
+fn data_022_a_replace_that_failed_after_the_old_file_moved_puts_it_back_but_never_over_another_file() {
+    let d = quiet_dir("backup-back");
+    let (path, backup) = (d.join(TARGET), d.join("backup.md"));
+    fs::write(&backup, OLD).unwrap();
+    let e = put_backup_back(&path, &backup, io::Error::other("1177"));
+    assert_eq!(e.to_string(), "1177");
+    assert_eq!(fs::read(&path).unwrap(), OLD);
+    assert!(!backup.exists());
+    // something is at the path now: it stays, the old file stays under the backup name, and the error says where it is
+    fs::write(&backup, b"older").unwrap();
+    let e = put_backup_back(&path, &backup, io::Error::other("1177"));
+    assert!(e.to_string().contains("backup.md"), "{e}");
+    assert_eq!(fs::read(&path).unwrap(), OLD);
+    assert_eq!(fs::read(&backup).unwrap(), b"older");
 }

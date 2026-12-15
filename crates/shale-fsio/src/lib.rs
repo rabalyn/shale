@@ -334,22 +334,47 @@ fn differs_only_in_case(a: &str, b: &str) -> bool {
     a != b && a.to_lowercase() == b.to_lowercase()
 }
 
-/// The start of the name a file or folder has for a moment during a rename that only changes the letter case (`<prefix><pid>-<n>-<its old
-/// name>`). The old name is part of the name, so that the next start can give it back ([`recover_interrupted_renames`]); and it is
-/// no `.shale-tmp-` name, so the sweep of old temporary files never deletes it: it is the person's note (#1398, DATA-013).
+/// The start of the name of a temporary file of a save (`<prefix><pid>-<n>-<nanos>`): the sweep of old temporary files removes what a crash
+/// left under it after a day (NET-016). It holds nothing the person has not got elsewhere.
+pub const TMP_PREFIX: &str = ".shale-tmp-";
+
+/// The start of the name a file or folder has for a moment during a rename that only changes the letter case (`<prefix><pid>-<n>-<unix
+/// seconds>-<its old name>`). The old name is part of the name, so that a later run can give it back ([`recover_interrupted_renames`]), the
+/// time says how old it is, and it is no `.shale-tmp-` name, so the sweep of old temporary files never deletes it: it is the person's note
+/// (#1398, DATA-013).
 pub const CASE_PREFIX: &str = ".shale-case-";
+
+/// The globs of every hidden name that this crate makes for a moment (`.shale-tmp-*`, `.shale-swap-*`, `.shale-case-*`): **the one list**
+/// that a snapshot, a sync, a backup, an export and the watcher use to leave them out. (A stranded `.shale-case-*` or `.shale-swap-*` file
+/// is given back or settled before anything is committed, so leaving it out never makes a note look deleted: `git::settle_hidden_names`.)
+pub const HIDDEN_GLOBS: [&str; 3] = [".shale-tmp-*", ".shale-swap-*", ".shale-case-*"];
+
+/// Whether this file name is one of the hidden names of [`HIDDEN_GLOBS`].
+pub fn is_hidden_name(name: &str) -> bool {
+    [TMP_PREFIX, SWAP_PREFIX, CASE_PREFIX].iter().any(|p| name.starts_with(p))
+}
+
+/// How old a stranded name has to be before a later run touches it: another Shale (on a shared or synced folder) may be in the middle of
+/// the very rename or save right now, which takes milliseconds, not minutes.
+pub const STRANDED_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Seconds since 1970.
+fn unix_secs(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
 
 /// The longest name (in bytes) the temporary name of a case-only rename may have: the limit of most file systems is 255.
 const MAX_NAME_BYTES: usize = 250;
 
 /// `from` → a free name that holds its old name ([`CASE_PREFIX`]) → `to`. If the second step fails the first is undone; if the process dies
-/// in between, the next start does it ([`recover_interrupted_renames`]).
+/// in between, a later run does it ([`recover_interrupted_renames`]).
 fn rename_through_temp_name(from: &Path, to: &Path) -> io::Result<()> {
     let dir = from.parent().unwrap_or(Path::new(""));
     let old = from.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let secs = unix_secs(std::time::SystemTime::now());
     let tmp = (0..100)
         .map(|_| {
-            let mut name = std::ffi::OsString::from(format!("{CASE_PREFIX}{}-{}-", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            let mut name = std::ffi::OsString::from(format!("{CASE_PREFIX}{}-{}-{secs}-", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
             name.push(old);
             dir.join(name)
         })
@@ -366,36 +391,119 @@ fn rename_through_temp_name(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
-/// The name a file had before a case-only rename was interrupted: `rest` is the name without [`CASE_PREFIX`], `<pid>-<n>-<name>`.
-fn original_name(rest: &str) -> Option<&str> {
-    let mut parts = rest.splitn(3, '-');
-    let (pid, n, name) = (parts.next()?, parts.next()?, parts.next()?);
-    (pid.parse::<u32>().is_ok() && n.parse::<u64>().is_ok() && !name.is_empty()).then_some(name)
+/// What a case-only rename left: `rest` is the name without [`CASE_PREFIX`], `<pid>-<n>-<secs>-<name>`; the seconds and the old name.
+fn parse_case(rest: &str) -> Option<(u64, &str)> {
+    let mut parts = rest.splitn(4, '-');
+    let (pid, n, secs, name) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    (pid.parse::<u32>().is_ok() && n.parse::<u64>().is_ok() && !name.is_empty()).then_some((secs.parse::<u64>().ok()?, name))
+}
+
+/// What the recovery of renames found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Recovered {
+    /// files and folders that got their old name back
+    pub given_back: usize,
+    /// names that are too young (a rename of another program may be running right now) and were left alone
+    pub running: usize,
 }
 
 /// Finish what a crash left of a rename that only changed the letter case: a file or folder that still has the temporary name of
-/// [`CASE_PREFIX`] gets its old name back, when that name is free (the rename did not happen; the person did it again or the name is
-/// taken by another file: then it is left alone, with its hidden name, and nothing is ever deleted). Looks in `root` and below, except `.git`.
-/// The number of files and folders given back. Meant for the start of the program (NET-016).
-pub fn recover_interrupted_renames(root: &Path) -> usize {
-    let mut given_back = 0;
-    recover_in(root, &mut given_back);
-    given_back
+/// [`CASE_PREFIX`] and is at least `min_age` old (by the time in its name; another Shale may be renaming right now) gets its old name back
+/// when that name is free. Is it not free (the person did it again, or another file has the name) it is left alone with its hidden name;
+/// nothing is ever deleted. Looks in `root` and below, except `.git`. A sync that is about to commit must stop while `running` is not 0.
+pub fn recover_interrupted_renames(root: &Path, now: std::time::SystemTime, min_age: std::time::Duration) -> Recovered {
+    let mut out = Recovered::default();
+    recover_in(root, unix_secs(now), min_age.as_secs(), &mut out);
+    out
 }
 
-fn recover_in(dir: &Path, given_back: &mut usize) {
+fn recover_in(dir: &Path, now: u64, min_age: u64, out: &mut Recovered) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
-        if let Some(old) = name.strip_prefix(CASE_PREFIX).and_then(original_name) {
-            if rename_noreplace_once(&e.path(), &dir.join(old)).is_ok() {
-                *given_back += 1;
+        if let Some((secs, old)) = name.strip_prefix(CASE_PREFIX).and_then(parse_case) {
+            if now.saturating_sub(secs) < min_age {
+                out.running += 1;
+            } else if rename_noreplace_once(&e.path(), &dir.join(old)).is_ok() {
+                out.given_back += 1;
             }
         } else if name != ".git" && e.file_type().is_ok_and(|t| t.is_dir()) {
-            recover_in(&e.path(), given_back);
+            recover_in(&e.path(), now, min_age, out);
         }
     }
+}
+
+/// A file that an interrupted checked save ([`replace_if_unchanged_in`]) left under a [`SWAP_PREFIX`] name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StrandedSwap {
+    /// the hidden file: the new text (the crash was before the exchange) or the file that was replaced (after it)
+    pub swap: PathBuf,
+    /// the file it belongs to, when that is still there
+    pub target: Option<PathBuf>,
+    /// the name of the target as far as the swap name holds it (cut at 120 bytes)
+    pub name: String,
+}
+
+/// The hidden swap files of `root` and below that are at least `min_age` old and that nothing has settled (see [`replace_if_unchanged_in`]).
+/// Settling them (compare with the target, make a conflict copy, tell the person) is up to the caller, which knows the names of conflict
+/// copies; this only finds them.
+pub fn stranded_swaps(root: &Path, now: std::time::SystemTime, min_age: std::time::Duration) -> Vec<StrandedSwap> {
+    let mut out = Vec::new();
+    stranded_in(root, unix_secs(now), min_age.as_secs(), &mut out);
+    out
+}
+
+fn stranded_in(dir: &Path, now: u64, min_age: u64, out: &mut Vec<StrandedSwap>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let entries: Vec<fs::DirEntry> = rd.flatten().collect();
+    for e in &entries {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Some((secs, hash, short)) = name.strip_prefix(SWAP_PREFIX).and_then(parse_swap) {
+            if now.saturating_sub(secs) >= min_age && e.file_type().is_ok_and(|t| t.is_file()) {
+                let target = entries.iter().filter(|t| t.file_name().to_str().is_some_and(|n| !is_hidden_name(n) && name_hash(n) == hash)).map(|t| t.path()).next();
+                out.push(StrandedSwap { swap: e.path(), target, name: short.to_string() });
+            }
+        } else if name != ".git" && e.file_type().is_ok_and(|t| t.is_dir()) {
+            stranded_in(&e.path(), now, min_age, out);
+        }
+    }
+}
+
+/// `<pid>-<n>-<secs>-<hash>-<name>` → the seconds, the hash of the whole target name and the name cut to 120 bytes.
+fn parse_swap(rest: &str) -> Option<(u64, u64, &str)> {
+    let mut parts = rest.splitn(5, '-');
+    let (pid, n, secs, hash, name) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    (pid.parse::<u32>().is_ok() && n.parse::<u64>().is_ok()).then_some(())?;
+    Some((secs.parse().ok()?, u64::from_str_radix(hash, 16).ok()?, name))
+}
+
+/// A hash of a name (FNV-1a), to find the target of a swap file whose name is cut.
+fn name_hash(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// A free name for the swap file of a checked save of `path`: `<SWAP_PREFIX><pid>-<n>-<secs>-<hash of the name>-<the name, cut at 120 bytes>`.
+/// It says which file it belongs to and when it was made, so that a later run can settle it (DATA-022).
+fn swap_name(path: &Path) -> io::Result<PathBuf> {
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut short = String::new();
+    for c in name.chars() {
+        if short.len() + c.len_utf8() > 120 {
+            break;
+        }
+        short.push(c);
+    }
+    let (hash, secs) = (name_hash(&name), unix_secs(std::time::SystemTime::now()));
+    (0..100)
+        .map(|_| dir.join(format!("{SWAP_PREFIX}{}-{}-{secs}-{hash:016x}-{short}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))))
+        .find(|t| fs::symlink_metadata(t).is_err())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))
 }
 
 /// The way without `renameat2` (a file system that has no "rename, never replace": some network and FUSE ones): a hard link fails if
@@ -620,7 +728,7 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
     for _ in 0..100 {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
-        let tmp = dir.join(format!(".shale-tmp-{}-{n}-{nanos:x}", std::process::id()));
+        let tmp = dir.join(format!("{TMP_PREFIX}{}-{n}-{nanos:x}", std::process::id()));
         let mut o = OpenOptions::new();
         o.write(true).create_new(true);
         #[cfg(unix)]
@@ -706,6 +814,10 @@ fn copy_attributes(old: &Path, new: &File) {
     }
     names.truncate(got as usize);
     for name in names.split(|&c| c == 0).filter(|n| !n.is_empty()) {
+        // the capabilities of a program (`setcap`) are not handed on to a new file: that is a privilege the person gave the old one
+        if name == b"security.capability" {
+            continue;
+        }
         let Ok(name) = CString::new(name) else { continue };
         let len = get(a, &name, std::ptr::null_mut(), 0);
         if len < 0 {
@@ -737,20 +849,21 @@ fn dir_of(p: &Path) -> &Path {
     }
 }
 
-/// The permission bits a new file gets from the system (`0666` minus the umask, what `fs::write` gives), found out by making a file in `dir`
-/// once and looking at it: the umask of a process cannot be read without changing it, and changing it is not safe with other threads. A
-/// temporary file is made owner-only and widened to this when it is complete. When the file cannot be made the answer is `0600`, the
-/// safe side, and it is tried again next time.
+/// The permission bits a new file gets in `dir` (`0666` minus the umask, and what a default access list or the mount says: what `fs::write`
+/// gives), found out by making a file there and looking at it: the umask of a process cannot be read without changing it, and changing it is
+/// not safe with other threads. A temporary file is made owner-only and widened to this when it is complete. The answer is remembered **for
+/// that folder only** (never for another: a folder with a default access list, a vfat or SMB mount say something else), at most 64 folders.
+/// When the probe file cannot be made the answer is `0600`, the safe side, and it is tried again next time.
 #[cfg(unix)]
 fn new_file_mode(dir: &Path) -> u32 {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    static KNOWN: AtomicU64 = AtomicU64::new(u64::MAX);
-    let known = KNOWN.load(Ordering::Relaxed);
-    if known != u64::MAX {
-        return known as u32;
+    use std::sync::Mutex;
+    static KNOWN: Mutex<Vec<(PathBuf, u32)>> = Mutex::new(Vec::new());
+    if let Some((_, mode)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| d == dir) {
+        return *mode;
     }
     let probe = || -> io::Result<u32> {
-        let name = hidden_name(dir, ".shale-tmp-umask-")?;
+        let name = dir.join(format!("{TMP_PREFIX}umask-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
         let f = OpenOptions::new().write(true).create_new(true).mode(DEFAULT_MODE).open(&name)?;
         let mode = f.metadata().map(|m| m.permissions().mode() & 0o777);
         drop(f);
@@ -759,7 +872,11 @@ fn new_file_mode(dir: &Path) -> u32 {
     };
     match probe() {
         Ok(mode) => {
-            KNOWN.store(u64::from(mode), Ordering::Relaxed);
+            let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+            if known.len() >= 64 {
+                known.remove(0);
+            }
+            known.push((dir.to_path_buf(), mode));
             mode
         }
         Err(_) => PRIVATE_MODE,
@@ -933,18 +1050,6 @@ pub enum Replaced {
     Swapped { theirs: PathBuf },
 }
 
-/// A free hidden name `<prefix>…` in `dir`.
-fn hidden_name(dir: &Path, prefix: &str) -> io::Result<PathBuf> {
-    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-    (0..100)
-        .map(|_| {
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
-            dir.join(format!("{prefix}{}-{}-{nanos:x}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)))
-        })
-        .find(|t| fs::symlink_metadata(t).is_err())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))
-}
-
 /// Replace `path` with `bytes` only if it still holds `expected` (`None`: it must not exist), for the file inside the vault `root` (a link
 /// is refused like in [`write_atomic_in`]). The caller read the file, decided that it is unchanged and wants the new text in; another program
 /// can write between that look and the replacing rename, and its version would be gone (DATA-003, #1398). So the file is not renamed over:
@@ -980,7 +1085,7 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
             Err(e) => Err(named(path, e)),
         };
     };
-    let swap = hidden_name(dir, SWAP_PREFIX).map_err(|e| named(path, e))?;
+    let swap = swap_name(path).map_err(|e| named(path, e))?;
     rename_noreplace(&tmp, &swap).map_err(|e| named(path, e))?;
     // until the exchange the swap file holds only the new text: the guard removes it when the save fails
     guard.0 = Some(swap.clone());
@@ -1004,8 +1109,9 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
             guard.disarm();
             match hit!(Verify).and_then(|_| fs::read(&old_at)) {
                 Ok(came_out) if came_out == want => {
-                    cleanup_remove(&old_at);
+                    // the folder first, then the removal: a power cut cannot leave only the removal of the old file (DATA-022)
                     sync_dir(dir);
+                    cleanup_remove(&old_at);
                     Ok(Replaced::Done)
                 }
                 Ok(_) => put_back(path, bytes, &old_at),
@@ -1120,23 +1226,48 @@ fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
         Err(e) => return Some(Err(e)),
         Ok(()) => {}
     }
-    let backup = match hidden_name(path.parent().unwrap_or(Path::new("")), SWAP_PREFIX) {
+    let backup = match swap_name(path) {
         Ok(b) => b,
         Err(e) => return Some(Err(e)),
     };
     let (replaced, replacement, backup_w) = (win32_path(path), win32_path(new), win32_path(&backup));
-    // SAFETY: the three buffers are NUL-terminated UTF-16 strings that outlive the call; the last two arguments must be null.
-    let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReplaceFileW(replaced.as_ptr(), replacement.as_ptr(), backup_w.as_ptr(), 0, std::ptr::null(), std::ptr::null()) };
-    if ok != 0 {
-        return Some(Ok(backup));
+    let mut tries = 0;
+    loop {
+        // SAFETY: the three buffers are NUL-terminated UTF-16 strings that outlive the call; the last two arguments must be null.
+        let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReplaceFileW(replaced.as_ptr(), replacement.as_ptr(), backup_w.as_ptr(), 0, std::ptr::null(), std::ptr::null()) };
+        if ok != 0 {
+            return Some(Ok(backup));
+        }
+        let e = io::Error::last_os_error();
+        // a scanner or an indexer holds the file for a moment (as `rename_replace` has it): when nothing was moved, try again
+        let moved = fs::symlink_metadata(path).is_err();
+        if !moved && tries < 40 && (e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32)) {
+            tries += 1;
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            continue;
+        }
+        // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 (1177): the old file is under the backup name and nothing is at the path. 1175 and 1176 leave
+        // everything where it was, which the same look finds out.
+        if moved && fs::symlink_metadata(&backup).is_ok() {
+            return Some(Err(put_backup_back(path, &backup, e)));
+        }
+        return match e.raw_os_error() {
+            // the file to replace is gone (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND): the same answer as `renameat2`
+            Some(2) | Some(3) => Some(Err(io::Error::new(io::ErrorKind::NotFound, e))),
+            // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED: a file system that does not do it
+            Some(1) | Some(50) => None,
+            _ => Some(Err(e)),
+        };
     }
-    let e = io::Error::last_os_error();
-    // the file to replace is gone (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND): the same answer as `renameat2`
-    match e.raw_os_error() {
-        Some(2) | Some(3) => Some(Err(io::Error::new(io::ErrorKind::NotFound, e))),
-        // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED: a file system that does not do it
-        Some(1) | Some(50) => None,
-        _ => Some(Err(e)),
+}
+
+/// `ReplaceFileW` failed after it moved the old file to `backup`: move it back to `path`, never over another file (the rename that does not
+/// replace). The error to answer is `e` when that worked, else one that names where the file is.
+#[cfg(any(windows, test))]
+fn put_backup_back(path: &Path, backup: &Path, e: io::Error) -> io::Error {
+    match rename_noreplace_once(backup, path) {
+        Ok(()) => e,
+        Err(back) => io::Error::new(back.kind(), format!("{}: the file could not be put back and is kept as {}: {back} (after: {e})", path.display(), backup.display())),
     }
 }
 
