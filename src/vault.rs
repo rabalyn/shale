@@ -2120,7 +2120,13 @@ impl Vault {
         let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(rel, text, disk_text.as_deref(), crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
         let bytes = encode_note(text, charset)?;
-        self.write_if_changed(&abs, disk.as_deref(), &bytes)?;
+        let decode = |b: &[u8]| match charset {
+            Some(set) => Some(set.decode_single(b)),
+            None => std::str::from_utf8(b).ok().map(str::to_string),
+        };
+        if let Some(conflict) = self.write_checked(rel, &abs, disk.as_deref(), &bytes, &decode)? {
+            return Ok(conflict);
+        }
         self.index_written(rel, text);
         Ok(Saved::Written(Stamp::of(text)))
     }
@@ -2159,7 +2165,9 @@ impl Vault {
         if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), None), "", &|| Ok(std::borrow::Cow::Borrowed(bytes)), base)? {
             return Ok(conflict);
         }
-        self.write_if_changed(&abs, disk.as_deref(), bytes)?;
+        if let Some(conflict) = self.write_checked(rel, &abs, disk.as_deref(), bytes, &|_| None)? {
+            return Ok(conflict);
+        }
         self.index_written(rel, std::str::from_utf8(bytes).unwrap_or_default());
         Ok(Saved::Written(Stamp::of_bytes(bytes)))
     }
@@ -2191,15 +2199,37 @@ impl Vault {
         Ok(Some(Saved::Conflict { copy, theirs }))
     }
 
-    /// The safe write (a temporary file, then a rename), unless the file already holds `bytes`.
-    fn write_if_changed(&self, abs: &Path, disk: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
-        if disk != Some(bytes) {
-            if let Some(p) = abs.parent() {
-                fs::create_dir_all(p)?;
-            }
-            fsutil::write_atomic_in(&self.root, abs, bytes)?;
+    /// The safe write of a checked save, unless the file already holds `bytes`: the file is replaced only if it still is what `disk` says (it
+    /// was read for the check): `fsutil::replace_if_unchanged_in` exchanges the two files and looks at what came out, so a program that
+    /// wrote between the check and the replace loses nothing (DATA-003, #1398). When it did, the text goes to a conflict copy like in
+    /// [`Vault::check_conflict`] and the answer is that conflict; `decode` makes the text of the other version, if it has one.
+    fn write_checked(&mut self, rel: &Path, abs: &Path, disk: Option<&[u8]>, bytes: &[u8], decode: &dyn Fn(&[u8]) -> Option<String>) -> io::Result<Option<Saved>> {
+        if disk == Some(bytes) {
+            return Ok(None);
         }
-        Ok(())
+        if let Some(p) = abs.parent() {
+            fs::create_dir_all(p)?;
+        }
+        match fsutil::replace_if_unchanged_in(&self.root, abs, disk, bytes)? {
+            fsutil::Replaced::Done => Ok(None),
+            fsutil::Replaced::Changed { .. } => {
+                let copy = write_conflict_copy(&self.root, rel, bytes)?;
+                let theirs = match Self::read_disk(abs)? {
+                    Some(b) => decode(&b).ok_or_else(|| "it is not readable text".to_string()),
+                    None => Err("it was deleted".to_string()),
+                };
+                self.rescan();
+                Ok(Some(Saved::Conflict { copy, theirs }))
+            }
+            fsutil::Replaced::Swapped { theirs } => {
+                // ours is in place; what another program had written in the same moment is kept as a conflict copy
+                let other = fsutil::read(&theirs)?;
+                write_conflict_copy(&self.root, rel, &other)?;
+                let _ = fs::remove_file(&theirs);
+                self.rescan();
+                Ok(None)
+            }
+        }
     }
 
     /// Change a note that has no open buffer: `f` gets the text on disk (read now, not from the
@@ -3708,6 +3738,24 @@ mod tests {
         assert_eq!(v.notes[Path::new("Tasks.md")].links[0].target, "New");
     }
     /// A vault made of `(path, text)` files.
+    // spec: DATA-003, DATA-016
+    #[test]
+    fn data_003_a_program_that_saves_between_the_check_and_the_replace_loses_nothing() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (mut v, d) = vault_with("save-race", &[("N.md", "aaaa")]);
+        let n = d.join("N.md");
+        // another program saves right after the check of `save_checked` and before the replacing step
+        let n2 = n.clone();
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n2, "their text").unwrap())));
+        let saved = v.save_checked(Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        let Saved::Conflict { copy, theirs } = saved else { panic!("a conflict, not {saved:?}") };
+        assert_eq!(fs::read_to_string(&n).unwrap(), "their text", "their version stays at the path");
+        assert!(fs::read_to_string(d.join(&copy)).unwrap().contains("bbbb"), "mine is in the copy");
+        assert_eq!(theirs.unwrap(), "their text");
+        assert!(fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".shale-")), "nothing hidden is left");
+    }
+
     fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
         let d = temp_vault(tag);
         for (p, t) in files {
