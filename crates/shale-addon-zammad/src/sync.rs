@@ -439,6 +439,13 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
             return result;
         }
     };
+    // (a stored file that is damaged or cannot be read stops the run, #1394: not read as empty and written over; the retired ids are never set aside)
+    for checked in [crate::state::check::<AccountState>(run.state_path, true), crate::state::check::<PeopleStore>(&people_path(run.state_path), true), crate::state::check::<Retired>(&retired_path(run.state_path), false)] {
+        if let Err(why) = checked {
+            result.stopped = Some(why);
+            return result;
+        }
+    }
     let mut state = AccountState::load(run.state_path);
     // the oldest ticket this run wants (the age limit, the fetch window: the narrower wins, ZAM-124, ZAM-049), and how far back the
     // state of each query reaches: a query whose text changed, or that now reaches back further, is a seed again (ZAM-125)

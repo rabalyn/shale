@@ -116,6 +116,9 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
     let mut out = Pruned::default();
     let state_path = path_of(dir, job.account, job.vault);
     let (retired_file, people_file) = (retired_path(&state_path), people_path(&state_path));
+    // (a stored file that is damaged or cannot be read stops the run, #1394: not read as empty and written over)
+    crate::state::check::<Retired>(&retired_file, false)?;
+    crate::state::check::<PeopleStore>(&people_file, true)?;
     let (mut retired, mut store) = (Retired::load(&retired_file), PeopleStore::load(&people_file));
     // the tickets the host retired: they name no one any more
     let mut done: BTreeSet<u64> = BTreeSet::new();

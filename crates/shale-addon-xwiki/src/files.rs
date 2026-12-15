@@ -12,13 +12,32 @@ pub const STATE_NAME: &str = "state.json";
 /// The name of the status file in the output folder (EXT-138).
 pub const STATUS_NAME: &str = "status.json";
 
-/// The state of the earlier runs (XWIKI-003): the file the host gave back, or none (`path` empty, the file unreadable or not valid: everything then counts
-/// as not made by this add-on, which is the safe side, nothing is overwritten).
-pub fn read_state(path: &str) -> State {
+/// The state of the earlier runs (XWIKI-003): the file the host gave back, or none (`path` empty or no file: the first push). A file that is damaged is
+/// kept beside it as `<name>.broken-<seconds>` and the push goes on without it, with a line that says so: every page that exists counts as not made by
+/// this add-on, which is the safe side, nothing is overwritten. A file that cannot be read is left alone and the push stops with the reason (#1394).
+pub fn read_state(path: &str) -> Result<(State, Option<String>), String> {
     if path.is_empty() {
-        return State::default();
+        return Ok((State::default(), None));
     }
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((State::default(), None)),
+        Err(e) => return Err(format!("the state of the last push, {path}, cannot be read ({e}): it is left as it is and nothing was pushed")),
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(state) => Ok((state, None)),
+        Err(e) => {
+            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let mut kept = format!("{path}.broken-{secs}");
+            let mut n = 1;
+            while std::fs::symlink_metadata(&kept).is_ok() {
+                kept = format!("{path}.broken-{secs}-{n}");
+                n += 1;
+            }
+            std::fs::rename(path, &kept).map_err(|r| format!("the state of the last push, {path}, is damaged ({e}) and could not be set aside ({r}): it is left as it is and nothing was pushed"))?;
+            Ok((State::default(), Some(format!("the state of the last push was damaged ({e}); it is kept as {kept}. Pages that exist in the XWiki are refused until their version is taken in (XWIKI-003)"))))
+        }
+    }
 }
 
 /// A plain name of the input folder: no separator, no `..`, no leading dot.

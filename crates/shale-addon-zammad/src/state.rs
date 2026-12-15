@@ -120,9 +120,43 @@ fn load<T: Default + DeserializeOwned>(path: &Path) -> T {
     std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// Written whole through a temporary file and renamed, so a stop never leaves half a file.
-fn save<T: Serialize>(path: &Path, value: &T, what: &str) -> Result<(), String> {
+/// `name.broken-<seconds since 1970>` next to the file (a number is added if that is taken).
+fn broken_name(path: &Path) -> PathBuf {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut out = path.with_file_name(format!("{name}.broken-{secs}"));
+    let mut n = 1;
+    while std::fs::symlink_metadata(&out).is_ok() {
+        out = path.with_file_name(format!("{name}.broken-{secs}-{n}"));
+        n += 1;
+    }
+    out
+}
+
+/// Looks at the state file `path` before a run reads it or a save replaces it (#1394): a file that is not there is empty (`Ok`), and so is a file that
+/// parses as a `T`. A file that cannot be read is **left alone** and the error says so. A file that does not parse is **kept beside it** as
+/// `<name>.broken-<seconds>` when `set_aside` (the next run starts without it), else it is left where it is; both are errors, so a run never goes on
+/// as if the file had been empty. The retired ids are not set aside: a run without them would fetch the tickets the retention deleted again (ZAM-047).
+pub fn check<T: DeserializeOwned>(path: &Path, set_aside: bool) -> Result<(), String> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("{} cannot be read ({e}): it is left as it is and nothing was changed", path.display())),
+    };
+    let Err(e) = serde_json::from_slice::<T>(&bytes) else { return Ok(()) };
+    if !set_aside {
+        return Err(format!("{} is damaged ({e}): it is left as it is, so that nothing the retention deleted comes back; restore it or move it away, then run again", path.display()));
+    }
+    let kept = broken_name(path);
+    std::fs::rename(path, &kept).map_err(|r| format!("{} is damaged ({e}) and could not be set aside ({r}): it is left as it is", path.display()))?;
+    Err(format!("{} was damaged ({e}): it is kept as {} and the next run starts without it", path.display(), kept.display()))
+}
+
+/// Written whole through a temporary file and renamed, so a stop never leaves half a file. A file that is there and cannot be read or does not parse is
+/// never replaced silently: see [`check`].
+fn save<T: Serialize + DeserializeOwned>(path: &Path, value: &T, what: &str) -> Result<(), String> {
     let fail = |e: &dyn std::fmt::Display| format!("could not save {what} {}: {e}", path.display());
+    check::<T>(path, true).map_err(|e| fail(&e))?;
     let mut value = serde_json::to_value(value).map_err(|e| fail(&e))?;
     value["version"] = CURRENT.into();
     let bytes = serde_json::to_vec_pretty(&value).map_err(|e| fail(&e))?;

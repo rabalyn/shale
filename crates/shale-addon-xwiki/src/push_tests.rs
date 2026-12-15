@@ -1240,3 +1240,25 @@ fn xwiki_003_an_edit_of_a_colleague_between_the_upload_and_the_read_is_refused_a
     let next = w.go();
     assert_eq!(count(&next, "refused"), 1, "{next:?}");
 }
+
+// spec: XWIKI-003, XWIKI-114
+#[test]
+fn xwiki_114_a_damaged_state_is_kept_beside_it_and_a_state_that_cannot_be_read_stops_the_push() {
+    let mut w = world("xwiki-114-damaged-state");
+    with_picture(&mut w, &["a.png"]);
+    w.go();
+    let state = w.output.join("state.json");
+    // damaged: kept beside it, the push goes on and says so, and the pages that exist are refused, never overwritten
+    std::fs::write(&state, b"{ not json").unwrap();
+    let r = w.go();
+    assert!(r.lines.iter().any(|l| l.text.contains("damaged") && l.text.contains(".broken-")), "{:?}", r.lines);
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+    let kept = std::fs::read_dir(&w.output).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("state.json.broken-")).expect("the damaged state is kept");
+    assert_eq!(std::fs::read(kept.path()).unwrap(), b"{ not json");
+    // unreadable (a folder where the file should be): left alone, and the push stops with the reason
+    let folder = w.output.join("unreadable.json");
+    std::fs::create_dir_all(&folder).unwrap();
+    let err = crate::files::read_state(&folder.to_string_lossy()).map(|_| ()).unwrap_err();
+    assert!(err.contains("cannot be read") && err.contains("nothing was pushed") && folder.is_dir(), "{err}");
+    assert!(crate::files::read_state(&w.output.join("missing.json").to_string_lossy()).is_ok_and(|(s, said)| s.pages.is_empty() && said.is_none()), "a missing file is the first push");
+}

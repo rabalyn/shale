@@ -149,3 +149,41 @@ fn zam_048_the_people_of_the_tickets_are_saved_next_to_the_state_and_read_back()
     assert_eq!((back.version, back.tickets["7"].clone()), (1, people));
     assert!(is_state_of(path.file_name().unwrap().to_str().unwrap(), "Work") && !is_state_of(path.file_name().unwrap().to_str().unwrap(), "Wor"));
 }
+
+// spec: ZAM-047, ZAM-031
+#[test]
+fn zam_047_a_damaged_state_file_is_kept_beside_it_and_never_read_as_empty_and_written_over() {
+    let dir = test_dir::TestDir::new("zammad-state-damaged");
+    let path = path_of(dir.path(), "Work", "9f2c4a1b07");
+    let broken = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".broken-")).count();
+    // the sync state and the people: set aside (the next run starts without them), the run says so
+    for (file, set_aside) in [(path.clone(), true), (people_path(&path), true)] {
+        std::fs::write(&file, b"{ not json").unwrap();
+        let checked = if file == path { check::<AccountState>(&file, set_aside) } else { check::<PeopleStore>(&file, set_aside) };
+        let err = checked.unwrap_err();
+        assert!(err.contains("damaged") && err.contains(".broken-"), "{err}");
+        assert!(!file.exists(), "the damaged file is kept beside it");
+    }
+    assert_eq!(broken(dir.path()), 2);
+    // the retired ids: left where they are, so that nothing the retention deleted comes back
+    let retired = retired_path(&path);
+    std::fs::write(&retired, b"{ not json").unwrap();
+    assert!(check::<Retired>(&retired, false).unwrap_err().contains("left as it is"));
+    assert_eq!(std::fs::read(&retired).unwrap(), b"{ not json");
+    // a save over a damaged file keeps it too, and works once it is aside
+    assert!(Retired::default().save(&retired).is_err() && broken(dir.path()) == 3);
+    Retired::default().save(&retired).unwrap();
+    assert!(check::<Retired>(&retired, false).is_ok());
+}
+
+// spec: ZAM-047, ZAM-031
+#[test]
+fn zam_047_a_state_file_that_cannot_be_read_is_left_alone_and_a_save_does_not_replace_it() {
+    let dir = test_dir::TestDir::new("zammad-state-unreadable");
+    let path = path_of(dir.path(), "Work", "9f2c4a1b07");
+    // (a folder where the file should be: reading it fails on every system, and it is not a missing file)
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(check::<AccountState>(&path, true).unwrap_err().contains("cannot be read"));
+    assert!(AccountState::default().save(&path).is_err());
+    assert!(path.is_dir(), "left alone");
+}
