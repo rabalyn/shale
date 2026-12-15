@@ -15,9 +15,6 @@ use eframe::egui::text::{ByteIndex, CharIndex};
 use eframe::egui::TextBuffer;
 use std::ops::Range;
 
-/// What the box did to a text, in order: the byte, the bytes removed and the bytes inserted.
-pub type EditLog = std::cell::RefCell<Vec<(usize, usize, usize)>>;
-
 /// The text of a note, from the byte `base` on (the whole note for `base` 0), edited by egui's text box.
 pub struct NoteText<'a> {
     note: &'a mut String,
@@ -26,33 +23,25 @@ pub struct NoteText<'a> {
     end: Option<usize>,
     /// the edits the box made to the note, in the order they were made, for the table of blocks: the byte, the bytes removed and inserted
     edits: Vec<(usize, usize, usize)>,
-    /// where every edit the box makes is also put, for a layout that is kept until the text changes and colours moved by the edits (EDIT-315)
-    log: Option<&'a EditLog>,
 }
 
 impl<'a> NoteText<'a> {
     /// The whole note.
     #[cfg(test)]
     pub fn whole(note: &'a mut String) -> Self {
-        NoteText { note, base: 0, end: None, edits: Vec::new(), log: None }
+        NoteText { note, base: 0, end: None, edits: Vec::new() }
     }
 
     /// The note from the byte `base` on (a char boundary).
     #[cfg(test)]
     pub fn from(note: &'a mut String, base: usize) -> Self {
-        NoteText { note, base, end: None, edits: Vec::new(), log: None }
+        NoteText { note, base, end: None, edits: Vec::new() }
     }
 
     /// The note from the byte `base` to the byte `end` (both char boundaries); `usize::MAX` is the end of the note.
     pub fn between(note: &'a mut String, base: usize, end: usize) -> Self {
         let end = (end < note.len()).then_some(end);
-        NoteText { note, base, end, edits: Vec::new(), log: None }
-    }
-
-    /// The same text, with every edit of the box also put in `log` (byte, bytes removed, bytes inserted).
-    pub fn logging(mut self, log: &'a EditLog) -> Self {
-        self.log = Some(log);
-        self
+        NoteText { note, base, end, edits: Vec::new() }
     }
 
     /// Where the text of the box ends in the note now (the end of the note for `usize::MAX`).
@@ -75,9 +64,6 @@ impl<'a> NoteText<'a> {
             *e = *e + inserted - removed;
         }
         self.edits.push((at, removed, inserted));
-        if let Some(log) = self.log {
-            log.borrow_mut().push((at, removed, inserted));
-        }
     }
 
     /// The bytes of the chars `chars` of the text of the box, in the text of the box.
