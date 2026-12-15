@@ -33,30 +33,73 @@ pub fn is_part_start(l: &str) -> bool {
 
 /// An earlier version of a note, without the blocks of the person's below the message `anchor` and without the message's value in the check line (OWN-016, the history
 /// half): what the purge of the history makes of every version when the person answered Delete. **A version that is not understood is left as it is**: one with a foreign or a
-/// damaged line (its blocks and values cannot be told for sure), one that is not written the way it would be written again (the blocks are cut out by writing the note anew, and
-/// that must change nothing else), and one that has no such message. The blocks of another message and the person's blocks outside the messages are never touched.
+/// damaged line (its blocks and values cannot be told for sure), one in which the blocks below the message are not the ones the reader of the note finds, and one that has no
+/// such message. Nothing is written anew: the lines of the blocks go out of the text, so every other byte stays. The blocks of another message and the person's blocks outside the messages are never touched.
 pub fn redact_history(text: &str, anchor: &str) -> Option<String> {
+    if !line_is_readable(text) {
+        return None;
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let cut = blocks_below(&lines, anchor, &transcript::parse(&crate::own::canon::unix(text)), front_is_first_version(text)).unwrap_or_default();
+    // the lines of the blocks are cut out of the text itself, one blank line beside each with them, and every other byte stays as it is (line ends too)
+    let now = lines.iter().enumerate().filter(|(i, _)| !cut.contains(i)).map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
+    let forgotten = crate::own::line::forget(&now, anchor, &is_part_start);
+    (forgotten != text).then_some(forgotten)
+}
+
+/// Whether the check line of a version can be trusted: there is none (and no trace of one), or it reads. A line that was cut short is taken out as if it were none, so a version
+/// with a trace of a line that is no line is not guessed at either.
+fn line_is_readable(text: &str) -> bool {
     let (taken, _) = crate::own::line::take_at(text, &is_part_start);
-    // a line that was cut short is taken out as if it were none: a version with a trace of a line that is no line is not guessed at either
-    let readable = match taken.state {
+    match taken.state {
         crate::own::line::State::Entries(_) => true,
         crate::own::line::State::Missing => !text.contains("<!-- shale: check"),
         _ => false,
-    };
-    if !readable {
-        return None;
     }
-    let doc = transcript::parse(text);
-    let mut now = text.to_string();
-    if let Some(m) = doc.msgs.iter().find(|m| m.anchor == anchor).filter(|m| !m.blocks.is_empty()) {
-        if front_is_first_version(text) || transcript::render(&doc, !by_day_is_daily(text)) == text {
-            if let Some(next) = drop_blocks(text, anchor, &m.blocks) {
-                now = next;
-            }
+}
+
+/// Whether an earlier version holds the message `anchor` and cannot be cleaned of it for sure (a foreign, damaged or cut line): the purge counts and names such versions.
+pub fn history_unclear(text: &str, anchor: &str) -> bool {
+    text.contains(&format!("^{anchor}")) && !line_is_readable(text)
+}
+
+/// The numbers of the lines to cut for the blocks below the message `anchor` of a note: the lines of each block (its two markers and what is between them) and one blank line
+/// beside it. The blocks are those that follow the message's own last line (the one with its block id) with nothing but blank lines between; they are found by the spans of the
+/// reader of blocks (in a note of the first version after the text of the message, up to the next header), and when they are not what the parser of the note says the message holds, nothing is cut (None).
+fn blocks_below(lines: &[&str], anchor: &str, doc: &Doc, legacy: bool) -> Option<std::collections::BTreeSet<usize>> {
+    let plain: Vec<&str> = lines.iter().map(|l| l.trim_end_matches('\r')).collect();
+    let spans = crate::own::blocks::spans(&plain, &is_part_start);
+    let inside = |i: usize| spans.iter().any(|s| s.0 <= i && i <= s.1);
+    let at = (0..plain.len()).find(|&i| !inside(i) && anchor_of_line(plain[i]) == Some(anchor))?;
+    let mut mine: Vec<(usize, usize)> = vec![];
+    let mut i = at + 1;
+    while i < plain.len() {
+        if let Some(s) = spans.iter().find(|s| s.0 == i) {
+            mine.push(*s);
+            i = s.1 + 1;
+        } else if plain[i].trim().is_empty() || (legacy && !is_part_start(plain[i])) {
+            // (a note of the first version has the text of the message below its header, so the blocks come after it)
+            i += 1;
+        } else {
+            break;
         }
     }
-    let forgotten = crate::own::line::forget(&now, anchor, &is_part_start);
-    (forgotten != text).then_some(forgotten)
+    let inner = |s: &(usize, usize)| plain[s.0 + 1..s.1].join("\n");
+    let held = &doc.msgs.iter().find(|m| m.anchor == anchor)?.blocks;
+    if mine.is_empty() || mine.iter().map(inner).collect::<Vec<_>>() != *held {
+        return None;
+    }
+    let blank = |i: usize| plain[i].trim().is_empty();
+    let mut cut = std::collections::BTreeSet::new();
+    for (o, c) in &mine {
+        cut.extend(*o..=*c);
+        if *o > 0 && blank(*o - 1) && !cut.contains(&(*o - 1)) {
+            cut.insert(*o - 1);
+        } else if *c + 1 < plain.len() && blank(*c + 1) {
+            cut.insert(*c + 1);
+        }
+    }
+    Some(cut)
 }
 
 /// The text a message has when it is deleted, as it is hashed.
@@ -416,7 +459,7 @@ pub fn edit(io: &mut dyn NoteIo, rel: &Path, f: &dyn Fn(&str) -> Option<(String,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::own::blocks::{CLOSE, OPEN};
     use crate::own::line::State;
@@ -575,6 +618,100 @@ mod tests {
         assert_eq!(redact_history(&t.replace("check 1", "check 2"), &msgs[1].anchor), None);
         let damaged = format!("{}<!-- shale: check 1 sha256-64 {}=zz", crate::own::line::take(&t, &is_part_start).text, msgs[1].anchor);
         assert_eq!(redact_history(&damaged, &msgs[1].anchor), None);
+    }
+
+    /// A rendered note with the block "SECRET below" under message 2 and a block under message 3, and the block id of message 2 (for the reviewers' tests).
+    pub fn sample_for_review() -> (String, String) {
+        let mut msgs = three();
+        msgs[1].blocks = vec!["SECRET below".into()];
+        msgs[2].blocks = vec!["neighbour below".into()];
+        (note(&msgs), msgs[1].anchor.clone())
+    }
+
+    /// What `redact_history` must have done: the lines of the block and one blank beside it are gone, the value is gone from the check line, every other line is as it was.
+    fn check_cut(name: &str, t: &str, anchor: &str) {
+        let h = redact_history(t, anchor).unwrap_or_else(|| panic!("{name}: nothing was cut"));
+        assert!(!h.contains("SECRET"), "{name}: the secret stays\n{h:?}");
+        assert!(h.contains("neighbour below"), "{name}: the neighbour's block is gone");
+        let (before, after): (Vec<&str>, Vec<&str>) = (t.split('\n').collect(), h.split('\n').collect());
+        let check = |l: &&str| l.starts_with("<!-- shale: check");
+        let mut rest = after.iter().filter(|l| !check(l)).copied().collect::<Vec<_>>();
+        let mut gone: Vec<&str> = vec![];
+        for l in before.iter().filter(|l| !check(l)) {
+            match rest.iter().position(|r| r == l) {
+                Some(i) => {
+                    rest.remove(i);
+                }
+                None => gone.push(l),
+            }
+        }
+        assert!(rest.is_empty(), "{name}: a line was added or changed: {rest:?}");
+        let blanks = gone.iter().filter(|l| l.trim().is_empty()).count();
+        let others: Vec<&str> = gone.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim_end_matches('\r')).collect();
+        assert!(
+            blanks <= 1 && {
+                let mut o = others.clone();
+                o.sort();
+                let mut w = [OPEN, "SECRET below", CLOSE];
+                w.sort();
+                o == w
+            },
+            "{name}: exactly the block and one blank line: {gone:?}"
+        );
+        let line_of = |v: &[&str]| v.iter().find(|l| check(l)).map(|l| l.to_string());
+        let (b, a) = (line_of(&before).unwrap(), line_of(&after).unwrap());
+        assert_eq!(a.trim_end_matches('\r'), b.trim_end_matches('\r').split(' ').filter(|t| !t.starts_with(&format!("{anchor}="))).collect::<Vec<_>>().join(" "), "{name}: only the value leaves the line");
+        assert_eq!(a.ends_with('\r'), b.ends_with('\r'), "{name}: the line end of the line");
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_every_shape_of_a_version_loses_exactly_the_block_and_the_value() {
+        let (t, a) = sample_for_review();
+        check_cut("plain", &t, &a);
+        check_cut("crlf", &t.replace('\n', "\r\n"), &a);
+        check_cut("an extra blank line", &t.replacen("\n\n", "\n\n\n", 1), &a);
+        check_cut("no newline at the end", t.trim_end(), &a);
+        check_cut("text below the note", &format!("{t}\nmy remark\n"), &a);
+        check_cut("two blank lines before the block", &t.replace(&format!("\n\n{OPEN}\nSECRET"), &format!("\n\n\n{OPEN}\nSECRET")), &a);
+        check_cut("trailing space", &t.replacen("# ", "#  ", 1), &a);
+        check_cut("own property", &t.replacen("---\n", "---\nproject: X\n", 1), &a);
+        check_cut("mixed line ends", &t.replacen("\n", "\r\n", 3), &a);
+    }
+
+    // spec: OWN-016, OWN-024
+    #[test]
+    fn own_016_random_shapes_lose_exactly_the_block_and_the_value() {
+        let seeds: u64 = std::env::var("OWN_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+        for seed in 1..=seeds {
+            let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut rnd = move |n: u64| {
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                x.wrapping_mul(0x2545_F491_4F6C_DD1D) % n.max(1)
+            };
+            let (mut t, a) = sample_for_review();
+            if rnd(2) == 0 {
+                t = t.replacen("\n\n", &"\n".repeat(2 + rnd(3) as usize), 1 + rnd(3) as usize);
+            }
+            if rnd(2) == 0 {
+                t = t.replace(&format!("\n\n{OPEN}\nSECRET"), &format!("{}{OPEN}\nSECRET", "\n".repeat(1 + rnd(4) as usize)));
+            }
+            if rnd(2) == 0 {
+                t = format!("{t}\nmy remark {seed}\n");
+            }
+            if rnd(2) == 0 {
+                t = t.trim_end().to_string();
+            }
+            if rnd(2) == 0 {
+                t = t.replace('\n', "\r\n");
+            }
+            if t.contains(&format!("{OPEN}\r\nSECRET")) || t.contains(&format!("{OPEN}\nSECRET")) {
+                // the block may now sit right below the message's line: still its block
+                check_cut(&format!("seed {seed}"), &t, &a);
+            }
+        }
     }
 
     // spec: OWN-006, OWN-008

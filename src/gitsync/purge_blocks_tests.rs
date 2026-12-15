@@ -131,3 +131,28 @@ fn chat_447_a_queue_that_cannot_be_read_is_never_written_over_and_a_damaged_one_
     assert_eq!(std::fs::read(dir.join("pending.json.damaged-1")).unwrap(), b"{ \"redactions\": [ not json");
     assert_eq!(pending(&dir), vec![red()]);
 }
+
+// spec: OWN-016
+#[test]
+fn own_016_a_version_whose_line_cannot_be_read_is_left_as_it_is_and_said_and_is_no_reason_to_rewrite() {
+    let env = Env::new("purge-blocks-unclear");
+    let vault = env.folder("vault");
+    let repo = history::locate(&env.git, &vault, &env.folder("data/history")).unwrap();
+    history::ensure(&repo).unwrap();
+    let snap = || history::snapshot(&repo, &env.opts("laptop"), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    let [_, v1, _] = versions();
+    let foreign = v1.replace("check 1", "check 2");
+    write(&vault, NOTE, &foreign);
+    snap();
+    // only that version holds it: nothing to rewrite, and it is not "clean"
+    let out = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap();
+    assert_eq!(out, Outcome::Unclear(vec![(NOTE.to_string(), 1)]));
+    assert!(all_objects(&repo).contains(SECRET), "it is left as it is");
+    // a readable version next to it is cleaned, the other one is still said
+    write(&vault, NOTE, &v1);
+    snap();
+    let Outcome::Purged { commits, unclear, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("purged") };
+    assert_eq!((commits, unclear), (1, vec![(NOTE.to_string(), 1)]));
+    let assess = assess(&repo, &[red()]).unwrap();
+    assert_eq!((assess.commits, assess.unclear.len()), (0, 1), "what a device that adopts the rewrite checks agrees: the unclear version is no commit to clean");
+}

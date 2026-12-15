@@ -42,6 +42,12 @@ impl PurgeState {
     }
 }
 
+/// What the report says of earlier versions that were left as they are because their check line could not be read for sure.
+fn unclear_words(versions: &[(String, usize)]) -> String {
+    let parts: Vec<String> = versions.iter().map(|(note, n)| format!("{n} earlier version(s) of “{note}”")).collect();
+    format!("{} could not be read for sure and may still hold the text of a deleted message", parts.join(", "))
+}
+
 /// The background job: look through the history for the deletions of the queue and purge it. With `confirmed` the
 /// person said yes to rewriting what a remote has: the repository is synced first, so the rewrite starts from what the
 /// remote has, and pushed with a lease on that.
@@ -63,7 +69,7 @@ pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Option
     let now = crate::time::now();
     // a run that found nothing or purged is done; one that asks or failed is tried again in an hour
     let _ = match &result {
-        Ok(Outcome::Clean | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
+        Ok(Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
         Ok(Outcome::NeedsConsent(_)) | Err(_) => purge::done(&dir, &[], now),
     };
     result
@@ -129,11 +135,20 @@ impl ShaleApp {
         self.sync.purge.looked = None;
         match r {
             Ok(Outcome::Clean) => self.sync.purge.status = self.waiting_for_answer(),
-            Ok(Outcome::Purged { pushed, stashes, .. }) => {
+            Ok(Outcome::Unclear(versions)) => {
+                let msg = format!("{}{}", unclear_words(&versions), self.waiting_for_answer().map(|w| format!(". {w}")).unwrap_or_default());
+                self.sync.purge.status = Some(msg.clone());
+                self.toast(msg);
+            }
+            Ok(Outcome::Purged { pushed, stashes, unclear, .. }) => {
                 let mut msg = if pushed { "Removed deleted chat messages from the synced history and pushed it; your other devices follow when they sync" } else { "Removed deleted chat messages from the file history" }.to_string();
                 if stashes > 0 {
                     // a stash is not rewritten and is not touched either (SYNC-125, CHAT-450)
                     msg.push_str(&format!(". {stashes} git stash(es) of the vault still hold the deleted text: drop them with git stash drop when you no longer need them"));
+                }
+                // versions that could not be read for sure are said, not hidden: they are not rewritten and may still hold the text
+                if !unclear.is_empty() {
+                    msg.push_str(&format!(". {}", unclear_words(&unclear)));
                 }
                 // a message whose question is not answered is not said to be gone: its text below it may be the sender's (OWN-016)
                 if let Some(w) = self.waiting_for_answer() {
@@ -333,7 +348,7 @@ mod tests {
         finish(&mut app, Err("the remote moved".into()));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("the remote moved")));
         // a pushed purge says so
-        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true, stashes: 0 }));
+        finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true, stashes: 0, unclear: vec![] }));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("synced history")));
     }
 }

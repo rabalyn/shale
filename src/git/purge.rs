@@ -309,6 +309,8 @@ struct Seen {
 
 struct Scan {
     commits: Vec<Seen>,
+    /// The earlier versions of the notes that hold a message whose blocks are to go and that cannot be cleaned of it for sure: `(note, how many versions)`.
+    unclear: Vec<(String, usize)>,
     /// `path NUL blob` → the blob with the deletions made, for the blobs that change
     fixed: HashMap<String, Vec<u8>>,
 }
@@ -325,7 +327,7 @@ impl Seen {
 
 /// Every commit reachable from `tips`, with what it holds of the targets and what the deletions make of it.
 fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
-    let empty = Scan { commits: vec![], fixed: HashMap::new() };
+    let empty = Scan { commits: vec![], unclear: vec![], fixed: HashMap::new() };
     if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
         return Ok(empty);
     }
@@ -367,6 +369,7 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
     let wanted: BTreeSet<&String> = commits.iter().flat_map(|c| c.notes.iter().map(|(_, b)| b)).collect();
     let blobs = read_blobs(repo, &wanted.into_iter().cloned().collect::<Vec<_>>())?;
     let mut fixed = HashMap::new();
+    let mut unclear: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for c in &commits {
         for (path, blob) in &c.notes {
             let key = fix_key(path, blob);
@@ -374,6 +377,9 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
                 continue;
             }
             let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
+            if t.notes[path].iter().filter_map(|r| r.blocks_of.as_deref()).any(|a| crate::chat::archive::owned::history_unclear(&text, a)) {
+                unclear.entry(path.clone()).or_default().insert(blob.clone());
+            }
             let mut now = text.clone();
             for r in &t.notes[path] {
                 if let Some(next) = redact_note(&now, r) {
@@ -385,7 +391,7 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
             }
         }
     }
-    Ok(Scan { commits, fixed })
+    Ok(Scan { commits, unclear: unclear.into_iter().map(|(p, b)| (p, b.len())).collect(), fixed })
 }
 
 /// What the deletion `r` makes of an earlier version of a note: the text of the message (its own deletion), and when the person answered Delete, the blocks below the message
@@ -444,6 +450,9 @@ pub struct Assessment {
     pub remote: Option<String>,
     /// The commit the remote has for the branch now: the push is only made while the remote still has this one.
     pub tip: Option<String>,
+    /// The earlier versions of notes that hold a deleted message whose blocks are to go and cannot be cleaned of it for sure (a foreign, damaged or cut check line): `(note,
+    /// how many versions)`. They are not rewritten, and they are no reason to rewrite (`commits` does not count them), so another device that checks the rewrite agrees.
+    pub unclear: Vec<(String, usize)>,
 }
 
 fn tips(refs: &[(String, String)]) -> Vec<String> {
@@ -470,7 +479,7 @@ pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
         }
         tip = refs.iter().find(|(n, _)| *n == format!("refs/remotes/{REMOTE}/{branch}")).map(|(_, s)| s.clone());
     }
-    Ok(Assessment { commits: bad.len(), pushed, branch, remote: super::remote_url(&repo.git, &repo.vault).map(|u| super::hide_passwords(&u)), tip })
+    Ok(Assessment { commits: bad.len(), pushed, branch, remote: super::remote_url(&repo.git, &repo.vault).map(|u| super::hide_passwords(&u)), tip, unclear: s.unclear.clone() })
 }
 
 /// The refs as they were before a rewrite, to put them back.
@@ -655,9 +664,13 @@ pub enum Consent {
 pub enum Outcome {
     /// No commit holds anything of the deletions.
     Clean,
+    /// No commit holds anything that can be taken out, but earlier versions of notes could not be read for sure and may still hold the text of a deleted message: `(note,
+    /// how many versions)`.
+    Unclear(Vec<(String, usize)>),
     /// The commits were rewritten here (and on the remote when `pushed`).
     /// `stashes`: stashes of the repository that still hold the deleted text or files (git does not let a rewrite reach them, CHAT-450).
-    Purged { commits: usize, pushed: bool, stashes: usize },
+    /// `unclear`: versions that were left as they are because they could not be read for sure (see [`Assessment::unclear`]).
+    Purged { commits: usize, pushed: bool, stashes: usize, unclear: Vec<(String, usize)> },
     /// A remote has commits with it, and there is no consent for this run: nothing was changed.
     NeedsConsent(Assessment),
 }
@@ -675,16 +688,17 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     }
     let a = assess(repo, reds)?;
     if a.commits == 0 {
-        return Ok(Outcome::Clean);
+        return Ok(if a.unclear.is_empty() { Outcome::Clean } else { Outcome::Unclear(a.unclear) });
     }
     if !a.pushed {
         let r = rewrite(repo, reds)?;
         collect(repo, &r)?;
-        return Ok(Outcome::Purged { commits: r.commits, pushed: false, stashes: stashes_holding(repo, reds)? });
+        return Ok(Outcome::Purged { commits: r.commits, pushed: false, stashes: stashes_holding(repo, reds)?, unclear: a.unclear });
     }
     let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
+    let unclear = a.unclear.clone();
     let (commits, stashes) = synced(repo, opts, reds, &branch, tip)?;
-    Ok(Outcome::Purged { commits, pushed: true, stashes })
+    Ok(Outcome::Purged { commits, pushed: true, stashes, unclear })
 }
 
 fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize), String> {
