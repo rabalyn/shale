@@ -1174,3 +1174,83 @@ fn a_push_that_fails_after_a_good_merge_hands_back_what_the_merge_did() {
     assert_eq!(read(&b, "Note (conflict 2026-11-14 1200).md"), "b's version\n");
     assert_eq!(read(&b, "New.md"), "from a\n");
 }
+
+// spec: SYNC-126, SYNC-008
+#[test]
+fn a_text_written_into_a_conflicted_file_while_the_merge_runs_is_kept_as_a_copy() {
+    let env = Env::new("edit-during-merge");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "one\ntwo\nthree\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&a, "Note.md", "one\ntwo by a\nthree\n");
+    env.sync(&a);
+    write(&b, "Note.md", "one\ntwo by b\nthree\n");
+    env.git(&b, &["add", "-A"]);
+    env.git(&b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b"]);
+    env.git(&b, &["fetch", "-q", "origin"]);
+    let m = env.git.run(&b, args!["merge", "--no-ff", "--no-edit", "refs/remotes/origin/main"]).unwrap();
+    assert!(!m.ok, "the merge stops with a conflict");
+    // git's merge has ended; then another program (or a second computer on a shared folder) writes the file
+    let seen = crate::gitsync::cycle::merge_fingerprints(&env.git, &b).unwrap();
+    write(&b, "Note.md", "typed by another program\n");
+    let mut report = Report::default();
+    let ident = identity(&env.git, &b).unwrap();
+    // the line to undo: the `now.is_some() && seen.get(path) != Some(&now)` test in `resolve` (without it the text is overwritten and gone)
+    crate::gitsync::cycle::resolve(&env.git, &b, &env.opts("test"), &ident, &mut report, &seen).unwrap();
+    assert_eq!(read(&b, "Note.md"), "one\ntwo by a\nthree\n");
+    let mut texts: Vec<String> = report.conflicts.iter().map(|(_, c)| read(&b, &c.to_string_lossy())).collect();
+    texts.sort();
+    assert_eq!(texts, vec!["one\ntwo by b\nthree\n".to_string(), "typed by another program\n".to_string()], "{report:?}");
+    assert_no_markers(&b);
+    assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
+}
+
+// spec: SYNC-126
+#[test]
+fn a_text_written_after_the_commit_is_kept_before_a_hard_reset_puts_the_commit_over_it() {
+    let env = Env::new("keep-edited");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "committed\n");
+    write(&v, "Clean.md", "unchanged\n");
+    env.git(&v, &["add", "-A"]);
+    env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "c"]);
+    assert!(crate::git::incoming::keep_edited(&env.git, &v, STAMP).unwrap().is_empty(), "nothing differs");
+    write(&v, "Note.md", "edited by another program\n");
+    let made = crate::git::incoming::keep_edited(&env.git, &v, STAMP).unwrap();
+    assert_eq!(made, vec![(PathBuf::from("Note.md"), PathBuf::from("Note (conflict 2026-11-14 1200).md"))]);
+    assert_eq!(read(&v, "Note (conflict 2026-11-14 1200).md"), "edited by another program\n");
+    assert_eq!(read(&v, "Note.md"), "edited by another program\n", "the file itself is for the caller's reset to change");
+}
+
+// spec: SYNC-126
+#[test]
+fn a_sync_waits_for_the_lock_of_the_git_folder_and_says_when_the_folder_cannot_hold_one() {
+    let env = Env::new("repo-lock");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "x\n");
+    env.sync(&a);
+    let lock_path = a.join(".git").join("shale-sync.lock");
+    assert!(lock_path.exists(), "the first sync made the lock file in the git folder");
+    #[cfg(unix)]
+    let mode = |p: &std::path::Path| std::os::unix::fs::PermissionsExt::mode(&fs::metadata(p).unwrap().permissions());
+    #[cfg(unix)]
+    let before = mode(&a.join(".git"));
+    // another computer (or another program) holds the lock: this sync stops and says why
+    let held = crate::fsutil::try_lock_file_in_place(&lock_path).unwrap().expect("free between syncs");
+    let e = env.try_sync(&a).unwrap_err();
+    assert!(e.contains("Another computer or program is syncing"), "{e}");
+    drop(held);
+    assert!(env.sync(&a).no_lock.is_none());
+    #[cfg(unix)]
+    assert_eq!(mode(&a.join(".git")), before, "the folder others share is left as it is");
+    // a folder that cannot hold a lock: the sync goes on and says so
+    fs::remove_file(&lock_path).unwrap();
+    fs::create_dir(&lock_path).unwrap();
+    let r = env.sync(&a);
+    assert!(r.no_lock.is_some() && r.summary().contains("no lock in this folder"), "{r:?}");
+}

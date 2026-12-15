@@ -370,19 +370,35 @@ pub fn try_lock_file(path: &Path) -> io::Result<Option<FileLock>> {
 /// held, as the vault lock needs it (CLI-013): the window holds it shared while a vault is open,
 /// a sync takes it exclusive.
 pub fn try_lock_file_as(path: &Path, shared: bool) -> io::Result<Option<FileLock>> {
-    if let Some(dir) = path.parent() {
-        ensure_private_dir(dir)?;
+    lock_at(path, shared, true)
+}
+
+/// [`try_lock_file`] for a lock file in a folder that other people or programs share, such as the `.git` folder of a vault on a
+/// network share: the folder is left exactly as it is (no tightened permissions or access list), and the lock file is made
+/// readable by anyone who may use the folder, so that every computer and user that syncs the vault meets the same lock (SYNC-126).
+/// An error means this folder cannot hold a lock (a file system without locking, no right to write).
+pub fn try_lock_file_in_place(path: &Path) -> io::Result<Option<FileLock>> {
+    lock_at(path, false, false)
+}
+
+fn lock_at(path: &Path, shared: bool, private: bool) -> io::Result<Option<FileLock>> {
+    if private {
+        if let Some(dir) = path.parent() {
+            ensure_private_dir(dir)?;
+        }
     }
     let mut o = OpenOptions::new();
     o.create(true).read(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        o.mode(PRIVATE_MODE);
+        o.mode(if private { PRIVATE_MODE } else { 0o666 });
     }
     let f = o.open(path).map_err(|e| named(path, e))?;
     #[cfg(windows)]
-    winacl::restrict_to_owner(path, false).map_err(|e| named(path, e))?;
+    if private {
+        winacl::restrict_to_owner(path, false).map_err(|e| named(path, e))?;
+    }
     match if shared { f.try_lock_shared() } else { f.try_lock() } {
         Ok(()) => Ok(Some(FileLock { file: std::sync::Arc::new(f) })),
         Err(fs::TryLockError::WouldBlock) => Ok(None),

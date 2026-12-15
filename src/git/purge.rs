@@ -905,6 +905,8 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
             _ => usize::MAX,
         };
         if local_commits == 0 {
+            // SYNC-126: what another program wrote since the commit above is kept as a copy; the reset puts the commit's text over it
+            adopted.kept.extend(super::incoming::keep_edited(&repo.git, &repo.vault, &opts.stamp)?);
             repo.ok(&os(&["reset", "--hard", "--quiet", theirs]))?;
         } else if let Some(b) = before.filter(|_| local_commits != usize::MAX) {
             let mut a = ident.clone();
