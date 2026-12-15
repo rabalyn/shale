@@ -1253,6 +1253,10 @@ fn xwiki_003_a_history_entry_that_does_not_parse_explains_nothing_and_is_never_l
         let history = [rev("1.1", "XWiki.me"), rev(odd, "XWiki.colleague"), rev("2.1", "XWiki.me")];
         assert!(!explained_by_us("1.1", Some(&history[..]), 3, Some("XWiki.me")), "{odd:?}");
     }
+    // more versions than Shale made operations are not explained, also when all of them name Shale's own user: the person edited the page in the browser
+    // with the same account, or the server makes more versions than one for an upload; the next push refuses the page, it never overwrites it
+    let one_more = [rev("1.1", "XWiki.me"), rev("2.1", "XWiki.me"), rev("2.2", "XWiki.me")];
+    assert!(!explained_by_us("1.1", Some(&one_more[..]), 1, Some("XWiki.me")) && explained_by_us("1.1", Some(&one_more[..]), 2, Some("XWiki.me")));
     assert!(!explained_by_us("1.1", None, 1, Some("XWiki.me")) && !explained_by_us("1.1", Some(&ours[..]), 1, None));
 }
 

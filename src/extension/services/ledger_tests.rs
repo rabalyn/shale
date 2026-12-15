@@ -119,7 +119,7 @@ fn ext_289_the_entry_of_a_note_in_several_parts_stays_until_the_last_part_is_wri
     ledger.accept(&k).unwrap();
     ledger.accept(&k).unwrap();
     ledger.settle(&k, true);
-    assert_eq!(ledger.entries(), [k.clone()], "one part is written, one waits");
+    assert_eq!(ledger.entries(), std::slice::from_ref(&k), "one part is written, one waits");
     ledger.settle(&k, true);
     assert!(ledger.entries().is_empty());
     // the first part is refused, the second written: the entry stays
@@ -127,14 +127,14 @@ fn ext_289_the_entry_of_a_note_in_several_parts_stays_until_the_last_part_is_wri
     ledger.accept(&k).unwrap();
     ledger.settle(&k, false);
     ledger.settle(&k, true);
-    assert_eq!(ledger.entries(), [k.clone()], "a refused part keeps the entry whatever else is written");
+    assert_eq!(ledger.entries(), std::slice::from_ref(&k), "a refused part keeps the entry whatever else is written");
     // part 1 is accepted and refused (settled) before part 2 is even proposed: part 2 does not wipe the refusal, and its write does not drop the entry
     let ledger = Ledger::open(&ledger_path(&dir));
     ledger.accept(&k).unwrap();
     ledger.settle(&k, false);
     ledger.accept(&k).unwrap();
     ledger.settle(&k, true);
-    assert_eq!(ledger.entries(), [k.clone()], "part 1 is missing");
+    assert_eq!(ledger.entries(), std::slice::from_ref(&k), "part 1 is missing");
     // the next run names it, proposes all again and all are written: now it goes
     assert_eq!(names(&ledger.begin_run("Work")), ["/1"]);
     ledger.accept(&k).unwrap();
