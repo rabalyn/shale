@@ -62,6 +62,12 @@ pub struct AddonAccounts {
     pub chat: bool,
 }
 
+/// Whether a run ended cleanly (EXT-289): it ended well and had no more pages (the scheduler says `Done` only then), was not cancelled, had no error and
+/// no item that failed.
+fn run_was_clean(done: &Done) -> bool {
+    done.outcome == Outcome::Done && done.counts.as_ref().is_none_or(|c| c.failed == 0)
+}
+
 /// Whether a manifest describes accounts: a schema or a credential (an add-on without either has none to draw).
 fn has_accounts(m: &Manifest) -> bool {
     m.account_schema.is_some() || m.credential.is_some()
@@ -229,6 +235,12 @@ impl AddonsApp {
     /// Notes were written since the last call and nothing covered waits any more: the window asks for the background scan of the vault (EXT-118).
     pub fn take_batch_done(&mut self) -> bool {
         std::mem::take(&mut self.batch_done)
+    }
+
+    /// What the person is to be told about the ledgers of the add-ons' accepted notes (a damaged one that was set aside, one that cannot be
+    /// read), once (EXT-289).
+    pub fn take_ledger_notices(&mut self) -> Vec<String> {
+        self.hosts.values().flat_map(|r| r.services.take_notices()).collect()
     }
 
     /// An add-on wrote a value of its per-vault state since the last call: the window reads the vault's settings again, so it does
@@ -484,7 +496,13 @@ impl AddonsApp {
         let running = self.hosts.get(id).ok_or("the add-on did not start")?;
         running.services.bind(Some(vault), &addons_folder);
         let requester = running.host.requester();
-        let target = Target { confirmed, manual, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
+        // the proposals the host accepted and has not written (EXT-289): named to the run; never while a run of the account is going, whose
+        // own list this would replace
+        if self.scheduler.is_running(id, account) {
+            return Err("a sync of this account is running already".to_string());
+        }
+        let pending = running.services.pending(account);
+        let target = Target { confirmed, manual, pending, ..target_of(vault, &record, self.env.installer.manifest(id).as_ref(), self.horizons.get(id).copied()) };
         let waker = env.waker.clone();
         self.scheduler.start(requester, id, account, vault, &target, move || waker())
     }
@@ -516,6 +534,11 @@ impl AddonsApp {
         for d in &done {
             if let Some(w) = self.wired.get_mut(&d.addon) {
                 w.end_task(&super::scheduler::cancel_key(&d.account));
+            }
+            // the entries of the ledger that the run was told to propose again and did not are dropped after a clean run only: one that ended well, with no
+            // more pages and no failed item, and an add-on that negotiated `sync-pending` and so was told them (EXT-289)
+            if let Some(r) = self.hosts.get(&d.addon) {
+                r.services.run_ended(&d.account, run_was_clean(d) && r.host.negotiated().is_some_and(|n| n.has(shale_source_protocol::feature::SYNC_PENDING)));
             }
         }
         // a run that ended (no failure, no cancel, no question) is followed by the matching of its add-on's contacts (EXT-115)

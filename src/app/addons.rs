@@ -106,6 +106,10 @@ impl ShaleApp {
         self.addons_app.set_tree(&self.sync.tree);
         self.addons_app.set_paused(self.sources_blocked().is_some());
         self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
+        // the ledger of accepted notes was damaged or cannot be read (EXT-289): the person is told
+        for notice in self.addons_app.take_ledger_notices() {
+            self.toast(notice);
+        }
         self.addons_claims(false);
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);

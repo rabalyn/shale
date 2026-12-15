@@ -13,6 +13,7 @@
 //! in the queue for the next writer of the same vault and is dropped with the queue otherwise.
 
 use super::folders::AccountFolders;
+use super::ledger::{Key, Ledger};
 use super::propose::{Grant, Outcome};
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::find::Index;
@@ -173,6 +174,8 @@ pub struct Snapshot {
     pub tree: TreeLock,
     /// Where the downloads of a note wait for the lock: outside the vault, next to the spool.
     pub scratch: PathBuf,
+    /// The proposals accepted and not written yet (EXT-289): a note that was written leaves it, a refused one stays.
+    pub ledger: Option<Arc<Ledger>>,
 }
 
 /// The thread that writes the layout notes of one add-on in one vault; dropping it stops the thread after the note it is writing.
@@ -245,6 +248,10 @@ fn run(shared: &Shared, snap: &Snapshot, epoch: u64) {
         }
         let id = p.id.clone();
         let finished = crate::jobs::catch(|| write_one(shared, snap, epoch, &grant, &mut indexes.by_family, &p)).unwrap_or_else(|why| Finished { outcome: Outcome::Refused { id, why }, text: None });
+        // the note is written (or was as it should be, or is frozen): its entry leaves the ledger; a refusal, whatever the reason, leaves it (EXT-289)
+        if let Some(ledger) = &snap.ledger {
+            ledger.settle(&Key::of(&p), matches!(finished.outcome, Outcome::Layout { .. } | Outcome::Written { .. }));
+        }
         let mut q = lock(&shared.q);
         q.done.push_back(finished);
         q.finished += 1;
