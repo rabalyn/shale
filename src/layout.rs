@@ -784,7 +784,7 @@ impl ShaleApp {
             let close_resp = crate::clickable::pointer(close_resp);
             self.tabbar.tab_rects.push((r, cr));
             crate::script::hint(ui.ctx(), &format!("Tab {}", i + 1), r);
-            let failed = self.tabbar.tabs[i].view.path().map(|p| self.notes.get(p).map(|d| d.save_error.is_some()).unwrap_or(false) || self.drawings.get(p).map(|d| d.save_error.is_some()).unwrap_or(false)).unwrap_or(false);
+            let failed = self.tabbar.tabs[i].view.path().is_some_and(|p| self.save_failed_at(p));
             if failed && dirty && !close_resp.hovered() {
                 // not saved, and the save failed: a red mark instead of the grey dot (DATA-009)
                 child.painter().circle_filled(cr.center(), 4.5, theme::palette().link_missing);

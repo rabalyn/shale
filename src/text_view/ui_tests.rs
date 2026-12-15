@@ -680,3 +680,70 @@ fn edit_315_the_paragraphs_of_a_long_text_stay_in_the_cache_of_egui_between_keys
     let kept = w.hl.ctx().fonts(|f| f.num_galleys_in_cache());
     assert!(kept >= 5_000, "{kept} paragraphs of the text are in the cache of egui after idle frames");
 }
+
+/// Whether a circle of this radius and colour was painted.
+fn has_circle(out: &egui::FullOutput, radius: f32, fill: egui::Color32) -> bool {
+    fn walk(s: &egui::Shape, radius: f32, fill: egui::Color32) -> bool {
+        match s {
+            egui::Shape::Circle(c) => c.radius == radius && c.fill == fill,
+            egui::Shape::Vec(v) => v.iter().any(|s| walk(s, radius, fill)),
+            _ => false,
+        }
+    }
+    out.shapes.iter().any(|c| walk(&c.shape, radius, fill))
+}
+
+// spec: DATA-009, EDIT-315
+#[test]
+fn data_009_a_text_file_that_could_not_be_saved_has_a_red_dot_on_its_tab_and_not_saved_in_the_status_bar_until_it_is_saved_as_utf8() {
+    let mut w = W::new("red-dot", "# Host\n");
+    w.open_text("latin.txt");
+    let red = crate::theme::palette().link_missing;
+    // a character that Windows-1252 cannot hold: the save key writes nothing and says why
+    w.append("latin.txt", "\u{141}");
+    w.doc("latin.txt").last_edit = crate::scheduler::now() + std::time::Duration::from_secs(3600);
+    w.hl.frame(&mut w.app, vec![key(egui::Key::S, CTRL)]);
+    let out = w.hl.frame(&mut w.app, vec![]);
+    assert_eq!(w.on_disk("latin.txt"), b"caf\xe9\n", "nothing is written");
+    assert!(w.doc("latin.txt").save_error.is_some());
+    assert!(has_circle(&out, 4.5, red), "a red dot on the tab");
+    assert!(w.hl.text.iter().any(|(t, _)| t == "Not saved"), "{:?}", w.hl.text);
+    let button = w.hl.find_label(&mut w.app, "Save as UTF-8");
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    let out = w.hl.frame(&mut w.app, vec![]);
+    assert_eq!(w.on_disk("latin.txt"), "café\n\u{141}".as_bytes(), "saved as UTF-8");
+    assert!(!has_circle(&out, 4.5, red), "the red dot is gone");
+    assert!(!w.hl.text.iter().any(|(t, _)| t == "Not saved"), "{:?}", w.hl.text);
+}
+
+// spec: DATA-009, VAULT-037, EDIT-315
+#[test]
+fn vault_037_the_undo_of_a_text_file_does_not_cross_into_the_same_path_of_another_vault() {
+    let mut w = W::new("undo-vault-a", "# Host\n");
+    let other = test_dir::TestDir::new("text-ui-undo-vault-b");
+    std::fs::write(other.join("plain.txt"), "B text\n").unwrap();
+    w.open_text("plain.txt");
+    w.shows("hello");
+    let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("hello")).unwrap().1 + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("X".into())]);
+    w.hl.frames(&mut w.app, 2);
+    w.hl.frame(&mut w.app, vec![key(egui::Key::S, CTRL)]);
+    w.hl.frames(&mut w.app, 2);
+    assert_eq!(w.on_disk("plain.txt"), b"hello\nX");
+    // the other vault, the same path
+    w.app.open_vault(&other);
+    w.hl.frames(&mut w.app, 3);
+    w.open_text("plain.txt");
+    w.shows("B text");
+    let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("B text")).unwrap().1 + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    for _ in 0..4 {
+        w.hl.frame(&mut w.app, vec![key(egui::Key::Z, CTRL)]);
+    }
+    w.hl.frames(&mut w.app, 2);
+    let doc = w.doc("plain.txt");
+    assert_eq!(doc.text, "B text\n", "the undo of the first vault did not reach this one");
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(std::fs::read(other.join("plain.txt")).unwrap(), b"B text\n", "and its file is as it was");
+}

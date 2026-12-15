@@ -92,7 +92,7 @@ fn vault_037_leaving_a_vault_drops_the_text_buffers_with_it() {
     assert!(app.text_tabs.is_empty(), "no buffer of the first vault is left in the second");
 }
 
-// spec: DATA-009, VAULT-036, EDIT-315
+// spec: DATA-009, VAULT-036, VAULT-037, EDIT-315
 #[test]
 fn data_009_closing_the_vault_is_refused_for_a_text_buffer_that_could_not_be_saved_by_the_button_and_by_close_vault() {
     let (mut app, d) = app_in("close", &[("T.txt", LATIN)]);

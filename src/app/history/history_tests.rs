@@ -1097,7 +1097,7 @@ fn the_flushes_of_keeping_a_conflict_copy_and_of_restoring_a_template_hold_the_t
     assert_eq!(kept, [(PathBuf::from("One.txt"), true), (PathBuf::from("Two.txt"), true)]);
 }
 
-// spec: SYNC-033, DATA-008, EDIT-315
+// spec: SYNC-033, SYNC-034, DATA-008, EDIT-315
 #[test]
 fn a_note_converted_to_utf8_is_kept_in_the_history_like_any_save() {
     use crate::encoding::Charset::Windows1252;

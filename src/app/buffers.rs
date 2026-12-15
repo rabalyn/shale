@@ -58,6 +58,15 @@ impl ShaleApp {
         })
     }
 
+    /// Did the last save of a buffer at `p` fail (the tab shows a red mark, DATA-009)?
+    pub(crate) fn save_failed_at(&self, p: &Path) -> bool {
+        BufferKind::ALL.iter().any(|k| match k {
+            BufferKind::Note => self.notes.get(p).is_some_and(|d| d.save_error.is_some()),
+            BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.save_error.is_some()),
+            BufferKind::Text => self.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.save_error.is_some()),
+        })
+    }
+
     /// Save the buffer of `kind` at `rel` now.
     fn save_buffer(&mut self, kind: BufferKind, rel: &Path) {
         match kind {
