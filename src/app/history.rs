@@ -134,6 +134,8 @@ pub struct HistoryState {
     thin: Option<ThinJob>,
     /// No thinning before this time (unix seconds).
     thin_next: u64,
+    /// The last try of the thinning found the vault's files in use: the next one waits until they are free (SYNC-070).
+    thin_busy: bool,
     queries: VecDeque<Query>,
     query: Option<QueryJob>,
     /// The vault the first snapshot was asked for.
@@ -287,6 +289,7 @@ impl ShaleApp {
             self.history.queue.clear();
             self.history.queries.clear();
             self.history.thin_next = now + THIN_DELAY;
+            self.history.thin_busy = false;
             // a new local history starts with the vault as it is (SYNC-044)
             self.history.queue.push_back(Queued { req: Request::new(Reason::Initial, vec![]), then: None, scheduled: false });
         }
@@ -312,7 +315,9 @@ impl ShaleApp {
                 self.history_start_snapshot(ctx, root.clone(), q);
             }
         }
-        if self.history.job.is_none() && self.history.thin.is_none() && self.history.queue.is_empty() && self.history.query.is_none() && !sync_busy && now >= self.history.thin_next {
+        // a try waits for the tree and wakes the window at its end: not again and again for as long as something holds the tree (PERF-027)
+        let tree_busy = self.history.thin_busy && self.sync.tree.is_held();
+        if self.history.job.is_none() && self.history.thin.is_none() && self.history.queue.is_empty() && self.history.query.is_none() && !sync_busy && !tree_busy && now >= self.history.thin_next {
             self.history_start_thin(ctx, root, now);
         }
         if let Some(secs) = self.history.sched.next_in(now, &self.cfg.history) {
@@ -430,7 +435,7 @@ impl ShaleApp {
         }
     }
 
-    /// A thinning ended (SYNC-070): the next one is a day away, a busy one is tried again soon; the
+    /// A thinning ended (SYNC-070): the next one is a day away, a busy one is tried again soon after the tree is free; the
     /// versions the panel shows may have other commit ids now.
     fn history_thin_done(&mut self, job: ThinJob, r: Result<thin::Outcome, String>, now: u64) {
         let same_vault = self.vault.as_ref().map(|v| v.root.as_path()) == Some(job.vault.as_path());
@@ -438,6 +443,7 @@ impl ShaleApp {
             return;
         }
         self.history.thin_next = now + thin::INTERVAL_SECS;
+        self.history.thin_busy = matches!(r, Ok(thin::Outcome::Busy(_)));
         match r {
             Ok(thin::Outcome::Busy(why)) => {
                 tracing::info!("thinning later: {why}");
