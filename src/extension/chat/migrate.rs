@@ -4,7 +4,7 @@
 //!   open would fork them) to `<data>/shale/addons/matrix/<id>/`, and only for an account no client of which is open (`is_open`); the account's id stays, so
 //!   the keyring names and the folder name stay what they were;
 //! * the list of accounts, `accounts.json`, is carried over **into the add-on's own `accounts.json`** (the helper opens only accounts that are in its list,
-//!   EXT-179), record by record, for the accounts whose move worked; `clients.json` (the OAuth client ids, no secret) moves with it when the add-on has none;
+//!   EXT-179), record by record, for the accounts whose move worked; `clients.json` (the OAuth client ids, no secret) moves when the add-on has none, **in every run** (#1370: also when the old list is empty by now or gone, and a failure is a `problems` entry of the report, not a lost report);
 //! * the keyring entries move to the add-on layer, `shale-addon/matrix/<id>/{tokens,store-key}` (EXT-049, EXT-171): read from the names of the first built-in
 //!   client (`shale-addon/shale`, account `matrix:<id>`, then `shale-matrix`), written under the new name, read back, and only then cleared.
 //!
@@ -137,10 +137,17 @@ pub fn enable_once(cfg: &mut crate::config::Config, data: &Path, available: bool
 
 /// Runs the move under `data` (`userdirs::data_dir()`); `is_open(id)` says whether a client of the account is open now.
 pub fn run(data: &Path, is_open: &dyn Fn(&str) -> bool, approvals: &dyn Approvals) -> Result<Report, String> {
+    run_with(data, is_open, approvals, &crate::fsutil::rename_noreplace)
+}
+
+/// [`run`] with the rename of `clients.json` given (a test makes it fail once).
+fn run_with(data: &Path, is_open: &dyn Fn(&str) -> bool, approvals: &dyn Approvals, rename_file: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Result<Report, String> {
     let (old, new) = (old_root(data), new_root(data));
     let old_records = read_list(&old.join("accounts.json"))?;
     let mut report = Report::default();
     if old_records.is_empty() {
+        // (the client ids may be left behind by a run that failed to move them, when the list is empty by now)
+        move_clients(&old, &new, rename_file, &mut report.problems);
         return Ok(report);
     }
     crate::fsutil::ensure_private_dir(&new).map_err(|e| format!("the folder of the add-on cannot be made: {e}"))?;
@@ -173,13 +180,22 @@ pub fn run(data: &Path, is_open: &dyn Fn(&str) -> bool, approvals: &dyn Approval
         } else {
             write_list(&old.join("accounts.json"), &remaining)?;
         }
-        // the OAuth client ids are public and belong to no account: they follow when the add-on has none
-        let (from, to) = (old.join("clients.json"), new.join("clients.json"));
-        if from.is_file() && !to.exists() {
-            crate::fsutil::rename_noreplace(&from, &to).map_err(|e| format!("clients.json cannot be moved: {e}"))?;
-        }
     }
+    move_clients(&old, &new, rename_file, &mut report.problems);
     Ok(report)
+}
+
+/// The OAuth client ids are public and belong to no account: they follow when the add-on has none, in every run (also when no account moves in this one,
+/// #1370). A failure is a problem of the report and hides nothing of what moved; nothing to move makes no folder.
+fn move_clients(old: &Path, new: &Path, rename_file: &dyn Fn(&Path, &Path) -> std::io::Result<()>, problems: &mut Vec<String>) {
+    let (from, to) = (old.join("clients.json"), new.join("clients.json"));
+    if !from.is_file() || to.exists() {
+        return;
+    }
+    let moved = crate::fsutil::ensure_private_dir(new).and_then(|()| rename_file(&from, &to));
+    if let Err(e) = moved {
+        problems.push(format!("clients.json cannot be moved: {e}"));
+    }
 }
 
 /// The answers about redirects of account `id`: under the new key first, off the old key after.
@@ -443,5 +459,37 @@ mod tests {
         let none = TestDir::new("migrate-matrix-enable-missing");
         let mut cfg = available_cfg(&[]);
         assert!(enable_once(&mut cfg, &none, true) && is_done(&cfg));
+    }
+
+    // spec: EXT-174
+    #[test]
+    fn ext_174_a_client_list_that_could_not_move_with_the_accounts_moves_in_a_later_run_and_nothing_to_move_makes_no_folder() {
+        let data = TestDir::new("migrate-matrix-clients");
+        old_install(&data, &["cli1"]);
+        let failed = std::cell::Cell::new(false);
+        let fail_once = |from: &Path, to: &Path| {
+            if failed.replace(true) {
+                crate::fsutil::rename_noreplace(from, to)
+            } else {
+                Err(std::io::Error::other("the first rename fails"))
+            }
+        };
+        let report = run_with(&data, &|_| false, &Memory::default(), &fail_once).unwrap();
+        assert_eq!(report.moved, ["cli1"], "the accounts are in the report");
+        assert_eq!(report.problems.len(), 1);
+        assert!(report.problems[0].contains("clients.json") && report.problems[0].contains("first rename fails"), "{:?}", report.problems);
+        let (from, to) = (old_root(&data).join("clients.json"), new_root(&data).join("clients.json"));
+        assert!(from.is_file() && !to.exists());
+        // the old list is gone by now: the next run still moves the file
+        assert!(!old_root(&data).join("accounts.json").exists());
+        let report = run_with(&data, &|_| false, &Memory::default(), &fail_once).unwrap();
+        assert!(report.moved.is_empty() && report.problems.is_empty(), "{report:?}");
+        assert!(!from.exists() && to.is_file());
+        // nothing left to move: no change, and a profile without any old file makes no folder
+        assert_eq!(run(&data, &|_| false, &Memory::default()).unwrap(), Report::default());
+        let none = TestDir::new("migrate-matrix-clients-none");
+        assert_eq!(run(&none, &|_| false, &Memory::default()).unwrap(), Report::default());
+        assert!(!new_root(&none).exists());
+        super::super::session::clear(ADDON, "cli1");
     }
 }
