@@ -529,11 +529,10 @@ fn data_024_a_read_only_file_is_refused_by_every_function_that_replaces_and_noth
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let mut perms = fs::metadata(&p).unwrap().permissions();
-        perms.set_readonly(false);
-        fs::set_permissions(&p, perms).unwrap();
+        // SAFETY: the buffer is a NUL-terminated UTF-16 string that outlives the call (FILE_ATTRIBUTE_NORMAL clears the read-only mark).
+        assert_ne!(unsafe { windows_sys::Win32::Storage::FileSystem::SetFileAttributesW(win32_path(&p).as_ptr(), 0x80) }, 0);
     }
     write_atomic(&p, NEW).unwrap();
 }
