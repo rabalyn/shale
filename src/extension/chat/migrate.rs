@@ -14,7 +14,8 @@
 //!
 //! * **the add-on is switched on** (#1359, like EXT-196 and EXT-108): a profile that had Matrix accounts, in the old list or in the add-on's, gets `matrix` in
 //!   `enabled_addons` ([`enable_once`]), because the chat worked before and must work after. It is written **once**: `addons.matrix.migrated` records that the
-//!   step ran, so a person who switches the add-on off later is not overruled at the next start. Shale keeps no other record of a switch-off (the id just leaves
+//!   step ran (not when an account list cannot be read or is damaged and the other shows none: that start changes nothing and sets no mark, so the next one asks
+//!   again; a list that is missing is "no accounts"), so a person who switches the add-on off later is not overruled at the next start. Shale keeps no other record of a switch-off (the id just leaves
 //!   `enabled_addons`), so the mark is also what makes the repair for profiles moved by an earlier build safe: that build left `matrix` out and set no mark, so the
 //!   first start with this one enables it (when accounts are there) and sets the mark, and every later start leaves the list alone.
 //!
@@ -111,13 +112,19 @@ pub fn is_done(cfg: &crate::config::Config) -> bool {
 }
 
 /// Switches the Matrix add-on on, once (#1359): when the person had Matrix accounts (in the old list `<data>/shale/matrix/accounts.json` or in the add-on's own),
-/// `matrix` goes into `enabled_addons`. Either way the mark `addons.matrix.migrated` is set, so a later switch-off stays (see the module). `available`: the
-/// add-on is installed; without it nothing happens and the step waits. Whether the settings changed.
+/// `matrix` goes into `enabled_addons`. Either way the mark `addons.matrix.migrated` is set, so a later switch-off stays (see the module), **except** when a list
+/// cannot be read or is damaged and the other shows no accounts: then nothing changes, no mark is set (`false`) and the next start tries again. A list that is not
+/// there is "no accounts". `available`: the add-on is installed; without it nothing happens and the step waits. Whether the settings changed.
 pub fn enable_once(cfg: &mut crate::config::Config, data: &Path, available: bool) -> bool {
     if !available || is_done(cfg) {
         return false;
     }
-    let had_accounts = [old_root(data), new_root(data)].iter().any(|root| read_list(&root.join("accounts.json")).is_ok_and(|l| !l.is_empty()));
+    let lists = [old_root(data), new_root(data)].map(|root| read_list(&root.join("accounts.json")));
+    let had_accounts = lists.iter().any(|l| l.as_ref().is_ok_and(|l| !l.is_empty()));
+    // a list that cannot be read or is damaged is not "no accounts": with nothing else to go by, nothing changes and no mark is set, so the next start asks again
+    if !had_accounts && lists.iter().any(Result::is_err) {
+        return false;
+    }
     if had_accounts && !cfg.enabled_addons.iter().any(|e| e == ADDON) {
         cfg.enabled_addons.push(ADDON.to_string());
         cfg.enabled_addons.sort();
@@ -405,5 +412,36 @@ mod tests {
         // the mark survives the settings file
         let again: crate::config::Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
         assert!(is_done(&again));
+    }
+
+    // spec: EXT-174
+    #[test]
+    fn ext_174_a_damaged_account_list_sets_no_mark_and_the_next_start_with_a_repaired_one_enables_the_add_on() {
+        let data = TestDir::new("migrate-matrix-enable-damaged");
+        std::fs::create_dir_all(old_root(&data)).unwrap();
+        let list = old_root(&data).join("accounts.json");
+        std::fs::write(&list, b"not json").unwrap();
+        let mut cfg = available_cfg(&["zammad"]);
+        assert!(!enable_once(&mut cfg, &data, true), "nothing is decided while the list is damaged");
+        assert!(!is_done(&cfg) && cfg.enabled_addons == ["zammad"] && !cfg.addons.contains_key(ADDON));
+        // the list is repaired: the next call enables the add-on and sets the mark
+        write_list(&list, &[record("dam1")]).unwrap();
+        assert!(enable_once(&mut cfg, &data, true));
+        assert_eq!(cfg.enabled_addons, ["matrix", "zammad"]);
+        assert!(is_done(&cfg));
+        // a damaged old list next to accounts in the add-on's own list: the accounts decide
+        let both = TestDir::new("migrate-matrix-enable-damaged-both");
+        std::fs::create_dir_all(old_root(&both)).unwrap();
+        std::fs::write(old_root(&both).join("accounts.json"), b"{").unwrap();
+        std::fs::create_dir_all(new_root(&both)).unwrap();
+        write_list(&new_root(&both).join("accounts.json"), &[record("dam2")]).unwrap();
+        let mut cfg = available_cfg(&[]);
+        assert!(enable_once(&mut cfg, &both, true));
+        assert_eq!(cfg.enabled_addons, ["matrix"]);
+        assert!(is_done(&cfg));
+        // a list that is not there is "no accounts": the mark is set
+        let none = TestDir::new("migrate-matrix-enable-missing");
+        let mut cfg = available_cfg(&[]);
+        assert!(enable_once(&mut cfg, &none, true) && is_done(&cfg));
     }
 }
