@@ -43,7 +43,7 @@ fn note_path(git: &Git, vault: &Path) -> Result<PathBuf, String> {
 pub(super) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)]) -> Result<(), String> {
     let path = note_path(git, vault)?;
     let bytes = serde_json::to_vec(&Note { ours: ours.into(), theirs: theirs.into(), kept: kept.to_vec() }).map_err(|e| e.to_string())?;
-    crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display())).or(Ok(()))
+    crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
 /// The merge is committed or undone.
