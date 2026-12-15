@@ -154,7 +154,7 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
     }
     for _ in 0..10_000 {
         // two names that differ in case are one file on Windows and macOS: they are numbered here on every system, so a vault gives the same names everywhere
-        let free = crate::vault_check::free_name(&portable, false, |n| name_taken(&abs, n));
+        let free = layout::free_name_with(&portable, false, |n| name_taken(&abs, n));
         match crate::fsutil::create_new(&abs.join(&free), data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => {
@@ -165,6 +165,11 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
         }
     }
     Err(io::Error::other("no free name for the file"))
+}
+
+/// The numbering of the vault for a name that is taken by a rule of the caller (`save_again`).
+pub(super) fn free_name_with(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    layout::free_name_with(name, false, taken)
 }
 
 /// The folder `dir` (vault-relative) of an item's files, made when needed: its path is checked first, never through a link (SEC-047).

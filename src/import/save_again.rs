@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// Returns the vault-relative path.
 pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], used: &mut Vec<String>) -> io::Result<PathBuf> {
     let abs = addon::files_folder(root, dir)?;
-    let free = crate::vault_check::free_name(&addon::portable_of(name), false, |n| used.iter().any(|u| u.to_lowercase() == n.to_lowercase()));
+    let free = addon::free_name_with(&addon::portable_of(name), |n| used.iter().any(|u| u.to_lowercase() == n.to_lowercase()));
     used.push(free.clone());
     let rel = dir.join(&free);
     let file = abs.join(&free);
