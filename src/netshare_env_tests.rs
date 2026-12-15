@@ -169,7 +169,7 @@ fn check_server_writes(label: &str, root: &Path) {
     assert_server_holds(label, root, &w.0, expect, "40 new files, a copy and a new note");
 }
 
-/// DATA-013 (#1424): a move of an existing file (a user rename, a case-only rename) leaves the whole text at the new name on the server and
+/// DATA-013 (#1424): a move of an existing file or folder (a user rename, a case-only rename) leaves the whole text at the new name on the server and
 /// nothing at the old one, for a note saved just before and for notes that settled a few seconds ago.
 fn check_server_moves(label: &str, root: &Path) {
     let w = Work::new(root, "server-moves");
@@ -200,6 +200,16 @@ fn check_server_moves(label: &str, root: &Path) {
     expect.push(("src.md".to_string(), b"mine".to_vec()));
     expect.push(("taken.md".to_string(), b"theirs".to_vec()));
     assert_server_holds(label, root, &w.0, expect, "30 moves, a case-only rename and a refused move");
+    // folders moved right after their notes were saved: every note arrives in the new folder (a folder is read before it is renamed)
+    for k in 0..10 {
+        fs::create_dir(w.0.join(format!("f{k}"))).unwrap();
+        for i in 0..3 {
+            fsutil::create_new(&w.0.join(format!("f{k}/n{i}.md")), note(k * 3 + i).as_bytes()).unwrap();
+        }
+        fsutil::rename_noreplace(&w.0.join(format!("f{k}")), &w.0.join(format!("g{k}"))).unwrap();
+        let notes = (0..3).map(|i| (format!("n{i}.md"), note(k * 3 + i).into_bytes())).collect();
+        assert_server_holds(label, root, &w.0.join(format!("g{k}")), notes, "a folder moved right after its notes were saved");
+    }
 }
 
 /// NET-002: a change made by another program, inside one timestamp tick, is seen by the next scan.

@@ -595,14 +595,65 @@ fn swap_name(path: &Path) -> io::Result<PathBuf> {
 /// ([`rename_noreplace_reserving`]).
 fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    if fs::symlink_metadata(from).map(|m| m.is_file()).unwrap_or(false) {
-        match hit!(Link).and_then(|_| fs::hard_link(from, to)) {
-            Ok(()) => return fs::remove_file(from),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
-            Err(_) => return move_by_copy(from, to),
+    {
+        let kind = fs::symlink_metadata(from);
+        if kind.as_ref().map(|m| m.is_file()).unwrap_or(false) {
+            match hit!(Link).and_then(|_| fs::hard_link(from, to)) {
+                // both names stay when the old one cannot be removed: nothing is lost, and the error says so
+                Ok(()) => return fs::remove_file(from).map_err(|e| both_stay(from, to, &e)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+                Err(_) => return move_by_copy(from, to),
+            }
+        }
+        if kind.as_ref().map(|m| m.is_dir()).unwrap_or(false) {
+            // a file that rclone is still uploading is lost or split by a rename of its folder (#1424): every recent file below is read first
+            settle_folder(from, 0)?;
+            return rename_noreplace_reserving(from, to).map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    e
+                } else {
+                    io::Error::new(e.kind(), format!("the folder “{}” could not be moved to “{}” ({e}): nothing was removed, its notes are in one of the two folders or split between them", from.display(), to.display()))
+                }
+            });
         }
     }
     rename_noreplace_reserving(from, to)
+}
+
+/// The error of a move after which **both** names may hold the file: the removal of the old name failed or could not be seen, and a connection
+/// that broke may have done it. Never `AlreadyExists` (a caller would take the next free name and move again); nothing is removed on this ground.
+#[cfg(unix)]
+fn both_stay(from: &Path, to: &Path, why: &io::Error) -> io::Error {
+    io::Error::other(format!("“{}” was copied to “{}”, but the old one could not be removed or looked at again ({why}): the note may be under both names, nothing was deleted", from.display(), to.display()))
+}
+
+/// How deep [`settle_folder`] goes below the folder; a deeper tree fails the move before anything was changed.
+#[cfg(unix)]
+const SETTLE_DEPTH: usize = 200;
+
+/// Read every regular file below the folder `dir` whose modification time is within the last day or in the future, streamed, never through a
+/// link (`O_NOFOLLOW`), folder after folder with a bounded depth, before the folder is renamed on a file system with no rename that never
+/// replaces (#1424): rclone uploads a closed file in the background, and a folder renamed while a file in it is still being uploaded is split
+/// or fails; the first read of a file waits for its upload. A file or folder that cannot be read fails the move **before anything was changed**.
+#[cfg(unix)]
+fn settle_folder(dir: &Path, depth: usize) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if depth > SETTLE_DEPTH {
+        return Err(named(dir, io::Error::other("the folder is too deep to be looked at before it is moved")));
+    }
+    let recent = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 3600);
+    for entry in fs::read_dir(dir).map_err(|e| named(dir, e))? {
+        let entry = entry.map_err(|e| named(dir, e))?;
+        let (path, kind) = (entry.path(), entry.file_type().map_err(|e| named(dir, e))?);
+        if kind.is_dir() {
+            settle_folder(&path, depth + 1)?;
+        } else if kind.is_file() && entry.metadata().and_then(|m| m.modified()).map_err(|e| named(&path, e))? >= recent {
+            hit!(SettleRead).map_err(|e| named(&path, e))?;
+            let mut f = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path).map_err(|e| named(&path, e))?;
+            io::copy(&mut f, &mut io::sink()).map_err(|e| named(&path, e))?;
+        }
+    }
+    Ok(())
 }
 
 /// Move the file `from` to the new name `to` where the file system has neither `RENAME_NOREPLACE` nor a hard link (an rclone mount, #1424).
@@ -625,14 +676,21 @@ fn move_by_copy(from: &Path, to: &Path) -> io::Result<()> {
         _ => return Err(io::Error::other("the file changed while it was moved")),
     }
     let mut f = OpenOptions::new().write(true).create_new(true).mode(PRIVATE_MODE).open(to)?;
-    // from here every early return removes the target (the guard); after the source is gone it stays
+    // The target is removed by this guard whenever the move fails **and the source was seen whole and unchanged** (so the target is only a
+    // copy). It is never removed from the moment the old name's removal was tried, nor when the source could not be seen any more: the
+    // target may be the only copy then (a connection that broke may have removed the source on the server).
     let mut own = OwnFile { path: to.to_path_buf(), id: identity(&f.metadata()?), done: false };
     hit!(Write)?;
     io::copy(&mut src, &mut f)?;
     // closed before anything is compared or removed: a file that is still open cannot be removed on some mounts (rclone with `off` or `minimal`)
     drop(src);
-    f.set_permissions(before.permissions())?;
-    f.set_modified(before.modified()?)?;
+    // a file system that cannot set the permissions or the time (FAT-like mounts, gvfs) keeps the creation mode (owner only) and the time of the copy
+    for r in [f.set_permissions(before.permissions()), before.modified().and_then(|t| f.set_modified(t))] {
+        match r {
+            Err(e) if !tolerated(&e) => return Err(e),
+            _ => {}
+        }
+    }
     match hit!(SyncFile).and_then(|_| f.sync_all()) {
         Ok(()) => {}
         Err(e) if is_unsupported(&e) => note_gap(to.parent().unwrap_or(Path::new("")), true),
@@ -640,24 +698,64 @@ fn move_by_copy(from: &Path, to: &Path) -> io::Result<()> {
     }
     drop(f);
     hit!(MoveCompare)?;
-    if !same_bytes(from, to)? {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "the copy differs from the file that was moved"));
+    match same_bytes(from, to) {
+        Cmp::Same => {}
+        Cmp::Differ => return Err(io::Error::new(io::ErrorKind::InvalidData, "the copy differs from the file that was moved")),
+        Cmp::Target(e) => return Err(e),
+        // the source could not be read: it may be gone, and the copy may be the only one
+        Cmp::Source(e) => {
+            own.done = true;
+            return Err(both_stay(from, to, &e));
+        }
     }
     hit!(MoveRecheck)?;
-    let now = fs::symlink_metadata(from)?;
-    if !(now.is_file() && identity(&now) == identity(&before) && now.len() == before.len() && now.modified()? == before.modified()?) {
+    let now = match fs::symlink_metadata(from) {
+        Ok(m) => m,
+        Err(e) => {
+            own.done = true;
+            return Err(both_stay(from, to, &e));
+        }
+    };
+    let same = match (now.modified(), before.modified()) {
+        (Ok(a), Ok(b)) => now.is_file() && identity(&now) == identity(&before) && now.len() == before.len() && a == b,
+        (Err(e), _) | (_, Err(e)) => {
+            own.done = true;
+            return Err(both_stay(from, to, &e));
+        }
+    };
+    if !same {
+        // seen, and changed: the copy is stale, the source is the note
         return Err(io::Error::other("the file changed while it was moved"));
     }
-    hit!(MoveRemove)?;
-    fs::remove_file(from)?;
+    // from here on the copy stays whatever the removal does
     own.done = true;
+    if let Err(e) = hit!(MoveRemove).and_then(|_| fs::remove_file(from)) {
+        return Err(both_stay(from, to, &e));
+    }
     sync_dir(to.parent().unwrap_or(Path::new(".")));
     Ok(())
 }
 
-/// Whether the two files hold the same bytes, read in pieces.
+/// A failure to set permissions or the time that says "this file system cannot" (or refuses it, `EPERM`): the move or the new file goes on.
 #[cfg(unix)]
-fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+fn tolerated(e: &io::Error) -> bool {
+    is_unsupported(e) || e.kind() == io::ErrorKind::PermissionDenied
+}
+
+/// How [`same_bytes`] ended.
+#[cfg(unix)]
+enum Cmp {
+    Same,
+    Differ,
+    /// the source could not be opened or read
+    Source(io::Error),
+    /// the copy could not be opened or read
+    Target(io::Error),
+}
+
+/// Whether the two files hold the same bytes, read in pieces; which of them failed when one cannot be read.
+#[cfg(unix)]
+fn same_bytes(a: &Path, b: &Path) -> Cmp {
     fn fill(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
         let mut n = 0;
         while n < buf.len() {
@@ -668,15 +766,29 @@ fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
         }
         Ok(n)
     }
-    let (mut fa, mut fb) = (File::open(a)?, File::open(b)?);
+    let mut fa = match File::open(a) {
+        Ok(f) => f,
+        Err(e) => return Cmp::Source(e),
+    };
+    let mut fb = match File::open(b) {
+        Ok(f) => f,
+        Err(e) => return Cmp::Target(e),
+    };
     let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
     loop {
-        let (na, nb) = (fill(&mut fa, &mut ba)?, fill(&mut fb, &mut bb)?);
+        let na = match fill(&mut fa, &mut ba) {
+            Ok(n) => n,
+            Err(e) => return Cmp::Source(e),
+        };
+        let nb = match fill(&mut fb, &mut bb) {
+            Ok(n) => n,
+            Err(e) => return Cmp::Target(e),
+        };
         if na != nb || ba[..na] != bb[..nb] {
-            return Ok(false);
+            return Cmp::Differ;
         }
         if na == 0 {
-            return Ok(true);
+            return Cmp::Same;
         }
     }
 }
@@ -1099,7 +1211,12 @@ fn finish_file(mut f: File, at: &Path, spec: &Finish, fill: impl FnOnce(&mut Fil
             (_, Some(p)) => p.clone(),
             (_, None) => fs::Permissions::from_mode(new_file_mode(dir_of(target))),
         };
-        f.set_permissions(want).map_err(|e| named(target, e))?;
+        // a file system that cannot set a mode (FAT-like mounts, gvfs: unsupported, or EPERM) leaves the file as it was made, owner only: never wider
+        if let Err(e) = f.set_permissions(want) {
+            if !tolerated(&e) {
+                return Err(named(target, e));
+            }
+        }
     }
     #[cfg(not(unix))]
     let _ = (perms, keep);

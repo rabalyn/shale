@@ -44,8 +44,11 @@ pub enum Step {
     MoveCompare,
     /// a move by copy: before the source is looked at again (same file, same length, same time as before the copy)
     MoveRecheck,
-    /// a move by copy: before the source is removed
+    /// a move by copy: the removal of the source, from the moment it was tried the copy is never removed (`Fault::Error` is a removal that fails,
+    /// `Fault::RunThenError` one that was done and still answers an error)
     MoveRemove,
+    /// the read of one recent file below a folder before the folder is renamed (#1424)
+    SettleRead,
     /// the question, asked once per folder before a new file is made, whether its file system has a rename that never replaces or a hard link
     /// (`Fault::Unsupported`: it has neither, and the file is made in place, #1423)
     ProbeNoReplace,

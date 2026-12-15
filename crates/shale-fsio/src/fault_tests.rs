@@ -622,14 +622,84 @@ fn data_013_a_move_by_copy_never_replaces_and_a_changed_source_or_a_different_co
     assert!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).is_err());
     assert_eq!(fs::read(d.join("from.md")).unwrap(), OLD);
     assert_eq!(names(&d), vec!["from.md"]);
-    // the source cannot be removed: the copy goes, so the move leaves one note, not two
-    // (the break: delete the `own` guard of `move_by_copy`, so a copy stays after a failed move)
+    // the removal of the source fails: it may have been done on the server, so the copy STAYS and the error says so (two notes are harmless,
+    // none is a loss); never `AlreadyExists`, which a caller would answer with the next free name and a second move
+    // (the break: set `own.done = true` after the removal instead of before it)
     refuse_next();
     fault::also(Step::MoveRemove, 0, Fault::Error);
-    assert!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).is_err());
-    assert_eq!(fs::read(d.join("from.md")).unwrap(), OLD);
-    assert_eq!(names(&d), vec!["from.md"]);
+    let e = rename_noreplace(&d.join("from.md"), &d.join("to.md")).unwrap_err();
+    assert_ne!(e.kind(), io::ErrorKind::AlreadyExists);
+    assert!(e.to_string().contains("under both names"), "{e}");
+    assert_eq!((fs::read(d.join("from.md")).unwrap(), fs::read(d.join("to.md")).unwrap()), (OLD.to_vec(), OLD.to_vec()));
+    assert_eq!(names(&d), vec!["from.md", "to.md"]);
     drop(armed);
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_source_that_was_removed_on_the_server_or_cannot_be_seen_any_more_never_costs_the_copy() {
+    // the removal was done (a broken connection answers an error after the server did it): the copy is the only file, and it stays
+    // (the break: set `own.done = true` after the removal in `move_by_copy`)
+    let (d, armed) = refusing("move-copy-gone");
+    let from = d.join("from.md");
+    fault::also(Step::MoveRemove, 0, Fault::RunThenError(Box::new(move || fs::remove_file(&from).unwrap())));
+    assert!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).is_err());
+    assert_eq!(fs::read(d.join("to.md")).unwrap(), OLD, "the copy is all that is left, whole");
+    assert_eq!(names(&d), vec!["to.md"]);
+    drop(armed);
+    // the source is gone when it is looked at again (the break: `?` instead of `own.done = true; return Err(..)` at the `symlink_metadata` of the recheck)
+    let (d, armed) = refusing("move-copy-gone2");
+    let from = d.join("from.md");
+    fault::also(Step::MoveRecheck, 0, Fault::Run(Box::new(move || fs::remove_file(&from).unwrap())));
+    assert!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).is_err());
+    assert_eq!(fs::read(d.join("to.md")).unwrap(), OLD);
+    drop(armed);
+    // the source cannot be opened for the comparison (the break: remove `own.done = true` from the `Cmp::Source` arm)
+    let (d, armed) = refusing("move-copy-gone3");
+    let from = d.join("from.md");
+    fault::also(Step::MoveCompare, 0, Fault::Run(Box::new(move || fs::remove_file(&from).unwrap())));
+    let e = rename_noreplace(&d.join("from.md"), &d.join("to.md")).unwrap_err();
+    assert!(e.to_string().contains("under both names"), "{e}");
+    assert_eq!(fs::read(d.join("to.md")).unwrap(), OLD);
+    drop(armed);
+    // only a source that was SEEN changed removes the copy (the other test); a mode or time that the file system refuses is no failure
+    assert!(tolerated(&io::Error::from_raw_os_error(libc::EPERM)) && tolerated(&io::Error::from_raw_os_error(libc::ENOTSUP)));
+    assert!(!tolerated(&io::Error::from_raw_os_error(libc::EIO)));
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_folder_is_moved_after_its_recent_files_were_read_and_one_that_cannot_be_read_fails_before_anything_changed() {
+    let d = quiet_dir("folder-settle");
+    fs::create_dir_all(d.join("f/sub")).unwrap();
+    fs::write(d.join("f/new.md"), OLD).unwrap();
+    fs::write(d.join("f/sub/newer.md"), NEW).unwrap();
+    fs::write(d.join("f/old.md"), b"settled long ago").unwrap();
+    File::options().write(true).open(d.join("f/old.md")).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+    std::os::unix::fs::symlink("new.md", d.join("f/link.md")).unwrap();
+    let armed = fault::arm(Step::NoReplace, 0, Fault::Unsupported);
+    rename_noreplace(&d.join("f"), &d.join("g")).unwrap();
+    let steps = fault::seen();
+    drop(armed);
+    // the break: delete the call `settle_folder(from, 0)?` in `rename_noreplace_fallback`; no file is read then
+    assert_eq!(steps.iter().filter(|s| **s == Step::SettleRead).count(), 2, "the two recent files, not the old one and not the link: {steps:?}");
+    assert_eq!(fs::read(d.join("g/sub/newer.md")).unwrap(), NEW);
+    assert_eq!(names(&d), vec!["g"]);
+    // a file that cannot be read: nothing is changed, no placeholder is made
+    let armed = fault::arm(Step::NoReplace, 0, Fault::Unsupported);
+    fault::also(Step::SettleRead, 1, Fault::Error);
+    assert!(rename_noreplace(&d.join("g"), &d.join("h")).is_err());
+    drop(armed);
+    assert_eq!(names(&d), vec!["g"], "the folder stays where it is and no `h` was made");
+    // a rename of the folder that fails after the placeholder: the error says what is where, and nothing that holds something is removed
+    let armed = fault::arm(Step::NoReplace, 0, Fault::Unsupported);
+    fault::also(Step::Reserve, 0, Fault::Error);
+    let e = rename_noreplace(&d.join("g"), &d.join("h")).unwrap_err();
+    drop(armed);
+    assert!(e.to_string().contains("nothing was removed"), "{e}");
+    assert_eq!(fs::read(d.join("g/sub/newer.md")).unwrap(), NEW);
 }
 
 // spec: DATA-013, DATA-021

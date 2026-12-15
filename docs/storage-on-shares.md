@@ -241,8 +241,8 @@ a real Samba server, judging the server's own folder after the upload time and a
 | rclone option | Shale up to 0.9.0 | with these fixes |
 |---|---|---|
 | `--vfs-cache-mode writes` or `full`, **default `--vfs-write-back` (5 s)** or 1 s or more | **safe** (saves, new files, renames, folder moves whole) | safe |
-| `--vfs-write-back 0s` (what our test stack uses) | **not safe**: hidden `.shale-swap-…` files, notes empty or older on the server, renamed notes empty | saves, new files and renames of notes safe; **moving a folder right after saving notes in it can split it** (see below) |
-| `--vfs-cache-mode minimal` or `off` | **not safe**: a checked save leaves the older text, new files are missing | saves, new files and renames of notes safe; folder moves whole in the test |
+| `--vfs-write-back 0s` (what our test stack uses) | **not safe**: hidden `.shale-swap-…` files, notes empty or older on the server, renamed notes empty | saves, new files, renames of notes and folder moves safe (a folder is read before it is moved) |
+| `--vfs-cache-mode minimal` or `off` | **not safe**: a checked save leaves the older text, new files are missing | saves, new files, renames of notes and folder moves safe |
 | a slow link (`--bwlimit`) | as above | safe: the read before the rename waits for the upload |
 
 What changed for you: **a note is read back before it is put in place, a new note is made where it stays, and renaming or moving a note is done by
@@ -250,11 +250,11 @@ copying it** (the copy is compared with the original byte by byte, and the origi
 moving a note copies it.** A 50 MB file took 0.1 to 0.2 s here (a local share on the same machine); over a slow link a move takes as long as sending the
 file. On a normal disk or a kernel network mount a move is still one rename.
 
-What to do: **leave `--vfs-write-back` at rclone's default (5 s) or set it to 1 s or more, and use `--vfs-cache-mode writes` or `full`.** If you use
-`--vfs-write-back 0s`, wait a few seconds after editing notes in a folder before you move or rename that **folder** (measured: 5 folders moved right
-after their notes were saved: 3 rename errors, 2 folders with notes left under the old name; folders that had settled were whole). Whether a
-notice in Shale is wanted is a proposal only: the detection of SYNC-059 already knows `fuse.rclone` and could say "check `--vfs-write-back`" (the
-mount's options are not in the mount table, so Shale could not tell which setting is used).
+What to do: **leave `--vfs-write-back` at rclone's default (5 s) or set it to 1 s or more, and use `--vfs-cache-mode writes` or `full`**; that was
+safe before these fixes and stays the safest setting. Moving a folder on such a mount first reads the recently changed files in it (up to a day
+old), so it takes as long as reading them; without that read, 20 folders written just before the move failed or blocked with `--vfs-write-back 0s`.
+Whether a notice in Shale is wanted is a proposal only: the detection of SYNC-059 already knows `fuse.rclone` and could say "check
+`--vfs-write-back`" (the mount's options are not in the mount table, so Shale could not tell which setting is used).
 
 Which other file systems refuse both `RENAME_NOREPLACE` and a hard link: **unknown**. Only rclone's FUSE mount was measured; a kernel CIFS mount takes
 `RENAME_NOREPLACE` (by the kernel's source, not measured here), and gvfs and sshfs were not tried. Shale asks each folder once and does not depend on
