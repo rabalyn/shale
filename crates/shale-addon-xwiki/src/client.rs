@@ -2,7 +2,8 @@
 //! adds the login (HTTP Basic, or the pasted cookies, EXT-135) and sends it to the origin the person typed and to no other, and passes the response
 //! headers on except `Set-Cookie`. The form token of a cookie login and the `XWiki-User` check stay here. One request after the other, the answers read
 //! through [`crate::xml`]. Only the stock calls are used: `GET /rest/`, `GET` and `PUT` of a page, `PUT` of an attachment, and (XWIKI-063) the list of a
-//! page's attachments, `DELETE` of one, and a search for the pages that show an attachment. **A page is never deleted** (XWIKI-004, EXT-142): there is no
+//! page's attachments, `DELETE` of one, and a search for the pages that show an attachment; for a page that has a file to send also the browser's own upload and save form
+//! (`client/save.rs`, XWIKI-172). **A page is never deleted** (XWIKI-004, EXT-142): there is no
 //! function here that sends a `DELETE` to anything but an attachment.
 
 use crate::config::{Config, Login};
@@ -14,6 +15,9 @@ use shale_addon_sdk::host::{request, Host};
 use shale_addon_sdk::retry::{Retry, RetryPolicy};
 use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
 use std::time::Duration;
+
+mod save;
+pub use save::{bin_path, parse_save_answer, Saved};
 
 /// The most bytes of a page text that is pushed, of an attachment, and of an answer of the server (XWIKI-013).
 pub const MAX_PAGE: usize = 1 << 20;
@@ -175,6 +179,11 @@ pub struct Client {
     wiki_resolved: bool,
     /// set by the push for a vault whose stored wiki differed only in case: every stored attachment is checked once by its download (XWIKI-145)
     check_stored: bool,
+    /// set around a request whose answer the caller reads as it is (the save of a page and the upload of a file, XWIKI-172): no redirect is followed or taken for an
+    /// ended session, a `429` or `503` is not waited out and the request is not sent again (a save is never sent twice blindly)
+    raw: bool,
+    /// whether the server keeps an uploaded file until the page is saved: none until the first upload of the run showed it (XWIKI-174)
+    temporary: Option<bool>,
 }
 
 impl Client {
@@ -192,6 +201,8 @@ impl Client {
             typed_wiki: config.wiki.clone(),
             wiki_resolved: false,
             check_stored: false,
+            raw: false,
+            temporary: None,
         }
     }
 
@@ -232,12 +243,12 @@ impl Client {
         loop {
             let r = self.once(host, method, url, headers, body)?;
             // a form token the server no longer takes (the session was renewed): ask for a new one once
-            if self.cookie() && is_write(method) && r.status == 403 && !token_retried {
+            if self.cookie() && is_write(method) && r.status == 403 && !token_retried && !self.raw {
                 token_retried = true;
                 self.token = None;
                 continue;
             }
-            if matches!(r.status, 429 | 503) {
+            if matches!(r.status, 429 | 503) && !self.raw {
                 if let Some(wait) = retry.next_delay(r.header("Retry-After")) {
                     host.wait(wait);
                     continue;
@@ -261,7 +272,7 @@ impl Client {
             Body::Input(name) => (None, Some((*name).to_string()), None),
             Body::Output(name) => (None, None, Some((*name).to_string())),
         };
-        let req = HttpRequest { account: self.account.clone(), method: method.to_string(), url: url.to_string(), headers: all, body: text, follow: !self.cookie(), to_blob: false, from_input: input, from_output: output };
+        let req = HttpRequest { account: self.account.clone(), method: method.to_string(), url: url.to_string(), headers: all, body: text, follow: !self.cookie() && !self.raw, to_blob: false, from_input: input, from_output: output };
         let r: HttpResponse = request(host, methods::HTTP_REQUEST, &req).map_err(|e| err(Kind::Server, e.message))?;
         // an answer over one line the host keeps and the helper reads in chunks (EXT-110): a page of a megabyte is one
         let body = match &r.large {
@@ -269,7 +280,7 @@ impl Client {
             None => base64::engine::general_purpose::STANDARD.decode(r.body_base64.as_bytes()).map_err(|_| err(Kind::Server, "the answer of the server could not be read"))?,
         };
         let answer = Answer { status: r.status, body, headers: r.headers };
-        if self.cookie() && matches!(answer.status, 301 | 302 | 303 | 307 | 308) {
+        if self.cookie() && !self.raw && matches!(answer.status, 301 | 302 | 303 | 307 | 308) {
             return Err(err(Kind::Session, EXPIRED));
         }
         if self.cookie() {

@@ -12,17 +12,17 @@ use shale_source_protocol::{LineLevel, SinkCheck, SinkMode, SinkOutcome, SinkOut
 use std::path::PathBuf;
 use test_dir::TestDir;
 
-struct World {
+pub(crate) struct World {
     _dir: TestDir,
-    host: FakeHost,
-    input: PathBuf,
-    output: PathBuf,
-    settings: serde_json::Value,
+    pub(crate) host: FakeHost,
+    pub(crate) input: PathBuf,
+    pub(crate) output: PathBuf,
+    pub(crate) settings: serde_json::Value,
     /// the name of the vault's folder the host tells (EXT-134)
-    vault_name: String,
+    pub(crate) vault_name: String,
 }
 
-fn world(tag: &str) -> World {
+pub(crate) fn world(tag: &str) -> World {
     let dir = TestDir::new(tag);
     let (input, output) = (dir.join("in"), dir.join("out"));
     std::fs::create_dir_all(&input).unwrap();
@@ -32,7 +32,7 @@ fn world(tag: &str) -> World {
     World { _dir: dir, host, input, output, vault_name: "Office".into(), settings: json!({"url": SERVER, "wiki": "", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}}) }
 }
 
-fn text_doc(title: &str, text: &str) -> Doc {
+pub(crate) fn text_doc(title: &str, text: &str) -> Doc {
     Doc { title: Some(title.into()), blocks: vec![B::Paragraph { content: vec![I::Text { text: text.into() }] }], ..Doc::default() }
 }
 
@@ -57,35 +57,36 @@ impl World {
         }
     }
 
-    fn go(&mut self) -> SinkResult {
+    pub(crate) fn go(&mut self) -> SinkResult {
         let p = self.params(false, SinkMode::Push);
         push(&mut self.host, &p)
     }
 
-    fn dry(&mut self) -> SinkResult {
+    pub(crate) fn dry(&mut self) -> SinkResult {
         let p = self.params(true, SinkMode::Push);
         push(&mut self.host, &p)
     }
 
     /// The state the run left for the host to keep.
-    fn state(&self) -> State {
+    pub(crate) fn state(&self) -> State {
         serde_json::from_slice(&std::fs::read(self.output.join("state.json")).unwrap()).unwrap()
     }
 
-    fn status(&self) -> Status {
+    pub(crate) fn status(&self) -> Status {
         serde_json::from_slice(&std::fs::read(self.output.join("status.json")).unwrap()).unwrap()
     }
 
-    fn put_count(&self) -> usize {
-        self.host.requests.iter().filter(|r| r.method == "PUT").count()
+    /// How many writes were sent: a `PUT` of a page or file, and the browser's `POST` of an upload or of the save form (XWIKI-172).
+    pub(crate) fn put_count(&self) -> usize {
+        self.host.requests.iter().filter(|r| matches!(r.method.as_str(), "PUT" | "POST")).count()
     }
 }
 
-fn count(r: &SinkResult, label: &str) -> u64 {
+pub(crate) fn count(r: &SinkResult, label: &str) -> u64 {
     r.counts.iter().find(|c| c.label == label).map_or(0, |c| c.n)
 }
 
-fn lines(r: &SinkResult, level: LineLevel) -> Vec<String> {
+pub(crate) fn lines(r: &SinkResult, level: LineLevel) -> Vec<String> {
     r.lines.iter().filter(|l| l.level == level).map(|l| l.text.clone()).collect()
 }
 
@@ -345,27 +346,40 @@ fn xwiki_097_a_cancelled_push_stops_at_the_next_page_and_writes_the_status_and_t
     assert!(w.host.progress.iter().all(|p| p.key == "xwiki/push-push" && p.cancellable));
 }
 
-// spec: XWIKI-023, XWIKI-020, EXT-134
-#[test]
-fn xwiki_023_the_files_a_note_shows_are_its_attachments_sent_by_the_copy_and_again_only_when_they_changed() {
-    let mut w = world("xwiki-push-files");
+/// A server that has none of the browser's calls (`/bin/get/…`, `/bin/save/…`), as a server behind a proxy that blocks them: every page goes the old way, a `PUT` of
+/// the text and one `PUT` for each file (XWIKI-172: the fallback).
+pub(crate) fn old_way(w: &mut World) {
+    w.host.xwiki.browser_calls = false;
+}
+
+/// The note `Guide.md` that shows a picture, a PDF it links to and a mermaid diagram: three files of the plan (`tail` is more text at the end of its first paragraph).
+pub(crate) fn guide(w: &mut World, tail: &str) {
+    let mut content = vec![
+        I::Embed { key: "img/pic.png".into(), url: None, alt: "a sea".into(), title: String::new(), width: None },
+        I::Link { key: Some("docs/Manual.pdf".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "Manual".into() }] },
+    ];
+    if !tail.is_empty() {
+        content.push(I::Text { text: tail.into() });
+    }
     let doc = Doc {
-        blocks: vec![
-            B::Paragraph {
-                content: vec![
-                    I::Embed { key: "img/pic.png".into(), url: None, alt: "a sea".into(), title: String::new(), width: None },
-                    I::Link { key: Some("docs/Manual.pdf".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "Manual".into() }] },
-                ],
-            },
-            B::Render { block: 1, alt: "Diagram 1".into() },
-        ],
+        blocks: vec![B::Paragraph { content }, B::Render { block: 1, alt: "Diagram 1".into() }],
         files: vec![shale_source_protocol::doc::FileRef { key: "img/pic.png".into(), name: "pic.png".into() }, shale_source_protocol::doc::FileRef { key: "docs/Manual.pdf".into(), name: "Manual.pdf".into() }],
         ..Doc::default()
     };
+    w.host.entries.clear();
     w.host.note("Guide.md", &doc);
     w.host.file("img/pic.png", b"PNG-BYTES");
     w.host.file("docs/Manual.pdf", b"PDF-BYTES");
     w.host.render("Guide.md", 1, "A-->B", b"RENDERED");
+}
+
+// spec: XWIKI-023, XWIKI-020, EXT-134
+#[test]
+fn xwiki_023_the_files_a_note_shows_are_its_attachments_sent_by_the_copy_and_again_only_when_they_changed() {
+    let mut w = world("xwiki-push-files");
+    // the old way: one `PUT` of each file from its copy (the one-version save has its own tests, XWIKI-172)
+    old_way(&mut w);
+    guide(&mut w, "");
     let r = w.go();
     assert_eq!((r.outcome.clone(), count(&r, "attachments sent")), (SinkOutcome::Done, 3), "{r:?}");
     let p = &w.host.xwiki.pages["Docs.Guide"];
@@ -401,7 +415,7 @@ fn xwiki_023_the_files_a_note_shows_are_its_attachments_sent_by_the_copy_and_aga
     assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"NEW");
 }
 
-fn with_picture(w: &mut World, files: &[&str]) {
+pub(crate) fn with_picture(w: &mut World, files: &[&str]) {
     let blocks: Vec<B> = files.iter().map(|f| B::Figure { key: (*f).into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }).collect();
     let doc = Doc { blocks, files: files.iter().map(|f| shale_source_protocol::doc::FileRef { key: (*f).into(), name: (*f).into() }).collect(), ..Doc::default() };
     w.host.entries.clear();
@@ -701,7 +715,7 @@ fn xwiki_013_a_page_of_1_mb_is_sent_as_a_file_of_the_output_folder_and_its_answe
     assert!(w.host.requests.iter().all(|r| r.method != "PUT"));
 }
 
-fn downloads(w: &World) -> usize {
+pub(crate) fn downloads(w: &World) -> usize {
     w.host.requests.iter().filter(|r| r.method == "GET" && r.url.contains("/bin/download/")).count()
 }
 
@@ -727,7 +741,7 @@ fn xwiki_141_an_attachment_the_server_does_not_list_is_sent_again_although_its_h
     let (puts, got) = (w.put_count(), downloads(&w));
     let again = w.go();
     assert_eq!((again.outcome.clone(), count(&again, "attachments sent"), count(&again, "refused")), (SinkOutcome::Done, 1, 0), "{again:?}");
-    assert_eq!((w.put_count() - puts, downloads(&w) - got), (1, 1), "b.png alone is sent, and checked");
+    assert_eq!((w.put_count() - puts, downloads(&w) - got), (2, 1), "b.png alone is sent (one upload and one save of the page, XWIKI-172), and checked once after the save");
     assert_eq!(w.host.xwiki.pages["Docs.Note"].attachments["b.png"].bytes, b"b.png");
     assert!(w.state().pages["Docs.Note.WebHome"].attachments.contains_key("b.png"));
     // and the push after that is quiet again
@@ -780,7 +794,8 @@ fn xwiki_143_a_failed_check_stores_no_hash_so_the_next_push_sends_it_again() {
         let r = w.go();
         assert_eq!((r.outcome.clone(), count(&r, "failed"), count(&r, "attachments sent")), (SinkOutcome::Partly, 1, 0), "{r:?}");
         assert!(r.lines.iter().any(|l| l.text.contains("without its content")), "{:?}", r.lines);
-        assert_eq!(downloads(&w), 1, "one download, no retry");
+        // after the save (the file is not there) and once more after the old way's upload of it; no further try
+        assert_eq!(downloads(&w), 2, "one download after the save and one after the old way's upload");
         let kept = w.state();
         assert!(!kept.pages["Docs.Note.WebHome"].attachments.contains_key("a.png"), "no hash is stored for a file that did not arrive");
         assert_eq!(kept.pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version(), "the version the upload made is the stored one: no refusal next time");
@@ -947,7 +962,7 @@ impl World {
 }
 
 /// The plan of notes that each link to `B.md` and show the pictures named with them.
-fn pictures(w: &mut World, notes: &[(&str, &[&str])]) {
+pub(crate) fn pictures(w: &mut World, notes: &[(&str, &[&str])]) {
     w.host.entries.clear();
     for (key, files) in notes {
         let mut blocks: Vec<B> = vec![B::Paragraph { content: vec![I::Link { key: Some("B.md".into()), url: None, colour: None, anchor: None, content: vec![I::Text { text: "see B".into() }] }] }];
@@ -1019,7 +1034,7 @@ fn ext_151_only_the_chosen_page_and_its_attachments_get_requests() {
         let path = s.split_once(' ').map_or(s.as_str(), |(_, p)| p);
         assert!(path == "/rest/" || path == "/rest/wikis" || path.contains("/spaces/A/") || path.contains("/Docs/A/"), "{s}");
     }
-    assert!(seen.iter().any(|s| s.starts_with("PUT ") && s.contains("/attachments/a1.png")), "{seen:?}");
+    assert!(seen.iter().any(|s| s.starts_with("POST /bin/get/Docs/A/WebHome")) && seen.iter().any(|s| s.starts_with("POST /bin/save/Docs/A/WebHome")), "{seen:?}");
     assert_eq!(w.host.opened, [("A.md".to_string(), None), ("a1.png".to_string(), None)], "the note and the file it shows, nothing of B");
     assert!(!w.host.xwiki.pages.contains_key("Docs.B"));
 }
@@ -1224,6 +1239,7 @@ fn xwiki_003_a_page_whose_new_versions_are_only_shales_own_uploads_is_not_refuse
 #[test]
 fn xwiki_003_an_edit_of_a_colleague_between_the_put_and_the_upload_is_refused_at_the_next_push() {
     let mut w = pushed_then_changed("xwiki-003-before");
+    old_way(&mut w);
     w.host.xwiki.colleague_before_upload = Some("Docs.Note".into());
     let r = w.go();
     assert!(r.lines.iter().any(|l| l.text.contains("do not explain")), "{:?}", r.lines);
@@ -1236,6 +1252,7 @@ fn xwiki_003_an_edit_of_a_colleague_between_the_put_and_the_upload_is_refused_at
 #[test]
 fn xwiki_003_an_edit_of_a_colleague_between_the_upload_and_the_read_is_refused_at_the_next_push() {
     let mut w = pushed_then_changed("xwiki-003-after");
+    old_way(&mut w);
     w.host.xwiki.colleague_after_upload = Some("Docs.Note".into());
     w.go();
     assert_ne!(w.state().pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version());

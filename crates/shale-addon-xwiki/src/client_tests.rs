@@ -1,7 +1,7 @@
 //! EXT-141 (the tests of the add-on moved with its code), XWIKI-010, XWIKI-012, XWIKI-013, XWIKI-020, XWIKI-047 to XWIKI-050, XWIKI-058, XWIKI-062 to XWIKI-066: the REST calls as `http/request`s of the host,
 //! against the pretend XWiki of `fake_host.rs`. What the helper sends is read from the host's record, never from a clock.
 
-use crate::client::{attachments_of, edit_right_of, history_of, pages_found, remote_of, Client, Here, Kind, Put, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
+use crate::client::{attachments_of, edit_right_of, history_of, pages_found, remote_of, Client, Here, Kind, Put, Saved, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
 use crate::config::{Config, Home, Login};
 use crate::fake_host::{FakeHost, SERVER, TOKEN};
 use crate::names::PageRef;
@@ -338,4 +338,63 @@ fn xwiki_141_a_name_the_listing_lacks_is_asked_for_itself_and_only_404_says_it_i
     assert!(matches!(found.as_slice(), [(_, Here::Unclear(why))] if why.contains("500")), "{found:?}");
     // the page is marked hidden in what the server says of it
     assert!(c.page(&mut h, &page()).unwrap().unwrap().hidden);
+}
+
+// spec: XWIKI-173, XWIKI-178
+#[test]
+fn xwiki_173_a_save_is_sent_once_whatever_the_answer_and_a_redirect_is_the_answer_not_an_ended_session() {
+    let (_d, mut h) = host("xwiki-client-save");
+    h.xwiki.put_page("Docs.Note", "T", "x", (1, 1), "xwiki:XWiki.shale");
+    for login in [Login::Basic, Login::Cookie] {
+        let mut c = client(login);
+        c.check(&mut h).unwrap();
+        h.requests.clear();
+        let fields = [("form_token", TOKEN), ("content", "x"), ("title", "T")];
+        // a redirect: not followed, no ended session (a cookie login takes every other redirect for one), the answer is as it is
+        h.xwiki.login_redirect_on_save = true;
+        let answer = c.save_page(&mut h, &page(), &fields).unwrap();
+        assert!(matches!(&answer, Saved::Unclear(why) if why.contains("to sign in")), "{login:?}: {answer:?}");
+        let posts: Vec<_> = h.requests.iter().filter(|r| r.method == "POST").collect();
+        assert_eq!((posts.len(), posts[0].follow), (1, false), "{login:?}");
+        h.xwiki.login_redirect_on_save = false;
+        // a busy server is not waited out and the form is not sent again: the caller reads the page
+        h.requests.clear();
+        h.xwiki.busy.push_back((503, Some("1".into())));
+        let e = c.save_page(&mut h, &page(), &fields).unwrap_err();
+        assert_eq!(e.kind, Kind::Server, "{login:?}");
+        assert_eq!(h.requests.iter().filter(|r| r.method == "POST").count(), 1, "{login:?}: sent once");
+        assert!(h.waits.is_empty(), "{login:?}: nothing was waited");
+    }
+}
+
+// spec: XWIKI-174, XWIKI-175
+#[test]
+fn xwiki_175_an_upload_is_a_post_of_the_file_of_the_output_folder_with_the_temporary_header_and_its_error_is_the_files_alone() {
+    let (d, mut h) = host("xwiki-client-upload");
+    let output = d.join("out");
+    std::fs::create_dir_all(&output).unwrap();
+    h.output = Some(output.clone());
+    let output = output.to_string_lossy().into_owned();
+    let boundary = "----ShaleXWikiAAA";
+    let file = crate::files::write_upload(&output, &crate::multipart::body(boundary, "a.png", b"BYTES")).unwrap();
+    let mut c = client(Login::Basic);
+    let token = c.fresh_form_token(&mut h).unwrap();
+    assert_eq!(token, TOKEN);
+    c.upload_temporary(&mut h, &page(), &file, boundary, &token).unwrap();
+    let r = h.requests.last().unwrap();
+    assert_eq!((r.method.as_str(), r.from_output.as_deref(), r.follow, r.body.is_none()), ("POST", Some("upload.part"), false, true));
+    assert!(r.url.ends_with("/bin/get/Docs/Note/WebHome?sheet=XWiki.WYSIWYG.FileUploader&outputSyntax=plain&form_token=tok-1&initiator=filetools"), "{}", r.url);
+    assert!(r.headers.iter().any(|x| x.name == "X-XWiki-Temporary-Attachment-Support" && x.value == "true"));
+    assert!(r.headers.iter().any(|x| x.name == "Content-Type" && x.value == format!("multipart/form-data; boundary={boundary}")));
+    // a form token the server does not take (a redirect) and a server without the call are errors of the file, never of the run
+    for (wrong, calls) in [("wrong", true), (TOKEN, false)] {
+        h.xwiki.browser_calls = calls;
+        let e = c.upload_temporary(&mut h, &page(), &file, boundary, wrong).unwrap_err();
+        assert_eq!(e.kind, Kind::Page, "{e}");
+    }
+    // a name that the address of /bin/ cannot carry is refused before any request
+    let sent = h.requests.len();
+    let odd = PageRef(vec!["Docs".into(), "a.b".into()]);
+    assert_eq!(c.upload_temporary(&mut h, &odd, &file, boundary, &token).unwrap_err().kind, Kind::Page);
+    assert_eq!(h.requests.len(), sent);
 }

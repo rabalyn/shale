@@ -18,7 +18,7 @@ fn url() -> String {
 
 /// The cookies a browser has after signing in to the XWiki with its login form (`j_rememberme` adds the remember-me cookies): the pairs of the
 /// `Set-Cookie` headers of the answer, as one cleaned cookie line. The form is posted by curl with the account on its standard input.
-fn browser_cookies(who: (&str, &str), remember: bool) -> String {
+pub(super) fn browser_cookies(who: (&str, &str), remember: bool) -> String {
     let form = format!("j_username={}&j_password={}{}", who.0, who.1, if remember { "&j_rememberme=true" } else { "" });
     let config = format!("url = \"{}/bin/loginsubmit/XWiki/XWikiLogin\"\ndata = \"{form}\"\n", url());
     let mut curl = crate::program::unconfined("curl", crate::program::Why::TestOnly).args(["-q", "-s", "-D", "-", "-o", "/dev/null", "-K", "-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("curl runs");

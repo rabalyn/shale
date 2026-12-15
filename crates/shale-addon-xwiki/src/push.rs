@@ -8,6 +8,7 @@ use crate::client::{Client, Error, Here, Kind, Put, Remote, RemoteAttachment, Re
 use crate::config::Config;
 use crate::files;
 use crate::names::PageRef;
+use crate::one_version::{self, Ended};
 use crate::plan::{build_page, Attached, Entries, Layout, Page};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -110,7 +111,7 @@ pub enum Decision {
 
 /// Whether the page on the server is exactly what Shale would send now: the same title, the same text and the syntax `xwiki/2.1`, compared as they are (no
 /// trimming, no change of line ends). What the answer does not show is not equal (XWIKI-166).
-fn is_what_we_send(remote: &Remote, (title, content): (&str, &str)) -> bool {
+pub(crate) fn is_what_we_send(remote: &Remote, (title, content): (&str, &str)) -> bool {
     remote.title.as_deref() == Some(title) && remote.content.as_deref() == Some(content) && remote.syntax.as_deref() == Some("xwiki/2.1")
 }
 
@@ -121,7 +122,7 @@ pub fn decide(remote: Option<&Remote>, stored: Option<&Stored>, hash: &str, sent
         (None, Some(_)) => Decision::Refuse("it was deleted in the XWiki after Shale pushed it".into()),
         (Some(r), None) => Decision::Refuse(format!("it is in the XWiki and Shale did not make it (version {}, by {}, {})", r.version, who(&r.author), r.modified)),
         (Some(r), Some(s)) if r.version != s.version => {
-            let why = format!("it was changed in the XWiki since Shale's last push (version {} instead of {}, by {}, {})", r.version, s.version, who(&r.author), r.modified);
+            let why = changed_since(r, &s.version);
             if is_what_we_send(r, sent) {
                 Decision::TakeOver(why)
             } else {
@@ -131,6 +132,11 @@ pub fn decide(remote: Option<&Remote>, stored: Option<&Stored>, hash: &str, sent
         (Some(_), Some(s)) if s.hash == hash => Decision::Same,
         (Some(_), Some(_)) => Decision::Update,
     }
+}
+
+/// The words of the refusal for a page whose version is not the one Shale knows (XWIKI-003): the version it has, the one Shale holds, who made it and when.
+pub(crate) fn changed_since(r: &Remote, held: &str) -> String {
+    format!("it was changed in the XWiki since Shale's last push (version {} instead of {held}, by {}, {})", r.version, who(&r.author), r.modified)
 }
 
 fn who(author: &str) -> &str {
@@ -262,6 +268,7 @@ fn problem(note: &str, reference: &str, why: String) -> Problem {
 #[derive(Clone, Copy)]
 pub(crate) struct Seen<'a> {
     pub state: &'a State,
+    pub decision: &'a Decision,
     pub key: &'a str,
     pub reference: &'a str,
     pub page: &'a Page,
@@ -311,17 +318,25 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
             }
         }
         let mut now = stored.clone().unwrap_or_default();
-        let seen = Seen { state: &*state, key, reference: &reference, page: &page, hash: &hash, remote: remote.as_ref(), stored: stored.as_ref() };
-        if !put_text(host, client, r, &seen, &decision, &mut now, out)? {
+        let seen = Seen { state: &*state, decision: &decision, key, reference: &reference, page: &page, hash: &hash, remote: remote.as_ref(), stored: stored.as_ref() };
+        // the attachments whose hash is not the stored one, or that the server does not have (XWIKI-141, XWIKI-171)
+        let mut wanted = if matches!(decision, Decision::Refuse(_)) { Vec::new() } else { wanted_files(host, client, r, (&reference, &page), matches!(decision, Decision::Create), (&now, &*state), out)? };
+        // XWIKI-172: a page with a file to send is saved with its files as one version; when that is not possible the page goes the old way
+        let tried = try_one_version(host, client, r, &seen, &mut wanted, &mut now, out)?;
+        if matches!(tried, Tried::Done) || (!matches!(tried, Tried::Saved(_)) && !put_text(host, client, r, &seen, &mut now, out)?) {
             continue;
         }
-        // the attachments whose hash is not the stored one, or that the server does not have (XWIKI-141)
-        let wanted = wanted_files(host, client, r, (&reference, &page), matches!(decision, Decision::Create), (&now, &*state), out)?;
+        let saved = if let Tried::Saved(n) = tried { n } else { 0 };
+        if let (Tried::Legacy(Some(version)), Decision::Same | Decision::TakeOver(_)) = (&tried, &decision) {
+            // XWIKI-174: the upload that the server stored at once is Shale's own version of the page
+            now.version = version.clone();
+        }
         let planned_before = out.attachments;
         // XWIKI-003: the version we know now (the put's answer, or the stored one) is the base: only versions above it can be Shale's own uploads
         let known_version = now.version.clone();
-        let Uploaded { sent, puts, names: sent_names, failed: upload_failed, stored_one } = upload_attachments(host, client, r, (key, &reference, &page), &wanted, (&mut now, &*state), out)?;
-        out.attachments += sent;
+        let Uploaded { sent: sent_old, puts, names: sent_names, failed: upload_failed, stored_one } = upload_attachments(host, client, r, (key, &reference, &page), &wanted, (&mut now, &*state), out)?;
+        out.attachments += sent_old;
+        let sent = sent_old + saved;
         // XWIKI-065: the text and the uploads came first; a page that had a failure deletes nothing
         let deleted = if upload_failed { 0 } else { clean_up_attachments(host, client, r, &page, &reference, &mut now, out).map_err(|e| stopped(r, state, e))? };
         if r.dry_run {
@@ -334,7 +349,7 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         if matches!(decision, Decision::Same | Decision::TakeOver(_)) && sent == 0 {
             out.unchanged += 1;
         }
-        if sent > 0 || deleted > 0 || stored_one {
+        if sent_old > 0 || deleted > 0 || stored_one {
             settle_version(host, client, &page.page, (&reference, &known_version, puts + deleted), &mut now, out);
         }
         // the version the server gave an attachment is the one that a later delete compares (XWIKI-064)
@@ -355,8 +370,8 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
 
 /// The page's title and text, as the decision says (XWIKI-003, XWIKI-006, XWIKI-166): a refusal is listed, a page that is new or changed is sent as a
 /// `PUT` (a dry run only lists it), a page whose version is taken over takes it. `false` when the page is done (refused, or it failed) and the next one goes on.
-fn put_text(host: &mut dyn Host, client: &mut Client, r: &Run, seen: &Seen, decision: &Decision, now: &mut Stored, out: &mut Outcome) -> Result<bool, Error> {
-    let Seen { state, key, reference, page, hash, remote, stored } = *seen;
+fn put_text(host: &mut dyn Host, client: &mut Client, r: &Run, seen: &Seen, now: &mut Stored, out: &mut Outcome) -> Result<bool, Error> {
+    let Seen { state, decision, key, reference, page, hash, remote, stored } = *seen;
     match decision {
         Decision::Refuse(why) => {
             let said = match (remote, stored) {
@@ -374,7 +389,8 @@ fn put_text(host: &mut dyn Host, client: &mut Client, r: &Run, seen: &Seen, deci
             let comment = format!("Shale: {}", &hash[..8]);
             match client.put_page(host, &page.page, &page.title, &page.content, &comment, matches!(decision, Decision::Update)) {
                 Ok(put) => {
-                    let list = if matches!(put, Put::Created(_)) { &mut out.created } else { &mut out.changed };
+                    // (a page made by an upload that the server stored at once is a new page too: XWIKI-174)
+                    let list = if matches!(put, Put::Created(_)) || matches!(decision, Decision::Create) { &mut out.created } else { &mut out.changed };
                     list.push(reference.to_string());
                     now.version = put.remote().version.clone();
                     now.hash = hash.to_string();
@@ -397,6 +413,58 @@ fn put_text(host: &mut dyn Host, client: &mut Client, r: &Run, seen: &Seen, deci
         Decision::Same => {}
     }
     Ok(true)
+}
+
+/// What the one-version save made of a page (XWIKI-172).
+enum Tried {
+    /// the page and its files are saved as one version and read back; this many files are there with their content
+    Saved(usize),
+    /// the page goes the old way (a `PUT` of the text, then the files one by one); with the version the page has after an upload that the server stored at once
+    Legacy(Option<String>),
+    /// the page is done: refused, or it failed, and the line is in the result
+    Done,
+}
+
+/// XWIKI-172: a page that has a file to send is saved with its files as one version ([`one_version::save`]); the list of what was made, the count of the files
+/// and what is still to be sent the old way are kept here. A dry run, a page without a file and a refused page are not touched.
+fn try_one_version<'a>(host: &mut dyn Host, client: &mut Client, r: &Run, seen: &Seen, wanted: &mut Vec<Wanted<'a>>, now: &mut Stored, out: &mut Outcome) -> Result<Tried, Error> {
+    if wanted.is_empty() || r.dry_run || matches!(seen.decision, Decision::Refuse(_)) {
+        return Ok(Tried::Legacy(None));
+    }
+    Ok(match one_version::save(host, client, r, seen, wanted, now, out)? {
+        Ended::Saved(n) => {
+            match seen.decision {
+                Decision::Create => out.created.push(seen.reference.to_string()),
+                Decision::Update => out.changed.push(seen.reference.to_string()),
+                _ => {}
+            }
+            out.attachments += n;
+            // what did not arrive with the save is still wanted: the old way sends it
+            wanted.retain(|w| now.attachments.get(&w.file.name) != Some(&w.file.hash));
+            Tried::Saved(n)
+        }
+        Ended::Fallback(why) => {
+            if !why.is_empty() {
+                out.warnings.push(why);
+            }
+            Tried::Legacy(None)
+        }
+        Ended::AtOnce(version) => {
+            // the file the server stored at once is there, checked and counted; the others go the old way
+            let stored = |w: &Wanted| now.attachments.get(&w.file.name) == Some(&w.file.hash);
+            out.attachments += wanted.iter().filter(|w| stored(*w)).count();
+            wanted.retain(|w| !stored(w));
+            Tried::Legacy(Some(version))
+        }
+        Ended::Refused(why) => {
+            out.refused.push(problem(seen.key, seen.reference, why));
+            Tried::Done
+        }
+        Ended::Failed(why) => {
+            out.failed.push(problem(seen.key, seen.reference, why));
+            Tried::Done
+        }
+    })
 }
 
 /// An attachment makes a new version of the page too: the stored version is the one the server has now, or the next run would take the add-on's own upload
@@ -430,7 +498,7 @@ fn attachments_as_sent(host: &mut dyn Host, client: &mut Client, page: &PageRef,
 
 /// The version the server gave each attachment just sent is the one a later delete compares (XWIKI-064). A file the listing does not show (a hidden page,
 /// #1413) has no known version: a version stored for it earlier is dropped, so that a later delete cannot take an old one for the file's own.
-fn remember_attachment_versions(host: &mut dyn Host, client: &mut Client, page: &PageRef, sent_names: &[String], now: &mut Stored) {
+pub(crate) fn remember_attachment_versions(host: &mut dyn Host, client: &mut Client, page: &PageRef, sent_names: &[String], now: &mut Stored) {
     if sent_names.is_empty() {
         return;
     }

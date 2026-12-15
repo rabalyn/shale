@@ -95,6 +95,65 @@ pub struct FakeXwiki {
     pub colleague_after_put: Option<String>,
     /// a request for a single attachment (`…/attachments/{name}`) is answered with this status instead of the file or 404
     pub attachment_get_status: Option<u16>,
+    /// the server knows the header `X-XWiki-Temporary-Attachment-Support`: an upload with it is kept until the page is saved; without it, or when this is false,
+    /// an upload is stored at once as a version of its page (#1412, measured on 18.4.8)
+    pub temporary_support: bool,
+    /// the uploads that are kept in the session until a save, as page reference, name and bytes
+    pub temp: Vec<(String, String, Vec<u8>)>,
+    /// every part of an upload the server read, in order
+    pub parts: Vec<UploadPart>,
+    /// every save form the server took apart, in order (what was sent, field by field)
+    pub saves: Vec<Vec<(String, String)>>,
+    /// the session is lost between the uploads and the next save: the save is answered and its text written, but without its files (#1412)
+    pub lose_session_before_save: bool,
+    /// the next save is applied, but its answer is lost on the way (the connection breaks)
+    pub lose_answer_of_save: bool,
+    /// set by the server when it breaks an answer: the host fails the request
+    pub answer_lost: bool,
+    /// a save is answered with a redirect to the sign-in page, and nothing is written
+    pub login_redirect_on_save: bool,
+    /// a form with a text longer than this is answered with the resubmit redirect and nothing is written (the form limit of the server)
+    pub form_limit: usize,
+    /// what a save of a page that changed meanwhile answers: 409, or a merge
+    pub stale: Stale,
+    /// a colleague edits this page just before the next save is taken
+    pub colleague_before_save: Option<String>,
+    /// a colleague makes this page (when it is not there) just before the next save is taken
+    pub page_made_before_save: Option<String>,
+    /// a colleague edits this page right after the next save was applied, before anybody reads it back
+    pub colleague_after_save: Option<String>,
+    /// a colleague edits this page right after the upload of this file (page reference and name) was taken
+    pub colleague_after_file: Option<(String, String)>,
+    /// the server has the browser's calls (`/bin/get/…`, `/bin/save/…`); when false they are answered 404, as a server without them (or a proxy that blocks them) does
+    pub browser_calls: bool,
+}
+
+/// What the server answers to a save of a page that changed meanwhile (#1412).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stale {
+    /// 409 with `latestVersion`, nothing written (the same lines were changed)
+    Conflict,
+    /// 200 with `mergedDocument`: the server kept both changes
+    Merge,
+}
+
+/// One part of an upload as the server read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadPart {
+    pub field: String,
+    /// the file name as written between the quotes
+    pub raw_filename: String,
+    /// the file name after the percent-encodings of a browser (`%22`, `%0D`, `%0A`) are taken back
+    pub name: String,
+    pub content: Vec<u8>,
+}
+
+/// The `editingVersionDate` the pretend server takes for every page: the milliseconds of the date its answers write as `modified`.
+pub const MODIFIED: &str = "2026-12-01T10:00:00Z";
+
+/// [`MODIFIED`] in milliseconds since 1970, as the real server's form wants it.
+pub fn modified_ms() -> i64 {
+    crate::moment::editing_version_date(MODIFIED).expect("the date of the pretend server is a date")
 }
 
 impl Default for FakeXwiki {
@@ -115,6 +174,21 @@ impl Default for FakeXwiki {
             colleague_after_upload: None,
             colleague_after_put: None,
             attachment_get_status: None,
+            temporary_support: true,
+            temp: Vec::new(),
+            parts: Vec::new(),
+            saves: Vec::new(),
+            lose_session_before_save: false,
+            lose_answer_of_save: false,
+            answer_lost: false,
+            login_redirect_on_save: false,
+            form_limit: usize::MAX,
+            stale: Stale::Conflict,
+            colleague_before_save: None,
+            page_made_before_save: None,
+            colleague_after_save: None,
+            colleague_after_file: None,
+            browser_calls: true,
         }
     }
 }
@@ -145,6 +219,37 @@ fn decode(segment: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Where `needle` first is in `hay`.
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The one part of a `multipart/form-data` body, read strictly: the opening line, exactly the two headers a browser sends, the content up to the closing line of
+/// the body. A file whose bytes hold the delimiter, or a name that adds a header line, does not parse: a server that cuts the part there would take it for another.
+fn parse_multipart(content_type: &str, body: &[u8]) -> Option<UploadPart> {
+    let boundary = content_type.split("boundary=").nth(1)?.trim();
+    let rest = body.strip_prefix(format!("--{boundary}\r\n").as_bytes())?;
+    let head_end = find(rest, b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&rest[..head_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let (disposition, kind) = (lines.next()?, lines.next()?);
+    if lines.next().is_some() || !kind.starts_with("Content-Type: ") {
+        return None;
+    }
+    let field = disposition.strip_prefix("Content-Disposition: form-data; name=\"")?.split('"').next()?.to_string();
+    let after = disposition.split("; filename=\"").nth(1)?;
+    let raw_filename = after.strip_suffix('"')?.to_string();
+    if raw_filename.contains('"') {
+        return None;
+    }
+    let content = rest[head_end + 4..].strip_suffix(format!("\r\n--{boundary}--\r\n").as_bytes())?;
+    if find(content, format!("\r\n--{boundary}").as_bytes()).is_some() {
+        return None;
+    }
+    let name = raw_filename.replace("%22", "\"").replace("%0D", "\r").replace("%0A", "\n");
+    Some(UploadPart { field, raw_filename, name, content: content.to_vec() })
+}
+
 impl FakeXwiki {
     /// A page that somebody else made or changed.
     pub fn put_page(&mut self, reference: &str, title: &str, content: &str, version: (u32, u32), author: &str) {
@@ -168,7 +273,7 @@ impl FakeXwiki {
         let content = p.content.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let title = p.title.replace('&', "&amp;").replace('<', "&lt;");
         format!(
-            "<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>2026-12-01T10:00:00Z</modified><syntax>{}</syntax><hidden>{}</hidden><content>{content}</content></page>",
+            "<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>{MODIFIED}</modified><syntax>{}</syntax><hidden>{}</hidden><content>{content}</content></page>",
             p.version(),
             p.author,
             p.syntax.as_deref().unwrap_or("xwiki/2.1"),
@@ -230,6 +335,16 @@ impl FakeXwiki {
                 _ => response(404, vec![], ""),
             };
         }
+        // the browser's own calls: the upload of the editor and the save form (#1412)
+        if let Some((action, tail)) = ["get", "save"].iter().find_map(|a| path.strip_prefix(&format!("/bin/{a}/")).map(|t| (*a, t))) {
+            let parts: Vec<String> = tail.split('/').map(decode).collect();
+            let [spaces @ .., home] = parts.as_slice() else { return response(404, vec![], "") };
+            if home != "WebHome" || spaces.is_empty() || req.method != "POST" || !self.browser_calls {
+                return response(404, vec![], "");
+            }
+            let reference = spaces.join(".");
+            return if action == "get" { self.upload_call(&reference, req, body, query) } else { self.save_call(&reference, body) };
+        }
         let Some(rest) = path.strip_prefix("/rest/wikis/xwiki") else { return response(404, vec![], "") };
         if rest.starts_with("/query") {
             if self.search_fails {
@@ -254,6 +369,121 @@ impl FakeXwiki {
         let reference = names.join(".");
         let tail: Vec<&String> = parts.iter().skip(i + 2).collect();
         self.page_call(&reference, &tail, req, body, query)
+    }
+
+    /// The redirect a stock server answers a form it does not take (a wrong token, a text over its limit): to the page's view with `xpage=resubmit`, nothing written.
+    fn resubmit(&self, reference: &str) -> HttpResponse {
+        let to = format!("{}/bin/view/{}/WebHome?xpage=resubmit&resubmit=x", self.server, reference.replace('.', "/"));
+        response(302, vec![("Location", to)], "")
+    }
+
+    /// A colleague's edit of the page just before an upload or a save is taken, when the test asked for one.
+    fn colleague_acts(&mut self, hook: fn(&mut FakeXwiki) -> &mut Option<String>, reference: &str) {
+        if hook(self).as_deref() == Some(reference) {
+            *hook(self) = None;
+            if let Some(p) = self.pages.get_mut(reference) {
+                p.colleague_edit();
+            }
+        }
+    }
+
+    /// `POST /bin/get/<spaces>/WebHome?sheet=XWiki.WYSIWYG.FileUploader&…&form_token=…` as the editor's file uploader takes it (#1412): one file as a part of a
+    /// `multipart/form-data` body. With the header `X-XWiki-Temporary-Attachment-Support: true` (and a server that knows it) the file is kept in the session until a
+    /// save; otherwise it is stored at once as a version of the page. **The answer is the same either way.**
+    fn upload_call(&mut self, reference: &str, req: &HttpRequest, body: &[u8], query: &str) -> HttpResponse {
+        let token = query.split('&').find_map(|q| q.strip_prefix("form_token="));
+        if token != Some(TOKEN) {
+            return self.resubmit(reference);
+        }
+        self.colleague_acts(|x| &mut x.colleague_before_upload, reference);
+        let header = |name: &str| req.headers.iter().find(|h| h.name.eq_ignore_ascii_case(name)).map(|h| h.value.clone());
+        let Some(part) = parse_multipart(&header("Content-Type").unwrap_or_default(), body) else { return response(400, vec![], "no part") };
+        let kept = self.temporary_support && header("X-XWiki-Temporary-Attachment-Support").as_deref() == Some("true");
+        self.parts.push(part.clone());
+        if kept {
+            self.temp.push((reference.to_string(), part.name.clone(), part.content));
+        } else {
+            let page = self.pages.entry(reference.to_string()).or_insert_with(|| FakePage { major: 1, minor: 0, ..FakePage::default() });
+            let att = page.attachments.entry(part.name.clone()).or_default();
+            att.minor += 1;
+            att.bytes = part.content;
+            page.bump("xwiki:XWiki.shale");
+        }
+        self.colleague_acts(|x| &mut x.colleague_after_upload, reference);
+        if self.colleague_after_file.as_ref().is_some_and(|(r, n)| r == reference && *n == part.name) {
+            self.colleague_after_file = None;
+            if let Some(p) = self.pages.get_mut(reference) {
+                p.colleague_edit();
+            }
+        }
+        response(200, vec![], &format!("{{\"fileName\":\"{}\"}}", part.name))
+    }
+
+    /// `POST /bin/save/<spaces>/WebHome` as the editor's save form is taken (#1412, measured on 18.4.8): a wrong token, a text over the limit and a wrong login are
+    /// `302`s with nothing written; with `ajax=1` and the guard (`previousVersion`, `editingVersionDate`, `isNew=false`) the answer is JSON, 409 or a merge for a page
+    /// that changed meanwhile; without the guard the save goes through whatever the version; the files named in `uploadedFiles` are taken from the session, and a
+    /// session that was lost saves the text **without them** and still answers 200.
+    fn save_call(&mut self, reference: &str, body: &[u8]) -> HttpResponse {
+        let form: Vec<(String, String)> = String::from_utf8_lossy(body).split('&').filter(|p| !p.is_empty()).map(|p| p.split_once('=').unwrap_or((p, ""))).map(|(k, v)| (decode(&k.replace('+', " ")), decode(&v.replace('+', " ")))).collect();
+        self.saves.push(form.clone());
+        let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        self.colleague_acts(|x| &mut x.colleague_before_save, reference);
+        if self.page_made_before_save.as_deref() == Some(reference) {
+            self.page_made_before_save = None;
+            if !self.pages.contains_key(reference) {
+                self.put_page(reference, "Theirs", "their text", (1, 1), "xwiki:XWiki.ada");
+            }
+        }
+        let content = get("content").unwrap_or_default();
+        if get("form_token").as_deref() != Some(TOKEN) || content.len() > self.form_limit {
+            return self.resubmit(reference);
+        }
+        if self.login_redirect_on_save {
+            return response(302, vec![("Location", format!("{}/bin/login/XWiki/XWikiLogin?xredirect=x", self.server))], "");
+        }
+        let ajax = get("ajax").as_deref() == Some("1");
+        let mut merged = false;
+        if ajax {
+            let (Some(previous), Some(date), Some("false")) = (get("previousVersion"), get("editingVersionDate"), get("isNew").as_deref().map(|s| if s == "false" { "false" } else { "other" })) else {
+                return response(500, vec![], "the guard is not complete");
+            };
+            let Some(page) = self.pages.get(reference) else { return response(409, vec![], "{\"message\":\"the page is not there\"}") };
+            if previous != page.version() || date != modified_ms().to_string() {
+                if self.stale == Stale::Conflict {
+                    return response(409, vec![], &format!("{{\"latestVersion\":\"{}\"}}", page.version()));
+                }
+                merged = true;
+            }
+        }
+        if self.lose_session_before_save {
+            self.temp.clear();
+        }
+        let named: Vec<String> = form.iter().filter(|(k, _)| k == "uploadedFiles").map(|(_, v)| v.clone()).collect();
+        let kept: Vec<(String, Vec<u8>)> = self.temp.iter().filter(|(r, n, _)| r == reference && named.contains(n)).map(|(_, n, b)| (n.clone(), b.clone())).collect();
+        self.temp.retain(|(r, _, _)| r != reference);
+        let page = self.pages.entry(reference.to_string()).or_insert_with(|| FakePage { major: 1, minor: 0, ..FakePage::default() });
+        for (name, bytes) in kept {
+            let att = page.attachments.entry(name).or_default();
+            att.minor += 1;
+            att.bytes = bytes;
+        }
+        page.bump("xwiki:XWiki.shale");
+        page.title = get("title").unwrap_or_default();
+        // (a merge keeps the other change too: the text is not what was sent)
+        page.content = if merged { format!("{content}\nmerged with a change of a colleague") } else { content };
+        page.syntax = None;
+        page.author = "xwiki:XWiki.shale".into();
+        let version = page.version();
+        self.colleague_acts(|x| &mut x.colleague_after_save, reference);
+        if self.lose_answer_of_save {
+            self.lose_answer_of_save = false;
+            self.answer_lost = true;
+        }
+        match (ajax, merged) {
+            (true, true) => response(200, vec![], &format!("{{\"mergedDocument\":\"true\",\"newVersion\":\"{version}\"}}")),
+            (true, false) => response(200, vec![], &format!("{{\"newVersion\":\"{version}\"}}")),
+            (false, _) => response(302, vec![("Location", format!("{}/bin/view/{}/WebHome", self.server, reference.replace('.', "/")))], ""),
+        }
     }
 
     fn page_call(&mut self, reference: &str, tail: &[&String], req: &HttpRequest, body: &[u8], query: &str) -> HttpResponse {
@@ -366,6 +596,8 @@ pub struct FakeHost {
     pub input: PathBuf,
     /// every `http/request` as the add-on sent it
     pub requests: Vec<HttpRequest>,
+    /// the body of each of `requests` (the text, the copy that was streamed, or the file of the output folder as it was when it was sent)
+    pub bodies: Vec<Vec<u8>>,
     /// every `sink/open`, in order
     pub opened: Vec<(String, Option<u32>)>,
     /// the run's output folder: a body may be a file the helper wrote there (`from_output`)
@@ -387,6 +619,7 @@ impl FakeHost {
             contents: HashMap::new(),
             input,
             requests: Vec::new(),
+            bodies: Vec::new(),
             opened: Vec::new(),
             output: None,
             large: HashMap::new(),
@@ -488,7 +721,11 @@ impl Host for FakeHost {
                 };
                 let token = req.headers.iter().find(|h| h.name == "XWiki-Form-Token").map(|h| h.value.clone());
                 self.requests.push(req.clone());
+                self.bodies.push(body.clone());
                 let mut answer = self.xwiki.handle(&req, &body, token.as_deref());
+                if std::mem::take(&mut self.xwiki.answer_lost) {
+                    return Err(RpcError::new(INTERNAL_ERROR, "the connection to the server was lost"));
+                }
                 // an answer over one line the host keeps, as the real host does when `http-read` was agreed (EXT-110)
                 if answer.body_base64.len() > 4 * MAX_READ_CHUNK.div_ceil(3) {
                     let body = base64::engine::general_purpose::STANDARD.decode(answer.body_base64.as_bytes()).unwrap_or_default();
