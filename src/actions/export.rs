@@ -244,7 +244,8 @@ mod tests {
             e
         };
         std::fs::write(d.join("c.pdf"), b"annotated").unwrap();
-        // the line that undoes the fix: remove the `refuse_existing` calls of `pdf` and `docx`
+        // the line that undoes the fix: remove the `refuse_existing` calls of `pdf` and `docx`. The test still passes then: the write itself refuses without `--replace`
+        // (`write_file_as`, one step), so the early refusal is a second line of defence that this test cannot tell apart from the first (checked by taking both calls out)
         let (code, out, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf"], world());
         assert_eq!((code, out.as_str()), (1, ""));
         assert!(err.contains("is there already") && err.contains("--replace"), "{err}");
