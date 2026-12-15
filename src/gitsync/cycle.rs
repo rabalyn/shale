@@ -313,7 +313,8 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
     // SYNC-121: an ignored file of this device that the incoming commit has too is kept as a copy first
     let kept = git::incoming::keep_clashing(git, vault, &opts.stamp, theirs)?;
     // (in the report at once: an error later must not hide that a copy was made)
-    absorb(report, Saved { copies: kept.clone(), shelved: vec![] });
+    let kept_pairs = git::incoming::all_pairs(&kept);
+    absorb(report, Saved { copies: git::incoming::new_pairs(&kept), shelved: vec![] });
     let fast = match local {
         None => true,
         Some(l) => git.run(vault, args!["merge-base", "--is-ancestor", l, theirs])?.ok,
@@ -325,7 +326,7 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-X", "no-renames", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
         // SYNC-124: a note of our own, so a merge that is cut off (the window closed, a crash) is recognised and undone at the next sync
         if let Some(l) = local {
-            interrupted::begin(git, vault, l, theirs, &kept)?;
+            interrupted::begin(git, vault, l, theirs, &kept_pairs)?;
         }
         let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
         if !m.ok {
@@ -357,7 +358,7 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         if !foreign.is_empty() {
             git.ok(vault, args!["reset", "--keep", "--quiet", l])?;
             // an ignored file of this device that the merge had replaced is back under its own name
-            git::incoming::restore_kept(vault, &kept)?;
+            git::incoming::restore_kept(vault, &kept_pairs)?;
             return Err(format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”); it was undone and nothing was pushed", foreign.len(), foreign[0]));
         }
     }

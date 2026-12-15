@@ -1306,10 +1306,15 @@ fn a_copy_is_not_made_again_by_the_next_try_a_link_in_the_way_stops_the_sync_and
     let theirs = "refs/remotes/origin/main";
     let first = crate::git::incoming::keep_clashing(&env.git, &b, STAMP, theirs).unwrap();
     assert_eq!(first.len(), 1);
-    // the sync failed after that and tries again: the same text is not copied a second time
-    assert!(crate::git::incoming::keep_clashing(&env.git, &b, STAMP, theirs).unwrap().is_empty());
+    assert!(first[0].new);
+    // the sync failed after that and tries again, later (another stamp): the same text is not copied a second time, but the pair is still named
+    let again = crate::git::incoming::keep_clashing(&env.git, &b, "2026-11-15 0900", theirs).unwrap();
+    assert_eq!(again.len(), 1);
+    assert!(!again[0].new, "nothing new is reported");
+    assert_eq!((again[0].file.clone(), again[0].copy.clone()), first[0].pair(), "the pair is the same, so the note and the restore still have it");
     let copies = fs::read_dir(b.join("Adressbuch")).unwrap().count();
     assert_eq!(copies, 2, "the file and one copy");
+    let first = crate::git::incoming::all_pairs(&first);
     // the file was replaced (what an undone merge leaves): it comes back under its own name from the copy
     fs::remove_file(b.join("Adressbuch/Max.md")).unwrap();
     crate::git::incoming::restore_kept(&b, &first).unwrap();

@@ -47,7 +47,7 @@ fn a_merge_that_was_cut_off_is_undone_by_the_next_sync_and_nothing_is_lost() {
     assert_eq!(read(&b, "Note (conflict 2026-11-14 1200).md"), "one\ntwo by b\nthree\n", "the local one next to it");
     assert_eq!(read(&b, "Other.md"), "other\nby a\n", "the merge was done again");
     assert_eq!(read(&b, "Other (conflict 2026-11-14 1200).md"), "edited after the cut-off\n", "what the person wrote since is a copy, written before anything was undone");
-    assert!(r.pushed && r.conflicts.len() == 2, "{r:?}");
+    assert!(r.pushed && r.conflicts.len() >= 2, "{r:?}"); // (one more with a git that cannot say what its own merge gives: the staged text is then a copy too)
     assert_eq!(r.shelved.len(), 1, "git's marker text is reported with its path: {r:?}");
     assert!(r.shelved[0].ends_with("Note.md") && r.summary().contains("shale-recovered"), "{}", r.summary());
     assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
@@ -184,4 +184,51 @@ fn a_rebase_of_the_sync_that_was_cut_off_is_recognised_kept_and_undone() {
     assert!(!v.join(".git").join("rebase-merge").exists() && !v.join(".git").join("rebase-apply").exists());
     assert_eq!(saved.shelved.len(), 1, "the marked text is kept in the git folder: {saved:?}");
     assert_eq!(purge::recover_rebase(&repo, STAMP, &TreeLock::default()).unwrap(), Default::default(), "nothing more to do");
+}
+
+// spec: SYNC-124
+#[test]
+fn a_resolution_the_person_staged_with_their_own_git_is_kept_as_a_copy_before_the_reset() {
+    let (env, _remote, b) = cut_off("cut-off-staged");
+    // the person resolves the conflict with git by hand, `git add`s it, goes on typing, and has not committed
+    write(&b, "Note.md", "one\ntwo, resolved by the person\nthree\n");
+    env.git(&b, &["add", "Note.md"]);
+    write(&b, "Note.md", "one\ntwo, resolved by the person, and edited further\nthree\n");
+    // the line to undo: the staged text of `save_edits` counted as known (`:0:`): the reset took the resolution away
+    env.sync(&b);
+    let copies: Vec<String> = fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("Note (conflict")).collect();
+    let texts: Vec<String> = copies.iter().map(|c| read(&b, c)).collect();
+    assert!(texts.contains(&"one\ntwo, resolved by the person\nthree\n".to_string()), "the staged text is a copy: {texts:?}");
+    assert!(texts.contains(&"one\ntwo, resolved by the person, and edited further\nthree\n".to_string()), "and so is the file's: {texts:?}");
+    assert_no_markers(&b);
+}
+
+// spec: SYNC-124
+#[test]
+fn a_rebase_the_person_started_is_left_alone_when_a_note_of_ours_was_left_over() {
+    let env = Env::new("foreign-rebase");
+    let v = env.folder("vault");
+    let commit = |why: &str| {
+        env.git(&v, &["add", "-A"]);
+        env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", why]);
+        env.git(&v, &["rev-parse", "HEAD"])
+    };
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "A.md", "1\n");
+    let first = commit("c1");
+    write(&v, "A.md", "L\n");
+    commit("local");
+    env.git(&v, &["checkout", "-q", "-b", "other", "HEAD~1"]);
+    write(&v, "A.md", "R\n");
+    commit("remote");
+    env.git(&v, &["checkout", "-q", "main"]);
+    assert!(!env.git.run(&v, &[std::ffi::OsStr::new("rebase"), std::ffi::OsStr::new("other")]).unwrap().ok);
+    // a note of ours from an earlier run, naming other commits than this rebase's
+    fs::write(v.join(".git").join("shale-rebase.json"), format!("{{\"orig\":\"{first}\",\"onto\":\"{first}\"}}")).unwrap();
+    let repo = Repo { git: env.git.clone(), vault: v.clone(), git_dir: None };
+    // the line to undo: the `onto` and `orig-head` comparison in `recover_rebase`
+    assert_eq!(purge::recover_rebase(&repo, STAMP, &TreeLock::default()).unwrap(), Default::default());
+    assert!(v.join(".git").join("rebase-merge").exists() || v.join(".git").join("rebase-apply").exists(), "the person's rebase goes on");
+    assert!(read(&v, "A.md").contains("<<<<<<<"), "its files are untouched");
+    assert!(!v.join(".git").join("shale-rebase.json").exists(), "the stale note is gone");
 }

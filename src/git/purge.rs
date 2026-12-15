@@ -899,7 +899,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
             Ok(())
         };
         commit_all(&format!("Sync from {}: before taking in the rewritten history", opts.host))?;
-        adopted.kept.extend(super::incoming::keep_clashing(&repo.git, &repo.vault, &opts.stamp, theirs)?);
+        adopted.kept.extend(super::incoming::new_pairs(&super::incoming::keep_clashing(&repo.git, &repo.vault, &opts.stamp, theirs)?));
         let local_commits = match before {
             Some(b) if repo.run(&os(&["merge-base", "--is-ancestor", b, "HEAD"]))?.ok => repo.ok(&os(&["rev-list", "--count", &format!("{b}..HEAD")]))?.text().parse::<usize>().unwrap_or(0),
             _ => usize::MAX,
@@ -913,7 +913,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
             a.extend(os(&["rebase", "--quiet", "--onto", theirs, b]));
             // SYNC-124: a note of our own, so a rebase that is cut off is recognised and undone by the next sync (`recover_rebase`)
             let note = rebase_note(repo)?;
-            write_json(&note, &RebaseNote { orig: head.text(), onto: theirs.to_string() })?;
+            write_json(&note, &RebaseNote { orig: repo.ok(&os(&["rev-parse", "HEAD"]))?.text(), onto: theirs.to_string() })?;
             if !repo.run(&a)?.ok {
                 // the undo is checked: a rewrite never runs in the middle of a rebase
                 let undo = repo.run(&os(&["rebase", "--abort"]))?;
@@ -964,17 +964,24 @@ pub fn recover_rebase(repo: &Repo, stamp: &str, tree: &TreeLock) -> Result<super
         let _ = std::fs::remove_file(&path);
         return Ok(Default::default());
     };
-    let dirs = ["rebase-merge", "rebase-apply"].map(|d| repo.ok(&os(&["rev-parse", "--git-path", d])).map(|o| repo.vault.join(o.text())));
+    // a rebase that is going on is ours only when its `onto` and `orig-head` are those of our note; else it is the person's, and is left alone
     let mut going = false;
-    for d in dirs {
-        going |= d?.exists();
+    let mut ours = false;
+    for d in ["rebase-merge", "rebase-apply"] {
+        let dir = repo.vault.join(repo.ok(&os(&["rev-parse", "--git-path", d]))?.text());
+        if !dir.exists() {
+            continue;
+        }
+        going = true;
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).map(|t| t.trim().to_string()).unwrap_or_default();
+        ours |= read("onto") == note.onto && read("orig-head") == note.orig;
     }
-    if !going {
+    if !going || !ours {
         let _ = std::fs::remove_file(&path);
         return Ok(Default::default());
     }
     let _tree = tree.hold();
-    let saved = super::incoming::save_edits(&repo.git, &repo.vault, stamp, &[note.orig.as_str(), note.onto.as_str()])?;
+    let saved = super::incoming::save_edits(&repo.git, &repo.vault, stamp, &[note.orig.as_str(), note.onto.as_str()], None)?;
     let reset = repo.run(&os(&["reset", "--hard", "--quiet", &note.orig]))?;
     if !reset.ok {
         return Err(format!("a rebase of the sync was cut off and git could not reset the files: {}; your texts are kept as copies", reset.stderr));

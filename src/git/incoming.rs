@@ -62,9 +62,54 @@ fn untracked_incoming(git: &Git, vault: &Path, theirs: &str) -> Result<Vec<Strin
     Ok(incoming.into_iter().filter(|p| !known.contains(p)).collect())
 }
 
-/// Place `items` (path inside, text) as a copy of `orig` (vault-relative; a file has one item with an empty path): at the first free
-/// conflict name, or not at all when a copy with exactly this text exists already. Returns the copy's name, None for "exists already".
-fn place_copy(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)], also_taken: &dyn Fn(&Path) -> bool) -> Result<Option<PathBuf>, String> {
+/// A copy of a local file or folder made before an incoming change replaces it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept {
+    pub file: PathBuf,
+    pub copy: PathBuf,
+    /// Made by this call; false: a copy with the same text existed already (from an earlier try, any stamp) and is used again.
+    pub new: bool,
+}
+
+impl Kept {
+    pub fn pair(&self) -> (PathBuf, PathBuf) {
+        (self.file.clone(), self.copy.clone())
+    }
+}
+
+/// The (file, copy) pairs of all of `kept`, new or not (what an undo needs to put a replaced file back).
+pub fn all_pairs(kept: &[Kept]) -> Vec<(PathBuf, PathBuf)> {
+    kept.iter().map(Kept::pair).collect()
+}
+
+/// The (file, copy) pairs of the copies this call made (what the report names).
+pub fn new_pairs(kept: &[Kept]) -> Vec<(PathBuf, PathBuf)> {
+    kept.iter().filter(|k| k.new).map(Kept::pair).collect()
+}
+
+/// The names next to `orig` that are conflict copies of it, whatever the stamp: `Name (conflict …).ext`.
+fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
+    let probe = conflict_name(orig, "", |_| false);
+    let full = probe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (Some(open), Some(close)) = (full.find("(conflict "), full.rfind(')')) else { return vec![] };
+    let (prefix, suffix) = (full[..open + "(conflict ".len()].to_string(), full[close..].to_string());
+    let dir = orig.parent().unwrap_or(Path::new(""));
+    let Ok(rd) = std::fs::read_dir(vault.join(dir)) else { return vec![] };
+    let mut out: Vec<PathBuf> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            (name.len() > prefix.len() + suffix.len() && name.starts_with(&prefix) && name.ends_with(&suffix)).then(|| dir.join(name))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Place `items` (path inside, text) as a copy of `orig` (vault-relative; a file has one item with an empty path): a copy with exactly this
+/// text that exists next to it already, whatever its stamp, is used again (a sync that keeps failing makes no new copy each try); else at the first free
+/// conflict name. Returns the copy's name and whether it was made now.
+fn place_copy(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)], also_taken: &dyn Fn(&Path) -> bool) -> Result<(PathBuf, bool), String> {
     let dest = |root: &Path, rel: &Path| if rel.as_os_str().is_empty() { root.to_path_buf() } else { root.join(rel) };
     let same = |root: &Path| {
         items.iter().all(|(rel, bytes)| {
@@ -72,10 +117,10 @@ fn place_copy(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)
             std::fs::symlink_metadata(&d).is_ok_and(|m| m.is_file()) && crate::fsutil::read(&d).ok().as_deref() == Some(bytes.as_slice())
         })
     };
-    let root = conflict_name(Path::new(orig), stamp, |p| (std::fs::symlink_metadata(vault.join(p)).is_ok() && !same(p)) || also_taken(p));
-    if same(&root) {
-        return Ok(None);
+    if let Some(existing) = conflict_siblings(vault, Path::new(orig)).into_iter().find(|p| same(p)) {
+        return Ok((existing, false));
     }
+    let root = conflict_name(Path::new(orig), stamp, |p| std::fs::symlink_metadata(vault.join(p)).is_ok() || also_taken(p));
     for (rel, bytes) in items {
         let abs = crate::vault::write_path(vault, &vault.join(dest(&root, rel))).map_err(|e| e.to_string())?;
         if let Some(parent) = abs.parent() {
@@ -83,12 +128,15 @@ fn place_copy(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)
         }
         crate::fsutil::create_new(&abs, bytes).map_err(|e| format!("could not keep “{orig}” as a copy: {e}"))?;
     }
-    Ok(Some(root))
+    Ok((root, true))
 }
 
-/// The pairs (file, copy) of a placed copy.
-fn pairs(orig: &str, root: &Path, items: &[(PathBuf, Vec<u8>)]) -> Vec<(PathBuf, PathBuf)> {
-    items.iter().map(|(rel, _)| if rel.as_os_str().is_empty() { (PathBuf::from(orig), root.to_path_buf()) } else { (Path::new(orig).join(rel), root.join(rel)) }).collect()
+/// The files of a placed copy.
+fn kept_of(orig: &str, root: &Path, items: &[(PathBuf, Vec<u8>)], new: bool) -> Vec<Kept> {
+    items
+        .iter()
+        .map(|(rel, _)| if rel.as_os_str().is_empty() { Kept { file: PathBuf::from(orig), copy: root.to_path_buf(), new } } else { Kept { file: Path::new(orig).join(rel), copy: root.join(rel), new } })
+        .collect()
 }
 
 /// A plain file's text; anything else (a link, a folder) or a failure to read is an error: the caller stops before git touches it.
@@ -123,11 +171,11 @@ fn files_below(vault: &Path, folder: &str, inside: &Path, out: &mut Vec<(PathBuf
 
 /// Before `theirs` is merged, fast-forwarded to or reset to: every untracked file of this vault that the incoming change would replace with
 /// other content, or that is in its way (a file where a folder is needed, a folder where a file comes), is copied to `Name (conflict …).ext`
-/// (a folder to `Name (conflict …)`, `stamp` as in SYNC-008). Returns (file, copy) of each file made. A link, an unreadable file or any other doubt is an
+/// (a folder to `Name (conflict …)`, `stamp` as in SYNC-008). Returns each file kept, the copies that existed already included (`Kept::new`). A link, an unreadable file or any other doubt is an
 /// error and nothing was replaced. The caller holds the tree lock. (On a file system that ignores case the incoming name finds the local
 /// file whatever its case, so the same lookups apply.)
-pub fn keep_clashing(git: &Git, vault: &Path, stamp: &str, theirs: &str) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let mut made: Vec<(PathBuf, PathBuf)> = vec![];
+pub fn keep_clashing(git: &Git, vault: &Path, stamp: &str, theirs: &str) -> Result<Vec<Kept>, String> {
+    let mut made: Vec<Kept> = vec![];
     let mut roots: Vec<PathBuf> = vec![];
     for path in untracked_incoming(git, vault, theirs)? {
         let total = Path::new(&path).components().count();
@@ -151,10 +199,9 @@ pub fn keep_clashing(git: &Git, vault: &Path, stamp: &str, theirs: &str) -> Resu
                 files_below(vault, &at_s, Path::new(""), &mut items, &below)?;
                 if !items.is_empty() {
                     let taken = |p: &Path| roots.iter().any(|r| r == p);
-                    if let Some(root) = place_copy(vault, stamp, &at_s, &items, &taken)? {
-                        made.extend(pairs(&at_s, &root, &items));
-                        roots.push(root);
-                    }
+                    let (root, new) = place_copy(vault, stamp, &at_s, &items, &taken)?;
+                    made.extend(kept_of(&at_s, &root, &items, new));
+                    roots.push(root);
                 }
                 break;
             }
@@ -171,10 +218,9 @@ pub fn keep_clashing(git: &Git, vault: &Path, stamp: &str, theirs: &str) -> Resu
             }
             let items = vec![(PathBuf::new(), mine)];
             let taken = |p: &Path| roots.iter().any(|r| r == p);
-            if let Some(root) = place_copy(vault, stamp, &at_s, &items, &taken)? {
-                made.extend(pairs(&at_s, &root, &items));
-                roots.push(root);
-            }
+            let (root, new) = place_copy(vault, stamp, &at_s, &items, &taken)?;
+            made.extend(kept_of(&at_s, &root, &items, new));
+            roots.push(root);
             break;
         }
     }
@@ -211,10 +257,11 @@ pub fn keep_edited(git: &Git, vault: &Path, stamp: &str) -> Result<Vec<(PathBuf,
         }
         let items = vec![(PathBuf::new(), read_plain(vault, &path)?)];
         let taken = |p: &Path| roots.iter().any(|r| r == p);
-        if let Some(root) = place_copy(vault, stamp, &path, &items, &taken)? {
-            made.extend(pairs(&path, &root, &items));
-            roots.push(root);
+        let (root, new) = place_copy(vault, stamp, &path, &items, &taken)?;
+        if new {
+            made.extend(new_pairs(&kept_of(&path, &root, &items, true)));
         }
+        roots.push(root);
     }
     Ok(made)
 }
@@ -239,50 +286,81 @@ fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &str, bytes: &[u8]) -> Resu
     Ok(dest)
 }
 
+/// The tree git's own merge of `ours` and `theirs` gives (what a merge without our person's hand would have written, conflict text with markers
+/// included), None when this git cannot say (`merge-tree --write-tree` needs git 2.40).
+fn merge_result_tree(git: &Git, vault: &Path, ours: &str, theirs: &str) -> Result<Option<String>, String> {
+    let o = git.run(vault, args!["merge-tree", "--write-tree", "--allow-unrelated-histories", "-X", "no-renames", ours, theirs])?;
+    // (exit 1 is a merge with conflicts: the tree is still the first line)
+    let first = o.text().lines().next().unwrap_or("").trim().to_string();
+    let hex = (first.len() == 40 || first.len() == 64) && first.bytes().all(|b| b.is_ascii_hexdigit());
+    Ok(hex.then_some(first))
+}
+
 /// Before the working tree of an unfinished merge or rebase is reset (SYNC-124): every file that differs from `HEAD` and whose text is
-/// none of the known ones (`HEAD`, the commits in `known`, what git staged) is something the person may have written. A text without
-/// markers is written as a conflict copy **now**, on disk, a text with git's markers (it may hold typed text too) to the git folder
-/// (`shelve`); then every source is read again and must still be what was kept. Any file that cannot be read, a link, or a file that
-/// changed meanwhile is an error, and nothing was undone. The caller holds the tree lock and resets afterwards.
-pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str]) -> Result<Saved, String> {
+/// none of the known ones (`HEAD`, the commits in `known`, and, for a merge of `merge_of` = (ours, theirs), what git's own merge gives) is
+/// something the person may have written, and so is a text the person **staged** that is none of those either (`git add` of their own resolution)
+/// and differs from the file. A text without markers is written as a conflict copy **now**, on disk; a text with git's markers (it may hold typed
+/// text too) goes to the git folder (`shelve`). Then every file that was looked at, the known ones too, is read again and must still be what it was.
+/// Any file that cannot be read, a link, or a file that changed meanwhile is an error, and nothing was undone. Without `merge_of`, or with a git that
+/// cannot compute the merge, nothing staged counts as known. The caller holds the tree lock and resets afterwards.
+pub fn save_edits(git: &Git, vault: &Path, stamp: &str, known: &[&str], merge_of: Option<(&str, &str)>) -> Result<Saved, String> {
     let mut candidates = names(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "HEAD"])?.stdout);
     candidates.extend(names(&git.ok(vault, args!["diff", "--name-only", "-z", "--diff-filter=U"])?.stdout));
+    candidates.extend(names(&git.ok(vault, args!["diff", "--cached", "--name-only", "-z", "--no-renames", "HEAD"])?.stdout));
     let candidates: BTreeSet<String> = candidates.into_iter().collect();
+    let tree = match merge_of {
+        Some((ours, theirs)) => merge_result_tree(git, vault, ours, theirs)?,
+        None => None,
+    };
     let mut saved = Saved::default();
     let mut roots: Vec<PathBuf> = vec![];
-    let mut sources: Vec<(String, Vec<u8>)> = vec![];
+    let mut seen: Vec<(String, Option<Vec<u8>>)> = vec![];
     for rel in candidates {
-        if matches!(std::fs::symlink_metadata(vault.join(&rel)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-            continue;
-        }
-        let now = read_plain(vault, &rel)?;
-        let mut specs: Vec<String> = vec![format!("HEAD:{rel}"), format!(":0:{rel}")];
+        let mut specs: Vec<String> = vec![format!("HEAD:{rel}")];
         specs.extend(known.iter().map(|c| format!("{c}:{rel}")));
-        let mut is_known = false;
+        specs.extend(tree.iter().map(|t| format!("{t}:{rel}")));
+        let mut known_texts: Vec<Vec<u8>> = vec![];
         for spec in &specs {
-            if blob(git, vault, spec)?.as_deref() == Some(now.as_slice()) {
-                is_known = true;
-                break;
+            if let Some(b) = blob(git, vault, spec)? {
+                known_texts.push(b);
             }
         }
-        if is_known {
-            continue;
+        let on_disk: Option<Vec<u8>> = if matches!(std::fs::symlink_metadata(vault.join(&rel)), Err(e) if e.kind() == std::io::ErrorKind::NotFound) { None } else { Some(read_plain(vault, &rel)?) };
+        let staged = blob(git, vault, &format!(":0:{rel}"))?;
+        // the texts to keep: the file's, and the staged one when it is neither known nor the file's
+        let mut keep: Vec<Vec<u8>> = vec![];
+        if let Some(now) = &on_disk {
+            if !known_texts.contains(now) {
+                keep.push(now.clone());
+            }
         }
-        if has_markers(&now) {
-            saved.shelved.push(shelve(git, vault, stamp, &rel, &now)?);
-        } else {
-            let items = vec![(PathBuf::new(), now.clone())];
-            let taken = |p: &Path| roots.iter().any(|r| r == p);
-            if let Some(root) = place_copy(vault, stamp, &rel, &items, &taken)? {
-                saved.copies.extend(pairs(&rel, &root, &items));
+        if let Some(st) = &staged {
+            if !known_texts.contains(st) && on_disk.as_ref() != Some(st) {
+                keep.push(st.clone());
+            }
+        }
+        for text in keep {
+            if has_markers(&text) {
+                saved.shelved.push(shelve(git, vault, stamp, &rel, &text)?);
+            } else {
+                let items = vec![(PathBuf::new(), text)];
+                let taken = |p: &Path| roots.iter().any(|r| r == p);
+                let (root, new) = place_copy(vault, stamp, &rel, &items, &taken)?;
+                if new {
+                    saved.copies.extend(new_pairs(&kept_of(&rel, &root, &items, true)));
+                }
                 roots.push(root);
             }
         }
-        sources.push((rel, now));
+        seen.push((rel, on_disk));
     }
-    for (rel, kept) in &sources {
-        if crate::fsutil::read(vault.join(rel)).ok().as_deref() != Some(kept.as_slice()) {
-            return Err(format!("“{rel}” changed while it was being kept; nothing was undone, the next sync tries again"));
+    for (rel, text) in &seen {
+        let now = match std::fs::symlink_metadata(vault.join(rel)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            _ => Some(read_plain(vault, rel)?),
+        };
+        if &now != text {
+            return Err(format!("“{rel}” changed while the files were being looked at; nothing was undone, the next sync tries again"));
         }
     }
     Ok(saved)
