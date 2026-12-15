@@ -19,12 +19,16 @@ pub fn spans(word: &str, code: &str) -> syntax::Shown {
 pub fn job(code: &str, spans: &[(Range<usize>, Kind)], range: Range<usize>, size: f32) -> LayoutJob {
     let format = |color| TextFormat { font_id: FontId::new(size, FontFamily::Monospace), color, ..Default::default() };
     let mut job = LayoutJob::default();
-    let mut at = range.start;
+    let (mut at, range) = (range.start, range.start..range.end.min(code.len()));
     for (r, kind) in &spans[spans.partition_point(|(r, _)| r.end <= range.start)..] {
         if r.start >= range.end {
             break;
         }
         let (from, to) = (r.start.max(range.start), r.end.min(range.end));
+        // colours of an older text (moved by the edits since, EDIT-315) may lie in the middle of a char or overlap: such a part stays plain
+        if from < at || to < from || !code.is_char_boundary(from) || !code.is_char_boundary(to) {
+            continue;
+        }
         job.append(&code[at..from], 0.0, format(theme::palette().code));
         job.append(&code[from..to], 0.0, format(theme::palette().syntax(*kind)));
         at = to;
@@ -44,7 +48,7 @@ pub fn number(n: usize, digits: usize) -> String {
 }
 
 /// The numbers `first` to `first + count - 1`, one to a line, as a job in the colour of the numbers.
-fn numbers_job(first: usize, count: usize, size: f32) -> LayoutJob {
+pub fn numbers_job(first: usize, count: usize, size: f32) -> LayoutJob {
     let width = digits(first + count.saturating_sub(1));
     let text = (first..first + count).map(|n| number(n, width)).collect::<Vec<_>>().join("\n");
     let mut job = LayoutJob::default();
