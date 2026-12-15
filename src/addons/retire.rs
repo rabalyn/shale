@@ -539,7 +539,7 @@ mod tests {
         let note = w.add("Work", 2, "Printer of Max");
         let abs = w.dir.join(&note);
         let text = std::fs::read_to_string(&abs).unwrap();
-        std::fs::write(&abs, format!("{text}Max Mustermann called. See [[Max Mustermann]] and ![[addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png]]\n")).unwrap();
+        std::fs::write(&abs, crate::own::line::typed_at_end(&text, "Max Mustermann called. See [[Max Mustermann]] and ![[addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png]]\n")).unwrap();
         w.file("addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png", b"png bytes");
         let mut parts = item(2, "Printer of Person-1");
         parts.keys = vec![LayoutKey { key: "title".into(), value: KeyValue::Text("Printer of Person-1".into()) }];

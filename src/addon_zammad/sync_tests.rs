@@ -480,10 +480,21 @@ fn ext_108_a_vault_with_the_contacts_of_the_built_in_zammad_gets_no_second_book_
     rig.set_books(vec![book.clone()]);
     let (tickets, contacts) = (rig.all_notes(), rig.contacts());
     assert_eq!(contacts.len(), 2);
-    // the first run of the add-on finds every note by its identity keys and rewrites none: no ticket, no contact, no second note
+    // the first run of the add-on finds every note by its identity keys and rewrites none: no second note. A note of the built-in Zammad has no check line (OWN-003): it is
+    // made once, nothing else of the note changes (OWN-017: the text is what the source gives, so the parts are adopted, no copy), which is the one change a note may report
     let done = rig.sync();
     assert_eq!(done.outcome, Ran::Done);
-    assert!(!rig.written.is_empty() && rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "{:?}", rig.written);
-    assert_eq!((rig.all_notes(), rig.contacts()), (tickets, contacts), "the same bytes, in the same places");
-    assert_eq!(rig.settings.address_books, vec![book], "no second book");
+    assert!(!rig.written.is_empty() && rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged | Change::Changed, conflicts: 0, .. })), "{:?}", rig.written);
+    let after = rig.all_notes();
+    assert_eq!(after.keys().collect::<Vec<_>>(), tickets.keys().collect::<Vec<_>>(), "the same places, no second note");
+    for (path, text) in &after {
+        assert_eq!(&crate::own::line::without_line(text), &tickets[path], "{path}: the bytes of the note of today, and the line");
+    }
+    assert_eq!(rig.settings.address_books, vec![book.clone()], "no second book");
+    // the second run changes nothing: not a byte, not a report
+    let (notes, books) = (rig.all_notes(), rig.settings.address_books.clone());
+    rig.sync();
+    assert!(rig.written.iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "{:?}", rig.written);
+    assert_eq!((rig.all_notes(), rig.settings.address_books.clone()), (notes, books), "the second run changes nothing");
+    let _ = contacts;
 }
