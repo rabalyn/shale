@@ -268,11 +268,11 @@ fn a_device_whose_commit_cannot_be_replayed_merges_and_keeps_the_new_notes_and_t
     write(&d.a, "Shared.md", "shared by a\n");
     d.env.sync(&d.a);
     d.env.sync(&d.b);
-    // b deletes the very note a changes (a purge rewrites it), in a commit of its own: replaying it onto the rewrite conflicts (modify/delete), so the rebase cannot be done
-    fs::remove_file(d.b.join(NOTE)).unwrap();
+    // b changes Shared.md in a commit of its own, and a changes it after the purge: replaying b's commit onto the rewritten branch conflicts, so the rebase cannot be done
+    write(&d.b, "Shared.md", "shared by a\nb's line\n");
     write(&d.b, "Own.md", "b's own note\n");
     d.env.git(&d.b, &["add", "-A"]);
-    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b deletes the chat note"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b changes the shared note"]);
     let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
     run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
     // a goes on after the purge: a new note and an edit of a note b has not changed
@@ -283,9 +283,9 @@ fn a_device_whose_commit_cannot_be_replayed_merges_and_keeps_the_new_notes_and_t
     // the line to undo: the `reset --mixed` fallback of `purge::adopt`, which reverted a's edit and deleted a's new note
     assert_eq!(read(&d.b, "After.md"), "a's new note\n", "the others' new note is not deleted");
     assert_eq!(read(&d.b, "Shared.md"), "shared by a, edited\n", "the others' edit is not reverted");
+    assert_eq!(read(&d.b, "Shared (conflict 2026-11-14 1200).md"), "shared by a\nb's line\n", "and b's own version is kept next to it");
     assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
-    // b's own deletion of the chat note stands (a changed nothing in it after the purge); no text of it is left anywhere
-    assert!(!objects(&d.env, &d.b).contains("hunter2") && !d.b.join(NOTE).exists());
+    assert!(!objects(&d.env, &d.b).contains("hunter2") && !read(&d.b, NOTE).contains("hunter2"));
     let at_remote = files(&d.env, &d.remote, "main");
     assert!(["After.md", "Shared.md", "Own.md"].iter().all(|f| at_remote.contains(&f.to_string())), "{at_remote:?}");
     assert_no_markers(&d.b);
