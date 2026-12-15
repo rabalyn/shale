@@ -696,6 +696,32 @@ impl CalendarStore {
         Ok(self.busy.spawn_cancellable(key, label, move |cancel| backend::offered(&mut *call, cancel), || {}))
     }
 
+    /// The parts a save of `event` writes: the event first, then the rest of its series (CAL-038). `original`: the calendar and the event as it was before, when it is an
+    /// edit; `in_place`: it stays in its calendar (a moved or new event is written without the address and version of the old place).
+    pub(super) fn parts_to_write(&self, event: &Event, original: Option<&(String, Event)>, in_place: bool) -> Vec<Event> {
+        // the rest of a repeating event's series travels with it
+        let mut parts = vec![event.clone()];
+        if let Some((sid, _)) = original {
+            parts.extend(self.events.get(sid).into_iter().flatten().filter(|x| x.uid == event.uid && x.recurrence_id != event.recurrence_id).cloned());
+        }
+        // the series starts at another time now: its changed single dates stay with the dates they replace
+        if let (None, Some((_, old))) = (event.recurrence_id, original) {
+            let delta = old.wall_delta(&event);
+            if old.rrule.is_some() && delta != 0 {
+                for p in parts.iter_mut().skip(1) {
+                    p.recurrence_id = p.recurrence_id.map(|r| old.shift(r, delta));
+                }
+            }
+        }
+        if !in_place {
+            for p in &mut parts {
+                p.href = None;
+                p.etag = None;
+            }
+        }
+        parts
+    }
+
     /// Save an event in the background.
     /// - new event (`original` None): created in `target_id`;
     /// - edited in the same calendar: replaced there;
@@ -716,26 +742,7 @@ impl CalendarStore {
             _ => None,
         };
         let in_place = original.is_some() && moved_from.is_none();
-        // the rest of a repeating event's series travels with it
-        let mut parts = vec![event.clone()];
-        if let Some((sid, _)) = &original {
-            parts.extend(self.events.get(sid).into_iter().flatten().filter(|x| x.uid == event.uid && x.recurrence_id != event.recurrence_id).cloned());
-        }
-        // the series starts at another time now: its changed single dates stay with the dates they replace
-        if let (None, Some((_, old))) = (event.recurrence_id, &original) {
-            let delta = old.wall_delta(&event);
-            if old.rrule.is_some() && delta != 0 {
-                for p in parts.iter_mut().skip(1) {
-                    p.recurrence_id = p.recurrence_id.map(|r| old.shift(r, delta));
-                }
-            }
-        }
-        if !in_place {
-            for p in &mut parts {
-                p.href = None;
-                p.etag = None;
-            }
-        }
+        let parts = self.parts_to_write(&event, original.as_ref(), in_place);
         let (fixes, fix_source, uid) = (self.fixes.clone(), target_id.to_string(), event.uid.clone());
         let before = self.series(target_id, &event.uid);
         let old_series = original.as_ref().map(|(sid, old)| self.series(sid, &old.uid)).unwrap_or_default();
