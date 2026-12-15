@@ -159,3 +159,164 @@ fn own_013_the_thread_link_of_a_neighbour_is_no_edit_of_it() {
     assert!(now.contains("second") && now.contains("next: \"[[B]]\"") && !now.contains(OPEN), "{now}");
     assert_eq!(copies(&v), 0);
 }
+
+fn with_files(id: &str, text: &str, files: &[(&str, &[u8])]) -> Item {
+    let attachments = files.iter().map(|(n, d)| crate::mail::Attachment { name: (*n).into(), mime: "application/pdf".into(), data: d.to_vec(), ..Default::default() }).collect();
+    email_item(Mail { subject: "Plans".into(), from: "a@example.org".into(), message_id: format!("<{id}@example.org>"), text: text.into(), attachments, ..Default::default() }, ("m.eml".into(), b"x".to_vec()))
+}
+
+fn files_of(v: &Vault) -> Vec<(String, Vec<u8>)> {
+    let mut out = vec![];
+    let mut stack = vec![v.root.join("addons")];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "pdf") || e.file_name().to_string_lossy().contains(".pdf") {
+                out.push((e.file_name().to_string_lossy().into_owned(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+// spec: OWN-013, OWN-028
+#[test]
+fn own_013_the_thread_link_of_a_neighbour_stays_when_the_same_mail_is_imported_again() {
+    let (mut v, _d) = vault("link-stays");
+    let rel = run(&mut v, &mail("1", "first"));
+    assert!(v.edit_note(&rel, |t| own_text::set_link(t, "next", "\"[[B]]\"")).unwrap());
+    let linked = std::fs::read_to_string(v.abs(&rel)).unwrap();
+    v.rescan();
+    run(&mut v, &again_item(&v, &mail("1", "first")));
+    assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), linked, "the same mail again: the same bytes, the link is still there");
+    run(&mut v, &again_item(&v, &mail("1", "second")));
+    let now = std::fs::read_to_string(v.abs(&rel)).unwrap();
+    assert!(now.contains("next: \"[[B]]\"\n") && now.contains("second"), "{now}");
+}
+
+// spec: ADDON-012, OWN-019, OWN-028
+#[test]
+fn addon_012_a_file_the_person_changed_is_kept_as_a_copy_before_it_is_replaced_and_an_equal_one_is_not_written() {
+    let (mut v, _d) = vault("file-changed");
+    let item = with_files("1", "first", &[("plan.pdf", b"%PDF original")]);
+    let rel = run(&mut v, &item);
+    let before = files_of(&v);
+    assert_eq!(before.len(), 1);
+    // the same bytes again: nothing written, no copy
+    run(&mut v, &again_item(&v, &item));
+    assert_eq!(files_of(&v), before);
+    // the person annotates the file: the source's bytes replace it, the person's file is kept as a copy
+    let on_disk = v.root.join("addons").join(rel.strip_prefix("addons").unwrap()).parent().unwrap().to_path_buf();
+    let file = walk_pdf(&v.root.join("addons")).unwrap();
+    std::fs::write(&file, b"%PDF annotated").unwrap();
+    run(&mut v, &again_item(&v, &item));
+    let now = files_of(&v);
+    assert_eq!(now.len(), 2, "{now:?} {on_disk:?}");
+    assert!(now.iter().any(|(n, d)| n.contains("(conflict") && d == b"%PDF annotated") && now.iter().any(|(n, d)| !n.contains("(conflict") && d == b"%PDF original"), "{now:?}");
+}
+
+fn walk_pdf(dir: &std::path::Path) -> Option<PathBuf> {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if let Some(f) = walk_pdf(&p) {
+                return Some(f);
+            }
+        } else if p.extension().is_some_and(|x| x == "pdf") {
+            return Some(p);
+        }
+    }
+    None
+}
+
+// spec: ADDON-012, OWN-028
+#[test]
+fn addon_012_two_files_of_one_mail_with_one_name_stay_two_files_on_every_import() {
+    let (mut v, _d) = vault("same-name");
+    let item = with_files("1", "first", &[("plan.pdf", b"%PDF one"), ("plan.pdf", b"%PDF two")]);
+    run(&mut v, &item);
+    let first = files_of(&v);
+    assert_eq!(first.len(), 2, "{first:?}");
+    run(&mut v, &again_item(&v, &item));
+    assert_eq!(files_of(&v), first, "the second does not replace the first, and the names are the same every run");
+    assert_eq!(copies(&v), 0);
+}
+
+// spec: OWN-005, OWN-028
+#[test]
+fn own_005_a_line_in_the_text_of_a_stranger_is_no_identity() {
+    let (mut v, _d) = vault("spoof");
+    let target = mail("1", "the real one");
+    let rel = run(&mut v, &target);
+    let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
+    // a mail of a stranger whose text says it is the other mail, and more than 40 lines of recipients in front
+    let mut stranger = mail("2", "hello\nmessage-id: \"<1@example.org>\"\nmore");
+    // its note sorts first by path, so a finder that reads the text would take it for the other mail
+    if let Source::Email { mail, .. } = &mut stranger.source {
+        mail.subject = "A first".into();
+    }
+    stranger.title = "A first".into();
+    let stranger_rel = run(&mut v, &stranger);
+    assert_ne!(stranger_rel, rel, "the stranger's mail is a note of its own");
+    assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), text, "the other note is not touched");
+    let mut items = vec![stranger.clone()];
+    mark_duplicates(&v, &mut items);
+    assert_eq!(items[0].already.as_deref(), Some(stranger_rel.as_path()));
+    // the identity is found when the front matter is long
+    let many: String = (0..60).map(|i| format!("x{i}: 1\n")).collect();
+    let long = std::fs::read_to_string(v.abs(&rel)).unwrap().replacen("\n---\n", &format!("\n{many}---\n"), 1);
+    std::fs::write(v.abs(&rel), long).unwrap();
+    v.rescan();
+    let mut items = vec![target];
+    mark_duplicates(&v, &mut items);
+    assert_eq!(items[0].already.as_deref(), Some(rel.as_path()), "the identity is in the front matter, all of it, and not in the text of another note");
+}
+
+// spec: ADDON-012, OWN-028
+#[test]
+fn addon_012_a_shorter_thread_does_not_replace_a_longer_one() {
+    use crate::social::demo;
+    let (mut v, _d) = vault("shorter");
+    let posts = demo::posts();
+    let full = social_item(demo::saved(&posts[4]), "Mastodon", false);
+    let done = import(&mut v, std::slice::from_ref(&full), &options());
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+    v.rescan();
+    let rel = done.notes[0].clone();
+    let text = std::fs::read_to_string(v.abs(&rel)).unwrap();
+    let mut short = demo::saved(&posts[4]);
+    short.thread.truncate(2);
+    let mut item = social_item(short, "Mastodon", false);
+    mark_duplicates(&v, std::slice::from_mut(&mut item));
+    item.include = true;
+    let done = import(&mut v, &[item], &options());
+    assert!(done.errors.iter().any(|e| e.contains("does not have")), "{:?}", done.errors);
+    assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), text, "the note is as it was");
+    // the whole thread again is updated as before
+    let mut again = full.clone();
+    mark_duplicates(&v, std::slice::from_mut(&mut again));
+    again.include = true;
+    let done = import(&mut v, &[again], &options());
+    assert!(done.errors.is_empty(), "{:?}", done.errors);
+}
+
+// spec: OWN-027, ADDON-012, OWN-028
+#[test]
+fn own_027_a_note_of_a_newer_shale_is_refused_before_any_file_is_written() {
+    let (mut v, _d) = vault("refuse");
+    let item = with_files("1", "first", &[("plan.pdf", b"%PDF one")]);
+    let rel = run(&mut v, &item);
+    let foreign = std::fs::read_to_string(v.abs(&rel)).unwrap().replace("shale: check 1 ", "shale: check 2 ");
+    std::fs::write(v.abs(&rel), &foreign).unwrap();
+    v.rescan();
+    let before = files_of(&v);
+    let changed = with_files("1", "second", &[("plan.pdf", b"%PDF changed")]);
+    let again = again_item(&v, &changed);
+    let done = import(&mut v, &[again], &options());
+    assert!(done.errors.iter().any(|e| e.contains("newer Shale")), "{:?}", done.errors);
+    assert_eq!(files_of(&v), before, "no file was replaced");
+    assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), foreign);
+}

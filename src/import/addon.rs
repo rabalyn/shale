@@ -132,6 +132,19 @@ fn split_date(title: &str) -> (&str, &str) {
     }
 }
 
+/// The name a file of a source is saved under (a portable name with room for a number).
+pub(super) fn portable_name(name: &str) -> String {
+    let clean = crate::media::outside_file_name(&crate::opener::remote_file_name(name));
+    let safe = crate::markdown::link_safe_name(if clean.is_empty() { "file" } else { &clean });
+    // room for a number: the whole name stays within the portable limit
+    let portable = crate::fsutil::portable_name(&safe, crate::fsutil::MADE_NAME_MAX - 8);
+    if portable.trim().is_empty() {
+        "file".to_string()
+    } else {
+        portable
+    }
+}
+
 /// Save `data` as a file called `name` in the vault-relative folder `dir` (made when needed): a
 /// portable name, a taken name gets a number and nothing is overwritten (ADDON-013, DATA-013),
 /// never through a link (SEC-047), never a note (SEC-041). With `replace` (a re-import, ADDON-012) a
@@ -142,11 +155,7 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
     let abs = root.join(dir);
     crate::vault::write_path(root, &abs)?;
     std::fs::create_dir_all(&abs)?;
-    let clean = crate::media::outside_file_name(&crate::opener::remote_file_name(name));
-    let safe = crate::markdown::link_safe_name(if clean.is_empty() { "file" } else { &clean });
-    // room for a number: the whole name stays within the portable limit
-    let portable = crate::fsutil::portable_name(&safe, crate::fsutil::MADE_NAME_MAX - 8);
-    let portable = if portable.trim().is_empty() { "file".to_string() } else { portable };
+    let portable = portable_name(name);
     if replace {
         crate::fsutil::write_atomic_in(root, &abs.join(&portable), data)?;
         let _ = crate::opener::mark_downloaded(&abs.join(&portable), None);

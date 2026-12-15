@@ -2587,7 +2587,11 @@ impl Vault {
             return None;
         }
         let new = apply_edits(&text, edits);
-        (new != text).then_some((text, new))
+        // what the buffer takes over is what the vault writes for the same rewrite (OWN-013)
+        (new != text).then(|| {
+            let new = crate::host_rewrite::rewritten(&text, &new);
+            (text, new)
+        })
     }
 
     /// Fix the red path links of the note `rel` whose file name exists exactly once in the vault

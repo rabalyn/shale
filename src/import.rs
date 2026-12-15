@@ -38,6 +38,7 @@ pub mod own_text;
 #[cfg(test)]
 mod own_text_tests;
 pub mod people;
+pub mod save_again;
 #[cfg(test)]
 mod signature_tests;
 pub mod summary;
@@ -1173,7 +1174,23 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         };
         // only a mail, an event and a post save files this way, and each has a target
         let replacing = existing.as_ref().is_some_and(|p| target.as_ref().is_some_and(|t| t.note == *p));
-        let put = |name: &str, data: &[u8]| addon::save(&root, &target.as_ref().expect("a mail, event or post has a target").files, name, data, replacing);
+        // the names this item used in this run: two files of one item with one name are numbered, the same way every run (ADDON-012)
+        let used = std::cell::RefCell::new(Vec::<String>::new());
+        let put = |name: &str, data: &[u8]| {
+            let files = &target.as_ref().expect("a mail, event or post has a target").files;
+            if replacing {
+                save_again::save(&root, files, name, data, &mut used.borrow_mut())
+            } else {
+                addon::save(&root, files, name, data, false)
+            }
+        };
+        // a note that must not be written (a line of a newer Shale, unreadable, a longer thread than the import) is refused before any file of the item is saved
+        if let Some(t) = target.as_ref().filter(|_| replacing) {
+            if let Some(why) = own_text::refuse(vault, &t.note, it) {
+                errors.push(format!("“{title}”: {why}"));
+                continue;
+            }
+        }
         // contact notes (made when needed) and links to them
         let mut people: Vec<String> = Vec::new();
         for p in it.people.iter().filter(|p| p.on) {

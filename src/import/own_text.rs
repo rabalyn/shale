@@ -109,19 +109,24 @@ pub fn again(old: &str, made: &str) -> Result<Made, Foreign> {
     let front_new = matches!(df, Decision::ReplaceAfterCopy { .. } | Decision::Replace { block: None, .. }) && !front_edited;
     let body_new = matches!(db, Decision::Replace { .. } | Decision::ReplaceAfterCopy { .. });
     let copy = needs_copy(&[if front_edited { Decision::Keep } else { df.clone() }, db.clone()]);
-    let known_front = if front_edited { sf.clone() } else { df.value(sf.as_deref()) };
-    let entries = settle(
-        &[
-            Settle { id: FRONT.into(), known: known_front, of_text: value(if front_new { &new_front } else { &old_front }) },
-            Settle { id: BODY.into(), known: db.value(sb.as_deref()), of_text: value(if body_new { &new_body } else { &old_body }) },
-        ],
-        copy,
-    );
+    // an untouched front matter is replaced, and what the host or a sink put into it since (`next`, a property) is carried over unless the item says it itself
+    let final_front: Vec<String> = if front_new { with_old(&rn.front, &ro.front) } else { ro.front.iter().map(|l| (*l).to_string()).collect() };
+    let final_refs: Vec<&str> = final_front.iter().map(String::as_str).collect();
+    let known_front = if front_edited {
+        sf.clone()
+    } else if front_new {
+        // what is written is the new front matter with what was carried over: that is what the part is now
+        Some(value(&front_text(&final_refs)))
+    } else {
+        df.value(sf.as_deref())
+    };
+    let entries =
+        settle(&[Settle { id: FRONT.into(), known: known_front, of_text: value(&front_text(&final_refs)) }, Settle { id: BODY.into(), known: db.value(sb.as_deref()), of_text: value(if body_new { &new_body } else { &old_body }) }], copy);
     let same_line = matches!(&taken.state, State::Entries(e) if *e == entries);
     if !front_new && !body_new && same_line {
         return Ok(Made { text: old.to_string(), copy: false, blocks: 0 });
     }
-    let mut out: Vec<String> = if front_new { with_old_day(&rn.front, &ro.front) } else { ro.front.iter().map(|l| (*l).to_string()).collect() };
+    let mut out: Vec<String> = final_front;
     out.extend(ro.rest[..ro.at].iter().map(|l| (*l).to_string()));
     let mut made_blocks = 0;
     let tail = if body_new {
@@ -147,11 +152,47 @@ pub fn again(old: &str, made: &str) -> Result<Made, Foreign> {
     Ok(Made { text: with_ends(&text, crlf), copy, blocks: made_blocks })
 }
 
-/// The new front matter with the day of the first import the note has (when it has one).
-fn with_old_day(new: &[&str], old: &[&str]) -> Vec<String> {
-    let key = format!("{}:", crate::source_folders::IMPORTED_KEY);
-    let day = old.iter().find(|l| l.starts_with(&key));
-    new.iter().map(|l| if l.starts_with(&key) { day.map_or_else(|| (*l).to_string(), |d| (*d).to_string()) } else { (*l).to_string() }).collect()
+/// The top-level keys of front matter lines, each with its lines (the lines of a key that continue it belong to it).
+fn keys<'a>(lines: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
+    let mut out: Vec<(String, Vec<&'a str>)> = vec![];
+    for l in lines.iter().filter(|l| **l != "---") {
+        let top = !l.starts_with([' ', '\t', '-', '#']) && l.contains(':');
+        match (top, out.last_mut()) {
+            (true, _) => out.push((l.split(':').next().unwrap_or("").trim().to_string(), vec![*l])),
+            (false, Some(k)) => k.1.push(*l),
+            (false, None) => {}
+        }
+    }
+    out
+}
+
+/// The new front matter, with the day of the first import the note has and every key of the old one that the new one does not have (what the thread link, a sink or
+/// the person's own tool put there); a key the new one has keeps the new value.
+fn with_old(new: &[&str], old: &[&str]) -> Vec<String> {
+    let day_key = crate::source_folders::IMPORTED_KEY;
+    let (nk, ok) = (keys(new), keys(old));
+    let mut out: Vec<String> = vec![];
+    for line in new {
+        let is_day = line.split(':').next().is_some_and(|k| k == day_key);
+        let old_day = ok.iter().find(|k| k.0 == day_key);
+        match (is_day, old_day) {
+            (true, Some(d)) => out.extend(d.1.iter().map(|l| (*l).to_string())),
+            _ => out.push((*line).to_string()),
+        }
+    }
+    let close = out.pop();
+    for (k, lines) in &ok {
+        if k != day_key && !nk.iter().any(|n| n.0 == *k) {
+            out.extend(lines.iter().map(|l| (*l).to_string()));
+        }
+    }
+    out.extend(close);
+    out
+}
+
+/// The lines of the front matter of a note, all of them and nothing else: the identity of a note is what it says of itself there, never a line of a text that a stranger wrote.
+pub fn front_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().take(crate::markdown::front_matter_lines(text))
 }
 
 /// The note an item was made into before: the first by path of the notes that say they are it. The path found at the dialog is checked again now (the person may have moved
@@ -163,7 +204,7 @@ pub fn found(vault: &Vault, it: &Item) -> Option<PathBuf> {
     }
     let says = |text: &str| match &it.source {
         Source::Social { saved, .. } => saved.thread.iter().any(|p| crate::social::note::note_has_post(text, &p.id)),
-        _ => marker.as_ref().is_some_and(|m| text.lines().take(40).any(|l| l.trim() == m)),
+        _ => marker.as_ref().is_some_and(|m| front_lines(text).any(|l| l.trim() == m)),
     };
     let held = it.already.as_ref().filter(|p| !crate::addons::layout_note::find::is_conflict_copy(p) && std::fs::read_to_string(vault.abs(p)).is_ok_and(|t| says(&t)));
     // the first by path, whatever order the index has (two notes that say they are the item: the second is the person's)
@@ -178,6 +219,28 @@ pub fn found(vault: &Vault, it: &Item) -> Option<PathBuf> {
 /// A host rewrite of a neighbour's `previous` or `next` link: the new text, and the note's line kept matching where it matched (OWN-013).
 pub fn set_link(text: &str, key: &str, link: &str) -> Option<String> {
     crate::thread::set_property(text, key, link).map(|new| crate::host_rewrite::rewritten(text, &new))
+}
+
+/// Why the note `rel`, found for the item `it`, must not be written (before any file of the item is saved): it cannot be read, its line is of a newer Shale (OWN-027), or it
+/// holds posts of a thread that the import does not have (a shorter thread never replaces a longer one: the posts may be gone at the source). None: it may be written.
+pub fn refuse(vault: &Vault, rel: &std::path::Path, it: &Item) -> Option<String> {
+    let name = crate::vault::rel_to_string(rel);
+    let text = match crate::fsutil::read_to_string(vault.abs(rel)) {
+        Ok(t) => t,
+        Err(e) => return Some(format!("{name} could not be read and is left as it is: {e}")),
+    };
+    if line::take(&unix(&text), &is_start).state == State::Foreign {
+        return Some(format!("{name} was written by a newer Shale and is left as it is: update Shale"));
+    }
+    if let Source::Social { saved, .. } = &it.source {
+        let inert = |id: &str| crate::remote_text::neutralise(&crate::remote_text::plain_name(id));
+        let wanted: Vec<String> = saved.thread.iter().map(|p| inert(&p.id)).collect();
+        let held = crate::markdown::front_matter_values(&text).into_iter().filter(|(k, _)| k == "post-id" || k == "thread-ids").flat_map(|(_, v)| v);
+        if held.into_iter().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).any(|v| !wanted.contains(&v)) {
+            return Some(format!("{name} holds posts that this import does not have (the thread is shorter now) and is left as it is"));
+        }
+    }
+    None
 }
 
 /// Write `made` over the note `rel` of an item imported before, by the rule: the text is read again under the write of the vault (an edit between the dialog and now is
@@ -364,8 +427,18 @@ mod tests {
         assert_ne!(fixed, linked, "the value of the front matter follows it");
         assert_eq!(entries(&fixed)[1], entries(&n)[1], "the body is untouched");
         // the item again, with the link in it: no edit, nothing written
-        let with_link = made("Plans", "first", "next: \"[[B]]\"\n", "2026-12-24");
-        assert_eq!(again(&fixed, &with_link).unwrap().text, fixed);
+        assert_eq!(again(&fixed, &one("first")).unwrap().text, fixed, "the same mail again keeps the link the host set");
+        let m = again(&fixed, &one("second")).unwrap();
+        assert!(m.text.contains("next: \"[[B]]\"\n") && m.text.contains("second") && m.blocks == 0 && !m.copy, "{}", m.text);
+        // a link the item has itself wins over the old one
+        let own = made("Plans", "second", "next: \"[[C]]\"\n", "2026-12-24");
+        let m = again(&fixed, &own).unwrap();
+        assert!(m.text.contains("next: \"[[C]]\"\n") && !m.text.contains("[[B]]"), "{}", m.text);
+        // and a property a sink gave the note is carried over the same way
+        let sink = crate::host_rewrite::rewritten(&first(&one("first")), &crate::thread::set_property(&first(&one("first")), "project", "X").unwrap());
+        let m = again(&sink, &one("second")).unwrap();
+        assert!(m.text.contains("project: X\n") && m.text.contains("second"), "{}", m.text);
+        assert_eq!(again(&m.text, &one("second")).unwrap().text, m.text, "stable");
         // without the rewrite the front matter would be taken for an edit of the person
         assert_eq!(entries(&linked), entries(&n));
         // a body that was edited stays edited through a rewrite of its links
