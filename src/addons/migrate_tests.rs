@@ -839,6 +839,40 @@ fn addon_042_a_note_renamed_since_is_found_by_the_link_that_still_names_the_old_
 
 // spec: ADDON-042
 #[test]
+fn addon_042_the_original_that_a_renamed_note_still_embeds_after_a_move_across_a_mount_is_followed_and_goes() {
+    let d = test_dir::TestDir::new("addons-move-open-renamed-cross");
+    put(&d, "z/f.png", "f");
+    put(&d, "addons/Mail/data/f.png", "f");
+    put(&d, "Renamed note.md", "# Was Home\n\n![[z/f.png]]\n");
+    let mut cross = open_entry("Home.md", "z/f.png", "addons/Mail/data/f.png");
+    cross.cross = true;
+    open_links::write(&d, &[cross]).unwrap();
+    go(&d, &inputs());
+    assert!(read(&d, "Renamed note.md").contains("![[addons/Mail/data/f.png]]"), "{}", read(&d, "Renamed note.md"));
+    assert!(!there(&d, "z/f.png") && read(&d, "addons/Mail/data/f.png") == "f" && open_of(&d).is_empty());
+}
+
+// spec: ADDON-042, ADDON-043
+#[test]
+fn addon_042_an_open_note_that_a_crashed_run_moved_is_still_followed_by_its_link_relative_to_the_old_folder() {
+    let d = old_vault("addons-move-open-crash-moved");
+    let mail = "Mail/2026-12-01 Hello.md";
+    put(&d, mail, &format!("{MAIL}\n![[../old/f.png]]\n"));
+    open_links::write(&d, &[open_entry(mail, "old/f.png", "kept/new.png")]).unwrap();
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
+    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
+    assert!(crashed.is_err());
+    assert_eq!(open_of(&d)[0].note, Path::new(mail), "the list on disk still has the old path");
+    put(&d, "kept/new.png", "n");
+    go(&d, &inputs());
+    let now = read(&d, "addons/Mail/2026/11/2026-12-01 Hello.md");
+    assert!(now.contains("kept/new.png") && !now.contains("old/f.png"), "{now}");
+    assert!(open_of(&d).is_empty());
+}
+
+// spec: ADDON-042
+#[test]
 fn addon_042_something_else_at_the_old_place_or_an_edited_copy_is_not_rewritten_and_is_told_while_a_link_names_it() {
     let d = test_dir::TestDir::new("addons-move-open-differ");
     put(&d, "old/f.png", "somebody else's");

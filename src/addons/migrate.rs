@@ -205,6 +205,8 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
     let mut report = Report { resumed: !left.done.is_empty() || !left.copies.is_empty() || left.removed > 0, open_broken: loaded.broken.clone(), ..Default::default() };
     let before = loaded.entries.clone();
     let mut open = loaded.entries;
+    // the interrupted run may have moved a note of the list and stopped before it wrote the list again
+    move_entries(&mut open, &left.done);
     // originals of files that crossed a mount, removed at the end when the copy is there and no link names them (ADDON-042)
     let mut originals: Vec<(PathBuf, PathBuf)> = Vec::new();
     if !left.done.is_empty() || !left.copies.is_empty() {
@@ -265,14 +267,7 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
         }
     }
     // an entry that stayed open names its note and its new place where they are now, when this run moved them (ADDON-042)
-    for e in open.iter_mut() {
-        if let Some((_, t)) = batch.moves.iter().find(|(f, _)| *f == e.note) {
-            e.note = t.clone();
-        }
-        if let Some((_, t)) = batch.moves.iter().find(|(f, _)| *f == e.new) {
-            e.new = t.clone();
-        }
-    }
+    move_entries(&mut open, &batch.moves);
     finish(&mut vault, snapshot, batch, &mut report, &mut open, &mut originals);
     remove_originals(&mut vault, &originals, &open, &mut report);
     // the old folder of a source that has one (the saved posts), once nothing of it is left outside the addons folder; the chat
@@ -383,6 +378,18 @@ fn remove_originals(vault: &mut Vault, candidates: &[(PathBuf, PathBuf)], open: 
     }
 }
 
+/// Let the entries follow the files of `moves` (from, to): the note and its new place are named where they are now; `was` stays.
+fn move_entries(open: &mut [Open], moves: &[(PathBuf, PathBuf)]) {
+    for e in open {
+        if let Some((_, t)) = moves.iter().find(|(f, _)| *f == e.note) {
+            e.note = t.clone();
+        }
+        if let Some((_, t)) = moves.iter().find(|(f, _)| *f == e.new) {
+            e.new = t.clone();
+        }
+    }
+}
+
 /// Try the open links of earlier runs again (ADDON-042). An entry is dropped when it was rewritten, when no link names the old path any more (the person
 /// changed it), or when nothing is left to follow. Every other entry stays with its reason, and nothing is rewritten that could be a wrong target:
 /// not a link to a place that is not there any more, and not a link to an old place that holds something else now.
@@ -401,8 +408,9 @@ fn follow_open(vault: &mut Vault, open: &mut Vec<Open>, originals: &mut Vec<(Pat
         let (old, new) = (vault.root.join(&e.old), vault.root.join(&e.new));
         if !vault.has_linker(&e.note) {
             // gone or renamed since: a rename does not repair the red links of the note, so the notes that still name the old place are looked for;
-            // not when the old file is still there (a copy: other notes embed the original on purpose)
-            if !old.is_file() && new.is_file() {
+            // not when the old file is still there (a copy: other notes embed the original on purpose), unless it is the original of a file that
+            // crossed a mount and the copy is the same
+            if new.is_file() && (!old.is_file() || (e.cross && same_bytes(&old, &new).unwrap_or(false))) {
                 let r = vault.repair_moved_scoped(&[(e.old.clone(), e.new.clone())], &[], None);
                 rewritten(report, r.rewritten);
                 for f in r.failed {
