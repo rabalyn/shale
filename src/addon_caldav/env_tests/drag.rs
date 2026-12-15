@@ -106,11 +106,12 @@ fn a_change_on_the_server_meanwhile_refuses_a_drag_and_an_undo(mode: Mode) {
     assert!(err.contains("changed on the server meanwhile"), "{err}");
     assert_eq!(find_one(&rig, "work", &e.uid).start, e.start + 3600, "the server keeps their version");
     assert_eq!(store.undo_title(), Some("Changed by somebody else"), "the step is still there");
-    // after loading their version, the undo works
+    // after loading their version the undo is refused too: it would write over their change without a copy (#1385, CAL-040)
     load_store(&mut store);
-    undo(&mut store, "work").expect("undo after loading");
-    let back = find_one(&rig, "work", &e.uid);
-    assert_eq!((back.start, back.description.as_str()), (e.start, ""), "the event is as it was before the move");
+    let err = undo(&mut store, "work").unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
+    let kept = find_one(&rig, "work", &e.uid);
+    assert_eq!((kept.start, kept.description.as_str()), (e.start + 3600, "second thought"), "their change is still on the server");
 }
 both!(a_change_on_the_server_meanwhile_refuses_a_drag_and_an_undo);
 

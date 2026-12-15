@@ -354,7 +354,7 @@ fn cal_039_a_change_on_the_server_meanwhile_refuses_a_move_and_an_undo_and_leave
     settle(&mut store);
     assert_eq!(text_events(&link, "once.ics")[0].summary, "Theirs");
     assert!(store.undo_title().is_none(), "a refused move leaves no step");
-    // loaded again, the move goes through; then they change it once more, and the undo is refused and can be tried again
+    // loaded again, the move goes through; then they change it once more, and the undo is refused, by the server first and, once their version is loaded, by the window
     let o = occ(&store, "Theirs", o.start);
     run(&mut store, &src, &o, o.start + H, o.end + H, Scope::All).unwrap();
     settle(&mut store);
@@ -362,10 +362,13 @@ fn cal_039_a_change_on_the_server_meanwhile_refuses_a_move_and_an_undo_and_leave
     let err = undo(&mut store, &src).unwrap_err();
     assert!(err.contains("changed on the server meanwhile"), "{err}");
     assert_eq!(store.undo_title(), Some("Theirs"), "the step is still there");
+    // the refusal made the window load their version; an undo that goes through now would write over it without a copy (#1385, CAL-040), so it is refused too
     settle(&mut store);
-    undo(&mut store, &src).unwrap();
+    let err = undo(&mut store, &src).unwrap_err();
+    assert!(err.contains("changed since the move"), "{err}");
     settle(&mut store);
-    assert_eq!(text_events(&link, "once.ics")[0].start, o.start, "the event is back where it was");
+    assert_eq!(text_events(&link, "once.ics")[0].summary, "Second thought", "their change is still on the server");
+    assert_eq!(store.undo_title(), Some("Second thought"), "the step is still there");
 }
 
 // spec: CAL-040, EXT-195
