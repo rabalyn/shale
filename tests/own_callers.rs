@@ -21,8 +21,8 @@ const CALLERS: [(&str, usize, &str, &str); 13] = [
     ("src/app/person_note.rs", 1, "person", "a note the person moved into an address book becomes a person note (PPL-024)"),
     ("src/chat/archive/mod.rs", 1, "rule", "the vault as the archive's NoteIo in the tests"),
     ("src/extension/services/whole_write.rs", 1, "rule", "the whole-note proposals of add-ons (EXT-057): the text is merged by `whole::merge`, the three ways of OWN-009, the copy first (OWN-017)"),
-    ("src/import.rs", 2, "host-rewrite", "the thread links of a mail or a post (IMP-070, IMP-074) set a property of a neighbour: own_text::set_link rebases its check line (OWN-013)"),
-    ("src/import/own_text.rs", 1, "rule", "a mail, an event or a post imported again (ADDON-012): the note is brought up to date by own_text::again, the three ways of OWN-009, the copy first (OWN-017)"),
+    ("src/import.rs", 1, "host-rewrite", "the links between the new notes of one thread (IMP-074) set a property of a note: own_text::set_link rebases its check line (OWN-013)"),
+    ("src/import/own_text.rs", 2, "rule", "a mail, an event or a post imported again (ADDON-012): the note is brought up to date by own_text::again, the three ways of OWN-009, the copy first (OWN-017); and the thread links of a neighbour (IMP-070, OWN-013: set_link)"),
 ];
 
 /// The same for `Vault::write_note`, the save of a note the person edits in the window (`write_atomic_in` is the one function that all of these and many files that are no notes

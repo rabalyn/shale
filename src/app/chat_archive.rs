@@ -97,6 +97,41 @@ pub(super) fn forget_clipboard(texts: &[String]) {
     }
 }
 
+/// The answers of the window to the questions about the text below deleted messages, done (OWN-016): Keep is remembered, Delete takes exactly the blocks that were shown out of the
+/// note and its copies. What could not be written waits (told once) and is returned; what the note says has changed since it was shown is told, and it asks again.
+fn do_answers(
+    io: &mut AppIo,
+    st: &mut crate::chat::archive::state::ArchiveState,
+    dir: &std::path::Path,
+    answers: Vec<crate::chat::archive::questions::Answer>,
+    now: i64,
+    told: &mut Vec<String>,
+) -> Vec<crate::chat::archive::questions::Answer> {
+    use crate::chat::archive::questions::{self, Deleted, Reply};
+    let mut waiting = vec![];
+    for a in answers {
+        let done = match a.reply {
+            Reply::Keep => questions::keep(dir, &a.question.note, &a.question.anchor, now).map(|_| Deleted::Done),
+            Reply::Delete => questions::delete(io, dir, &a.question, now),
+        };
+        let name = crate::vault::rel_to_string(&a.question.note);
+        match done {
+            Ok(Deleted::Done) => st.questions.retain(|q| !(q.note == a.question.note && q.anchor == a.question.anchor)),
+            Ok(Deleted::Changed) => told.push(format!("{name} changed since it was shown: it asks again.")),
+            Ok(Deleted::Nothing) => told.push(format!("Your text in {name} was not taken out: the note could not be changed.")),
+            // not written: the answer waits and is tried again
+            Err(e) => {
+                // told once; the answer stays and is tried again later
+                if st.answers_told.insert((a.question.note.clone(), a.question.anchor.clone())) {
+                    told.push(format!("Could not answer for {name}: {e}. Shale tries again."));
+                }
+                waiting.push(a);
+            }
+        }
+    }
+    waiting
+}
+
 impl ShaleApp {
     /// The archive folder of the settings, as a folder of the vault: below the addons folder (ADDON-002, CHAT-412),
     /// checked again each time it is used (ADDON-006). A refusal names the setting; the action stops and nothing is written.
@@ -278,7 +313,7 @@ impl ShaleApp {
     /// Delete takes exactly the blocks that were shown out of the note and its copies. Nothing is written while a sync changes the files: the answers wait in the state until it is
     /// done, and none is dropped. There is no wakeup of its own: it runs with the frames the window has anyway.
     fn archive_questions(&mut self, ctx: &eframe::egui::Context) {
-        use crate::chat::archive::questions::{self, Answer, Deleted, Reply};
+        use crate::chat::archive::questions::{self, Answer};
         if self.vault.is_none() {
             return;
         }
@@ -319,27 +354,7 @@ impl ShaleApp {
         let Ok(dir) = io.purge_store() else { return };
         let mut told = vec![];
         let answers = if answering { std::mem::take(&mut self.chat.archive.answers) } else { vec![] };
-        let mut waiting = vec![];
-        for a in answers {
-            let done = match a.reply {
-                Reply::Keep => questions::keep(&dir, &a.question.note, &a.question.anchor, now).map(|_| Deleted::Done),
-                Reply::Delete => questions::delete(&mut io, &dir, &a.question, now),
-            };
-            let name = crate::vault::rel_to_string(&a.question.note);
-            match done {
-                Ok(Deleted::Done) => self.chat.archive.questions.retain(|q| !(q.note == a.question.note && q.anchor == a.question.anchor)),
-                Ok(Deleted::Changed) => told.push(format!("{name} changed since it was shown: it asks again.")),
-                Ok(Deleted::Nothing) => told.push(format!("Your text in {name} was not taken out: the note could not be changed.")),
-                // not written: the answer waits and is tried again
-                Err(e) => {
-                    // told once; the answer stays and is tried again later
-                    if self.chat.archive.answers_told.insert((a.question.note.clone(), a.question.anchor.clone())) {
-                        told.push(format!("Could not answer for {name}: {e}. Shale tries again."));
-                    }
-                    waiting.push(a);
-                }
-            }
-        }
+        let waiting = do_answers(&mut io, &mut self.chat.archive, &dir, answers, now, &mut told);
         if !waiting.is_empty() {
             self.chat.archive.answers_retry = Some(Instant::now());
         }
