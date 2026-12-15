@@ -1649,9 +1649,13 @@ impl ShaleApp {
         self.persist_config || self.config_kept
     }
 
-    /// What the safe file functions have to tell the person, each frame: an interrupted save that the sweep settled, the look at hidden names
+    /// What the person has to be told each frame by the keyring (SEC-011) and by the safe file functions: an interrupted save that the sweep settled, the look at hidden names
     /// that were too young, and what the file system cannot promise (DATA-013, DATA-022, DATA-025).
     fn file_safety_tick(&mut self, ctx: &egui::Context) {
+        // secrets the keyring refused to keep (SEC-011)
+        for m in crate::secrets::take_notices() {
+            self.toast(m);
+        }
         // an interrupted save that the sweep of the start settled (DATA-022), and what the file system cannot promise (DATA-025)
         for m in crate::device_local::take_notices() {
             self.toast(m);
@@ -4501,10 +4505,6 @@ impl ShaleApp {
         self.undo.tick(unix_now());
         for p in self.undo.take_problems() {
             self.toast(p);
-        }
-        // secrets the keyring refused to keep (SEC-011)
-        for m in crate::secrets::take_notices() {
-            self.toast(m);
         }
         self.file_safety_tick(ui.ctx());
         let ctx = ui.ctx().clone();
