@@ -82,7 +82,11 @@ fn plain(id: &str) -> bool {
 
 fn read_list(path: &Path) -> Result<Vec<Value>, String> {
     match crate::fsutil::read_to_string(path) {
-        Ok(text) => Ok(serde_json::from_str::<Value>(&text).map_err(|e| format!("{} is damaged: {e}", path.display()))?["accounts"].as_array().cloned().unwrap_or_default()),
+        Ok(text) => {
+            let value = serde_json::from_str::<Value>(&text).map_err(|e| format!("{} is damaged: {e}", path.display()))?;
+            // (Shale always writes the array, `{"accounts": []}` at the least: valid JSON without it is damaged, not "no accounts", #1368)
+            value["accounts"].as_array().cloned().ok_or_else(|| format!("{} is damaged: it has no list of accounts", path.display()))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(format!("{} cannot be read: {e}", path.display())),
     }
@@ -491,5 +495,29 @@ mod tests {
         assert_eq!(run(&none, &|_| false, &Memory::default()).unwrap(), Report::default());
         assert!(!new_root(&none).exists());
         super::super::session::clear(ADDON, "cli1");
+    }
+
+    // spec: EXT-174
+    #[test]
+    fn ext_174_a_list_without_an_accounts_array_is_damaged_and_the_run_changes_nothing() {
+        for (n, shape) in ["{}", "{\"accounts\": null}", "\"text\"", "{\"accounts\": {}}"].into_iter().enumerate() {
+            let data = TestDir::new(&format!("migrate-matrix-shape-{n}"));
+            old_install(&data, &["sha1"]);
+            std::fs::create_dir_all(new_root(&data)).unwrap();
+            let (old_list, new_list) = (old_root(&data).join("accounts.json"), new_root(&data).join("accounts.json"));
+            std::fs::write(&new_list, shape).unwrap();
+            let before = std::fs::read(&old_list).unwrap();
+            let why = run(&data, &|_| false, &Memory::default()).unwrap_err();
+            assert!(why.contains("damaged"), "{shape}: {why}");
+            assert_eq!(std::fs::read(&new_list).unwrap(), shape.as_bytes(), "{shape}");
+            assert_eq!(std::fs::read(&old_list).unwrap(), before, "{shape}");
+            assert!(old_root(&data).join("sha1").join("matrix-sdk-crypto.sqlite3").is_file(), "the store stays in the old folder");
+            assert!(!new_root(&data).join("sha1").exists());
+        }
+        // an empty array is an empty list
+        let data = TestDir::new("migrate-matrix-shape-empty");
+        std::fs::create_dir_all(new_root(&data)).unwrap();
+        std::fs::write(new_root(&data).join("accounts.json"), "{\"accounts\": []}").unwrap();
+        assert!(read_list(&new_root(&data).join("accounts.json")).unwrap().is_empty());
     }
 }
