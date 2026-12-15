@@ -124,6 +124,16 @@ pub struct FakeXwiki {
     pub colleague_after_save: Option<String>,
     /// a colleague edits this page right after the upload of this file (page reference and name) was taken
     pub colleague_after_file: Option<(String, String)>,
+    /// a colleague replaces this file (page reference and name) between the guard and the save; the save is taken all the same
+    pub colleague_file_before_save: Option<(String, String)>,
+    /// a file (page reference and name) is replaced by somebody right after the next upload, without a new version of the page (the page's own history does not show it)
+    pub quiet_file_after_upload: Option<(String, String)>,
+    /// an upload fails in the host with a message that names the address of the upload, as a program that reports the address it was given would
+    pub fail_upload_with_url: bool,
+    /// a save of a new page does not refuse a page that is there (the plain form, or `previousVersion` 1.1: measured, the other page is overwritten)
+    pub overwrites_a_new_page: bool,
+    /// the server does not know `?attachments=true`: the page is answered without its files (an older XWiki)
+    pub no_attachments_param: bool,
     /// the server has the browser's calls (`/bin/get/…`, `/bin/save/…`); when false they are answered 404, as a server without them (or a proxy that blocks them) does
     pub browser_calls: bool,
 }
@@ -189,6 +199,11 @@ impl Default for FakeXwiki {
             colleague_after_save: None,
             colleague_after_file: None,
             browser_calls: true,
+            colleague_file_before_save: None,
+            quiet_file_after_upload: None,
+            fail_upload_with_url: false,
+            no_attachments_param: false,
+            overwrites_a_new_page: false,
         }
     }
 }
@@ -269,11 +284,13 @@ impl FakeXwiki {
         );
     }
 
-    fn page_xml(p: &FakePage) -> String {
+    fn page_xml(p: &FakePage, with_files: bool) -> String {
+        let files: String = p.attachments.iter().map(|(n, a)| format!("<attachment><name>{n}</name><version>1.{}</version></attachment>", a.minor)).collect();
+        let files = if with_files { format!("<attachments>{files}</attachments>") } else { String::new() };
         let content = p.content.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let title = p.title.replace('&', "&amp;").replace('<', "&lt;");
         format!(
-            "<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>{MODIFIED}</modified><syntax>{}</syntax><hidden>{}</hidden><content>{content}</content></page>",
+            "<page xmlns=\"http://www.xwiki.org\"><title>{title}</title><version>{}</version><author>{}</author><modified>{MODIFIED}</modified><syntax>{}</syntax><hidden>{}</hidden><content>{content}</content>{files}</page>",
             p.version(),
             p.author,
             p.syntax.as_deref().unwrap_or("xwiki/2.1"),
@@ -410,6 +427,11 @@ impl FakeXwiki {
             page.bump("xwiki:XWiki.shale");
         }
         self.colleague_acts(|x| &mut x.colleague_after_upload, reference);
+        if let Some((r, n)) = self.quiet_file_after_upload.take().filter(|(r, _)| r == reference) {
+            if let Some(a) = self.pages.get_mut(&r).and_then(|p| p.attachments.get_mut(&n)) {
+                a.minor += 1;
+            }
+        }
         if self.colleague_after_file.as_ref().is_some_and(|(r, n)| r == reference && *n == part.name) {
             self.colleague_after_file = None;
             if let Some(p) = self.pages.get_mut(reference) {
@@ -444,15 +466,31 @@ impl FakeXwiki {
         let ajax = get("ajax").as_deref() == Some("1");
         let mut merged = false;
         if ajax {
-            let (Some(previous), Some(date), Some("false")) = (get("previousVersion"), get("editingVersionDate"), get("isNew").as_deref().map(|s| if s == "false" { "false" } else { "other" })) else {
-                return response(500, vec![], "the guard is not complete");
-            };
-            let Some(page) = self.pages.get(reference) else { return response(409, vec![], "{\"message\":\"the page is not there\"}") };
-            if previous != page.version() || date != modified_ms().to_string() {
-                if self.stale == Stale::Conflict {
-                    return response(409, vec![], &format!("{{\"latestVersion\":\"{}\"}}", page.version()));
+            let (Some(previous), Some(date), Some(is_new)) = (get("previousVersion"), get("editingVersionDate"), get("isNew")) else { return response(500, vec![], "the guard is not complete") };
+            if is_new == "true" {
+                // a new page (measured): previousVersion 0.1 is refused with 409 when the page is there; any other (1.1, none) overwrites it
+                if previous == "0.1" && !self.overwrites_a_new_page && self.pages.contains_key(reference) {
+                    return response(409, vec![], "{\"message\":\"the page was made meanwhile\"}");
                 }
-                merged = true;
+            } else {
+                // a colleague replaces a file between the guard and the save: the save is taken all the same (measured), and the page's own version is the one it carried
+                let mut tolerated = None;
+                if let Some((r, n)) = self.colleague_file_before_save.take().filter(|(r, _)| r == reference) {
+                    if let Some(p) = self.pages.get_mut(&r) {
+                        tolerated = Some(p.version());
+                        let att = p.attachments.entry(n).or_default();
+                        att.minor += 1;
+                        att.bytes = b"theirs".to_vec();
+                        p.bump("xwiki:XWiki.colleague");
+                    }
+                }
+                let Some(page) = self.pages.get(reference) else { return response(409, vec![], "{\"message\":\"the page is not there\"}") };
+                if (previous != page.version() && Some(&previous) != tolerated.as_ref()) || date != modified_ms().to_string() {
+                    if self.stale == Stale::Conflict {
+                        return response(409, vec![], &format!("{{\"latestVersion\":\"{}\"}}", page.version()));
+                    }
+                    merged = true;
+                }
             }
         }
         if self.lose_session_before_save {
@@ -493,7 +531,8 @@ impl FakeXwiki {
                 None => response(404, vec![], ""),
                 Some(p) => {
                     let right = if query.contains("checkRight=edit") { "<right name=\"edit\" value=\"true\"/>" } else { "" };
-                    response(200, headers, &Self::page_xml(p).replace("</page>", &format!("{right}</page>")))
+                    let with_files = query.contains("attachments=true") && !self.no_attachments_param;
+                    response(200, headers, &Self::page_xml(p, with_files).replace("</page>", &format!("{right}</page>")))
                 }
             },
             ("PUT", []) => {
@@ -507,7 +546,7 @@ impl FakeXwiki {
                 page.content = content;
                 page.syntax = None;
                 page.author = "xwiki:XWiki.shale".into();
-                let answer = Self::page_xml(page);
+                let answer = Self::page_xml(page, false);
                 if self.colleague_after_put.as_deref() == Some(reference) {
                     self.colleague_after_put = None;
                     if let Some(p) = self.pages.get_mut(reference) {
@@ -722,6 +761,9 @@ impl Host for FakeHost {
                 let token = req.headers.iter().find(|h| h.name == "XWiki-Form-Token").map(|h| h.value.clone());
                 self.requests.push(req.clone());
                 self.bodies.push(body.clone());
+                if self.xwiki.fail_upload_with_url && req.url.contains("/bin/get/") {
+                    return Err(RpcError::new(INTERNAL_ERROR, format!("the request to {} failed", req.url)));
+                }
                 let mut answer = self.xwiki.handle(&req, &body, token.as_deref());
                 if std::mem::take(&mut self.xwiki.answer_lost) {
                     return Err(RpcError::new(INTERNAL_ERROR, "the connection to the server was lost"));

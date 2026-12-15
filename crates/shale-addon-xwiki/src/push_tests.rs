@@ -236,7 +236,7 @@ fn xwiki_041_a_dry_run_asks_the_server_and_changes_nothing_here_or_there() {
     let r = w.dry();
     assert_eq!((r.outcome.clone(), count(&r, "created")), (SinkOutcome::Done, 1), "{r:?}");
     assert!(r.summary.contains("1 would be created"), "{}", r.summary);
-    assert_eq!(w.host.seen(), ["GET /rest/", "GET /rest/wikis", "GET /rest/wikis/xwiki/spaces/Docs/spaces/A/pages/WebHome"]);
+    assert_eq!(w.host.seen(), ["GET /rest/", "GET /rest/wikis", "GET /rest/wikis/xwiki/spaces/Docs/spaces/A/pages/WebHome?attachments=true"]);
     assert!(w.host.xwiki.pages.is_empty());
     assert!(!w.output.join("state.json").exists(), "a dry run keeps no state");
     assert!(w.output.join("status.json").exists(), "but it says what it saw, for the file list (XWIKI-098)");
@@ -731,11 +731,11 @@ fn xwiki_141_an_attachment_the_server_does_not_list_is_sent_again_although_its_h
     let first = w.go();
     assert_eq!(count(&first, "attachments sent"), 2, "{first:?}");
     assert_eq!(downloads(&w), 2, "each sent attachment is downloaded once to check it (XWIKI-143)");
-    // nothing is missing: the next push sends nothing, lists the attachments once and downloads nothing
+    // nothing is missing: the next push sends nothing and downloads nothing, and needs no listing: the files come with the page (XWIKI-171)
     let (lists, got) = (attachment_lists(&w), downloads(&w));
     let quiet = w.go();
     assert_eq!((count(&quiet, "attachments sent"), count(&quiet, "unchanged")), (0, 1), "{quiet:?}");
-    assert_eq!((attachment_lists(&w) - lists, downloads(&w) - got), (1, 0));
+    assert_eq!((attachment_lists(&w) - lists, downloads(&w) - got), (0, 0));
     // the server loses b.png (the page keeps its version here: the push must not need a refusal to notice)
     w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.remove("b.png");
     let (puts, got) = (w.put_count(), downloads(&w));
@@ -1458,6 +1458,13 @@ fn pushed_then_hidden(tag: &str, files: &[&str]) -> World {
     w
 }
 
+/// The same, on a server that does not know `?attachments=true` (an older XWiki): the page comes without its files and a hidden page lists none (XWIKI-171).
+fn pushed_then_hidden_on_an_old_server(tag: &str, files: &[&str]) -> World {
+    let mut w = pushed_then_hidden(tag, files);
+    w.host.xwiki.no_attachments_param = true;
+    w
+}
+
 /// The requests for a single file of the page, as `GET …/attachments/{name}`.
 fn single_asks(w: &World) -> Vec<String> {
     w.host.seen().into_iter().filter(|r| r.starts_with("GET ") && r.contains("/pages/WebHome/attachments/")).collect()
@@ -1471,7 +1478,13 @@ fn xwiki_141_a_hidden_page_that_lists_no_file_is_not_sent_its_files_again_while_
     let again = w.go();
     assert_eq!((again.outcome.clone(), count(&again, "attachments sent"), count(&again, "unchanged"), count(&again, "refused"), count(&again, "failed")), (SinkOutcome::Done, 0, 1, 0, 0), "{again:?}");
     assert_eq!((w.put_count(), w.host.xwiki.pages["Docs.Note"].version()), (puts, version), "nothing was sent and no version was made");
-    assert_eq!(single_asks(&w).len(), 2, "each file the listing lacks is asked for itself: {:?}", single_asks(&w));
+    assert!(single_asks(&w).is_empty(), "the files of the answer that has the version are trusted: {:?}", single_asks(&w));
+    // an older server answers the page alone and lists nothing of a hidden page: each file is asked for itself, and still nothing is sent
+    w.host.xwiki.no_attachments_param = true;
+    let (puts, before) = (w.put_count(), single_asks(&w).len());
+    let old = w.go();
+    assert_eq!((count(&old, "attachments sent"), count(&old, "unchanged"), w.put_count(), single_asks(&w).len() - before), (0, 1, puts, 2), "{old:?}");
+    w.host.xwiki.no_attachments_param = false;
     // a dry run sends nothing either and calls nothing missing
     let dry = w.dry();
     assert_eq!((count(&dry, "unchanged"), count(&dry, "attachments sent")), (1, 0), "{dry:?}");
@@ -1497,7 +1510,7 @@ fn xwiki_141_on_a_hidden_page_only_a_file_that_is_answered_404_is_sent_again() {
 // spec: XWIKI-141, XWIKI-171, #1413
 #[test]
 fn xwiki_141_an_answer_that_is_neither_200_nor_404_for_a_file_proves_nothing_and_sends_nothing() {
-    let mut w = pushed_then_hidden("xwiki-1413-unclear", &["a.png"]);
+    let mut w = pushed_then_hidden_on_an_old_server("xwiki-1413-unclear", &["a.png"]);
     w.host.xwiki.attachment_get_status = Some(500);
     let puts = w.put_count();
     let r = w.go();
@@ -1509,7 +1522,7 @@ fn xwiki_141_an_answer_that_is_neither_200_nor_404_for_a_file_proves_nothing_and
 // spec: XWIKI-063, XWIKI-064, XWIKI-171, #1413
 #[test]
 fn xwiki_063_a_file_a_hidden_page_does_not_list_is_never_deleted_and_stays_in_the_state() {
-    let mut w = pushed_then_hidden("xwiki-1413-delete", &["a.png", "b.png"]);
+    let mut w = pushed_then_hidden_on_an_old_server("xwiki-1413-delete", &["a.png", "b.png"]);
     // the note stops using b.png, which is there but not listed
     with_picture(&mut w, &["a.png"]);
     let r = w.go();
@@ -1525,6 +1538,23 @@ fn xwiki_063_a_file_a_hidden_page_does_not_list_is_never_deleted_and_stays_in_th
     assert!(!w.host.xwiki.pages["Docs.Note"].attachments.contains_key("b.png"));
 }
 
+// spec: XWIKI-063, XWIKI-171
+#[test]
+fn xwiki_063_on_a_hidden_page_whose_answer_has_the_files_a_file_no_note_shows_is_deleted_when_it_is_the_one_that_was_sent() {
+    let mut w = pushed_then_hidden("xwiki-1413-delete-known", &["a.png", "b.png"]);
+    with_picture(&mut w, &["a.png"]);
+    let r = w.go();
+    assert_eq!((count(&r, "attachments deleted"), count(&r, "failed"), count(&r, "refused")), (1, 0, 0), "{r:?}");
+    assert!(!w.host.xwiki.pages["Docs.Note"].attachments.contains_key("b.png"));
+    // one that somebody replaced is kept, as on a page that is not hidden
+    let mut w = pushed_then_hidden("xwiki-1413-replaced-known", &["a.png", "b.png"]);
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.get_mut("b.png").unwrap().minor += 1;
+    with_picture(&mut w, &["a.png"]);
+    let r = w.go();
+    assert_eq!(count(&r, "attachments deleted"), 0, "{r:?}");
+    assert!(w.host.xwiki.pages["Docs.Note"].attachments.contains_key("b.png"));
+}
+
 // spec: XWIKI-063, XWIKI-141, XWIKI-171, #1413
 #[test]
 fn xwiki_063_a_file_a_hidden_page_answers_404_for_is_forgotten_and_one_that_cannot_be_asked_for_is_kept() {
@@ -1534,8 +1564,8 @@ fn xwiki_063_a_file_a_hidden_page_answers_404_for_is_forgotten_and_one_that_cann
     let r = w.go();
     assert_eq!((count(&r, "attachments deleted"), count(&r, "failed")), (0, 0), "{r:?}");
     assert!(!w.state().pages["Docs.Note.WebHome"].attachments.contains_key("b.png"), "gone: forgotten");
-    // another file: the server answers 500 for it, so nothing is known and nothing is deleted
-    let mut w = pushed_then_hidden("xwiki-1413-kept", &["a.png", "b.png"]);
+    // another file: the server (an older one) answers 500 for it, so nothing is known and nothing is deleted
+    let mut w = pushed_then_hidden_on_an_old_server("xwiki-1413-kept", &["a.png", "b.png"]);
     w.host.xwiki.attachment_get_status = Some(500);
     with_picture(&mut w, &["a.png"]);
     let r = w.go();
@@ -1549,7 +1579,9 @@ fn xwiki_063_a_file_a_hidden_page_answers_404_for_is_forgotten_and_one_that_cann
 #[test]
 fn xwiki_142_a_refusal_on_a_hidden_page_does_not_say_its_files_were_deleted() {
     let mut w = pushed_then_hidden("xwiki-1413-refusal", &["a.png", "b.png"]);
-    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().minor += 1;
+    let page = w.host.xwiki.pages.get_mut("Docs.Note").unwrap();
+    page.minor += 1;
+    page.content = "another text".into();
     let r = w.go();
     assert_eq!(count(&r, "refused"), 1, "{r:?}");
     assert!(!r.lines.iter().any(|l| l.text.contains("was deleted in the XWiki")), "{:?}", r.lines);
@@ -1561,8 +1593,21 @@ fn xwiki_142_a_refusal_on_a_hidden_page_does_not_say_its_files_were_deleted() {
 
 // spec: XWIKI-166, XWIKI-171, #1413
 #[test]
-fn xwiki_166_a_hidden_page_with_a_new_version_is_not_taken_over_because_what_it_does_not_list_cannot_be_told() {
+fn xwiki_166_a_hidden_page_whose_only_change_is_a_version_is_taken_over_when_the_answer_has_its_files_and_refused_when_it_has_not() {
+    // hiding a page is a version of it: with the files of the answer that has the version, the page is untouched and nothing is sent
     let mut w = pushed_then_hidden("xwiki-1413-takeover", &["a.png"]);
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().bump("xwiki:XWiki.ada");
+    let puts = w.put_count();
+    let r = w.go();
+    assert_eq!((count(&r, "refused"), count(&r, "unchanged")), (0, 1), "{r:?}");
+    assert_eq!(w.put_count(), puts);
+    assert_eq!(w.state().pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version());
+    // a file that a colleague added is seen there too
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.insert("theirs.pdf".into(), Default::default());
+    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().bump("xwiki:XWiki.ada");
+    assert_eq!(count(&w.go(), "refused"), 1);
+    // an older server lists nothing of a hidden page: what it does not list cannot be told, so the page is refused
+    let mut w = pushed_then_hidden_on_an_old_server("xwiki-1413-takeover-old", &["a.png"]);
     w.host.xwiki.pages.get_mut("Docs.Note").unwrap().bump("xwiki:XWiki.ada");
     let puts = w.put_count();
     let r = w.go();
@@ -1572,19 +1617,27 @@ fn xwiki_166_a_hidden_page_with_a_new_version_is_not_taken_over_because_what_it_
 
 // spec: XWIKI-064, XWIKI-171, #1413
 #[test]
-fn xwiki_064_the_version_of_a_file_a_hidden_page_does_not_list_is_not_stored_and_an_old_one_is_dropped() {
-    let mut w = world("xwiki-1413-versions");
-    with_picture(&mut w, &["a.png"]);
-    w.go();
-    assert!(w.state().pages["Docs.Note.WebHome"].attachment_versions.contains_key("a.png"));
-    // hidden now, and the file changes: it is sent again, and no version of it is known
-    w.host.xwiki.pages.get_mut("Docs.Note").unwrap().hidden = true;
-    w.host.contents.insert(("a.png".into(), None), b"NEW".to_vec());
-    for e in w.host.entries.iter_mut().filter(|e| e.key == "a.png") {
-        e.sha256 = hex(b"NEW");
-        e.size = 3;
+fn xwiki_064_the_version_of_a_file_of_a_hidden_page_is_stored_from_the_answer_and_an_old_one_is_dropped_when_the_server_does_not_list_it() {
+    for old_server in [false, true] {
+        let mut w = world(&format!("xwiki-1413-versions-{old_server}"));
+        with_picture(&mut w, &["a.png"]);
+        w.go();
+        assert!(w.state().pages["Docs.Note.WebHome"].attachment_versions.contains_key("a.png"));
+        // hidden now, and the file changes: it is sent again
+        w.host.xwiki.pages.get_mut("Docs.Note").unwrap().hidden = true;
+        w.host.xwiki.no_attachments_param = old_server;
+        w.host.contents.insert(("a.png".into(), None), b"NEW".to_vec());
+        for e in w.host.entries.iter_mut().filter(|e| e.key == "a.png") {
+            e.sha256 = hex(b"NEW");
+            e.size = 3;
+        }
+        let r = w.go();
+        assert_eq!(count(&r, "attachments sent"), 1, "{r:?}");
+        let stored = w.state().pages["Docs.Note.WebHome"].attachment_versions.get("a.png").cloned();
+        if old_server {
+            assert_eq!(stored, None, "an old version must not stand for the new file when the server does not list it");
+        } else {
+            assert_eq!(stored, Some(format!("1.{}", w.host.xwiki.pages["Docs.Note"].attachments["a.png"].minor)), "the version of the answer that lists the files of a hidden page");
+        }
     }
-    let r = w.go();
-    assert_eq!(count(&r, "attachments sent"), 1, "{r:?}");
-    assert!(!w.state().pages["Docs.Note.WebHome"].attachment_versions.contains_key("a.png"), "an old version must not stand for the new file");
 }

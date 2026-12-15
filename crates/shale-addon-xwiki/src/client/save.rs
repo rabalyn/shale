@@ -23,10 +23,12 @@ pub enum Saved {
     Unclear(String),
 }
 
-/// The path of a page below `/bin/<action>/` (`Space/Sub/Note`, without `/WebHome`), or `None` when a name could change its meaning there: a dot, a colon, a slash
-/// or a backslash (XWiki reads them as a separator or an escape in this address, and a `%2F` is refused by the servers that run it) or an empty name.
+/// The path of a page below `/bin/<action>/` (`Space/Sub/Note`, without `/WebHome`), or `None` when a name could change its meaning there: an empty name, `.` and
+/// `..`, and a slash (a `%2F` is refused by the servers that run it). **A dot, a colon and a backslash in a name are fine**: each name is one percent-encoded
+/// segment, and `v1.2 notes`, `a:b`, `a\b` and `Über` were measured to give one page each on 18.4.8. A server that refuses such an address answers the upload
+/// with an error, and the page then goes the old way.
 pub fn bin_path(page: &PageRef) -> Option<String> {
-    if page.0.is_empty() || page.0.iter().any(|n| n.is_empty() || n.contains(['.', ':', '/', '\\'])) {
+    if page.0.is_empty() || page.0.iter().any(|n| n.is_empty() || n == "." || n == ".." || n.contains('/')) {
         return None;
     }
     Some(page.0.iter().map(|n| encode(n)).collect::<Vec<_>>().join("/"))
@@ -99,7 +101,16 @@ impl Client {
         let path = bin_path(page).ok_or_else(|| err(Kind::Page, format!("{}: a name of the page cannot be used in an address of /bin/", page.reference())))?;
         let url = format!("{}/bin/get/{path}/WebHome?sheet=XWiki.WYSIWYG.FileUploader&outputSyntax=plain&form_token={}&initiator=filetools", self.server, encode(token));
         let kind = format!("multipart/form-data; boundary={boundary}");
-        let r = self.send_raw(host, "POST", &url, &[("Content-Type", kind.as_str()), ("X-XWiki-Temporary-Attachment-Support", "true")], &Body::Output(body_file))?;
+        // the address holds the form token: whatever the host says of a failure that may name it is not repeated (XWIKI-175)
+        let sent = self.send_raw(host, "POST", &url, &[("Content-Type", kind.as_str()), ("X-XWiki-Temporary-Attachment-Support", "true")], &Body::Output(body_file));
+        let r = sent.map_err(|e| Error {
+            message: if e.message.contains(token) || e.message.contains("form_token") || e.message.contains("/bin/get/") {
+                "the upload could not be sent (what the host said names the address of the upload, which holds the form token, and is not shown)".to_string()
+            } else {
+                e.message
+            },
+            ..e
+        })?;
         if (200..300).contains(&r.status) {
             Ok(())
         } else {

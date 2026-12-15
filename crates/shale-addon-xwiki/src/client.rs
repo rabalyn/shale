@@ -80,6 +80,9 @@ pub struct Remote {
     pub syntax: Option<String>,
     /// the page is marked hidden: the listing of its attachments is empty although the files are there (#1413)
     pub hidden: bool,
+    /// the files of the page with their versions, when the answer had them (`GET …/pages/WebHome?attachments=true`, which lists them also for a hidden page and
+    /// in the same answer as the version, XWIKI-171); none for an answer without an `<attachments>` element (an older XWiki, a `PUT`)
+    pub files: Option<Vec<RemoteAttachment>>,
 }
 
 /// One version of a page in its history: its number and who made it.
@@ -478,11 +481,36 @@ impl Client {
         }
     }
 
-    /// Each of `names` as the server has it (XWIKI-141, #1413): its version when the listing has it; else the file itself is asked for, because the listing of
+    /// The page and its files of the same moment, in one answer (`GET …/pages/WebHome?attachments=true`, XWIKI-171): the version, the date and the files with their
+    /// versions, also for a hidden page. A server that does not know the parameter answers the page alone: `files` is then none.
+    pub fn page_and_files(&mut self, host: &mut dyn Host, page: &PageRef) -> Result<Option<Remote>, Error> {
+        let url = format!("{}?attachments=true", self.page_url(page));
+        let r = self.send(host, "GET", &url, &[("Accept", "application/xml")], &Body::None)?;
+        match r.status {
+            404 => Ok(None),
+            200 => remote_of(&r.text()).map(Some),
+            s => Err(err(Kind::Page, format!("{}: the server answered with status {s}", page.reference()))),
+        }
+    }
+
+    /// The files of the page with their versions: from the answer of [`Client::page_and_files`] when it has them, else the listing.
+    pub fn files_of(&mut self, host: &mut dyn Host, page: &PageRef) -> Result<Vec<RemoteAttachment>, Error> {
+        match self.page_and_files(host, page)? {
+            Some(Remote { files: Some(files), .. }) => Ok(files),
+            _ => self.attachments(host, page),
+        }
+    }
+
+    /// Each of `names` as the server has it (XWIKI-141, #1413): its version when the list has it; else the file itself is asked for, because the listing of
     /// a hidden page is empty although the files are there: 200 is [`Here::Unlisted`], 404 is [`Here::Gone`] (the only proof that it is missing), anything
-    /// else is [`Here::Unclear`]. A listing that fails is the error of the listing; a login or server problem of a single request ends the call.
-    pub fn attachments_named(&mut self, host: &mut dyn Host, page: &PageRef, names: &[&str]) -> Result<Vec<(String, Here)>, Error> {
-        let list = self.attachments(host, page)?;
+    /// else is [`Here::Unclear`]. `known` is the list of the answer of [`Client::page_and_files`], which is trusted for the names it has (a name it lacks still
+    /// needs the 404 of the file itself); none reads the listing (an older XWiki). A listing that fails is the error of the listing; a login or server problem
+    /// of a single request ends the call.
+    pub fn attachments_named(&mut self, host: &mut dyn Host, page: &PageRef, known: Option<&[RemoteAttachment]>, names: &[&str]) -> Result<Vec<(String, Here)>, Error> {
+        let list = match known {
+            Some(list) => list.to_vec(),
+            None => self.attachments(host, page)?,
+        };
         let mut out = Vec::new();
         for name in names {
             let here = match list.iter().find(|a| a.name == *name) {
@@ -644,7 +672,8 @@ pub fn remote_of(text: &str) -> Result<Remote, Error> {
     // the text of an element as it is, not trimmed: it is compared with what Shale would send (XWIKI-166)
     let raw = |tag: &str| doc.root_element().children().find(|n| n.has_tag_name(tag)).map(|n| n.children().filter(|c| c.is_text()).filter_map(|c| c.text()).collect::<String>());
     let hidden = field("hidden").is_some_and(|h| h.eq_ignore_ascii_case("true"));
-    Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default(), title: raw("title"), content: raw("content"), syntax: raw("syntax").map(|s| s.trim().to_string()), hidden })
+    let files = doc.descendants().any(|n| n.has_tag_name("attachments")).then(|| attachment_list(&doc));
+    Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default(), title: raw("title"), content: raw("content"), syntax: raw("syntax").map(|s| s.trim().to_string()), hidden, files })
 }
 
 /// The versions an answer of `…/history` lists (`historySummary`), with who made each. An entry without a version is kept with an empty one, so that it
@@ -658,8 +687,13 @@ pub fn history_of(text: &str) -> Result<Vec<Revision>, Error> {
 /// The attachments an answer of `…/attachments` lists, with their versions.
 pub fn attachments_of(text: &str) -> Result<Vec<RemoteAttachment>, Error> {
     let doc = crate::xml::parse(text).map_err(|e| err(Kind::Page, format!("the answer of the server could not be read ({e})")))?;
+    Ok(attachment_list(&doc))
+}
+
+/// The `<attachment>` elements of a parsed answer, with a name and a version.
+fn attachment_list(doc: &roxmltree::Document) -> Vec<RemoteAttachment> {
     let field = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    Ok(doc.descendants().filter(|n| n.has_tag_name("attachment")).filter_map(|n| Some(RemoteAttachment { name: field(n, "name")?, version: field(n, "version")? })).collect())
+    doc.descendants().filter(|n| n.has_tag_name("attachment")).filter_map(|n| Some(RemoteAttachment { name: field(n, "name")?, version: field(n, "version")? })).collect()
 }
 
 /// The ids of the wikis `GET /rest/wikis` lists (XWIKI-145).

@@ -30,7 +30,7 @@ fn versions(space: &str, note: &str) -> usize {
 // spec: XWIKI-171, XWIKI-141, XWIKI-063, XWIKI-166
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
-fn xwiki_171_on_a_hidden_page_that_lists_no_file_nothing_is_sent_or_deleted_and_the_files_are_not_said_to_be_deleted() {
+fn xwiki_171_a_hidden_page_that_lists_no_file_is_taken_over_untouched_sends_nothing_and_a_file_no_note_shows_is_deleted_by_its_version() {
     crate::env_lock::hold(); // the machine-wide lock of the podman stacks (DEV-034)
     let space = format!("{SPACE}Pics");
     clean(&space, "Pics");
@@ -46,12 +46,17 @@ fn xwiki_171_on_a_hidden_page_that_lists_no_file_nothing_is_sent_or_deleted_and_
     assert_eq!(list.body.matches("<name>").count(), 0, "the stack's listing of a hidden page is empty: {}", list.body);
     assert_eq!((file_status(&space, "Pics", "a.png"), file_status(&space, "Pics", "b.png")), (200, 200));
     let before = versions(&space, "Pics");
-    // the hiding made a version, which is a change of the page: it is refused as any other (XWIKI-003), and the files are neither sent nor deleted nor said to be deleted
-    rig.write("Pics.md", "One picture, no more.\n\n![[a.png]]\n");
+    // hiding made a version, which is a change of the page; its title and text are exactly what Shale sends and the answer that has the page's version has the files
+    // (`?attachments=true`, also for a hidden page), so the page is taken over untouched: nothing is sent, no version is made, nothing is deleted
     let again = rig.publish(&[]).unwrap();
-    assert_eq!((Rig::count(&again, "refused"), Rig::count(&again, "attachments sent"), Rig::count(&again, "attachments deleted")), (1, 0, 0), "{}", again.text);
-    assert!(!again.text.contains("was deleted in the XWiki"), "{}", again.text);
+    assert_eq!((Rig::count(&again, "unchanged"), Rig::count(&again, "refused"), Rig::count(&again, "attachments sent"), Rig::count(&again, "attachments deleted")), (1, 0, 0, 0), "{}", again.text);
     assert_eq!(versions(&space, "Pics"), before, "no version was made");
     assert_eq!((file_status(&space, "Pics", "a.png"), file_status(&space, "Pics", "b.png")), (200, 200), "both files are still there");
+    // the note stops showing b.png: it is the file that was sent (its version is in the answer), so it goes; a.png stays
+    rig.write("Pics.md", "One picture, no more.\n\n![[a.png]]\n");
+    let changed = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&changed, "changed"), Rig::count(&changed, "refused"), Rig::count(&changed, "attachments deleted")), (1, 0, 1), "{}", changed.text);
+    assert_eq!((file_status(&space, "Pics", "a.png"), file_status(&space, "Pics", "b.png")), (200, 404));
+    assert!(!changed.text.contains("was deleted in the XWiki"), "{}", changed.text);
     clean(&space, "Pics");
 }

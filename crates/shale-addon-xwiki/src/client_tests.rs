@@ -321,20 +321,20 @@ fn xwiki_141_a_name_the_listing_lacks_is_asked_for_itself_and_only_404_says_it_i
     }
     let mut c = client(Login::Basic);
     // a visible page: the listing has both, and no request for a file itself is made
-    let found = c.attachments_named(&mut h, &page(), &["a.png", "b.png", "c.png"]).unwrap();
+    let found = c.attachments_named(&mut h, &page(), None, &["a.png", "b.png", "c.png"]).unwrap();
     assert_eq!(found, [("a.png".to_string(), Here::Listed("1.0".into())), ("b.png".to_string(), Here::Listed("1.0".into())), ("c.png".to_string(), Here::Gone)]);
     let asks = |h: &FakeHost| h.seen().into_iter().filter(|r| r.ends_with("/attachments/c.png") || r.ends_with("/attachments/a.png")).collect::<Vec<_>>();
     assert_eq!(asks(&h).len(), 1, "only the name the listing lacks was asked for: {:?}", h.seen());
     // a hidden page lists nothing: each file is there (200), the one that is not answers 404
     h.xwiki.pages.get_mut("Docs.Note").unwrap().hidden = true;
-    let found = c.attachments_named(&mut h, &page(), &["a.png", "c.png"]).unwrap();
+    let found = c.attachments_named(&mut h, &page(), None, &["a.png", "c.png"]).unwrap();
     assert_eq!(found, [("a.png".to_string(), Here::Unlisted), ("c.png".to_string(), Here::Gone)]);
     // any other answer proves nothing: neither there nor missing
     // (a server that is too busy stops the call: that is no answer about the file)
     h.xwiki.attachment_get_status = Some(503);
-    assert_eq!(c.attachments_named(&mut h, &page(), &["a.png"]).unwrap_err().kind, Kind::Server);
+    assert_eq!(c.attachments_named(&mut h, &page(), None, &["a.png"]).unwrap_err().kind, Kind::Server);
     h.xwiki.attachment_get_status = Some(500);
-    let found = c.attachments_named(&mut h, &page(), &["a.png"]).unwrap();
+    let found = c.attachments_named(&mut h, &page(), None, &["a.png"]).unwrap();
     assert!(matches!(found.as_slice(), [(_, Here::Unclear(why))] if why.contains("500")), "{found:?}");
     // the page is marked hidden in what the server says of it
     assert!(c.page(&mut h, &page()).unwrap().unwrap().hidden);
@@ -392,9 +392,54 @@ fn xwiki_175_an_upload_is_a_post_of_the_file_of_the_output_folder_with_the_tempo
         let e = c.upload_temporary(&mut h, &page(), &file, boundary, wrong).unwrap_err();
         assert_eq!(e.kind, Kind::Page, "{e}");
     }
-    // a name that the address of /bin/ cannot carry is refused before any request
+    // a name that the address of /bin/ cannot carry (a slash, an empty name, `.` and `..`) is refused before any request; a dot, a colon or a backslash goes as one
+    // percent-encoded segment, and a server that refuses such an address is an error of the file, which leads to the old way
     let sent = h.requests.len();
-    let odd = PageRef(vec!["Docs".into(), "a.b".into()]);
-    assert_eq!(c.upload_temporary(&mut h, &odd, &file, boundary, &token).unwrap_err().kind, Kind::Page);
+    for odd in ["a/b", "", ".", ".."] {
+        let page = PageRef(vec!["Docs".into(), odd.into()]);
+        assert_eq!(c.upload_temporary(&mut h, &page, &file, boundary, &token).unwrap_err().kind, Kind::Page, "{odd:?}");
+    }
     assert_eq!(h.requests.len(), sent);
+    h.xwiki.browser_calls = true;
+    let dotted = PageRef(vec!["Docs".into(), "v1.2 notes".into(), "a:b".into(), "a\\b".into()]);
+    c.upload_temporary(&mut h, &dotted, &file, boundary, &token).unwrap();
+    assert!(h.requests.last().unwrap().url.contains("/bin/get/Docs/v1.2%20notes/a%3Ab/a%5Cb/WebHome?"), "{}", h.requests.last().unwrap().url);
+    h.xwiki.browser_calls = false;
+    assert_eq!(c.upload_temporary(&mut h, &dotted, &file, boundary, &token).unwrap_err().kind, Kind::Page, "a server that refuses the address leads to the old way");
+}
+
+// spec: XWIKI-175, XWIKI-171
+#[test]
+fn xwiki_175_what_the_host_says_of_a_failed_upload_never_carries_the_form_token_or_the_address() {
+    let (d, mut h) = host("xwiki-client-upload-secret");
+    let output = d.join("out");
+    std::fs::create_dir_all(&output).unwrap();
+    h.output = Some(output.clone());
+    let file = crate::files::write_upload(&output.to_string_lossy(), &crate::multipart::body("----ShaleXWikiAAA", "a.png", b"BYTES")).unwrap();
+    h.xwiki.fail_upload_with_url = true;
+    let mut c = client(Login::Basic);
+    let e = c.upload_temporary(&mut h, &page(), &file, "----ShaleXWikiAAA", TOKEN).unwrap_err();
+    assert!(!e.message.contains(TOKEN) && !e.message.contains("form_token") && !e.message.contains("/bin/get/") && !e.message.contains(SERVER), "{e}");
+    assert!(h.requests.iter().any(|r| r.url.contains("form_token=tok-1")), "the request itself did carry the token");
+}
+
+// spec: XWIKI-171, XWIKI-173
+#[test]
+fn xwiki_171_the_page_and_its_files_come_in_one_answer_also_for_a_hidden_page_and_an_older_server_gives_the_page_alone() {
+    let (_d, mut h) = host("xwiki-client-page-files");
+    h.xwiki.put_page("Docs.Note", "T", "x", (1, 1), "a");
+    h.xwiki.pages.get_mut("Docs.Note").unwrap().attachments.insert("a.png".into(), Default::default());
+    h.xwiki.pages.get_mut("Docs.Note").unwrap().hidden = true;
+    let mut c = client(Login::Basic);
+    let r = c.page_and_files(&mut h, &page()).unwrap().unwrap();
+    assert_eq!((r.hidden, r.files.as_deref().map(|f| f.iter().map(|a| (a.name.as_str(), a.version.as_str())).collect::<Vec<_>>())), (true, Some(vec![("a.png", "1.0")])), "the files of a hidden page are in the answer");
+    assert!(h.requests.last().unwrap().url.ends_with("/pages/WebHome?attachments=true"));
+    assert_eq!(c.files_of(&mut h, &page()).unwrap().len(), 1);
+    // a name the answer lacks still needs the 404 of the file itself
+    let found = c.attachments_named(&mut h, &page(), r.files.as_deref(), &["a.png", "b.png"]).unwrap();
+    assert_eq!(found, [("a.png".to_string(), Here::Listed("1.0".into())), ("b.png".to_string(), Here::Gone)]);
+    // an older server does not know the parameter: no `files`
+    h.xwiki.no_attachments_param = true;
+    assert_eq!(c.page_and_files(&mut h, &page()).unwrap().unwrap().files, None);
+    assert!(c.page_and_files(&mut h, &PageRef(vec!["Docs".into(), "none".into()])).unwrap().is_none());
 }

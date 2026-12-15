@@ -60,11 +60,13 @@ fn xwiki_172_a_new_page_with_a_picture_a_file_and_a_diagram_is_one_version_made_
     let multipart_type = |r: &&HttpRequest| r.headers.iter().any(|h| h.name == "Content-Type" && h.value.starts_with("multipart/form-data; boundary=----ShaleXWiki"));
     assert!(uploads.iter().all(|r| temporary(r) && multipart_type(r) && r.from_output.as_deref() == Some("upload.part") && r.body.is_none()), "{uploads:?}");
     assert_eq!(w.host.xwiki.parts.iter().map(|p| p.field.as_str()).collect::<Vec<_>>(), ["upload"; 3]);
-    // the form of a new page: plain, `isNew=true`, no guard, the three names
+    // the form of a new page: the guarded create, `isNew=true` with the version 0.1 and the time now, so the server refuses a page that is there; the three names
     assert_eq!(field(&w, 0, "isNew"), ["true"]);
+    assert_eq!((field(&w, 0, "ajax"), field(&w, 0, "previousVersion")), (vec!["1".to_string()], vec!["0.1".to_string()]));
+    assert!(field(&w, 0, "editingVersionDate")[0].parse::<i64>().is_ok_and(|ms| ms > 1_700_000_000_000), "{:?}", field(&w, 0, "editingVersionDate"));
+    assert!(field(&w, 0, "minorEdit").is_empty());
     assert_eq!(field(&w, 0, "syntaxId"), ["xwiki/2.1"]);
     assert_eq!(field(&w, 0, "form_token"), ["tok-1"]);
-    assert!(["ajax", "previousVersion", "editingVersionDate", "minorEdit"].iter().all(|k| field(&w, 0, k).is_empty()));
     let mut named = field(&w, 0, "uploadedFiles");
     named.sort();
     assert_eq!(named, ["Manual.pdf", "mermaid-1.png", "pic.png"]);
@@ -307,17 +309,28 @@ fn xwiki_177_a_session_lost_between_the_upload_and_the_save_saves_the_text_witho
 
 // spec: XWIKI-176
 #[test]
-fn xwiki_176_a_page_that_was_made_meanwhile_is_overwritten_by_the_plain_form_and_so_it_is_reported_with_where_the_other_text_is() {
+fn xwiki_176_a_page_that_was_made_meanwhile_is_refused_by_the_guarded_create_and_nothing_of_it_is_overwritten() {
     let mut w = world("xwiki-1412-made");
     with_picture(&mut w, &["a.png"]);
     w.host.xwiki.page_made_before_save = Some("Docs.Note".into());
     let r = w.go();
-    assert_eq!((r.outcome.clone(), count(&r, "failed"), count(&r, "created")), (SinkOutcome::Partly, 1, 0), "{r:?}");
-    let said = lines(&r, LineLevel::Error).join("\n");
-    assert!(said.contains("1.2 by shale, 1.1 by ada") && said.contains("other versions than Shale's own save"), "{said}");
+    assert_eq!((r.outcome.clone(), count(&r, "refused"), count(&r, "failed"), count(&r, "created")), (SinkOutcome::Partly, 1, 0, 0), "{r:?}");
+    assert!(lines(&r, LineLevel::Error).join("\n").contains("made in the XWiki while Shale was sending it"), "{:?}", r.lines);
+    let page = &w.host.xwiki.pages["Docs.Note"];
+    assert_eq!((page.content.as_str(), page.history.len(), page.attachments.len()), ("their text", 1, 0), "the other page is as it was: nothing was written");
     assert!(!w.state().pages.contains_key("Docs.Note.WebHome"), "not stored as Shale's");
     let next = w.go();
     assert_eq!(count(&next, "refused"), 1, "the next push refuses it: it is there and Shale did not make it: {next:?}");
+    // the server that overwrites (a save of the version 1.1 over a page that is there, as measured) is still read back and reported with where the other text is
+    let mut w = world("xwiki-1412-made-overwritten");
+    with_picture(&mut w, &["a.png"]);
+    w.host.xwiki.page_made_before_save = Some("Docs.Note".into());
+    w.host.xwiki.overwrites_a_new_page = true;
+    let r = w.go();
+    assert_eq!((count(&r, "failed"), count(&r, "created")), (1, 0), "{r:?}");
+    let said = lines(&r, LineLevel::Error).join("\n");
+    assert!(said.contains("1.2 by shale, 1.1 by ada") && said.contains("other versions than Shale's own save"), "{said}");
+    assert!(!w.state().pages.contains_key("Docs.Note.WebHome"));
 }
 
 // spec: XWIKI-177
@@ -445,11 +458,98 @@ fn xwiki_173_the_date_of_a_page_is_read_exactly_as_milliseconds_and_anything_els
 
 // spec: XWIKI-173, XWIKI-175
 #[test]
-fn xwiki_173_a_name_of_a_page_that_the_address_of_a_save_cannot_carry_has_no_path() {
+fn xwiki_173_a_name_that_the_address_of_a_save_cannot_carry_has_no_path_and_a_dot_a_colon_or_a_backslash_is_one_segment() {
     let path = |names: &[&str]| bin_path(&PageRef(names.iter().map(|n| (*n).to_string()).collect()));
     assert_eq!(path(&["Docs", "Note"]).as_deref(), Some("Docs/Note"));
     assert_eq!(path(&["Docs", "Näme x"]).as_deref(), Some("Docs/N%C3%A4me%20x"));
-    for odd in [&["Docs", "a.b"][..], &["a/b"], &["a\\b"], &["a:b"], &[""], &[]] {
+    // a dot, a colon and a backslash are one percent-encoded segment and work (measured); a slash, an empty name, `.` and `..` do not
+    assert_eq!(path(&["Docs", "v1.2 notes"]).as_deref(), Some("Docs/v1.2%20notes"));
+    assert_eq!(path(&["a:b", "a\\b"]).as_deref(), Some("a%3Ab/a%5Cb"));
+    for odd in [&["a/b"][..], &["Docs", ""], &["."], &["Docs", ".."], &[]] {
         assert_eq!(path(odd), None, "{odd:?}");
     }
+}
+
+// spec: XWIKI-177
+#[test]
+fn xwiki_177_a_file_that_was_missing_and_does_not_arrive_with_the_save_is_sent_the_old_way_and_the_state_does_not_claim_it() {
+    let mut w = pushed_guide("xwiki-1412-missing-lost");
+    // pic.png is gone from the server although its stored hash is the one of the file now, and the session is lost between the upload and the save
+    w.host.xwiki.pages.get_mut("Docs.Guide").unwrap().attachments.remove("pic.png");
+    w.host.xwiki.lose_session_before_save = true;
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments sent"), count(&r, "failed"), count(&r, "refused")), (SinkOutcome::Done, 1, 0, 0), "{r:?}");
+    assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains("did not arrive with the save") && l.contains("pic.png")), "{:?}", r.lines);
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"PNG-BYTES", "it was sent the old way and is there");
+    let puts: Vec<&str> = w.host.requests.iter().filter(|r| r.method == "PUT").map(|r| r.url.rsplit('/').next().unwrap_or("")).collect();
+    assert_eq!(puts, ["pic.png"]);
+    let stored = w.state().pages["Docs.Guide.WebHome"].clone();
+    assert_eq!((stored.version, stored.attachments.contains_key("pic.png")), (w.host.xwiki.pages["Docs.Guide"].version(), true));
+    // when the old way fails too, the state does not claim the file either
+    let mut w = pushed_guide("xwiki-1412-missing-lost-failed");
+    w.host.xwiki.pages.get_mut("Docs.Guide").unwrap().attachments.remove("pic.png");
+    w.host.xwiki.lose_session_before_save = true;
+    w.host.xwiki.no_content.insert("pic.png".into());
+    let r = w.go();
+    assert_eq!(count(&r, "failed"), 1, "{r:?}");
+    let stored = w.state().pages["Docs.Guide.WebHome"].clone();
+    assert!(!stored.attachments.contains_key("pic.png") && !stored.attachment_versions.contains_key("pic.png"), "{stored:?}");
+}
+
+// spec: XWIKI-174, XWIKI-177
+#[test]
+fn xwiki_174_missing_files_on_a_server_that_stores_at_once_are_counted_by_what_arrived_and_the_others_are_sent_the_old_way() {
+    let mut w = pushed_guide("xwiki-1412-missing-at-once");
+    let page = w.host.xwiki.pages.get_mut("Docs.Guide").unwrap();
+    page.attachments.remove("pic.png");
+    page.attachments.remove("Manual.pdf");
+    w.host.xwiki.temporary_support = false;
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments sent"), count(&r, "failed"), count(&r, "refused")), (SinkOutcome::Done, 2, 0, 0), "{r:?}");
+    let page = &w.host.xwiki.pages["Docs.Guide"];
+    assert_eq!((page.attachments["pic.png"].bytes.as_slice(), page.attachments["Manual.pdf"].bytes.as_slice()), (&b"PNG-BYTES"[..], &b"PDF-BYTES"[..]), "both are there, one stored at once and one sent the old way");
+    assert_eq!(w.host.requests.iter().filter(|r| r.method == "PUT").count(), 1, "the file that the first upload did not make is the only one sent the old way");
+    assert_eq!(lines(&r, LineLevel::Warn).iter().filter(|l| l.contains("stores an uploaded file at once")).count(), 1);
+    assert_eq!(w.state().pages["Docs.Guide.WebHome"].version, w.host.xwiki.pages["Docs.Guide"].version());
+}
+
+// spec: XWIKI-172, XWIKI-173, XWIKI-171
+#[test]
+fn xwiki_172_a_file_that_is_replaced_between_the_start_and_the_save_without_a_new_version_of_the_page_is_found_by_the_check_right_before_the_save() {
+    let mut w = pushed_guide("xwiki-1412-quiet");
+    guide(&mut w, " More text.");
+    new_picture(&mut w, b"NEW");
+    w.host.xwiki.quiet_file_after_upload = Some(("Docs.Guide".into(), "pic.png".into()));
+    let saves = w.host.xwiki.saves.len();
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+    assert!(r.lines.iter().any(|l| l.text.contains("the file pic.png was replaced in the XWiki") && l.text.contains("while Shale was sending its files")), "{:?}", r.lines);
+    assert_eq!(w.host.xwiki.saves.len(), saves, "no save was sent");
+}
+
+// spec: XWIKI-177
+#[test]
+fn xwiki_177_when_a_colleague_replaced_a_file_in_the_moment_of_the_save_the_words_name_the_file_and_say_where_his_content_is() {
+    let mut w = pushed_guide("xwiki-1412-file-moment");
+    guide(&mut w, " More text.");
+    new_picture(&mut w, b"NEW");
+    w.host.xwiki.colleague_file_before_save = Some(("Docs.Guide".into(), "pic.png".into()));
+    let r = w.go();
+    assert_eq!((count(&r, "failed"), count(&r, "changed")), (1, 0), "{r:?}");
+    let said = lines(&r, LineLevel::Error).join("\n");
+    assert!(said.contains("pic.png (version 1.3 after 1.1)") && said.contains("history of each such file"), "{said}");
+    assert!(!said.contains("Manual.pdf"), "only the file that was replaced: {said}");
+    assert_eq!(w.state().pages["Docs.Guide.WebHome"].version, "1.1", "not stored as Shale's");
+}
+
+// spec: XWIKI-175
+#[test]
+fn xwiki_175_a_failed_upload_never_says_the_address_with_the_form_token_in_it() {
+    let mut w = world("xwiki-1412-secret");
+    guide(&mut w, "");
+    w.host.xwiki.fail_upload_with_url = true;
+    let r = w.go();
+    let all: Vec<String> = std::iter::once(r.summary.clone()).chain(r.lines.iter().map(|l| l.text.clone())).collect();
+    assert!(all.iter().any(|t| t.contains("could not be sent")), "{all:?}");
+    assert!(all.iter().all(|t| !t.contains("tok-1") && !t.contains("form_token") && !t.contains("/bin/get/")), "{all:?}");
 }
