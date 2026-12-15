@@ -1,6 +1,6 @@
 // spec: FRG-105
 //! The tests of the prefetch (FRG-105, FRG-106): what is fetched ahead, the rule of what is on screen, and the scripted browsing session of the research counted in requests
-//! (the numbers of the real forge are in ADR-0079; here the fixtures' pages stand for the pages).
+//! (the numbers of the real forge are in ADR-0081; here the fixtures' pages stand for the pages).
 
 use super::*;
 use crate::testkit::{item_params, list_params, rig, ACCOUNT};

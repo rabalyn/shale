@@ -1,4 +1,4 @@
-//! The seam between the window's forge views and the forge add-on (FRG-130, EXT-300 to EXT-304, ADR-0079; the Matrix pattern of ADR-0072): [`ProtocolForgeSource`]
+//! The seam between the window's forge views and the forge add-on (FRG-130, EXT-300 to EXT-304, ADR-0081; the Matrix pattern of ADR-0072): [`ProtocolForgeSource`]
 //! is the [`ForgeSource`] of the window, which turns its [`ForgeCommand`]s into the requests of the protocol feature `forge` (`forge/repos`, `forge/list`,
 //! `forge/item`, `forge/comments`, `forge/runs`, `forge/view`) and maps the answers onto the plain types of `src/forge/`. **Neither ever waits**: a command
 //! becomes a request whose answer is looked at, with no wait, at the next `poll`; a helper that is not running yet is started by the link and the request waits

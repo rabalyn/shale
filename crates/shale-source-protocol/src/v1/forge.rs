@@ -1,4 +1,4 @@
-//! The forge model of protocol 1.3 (#1329, EXT-300, ADR-0079): repositories, issues, pull requests, commits and CI runs of GitHub, Gitea, Forgejo and GitLab
+//! The forge model of protocol 1.3 (#1329, EXT-300, ADR-0081): repositories, issues, pull requests, commits and CI runs of GitHub, Gitea, Forgejo and GitLab
 //! as plain serde types with no I/O. Ids are strings, times are RFC 3339 strings, and every enum has an `Unknown` arm, so a newer add-on never stops an older
 //! host (EXT-004). Every string comes from a forge and is untrusted: each type has a `check` that caps the lengths and refuses control and bidi characters in a
 //! one-line field (EXT-301). The requests and answers are in `forge_req`. Belongs to the protocol feature `forge` ([`super::feature::FORGE`]).

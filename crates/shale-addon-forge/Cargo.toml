@@ -3,7 +3,7 @@ name = "shale-addon-forge"
 version.workspace = true
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "The forge add-on of Shale: the issues, pull requests, commits and CI state of GitHub, Gitea, Forgejo and GitLab accounts, through the Shale Source Protocol (#1331, ADR-0079, FRG-001)"
+description = "The forge add-on of Shale: the issues, pull requests, commits and CI state of GitHub, Gitea, Forgejo and GitLab accounts, through the Shale Source Protocol (#1331, ADR-0081, FRG-001)"
 publish = false
 
 # One add-on, one crate (BUILD-054): the library holds everything the helper does, so the host's tests can run it in process; the binary

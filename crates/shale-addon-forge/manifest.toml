@@ -1,4 +1,4 @@
-# The manifest of the forge add-on (EXT-009, EXT-094, EXT-104, ADR-0079): what the host reads at install and draws. It declares no network
+# The manifest of the forge add-on (EXT-009, EXT-094, EXT-104, ADR-0081): what the host reads at install and draws. It declares no network
 # capability: the add-on reaches the forges only through the host's `http/request`, with the token that the host keeps in the keyring and
 # adds as `Authorization: Bearer` for this account's server (EXT-094, FRG-002, FRG-005).
 id = "forge"

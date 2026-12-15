@@ -1,4 +1,4 @@
-//! The forge add-on (ADR-0079, #1331, FRG-001): the issues, pull requests, commits and CI state of GitHub, Gitea, Forgejo (and Codeberg) and GitLab accounts, through the
+//! The forge add-on (ADR-0081, #1331, FRG-001): the issues, pull requests, commits and CI state of GitHub, Gitea, Forgejo (and Codeberg) and GitLab accounts, through the
 //! Shale Source Protocol 1.3 (feature `forge`, EXT-300 to EXT-304).
 //!
 //! Every request to a forge goes out as `http/request` to the host, which adds the token for the account's server only: the add-on never sees it and opens no

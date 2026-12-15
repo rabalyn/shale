@@ -1,4 +1,4 @@
-//! Hostile text (FRG-012, FRG-110, ADR-0079 decision 6): every string a forge sends is untrusted. A one-line field (a title, a name, a label, a branch, a commit subject,
+//! Hostile text (FRG-012, FRG-110, ADR-0081 decision 6): every string a forge sends is untrusted. A one-line field (a title, a name, a label, a branch, a commit subject,
 //! a login, a CI job name) loses the control characters, the bidi overrides and isolates and the zero-width characters, and is cut to its length; a body loses the control
 //! characters but the line break, the carriage return and the tab, and is cut at 256 KiB with a flag. What is left passes the checks of the protocol crate, so one hostile
 //! item never fails a whole page. Raw HTML and `[[vault links]]` are not touched here: the host renders a body as text (FRG-013).

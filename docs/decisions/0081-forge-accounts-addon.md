@@ -1,4 +1,4 @@
-# ADR-0079: Forge accounts add-on: GitHub, Gitea, Forgejo and GitLab through plain REST, one add-on `forge`
+# ADR-0081: Forge accounts add-on: GitHub, Gitea, Forgejo and GitLab through plain REST, one add-on `forge`
 
 - **Status**: Accepted (owner, 2026-12-14; all recommendations confirmed the same day)
 - **Date**: 2026-12-14

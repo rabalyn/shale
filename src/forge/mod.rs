@@ -1,5 +1,5 @@
 //! Forges (GitHub, Gitea, Forgejo, GitLab): the views of the issues, pull requests, commits and CI runs of the accounts of the forge add-on, built against a source
-//! that is not the network (FRG-130, #1332, epic #1327, ADR-0079).
+//! that is not the network (FRG-130, #1332, epic #1327, ADR-0081).
 //!
 //! The module has no add-on types and is always compiled (the Matrix pattern, ADR-0072). What a forge delivers is a [`ForgeSource`]: the window sends it
 //! [`ForgeCommand`]s and drains its [`ForgeUpdate`]s every frame, and neither ever waits (FRG-130). The real source (`extension::forge`) talks to the helper

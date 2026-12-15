@@ -1,4 +1,4 @@
-//! The requests of the forge of protocol 1.3 (#1329, EXT-301, EXT-302, EXT-303, ADR-0079): the method names, the params and answers of the reads, the typed
+//! The requests of the forge of protocol 1.3 (#1329, EXT-301, EXT-302, EXT-303, ADR-0081): the method names, the params and answers of the reads, the typed
 //! `forge/act` for the writes, and the notification `forge/changed`. The model is in `forge`. [`ForgeSupport`] says whether two sides agreed on the feature.
 //!
 //! A read is answered at once from the add-on's cache when it is warm; `stale` says the data is older than its time to live and a refresh is on its way
