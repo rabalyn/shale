@@ -35,12 +35,12 @@ pub fn is_part_start(l: &str) -> bool {
 /// half): what the purge of the history makes of every version when the person answered Delete. **A version that is not understood is left as it is**: one with a foreign or a
 /// damaged line (its blocks and values cannot be told for sure), one in which the blocks below the message are not the ones the reader of the note finds, and one that has no
 /// such message. Nothing is written anew: the lines of the blocks go out of the text, so every other byte stays. The blocks of another message and the person's blocks outside the messages are never touched.
-pub fn redact_history(text: &str, anchor: &str) -> Option<String> {
+pub fn redact_history(text: &str, anchor: &str, keep: &[String]) -> Option<String> {
     if !line_is_readable(text) {
         return None;
     }
     let lines: Vec<&str> = text.split('\n').collect();
-    let cut = blocks_below(&lines, anchor, &transcript::parse(&crate::own::canon::unix(text)), front_is_first_version(text)).unwrap_or_default();
+    let cut = blocks_below(&lines, anchor, &transcript::parse(&crate::own::canon::unix(text)), front_is_first_version(text), keep).unwrap_or_default();
     // the lines of the blocks are cut out of the text itself, one blank line beside each with them, and every other byte stays as it is (line ends too)
     let now = lines.iter().enumerate().filter(|(i, _)| !cut.contains(i)).map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
     let forgotten = crate::own::line::forget(&now, anchor, &is_part_start);
@@ -59,27 +59,73 @@ fn line_is_readable(text: &str) -> bool {
 }
 
 /// Whether an earlier version holds the message `anchor` and cannot be cleaned of it for sure (a foreign, damaged or cut line): the purge counts and names such versions.
-pub fn history_unclear(text: &str, anchor: &str) -> bool {
-    text.contains(&format!("^{anchor}")) && (!line_is_readable(text) || still_holds_blocks(&redact_history(text, anchor).unwrap_or_else(|| text.to_string()), anchor))
+pub fn history_unclear(text: &str, anchor: &str, keep: &[String]) -> bool {
+    text.contains(&format!("^{anchor}")) && (!line_is_readable(text) || still_holds_blocks(&redact_history(text, anchor, keep).unwrap_or_else(|| text.to_string()), anchor, keep))
 }
 
 /// Whether the message `anchor` of `text` still has a block, or a marker-shaped line is left between its own line and the next message: what the purge does not understand is not
 /// said to be clean (OWN-016).
-fn still_holds_blocks(text: &str, anchor: &str) -> bool {
-    if transcript::parse(&crate::own::canon::unix(text)).msgs.iter().any(|m| m.anchor == anchor && !m.blocks.is_empty()) {
+fn still_holds_blocks(text: &str, anchor: &str, keep: &[String]) -> bool {
+    if transcript::parse(&crate::own::canon::unix(text)).msgs.iter().any(|m| m.anchor == anchor && m.blocks.iter().any(|b| !keep.contains(&value(b)))) {
         return true;
     }
     let lines: Vec<&str> = text.split('\n').collect();
     let plain: Vec<&str> = lines.iter().map(|l| l.trim_end_matches('\r')).collect();
     let Some(at) = plain.iter().position(|l| anchor_of_line(l) == Some(anchor)) else { return false };
     let next = (at + 1..plain.len()).find(|&i| is_part_start(plain[i]) && !crate::own::blocks::is_marker_shaped(plain[i])).unwrap_or(plain.len());
-    plain[at + 1..next].iter().any(|l| crate::own::blocks::is_marker_shaped(l) && !crate::own::line::is_shaped(l))
+    let range = &plain[at + 1..next];
+    // a marker without a partner, or a pair that is not a block the note holds now: left over
+    match crate::own::output::pairs(range) {
+        Ok(spans) => spans.iter().any(|s| !keep.contains(&value(&range[s.0 + 1..s.1].join("\n")))),
+        Err(_) => true,
+    }
+}
+
+/// The check values of the blocks that the note on disk holds below the message `anchor` now: the note `rel` of the vault `root`, or when it is not there or has no such message
+/// the one that holds the message (the person moved it); none when there is no note. `Err` when a note cannot be read (nothing may be said to be clean then).
+pub fn blocks_now(root: &Path, rel: &str, anchor: &str) -> Result<Vec<String>, String> {
+    let holds = |text: &str| transcript::parse(&crate::own::canon::unix(text)).msgs.into_iter().find(|m| m.anchor == anchor).map(|m| m.blocks.iter().map(|b| value(b)).collect::<Vec<_>>());
+    let read = |p: &Path| match std::fs::read(p) {
+        Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} cannot be read: {e}", p.display())),
+    };
+    if let Some(found) = read(&root.join(rel))?.and_then(|t| holds(&t)) {
+        return Ok(found);
+    }
+    // moved or renamed: found by the block id of the message
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if name != ".git" && name != ".shale" {
+                    stack.push(path);
+                }
+            } else if name.ends_with(".md") && crate::conflict::original_of(&name).is_none() {
+                seen += 1;
+                if seen > 50_000 {
+                    return Err("too many notes to look for the moved note".into());
+                }
+                if let Some(text) = read(&path)? {
+                    if text.contains(&format!("^{anchor}")) {
+                        if let Some(found) = holds(&text) {
+                            return Ok(found);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(vec![])
 }
 
 /// The numbers of the lines to cut for the blocks below the message `anchor` of a note: the lines of each block (its two markers and what is between them) and one blank line
 /// beside it. The blocks are those that follow the message's own last line (the one with its block id) with nothing but blank lines between; they are found by the spans of the
 /// reader of blocks (in a note of the first version after the text of the message, up to the next header), and when they are not what the parser of the note says the message holds, nothing is cut (None).
-fn blocks_below(lines: &[&str], anchor: &str, doc: &Doc, legacy: bool) -> Option<std::collections::BTreeSet<usize>> {
+fn blocks_below(lines: &[&str], anchor: &str, doc: &Doc, legacy: bool, keep: &[String]) -> Option<std::collections::BTreeSet<usize>> {
     let plain: Vec<&str> = lines.iter().map(|l| l.trim_end_matches('\r')).collect();
     let spans = crate::own::blocks::spans(&plain, &is_part_start);
     let inside = |i: usize| spans.iter().any(|s| s.0 <= i && i <= s.1);
@@ -104,7 +150,8 @@ fn blocks_below(lines: &[&str], anchor: &str, doc: &Doc, legacy: bool) -> Option
     }
     let blank = |i: usize| plain[i].trim().is_empty();
     let mut cut = std::collections::BTreeSet::new();
-    for (o, c) in &mine {
+    // a block whose check value is one that the note holds now (what the person wrote after the answer) stays
+    for (o, c) in mine.iter().filter(|s| !keep.contains(&value(&inner(s)))) {
         cut.extend(*o..=*c);
         if *o > 0 && blank(*o - 1) && !cut.contains(&(*o - 1)) {
             cut.insert(*o - 1);
@@ -613,7 +660,7 @@ pub(crate) mod tests {
         msgs[2].blocks = vec!["neighbour below three".into()];
         let t = note(&msgs);
         assert!(t.contains("secret below two") && t.contains(&format!("{}=", msgs[1].anchor)), "{t}");
-        let h = redact_history(&t, &msgs[1].anchor).unwrap();
+        let h = redact_history(&t, &msgs[1].anchor, &[]).unwrap();
         assert!(!h.contains("secret below two") && !h.contains(&format!("{}=", msgs[1].anchor)), "{h}");
         assert!(h.contains("neighbour below three") && h.contains(&format!("{}=", msgs[2].anchor)) && h.contains(&format!("{}=", msgs[0].anchor)), "{h}");
         // the rest is byte for byte what it was: the same note made without the blocks and the value
@@ -622,15 +669,15 @@ pub(crate) mod tests {
         let expect = crate::own::line::forget(&note(&plain), &msgs[1].anchor, &is_part_start);
         assert_eq!(h, expect);
         // a second time, a message without blocks or value, another message: nothing
-        assert_eq!(redact_history(&h, &msgs[1].anchor), None);
-        assert_eq!(redact_history(&t, "m-00000000000000ff"), None);
+        assert_eq!(redact_history(&h, &msgs[1].anchor, &[]), None);
+        assert_eq!(redact_history(&t, "m-00000000000000ff", &[]), None);
         // a block of the person's outside the messages stays
         let outside = t.replacen("# Room", &format!("# Room\n\n{OPEN}\nmine, above everything\n{CLOSE}"), 1);
-        assert!(redact_history(&outside, &msgs[1].anchor).unwrap().contains("mine, above everything"));
+        assert!(redact_history(&outside, &msgs[1].anchor, &[]).unwrap().contains("mine, above everything"));
         // a foreign line and a damaged one: the version is not guessed at
-        assert_eq!(redact_history(&t.replace("check 1", "check 2"), &msgs[1].anchor), None);
+        assert_eq!(redact_history(&t.replace("check 1", "check 2"), &msgs[1].anchor, &[]), None);
         let damaged = format!("{}<!-- shale: check 1 sha256-64 {}=zz", crate::own::line::take(&t, &is_part_start).text, msgs[1].anchor);
-        assert_eq!(redact_history(&damaged, &msgs[1].anchor), None);
+        assert_eq!(redact_history(&damaged, &msgs[1].anchor, &[]), None);
     }
 
     /// A rendered note with the block "SECRET below" under message 2 and a block under message 3, and the block id of message 2 (for the reviewers' tests).
@@ -643,7 +690,7 @@ pub(crate) mod tests {
 
     /// What `redact_history` must have done: the lines of the block and one blank beside it are gone, the value is gone from the check line, every other line is as it was.
     fn check_cut(name: &str, t: &str, anchor: &str) {
-        let h = redact_history(t, anchor).unwrap_or_else(|| panic!("{name}: nothing was cut"));
+        let h = redact_history(t, anchor, &[]).unwrap_or_else(|| panic!("{name}: nothing was cut"));
         assert!(!h.contains("SECRET"), "{name}: the secret stays\n{h:?}");
         assert!(h.contains("neighbour below"), "{name}: the neighbour's block is gone");
         let (before, after): (Vec<&str>, Vec<&str>) = (t.split('\n').collect(), h.split('\n').collect());
@@ -729,16 +776,30 @@ pub(crate) mod tests {
 
     // spec: OWN-016
     #[test]
+    fn own_016_a_block_whose_value_the_note_holds_now_stays_and_every_other_block_of_the_message_goes() {
+        let mut msgs = three();
+        msgs[1].blocks = vec!["SECRET below".into(), "written after the answer".into()];
+        let t = note(&msgs);
+        let keep = vec![value("written after the answer")];
+        let h = redact_history(&t, &msgs[1].anchor, &keep).unwrap();
+        assert!(!h.contains("SECRET") && h.contains("written after the answer"), "{h}");
+        assert!(!history_unclear(&t, &msgs[1].anchor, &keep), "what stays by the rule is no leftover");
+        // without the rule both go; the same text as a leftover is unclear when it could not be cut
+        assert!(!redact_history(&t, &msgs[1].anchor, &[]).unwrap().contains("written after"));
+    }
+
+    // spec: OWN-016
+    #[test]
     fn own_016_a_version_in_which_a_block_stays_after_the_redaction_is_counted_as_one_that_could_not_be_cleaned() {
         let (t, a) = sample_for_review();
-        assert!(!history_unclear(&t, &a), "an ordinary version is cleaned");
+        assert!(!history_unclear(&t, &a, &[]), "an ordinary version is cleaned");
         // text between the message and its block: the cut does not understand it, the block stays, and the version is said to be unclear
         let odd = t.replacen(&format!("\n\n{OPEN}\nSECRET"), &format!("\n\nextra line of the person\n\n{OPEN}\nSECRET"), 1);
-        let cleaned = redact_history(&odd, &a);
-        assert!(cleaned.as_deref().is_none_or(|c| c.contains("SECRET")) == history_unclear(&odd, &a), "unclear exactly when the secret stays");
-        assert!(history_unclear(&odd, &a) || !redact_history(&odd, &a).unwrap_or_default().contains("SECRET"));
+        let cleaned = redact_history(&odd, &a, &[]);
+        assert!(cleaned.as_deref().is_none_or(|c| c.contains("SECRET")) == history_unclear(&odd, &a, &[]), "unclear exactly when the secret stays");
+        assert!(history_unclear(&odd, &a, &[]) || !redact_history(&odd, &a, &[]).unwrap_or_default().contains("SECRET"));
         // a version without the message is no concern
-        assert!(!history_unclear(&t, "m-00000000000000ff"));
+        assert!(!history_unclear(&t, "m-00000000000000ff", &[]));
     }
 
     // spec: OWN-006, OWN-008

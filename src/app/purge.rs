@@ -73,7 +73,7 @@ pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Option
     // a run that found nothing or purged is done; one that asks or failed is tried again in an hour
     let _ = match &result {
         Ok(Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. }) => purge::done(&dir, &reds, now),
-        Ok(Outcome::NeedsConsent(_)) | Err(_) => purge::done(&dir, &[], now),
+        Ok(Outcome::NeedsConsent(_) | Outcome::Incomplete { .. }) | Err(_) => purge::done(&dir, &[], now),
     };
     result
 }
@@ -149,6 +149,12 @@ impl ShaleApp {
         self.sync.purge.looked = None;
         match r {
             Ok(Outcome::Clean) => self.sync.purge.status = self.waiting_for_answer(),
+            Ok(Outcome::Incomplete { left }) => {
+                // a fresh look at every ref still finds a deleted block: it is not clean, and the deletions stay queued
+                let msg = format!("{left} commit(s) still hold text of a deleted chat message after the rewrite; it stays queued and is tried again");
+                self.sync.purge.status = Some(msg.clone());
+                self.toast(msg);
+            }
             Ok(Outcome::Unclear(versions)) => {
                 let msg = format!("{}{}", unclear_words(&versions), self.waiting_for_answer().map(|w| format!(". {w}")).unwrap_or_default());
                 self.sync.purge.status = Some(msg.clone());
@@ -257,7 +263,7 @@ mod tests {
     }
 
     fn red() -> Redaction {
-        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None }
+        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], keep: vec![] }
     }
 
     fn wait(app: &mut ShaleApp, ctx: &egui::Context) {

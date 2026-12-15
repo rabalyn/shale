@@ -129,9 +129,9 @@ pub fn keep(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
 /// **The one place where the removal of the blocks from the history is queued** (OWN-016). The record says that the blocks of this message were deleted from the note and that
 /// earlier versions of the note, in the file history and in the git history, may still hold them. The purge of the history (`git::purge`) takes them out with the flag
 /// `Redaction::blocks_of`; only this answer queues it (Keep and Later never touch the history).
-pub fn queue_history_purge(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
+pub fn queue_history_purge(dir: &Path, note: &Path, anchor: &str, values: &[String], now: i64) -> io::Result<()> {
     // the purge is queued first: a record that says `deleted` without it would say the history is to be cleaned and nothing would do it
-    crate::git::purge::queue_blocks(dir, &crate::vault::rel_to_string(note), anchor)?;
+    crate::git::purge::queue_blocks(dir, &crate::vault::rel_to_string(note), anchor, values)?;
     update(dir, note, anchor, now, |r| {
         r.deleted = true;
         r.deleting = false;
@@ -307,7 +307,7 @@ fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, valu
     }
     // the queue is the last step, and only when the copies and the trash are done: a failure leaves the intent, and the next scan does it again
     match failure {
-        None => queue_history_purge(dir, note, anchor, now),
+        None => queue_history_purge(dir, note, anchor, values, now),
         Some(e) => Err(e),
     }
 }
@@ -441,7 +441,7 @@ mod tests {
         assert_eq!(read(&dir).unwrap(), vec![]);
         // a record with a `deleted` in it
         record(&dir, Path::new("Chat/a.md"), "m-0000000000000001", 1).unwrap();
-        queue_history_purge(&dir, Path::new("Chat/a.md"), "m-0000000000000001", 2).unwrap();
+        queue_history_purge(&dir, Path::new("Chat/a.md"), "m-0000000000000001", &[], 2).unwrap();
         // it cannot be read (a folder where the file is): an error, and nothing is written over it
         let file = dir.join("questions.json");
         let good = std::fs::read(&file).unwrap();
@@ -476,8 +476,8 @@ mod tests {
         let flagged = |dir: &Path| crate::git::purge::pending(dir).into_iter().filter(|r| r.blocks_of.is_some()).collect::<Vec<_>>();
         keep(&dir, &note, &id, 1).unwrap();
         assert!(flagged(&dir).is_empty(), "Keep never touches the history");
-        queue_history_purge(&dir, &note, &id, 2).unwrap();
-        queue_history_purge(&dir, &note, &id, 3).unwrap();
+        queue_history_purge(&dir, &note, &id, &[], 2).unwrap();
+        queue_history_purge(&dir, &note, &id, &[], 3).unwrap();
         let queued = flagged(&dir);
         assert_eq!(queued.len(), 1, "once");
         assert_eq!((queued[0].blocks_of.as_deref(), queued[0].note.as_str()), (Some(id.as_str()), crate::vault::rel_to_string(&note).as_str()));
