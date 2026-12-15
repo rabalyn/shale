@@ -1260,7 +1260,7 @@ fn xwiki_003_a_history_entry_that_does_not_parse_explains_nothing_and_is_never_l
     assert!(!explained_by_us("1.1", None, 1, Some("XWiki.me")) && !explained_by_us("1.1", Some(&ours[..]), 1, None));
 }
 
-// spec: XWIKI-003, XWIKI-114
+// spec: XWIKI-003, XWIKI-114, EXT-288
 #[test]
 fn xwiki_114_a_state_that_is_not_one_or_cannot_be_read_stops_the_push_and_nothing_is_renamed() {
     let mut w = world("xwiki-114-damaged-state");

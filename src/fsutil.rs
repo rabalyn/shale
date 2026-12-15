@@ -292,6 +292,35 @@ pub fn removable_folder(data: &Path, folder: &Path, allowed: &[PathBuf], what: &
     Ok(())
 }
 
+/// A new private folder for the temporary files of one job, with everything in it removed when this is dropped.
+pub struct OwnDir(PathBuf);
+
+impl OwnDir {
+    /// A folder below `base` (made when missing). One that is there, left by a Shale that was stopped or made by another one, is never adopted.
+    pub fn new_in(base: &Path) -> io::Result<OwnDir> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fs::create_dir_all(base)?;
+        loop {
+            let dir = base.join(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string());
+            match create_private_dir_new(&dir) {
+                Ok(()) => return Ok(OwnDir(dir)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for OwnDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A folder `<prefix>-<user id>` for temporary files that must stay private: in the user's runtime
 /// folder when there is one (already private), else in the system temp folder, where an existing
 /// path of that name that is not a folder of the current user is refused.

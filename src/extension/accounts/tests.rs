@@ -454,11 +454,12 @@ fn ext_104_the_registration_lists_the_accounts_and_makes_a_connection_for_each_o
 #[test]
 fn ext_105_the_host_announces_the_features_it_serves_and_the_add_on_uses_the_ones_it_lists_too() {
     assert_eq!(FEATURES, ["credential-stored", "account-schema", "sync-confirm", "sync-pending"]);
-    let script = Script::new(&shale_source_protocol::feature::V1_1);
+    use shale_source_protocol::feature;
+    let script = Script::new(&[&feature::V1_1[..], &[feature::SYNC_PENDING]].concat());
     let host = testkit::host("ext105hello", &script, None);
     host.ensure_started();
     wait_for("the hello", || host.negotiated().is_some());
-    assert_eq!(host.negotiated().unwrap().features, FEATURES, "both sides list these four; the host serves no other feature of 1.1 here");
+    assert_eq!(host.negotiated().unwrap().features, FEATURES, "both sides list these four; the host serves no other feature here");
     let old = Script::new(&[]);
     let host = testkit::host("ext105old", &old, None);
     host.ensure_started();

@@ -114,7 +114,7 @@ fn ext_069_every_shipped_helper_answers_under_its_macos_profile() {
         let mut child = link.process.expect("a child process");
         let mut talk = Talk { id: id.clone(), reader: BufReader::new(link.reader), writer: link.writer, next: 1 };
         // the hello: the add-on of the shipped manifest, in its version and protocol range, and one the host can negotiate with
-        let offered: Vec<&str> = [&feature::V1_1[..], &feature::V1_2[..], &[feature::SINKS, feature::IMPORTERS, feature::ENGINES, feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY]].concat();
+        let offered: Vec<&str> = [&feature::V1_1[..], &feature::V1_2[..], &[feature::SINKS, feature::IMPORTERS, feature::ENGINES, feature::ITEM_VERSIONS, feature::ITEM_WRITE, feature::COLLECTION_DISCOVERY, feature::SYNC_PENDING]].concat();
         let ours = Hello::new(vec![ProtocolVersion::CURRENT, ProtocolVersion::new(1, 1), ProtocolVersion::V1_2], &offered);
         let answer = talk.call(methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap_or_else(|e| panic!("{id}: the hello was refused: {e:?}"));
         let theirs: Hello = serde_json::from_value(answer).unwrap_or_else(|e| panic!("{id}: the answer to the hello is no hello: {e}"));
