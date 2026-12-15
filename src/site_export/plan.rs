@@ -154,6 +154,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
         let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
+        st.warnings.extend(markdown::export_prep::left_out_note(&rel_to_string(rel)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);

@@ -2138,6 +2138,7 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
     let text = stripped.as_str();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
     warnings.extend(web.warnings);
+    warnings.extend(markdown::export_prep::left_out_words(markdown::export_prep::take_left_out(), "exported"));
     let opts = &opts;
     // the title line's text: no `.md`, no date prefix (VAULT-025)
     let name = vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string());

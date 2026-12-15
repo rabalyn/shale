@@ -278,6 +278,7 @@ impl Job {
         let text = &*crate::markdown::export_prep::prepare_for_export(&embedded);
         let mut thesis = thesis::prepare(vault, rel, text);
         thesis.warnings.extend(pointers);
+        thesis.warnings.extend(crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "exported"));
         let svg_tex = |target: &str| {
             let abs = crate::math::svg::is_svg_target(target).then(|| vault.resolve(target, Some(rel)).map(|p| vault.abs(&p))).flatten()?;
             crate::math::svg::cached(&abs).map(|f| f.tex.clone())

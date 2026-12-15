@@ -56,9 +56,12 @@ pub fn of(ctx: &Ctx, homes: &[PathBuf], property: &str, cache: &mut HashCache, w
                 let (json, _) = make(ctx.vault, rel, &note.text, &DocInputs { notes: ctx.notes, files: ctx.files, drawn: &drawn, page_keys: &ctx.decl.page_keys });
                 out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(&json) });
             }
-            None => match cache.hash(&ctx.vault.abs(rel)) {
-                Ok((_, sha256)) => out.push(SinkOutside { key, sha256 }),
-                Err(why) => warnings.push(format!("{key} is not listed as outside the homes: {why}")),
+            None => match super::stripped::bytes(&note.text) {
+                Some((bytes, _)) => out.push(SinkOutside { key, sha256: crate::digest::sha256_hex(&bytes) }),
+                None => match cache.hash(&ctx.vault.abs(rel)) {
+                    Ok((_, sha256)) => out.push(SinkOutside { key, sha256 }),
+                    Err(why) => warnings.push(format!("{key} is not listed as outside the homes: {why}")),
+                },
             },
         }
     }

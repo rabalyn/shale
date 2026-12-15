@@ -144,7 +144,9 @@ impl Sections<'_> {
                             self.warnings.push(w);
                         }
                     }
-                    markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+                    let text = markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                    self.warnings.extend(markdown::export_prep::left_out_note(&rel.as_deref().map(|r| r.to_string_lossy().into_owned()).unwrap_or_default()));
+                    text
                 }
                 None => String::new(),
             },

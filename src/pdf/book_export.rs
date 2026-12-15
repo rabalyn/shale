@@ -139,7 +139,11 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool, web_images: bool, warnin
                     web_warnings.borrow_mut().push(w);
                 }
             }
-            markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+            let text = markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+            if let Some(w) = markdown::export_prep::left_out_note(&rel.to_string_lossy()) {
+                web_warnings.borrow_mut().push(w);
+            }
+            text
         }
         None if vault.file(rel).is_some_and(|f| f.kind == FileKind::Drawing) => format!("![[{}]]\n", rel.to_string_lossy()),
         None => String::new(),

@@ -91,7 +91,9 @@ impl Walk<'_> {
                         self.warnings.push(w);
                     }
                 }
-                labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+                let text = labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0;
+                self.warnings.extend(markdown::export_prep::left_out_note(&r.to_string_lossy()));
+                text
             }
             (None, None) => String::new(),
         };

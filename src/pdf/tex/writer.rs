@@ -513,6 +513,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     files.list.extend(thesis.bib_files());
     files.warnings.extend(thesis.warnings());
     files.warnings.extend(web.warnings);
+    files.warnings.extend(markdown::export_prep::left_out_words(markdown::export_prep::take_left_out(), "exported"));
     Ok(Document { max_pages: kind.max_pages, ..Document::new(tex, files, font_lines) })
 }
 
