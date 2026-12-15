@@ -897,6 +897,46 @@ fn a_try_that_ended_after_the_fetch_or_a_fetch_by_hand_leaves_the_tip_it_had_and
     assert_eq!(taken_in_tip(&d.b), Some(d.env.git(&d.remote, &["rev-parse", "main"])), "the note moved on to the tip taken in");
 }
 
+// spec: CHAT-449, SYNC-128, SEC-033
+#[test]
+fn a_sync_that_failed_after_its_fetch_and_before_the_rewrite_was_taken_in_does_not_lose_the_rewrite_to_the_next_sync() {
+    use shale_fsio::fault::{self, Fault, Step};
+    let mut reached = 0;
+    // a write of the sync fails, one more each round: the rounds in which it is the sync of b that fetched and then stopped without taking the rewrite in are the ones that count
+    for skip in 0..12 {
+        let d = devices(&format!("purge-failed-after-fetch-{skip}"));
+        let repo = a_repo(&d);
+        write(&d.b, "Own.md", "b's own note\n");
+        d.env.git(&d.b, &["add", "-A"]);
+        d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's own commit"]);
+        let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+        run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+        let old = d.env.git(&d.b, &["rev-parse", "refs/remotes/origin/main"]);
+        let armed = fault::arm(Step::OpenTemp, skip, Fault::Error);
+        let first = d.env.try_sync(&d.b);
+        drop(armed);
+        if first.is_ok() {
+            break; // the sync has fewer writes than `skip`: no later round can fail one
+        }
+        let tracking = d.env.git(&d.b, &["rev-parse", "refs/remotes/origin/main"]);
+        let applied = d.env.git.run(&d.b, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap().ok;
+        if tracking == old || applied {
+            continue; // it stopped before the fetch, or after the rewrite was taken in: not the case
+        }
+        reached += 1;
+        assert_eq!(tracking, d.env.git(&d.remote, &["rev-parse", "main"]), "the fetch went through");
+        // the next sync, without the fault: the tracking branch is the rewritten one now, and only the note of the tip taken in tells that it is a rewrite
+        // (the line to undo: `taken_in::before` in `cycle`, `let mut before = taken_in::before(...)?;` as `let mut before = current.clone();`)
+        d.env.sync(&d.b);
+        assert!(!objects(&d.env, &d.b).contains("hunter2"), "round {skip}: the old text is gone from b's history");
+        assert!(!read(&d.b, NOTE).contains("hunter2") && !d.b.join(PIC).exists(), "round {skip}: and from b's files");
+        assert_eq!(read(&d.b, "Own.md"), "b's own note\n", "round {skip}: b's own note is kept");
+        assert!(d.env.git(&d.b, &["config", "--get-all", "shale.rewriteApplied"]).len() >= 16, "round {skip}: the rewrite was taken in");
+        assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]), "round {skip}: and b is level with the remote");
+    }
+    assert!(reached > 0, "no write of the sync of b came after its fetch and before the rewrite was taken in: the test has no case to judge");
+}
+
 // spec: SEC-033, SYNC-128
 #[test]
 fn after_a_purge_of_its_own_a_forged_marker_on_a_plain_continuation_still_deletes_nothing() {
