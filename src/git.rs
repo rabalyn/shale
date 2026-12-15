@@ -600,6 +600,12 @@ impl TreeLock {
         Some(TreeGuard(self.clone()))
     }
 
+    /// Whether the next release calls a wake that was kept.
+    #[cfg(test)]
+    pub(crate) fn wakes_on_release(&self) -> bool {
+        self.state().wake.is_some()
+    }
+
     /// Wait for the lock for at most `limit`.
     pub fn hold_for(&self, limit: Duration) -> Option<TreeGuard> {
         let end = Instant::now() + limit;

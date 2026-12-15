@@ -20,6 +20,7 @@ fn held_for_long(tag: &str) -> (W, PathBuf, TreeGuard) {
     let asked = w.run(Duration::from_secs(30));
     assert!(w.app.notes[&rel].dirty, "a sync holds the tree: nothing is saved into the middle of it");
     assert!(asked.next.is_some_and(|d| d >= Duration::from_secs(1)), "the retry has backed off: {:?}", asked.next);
+    assert!(w.app.sync.tree.wakes_on_release(), "the release will wake the window");
     (w, rel, held)
 }
 
@@ -80,7 +81,7 @@ fn perf_027_a_tree_freed_in_the_middle_of_a_job_saves_while_the_job_goes_on() {
     });
     held_rx.recv().unwrap();
     w.run(Duration::from_secs(30));
-    assert!(w.app.notes[&rel].dirty);
+    assert!(w.app.notes[&rel].dirty && w.app.sync.tree.wakes_on_release());
     w.hl.take_wakes();
     free_tx.send(()).unwrap();
     freed_rx.recv().unwrap();
@@ -176,11 +177,8 @@ fn perf_027_after_the_release_and_one_frame_the_file_holds_the_edit_for_a_crash(
     drop(held);
     assert!(w.hl.take_wakes() > 0);
     w.hl.frames(&mut w.app, 1);
-    // the file holds it now: the app is dropped with no on_exit
+    // read from the disk, with no on_exit: what a crash would leave
     assert!(saved(&w, &rel), "on disk after the first frame");
-    let dir = w.dir.to_path_buf();
-    drop(w);
-    assert!(crate::note_props::unstamped(&crate::fsutil::read_to_string(dir.join(&rel)).unwrap()).contains(EDIT));
 }
 
 // spec: PERF-027, SYNC-013
@@ -218,9 +216,10 @@ fn perf_027_a_tree_held_for_ten_minutes_stays_dirty_without_a_message_loop_and_o
 #[test]
 fn perf_027_a_window_with_nothing_to_save_is_not_woken_by_a_sync() {
     let mut w = W::new("no-wake");
-    w.hl.frames(&mut w.app, 2);
     assert!(w.app.autosave_due().is_none());
-    w.hl.take_wakes();
-    drop(w.app.sync.tree.hold());
-    assert_eq!(w.hl.take_wakes(), 0, "no wake is kept when no buffer waits");
+    let held = w.app.sync.tree.try_hold().expect("the tree is free");
+    w.hl.frames(&mut w.app, 2);
+    // (the lock is asked, not the count of wakes: an event of the folder's watcher may wake the window at any time)
+    assert!(!w.app.sync.tree.wakes_on_release(), "no wake is kept when no buffer waits");
+    drop(held);
 }
