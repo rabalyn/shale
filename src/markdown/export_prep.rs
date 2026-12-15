@@ -45,6 +45,12 @@ pub fn take_refused() -> Vec<String> {
     REFUSED.with(|r| std::mem::take(&mut *r.borrow_mut()))
 }
 
+/// The end of an export: what was left out of it is said in `warnings`, and a note whose markers of the person's versions do not pair ends it with the error (OWN-020).
+pub fn finish(warnings: &mut Vec<String>) -> Result<(), String> {
+    warnings.extend(left_out_words(take_left_out(), "exported"));
+    refused_as_error()
+}
+
 /// `Err` with the words of the refusals, when there are any ([`take_refused`]): for the exports of one note.
 pub fn refused_as_error() -> Result<(), String> {
     let r = take_refused();

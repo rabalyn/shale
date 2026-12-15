@@ -1060,6 +1060,34 @@ fn data_places(persist: bool, tag: &str, n: u64, social_dir: &Path, mail_root: &
 }
 
 impl ShaleApp {
+    /// The frame's work of the feeds of the window: the social feeds, the chat and the forge views.
+    fn feed_ticks(&mut self, ctx: &egui::Context) {
+        self.social_tick(ctx);
+        self.chat_tick(ctx);
+        self.forge_tick(ctx);
+    }
+
+    /// "Split right" of a tab of `pane`: the pane takes the focus and the tab opens in a split to its right.
+    fn split_tab_right(&mut self, pane: usize, tab: usize) {
+        self.focus_pane(pane);
+        self.open_tab_in_split_right(tab);
+    }
+}
+
+/// Screenshots only: SHALE_FAKE_NOW=2026-11-15T10:00:00 freezes the clock and the build stamp.
+fn freeze_clock_for_screenshot(screenshot: bool) {
+    if !screenshot {
+        return;
+    }
+    if let Ok(v) = std::env::var("SHALE_FAKE_NOW") {
+        match crate::time::parse_fake_now(&v) {
+            Some(secs) => crate::time::freeze(secs),
+            None => eprintln!("SHALE_FAKE_NOW={v}: not a date-time like 2026-11-15T10:00:00, the real clock is used"),
+        }
+    }
+}
+
+impl ShaleApp {
     pub fn new(cc: &eframe::CreationContext<'_>, opts: Options, handover: Option<crate::instance::Handover>) -> Self {
         theme::use_palette(&cc.egui_ctx, theme::Palette::shale());
         if opts.screenshot.is_some() {
@@ -1223,15 +1251,7 @@ impl ShaleApp {
     /// (NET-019) instead of here, so a slow share does not freeze the start.
     fn build_with(opts: Options, persist: bool, window: Option<&egui::Context>) -> Self {
         let screenshot = opts.screenshot.clone();
-        // screenshots only: SHALE_FAKE_NOW=2026-11-15T10:00:00 freezes the clock and the build stamp
-        if screenshot.is_some() {
-            if let Ok(v) = std::env::var("SHALE_FAKE_NOW") {
-                match crate::time::parse_fake_now(&v) {
-                    Some(secs) => crate::time::freeze(secs),
-                    None => eprintln!("SHALE_FAKE_NOW={v}: not a date-time like 2026-11-15T10:00:00, the real clock is used"),
-                }
-            }
-        }
+        freeze_clock_for_screenshot(screenshot.is_some());
         let config_kept = !persist && crate::script_live::keeps_config(opts.screenshot.is_some(), opts.keys.is_some());
         // a debug build's script run may be given a refresh token for a mail account (DEV-112); a release build does nothing here
         if !persist {
@@ -3683,6 +3703,45 @@ impl ShaleApp {
         self.save_file(path, bytes, "PDF")
     }
 
+    /// A PDF export is done: the person is told where it went, and it opens when the box says so.
+    pub(crate) fn exported(&mut self, d: &crate::pdf::export_dialog::ExportDialog, out: PathBuf) {
+        self.toast(format!("Exported to {}", out.display()));
+        if d.open_after {
+            if let Err(e) = crate::opener::open_exported_pdf(&out) {
+                self.toast(e);
+            }
+        }
+    }
+
+    /// The answer of the export dialog, after the question about a file that is there (DATA-016): the first press of Export on a file that exists says so and
+    /// the dialog stays open, the second replaces it ([`Self::confirm_replace`]).
+    pub(crate) fn gate_replace(&mut self, d: &mut crate::pdf::export_dialog::ExportDialog, result: crate::pdf::export_dialog::DialogResult) -> crate::pdf::export_dialog::DialogResult {
+        use crate::pdf::export_dialog::DialogResult;
+        match result {
+            DialogResult::Export => match self.confirm_replace(&d.rel, &d.path) {
+                Ok(()) => DialogResult::Export,
+                Err(e) => {
+                    d.error = Some(e);
+                    DialogResult::Open
+                }
+            },
+            other => other,
+        }
+    }
+
+    /// A failed export does not leave the answer "replace" behind (DATA-016): the error is the one to show.
+    pub(crate) fn export_failed(&mut self, e: String) -> Option<String> {
+        self.export_replace = None;
+        Some(e)
+    }
+
+    /// "Close this vault" of the settings, asked on the page: the vault is left, and when a buffer could not be saved the vault and the settings stay open (DATA-009).
+    pub(crate) fn settings_leave(&mut self, asks: &mut crate::settings::Asks) {
+        if asks.leave && !self.leave_open_vault() && self.pending_leave.is_none() {
+            asks.close = false;
+        }
+    }
+
     /// An export does not replace a file that is there without asking (DATA-016, #1387): `exports/Plan.pdf` is the default name of every note called Plan. The first
     /// press of Export on a file that exists says so and starts nothing; the second one, for the same note or folder and the same file, replaces it.
     pub(crate) fn confirm_replace(&mut self, rel: &Path, path: &str) -> Result<(), String> {
@@ -4106,10 +4165,7 @@ impl ShaleApp {
                 Action::ShowInGraph(term) => self.show_in_graph(term),
                 Action::OpenSource(req) => self.run_open_source(req),
                 Action::CloseTab(i) => self.close_tab(i),
-                Action::SplitTabRight { pane, tab } => {
-                    self.focus_pane(pane);
-                    self.open_tab_in_split_right(tab);
-                }
+                Action::SplitTabRight { pane, tab } => self.split_tab_right(pane, tab),
                 Action::Rename(rel) => {
                     let name = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| f.display_name())).unwrap_or_else(|| rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
                     self.modal = Some(Modal::Rename { rel, name, error: None });
@@ -4702,9 +4758,7 @@ impl ShaleApp {
         } else {
             self.layout(ui);
         }
-        self.social_tick(ui.ctx());
-        self.chat_tick(ui.ctx());
-        self.forge_tick(ui.ctx());
+        self.feed_ticks(ui.ctx());
         self.link_preview_ui(ui);
         self.modals(ui);
         self.formula_menu_tick(ui.ctx());

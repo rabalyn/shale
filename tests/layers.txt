@@ -55,6 +55,7 @@ cursor_style shared
 data_usage feature
 device_local base
 diag shared
+diagram_canvas shared
 dialog shared
 digest base
 dms feature
@@ -357,7 +358,6 @@ git -> update
 gitsync -> actions
 gitsync -> addons
 gitsync -> app
-gitsync -> drawing
 graph -> graph_tree
 heading_levels -> app
 history -> app

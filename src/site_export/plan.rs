@@ -106,6 +106,26 @@ pub fn build(vault: &Vault) -> Result<Export, String> {
     build_with(vault, false)
 }
 
+/// The title of every published page: a folder note is its folder's page, unless it has a title of its own; a title with a link in it could name a note that is not
+/// published, so the title line is the title then. The notes are read without their versions of the person's (OWN-020).
+fn page_titles(vault: &Vault, published: &[PathBuf], layout: &Layout, folder_title: &dyn Fn(&Path) -> String) -> HashMap<PathBuf, String> {
+    let section_of: HashMap<&PathBuf, &PathBuf> = layout.folder_notes.iter().map(|(dir, note)| (note, dir)).collect();
+    let text_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel);
+    published
+        .iter()
+        .map(|rel| {
+            let own = markdown::front_matter_values(&text_of(rel)).iter().any(|(k, v)| k == "title" && v.iter().any(|t| !t.trim().is_empty()));
+            let title = match section_of.get(rel) {
+                Some(dir) if !own => folder_title(dir),
+                _ => front::page_title(rel, &text_of(rel)),
+            };
+            // a title with a link in it could name a note that is not published: the title line is the title then
+            let title = if title.contains("[[") || title.contains("](") { crate::vault::title_of(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string() } else { title };
+            (rel.clone(), title)
+        })
+        .collect()
+}
+
 /// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
 pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     markdown::export_prep::begin();
@@ -127,20 +147,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let layout = Layout::build(&published, &name, &|n| flagged(&text_of(n)));
     let folder_title = |dir: &Path| if dir.as_os_str().is_empty() { name.clone() } else { dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
     // the title of a page: a folder note is its folder's page
-    let section_of: HashMap<&PathBuf, &PathBuf> = layout.folder_notes.iter().map(|(dir, note)| (note, dir)).collect();
-    let titles: HashMap<PathBuf, String> = published
-        .iter()
-        .map(|rel| {
-            let own = markdown::front_matter_values(&text_of(rel)).iter().any(|(k, v)| k == "title" && v.iter().any(|t| !t.trim().is_empty()));
-            let title = match section_of.get(rel) {
-                Some(dir) if !own => folder_title(dir),
-                _ => front::page_title(rel, &text_of(rel)),
-            };
-            // a title with a link in it could name a note that is not published: the title line is the title then
-            let title = if title.contains("[[") || title.contains("](") { crate::vault::title_of(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string() } else { title };
-            (rel.clone(), title)
-        })
-        .collect();
+    let titles = page_titles(vault, &published, &layout, &folder_title);
     let chosen: std::collections::HashSet<&Path> = published.iter().map(PathBuf::as_path).collect();
     let private_files = rules::private_linked_files(vault, &settings, &chosen);
     let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files };

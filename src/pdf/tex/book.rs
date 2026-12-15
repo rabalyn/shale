@@ -294,11 +294,15 @@ pub fn write_book(req: &BookRequest) -> Result<Document, String> {
 /// The book, with the board of BOARD-031 on landscape pages in front of the contents when it is one.
 pub(super) fn write_with_board(req: &BookRequest, board: Option<&Resolved>) -> Result<Document, String> {
     // the paper has Shale's colours, whatever the theme of the window (CFG-061)
-    tracing::info_span!("flow.tex_book.write", peer = "vault").in_scope(|| crate::theme::with_palette(crate::theme::Palette::shale(), || write_book_in_shale(req, board)))
+    tracing::info_span!("flow.tex_book.write", peer = "vault").in_scope(|| {
+        crate::theme::with_palette(crate::theme::Palette::shale(), || {
+            markdown::export_prep::begin();
+            write_book_in_shale(req, board)
+        })
+    })
 }
 
 fn write_book_in_shale(req: &BookRequest, board: Option<&Resolved>) -> Result<Document, String> {
-    markdown::export_prep::begin();
     let (vault, plan, kind) = (req.vault, req.plan, req.kind);
     if !holds_a_folder(kind) {
         return Err(format!("“{}” cannot hold a folder. {ONLY_ARTICLES_AND_BOOKS}.", kind.name));

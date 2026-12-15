@@ -71,6 +71,41 @@ fn mark(ui: &Ui, rect: egui::Rect) {
     ui.painter().rect_stroke(rect.expand(1.0), CornerRadius::same(4), egui::Stroke::new(1.5, theme::palette().accent), egui::StrokeKind::Outside);
 }
 
+/// The "Show in graph" button next to the gear: greyed with its reason while the term cannot be a graph's (Mail, Posts or Chat soloed or in the prefix make no nodes, NAV-082).
+fn graph_button(ui: &mut egui::Ui, shown: &Result<crate::graph::search::Term, crate::graph::search::Refused>, graphable: bool) -> egui::Response {
+    let tip = match shown {
+        Ok(_) => crate::i18n::tr("search-show-in-graph-tip"),
+        Err(why) => why.message(),
+    };
+    ui.add_enabled(graphable && shown.is_ok(), egui::Button::new(crate::i18n::tr("search-show-in-graph"))).on_hover_text(tip.clone()).on_disabled_hover_text(tip)
+}
+
+impl ShaleApp {
+    /// Ctrl+Shift+F: the focus goes into the box, with the old search selected (type to replace it, or press an arrow key to change it).
+    fn take_search_focus(&mut self, ui: &mut Ui, id: egui::Id) {
+        if std::mem::take(&mut self.search.focus) {
+            crate::field_select::select_all(ui.ctx(), id, self.search.query.chars().count());
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+        }
+    }
+
+    /// The term of "Show in graph" (the text and the tab that is soloed, NAV-082; the check is the one of the text box) and whether the text may be sent at all.
+    fn graph_term(&mut self, prefixes: crate::search_sources::Prefixes) -> (Result<crate::graph::search::Term, crate::graph::search::Refused>, bool) {
+        let checked = self.search.check.get(&self.search.query, prefixes);
+        let graphable = !self.search.query.trim().is_empty() && checked.error().is_none();
+        (crate::graph::search::Term::from_checked(checked, self.search.filter.solo), graphable)
+    }
+
+    /// A click on "Show in graph" asks the window for a graph view of the term.
+    fn ask_graph(&mut self, graph: &egui::Response, shown: Result<crate::graph::search::Term, crate::graph::search::Refused>) {
+        if graph.clicked() {
+            if let Ok(term) = shown {
+                self.actions.push(Action::ShowInGraph(term));
+            }
+        }
+    }
+}
+
 impl ShaleApp {
     /// Are the lines of notes that the search found drawn rendered now (NAV-058)? The setting
     /// `search.hit_display` says; "follow the editor" is rendered when the Markdown preview is on or
@@ -83,12 +118,7 @@ impl ShaleApp {
     pub(crate) fn search_panel(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Search").size(13.0).color(theme::palette().muted));
         let id = egui::Id::unique("search-input");
-        if std::mem::take(&mut self.search.focus) {
-            // Ctrl+Shift+F: always into the box, with the old search selected (type to replace it,
-            // or press an arrow key to change it)
-            crate::field_select::select_all(ui.ctx(), id, self.search.query.chars().count());
-            ui.ctx().memory_mut(|m| m.request_focus(id));
-        }
+        self.take_search_focus(ui, id);
         // ↓ in the box goes into the result list (checked before the box sees the key)
         let box_focused = ui.ctx().memory(|m| m.has_focus(id));
         let down_from_box = box_focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
@@ -105,19 +135,13 @@ impl ShaleApp {
         // (laid out from the right: the ⚙ button first, then the box takes what is left, in this frame, NAV-079)
         // (the text and the tab that is soloed make the term of "Show in graph", NAV-082; the check is the one of the text box)
         let prefixes = self.cfg.search.prefixes();
-        let checked = self.search.check.get(&self.search.query, prefixes);
-        let shown = crate::graph::search::Term::from_checked(checked, self.search.filter.solo);
-        let graphable = !self.search.query.trim().is_empty() && checked.error().is_none();
+        let (shown, graphable) = self.graph_term(prefixes);
         let (r, gear, graph) = ui
             .horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let gear = ui.add(egui::Button::new("⚙").selected(self.search.form_open)).on_hover_text("Filter form");
                     // (greyed with its reason while Mail, Posts or Chat is soloed or in the prefix: they make no nodes)
-                    let tip = match &shown {
-                        Ok(_) => crate::i18n::tr("search-show-in-graph-tip"),
-                        Err(why) => why.message(),
-                    };
-                    let graph = ui.add_enabled(graphable && shown.is_ok(), egui::Button::new(crate::i18n::tr("search-show-in-graph"))).on_hover_text(tip.clone()).on_disabled_hover_text(tip);
+                    let graph = graph_button(ui, &shown, graphable);
                     let mut layouter = search_sources::error_layouter(&mut self.search.check, self.cfg.search.prefixes(), None);
                     let r = ui.add(egui::TextEdit::singleline(&mut self.search.query).id(id).hint_text("Search notes, mail and posts…").desired_width(ui.available_width()).lock_focus(true).layouter(&mut layouter));
                     (r, gear, graph)
@@ -125,11 +149,7 @@ impl ShaleApp {
                 .inner
             })
             .inner;
-        if graph.clicked() {
-            if let Ok(term) = shown {
-                self.actions.push(Action::ShowInGraph(term));
-            }
-        }
+        self.ask_graph(&graph, shown);
         // (the key of the form works in the box, and while the form is open)
         let form_key = (box_focused || self.search.form_open) && ui.input_mut(|i| self.keymap.take(i, KeyAction::HitForm));
         if gear.clicked() || form_key {

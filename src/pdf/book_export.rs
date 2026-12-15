@@ -444,6 +444,12 @@ pub fn export_book_made(vault: &Vault, dir: &Path, opts: &ExportOptions, progres
     lay_out(vault, &plan, opts, progress, None)
 }
 
+/// The blocks with an ID of the note `rel` as it is exported (its embeds written out); what the search of the blocks reads is no export of the person's versions, so
+/// it is not counted (OWN-020).
+fn note_block_ids(vault: &Vault, rel: &Path) -> Vec<markdown::blocks::BlockId> {
+    vault.notes.get(rel).map(|n| markdown::export_prep::quietly(|| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text)))).unwrap_or_default()
+}
+
 /// The PDF of `plan`, the book of a folder or of a board (BOARD-030): with a `board`, its landscape
 /// pages come after the title page and the contents and before the first note.
 pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress: Option<&Progress>, board: Option<&Resolved>) -> Result<Made, String> {
@@ -580,11 +586,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             starts[i] = Some(Dest { page: w.page, y: w.y });
         }
         w.set_thesis(theses.get_mut(i).and_then(Option::take));
-        w.block_lines = s
-            .rel
-            .as_ref()
-            .and_then(|rel| vault.notes.get(rel).map(|n| markdown::export_prep::quietly(|| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text))).into_iter().map(|b| b.target).collect()))
-            .unwrap_or_default();
+        w.block_lines = s.rel.as_ref().map(|rel| note_block_ids(vault, rel).into_iter().map(|b| b.target).collect()).unwrap_or_default();
         let first_jump = w.jumps.len();
         let here = match &s.rel {
             Some(rel) => w.note_body(vault, rel, &s.text, &s.numbers, Some(&s.levels)),
@@ -677,7 +679,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             });
             // the blocks that have an ID are places too (LINK-009)
             let mut heads = heads;
-            for b in vault.notes.get(rel).map(|n| markdown::export_prep::quietly(|| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text)))).unwrap_or_default() {
+            for b in note_block_ids(vault, rel) {
                 if let Some(d) = places[i].get(&b.target) {
                     heads.entry(format!("^{}", b.id.to_lowercase())).or_insert(*d);
                 }

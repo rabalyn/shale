@@ -358,11 +358,24 @@ pub(super) fn toc_depth(book: bool) -> usize {
 /// field has no value.
 pub fn write(req: &Request) -> Result<Document, String> {
     // the paper has Shale's colours, whatever the theme of the window (CFG-061)
-    tracing::info_span!("flow.tex_export.write", peer = "vault").in_scope(|| crate::theme::with_palette(crate::theme::Palette::shale(), || write_in_shale(req)))
+    tracing::info_span!("flow.tex_export.write", peer = "vault").in_scope(|| {
+        crate::theme::with_palette(crate::theme::Palette::shale(), || {
+            markdown::export_prep::begin();
+            write_in_shale(req)
+        })
+    })
+}
+
+/// A page break means nothing in slides and boxes, where the frames and boxes are the pages (TEX-037), nor does an alignment wrapper, which could end in another frame
+/// than it began in (TEX-039).
+fn drop_page_breaks(blocks: &mut Vec<Block>, family: Family) {
+    if matches!(family, Family::Beamer | Family::Boxes) {
+        blocks.retain(|b| *b != Block::PageBreak);
+        blocks.retain(|b| !matches!(b, Block::AlignStart(_) | Block::AlignEnd(_)));
+    }
 }
 
 fn write_in_shale(req: &Request) -> Result<Document, String> {
-    markdown::export_prep::begin();
     // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
     // the embedded notes are written out first (LINK-019, #766)
     let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text);
@@ -386,11 +399,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let mut blocks = blocks::parse_anchored(text, &block_lines);
     drop_title_heading(&mut blocks, &title, false);
     // a page break means nothing in slides and boxes, where the frames and boxes are the pages (TEX-037)
-    if matches!(family, Family::Beamer | Family::Boxes) {
-        blocks.retain(|b| *b != Block::PageBreak);
-        // nor does an alignment wrapper, which could end in another frame than it began in (TEX-039)
-        blocks.retain(|b| !matches!(b, Block::AlignStart(_) | Block::AlignEnd(_)));
-    }
+    drop_page_breaks(&mut blocks, family);
     let numbered = markdown::headings_numbered(text, req.opts.numbered_headings);
     let has_headings = blocks.iter().any(|b| matches!(b, Block::Heading { .. }));
     let toc = req.opts.toc && matches!(family, Family::Article | Family::Book) && has_headings;
@@ -514,8 +523,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     files.list.extend(thesis.bib_files());
     files.warnings.extend(thesis.warnings());
     files.warnings.extend(web.warnings);
-    files.warnings.extend(markdown::export_prep::left_out_words(markdown::export_prep::take_left_out(), "exported"));
-    markdown::export_prep::refused_as_error()?;
+    markdown::export_prep::finish(&mut files.warnings)?;
     Ok(Document { max_pages: kind.max_pages, ..Document::new(tex, files, font_lines) })
 }
 

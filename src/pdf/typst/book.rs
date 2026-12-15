@@ -250,9 +250,8 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     // the front matter of the exported book before the first chapter has roman page numbers, its appendix is lettered
     let has_front = secs.iter().any(|s| s.seg == 0 && s.part == Part::Front);
     let top_text = plan.note.as_deref().map(|n| markdown::export_prep::note_text_quiet(vault, n)).unwrap_or_default();
-    let top_text = &*top_text;
-    let lang = Lang::property(top_text).unwrap_or_default();
-    let mut fm = markdown::front_matter_values(top_text);
+    let lang = Lang::property(&top_text).unwrap_or_default();
+    let mut fm = markdown::front_matter_values(&top_text);
     for (key, value) in [("author", &plan.author), ("date", &plan.date)] {
         if let (false, Some(v)) = (fm.iter().any(|(k, _)| k == key), value) {
             fm.push((key.to_string(), vec![v.clone()]));
