@@ -229,8 +229,8 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
     // the links as they are before the first file moves; the one pass at the end rewrites them (ADDON-038)
     let snapshot = vault.link_snapshot();
     let mut batch = Batch::default();
-    // the files that the last run could not move, with the notes that did: tried again first
-    for r in retry::read(root) {
+    // the files that the last run could not move or did not reach, with the notes that did move: tried again first
+    for r in files_left(root, &left) {
         let f = FileMove { from: r.from.clone(), copy: r.copy };
         if !vault.notes.contains_key(&r.note) {
             continue;
@@ -299,6 +299,21 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
     retry::write(root, &report.retry).map_err(|e| format!("The list of what could not be moved could not be kept: {e}"))?;
     journal.finish();
     Ok(report)
+}
+
+/// The files to take up before the plan, each once: those of the list of the last run ([`retry`]) and those that go with a note an interrupted run moved
+/// and that it had not reached (ADDON-043: the plan does not look at a note below the addons folder). Not one whose new file is there already: its links
+/// and its original are the repair's ([`repair_links`], [`remove_originals`]), and a second copy must not be made.
+fn files_left(root: &Path, left: &journal::Left) -> Vec<Retry> {
+    let is_there =
+        |r: &Retry| left.done.iter().any(|(from, to)| *from == r.from && root.join(to).is_file()) || left.copies.iter().any(|(from, to, note)| *from == r.from && note.as_ref().is_none_or(|n| *n == r.note) && root.join(to).is_file());
+    let mut out: Vec<Retry> = Vec::new();
+    for r in retry::read(root).into_iter().chain(left.files.iter().cloned()) {
+        if !is_there(&r) && !out.iter().any(|o| o.note == r.note && o.from == r.from) {
+            out.push(r);
+        }
+    }
+    out
 }
 
 /// What the run moved on disk and has not told the links of yet (ADDON-038).
@@ -399,7 +414,7 @@ fn move_entries(open: &mut [Open], moves: &[(PathBuf, PathBuf)]) {
 /// changed it), or when nothing is left to follow. Every other entry stays with its reason, and nothing is rewritten that could be a wrong target:
 /// not a link to a place that is not there any more, and not a link to an old place that holds something else now.
 /// A note that was renamed or removed since is looked for: the links that still name the old path are repaired wherever they are, and an entry is made
-/// for each note that cannot be rewritten.
+/// for each note that cannot be rewritten. A note with an entry of its own for that old path is not among them: its entry says where its link goes.
 fn follow_open(vault: &mut Vault, open: &mut Vec<Open>, originals: &mut Vec<(PathBuf, PathBuf)>, report: &mut Report) {
     let mut kept: Vec<Open> = Vec::new();
     let rewritten = |report: &mut Report, list: Vec<PathBuf>| {
@@ -409,6 +424,7 @@ fn follow_open(vault: &mut Vault, open: &mut Vec<Open>, originals: &mut Vec<(Pat
             }
         }
     };
+    let own: HashSet<(PathBuf, PathBuf)> = open.iter().map(|e| (e.note.clone(), e.old.clone())).collect();
     for mut e in std::mem::take(open) {
         let (old, new) = (vault.root.join(&e.old), vault.root.join(&e.new));
         if !vault.has_linker(&e.note) {
@@ -416,10 +432,13 @@ fn follow_open(vault: &mut Vault, open: &mut Vec<Open>, originals: &mut Vec<(Pat
             // not when the old file is still there (a copy: other notes embed the original on purpose), unless it is the original of a file that
             // crossed a mount and the copy is the same
             if new.is_file() && (!old.is_file() || (e.cross && same_bytes(&old, &new).unwrap_or(false))) {
-                let r = vault.repair_moved_scoped(&[(e.old.clone(), e.new.clone())], &[], None);
-                rewritten(report, r.rewritten);
-                for f in r.failed {
-                    open_links::add(&mut kept, Open { note: f.note.clone(), old: e.old.clone(), new: e.new.clone(), was: f.note, cross: e.cross, why: f.why });
+                let naming: Vec<PathBuf> = vault.notes.keys().chain(vault.drawings.keys()).filter(|p| vault.names_old(p, p, &e.old) && !own.contains(&((*p).clone(), e.old.clone()))).cloned().collect();
+                for note in naming {
+                    let r = vault.repair_moved_scoped(&[(e.old.clone(), e.new.clone())], &[], Some(&note));
+                    rewritten(report, r.rewritten);
+                    for f in r.failed {
+                        open_links::add(&mut kept, Open { note: f.note.clone(), old: e.old.clone(), new: e.new.clone(), was: f.note, cross: e.cross, why: f.why });
+                    }
                 }
             }
             if e.cross {
@@ -554,7 +573,8 @@ pub(in crate::addons) fn move_item(vault: &mut Vault, inputs: &Inputs, item: &It
     let name = layout::free_name(&root.join(&dir), &fitted, false);
     let to = dir.join(&name);
     // the record comes before the change: a line that cannot be written means the note is not moved (ADDON-043)
-    if let Err(e) = journal.moving(&item.from, &to) {
+    let files_dir = layout::item_files_dir(&data_src, item.month, &name);
+    if let Err(e) = journal.moving_note(&item.from, &to, &files_dir, &item.files) {
         return stays(report, &item.from, format!("the journal could not be written, so it was not moved: {e}"));
     }
     match vault.move_only(&item.from, &to) {
@@ -565,7 +585,6 @@ pub(in crate::addons) fn move_item(vault: &mut Vault, inputs: &Inputs, item: &It
         }
         Err(e) => return stays(report, &item.from, e.to_string()),
     }
-    let files_dir = layout::item_files_dir(&data_src, item.month, &name);
     for f in &item.files {
         match move_file(vault, journal, &to, f, &files_dir, batch) {
             Ok(Some(target)) => {

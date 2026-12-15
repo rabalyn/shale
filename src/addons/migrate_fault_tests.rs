@@ -28,7 +28,9 @@ struct Scenario {
     edit_home: bool,
 }
 
-const EDITED: &str = "# Home\n\n[mail](Mail/2026-12-01 Hello.md)\n\nedited meanwhile\n";
+/// The edit keeps the embed of `h2.png`: whether that file is copied or moved (ADDON-021) is told by who embeds it when the plan is made, and a run after a
+/// fault plans again after the edit. With the embed gone the untouched run and the resumed one would rightly differ.
+const EDITED: &str = "# Home\n\n[mail](Mail/2026-12-01 Hello.md)\n\n![[z_media/2026/09/h2.png]]\n\nedited meanwhile\n";
 
 fn run_once(d: &Path, sc: Scenario) -> Result<migrate::Report, String> {
     migrate::FORCE_COPY_FALLBACK.with(|f| f.set(sc.cross_mount));
