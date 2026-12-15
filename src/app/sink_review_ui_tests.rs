@@ -108,3 +108,24 @@ fn xwiki_179_cancel_and_escape_leave_the_vault_the_results_and_the_push_as_they_
         assert!(app.addons_app.sinks.pushing("xwiki/push").is_none() && app.addons_app.sinks.last.is_empty(), "{how}: no push was started");
     }
 }
+
+// spec: XWIKI-182, XWIKI-189
+#[test]
+fn xwiki_182_a_mark_that_cannot_be_written_stops_at_that_note_names_it_and_leaves_the_others_as_they_are() {
+    let (_d, mut app, mut hl, root) = window("sink-review-marks");
+    for n in ["A", "B", "C"] {
+        std::fs::write(root.join(format!("Wiki/{n}.md")), format!("# {n}\n")).unwrap();
+    }
+    app.vault.as_mut().unwrap().rescan();
+    hl.frames(&mut app, 4);
+    // B changes on the disk behind the window's back: the edit goes on from the text the window knew, and a note that is not that text is not written
+    std::fs::write(root.join("Wiki/B.md"), "# B\n\nsomebody else wrote this\n").unwrap();
+    let keys: Vec<String> = ["Wiki/A.md", "Wiki/B.md", "Wiki/C.md"].iter().map(|k| k.to_string()).collect();
+    let why = app.mark_notes(&keys, "xwiki").unwrap_err();
+    assert!(why.contains("Wiki/B.md") && why.contains("1 mark(s) before it stay"), "{why}");
+    let read = |n: &str| std::fs::read_to_string(root.join(format!("Wiki/{n}.md"))).unwrap();
+    assert!(read("A").contains("xwiki: true"), "the mark before it is an edit that stays");
+    assert_eq!(read("B"), "# B\n\nsomebody else wrote this\n", "the note that changed is as it was written by the other");
+    assert_eq!(read("C"), "# C\n", "the one after it was not touched");
+    assert!(app.addons_app.sinks.pushing("xwiki/push").is_none());
+}

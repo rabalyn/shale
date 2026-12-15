@@ -242,11 +242,9 @@ impl ShaleApp {
     /// Marks the ticked notes through the edit path, remembers the confirmed links and starts the push. `false` when the window is done (the push runs or a mark failed).
     fn launch(&mut self, ui: &mut ReviewUi, go: Go) -> bool {
         let property = ui.decl.note_property.clone().unwrap_or_default();
-        for key in &go.mark {
-            if let Err(why) = self.mark_note(&PathBuf::from(key), &property) {
-                self.toast(format!("Nothing was sent: {key} could not be marked ({why}). {} mark(s) before it stay: they are edits you can undo", go.mark.iter().take_while(|k| *k != key).count()));
-                return false;
-            }
+        if let Err(why) = self.mark_notes(&go.mark, &property) {
+            self.toast(format!("Nothing was sent: {why}"));
+            return false;
         }
         if !ui.memory.as_os_str().is_empty() && !go.remember.is_empty() {
             let still: BTreeSet<(String, String)> = go.plain_now.iter().cloned().collect();
@@ -261,6 +259,15 @@ impl ShaleApp {
         let started = self.addons_app.sinks.pushing(&key_of(&ui.addon, &ui.decl.id)).is_some();
         ui.stage = Stage::Pushing;
         started
+    }
+
+    /// Marks the notes `keys` one after the other (XWIKI-182): the first that cannot be marked **stops everything**, before anything is sent, and the words name it and say how many
+    /// marks before it stay (ordinary edits that can be undone).
+    pub(crate) fn mark_notes(&mut self, keys: &[String], property: &str) -> Result<(), String> {
+        for (i, key) in keys.iter().enumerate() {
+            self.mark_note(&PathBuf::from(key), property).map_err(|why| format!("{key} could not be marked ({why}); the {i} mark(s) before it stay, they are edits you can undo"))?;
+        }
+        Ok(())
     }
 
     /// The sink's property `true` in the front matter of the note `rel`, through the edit path (an open buffer, the tree lock, an undo step, the history, the
