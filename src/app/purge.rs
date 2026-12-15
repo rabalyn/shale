@@ -263,7 +263,7 @@ mod tests {
     }
 
     fn red() -> Redaction {
-        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], keep: vec![] }
+        Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![], blocks_of: None, blocks: vec![] }
     }
 
     fn wait(app: &mut ShaleApp, ctx: &egui::Context) {

@@ -36,7 +36,7 @@ fn versions() -> [String; 3] {
 }
 
 fn red() -> Redaction {
-    Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)], keep: vec![] }
+    Redaction { note: NOTE.into(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(TWO.into()), blocks: vec![value(SECRET)] }
 }
 
 fn all_objects(repo: &history::Repo) -> String {
@@ -235,38 +235,126 @@ fn own_016_a_change_that_is_not_captured_yet_does_not_keep_the_block_in_the_newe
     assert_eq!(read(&vault, NOTE), answered, "the file on disk is not touched");
 }
 
+const DRAFT: &str = "an older draft of it";
+const NEW: &str = "N written after the answer";
+const COPY_ONLY: &str = "only a copy on device b holds this";
+
+fn objects_of(env: &Env, dir: &Path) -> String {
+    String::from_utf8_lossy(&env.git.run(dir, &[std::ffi::OsStr::new("cat-file"), std::ffi::OsStr::new("--batch-all-objects"), std::ffi::OsStr::new("--batch")]).unwrap().stdout).into_owned()
+}
+
+fn with_blocks(blocks: &[&str]) -> String {
+    text(&[msg(1, "hello", &[]), msg(2, "world", blocks), msg(3, "bye", &[NEIGHBOUR])], "")
+}
+
+/// Device a: the draft, the deleted block, the answer and then a block N below the same message; the purge with consent. Returns the note as a leaves it.
+fn a_answers_and_purges(env: &Env, remote: &Path, a: &Path, between: impl FnOnce()) -> String {
+    write(a, NOTE, &with_blocks(&[DRAFT]));
+    env.sync(a);
+    write(a, NOTE, &with_blocks(&[SECRET]));
+    env.sync(a);
+    between();
+    let after = with_blocks(&[NEW]);
+    write(a, NOTE, &after);
+    env.sync(a);
+    let repo = history::locate(&env.git, a, &env.folder("data/history-a")).unwrap();
+    let reds = [Redaction { blocks: vec![value(SECRET)], ..red() }];
+    let Outcome::NeedsConsent(ask) = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap() else { panic!("asks") };
+    let Outcome::Purged { pushed, .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::Given { tip: ask.tip.unwrap() }).unwrap() else { panic!("purged") };
+    assert!(pushed);
+    gc(env, remote);
+    let all = objects_of(env, remote);
+    assert!(!all.contains(SECRET) && !all.contains(DRAFT), "neither the deleted block nor its older draft is on the server");
+    assert!(all.contains(NEW), "the block written after the answer is");
+    after
+}
+
 // spec: OWN-016
 #[test]
-fn own_016_a_second_device_keeps_a_block_of_its_own_below_the_same_message_and_loses_the_deleted_one_and_nothing_loops() {
-    let env = Env::new("purge-blocks-second-device");
+fn own_016_a_block_written_after_the_answer_stays_in_both_histories_and_the_older_draft_goes_on_a_clean_second_device_and_nothing_moves_after_that() {
+    // (at 2d5212268 the second device's note did not hold N: its `keep` lacked it, the rewrite of device a was "bad", and the normal merge brought the secret back)
+    let env = Env::new("purge-blocks-list-clean");
     let remote = env.bare();
     let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
-    let [v0, v1, _] = versions();
-    write(&a, NOTE, &v0);
-    env.sync(&a);
-    write(&a, NOTE, &v1);
+    let after = a_answers_and_purges(&env, &remote, &a, || env.sync(&b));
+    env.sync(&b);
+    let all_b = objects_of(&env, &b);
+    assert!(!all_b.contains(SECRET) && !all_b.contains(DRAFT), "b's objects are clean");
+    assert!(all_b.contains(NEW) && read(&b, NOTE) == after, "N is in b's note and in its history");
+    let heads = |d: &Path| env.git(d, &["rev-parse", "HEAD"]);
+    let before = (heads(&a), heads(&b));
+    for _ in 0..2 {
+        env.sync(&a);
+        env.sync(&b);
+    }
+    assert_eq!((heads(&a), heads(&b)), before, "two more syncs on each side move no HEAD");
+    assert_eq!(before.0, before.1);
+    assert!(read(&a, NOTE).contains(NEW) && read(&b, NOTE).contains(NEW));
+}
+
+// spec: OWN-016
+#[test]
+fn own_016_a_second_device_with_unsynced_commits_takes_the_rewrite_in_keeps_its_work_and_the_block_after_the_answer() {
+    let env = Env::new("purge-blocks-list-unsynced");
+    let remote = env.bare();
+    let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
+    let after = a_answers_and_purges(&env, &remote, &a, || {
+        env.sync(&b);
+        // b's own commit that is not synced
+        write(&b, "Own.md", "b's own note\n");
+        env.git(&b, &["add", "-A"]);
+        env.git(&b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's own commit"]);
+    });
+    env.sync(&b);
+    let all_b = objects_of(&env, &b);
+    assert!(!all_b.contains(SECRET) && !all_b.contains(DRAFT), "b's objects are clean");
+    assert!(all_b.contains(NEW) && read(&b, NOTE) == after && read(&b, "Own.md") == "b's own note\n");
+    let heads = |d: &Path| env.git(d, &["rev-parse", "HEAD"]);
     env.sync(&a);
     env.sync(&b);
-    // b writes a block of its own below the same message (not synced yet)
-    let own = "b wrote this after";
-    let with_own = v1.replacen(&format!("{SECRET}\n{}", crate::own::blocks::CLOSE), &format!("{SECRET}\n{}\n\n{}\n{own}\n{}", crate::own::blocks::CLOSE, crate::own::blocks::OPEN, crate::own::blocks::CLOSE), 1);
-    write(&b, NOTE, &with_own);
-    // a answers Delete and purges with consent
-    let answered = crate::chat::archive::owned::drop_blocks(&v1, TWO, &[SECRET.to_string()]).unwrap();
-    write(&a, NOTE, &answered);
-    env.sync(&a);
-    let repo = history::locate(&env.git, &a, &env.folder("data/history")).unwrap();
-    let Outcome::NeedsConsent(ask) = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("asks") };
-    let Outcome::Purged { .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::Given { tip: ask.tip.unwrap() }).unwrap() else { panic!("purged") };
-    // b takes the rewrite in: its own block is not lost, the deleted one is gone from its history, and a second sync changes nothing
+    let before = (heads(&a), heads(&b));
+    for _ in 0..2 {
+        env.sync(&a);
+        env.sync(&b);
+    }
+    assert_eq!((heads(&a), heads(&b)), before, "two more syncs on each side move no HEAD");
+    assert!(objects_of(&env, &a).contains(NEW) && !objects_of(&env, &a).contains(SECRET));
+}
+
+// spec: OWN-016
+#[test]
+fn own_016_a_block_that_only_a_copy_on_the_second_device_holds_survives_the_adoption_byte_for_byte() {
+    // (at 2d5212268 `scrub_tree` cut it from the copy with the `keep` of the main note, and nothing had another copy)
+    let env = Env::new("purge-blocks-copy-only");
+    let remote = env.bare();
+    let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
+    let copy = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27 (conflict 2026-12-01 1015).md";
+    let mine = with_blocks(&[COPY_ONLY]);
+    a_answers_and_purges(&env, &remote, &a, || {
+        env.sync(&b);
+        write(&b, copy, &mine);
+    });
     env.sync(&b);
-    let objects_b = String::from_utf8_lossy(&env.git.run(&b, &[std::ffi::OsStr::new("cat-file"), std::ffi::OsStr::new("--batch-all-objects"), std::ffi::OsStr::new("--batch")]).unwrap().stdout).into_owned();
-    assert!(!objects_b.contains(SECRET), "the deleted block is gone from b's objects");
-    assert!(read(&b, NOTE).contains(own), "b's own block is still in its note");
-    let head = env.git(&b, &["rev-parse", "HEAD"]);
-    env.sync(&b);
-    env.sync(&a);
-    env.sync(&b);
-    assert!(read(&b, NOTE).contains(own) && !objects_b.contains(SECRET));
-    assert_eq!(env.git(&b, &["rev-parse", "HEAD"]).lines().count(), head.lines().count());
+    assert_eq!(read(&b, copy), mine, "the copy is as it was, byte for byte");
+    assert!(!objects_of(&env, &b).contains(SECRET));
+}
+
+// spec: OWN-016
+#[test]
+fn own_016_a_note_that_cannot_be_read_stops_the_purge_and_changes_nothing() {
+    let env = Env::new("purge-blocks-unreadable");
+    let vault = env.folder("vault");
+    let repo = history::locate(&env.git, &vault, &env.folder("data/history")).unwrap();
+    history::ensure(&repo).unwrap();
+    let [_, v1, _] = versions();
+    write(&vault, NOTE, &v1);
+    history::snapshot(&repo, &env.opts("laptop"), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    let before = repo.run_for_test(&["log", "--format=%H"]);
+    // a folder where the note is: it cannot be read, so the list of what goes cannot be made
+    fs::remove_file(vault.join(NOTE)).unwrap();
+    fs::create_dir(vault.join(NOTE)).unwrap();
+    let out = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No);
+    assert!(out.is_err(), "{out:?}");
+    assert_eq!(repo.run_for_test(&["log", "--format=%H"]), before, "nothing was rewritten");
+    assert!(all_objects(&repo).contains(SECRET));
 }

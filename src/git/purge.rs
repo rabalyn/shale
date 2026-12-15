@@ -59,30 +59,53 @@ pub struct Redaction {
     /// answered Delete to the question about their text below the deleted message (OWN-016). Then `event_id` may be empty (the message's own text is queued by its deletion).
     #[serde(default)]
     pub blocks_of: Option<String>,
-    /// The check values of the blocks that the person deleted (never their text): a block with one of these values is taken out of every version, wherever it stands.
+    /// The check values of **every block that goes** (never their text): the ones the person answered Delete for, and the older drafts of them that the history holds
+    /// (made by [`complete`] on the device of the answer, under the lock, before anything is rewritten, and written into the marker). **Only this list is used**, on every
+    /// device: a block goes when its value is in it, whatever the note of that device holds; a block with a value that is not in it is never cut and never "bad".
+    /// An older draft that only another device's unsynced commits hold is not in the list (the limit), and no text is lost by that.
     #[serde(default)]
     pub blocks: Vec<String>,
-    /// The check values of the blocks that the **current note on disk** holds below the message now and that are not among `blocks`: what the person wrote after the answer.
-    /// Worked out when a purge runs or a rewrite is taken in (`with_keep`), on the device that does it, never stored or sent.
-    #[serde(skip)]
-    pub keep: Vec<String>,
 }
 
 impl Redaction {
-    /// The same deletion, whatever `keep` says (it is worked out per run).
+    /// The same deletion, whatever list of blocks each has made of it (the list grows when a purge completes it).
     pub fn same_as(&self, o: &Redaction) -> bool {
-        (&self.note, &self.event_id, &self.also, &self.files, &self.blocks_of, &self.blocks) == (&o.note, &o.event_id, &o.also, &o.files, &o.blocks_of, &o.blocks)
+        (&self.note, &self.event_id, &self.also, &self.files, &self.blocks_of) == (&o.note, &o.event_id, &o.also, &o.files, &o.blocks_of)
     }
 }
 
-/// `reds` with the `keep` of each deletion that takes blocks out: the blocks that the note on disk holds below the message now (found by the block id when it was moved; no note:
-/// none) without those that were deleted. `Err` when the note cannot be read: nothing is rewritten and nothing is said to be clean then.
-pub fn with_keep(vault: &Path, reds: &[Redaction]) -> Result<Vec<Redaction>, String> {
+/// `reds` with the **complete** list of the blocks that go (see [`Redaction::blocks`]), for each deletion that takes blocks out: the values of the blocks the person deleted, and
+/// those of every block below the message in any version of the history (the older drafts of the deleted text), without the values of the blocks that the note **and its copies**
+/// on disk hold now (what the person wrote after the answer). Made under the lock of the run. `Err` when a note, a copy or a folder cannot be read or the history cannot be
+/// scanned: nothing is rewritten and nothing is said to be clean, never an empty answer.
+pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, String> {
+    let wants: Vec<&Redaction> = reds.iter().filter(|r| r.blocks_of.is_some()).collect();
+    let mut drafts: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    if !wants.is_empty() {
+        let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+        let tips = tips(&commit_refs(repo)?);
+        if !tips.is_empty() && !t.notes.is_empty() {
+            let (commits, blobs) = gather(repo, &t, &tips)?;
+            let seen: BTreeSet<(&String, &String)> = commits.iter().flat_map(|c| c.notes.iter().map(|(p, b)| (p, b))).collect();
+            for (path, blob) in seen {
+                let Some(text) = blobs.get(blob).and_then(|b| String::from_utf8(b.clone()).ok()) else { continue };
+                for (i, r) in reds.iter().enumerate() {
+                    if let (Some(anchor), true) = (&r.blocks_of, r.note_paths().any(|p| p == path)) {
+                        drafts.entry(i).or_default().extend(crate::chat::archive::owned::block_values(&text, anchor));
+                    }
+                }
+            }
+        }
+    }
     reds.iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(i, r)| {
             let mut r = r.clone();
             if let Some(anchor) = r.blocks_of.clone() {
-                r.keep = crate::chat::archive::owned::blocks_now(vault, &r.note, &anchor)?.into_iter().filter(|v| !r.blocks.contains(v)).collect();
+                let held = crate::chat::archive::owned::held_values(&repo.vault, &r.note, &r.also, &anchor)?;
+                let mut all: BTreeSet<String> = drafts.remove(&i).unwrap_or_default().into_iter().filter(|v| !held.contains(v)).collect();
+                all.extend(r.blocks.iter().cloned());
+                r.blocks = all.into_iter().collect();
             }
             Ok(r)
         })
@@ -228,7 +251,7 @@ pub fn queue_blocks(dir: &Path, note: &str, anchor: &str, blocks: &[String]) -> 
     if q.redactions.iter().any(|x| x.note == note && x.blocks_of.as_deref() == Some(anchor)) {
         return Ok(());
     }
-    q.redactions.push(Redaction { note: note.to_string(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(anchor.to_string()), blocks: blocks.to_vec(), keep: vec![] });
+    q.redactions.push(Redaction { note: note.to_string(), event_id: String::new(), also: vec![], files: vec![], blocks_of: Some(anchor.to_string()), blocks: blocks.to_vec() });
     write_queue(dir, &q)
 }
 
@@ -368,12 +391,8 @@ impl Seen {
     }
 }
 
-/// Every commit reachable from `tips`, with what it holds of the targets and what the deletions make of it.
-fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
-    let empty = Scan { commits: vec![], unclear: vec![], fixed: HashMap::new() };
-    if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
-        return Ok(empty);
-    }
+/// Every commit reachable from `tips` with the target notes and files it holds, and the content of every note blob.
+fn gather(repo: &Repo, t: &Targets, tips: &[String]) -> Result<(Vec<Seen>, HashMap<String, Vec<u8>>), String> {
     let mut args = os(&["rev-list", "--topo-order", "--reverse", "--parents"]);
     args.extend(tips.iter().map(OsString::from));
     let listing = String::from_utf8_lossy(&repo.ok(&args)?.stdout).into_owned();
@@ -411,6 +430,16 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
     }
     let wanted: BTreeSet<&String> = commits.iter().flat_map(|c| c.notes.iter().map(|(_, b)| b)).collect();
     let blobs = read_blobs(repo, &wanted.into_iter().cloned().collect::<Vec<_>>())?;
+    Ok((commits, blobs))
+}
+
+/// Every commit reachable from `tips`, with what it holds of the targets and what the deletions make of it.
+fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
+    let empty = Scan { commits: vec![], unclear: vec![], fixed: HashMap::new() };
+    if tips.is_empty() || (t.notes.is_empty() && t.files.is_empty()) {
+        return Ok(empty);
+    }
+    let (commits, blobs) = gather(repo, t, tips)?;
     let mut fixed = HashMap::new();
     let mut unclear: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for c in &commits {
@@ -420,7 +449,7 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
                 continue;
             }
             let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
-            if t.notes[path].iter().filter(|r| r.blocks_of.is_some()).any(|r| crate::chat::archive::owned::history_unclear(&text, r.blocks_of.as_deref().unwrap_or_default(), &r.keep)) {
+            if t.notes[path].iter().filter(|r| r.blocks_of.is_some()).any(|r| crate::chat::archive::owned::history_unclear(&text, r.blocks_of.as_deref().unwrap_or_default(), &r.blocks)) {
                 unclear.entry(path.clone()).or_default().insert(blob.clone());
             }
             let mut now = text.clone();
@@ -447,7 +476,7 @@ fn redact_note(text: &str, r: &Redaction) -> Option<String> {
         }
     }
     if let Some(anchor) = &r.blocks_of {
-        if let Some(next) = crate::chat::archive::owned::redact_history(&now, anchor, &r.keep) {
+        if let Some(next) = crate::chat::archive::owned::redact_history(&now, anchor, &r.blocks) {
             now = next;
         }
     }
@@ -505,8 +534,6 @@ fn tips(refs: &[(String, String)]) -> Vec<String> {
 
 /// Look through the history for what the deletions left.
 pub fn assess(repo: &Repo, reds: &[Redaction]) -> Result<Assessment, String> {
-    // what the note on disk holds below the message now stays, whatever version is looked at (read again, under whoever holds the lock)
-    let reds = &with_keep(&repo.vault, reds)?[..];
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
     let refs = commit_refs(repo)?;
     let s = scan(repo, &t, &tips(&refs))?;
@@ -729,9 +756,9 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
         return Ok(Outcome::Clean); // a local history that was never made holds nothing
     }
     let Some(_tree) = tree.hold_for(Duration::from_secs(60)) else { return Err("the vault's files are in use".into()) };
-    // the blocks the note holds now are worked out under the lock; a note that cannot be read stops the run: nothing is said to be clean
-    let with_keep_reds = with_keep(&repo.vault, reds)?;
-    let reds = &with_keep_reds[..];
+    // the complete list of the blocks that go is made under the lock, before anything is rewritten (it goes into the marker); a note that cannot be read stops the run
+    let completed = complete(repo, reds)?;
+    let reds = &completed[..];
     let branch = if repo.git_dir.is_none() { ensure_idle(&repo.git, &repo.vault)? } else { String::new() };
     if repo.git_dir.is_none() {
         recover(repo)?;
@@ -946,8 +973,8 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
         for p in r.note_paths() {
             let Some(abs) = note_path(p).and_then(|rel| confined(vault, &rel)) else { continue };
             let Ok(text) = crate::fsutil::read_to_string(&abs) else { continue };
-            // the deleted blocks go from the note on disk too (they would come back into the history with the next commit), and the blocks the note holds below the message that are
-            // not among them stay: `keep` has them (`with_keep`, worked out from this very note)
+            // the blocks of the list go from the notes on disk too, the copies included (they would come back into the history with the next commit); a block that is not in
+            // the list stays, wherever it is
             if let Some(new) = redact_note(&text, r) {
                 crate::fsutil::write_atomic_in(vault, &abs, new.as_bytes())?;
             }
@@ -997,8 +1024,6 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
         return Ok(false);
     }
     let reds: Vec<Redaction> = fresh.iter().flat_map(|e| e.redactions.iter().cloned()).collect();
-    // the blocks of this device's own note below the same message are not lost: they are worked out from its note, not from the other device's
-    let reds = with_keep(&repo.vault, &reds)?;
     // a marker is only believed when the remote's history really lost what it names (SEC-033)
     if !really_rewritten(repo, &reds, before, theirs)? {
         return Ok(false);
