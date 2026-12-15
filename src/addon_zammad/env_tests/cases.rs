@@ -77,6 +77,14 @@ fn zam_088_the_stack_answers_with_its_seeded_people_and_tickets() {
 both!(zam_089_the_seed_run_writes_one_note_per_ticket_with_front_matter_headings_attachments_and_tags, seed_run);
 
 // spec: ZAM-089, ZAM-031, ZAM-050, ZAM-051, ZAM-053, ZAM-055
+/// The person's heading is the last thing before exactly one check line, and that line is the last line of the note (OWN-003).
+fn heading_then_one_line(n: &str) -> bool {
+    let lines: Vec<&str> = n.strip_suffix('\n').unwrap_or(n).split('\n').collect();
+    let checks = lines.iter().filter(|l| l.starts_with("<!-- shale: check ")).count();
+    let [.., heading, blank, last] = &lines[..] else { return false };
+    checks == 1 && n.ends_with('\n') && *heading == "## My notes" && blank.is_empty() && last.starts_with("<!-- shale: check 1 ") && last.ends_with(" -->")
+}
+
 fn seed_run(mode: Mode) {
     let z = Zammad::start();
     let mut rig = EnvRig::new(mode, "seed", z.agent_token(), ALL);
@@ -89,7 +97,7 @@ fn seed_run(mode: Mode) {
     let n = rig.note(vpn.id);
     assert!(n.starts_with(&format!("---\ntype: zammad-ticket\nzammad-account: {ACCOUNT}\nzammad-id: {}\nzammad-url: {}/#ticket/zoom/{}\nnumber: \"{}\"\ntitle: {TITLE_VPN}\n", vpn.id, server(), vpn.id, vpn.number)), "{n}");
     assert!(n.contains("\ntags: [zammad/vpn, zammad/zertifikat]\n") && n.contains(&format!("\ncustomer: \"{}\"\n", rig.link_to("Max Mustermann"))) && n.contains("\ngroup: ") && n.contains("\nzammad-queries: [env]\n"), "{n}");
-    assert!(n.contains(&format!("\n# {TITLE_VPN}\n\n## 1. ")) && n.contains("```zammad-article\nid: ") && n.ends_with("\n## My notes\n"), "{n}");
+    assert!(n.contains(&format!("\n# {TITLE_VPN}\n\n## 1. ")) && n.contains("```zammad-article\nid: ") && heading_then_one_line(&n), "{n}");
     let articles = z.articles(vpn.id);
     assert!(n.contains(&format!("articles: {articles}\n")) && n.matches("\n```zammad-article\n").count() == articles, "one section per article");
     let files = rig.files();
@@ -148,7 +156,7 @@ fn incremental(mode: Mode) {
     let after = rig.note(b.id);
     let first = note_b.split("\n\n## My notes").next().unwrap();
     assert!(after.contains(first.split("\n\n## 1. ").nth(1).unwrap()), "the first article is untouched");
-    assert!(after.contains("\n\n## 2. ") && after.contains("Ein Nachtrag zum Ticket.\n\n## My notes\n"), "{after}");
+    assert!(after.contains("\n\n## 2. ") && after.contains("Ein Nachtrag zum Ticket.\n\n## My notes\n") && heading_then_one_line(&after), "{after}");
 }
 
 both!(zam_089_a_state_title_tag_and_owner_change_in_zammad_reaches_the_note, fields_change);
@@ -254,7 +262,7 @@ fn old_ticket_new_article(mode: Mode) {
     assert_eq!((counts.new, counts.changed), (0, 1), "{counts:?}");
     let after = rig.note(old.id);
     assert_eq!(after.matches("\n```zammad-article\n").count(), articles_before + 1);
-    assert!(after.contains(&format!("{marker}\n\n## My notes\n")), "{after}");
+    assert!(after.contains(&format!("{marker}\n\n## My notes\n")) && heading_then_one_line(&after), "{after}");
 }
 
 both!(zam_089_the_six_month_window_syncs_exactly_the_tickets_updated_inside_it_and_keeps_the_old_one_that_was_reopened, six_month_window);
