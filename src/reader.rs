@@ -1067,6 +1067,8 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let masked = markdown::comments::mask(text);
     // the `^id` of a block is not shown either (LINK-009)
     let masked = markdown::blocks::mask(&masked).into_owned();
+    // the check line is not shown, and a version of the person's is drawn as its text under "Your version" (OWN-021); every offset stays
+    let masked = crate::own::output::mask_for_reading(&masked).into_owned();
     let text = &*masked;
     let mut folds = extras.folds.as_ref().map(|f| f.borrow_mut());
     let (base, dark_canvas) = look;

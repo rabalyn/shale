@@ -118,7 +118,10 @@ fn name_of(a: &Account) -> &str {
 /// The title of a note: its first `# ` line after the front matter, else its file name.
 fn title_of(rel: &Path, text: &str) -> String {
     let skipped = front_matter_lines(text);
-    let heading = text.split('\n').skip(skipped).find_map(|l| l.strip_prefix("# ")).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    // (a version of the person's is no title: a card shows parts only, OWN-021)
+    let lines: Vec<&str> = text.split('\n').collect();
+    let spans = crate::own::blocks::spans(&lines, &crate::own::output::export_start);
+    let heading = lines.iter().enumerate().skip(skipped).filter(|(i, _)| !spans.iter().any(|s| s.0 <= *i && *i <= s.1)).find_map(|(_, l)| l.strip_prefix("# ")).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     heading.unwrap_or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
@@ -411,6 +414,15 @@ mod tests {
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
         PathBuf::from(rel)
+    }
+
+    // spec: OWN-021
+    #[test]
+    fn own_021_a_card_shows_no_block_text() {
+        let text = "---\nzammad-id: 1\n---\n\n<!-- shale: mine -->\nSECRET above\n<!-- /shale: mine -->\n\n# The ticket\n\ntext\n";
+        assert_eq!(title_of(Path::new("T.md"), text), "The ticket");
+        let only_block = "---\nzammad-id: 1\n---\n<!-- shale: mine -->\n# SECRET\n<!-- /shale: mine -->\n";
+        assert_eq!(title_of(Path::new("T.md"), only_block), "T", "the heading of a block is no title");
     }
 
     // spec: EXT-119

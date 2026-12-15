@@ -242,7 +242,8 @@ impl StatusCache {
         match &self.counts {
             Some((r, l, h, e, chars, words)) if r == rel && *l == len && *h == hash && *e == epoch.is_some() => (*chars, *words),
             _ => {
-                let counts = (text.chars().count(), text.split_whitespace().count());
+                let counted = crate::own::output::for_counting(text);
+                let counts = (counted.chars().count(), counted.split_whitespace().count());
                 self.counts = Some((rel.to_path_buf(), len, hash, epoch.is_some(), counts.0, counts.1));
                 counts
             }
