@@ -12,6 +12,11 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// The one place of this module that makes a folder: callers have sent the path through `vault::write_path` (the vault's files) or it lies in the git folder.
+fn make_folder(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| format!("could not make {}: {e}", path.display()))
+}
+
 fn names(bytes: &[u8]) -> Vec<String> {
     bytes.split(|b| *b == 0).map(|s| String::from_utf8_lossy(s).trim_start_matches('\n').to_string()).filter(|s| !s.is_empty()).collect()
 }
@@ -91,7 +96,8 @@ pub fn new_pairs(kept: &[Kept]) -> Vec<(PathBuf, PathBuf)> {
 fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
     let probe = conflict_name(orig, "", |_| false);
     let full = probe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (Some(open), Some(close)) = (full.find("(conflict "), full.rfind(')')) else { return vec![] };
+    // (the last one: `orig` may be a conflict copy itself, `Note (conflict …).md`)
+    let (Some(open), Some(close)) = (full.rfind("(conflict "), full.rfind(')')) else { return vec![] };
     let (prefix, suffix) = (full[..open + "(conflict ".len()].to_string(), full[close..].to_string());
     let dir = orig.parent().unwrap_or(Path::new(""));
     let Ok(rd) = std::fs::read_dir(vault.join(dir)) else { return vec![] };
@@ -99,7 +105,7 @@ fn conflict_siblings(vault: &Path, orig: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            (name.len() > prefix.len() + suffix.len() && name.starts_with(&prefix) && name.ends_with(&suffix)).then(|| dir.join(name))
+            (name.len() > prefix.len() + suffix.len() && name.starts_with(&prefix) && name.ends_with(&suffix)).then(|| dir.join(name)).filter(|p| p != orig)
         })
         .collect();
     out.sort();
@@ -124,7 +130,7 @@ fn place_copy(vault: &Path, stamp: &str, orig: &str, items: &[(PathBuf, Vec<u8>)
     for (rel, bytes) in items {
         let abs = crate::vault::write_path(vault, &vault.join(dest(&root, rel))).map_err(|e| e.to_string())?;
         if let Some(parent) = abs.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("could not make {}: {e}", parent.display()))?;
+            make_folder(parent)?;
         }
         crate::fsutil::create_new(&abs, bytes).map_err(|e| format!("could not keep “{orig}” as a copy: {e}"))?;
     }
@@ -234,7 +240,7 @@ pub fn restore_kept(vault: &Path, kept: &[(PathBuf, PathBuf)]) -> Result<(), Str
         }
         let abs = crate::vault::write_path(vault, &abs).map_err(|e| e.to_string())?;
         if let Some(parent) = abs.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("could not make {}: {e}", parent.display()))?;
+            make_folder(parent)?;
         }
         crate::fsutil::copy_new(&vault.join(copy), &abs).map_err(|e| format!("could not put “{}” back: {e}", orig.display()))?;
     }
@@ -277,7 +283,7 @@ fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &str, bytes: &[u8]) -> Resu
     let dir = PathBuf::from(git.ok(vault, args!["rev-parse", "--absolute-git-dir"])?.text()).join("shale-recovered").join(stamp.replace([' ', ':', '/', '\\'], "-"));
     let first = dir.join(rel);
     if let Some(parent) = first.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("could not make {}: {e}", parent.display()))?;
+        make_folder(parent)?;
     }
     // a name that holds another text is never written over: the next free numbered name, `<path> 2`, `<path> 3`; the same text is reused
     let mut n = 1;

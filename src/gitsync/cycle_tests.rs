@@ -1277,7 +1277,7 @@ fn a_text_written_into_a_conflicted_file_while_the_merge_runs_is_kept_as_a_copy(
     env.git(&b, &["add", "-A"]);
     env.git(&b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b"]);
     env.git(&b, &["fetch", "-q", "origin"]);
-    let m = env.git.run(&b, args!["merge", "--no-ff", "--no-edit", "refs/remotes/origin/main"]).unwrap();
+    let m = env.git.run(&b, args!["-c", "user.name=t", "-c", "user.email=t@example.org", "merge", "--no-ff", "--no-edit", "refs/remotes/origin/main"]).unwrap();
     assert!(!m.ok, "the merge stops with a conflict");
     // git's merge has ended; then another program (or a second computer on a shared folder) writes the file
     let seen = crate::gitsync::cycle::merge_fingerprints(&env.git, &b).unwrap();
@@ -1418,4 +1418,22 @@ fn a_copy_is_not_made_again_by_the_next_try_a_link_in_the_way_stops_the_sync_and
         let e = crate::git::incoming::keep_clashing(&env.git, &c, STAMP, theirs).unwrap_err();
         assert!(e.contains("link"), "{e}");
     }
+}
+
+// spec: SYNC-124
+#[test]
+fn the_text_written_into_a_conflict_copy_is_kept_as_a_copy_of_it_and_never_taken_for_its_own_copy() {
+    // found by the randomised test (SYNC-127): a text typed into `Note (conflict …).md` was "the same copy" as the file itself, so no copy was made and the reset took it away
+    let env = Env::new("copy-of-a-copy");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note (conflict 2026-11-14 1200).md", "a copy that was made earlier\n");
+    env.git(&v, &["add", "-A"]);
+    env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "c"]);
+    write(&v, "Note (conflict 2026-11-14 1200).md", "a copy that was made earlier\ntyped into the copy\n");
+    let made = crate::git::incoming::keep_edited(&env.git, &v, STAMP).unwrap();
+    // the line to undo: the `.filter(|p| p != orig)` and the `rfind` of `conflict_siblings`
+    assert_eq!(made.len(), 1, "{made:?}");
+    assert_ne!(made[0].0, made[0].1, "the copy is another file than the original");
+    assert_eq!(read(&v, &made[0].1.to_string_lossy()), "a copy that was made earlier\ntyped into the copy\n");
 }

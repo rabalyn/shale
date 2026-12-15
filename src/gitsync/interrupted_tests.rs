@@ -28,9 +28,9 @@ fn cut_off(tag: &str) -> (Env, PathBuf, PathBuf) {
     env.git(&b, &["fetch", "-q", "origin"]);
     let (ours, theirs) = (env.git(&b, &["rev-parse", "HEAD"]), env.git(&b, &["rev-parse", "refs/remotes/origin/main"]));
     super::interrupted::begin(&env.git, &b, &ours, &theirs, &[]).unwrap();
-    let m = env.git.run(&b, &[OsStr::new("merge"), OsStr::new("--no-ff"), OsStr::new("--no-edit"), OsStr::new(&theirs)]).unwrap();
+    let m = env.git.run(&b, &[OsStr::new("-c"), OsStr::new("user.name=t"), OsStr::new("-c"), OsStr::new("user.email=t@example.org"), OsStr::new("merge"), OsStr::new("--no-ff"), OsStr::new("--no-edit"), OsStr::new(&theirs)]).unwrap();
     assert!(!m.ok, "the merge stops with a conflict");
-    assert!(read(&b, "Note.md").contains("<<<<<<<"), "the note shows markers");
+    assert!(read(&b, "Note.md").contains("<<<<<<<"), "the note shows markers: {} {}", m.stderr, m.text());
     (env, remote, b)
 }
 
@@ -100,7 +100,7 @@ fn a_person_s_edit_of_a_conflicted_file_after_the_cut_off_becomes_a_copy_and_a_m
     env2.git(&c, &["add", "-A"]);
     env2.git(&c, &["-c", "user.name=c", "-c", "user.email=c@x", "commit", "-q", "-m", "c"]);
     env2.git(&c, &["fetch", "-q", "origin"]);
-    let m = env2.git.run(&c, &[OsStr::new("merge"), OsStr::new("--no-edit"), OsStr::new("refs/remotes/origin/main")]).unwrap();
+    let m = env2.git.run(&c, &[OsStr::new("-c"), OsStr::new("user.name=t"), OsStr::new("-c"), OsStr::new("user.email=t@example.org"), OsStr::new("merge"), OsStr::new("--no-edit"), OsStr::new("refs/remotes/origin/main")]).unwrap();
     assert!(!m.ok);
     let e = env2.try_sync(&c).unwrap_err();
     assert!(e.contains("middle of a merge"), "{e}");

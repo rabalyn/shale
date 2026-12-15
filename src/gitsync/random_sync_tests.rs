@@ -45,6 +45,8 @@ struct Run {
     rng: Rng,
     /// Every line a device typed, each one text that is no part of another.
     typed: Vec<String>,
+    /// What was done, in order, for the message of a failure.
+    log: Vec<String>,
     purged: bool,
 }
 
@@ -91,7 +93,7 @@ impl Run {
         // the message is deleted on d0 (the text and the file), and that reaches the remote: its history holds the text
         purge::scrub_tree(&devs[0], &[red()]).unwrap();
         env.sync(&devs[0]);
-        Run { seed, env, remote, devs, rng: Rng::new(seed), typed: vec![], purged: false }
+        Run { seed, env, remote, devs, rng: Rng::new(seed), typed: vec![], log: vec![], purged: false }
     }
 
     fn line(&mut self) -> String {
@@ -115,7 +117,9 @@ impl Run {
 
     fn step(&mut self, step: usize) {
         let d = self.rng.below(DEVICES);
-        match self.rng.below(12) {
+        let kind = self.rng.below(12);
+        self.log.push(format!("step {step}: device {d}, kind {kind}, next line {}", self.typed.len()));
+        match kind {
             0..=3 => {
                 // a line typed into an existing note, or into a new one
                 let rel = match self.pick(d).filter(|_| self.rng.below(4) != 0) {
@@ -191,7 +195,23 @@ impl Run {
         let ours = self.env.git(&self.devs[d], &["rev-parse", "HEAD"]);
         let theirs = self.env.git(&self.devs[d], &["rev-parse", "refs/remotes/origin/main"]);
         super::interrupted::begin(&self.env.git, &self.devs[d], &ours, &theirs, &[]).unwrap();
-        let m = self.env.git.run(&self.devs[d], &[std::ffi::OsStr::new("merge"), std::ffi::OsStr::new("--no-ff"), std::ffi::OsStr::new("--no-edit"), std::ffi::OsStr::new(&theirs)]).unwrap();
+        let m = self
+            .env
+            .git
+            .run(
+                &self.devs[d],
+                &[
+                    std::ffi::OsStr::new("-c"),
+                    std::ffi::OsStr::new("user.name=t"),
+                    std::ffi::OsStr::new("-c"),
+                    std::ffi::OsStr::new("user.email=t@example.org"),
+                    std::ffi::OsStr::new("merge"),
+                    std::ffi::OsStr::new("--no-ff"),
+                    std::ffi::OsStr::new("--no-edit"),
+                    std::ffi::OsStr::new(&theirs),
+                ],
+            )
+            .unwrap();
         if m.ok {
             super::interrupted::end(&self.env.git, &self.devs[d]).unwrap();
         } else if self.rng.below(2) == 0 {
@@ -200,8 +220,37 @@ impl Run {
                 let l = self.line();
                 let old = fs::read_to_string(self.devs[d].join(&other)).unwrap_or_default();
                 write(&self.devs[d], &other, &format!("{old}{l}\n"));
+                // the next sync of d undoes the merge; what was typed meanwhile must be somewhere at once
+                let had_markers = old.contains("<<<<<<<");
+                self.sync(d);
+                let here = self.everything_of(d);
+                assert!(
+                    here.contains(l.as_str()),
+                    "seed {}: {l}, typed into {other} (the conflicted note was {rel}, markers in it: {had_markers}) while the merge was cut off, is lost by the next sync; what was done:\n{}",
+                    self.seed,
+                    self.log.join("\n")
+                );
             }
         }
+    }
+
+    /// All the text device `d` holds: its files (ignored ones too), the kept marker texts of the git folder and its history.
+    fn everything_of(&self, d: usize) -> String {
+        let dev = &self.devs[d];
+        let mut all = String::new();
+        for f in tree_files(dev, true) {
+            if let Ok(t) = crate::fsutil::read_to_string(dev.join(&f)) {
+                all.push_str(&t);
+            }
+        }
+        let shelf = dev.join(".git").join("shale-recovered");
+        for f in tree_files(&shelf, true) {
+            if let Ok(t) = crate::fsutil::read_to_string(shelf.join(&f)) {
+                all.push_str(&t);
+            }
+        }
+        all.push_str(&self.env.git(dev, &["log", "--all", "-p", "--format=", "--no-color"]));
+        all
     }
 
     /// d0 takes the deleted message out of the synced history (consent given), as the settings do.
@@ -254,7 +303,12 @@ impl Run {
             }
         }
         for l in &self.typed {
-            assert!(universe.contains(l.as_str()), "seed {}: the typed line {l} is lost", self.seed);
+            if !universe.contains(l.as_str()) {
+                let held: Vec<String> =
+                    self.devs.iter().map(|d| format!("{}: in an object {}, reflog {}", d.display(), objects(&self.env, d).contains(l.as_str()), self.env.git(d, &["reflog", "--all", "-p", "--no-color"]).contains(l.as_str()))).collect();
+                eprintln!("{}", held.join("\n"));
+            }
+            assert!(universe.contains(l.as_str()), "seed {}: the typed line {l} is lost; what was done:\n{}", self.seed, self.log.join("\n"));
         }
         // the purged text is in no file and in no object of any device or of the remote
         if self.purged {

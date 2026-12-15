@@ -447,8 +447,16 @@ pub(super) fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String],
         }
         add.push(path.clone());
     }
+    // a conflict copy that lies in a folder git ignores (a tracked file there that both sides changed) stays a local file: `git add` would refuse it
+    let mut probe: Vec<OsString> = ["-c", "core.quotePath=false", "check-ignore", "--"].iter().map(OsString::from).collect();
+    probe.extend(add.iter().map(OsString::from));
+    let probe: Vec<&OsStr> = probe.iter().map(OsString::as_os_str).collect();
+    // (exit 1: none is ignored; a name git has to quote is not recognised here and `git add` then says so)
+    let ignored: Vec<String> = git.run(vault, &probe)?.text().lines().map(str::to_string).collect();
+    add.retain(|p| !ignored.contains(p));
     let specs: Vec<String> = add.iter().map(|p| format!(":(literal){p}")).collect();
-    let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--")];
+    // (--force: a conflicted path that both sides track in a folder git ignores is no new file, but `git add` takes it for one)
+    let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--force"), OsStr::new("--")];
     a.extend(specs.iter().map(OsStr::new));
     git.ok(vault, &a)?;
     let n = report.conflicts.len();
