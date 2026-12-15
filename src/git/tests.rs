@@ -444,9 +444,9 @@ fn the_download_asks_for_one_file_and_the_path_stays_in_the_vault() {
     assert!(!lfs::pull_after_sync(&OnDemand, &dir), "on demand is the default");
 }
 
-// spec: DATA-017
+// spec: DATA-019
 #[test]
-fn data_017_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_files_holds_it() {
+fn data_019_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_files_holds_it() {
     let tree = TreeLock::default();
     let order = std::cell::RefCell::new(vec![]);
     let got = lfs::transfer_then_replace(
@@ -474,9 +474,9 @@ fn data_017_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_fil
     assert_eq!((got, replaced), (Err("offline".to_string()), false));
 }
 
-// spec: DATA-017
+// spec: DATA-019
 #[test]
-fn data_017_a_file_that_changed_during_the_download_is_never_replaced() {
+fn data_019_a_file_that_changed_during_the_download_is_never_replaced() {
     let dir = test_dir::TestDir::new("lfs-changed");
     let abs = dir.join("Song.mp3");
     crate::fsutil::write_atomic(&abs, lfs::test_pointer(10).as_bytes()).unwrap();
@@ -491,4 +491,29 @@ fn data_017_a_file_that_changed_during_the_download_is_never_replaced() {
     fs::remove_file(&abs).unwrap();
     assert_eq!(lfs::replace_pointer(&abs, || { asked += 1; Ok(()) }), Ok(false));
     assert_eq!(asked, 1);
+}
+
+// spec: DATA-019
+#[test]
+fn data_019_the_whole_vault_checkout_gets_only_files_that_are_still_pointers_in_runs_and_none_is_no_call() {
+    let dir = test_dir::TestDir::new("lfs-pull-all-paths");
+    crate::fsutil::write_atomic(&dir.join("a.mp3"), lfs::test_pointer(10).as_bytes()).unwrap();
+    crate::fsutil::write_atomic(&dir.join("edited.mp3"), b"typed by the person").unwrap();
+    crate::fsutil::write_atomic(&dir.join("odd [1].mp3"), lfs::test_pointer(10).as_bytes()).unwrap();
+    // `deleted.mp3` is listed by git but the person deleted it during the download
+    let listed = "a.mp3\nedited.mp3\ndeleted.mp3\nodd [1].mp3\n\n";
+    assert_eq!(lfs::pointer_patterns(&dir, listed.lines()), ["a.mp3", "odd ?1?.mp3"]);
+    assert!(lfs::pointer_patterns(&dir, "edited.mp3\ndeleted.mp3\n".lines()).is_empty(), "nothing left: the caller makes no call");
+    let items: Vec<String> = ["aaaa", "bbbb", "cc", "dddddddddd"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(lfs::chunked(&items, 8), [&items[0..2], &items[2..3], &items[3..4]]);
+    assert!(lfs::chunked(&[], 8).is_empty());
+}
+
+// spec: SYNC-020
+#[test]
+fn sync_020_git_lfs_saying_it_is_not_installed_with_a_good_exit_code_is_no_success() {
+    let said = |stdout: &str, stderr: &str| Out { ok: true, stdout: stdout.as_bytes().to_vec(), stderr: stderr.to_string() };
+    assert!(lfs::checked(&said("", "")).is_ok());
+    assert!(lfs::checked(&said("Git LFS is not installed.\n", "")).unwrap_err().contains("filters are not set up"));
+    assert!(lfs::checked(&said("", "Git LFS is not installed.")).is_err());
 }

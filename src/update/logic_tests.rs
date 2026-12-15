@@ -617,9 +617,9 @@ fn upd_014_a_folder_that_cannot_be_copied_leaves_the_old_folder_and_a_folder_in_
     assert_eq!(std::fs::read(d.join("locked/to/old")).unwrap(), b"old", "the old folder is still there");
 }
 
-// spec: DATA-018
+// spec: DATA-020
 #[test]
-fn data_018_a_folder_that_cannot_be_put_in_place_is_replaced_by_nothing_the_old_one_is_back() {
+fn data_020_a_folder_that_cannot_be_put_in_place_is_replaced_by_nothing_the_old_one_is_back() {
     let d = temp("put-dir-fails");
     std::fs::create_dir_all(d.join("new")).unwrap();
     std::fs::write(d.join("new/file"), b"new").unwrap();
@@ -638,6 +638,38 @@ fn data_018_a_folder_that_cannot_be_put_in_place_is_replaced_by_nothing_the_old_
     put_dir(&d.join("new"), &d.join("to"), crate::fsutil::rename_replace).unwrap();
     assert_eq!(std::fs::read(d.join("to/file")).unwrap(), b"new");
     assert!(!d.join("to/old").exists() && !d.join("to.old").exists());
+}
+
+// spec: DATA-020
+#[test]
+fn data_020_an_update_cut_off_between_the_two_moves_finds_the_old_folder_aside_and_never_removes_it() {
+    let d = temp("put-dir-cut-off");
+    // `to` is missing and `to.old` is the only complete folder
+    std::fs::create_dir_all(d.join("new")).unwrap();
+    std::fs::write(d.join("new/file"), b"new").unwrap();
+    std::fs::create_dir_all(d.join("to.old")).unwrap();
+    std::fs::write(d.join("to.old/old"), b"old").unwrap();
+    let e = put_dir(&d.join("new"), &d.join("to"), |_, _| Err(std::io::Error::other("no"))).unwrap_err();
+    assert!(e.contains("could not put the new folder in place"), "{e}");
+    assert_eq!(std::fs::read(d.join("to/old")).unwrap(), b"old", "the old folder was put back first and is there after the failure");
+}
+
+// spec: DATA-020
+#[test]
+fn data_020_when_the_old_folder_cannot_be_put_back_the_error_says_where_it_is() {
+    let d = temp("put-dir-no-way-back");
+    std::fs::create_dir_all(d.join("new")).unwrap();
+    std::fs::create_dir_all(d.join("to")).unwrap();
+    std::fs::write(d.join("to/old"), b"old").unwrap();
+    // the move of the new folder fails after it has put something into the place of the old one
+    let e = put_dir(&d.join("new"), &d.join("to"), |_, to| {
+        std::fs::create_dir_all(to).unwrap();
+        std::fs::write(to.join("half"), b"x").unwrap();
+        Err(std::io::Error::other("the disk went away"))
+    })
+    .unwrap_err();
+    assert!(e.contains("could not be put back") && e.contains("to.old"), "{e}");
+    assert_eq!(std::fs::read(d.join("to.old/old")).unwrap(), b"old", "the old folder is where the error says");
 }
 
 #[cfg(unix)]

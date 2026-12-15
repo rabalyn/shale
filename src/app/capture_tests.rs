@@ -1,5 +1,5 @@
-//! A capture says "Captured" only when the text is in the note (DATA-016, #1373), and an import that holds the tree lock
-//! adds its links without taking the lock again (DATA-016).
+//! A capture says "Captured" only when the text is in the note (DATA-018, #1373), and an import that holds the tree lock
+//! adds its links without taking the lock again (DATA-018).
 
 use super::*;
 use crate::app::Options;
@@ -19,9 +19,9 @@ fn window(rel: &Path, text: &str) -> Window {
     Window::new("Todo".to_string(), dest, text.to_string(), 0, Back { pane: 0, tab: 0, note: None, cursor: None })
 }
 
-// spec: DATA-016
+// spec: DATA-018
 #[test]
-fn data_016_a_capture_into_an_open_note_that_could_not_be_written_is_an_error_and_keeps_the_text() {
+fn data_018_a_capture_into_an_open_note_that_could_not_be_written_is_an_error_and_keeps_the_text() {
     let root = test_dir::TestDir::new("capture-lock");
     crate::fsutil::write_atomic(&root.join("Tasks.md"), b"# Inbox\n").unwrap();
     let mut app = app_on(&root);
@@ -43,9 +43,9 @@ fn data_016_a_capture_into_an_open_note_that_could_not_be_written_is_an_error_an
     assert!(app.notes[rel].text.contains("buy milk"), "{}", app.notes[rel].text);
 }
 
-// spec: DATA-016
+// spec: DATA-018
 #[test]
-fn data_016_a_capture_into_a_note_that_cannot_be_read_is_an_error() {
+fn data_018_a_capture_into_a_note_that_cannot_be_read_is_an_error() {
     let root = test_dir::TestDir::new("capture-unreadable");
     crate::fsutil::write_atomic(&root.join("Tasks.md"), b"# Inbox\n").unwrap();
     let mut app = app_on(&root);
@@ -55,9 +55,9 @@ fn data_016_a_capture_into_a_note_that_cannot_be_read_is_an_error() {
     assert!(app.capture_write(&window(rel, "x")).is_err());
 }
 
-// spec: DATA-016
+// spec: DATA-018
 #[test]
-fn data_016_the_links_of_an_import_that_holds_the_tree_lock_are_added_to_a_closed_note() {
+fn data_018_the_links_of_an_import_that_holds_the_tree_lock_are_added_to_a_closed_note() {
     let root = test_dir::TestDir::new("capture-links-held");
     crate::fsutil::write_atomic(&root.join("Index.md"), b"# Index\n").unwrap();
     let mut app = app_on(&root);

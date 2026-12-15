@@ -444,7 +444,7 @@ pub(super) fn include_pattern(rel: &Path) -> Result<String, String> {
     Ok(text.chars().map(|c| if matches!(c, '*' | '?' | '[' | ']' | '\\' | '!' | '{' | '}') { '?' } else { c }).collect())
 }
 
-/// A download in two steps (#1374, DATA-017): `transfer` brings the objects into the repository's LFS store, which writes nothing in the
+/// A download in two steps (#1374, DATA-019): `transfer` brings the objects into the repository's LFS store, which writes nothing in the
 /// vault's work tree, so it runs **without** the tree lock (it may take minutes, and while the lock is held nothing the person types
 /// is saved: a crash then loses it); `replace` puts the real files in the place of the pointers and runs **holding** the lock, as
 /// every write of files in the vault does (SYNC-013). It first waits for a sync that is changing files, so that the transfer asks
@@ -467,7 +467,7 @@ pub(super) fn replace_pointer(abs: &Path, checkout: impl FnOnce() -> Result<(), 
 
 /// Download the real file of the LFS pointer at `rel` (SYNC-020): `git lfs fetch --include=<rel>
 /// --exclude=""` without the sync's tree lock, then `git lfs checkout <rel>` holding it, because that rewrites the file in the vault
-/// (DATA-017).
+/// (DATA-019).
 pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<(), String> {
     let pattern = include_pattern(rel)?;
     let abs = vault.join(rel);
@@ -487,7 +487,7 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
             tracing::info_span!("flow.git_lfs_download.pull", peer = "remote").in_scope(|| git.ok(vault, &list)).map(|_| ()).map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))
         },
         |()| {
-            if replace_pointer(&abs, || git.ok(vault, args!["lfs", "checkout", pattern.as_str()]).map(|_| ()))? {
+            if replace_pointer(&abs, || git.ok(vault, args!["lfs", "checkout", "--", pattern.as_str()]).and_then(|o| checked(&o)))? {
                 return match crate::fsutil::read(&abs) {
                     Ok(b) if parse_pointer(&b).is_some() => Err(format!("Git LFS did not bring the file “{}”: it is still a pointer. Has the other computer synced it, so it is uploaded to the remote?", rel.display())),
                     _ => Ok(()),
@@ -498,8 +498,48 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
     )
 }
 
+/// What `git lfs` prints, with the exit code 0, when its filters are not set up for the repository (`git lfs install` was not run).
+const NOT_SET_UP: &str = "Git LFS is not installed";
+
+/// The answer of a `git lfs checkout`, which says "Git LFS is not installed" and still succeeds when the filters are not set up: that is
+/// no success, since no file was put in place (SYNC-020).
+pub(super) fn checked(o: &super::Out) -> Result<(), String> {
+    if o.stderr.contains(NOT_SET_UP) || o.text().contains(NOT_SET_UP) {
+        Err("git-lfs is installed, but its filters are not set up for this vault (git lfs install --local), so no file was put in place".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// How long the paths of one `git lfs checkout` may be together, so that the command line stays short enough everywhere.
+const CHECKOUT_ARGS_BYTES: usize = 16 * 1024;
+
+/// `items` in runs whose texts together are at most `max` bytes (a single longer one is a run of its own); none for no items.
+pub(super) fn chunked(items: &[String], max: usize) -> Vec<&[String]> {
+    let mut runs = vec![];
+    let (mut start, mut size) = (0, 0);
+    for (i, item) in items.iter().enumerate() {
+        if i > start && size + item.len() > max {
+            runs.push(&items[start..i]);
+            (start, size) = (i, 0);
+        }
+        size += item.len();
+    }
+    if start < items.len() {
+        runs.push(&items[start..]);
+    }
+    runs
+}
+
+/// The patterns of the files among `names` (the LFS files of the repository) that are still pointers on disk: a file that the person
+/// deleted or changed meanwhile is not among them, so `git lfs checkout` never brings it back or replaces it (#1374).
+pub(super) fn pointer_patterns<'a>(vault: &Path, names: impl Iterator<Item = &'a str>) -> Vec<String> {
+    names.filter(|n| !n.is_empty() && pointer_of(&vault.join(n)).is_some()).filter_map(|n| include_pattern(Path::new(n)).ok()).collect()
+}
+
 /// `git lfs fetch` and `git lfs checkout` for the whole repository, the setting `always` after a sync (SYNC-020): the fetch without the
-/// tree lock, the checkout holding it (DATA-017). `git lfs checkout` leaves a file that is no pointer any more alone.
+/// tree lock, the checkout holding it (DATA-019). The checkout is given only the files that are pointers on disk now (a bare
+/// `git lfs checkout` brings back a file that the person deleted meanwhile), in runs; none left, no call.
 pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> {
     let _flow = tracing::info_span!("flow.git_lfs_pull_all", peer = "sync").entered();
     if git.lfs_version().is_none() {
@@ -509,7 +549,17 @@ pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> 
     transfer_then_replace(
         tree,
         || tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| git.ok(vault, args!["lfs", "fetch"])).map(|_| ()),
-        |()| git.ok(vault, args!["lfs", "checkout"]).map(|_| ()),
+        |()| {
+            let listed = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?.text();
+            let patterns = pointer_patterns(vault, listed.lines());
+            for run in chunked(&patterns, CHECKOUT_ARGS_BYTES) {
+                let mut call: Vec<OsString> = vec![OsString::from("lfs"), OsString::from("checkout"), OsString::from("--")];
+                call.extend(run.iter().map(OsString::from));
+                let list: Vec<&OsStr> = call.iter().map(OsString::as_os_str).collect();
+                checked(&git.ok(vault, &list)?)?;
+            }
+            Ok(())
+        },
     )
 }
 

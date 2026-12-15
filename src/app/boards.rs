@@ -393,7 +393,7 @@ impl ShaleApp {
             self.save_note(rel);
             Ok(())
         } else if let Some(v) = self.vault.as_mut() {
-            v.edit_note(rel, |disk| if disk == expected { f(disk) } else { None }).map_err(|e| format!("Could not change “{}”: {e}", crate::vault::rel_to_string(rel)))
+            v.edit_note(rel, |disk| if disk == expected { f(disk) } else { None }).map(|_| ()).map_err(|e| format!("Could not change “{}”: {e}", crate::vault::rel_to_string(rel)))
         } else {
             Ok(())
         }
