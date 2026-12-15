@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 /// A window on the demo vault with a settings file of its own.
-struct W {
-    app: ShaleApp,
-    hl: Headless,
-    dir: test_dir::TestDir,
+pub(super) struct W {
+    pub(super) app: ShaleApp,
+    pub(super) hl: Headless,
+    pub(super) dir: test_dir::TestDir,
     t: TestConfig,
 }
 
@@ -26,7 +26,7 @@ impl Drop for W {
 }
 
 impl W {
-    fn new(tag: &str) -> W {
+    pub(super) fn new(tag: &str) -> W {
         W::build(tag, true)
     }
 
@@ -63,19 +63,19 @@ impl W {
     }
 
     /// The jobs of the start are over and what the window told is gone.
-    fn quiet(&mut self) {
+    pub(super) fn quiet(&mut self) {
         self.hl.settle(&mut self.app);
         self.app.toasts.clear();
         self.hl.frames(&mut self.app, 2);
     }
 
     /// The window runs for `span` at the frames it asks for.
-    fn run(&mut self, span: Duration) -> crate::ui_test_support::Asked {
+    pub(super) fn run(&mut self, span: Duration) -> crate::ui_test_support::Asked {
         self.hl.run_asked(&mut self.app, span, |_| {})
     }
 
     /// Open the demo note with this text added, as the editor leaves it after typing: not saved yet.
-    fn type_into_start_note(&mut self, added: &str) -> (PathBuf, String) {
+    pub(super) fn type_into_start_note(&mut self, added: &str) -> (PathBuf, String) {
         let rel = PathBuf::from("Start here.md");
         self.app.open(&rel, false);
         self.quiet();
@@ -88,7 +88,7 @@ impl W {
         (rel, text)
     }
 
-    fn on_disk(&self, rel: &Path) -> String {
+    pub(super) fn on_disk(&self, rel: &Path) -> String {
         crate::fsutil::read_to_string(self.dir.join(rel)).unwrap()
     }
 }
@@ -632,7 +632,7 @@ fn named(asked: &crate::ui_test_support::Asked) -> String {
 
 // spec: PERF-027, PERF-021, DEV-130
 #[test]
-fn perf_027_a_save_held_back_for_a_minute_is_tried_with_growing_waits_and_saved_within_one_more_wait() {
+fn perf_027_a_save_held_back_for_a_minute_is_tried_with_growing_waits_and_saved_at_once_after_the_release() {
     let mut w = W::new("autosave-backoff");
     let (rel, _) = w.type_into_start_note("\nheld back for a minute\n");
     let hold = w.app.sync.tree.clone();
@@ -642,8 +642,9 @@ fn perf_027_a_save_held_back_for_a_minute_is_tried_with_growing_waits_and_saved_
     // the waits grow (0.1, 0.2, 0.4 ... 3.2 s, then 5 s each): about 17 tries, not 600 at a tenth of a second
     assert!(asked.frames <= 25, "{} frames in a minute of a held save; causes {:?}; waits {:?}", asked.frames, asked.causes, asked.waits);
     drop(held);
-    let asked = w.run(Duration::from_secs(6));
-    assert!(!w.app.notes[&rel].dirty, "saved within one more wait of at most 5 s ({} frames, {:?}: {:?})", asked.frames, asked.waits, asked.causes);
+    // the release wakes the window: the save is in the first frame after it, with no wait of the backoff in between (PERF-027)
+    w.hl.frames(&mut w.app, 1);
+    assert!(!w.app.notes[&rel].dirty, "saved by the first frame after the release");
 }
 
 // spec: PERF-027, PERF-023, DEV-130

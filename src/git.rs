@@ -559,39 +559,59 @@ impl Options {
 /// holds it while it writes notes, so a save never lands inside a merge (SYNC-013). The guard
 /// owns its handle, so a window function can keep it across `&mut self` calls.
 #[derive(Clone, Default)]
-pub struct TreeLock(Arc<(Mutex<bool>, Condvar)>);
+pub struct TreeLock(Arc<(Mutex<TreeState>, Condvar)>);
+
+/// What the mutex of a [`TreeLock`] guards: whether the tree is held, and the call that a waiter left to be told when it is let go.
+#[derive(Default)]
+struct TreeState {
+    held: bool,
+    wake: Option<Box<dyn FnOnce() + Send>>,
+}
 
 /// Releases the lock when dropped, also when the holder panics.
 pub struct TreeGuard(TreeLock);
 
 impl TreeLock {
-    fn state(&self) -> MutexGuard<'_, bool> {
-        // the flag is only ever flipped, so a poisoned mutex still holds a true answer
+    fn state(&self) -> MutexGuard<'_, TreeState> {
+        // the state is only ever flipped or replaced whole, so a poisoned mutex still holds a true answer
         self.0 .0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The lock if it is free right now (the window never blocks on it).
     pub fn try_hold(&self) -> Option<TreeGuard> {
-        let mut held = self.state();
-        if *held {
+        let mut state = self.state();
+        if state.held {
             return None;
         }
-        *held = true;
+        state.held = true;
+        Some(TreeGuard(self.clone()))
+    }
+
+    /// The lock if it is free right now; if not, `wake` is kept (a later one replaces it) and called once, by the thread that
+    /// lets the lock go, with the mutex free again (#1364). Taking the lock and keeping `wake` happen under one lock of the
+    /// mutex, so a release between the check and the keeping is never missed: the lock is then simply taken.
+    pub fn try_hold_or_wake(&self, wake: impl FnOnce() + Send + 'static) -> Option<TreeGuard> {
+        let mut state = self.state();
+        if state.held {
+            state.wake = Some(Box::new(wake));
+            return None;
+        }
+        state.held = true;
         Some(TreeGuard(self.clone()))
     }
 
     /// Wait for the lock for at most `limit`.
     pub fn hold_for(&self, limit: Duration) -> Option<TreeGuard> {
         let end = Instant::now() + limit;
-        let mut held = self.state();
-        while *held {
+        let mut state = self.state();
+        while state.held {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return None;
             }
-            held = self.0 .1.wait_timeout(held, left).unwrap_or_else(PoisonError::into_inner).0;
+            state = self.0 .1.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
         }
-        *held = true;
+        state.held = true;
         Some(TreeGuard(self.clone()))
     }
 
@@ -607,8 +627,16 @@ impl TreeLock {
 
 impl Drop for TreeGuard {
     fn drop(&mut self) {
-        *self.0.state() = false;
+        let wake = {
+            let mut state = self.0.state();
+            state.held = false;
+            state.wake.take()
+        };
         self.0 .0 .1.notify_all();
+        // with the mutex free: the call may take the lock itself
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 }
 
@@ -843,5 +871,7 @@ mod scan_tests;
 mod sources_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod tree_lock_tests;
 #[cfg(all(test, unix))]
 pub(crate) mod trust_tests;

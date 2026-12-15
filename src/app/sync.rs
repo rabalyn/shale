@@ -32,6 +32,9 @@ struct PullJob {
     job: busy::Job<Result<(), String>>,
 }
 
+/// How long the window waits for a running sync's merge step before it saves (SYNC-013).
+pub(crate) const TREE_WAIT: Duration = Duration::from_secs(30);
+
 /// The sync's state in the app.
 #[derive(Default)]
 pub struct SyncState {
@@ -43,6 +46,9 @@ pub struct SyncState {
     /// Held by the job while it changes files in the vault, and by the window while it writes
     /// notes (SYNC-013).
     pub tree: TreeLock,
+    /// How long the window waits for the tree before it gives up and keeps the buffers dirty: none is the usual
+    /// [`TREE_WAIT`]; a test sets a zero wait instead of waiting for the clock (DEV-130).
+    pub(crate) tree_wait: Option<Duration>,
     /// The "could not wait for the sync" message was shown and nothing was saved since.
     pub(crate) tree_told: bool,
     /// When the last sync started (None = sync as soon as possible).
@@ -277,7 +283,7 @@ impl ShaleApp {
     /// merge is quick) up to 30 seconds for a running sync. None: the sync is still changing
     /// files; the caller writes nothing and the buffers stay dirty (SYNC-013).
     pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
-        let g = self.sync.tree.hold_for(Duration::from_secs(30));
+        let g = self.sync.tree.hold_for(self.sync.tree_wait.unwrap_or(TREE_WAIT));
         if g.is_some() {
             self.sync.tree_told = false;
         } else if !self.sync.tree_told {

@@ -2701,8 +2701,13 @@ impl ShaleApp {
     fn autosave(&mut self) {
         // never save into the middle of a git merge (SYNC-013): the lock is held for the saves,
         // and while the sync has it the buffers stay dirty and this frame saves nothing
+        // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
         let tree = self.sync.tree.clone();
-        let Some(_tree) = tree.try_hold() else { return };
+        let taken = match self.ctx.clone().filter(|_| self.autosave_due().is_some()) {
+            Some(ctx) => tree.try_hold_or_wake(move || ctx.request_repaint()),
+            None => tree.try_hold(),
+        };
+        let Some(_tree) = taken else { return };
         let (now, wait) = (crate::scheduler::now(), autosave_wait());
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
@@ -4733,6 +4738,8 @@ mod graph_left_out_tests;
 mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod tree_wake_tests;
 #[cfg(test)]
 mod rescan_tests;
 
