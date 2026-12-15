@@ -115,6 +115,8 @@ pub struct Swept {
     pub temp: usize,
     /// conflict copies of the device-local files
     pub conflicts: usize,
+    /// files and folders given back their name after a crash in the middle of a rename that only changed the letter case (DATA-013)
+    pub renames: usize,
 }
 
 /// Remove what crashes and sync clients left (NET-016), best effort. Only these are touched:
@@ -123,10 +125,13 @@ pub struct Swept {
 /// - a `*.sync-conflict-*` copy of `state.json`, and any conflict copy in the undo folder, in the
 ///   local state folder of the vault (in `.shale/` or outside, see [`local_dir`]).
 ///
+/// A file or folder that a crash left under a hidden `.shale-case-*` name (a rename that only changed the letter case) gets its old name
+/// back, and a `.shale-swap-*` file (what an exchange of the checked save put aside) is never touched: both may be the person's only copy.
+///
 /// Notes are never touched, and neither is a conflict copy of the settings or of the tag words:
 /// those hold the other device's change.
 pub fn sweep(root: &Path, now: SystemTime) -> Swept {
-    let mut out = Swept::default();
+    let mut out = Swept { renames: shale_fsio::recover_interrupted_renames(root), ..Swept::default() };
     sweep_temp(root, now, &mut out);
     let local = local_dir(root);
     let mut dirs = vec![root.join(".shale")];
@@ -187,6 +192,23 @@ mod tests {
     fn set_age(p: &Path, age: Duration) {
         let f = std::fs::File::options().write(true).open(p).unwrap();
         f.set_modified(SystemTime::now() - age).unwrap();
+    }
+
+    // spec: NET-016, DATA-013
+    #[test]
+    fn data_013_the_sweep_gives_a_stranded_case_rename_its_name_back_and_never_deletes_it_or_a_swapped_out_file() {
+        let root = tmp("stranded");
+        let stranded = root.join(format!("sub/{}1-2-plan.md", shale_fsio::CASE_PREFIX));
+        let swapped = root.join(format!("sub/{}1-3-4", shale_fsio::SWAP_PREFIX));
+        put(&stranded, "my plan");
+        put(&swapped, "theirs");
+        for p in [&stranded, &swapped] {
+            set_age(p, Duration::from_secs(60 * 24 * 3600));
+        }
+        let swept = sweep(&root, SystemTime::now());
+        assert_eq!((swept.temp, swept.renames), (0, 1));
+        assert_eq!(std::fs::read_to_string(root.join("sub/plan.md")).unwrap(), "my plan");
+        assert_eq!(std::fs::read_to_string(&swapped).unwrap(), "theirs", "a swapped-out file is never swept");
     }
 
     // spec: NET-016
@@ -309,7 +331,7 @@ mod tests {
             put(&root.join(n), "x");
         }
         let swept = sweep(&root, SystemTime::now());
-        assert_eq!(swept, Swept { temp: 2, conflicts: 2 });
+        assert_eq!(swept, Swept { temp: 2, conflicts: 2, renames: 0 });
         assert!(!old_tmp.exists() && !old_tmp_shale.exists());
         assert!(new_tmp.exists(), "a young temp file may belong to a running save");
         assert!(git_tmp.exists(), "nothing in .git is touched");
@@ -331,7 +353,7 @@ mod tests {
         put(&out.join("state.sync-conflict-20260101-000000-ABC.json"), "x");
         put(&out.join("undo/1.sync-conflict-20260101-000000-ABC.json"), "x");
         put(&out.join("state.json"), "{}");
-        assert_eq!(sweep(&root, SystemTime::now()), Swept { temp: 0, conflicts: 2 });
+        assert_eq!(sweep(&root, SystemTime::now()), Swept { temp: 0, conflicts: 2, renames: 0 });
         assert!(out.join("state.json").is_file());
     }
 }

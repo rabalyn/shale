@@ -323,20 +323,68 @@ fn differs_only_in_case(a: &str, b: &str) -> bool {
     a != b && a.to_lowercase() == b.to_lowercase()
 }
 
-/// `from` → a free temporary name in its folder → `to`. If the second step fails the first is
-/// undone.
+/// The start of the name a file or folder has for a moment during a rename that only changes the letter case (`<prefix><pid>-<n>-<its old
+/// name>`). The old name is part of the name, so that the next start can give it back ([`recover_interrupted_renames`]); and it is
+/// no `.shale-tmp-` name, so the sweep of old temporary files never deletes it: it is the person's note (#1398, DATA-013).
+pub const CASE_PREFIX: &str = ".shale-case-";
+
+/// The longest name (in bytes) the temporary name of a case-only rename may have: the limit of most file systems is 255.
+const MAX_NAME_BYTES: usize = 250;
+
+/// `from` → a free name that holds its old name ([`CASE_PREFIX`]) → `to`. If the second step fails the first is undone; if the process dies
+/// in between, the next start does it ([`recover_interrupted_renames`]).
 fn rename_through_temp_name(from: &Path, to: &Path) -> io::Result<()> {
     let dir = from.parent().unwrap_or(Path::new(""));
+    let old = from.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
     let tmp = (0..100)
-        .map(|_| dir.join(format!(".shale-tmp-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))))
+        .map(|_| {
+            let mut name = std::ffi::OsString::from(format!("{CASE_PREFIX}{}-{}-", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            name.push(old);
+            dir.join(name)
+        })
         .find(|t| fs::symlink_metadata(t).is_err())
         .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))?;
+    if tmp.file_name().is_some_and(|n| n.len() > MAX_NAME_BYTES) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the name is too long to change its letter case in two steps"));
+    }
     rename_noreplace_once(from, &tmp)?;
     rename_noreplace_once(&tmp, to).inspect_err(|_| {
         if !simulated_crash() {
             let _ = rename_noreplace_once(&tmp, from);
         }
     })
+}
+
+/// The name a file had before a case-only rename was interrupted: `rest` is the name without [`CASE_PREFIX`], `<pid>-<n>-<name>`.
+fn original_name(rest: &str) -> Option<&str> {
+    let mut parts = rest.splitn(3, '-');
+    let (pid, n, name) = (parts.next()?, parts.next()?, parts.next()?);
+    (pid.parse::<u32>().is_ok() && n.parse::<u64>().is_ok() && !name.is_empty()).then_some(name)
+}
+
+/// Finish what a crash left of a rename that only changed the letter case: a file or folder that still has the temporary name of
+/// [`CASE_PREFIX`] gets its old name back, when that name is free (the rename did not happen; the person did it again or the name is
+/// taken by another file: then it is left alone, with its hidden name, and nothing is ever deleted). Looks in `root` and below, except `.git`.
+/// The number of files and folders given back. Meant for the start of the program (NET-016).
+pub fn recover_interrupted_renames(root: &Path) -> usize {
+    let mut given_back = 0;
+    recover_in(root, &mut given_back);
+    given_back
+}
+
+fn recover_in(dir: &Path, given_back: &mut usize) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Some(old) = name.strip_prefix(CASE_PREFIX).and_then(original_name) {
+            if rename_noreplace_once(&e.path(), &dir.join(old)).is_ok() {
+                *given_back += 1;
+            }
+        } else if name != ".git" && e.file_type().is_ok_and(|t| t.is_dir()) {
+            recover_in(&e.path(), given_back);
+        }
+    }
 }
 
 /// The way without `renameat2` (a file system that has no "rename, never replace": some network and FUSE ones): a hard link fails if

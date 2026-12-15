@@ -356,3 +356,42 @@ fn names(d: &Path) -> Vec<String> {
     v.sort();
     v
 }
+
+// spec: DATA-013, DATA-016
+#[test]
+fn data_013_a_crash_between_the_two_renames_of_a_case_change_is_repaired_and_the_name_is_not_swept() {
+    let d = quiet_dir("case-crash");
+    let (from, to) = (d.join("plan.md"), d.join("Plan.md"));
+    fs::write(&from, b"my plan").unwrap();
+    // the process dies after the first rename
+    let armed = fault::arm(Step::Rename, 1, Fault::Crash);
+    assert!(rename_through_temp_name(&from, &to).is_err());
+    assert!(fault::crashed());
+    drop(armed);
+    let left = names(&d);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].starts_with(CASE_PREFIX), "{left:?}");
+    assert!(!left[0].starts_with(".shale-tmp-"), "the sweep of old temporary files would delete it");
+    assert!(left[0].ends_with("plan.md"), "the old name is part of the name: {left:?}");
+    // the next start gives the name back
+    assert_eq!(recover_interrupted_renames(&d), 1);
+    assert_eq!(names(&d), vec!["plan.md"]);
+    assert_eq!(fs::read(&from).unwrap(), b"my plan");
+}
+
+// spec: DATA-013, DATA-016
+#[test]
+fn data_013_a_case_change_that_fails_is_undone_at_once_and_a_taken_old_name_is_never_overwritten() {
+    let d = quiet_dir("case-undo");
+    let (from, to) = (d.join("plan.md"), d.join("Plan.md"));
+    fs::write(&from, b"my plan").unwrap();
+    let armed = fault::arm(Step::Rename, 1, Fault::Error);
+    assert!(rename_through_temp_name(&from, &to).is_err());
+    drop(armed);
+    assert_eq!(names(&d), vec!["plan.md"], "undone");
+    // a stranded file whose old name is taken again stays as it is
+    fs::write(d.join(format!("{CASE_PREFIX}1-2-plan.md")), b"stranded").unwrap();
+    assert_eq!(recover_interrupted_renames(&d), 0);
+    assert_eq!(fs::read(d.join(format!("{CASE_PREFIX}1-2-plan.md"))).unwrap(), b"stranded");
+    assert_eq!(fs::read(&from).unwrap(), b"my plan");
+}
