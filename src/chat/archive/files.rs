@@ -282,7 +282,7 @@ pub fn link(io: &mut dyn NoteIo, entry: &ChatAccountEntry, e: &EventItem, file: 
     let line = crate::media::link_for(file);
     let link_of = |id: &str| index.find(user, id).map(|f| notes::link_target(&f.0, id));
     let Some(new) = render::message(e, Some(&line), &render::Cx { link_of: &link_of }) else { return Ok(false) };
-    super::owned::edit(io, &path, &|text| notes::replace_message_owned(text, &new)).map_err(|err| format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(&path)))
+    super::owned::edit(io, &path, &|text| notes::replace_message_owned(text, &new)).map(super::owned::Edited::changed).map_err(|err| format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(&path)))
 }
 
 #[cfg(test)]

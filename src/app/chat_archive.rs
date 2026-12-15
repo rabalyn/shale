@@ -287,8 +287,14 @@ impl ShaleApp {
             for (account, events) in self.chat.archive.follow.take_answers() {
                 let (Some(entry), Some(vault)) = (self.cfg.chat_accounts.iter().find(|e| e.id == account).cloned(), self.vault.as_mut()) else { continue };
                 let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-                if let Err(e) = follow::apply(&mut io, &entry, &events) {
-                    self.toast(e);
+                match follow::apply(&mut io, &entry, &events) {
+                    Ok(written) => {
+                        let left = written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
+                        if left > 0 {
+                            self.toast(format!("{left} chat notes were left as they are: a newer Shale wrote their check line. Update Shale."));
+                        }
+                    }
+                    Err(e) => self.toast(e),
                 }
             }
         }
@@ -360,6 +366,7 @@ impl ShaleApp {
         };
         let mut told = vec![];
         let limit = files::limit_bytes(self.cfg.chat_archive_max_file_mb);
+        let mut left = 0usize;
         for chat in std::mem::take(&mut self.chat.archive.dirty) {
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == chat.account).cloned() else { continue };
             let Some(since) = consent::auto_since(&entry, &chat.room).filter(|_| consent::given(&entry)) else { continue };
@@ -370,6 +377,8 @@ impl ShaleApp {
             let room = Room { entry: &entry, room_id: &chat.room, room_name: &room_name, folder: &folder, since };
             match auto::sync_room(&mut io, &room, &events) {
                 Ok(written) => {
+                    // notes of a newer Shale are left as they are; that is said once, with their number, not for each note (OWN-003)
+                    left += written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
                     // one line for the notes of the days this round made (a new room has several)
                     let made: Vec<_> = written.iter().filter(|w| w.created).collect();
                     if let Some(first) = made.first() {
@@ -383,6 +392,9 @@ impl ShaleApp {
                 }
                 Err(e) => told.push(e),
             }
+        }
+        if left > 0 {
+            told.push(format!("{left} chat notes were left as they are: a newer Shale wrote their check line. Update Shale."));
         }
         for t in told {
             self.toast(t);

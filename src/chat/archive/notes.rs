@@ -110,7 +110,7 @@ pub fn replace_message(text: &str, new: &Msg) -> Option<String> {
 /// [`replace_message`], and whether the note is to be copied whole before the text is written (a message of unknown state is replaced, OWN-017).
 pub fn replace_message_owned(text: &str, new: &Msg) -> Option<(String, bool)> {
     let mut doc = transcript::parse(text);
-    if doc.foreign {
+    if doc.foreign.is_some() {
         return None;
     }
     let i = doc.msgs.iter().position(|m| m.anchor == new.anchor)?;
@@ -135,7 +135,9 @@ pub fn replace_message_owned(text: &str, new: &Msg) -> Option<(String, bool)> {
         }
         let (s, e) = span?;
         let end = s + text[s..e].trim_end().len();
-        return Some((format!("{}{}{}", &text[..s], legacy_block(new), &text[end..]), false));
+        // a note of the first version has no check line: the state of its messages is unknown, so the note is copied whole before a text that differs is written (OWN-017)
+        let done = format!("{}{}{}", &text[..s], legacy_block(new), &text[end..]);
+        return (done != text).then_some((done, true));
     }
     let sec = doc.msgs[i].sec;
     let copy = match owned::update(&mut doc, i, new) {
@@ -172,7 +174,7 @@ pub fn merge_owned(text: &str, msgs: &[Msg]) -> owned::Merged {
 /// already.
 pub fn set_nav(text: &str, nav: Option<String>) -> Option<String> {
     let mut doc = transcript::parse(text);
-    if doc.foreign || doc.nav == nav {
+    if doc.foreign.is_some() || doc.nav == nav {
         return None;
     }
     doc.nav = nav;
@@ -311,7 +313,7 @@ pub fn new_note(h: &Head, title: &str, events: &[&EventItem], msgs: &[Msg], nav:
     transcript::sort(&mut sorted);
     // what Shale wrote of each message is in the check line (OWN-003); a deleted message has no value
     let line = sorted.iter().filter(|m| m.body != render::DELETED).map(|m| Entry { id: m.anchor.clone(), value: crate::own::canon::value(&owned::hashed(m)) }).collect();
-    let doc = transcript::Doc { pre: format!("{}\n# {title}", front_matter(h, first, &ids)), msgs: sorted, nav, line, foreign: false };
+    let doc = transcript::Doc { pre: format!("{}\n# {title}", front_matter(h, first, &ids)), msgs: sorted, nav, line, foreign: None };
     refresh(&transcript::render(&doc, h.day.is_none()))
 }
 
@@ -531,6 +533,10 @@ mod tests {
         let changed = replace_message(&old, &new).unwrap();
         assert_eq!(changed, old.replace("first\n", "first, edited\n"), "only the message changed, in the first version's layout");
         assert!(!is_daily(&old));
+        // the state of its messages is unknown: the note is copied whole before a text that differs is written, and not when it is the same (OWN-017)
+        let (done, copy) = replace_message_owned(&old, &new).unwrap();
+        assert!(copy && done == changed);
+        assert_eq!(replace_message_owned(&done, &new), None, "the same text is no change and no copy");
     }
 
     // spec: CHAT-433

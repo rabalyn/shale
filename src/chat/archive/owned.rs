@@ -66,6 +66,11 @@ pub enum Update {
 /// replaced when the person did not touch it, and when they did the new version is written and theirs goes into a block below it (only what they added, when they
 /// only added below, OWN-026).
 pub fn update(doc: &mut Doc, i: usize, new: &Msg) -> Update {
+    // a deletion has one way in, `follow::redact_block`: it asks the person about what they wrote, removes the saved file and the other copies of the text, and
+    // queues the history. An update never deletes, never copies the note because of a deleted message and never stores a value for it (OWN-016).
+    if new.body == DELETED {
+        return Update::Same;
+    }
     let (old, s) = (doc.msgs[i].clone(), stored(doc, &doc.msgs[i].anchor));
     let text = hashed(&old);
     let cur = Current { body: &text, shown: Some(&old.body), heading: None, odd_heading: false };
@@ -118,7 +123,7 @@ pub struct Merged {
 pub fn merge(text: &str, msgs: &[Msg], by_day: bool) -> Merged {
     let mut doc = transcript::parse(text);
     let same = || Merged { text: text.to_string(), added: 0, changed: 0, copy: false };
-    if doc.foreign {
+    if doc.foreign.is_some() {
         return same();
     }
     let (mut added, mut changed) = (0, 0);
@@ -179,7 +184,8 @@ pub fn rewrite(doc: &mut Doc, i: usize, body: String) {
 pub fn delete(doc: &mut Doc, i: usize, keep: bool) -> bool {
     let (old, s) = (doc.msgs[i].clone(), stored(doc, &doc.msgs[i].anchor));
     let mut ask = !old.blocks.is_empty();
-    if keep && old.body != DELETED {
+    // (a note of a newer Shale: its values cannot be read, so what is the person's cannot be told from what is the sender's; the text of the message goes, OWN-027)
+    if keep && old.body != DELETED && doc.foreign.is_none() {
         let text = hashed(&old);
         let cur = Current { body: &text, shown: Some(&old.body), heading: None, odd_heading: false };
         let d = with_rules(|r| on_delete(s.as_deref(), &cur, &tombstone(&old), &old.blocks, r));
@@ -199,13 +205,33 @@ pub fn questions(text: &str) -> Vec<String> {
     transcript::parse(text).msgs.into_iter().filter(|m| m.body == DELETED && !m.blocks.is_empty()).map(|m| m.anchor).collect()
 }
 
+/// What [`edit`] did to the note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edited {
+    Changed,
+    Same,
+    /// The note's check line is of a newer Shale: nothing was written (OWN-003, OWN-027).
+    Foreign,
+}
+
+impl Edited {
+    pub fn changed(self) -> bool {
+        self == Edited::Changed
+    }
+}
+
 /// Change a note through `io`, copying it whole first when `f` says so (OWN-017, OWN-018): `f` gets the text of the note as it is read now, under the one write of
 /// `io.edit` (a note the window holds open is changed in its buffer), and returns the new text and whether the note is to be copied. The copy is written first, as
-/// `Name (conflict …).md`, and the same one is not made twice; the note is then replaced in one write.
-pub fn edit(io: &mut dyn NoteIo, rel: &Path, f: &dyn Fn(&str) -> Option<(String, bool)>) -> io::Result<bool> {
+/// `Name (conflict …).md`, and the same one is not made twice; the note is then replaced in one write. A note of a newer Shale is not changed at all: `f` is not asked.
+pub fn edit(io: &mut dyn NoteIo, rel: &Path, f: &dyn Fn(&str) -> Option<(String, bool)>) -> io::Result<Edited> {
     let root = io.vault().root.clone();
     let failed: Cell<Option<io::Error>> = Cell::new(None);
+    let foreign = Cell::new(false);
     let changed = io.edit(rel, &|text| {
+        if transcript::parse(text).foreign.is_some() {
+            foreign.set(true);
+            return None;
+        }
         let (new, copy) = f(text)?;
         if copy {
             if let Err(e) = crate::addons::layout_note::write::keep_copy(&root, &root.join(rel), text) {
@@ -215,7 +241,16 @@ pub fn edit(io: &mut dyn NoteIo, rel: &Path, f: &dyn Fn(&str) -> Option<(String,
         }
         Some(new)
     })?;
-    failed.take().map_or(Ok(changed), Err)
+    if let Some(e) = failed.take() {
+        return Err(e);
+    }
+    Ok(if foreign.get() {
+        Edited::Foreign
+    } else if changed {
+        Edited::Changed
+    } else {
+        Edited::Same
+    })
 }
 
 #[cfg(test)]
@@ -231,7 +266,7 @@ mod tests {
     /// A note of one day as the archive writes it: its messages, and the line with what was written.
     fn note(msgs: &[Msg]) -> String {
         let line = msgs.iter().filter(|m| m.body != DELETED).map(|m| Entry { id: m.anchor.clone(), value: value(&hashed(m)) }).collect();
-        transcript::render(&Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs: msgs.to_vec(), nav: None, line, foreign: false }, false)
+        transcript::render(&Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs: msgs.to_vec(), nav: None, line, foreign: None }, false)
     }
 
     fn merge_day(text: &str, msgs: &[Msg]) -> Merged {
@@ -368,6 +403,54 @@ mod tests {
         assert!(m.text.contains("\\#### 09:12 · Pasted") && m.text.contains("more"), "{}", m.text);
         let again = merge_day(&m.text, &[msg(3, "2026-11-27 09:20", "ada", "bye, changed")]);
         assert_eq!(again.text, m.text);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_an_update_with_a_deleted_message_never_copies_never_deletes_and_stores_no_value() {
+        let t = note(&three());
+        let before = crate::own::line::take(&t, &|l| anchor_of_line(l).is_some()).text;
+        let gone = msg(1, "2026-11-27 09:00", "ada", DELETED);
+        // a note without a line: the sync of a room would copy the whole note, with the deleted text in it, and keep it in a block
+        let m = merge_day(&before, std::slice::from_ref(&gone));
+        assert_eq!((m.text.as_str(), m.copy, m.changed), (before.as_str(), false, 0));
+        // a note with a line, the message edited: the deletion is not this function's, the note is as it was
+        let edited = t.replace("hello", "hello, I added");
+        let m = merge_day(&edited, std::slice::from_ref(&gone));
+        assert_eq!((m.text.as_str(), m.copy), (edited.as_str(), false));
+        // a deleted message that the note does not have is put in as it is, with no value
+        let m = merge_day(&t, &[msg(7, "2026-11-27 09:40", "cy", DELETED)]);
+        assert!(m.added == 1 && !m.text.contains("m-0000000000000007="), "{}", m.text);
+    }
+
+    // spec: OWN-027
+    #[test]
+    fn own_027_a_deletion_leaves_the_line_of_a_newer_shale_whole_and_last_whichever_message_it_is() {
+        let words = ["hello", "world", "bye"];
+        let n = note(&three()).replace("shale: check 1 ", "shale: check 2 ");
+        let line = n.lines().find(|l| l.contains("shale: check")).unwrap().to_string();
+        for i in 0..3 {
+            let mut d = transcript::parse(&n);
+            assert!(d.foreign.is_some() && d.msgs.len() == 3);
+            delete(&mut d, i, true);
+            let t = transcript::render(&d, false);
+            assert_eq!(t.trim_end().lines().last(), Some(line.as_str()), "{t}");
+            assert!(!t.contains(words[i]) && t.matches("^m-").count() == 3, "{t}");
+            // and the note reads back the same
+            assert_eq!(transcript::render(&transcript::parse(&t), false), t);
+        }
+        // the only message
+        let one = note(&three()[..1]).replace("shale: check 1 ", "shale: check 2 ");
+        let mut d = transcript::parse(&one);
+        delete(&mut d, 0, true);
+        let t = transcript::render(&d, false);
+        assert!(t.trim_end().ends_with("sha256-64 m-0000000000000001=") || t.lines().any(|l| l.starts_with("<!-- shale: check 2 ")), "{t}");
+        assert!(!t.contains("hello") && t.contains("^m-0000000000000001"), "{t}");
+        // a foreign line that sits in the middle of the text is kept whole and goes last
+        let mid = n.replace(&line, "").trim_end().to_string() + "\n\n" + &line + "\ntyped below\n";
+        let d = transcript::parse(&mid);
+        assert_eq!(d.foreign.as_deref(), Some(line.as_str()));
+        assert!(transcript::render(&d, false).contains("typed below"));
     }
 
     // spec: OWN-024

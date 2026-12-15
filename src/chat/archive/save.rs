@@ -192,8 +192,10 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
         let Some(line) = keep_file(io, job, e, path, &mut out) else { continue };
         let link = links(&no_batch);
         let Some(new) = render::message(e, Some(&line), &render::Cx { link_of: &link }) else { continue };
-        if let Err(err) = owned::edit(io, path, &|text| notes::replace_message_owned(text, &new)) {
-            out.problems.push(format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(path)));
+        match owned::edit(io, path, &|text| notes::replace_message_owned(text, &new)) {
+            Ok(owned::Edited::Foreign) => out.problems.push(format!("{} was written by a newer Shale and is left as it is: update Shale", crate::vault::rel_to_string(path))),
+            Err(err) => out.problems.push(format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(path))),
+            Ok(_) => {}
         }
     }
     let want = if job.scope == Scope::Thread { Kind::Thread } else { Kind::Messages };
@@ -221,13 +223,17 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
     match holder {
         Some(path) => {
             let (plain, msgs) = (&plain, &msgs);
-            owned::edit(io, &path, &|text| {
+            super::follow::delete_first(io, &path, &events).map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&path)))?;
+            let did = owned::edit(io, &path, &|text| {
                 let have = notes::anchors(text);
                 let added: Vec<(&str, &str)> = msgs.iter().filter(|(m, _)| !have.contains(&m.anchor)).map(|(m, id)| (id.as_str(), m.stamp.as_str())).collect();
                 let m = notes::merge_owned(text, plain);
                 Some((notes::refresh(&notes::note_events(&m.text, &added)), m.copy))
             })
             .map_err(|e| format!("Could not change {}: {e}", crate::vault::rel_to_string(&path)))?;
+            if did == owned::Edited::Foreign {
+                return Err(format!("{} was written by a newer Shale: nothing was saved. Update Shale.", crate::vault::rel_to_string(&path)));
+            }
             out.note = Some(path);
         }
         None => {

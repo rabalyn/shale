@@ -75,6 +75,8 @@ pub struct ArchiveState {
     pub pending: Vec<Pending>,
     /// rooms whose timeline changed since the automatic archive looked
     pub dirty: HashSet<ChatRef>,
+    /// the notes of a newer Shale that the person was told about: they are left as they are and said once (OWN-003)
+    pub left_alone: HashSet<PathBuf>,
     /// the last note that was written: its path and what was said
     pub saved: Option<(PathBuf, String)>,
     /// what is typed in the consent fields of the settings, by account

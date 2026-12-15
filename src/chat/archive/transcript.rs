@@ -37,8 +37,9 @@ pub struct Doc {
     pub nav: Option<String>,
     /// the check values of the note's line (OWN-003): what Shale wrote for each message, written last again by [`render`]; empty for a note without one
     pub line: Vec<Entry>,
-    /// the note's line is of a format this Shale does not know: nothing may be written into the note (OWN-003)
-    pub foreign: bool,
+    /// the note's line is of a format this Shale does not know (a newer Shale wrote it): nothing may be written into the note, and the line is kept whole and written last
+    /// again, where it stood is no matter (OWN-003, OWN-027)
+    pub foreign: Option<String>,
 }
 
 /// The date of a day heading (`## 2026-11-20 Fri`), when the line is one.
@@ -258,12 +259,26 @@ fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut H
 pub fn parse(text: &str) -> Doc {
     // the note's check line is last, or where the person's typing left it (OWN-003); a message never contains it
     let taken = line::take(text, &|l| anchor_of_line(l).is_some());
-    let foreign = taken.state == State::Foreign;
+    let mut foreign = None;
+    let without_foreign: String;
+    let is_foreign = taken.state == State::Foreign;
     let entries = match taken.state {
         State::Entries(e) => e,
         _ => vec![],
     };
-    let text = taken.text.as_str();
+    let text = if is_foreign {
+        let lines: Vec<&str> = taken.text.split('\n').collect();
+        match lines.iter().rposition(|l| line::is_shaped(l)) {
+            Some(i) => {
+                foreign = Some(lines[i].to_string());
+                without_foreign = lines.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
+                without_foreign.as_str()
+            }
+            None => taken.text.as_str(),
+        }
+    } else {
+        taken.text.as_str()
+    };
     let first_day = super::notes::front_value(text, "date").and_then(|d| d.get(..10).map(String::from)).filter(|d| t::parse_ymd(d).is_some()).unwrap_or_else(|| "0000-00-00".into());
     // the line to the neighbours at the bottom is no part of the last message
     let (main, mut nav) = match text.trim_end().rsplit_once('\n') {
@@ -360,6 +375,15 @@ fn unique(time: &str, name: &str, used: &mut HashSet<String>) -> String {
 /// The text of a note from its parts. `by_day`: a heading before the first message of each day (a
 /// note that is not of one day: a saved range, a thread).
 pub fn render(doc: &Doc, by_day: bool) -> String {
+    let out = render_messages(doc, by_day);
+    match &doc.foreign {
+        // the line of a newer Shale, whole and last (OWN-027)
+        Some(line) => format!("{}\n\n{line}\n", out.trim_end_matches('\n')),
+        None => out,
+    }
+}
+
+fn render_messages(doc: &Doc, by_day: bool) -> String {
     let mut out = match (&doc.nav, doc.pre.lines().position(|l| l.starts_with("# "))) {
         (Some(nav), Some(i)) => {
             let mut lines: Vec<&str> = doc.pre.lines().collect();
@@ -432,7 +456,7 @@ mod tests {
     }
 
     fn doc(msgs: Vec<Msg>) -> Doc {
-        Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs, nav: None, line: vec![], foreign: false }
+        Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs, nav: None, line: vec![], foreign: None }
     }
 
     /// The lines of a note that start a message, or a group.

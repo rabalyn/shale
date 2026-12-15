@@ -231,10 +231,16 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
     for e in events.iter().filter(|e| !matches!(e.content, Content::Undecryptable(_) | Content::State(_))) {
         let Some((rel, Kind::Archive)) = index.find(&entry.user_id, &e.event_id).cloned() else { continue };
         let did = if matches!(e.content, Content::Redacted) { redact_block(io, &rel, &e.event_id) } else { rewrite_block(io, &rel, e) };
-        if did.map_err(|err| format!("Could not change {}: {err}", crate::vault::rel_to_string(&rel)))? {
+        let changed = did.map_err(|err| format!("Could not change {}: {err}", crate::vault::rel_to_string(&rel)))?;
+        // a note of a newer Shale: a deletion took the text out of it (OWN-027) and the rest was left, which the person is told (OWN-003)
+        let left = super::save::text_of(&*io, &rel).is_some_and(|t| transcript::parse(&t).foreign.is_some());
+        if changed || left {
             match written.iter_mut().find(|w| w.path == rel) {
-                Some(w) => w.changed += 1,
-                None => written.push(Written { path: rel, created: false, added: 0, changed: 1 }),
+                Some(w) => {
+                    w.changed += usize::from(changed);
+                    w.left |= left;
+                }
+                None => written.push(Written { path: rel, created: false, added: 0, changed: usize::from(changed), left }),
             }
         }
     }
@@ -255,6 +261,21 @@ fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<b
         let done = notes::track_undecrypted(changed.as_deref().unwrap_or(text), &[(e.event_id.as_str(), false)]);
         (done != text).then_some((done, copy))
     })
+    .map(super::owned::Edited::changed)
+}
+
+/// The messages of `events` that are deleted at the source and that the note `rel` holds as they were: each goes through [`redact_block`], the one way a deletion goes
+/// (CHAT-440, CHAT-444, OWN-016), in a write of its own. The sync of a room, a save and every other update of a note do this **before** they write the messages, so that
+/// the text of a deleted message is in no copy of the note that another message makes necessary.
+pub fn delete_first(io: &mut dyn NoteIo, rel: &Path, events: &[&EventItem]) -> io::Result<()> {
+    for e in events.iter().filter(|e| matches!(e.content, Content::Redacted)) {
+        let id = anchor(&e.event_id);
+        let Some(text) = super::save::text_of(&*io, rel) else { return Ok(()) };
+        if transcript::parse(&text).msgs.iter().any(|m| m.anchor == id && m.body != render::DELETED) {
+            redact_block(io, rel, &e.event_id)?;
+        }
+    }
+    Ok(())
 }
 
 /// **The one place where an archived event turns out to be deleted** (CHAT-440, CHAT-444): its block becomes "Message
@@ -525,7 +546,7 @@ mod tests {
             m.edited = true;
         }
         let w = apply(&mut v, &entry, std::slice::from_ref(&edited)).unwrap();
-        assert_eq!(w, [Written { path: note.clone(), created: false, added: 0, changed: 1 }]);
+        assert_eq!(w, [Written { path: note.clone(), created: false, added: 0, changed: 1, left: false }]);
         let t = text(&v, &note);
         assert!(t.contains("Edited: yes, after lunch. *(edited)*") && t.contains(&quote), "{t}");
         assert_eq!(notes::anchors(&t), notes::anchors(&before), "in place: the same messages in the same order");
