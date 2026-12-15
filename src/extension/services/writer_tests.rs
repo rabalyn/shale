@@ -377,9 +377,9 @@ fn ext_099_a_note_whose_front_matter_the_person_removed_is_left_as_it_is_and_the
     assert_eq!(std::fs::read_to_string(dir.join(old)).unwrap(), "My own words, no front matter.\n", "what the person wrote stays as it is");
 }
 
-// spec: EXT-057, EXT-098
+// spec: EXT-057, OWN-009, OWN-026
 #[test]
-fn ext_057_a_whole_note_the_person_edited_is_kept_as_a_copy_before_it_is_replaced_and_waits_for_a_held_lock() {
+fn ext_057_a_whole_note_the_person_added_to_gets_the_new_version_and_their_text_in_a_block_and_waits_for_a_held_lock() {
     let (mut v, dir) = vault("whole-edit");
     let tree = TreeLock::default();
     let propose = Propose::new("zammad", "Zammad").unwrap();
@@ -399,9 +399,17 @@ fn ext_057_a_whole_note_the_person_edited_is_kept_as_a_copy_before_it_is_replace
     drop(held);
     let out = propose.apply(&mut v, "addons");
     assert!(matches!(&out[..], [Outcome::Written { replaced: true, .. }]), "{out:?}");
-    assert!(std::fs::read_to_string(dir.join(&path)).unwrap().contains("second"));
-    let copy = std::fs::read_dir(dir.join(path.parent().unwrap())).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains("(conflict ")).expect("the person's version is kept as a copy");
-    assert_eq!(std::fs::read_to_string(copy.path()).unwrap(), typed);
+    let t = std::fs::read_to_string(dir.join(&path)).unwrap();
+    assert!(t.contains("second") && !t.contains("first") && t.contains("<!-- shale: mine -->\nTyped by the person.\n<!-- /shale: mine -->"), "{t}");
+    let copies = std::fs::read_dir(dir.join(path.parent().unwrap())).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("(conflict ")).count();
+    assert_eq!(copies, 0, "a note whose line is known is not copied whole");
+    // the note moved and renamed by the person is found again by what it says of itself, and updated where it is
+    let moved = path.parent().unwrap().join("Moved by me.md");
+    std::fs::rename(dir.join(&path), dir.join(&moved)).unwrap();
+    propose.propose(&whole("third")).unwrap();
+    let out = propose.apply(&mut v, "addons");
+    assert!(matches!(&out[..], [Outcome::Written { replaced: true, path: p, .. }] if *p == moved), "{out:?}");
+    assert!(std::fs::read_to_string(dir.join(&moved)).unwrap().contains("third"));
 }
 
 // spec: ADDON-028, ADDON-023

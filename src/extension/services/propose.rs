@@ -33,7 +33,6 @@ use crate::addons::layout_note::write::Change;
 use crate::addons::layout_note::{check as layout_check, find, link, Families};
 use crate::addons::path::{addon_path, check_relative};
 use crate::git::{TreeGuard, TreeLock};
-use crate::import::{self, Item, Options, Source};
 use crate::vault::Vault;
 use serde_json::Value;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS};
@@ -166,12 +165,12 @@ fn invalid(why: impl Into<String>) -> RpcError {
 }
 
 /// `a-z`, digits, `-` and `_` only, so a tag never breaks the front matter.
-fn clean_tag(tag: &str) -> String {
+pub(super) fn clean_tag(tag: &str) -> String {
     tag.trim().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect::<String>().trim_matches('-').to_string()
 }
 
 /// `YYYY-MM-DD` of the UTC instant `utc` (seconds), in this computer's time zone.
-fn day_text(utc: i64) -> String {
+pub(super) fn day_text(utc: i64) -> String {
     let (days, _) = crate::time::utc_to_local(utc);
     let (y, m, d) = crate::time::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
@@ -583,38 +582,8 @@ impl Propose {
         }
         let utc = p.time.map(|ms| ms.div_euclid(1000)).unwrap_or_else(crate::time::now);
         let notes = layout::notes_dir(&source, free, layout::month_of(utc)).map_err(|r| format!("{setting}: {r}"))?;
-        let tags: Vec<String> = p.tags.iter().map(|t| clean_tag(t)).filter(|t| !t.is_empty()).collect();
-        let front = import::front(&[("imported", day_text(crate::time::now())), ("source", import::yaml(&self.extension)), ("source_id", import::yaml(&p.id))], &tags);
-        let text = format!("{front}\n# {}\n\n{}\n", p.title.trim(), p.text.trim_end());
-        // the person may have deleted it: then it is written as a new note
-        if let Some((rel, mine)) = known.filter(|(rel, _)| root.join(rel).is_file()) {
-            // a note that is not what the host left in it was edited: the person's version is kept as a copy first (EXT-098, #1377)
-            let note = root.join(&rel);
-            let mut kept = Ok(());
-            let edited = vault.edit_note(&rel, |old| {
-                if crate::digest::sha256_hex(old.as_bytes()) != mine {
-                    kept = crate::addons::layout_note::write::keep_copy(&root, &note, old);
-                }
-                kept.is_ok().then(|| text.clone())
-            });
-            return match (kept, edited) {
-                (Err(why), _) => Err(why),
-                (Ok(()), Ok(_)) => Ok((rel, true, crate::digest::sha256_hex(text.as_bytes()))),
-                (Ok(()), Err(e)) => Err(format!("could not replace the note: {e}")),
-            };
-        }
-        let title = import::safe_title(&format!("{} {}", day_text(utc), p.title.trim()));
-        let item = Item { source: Source::Markdown { name: format!("{title}.md"), text, lift: false }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None };
-        let options = Options { folder: notes, addons_folder: addons_folder.to_string(), ..Default::default() };
-        let done = import::import(vault, &[item], &options);
-        match done.notes.into_iter().next() {
-            Some(path) => {
-                // what the import left on disk is what the next proposal compares with (the import may add properties of its own)
-                let on_disk = crate::fsutil::read_to_string(root.join(&path)).map(|t| crate::digest::sha256_hex(t.as_bytes())).unwrap_or_default();
-                Ok((path, false, on_disk))
-            }
-            None => Err(done.errors.join("; ")),
-        }
+        // the note: found again by what it says of itself, merged by the rule of the person's own text (OWN-001), written under the one write of the vault (`whole_write`)
+        super::whole_write::write(vault, super::whole_write::Job { root: &root, source: &source, notes, addons_folder, extension: &self.extension, p, utc, known })
     }
 }
 

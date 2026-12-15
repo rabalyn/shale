@@ -20,9 +20,14 @@ const CALLERS: [(&str, usize, &str, &str); 12] = [
     ("src/app/person_link.rs", 1, "person", "a person note the person made from a link (PPL-023)"),
     ("src/app/person_note.rs", 1, "person", "a note the person moved into an address book becomes a person note (PPL-024)"),
     ("src/chat/archive/mod.rs", 1, "rule", "the vault as the archive's NoteIo in the tests"),
-    ("src/extension/services/propose.rs", 1, "lane", "the whole-note proposals of add-ons (EXT-057): lane 4 of #1396"),
+    ("src/extension/services/whole_write.rs", 1, "rule", "the whole-note proposals of add-ons (EXT-057): the text is merged by `whole::merge`, the three ways of OWN-009, the copy first (OWN-017)"),
     ("src/import.rs", 3, "lane", "a mail, event, post or clip imported again (ADDON-012) and the thread links of a mail: lane 5 of #1396 and the host rewrites (OWN-013)"),
 ];
+
+/// The same for `Vault::write_note`, the save of a note the person edits in the window (`write_atomic_in` is the one function that all of these and many files that are no notes
+/// end in: it is not scanned).
+const WRITERS: [(&str, usize, &str, &str); 2] =
+    [("src/app.rs", 3, "person", "the save of a note that is open in a tab (DATA-003 keeps what was changed outside)"), ("src/app/boards.rs", 1, "person", "a card dragged on a board that is open in a tab")];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -52,22 +57,28 @@ fn code_of(text: &str) -> &str {
     text
 }
 
-// spec: OWN-023
-#[test]
-fn own_023_every_caller_of_edit_note_is_classified() {
+fn scan(pattern: &str) -> Vec<(String, usize)> {
     let mut files = vec![];
     sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
     let mut found: Vec<(String, usize)> = vec![];
     for f in files {
         let text = fs::read_to_string(&f).unwrap();
-        let n = code_of(&text).matches(".edit_note(").count();
+        let n = code_of(&text).matches(pattern).count();
         if n > 0 {
             let rel = f.strip_prefix(env!("CARGO_MANIFEST_DIR")).unwrap().to_string_lossy().replace('\\', "/");
             found.push((rel.trim_start_matches('/').to_string(), n));
         }
     }
     found.sort();
-    let listed: Vec<(String, usize)> = CALLERS.iter().map(|c| (c.0.to_string(), c.1)).collect();
-    assert_eq!(found, listed, "a caller of `edit_note` that is not in the table of tests/own_callers.rs (or one that went): classify it, with the reason (OWN-023)");
-    assert!(CALLERS.iter().all(|c| ["person", "rule", "host-rewrite", "lane"].contains(&c.2) && !c.3.is_empty()));
+    found
+}
+
+// spec: OWN-023
+#[test]
+fn own_023_every_caller_of_edit_note_and_write_note_is_classified() {
+    for (pattern, table) in [(".edit_note(", &CALLERS[..]), (".write_note(", &WRITERS[..])] {
+        let listed: Vec<(String, usize)> = table.iter().map(|c| (c.0.to_string(), c.1)).collect();
+        assert_eq!(scan(pattern), listed, "a caller of `{pattern}` that is not in the table of tests/own_callers.rs (or one that went): classify it, with the reason (OWN-023)");
+        assert!(table.iter().all(|c| ["person", "rule", "host-rewrite", "lane"].contains(&c.2) && !c.3.is_empty()));
+    }
 }

@@ -39,6 +39,8 @@ pub mod state;
 pub mod tasks;
 pub mod usage;
 pub mod vault;
+pub mod whole;
+pub mod whole_write;
 pub mod writer;
 
 #[cfg(test)]
