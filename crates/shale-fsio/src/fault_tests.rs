@@ -395,3 +395,56 @@ fn data_013_a_case_change_that_fails_is_undone_at_once_and_a_taken_old_name_is_n
     assert_eq!(fs::read(d.join(format!("{CASE_PREFIX}1-2-plan.md"))).unwrap(), b"stranded");
     assert_eq!(fs::read(&from).unwrap(), b"my plan");
 }
+
+/// The permission bits of a file.
+#[cfg(unix)]
+fn mode_of(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+// spec: DATA-004, DATA-016
+#[cfg(unix)]
+#[test]
+fn data_004_a_temporary_file_is_owner_only_until_it_is_complete_and_gets_the_usual_mode_then() {
+    let d = quiet_dir("temp-mode");
+    fs::write(d.join("like-fs-write"), b"x").unwrap();
+    let usual = mode_of(&d.join("like-fs-write"));
+    let seen = Rc::new(Cell::new(0u32));
+    let seen2 = seen.clone();
+    let tmp_path = d.join("note.md");
+    create_new_scratch_with(&tmp_path, |f| {
+        use std::os::unix::fs::PermissionsExt;
+        seen2.set(f.metadata().unwrap().permissions().mode() & 0o777);
+        f.write_all(b"text")
+    })
+    .unwrap();
+    assert_eq!(seen.get(), 0o600, "while it is written nobody else can read it");
+    assert_eq!(mode_of(&tmp_path), usual, "complete: the mode a new file gets");
+}
+
+// spec: DATA-004, SEC-049, DATA-016
+#[cfg(unix)]
+#[test]
+fn data_004_a_crash_before_the_mode_is_set_leaves_a_temporary_file_that_others_cannot_read_and_a_copy_is_private_as_its_source() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = quiet_dir("temp-mode-crash");
+    let armed = fault::arm(Step::SetMode, 0, Fault::Crash);
+    assert!(write_atomic(&d.join("n.md"), b"secret text").is_err());
+    drop(armed);
+    let left = names(&d);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].starts_with(".shale-tmp-"));
+    assert_eq!(mode_of(&d.join(&left[0])), 0o600);
+    // a copy of a private file: the mode is the source's from the moment the copy has its name
+    let src = d.join("private.txt");
+    fs::write(&src, b"private").unwrap();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o600)).unwrap();
+    copy_new(&src, &d.join("copy.txt")).unwrap();
+    assert_eq!(mode_of(&d.join("copy.txt")), 0o600);
+    // and when setting the mode fails there is no copy at all
+    let armed = fault::arm(Step::SetMode, 0, Fault::Error);
+    assert!(copy_new(&src, &d.join("copy2.txt")).is_err());
+    drop(armed);
+    assert!(!d.join("copy2.txt").exists());
+}

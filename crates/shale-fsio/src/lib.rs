@@ -118,7 +118,7 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Create `path` with `bytes`; fails with `AlreadyExists` if something is there already.
 /// The file appears complete or not at all, and an existing file is never clobbered.
 pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_new_with(path, Perms::Normal, true, |f| f.write_all(bytes))
+    create_new_with(path, Perms::Normal, true, None, |f| f.write_all(bytes))
 }
 
 /// [`create_new`] for a file of a run's own scratch or output folder (the folder of a compile, an import or a spool: it belongs to one run and
@@ -126,18 +126,18 @@ pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// synced to disk, which would cost a flush for every file of a run that is simply started again when it is interrupted. Never for a file of
 /// the person.
 pub fn create_new_scratch(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_new_with(path, Perms::Normal, false, |f| f.write_all(bytes))
+    create_new_with(path, Perms::Normal, false, None, |f| f.write_all(bytes))
 }
 
 /// [`create_new_scratch`] for content that is made while it is written (a copy that is hashed on the way): `fill` writes it into the
 /// temporary file, and an error of `fill` leaves no file. The error names `path`.
 pub fn create_new_scratch_with(path: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    create_new_with(path, Perms::Normal, false, fill)
+    create_new_with(path, Perms::Normal, false, None, fill)
 }
 
 /// [`create_new`] for a file only the owner may read (mode 0600, SEC-048): saved chats, for one.
 pub fn create_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_new_with(path, Perms::Private, true, |f| f.write_all(bytes))
+    create_new_with(path, Perms::Private, true, None, |f| f.write_all(bytes))
 }
 
 /// Copy the file `src` to `dest`, which must not exist (`AlreadyExists` otherwise). Atomic like
@@ -155,16 +155,17 @@ pub fn copy_new_scratch(src: &Path, dest: &Path) -> io::Result<()> {
 
 fn copy_new_with(src: &Path, dest: &Path, durable: bool) -> io::Result<()> {
     let mut from = File::open(src).map_err(|e| named(src, e))?;
-    create_new_with(dest, Perms::Normal, durable, |f| io::copy(&mut from, f).map(|_| ()))?;
+    // the mode of the copy is known before a byte is written: the temporary file is owner-only and gets it when it is complete, so a copy
+    // of a private file is never readable by others, not even for a moment (#1398)
     #[cfg(unix)]
-    {
+    let keep = {
         use std::os::unix::fs::PermissionsExt;
-        // best effort: the content is safely in place, a failure here is not worth an error
-        if let (Ok(from_meta), Ok(made)) = (from.metadata(), fs::metadata(dest)) {
-            let _ = fs::set_permissions(dest, fs::Permissions::from_mode(copied_mode(from_meta.permissions().mode(), made.permissions().mode())));
-        }
-    }
-    Ok(())
+        let src_mode = from.metadata().map_err(|e| named(src, e))?.permissions().mode();
+        Some(fs::Permissions::from_mode(copied_mode(src_mode, new_file_mode(dir_of(dest)))))
+    };
+    #[cfg(not(unix))]
+    let keep: Option<fs::Permissions> = None;
+    create_new_with(dest, Perms::Normal, durable, keep.as_ref(), |f| io::copy(&mut from, f).map(|_| ()))
 }
 
 /// The mode of a copy: the owner, group and other bits of `src`, without setuid, setgid, sticky and
@@ -615,7 +616,8 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            o.mode(if perms == Perms::Private { PRIVATE_MODE } else { DEFAULT_MODE });
+            // every temporary file starts owner-only and is widened to what it should be only when it is complete (DATA-004, #1398)
+            o.mode(PRIVATE_MODE);
         }
         match o.open(&tmp) {
             // Windows: still empty, so nothing is readable before the access list is owner-only (DATA-014)
@@ -636,6 +638,44 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
     Err(named(target, io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name")))
 }
 
+/// The folder a path is in; `.` for a bare file name.
+#[cfg(unix)]
+fn dir_of(p: &Path) -> &Path {
+    match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    }
+}
+
+/// The permission bits a new file gets from the system (`0666` minus the umask, what `fs::write` gives), found out by making a file in `dir`
+/// once and looking at it: the umask of a process cannot be read without changing it, and changing it is not safe with other threads. A
+/// temporary file is made owner-only and widened to this when it is complete. When the file cannot be made the answer is `0600`, the
+/// safe side, and it is tried again next time.
+#[cfg(unix)]
+fn new_file_mode(dir: &Path) -> u32 {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    static KNOWN: AtomicU64 = AtomicU64::new(u64::MAX);
+    let known = KNOWN.load(Ordering::Relaxed);
+    if known != u64::MAX {
+        return known as u32;
+    }
+    let probe = || -> io::Result<u32> {
+        let name = hidden_name(dir, ".shale-tmp-umask-")?;
+        let f = OpenOptions::new().write(true).create_new(true).mode(DEFAULT_MODE).open(&name)?;
+        let mode = f.metadata().map(|m| m.permissions().mode() & 0o777);
+        drop(f);
+        cleanup_remove(&name);
+        mode
+    };
+    match probe() {
+        Ok(mode) => {
+            KNOWN.store(u64::from(mode), Ordering::Relaxed);
+            mode
+        }
+        Err(_) => PRIVATE_MODE,
+    }
+}
+
 /// Write a temporary file with `fill`, and make it durable (data synced) with the right permissions.
 fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, durable: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
     let (mut f, tmp) = make_temp(target, perms)?;
@@ -652,12 +692,13 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, durab
     hit!(SetMode).map_err(|e| named(target, e))?;
     #[cfg(unix)]
     {
-        if perms == Perms::Private {
-            use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(fs::Permissions::from_mode(PRIVATE_MODE)).map_err(|e| named(target, e))?;
-        } else if let Some(p) = keep {
-            f.set_permissions(p.clone()).map_err(|e| named(target, e))?;
-        }
+        use std::os::unix::fs::PermissionsExt;
+        let want = match (perms, keep) {
+            (Perms::Private, _) => fs::Permissions::from_mode(PRIVATE_MODE),
+            (_, Some(p)) => p.clone(),
+            (_, None) => fs::Permissions::from_mode(new_file_mode(dir_of(target))),
+        };
+        f.set_permissions(want).map_err(|e| named(target, e))?;
     }
     #[cfg(not(unix))]
     let _ = keep;
@@ -953,11 +994,11 @@ fn exchange_files(_: &Path, _: &Path) -> Option<io::Result<PathBuf>> {
     None
 }
 
-fn create_new_with(path: &Path, perms: Perms, durable: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn create_new_with(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::Permissions>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, "the file exists")));
     }
-    let (_guard, tmp) = write_temp(path, perms, None, durable, fill)?;
+    let (_guard, tmp) = write_temp(path, perms, keep, durable, fill)?;
     // the guard removes the temporary name whether the move worked (it is gone then) or not
     rename_noreplace(&tmp, path).map_err(|e| named(path, e))?;
     if durable {
