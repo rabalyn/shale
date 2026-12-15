@@ -74,13 +74,43 @@ fn zam_010_a_state_file_of_the_first_format_is_still_read_and_removed_with_exact
     let mut s = AccountState::default();
     s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 5, ..QueryState::default() });
     s.save(&old).unwrap();
-    let path = path_for_run(dir.path(), "Work", "9f2c4a1b07");
+    let path = path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap();
     assert_eq!(path, path_of(dir.path(), "Work", "9f2c4a1b07"));
     assert!(AccountState::load(&path).queries == s.queries, "read from the old file and kept under the new name");
-    assert_eq!(path_for_run(dir.path(), "Work", "9f2c4a1b07"), path, "a second run uses the new file");
+    assert_eq!(path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap(), path, "a second run uses the new file");
     assert!(is_state_of("Work-9f2c4a1b07.json", "Work") && !is_state_of("Work-9f2c4a1b07.json", "Wor"));
     assert!(is_state_of("Work-9f2c4a1b07.retired.json", "Work"));
     assert!(!is_state_of("Work-x-0123456789.json", "Work") && !is_state_of("Work-0123456789.json.bak", "Work") && !is_state_of("accounts.json", "accounts"));
+}
+
+// spec: ZAM-010, #1394
+#[test]
+fn zam_010_an_old_state_file_that_is_damaged_or_cannot_be_read_stops_the_run_and_nothing_is_written_or_moved() {
+    let dir = test_dir::TestDir::new("zammad-state-old-damaged");
+    let new = path_of(dir.path(), "Work", "9f2c4a1b07");
+    let old = dir.path().join("Work-9f2c4a1b07.json");
+    // a damaged old file: it is not taken for an empty state, the new file is not made, the old one is as it was
+    std::fs::write(&old, b"{ not json").unwrap();
+    let why = path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap_err();
+    assert!(why.contains("damaged") && why.contains("left as it is"), "{why}");
+    assert!(std::fs::symlink_metadata(&new).is_err(), "nothing was written");
+    assert_eq!(std::fs::read(&old).unwrap(), b"{ not json".to_vec(), "the old file is left as it is");
+    // the same again: it stops again, it is not set aside by the second run
+    assert!(path_for_run(dir.path(), "Work", "9f2c4a1b07").is_err());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing was renamed or made: the old file is the only one");
+    // an old file that cannot be read (a folder where it should be: reading it fails and it is not a missing file)
+    std::fs::remove_file(&old).unwrap();
+    std::fs::create_dir_all(&old).unwrap();
+    let why = path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap_err();
+    assert!(why.contains("cannot be read") && why.contains("left as it is"), "{why}");
+    assert!(old.is_dir() && std::fs::symlink_metadata(&new).is_err());
+    // no old file and no new one: the new name, nothing written; a new file that is there is used without looking at the old one
+    std::fs::remove_dir_all(&old).unwrap();
+    assert_eq!(path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap(), new);
+    assert!(std::fs::symlink_metadata(&new).is_err());
+    std::fs::write(&old, b"{ not json").unwrap();
+    AccountState::default().save(&new).unwrap();
+    assert_eq!(path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap(), new, "a new file is used, a damaged old one does not matter");
 }
 
 // spec: ZAM-010, EXT-104
@@ -148,4 +178,45 @@ fn zam_048_the_people_of_the_tickets_are_saved_next_to_the_state_and_read_back()
     let back = PeopleStore::load(&path);
     assert_eq!((back.version, back.tickets["7"].clone()), (1, people));
     assert!(is_state_of(path.file_name().unwrap().to_str().unwrap(), "Work") && !is_state_of(path.file_name().unwrap().to_str().unwrap(), "Wor"));
+}
+
+// spec: ZAM-047, ZAM-031, EXT-288
+#[test]
+fn zam_047_a_damaged_state_file_is_kept_beside_it_and_never_read_as_empty_and_written_over() {
+    let dir = test_dir::TestDir::new("zammad-state-damaged");
+    let path = path_of(dir.path(), "Work", "9f2c4a1b07");
+    let broken = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".broken-")).count();
+    // the sync state and the people: set aside (the next run starts without them), the run says so
+    for (file, set_aside) in [(path.clone(), true), (people_path(&path), true)] {
+        std::fs::write(&file, b"{ not json").unwrap();
+        let checked = if file == path { check::<AccountState>(&file, set_aside) } else { check::<PeopleStore>(&file, set_aside) };
+        let err = checked.unwrap_err();
+        assert!(err.contains("damaged") && err.contains(".broken-"), "{err}");
+        assert!(!file.exists(), "the damaged file is kept beside it");
+    }
+    assert_eq!(broken(dir.path()), 2);
+    // the retired ids: left where they are, so that nothing the retention deleted comes back
+    let retired = retired_path(&path);
+    std::fs::write(&retired, b"{ not json").unwrap();
+    assert!(check::<Retired>(&retired, false).unwrap_err().contains("left as it is"));
+    assert_eq!(std::fs::read(&retired).unwrap(), b"{ not json");
+    // a save of the retired ids over a damaged file does not set it aside either: the next run would fetch the deleted tickets again
+    assert!(Retired::default().save(&retired).is_err() && broken(dir.path()) == 2);
+    assert_eq!(std::fs::read(&retired).unwrap(), b"{ not json");
+    // the others are set aside by a save, and the next save works
+    std::fs::write(&path, b"{ not json").unwrap();
+    assert!(AccountState::default().save(&path).is_err() && broken(dir.path()) == 3);
+    AccountState::default().save(&path).unwrap();
+}
+
+// spec: ZAM-047, ZAM-031
+#[test]
+fn zam_047_a_state_file_that_cannot_be_read_is_left_alone_and_a_save_does_not_replace_it() {
+    let dir = test_dir::TestDir::new("zammad-state-unreadable");
+    let path = path_of(dir.path(), "Work", "9f2c4a1b07");
+    // (a folder where the file should be: reading it fails on every system, and it is not a missing file)
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(check::<AccountState>(&path, true).unwrap_err().contains("cannot be read"));
+    assert!(AccountState::default().save(&path).is_err());
+    assert!(path.is_dir(), "left alone");
 }

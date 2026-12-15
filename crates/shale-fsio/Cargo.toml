@@ -1,0 +1,25 @@
+[package]
+name = "shale-fsio"
+version.workspace = true
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The one implementation of the safe file functions (atomic write, create-new, copy-new, rename without replace, named read errors), shared by the program and the add-ons (DATA-004, DATA-010, #1366)"
+publish = false
+
+# A leaf: no other Shale crate (`tests/addon_crates.rs` checks it), and only the two external crates the program uses for the same calls.
+[dependencies]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Threading"] }
+
+[dev-dependencies]
+test-dir = { path = "../test-dir" }
+
+[features]
+# the helpers that check an access list (Windows), for the tests of the program that uses this crate
+testing = []
+# the fault hook (`fault::arm`): makes any step of any write function fail or stop as a crash would, for tests only (#1398, #1392)
+fault-injection = []

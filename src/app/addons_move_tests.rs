@@ -1,11 +1,13 @@
-//! The move in the window (ADDON-020, ADDON-023, ADDON-027 to ADDON-030, ADDON-008): it starts when a vault is opened, as a
-//! task; the syncs and the sources wait; the open tabs, the settings, the marker and the history follow.
+//! The move in the window (ADDON-020, ADDON-023, ADDON-027 to ADDON-030, ADDON-041, ADDON-008): it asks first, unless this device said yes to the
+//! vault; then it starts when a vault is opened, as a task; the syncs and the sources wait; the open tabs, the settings, the marker and the history follow.
 
+use super::addons_move::Phase;
 use super::{Options, ShaleApp, View};
-use crate::addons::migrate::{self, journal};
+use crate::addons::migrate::{self, consent, journal};
 use crate::git::history::{self, Reason};
 use crate::git::Git;
 use eframe::egui;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -40,6 +42,39 @@ fn app_on(vault: &Path) -> ShaleApp {
     app
 }
 
+/// This device said yes to the move of the vault of `app` (what the question's Move saves, ADDON-041).
+fn say_yes(app: &mut ShaleApp) {
+    let root = app.vault.as_ref().map(|v| v.root.clone()).unwrap();
+    consent::give(&mut app.cfg.addons_move_yes, &root);
+}
+
+/// Every file and folder of `root` with its bytes (None: a folder): the vault as it is, to see that nothing changed.
+fn snapshot(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = e.path();
+            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            if e.file_type().unwrap().is_dir() {
+                out.insert(rel, None);
+                stack.push(path);
+            } else {
+                out.insert(rel, Some(std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out
+}
+
+/// Frames until the question of the move is open (the count is done), or it needs none.
+fn until(app: &mut ShaleApp, ctx: &egui::Context, phase: Phase) {
+    crate::ui_test_support::poll_until("the question of the move", || {
+        app.addons_move_tick(ctx);
+        app.addons_move.phase == phase
+    });
+}
+
 /// Frames until the move has ended.
 fn settle(app: &mut ShaleApp, ctx: &egui::Context) {
     let t = Instant::now();
@@ -56,6 +91,8 @@ fn addon_020_a_vault_with_old_folders_is_moved_when_it_is_opened_while_syncs_and
     let _cfg = crate::config::testing::TestConfig::new("addons-move-app");
     let d = old_vault("addons-move-app");
     let mut app = app_on(&d);
+    // this device said yes to the move of this vault: it starts by itself, without a question (ADDON-041)
+    say_yes(&mut app);
     let ctx = egui::Context::default();
     app.open(Path::new("Mail/2026-12-01 Hello.md"), false);
     app.addons_move_tick(&ctx);
@@ -111,7 +148,7 @@ fn addon_030_move_now_runs_the_move_at_once_and_says_when_there_is_nothing_to_mo
     let ctx = egui::Context::default();
     app.addons_move_tick(&ctx);
     assert!(!app.addons_move.running(), "nothing outside the addons folder: the start does nothing");
-    app.addons_move.now = true;
+    app.addons_move_now();
     app.addons_move_tick(&ctx);
     assert!(app.addons_move.running(), "Move now starts it whatever the start found");
     settle(&mut app, &ctx);
@@ -129,6 +166,7 @@ fn addon_023_an_interrupted_move_is_taken_up_at_the_start_before_any_sync() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(journal::FILE), "done a.md\tb.md\n").unwrap();
     let mut app = app_on(&d);
+    say_yes(&mut app);
     let ctx = egui::Context::default();
     assert!(!app.start_sync_with(hermetic()), "no sync while a journal is left");
     app.addons_move_tick(&ctx);
@@ -148,6 +186,7 @@ fn addon_023_in_a_vault_with_git_the_move_is_one_commit_of_all_moved_paths_data_
     git(&["add", "-A"]);
     git(&["commit", "--quiet", "-m", "before"]);
     let mut app = app_on(&d);
+    say_yes(&mut app);
     app.history.on = true;
     app.history.fake_now = Some(1_000);
     let ctx = egui::Context::default();
@@ -218,4 +257,316 @@ fn addon_030_the_button_in_settings_vault_runs_the_move_again_and_the_line_besid
     hl.settle_until(&mut app, "the move has ended", |_, app| app.addons_move.last.as_deref().is_some_and(|l| l != "Moving…"));
     assert!(d.join("addons/Mail/2026/12/2026-12-02 Late.md").is_file() && !d.join("Mail/2026-12-02 Late.md").exists(), "the button moved what the start had not seen");
     assert!(app.addons_move.last.as_deref().is_some_and(|l| l.starts_with("Moved 1 note")), "{:?}", app.addons_move.last);
+}
+
+/// The vault has a journal of an interrupted move, and a partial copy that it names (what `Journal::open` would remove).
+fn foreign_journal(root: &Path) {
+    put(root, "partial.md.shale-move", "half");
+    let dir = crate::device_local::local_dir(root);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(journal::FILE), "tmp partial.md.shale-move\ndone a.md\tb.md\n").unwrap();
+}
+
+// spec: ADDON-041, ADDON-020
+#[test]
+fn addon_041_without_a_yes_the_question_is_asked_and_not_one_byte_changes_before_the_yes_or_after_not_now_and_the_yes_moves() {
+    let cfg = crate::config::testing::TestConfig::new("addons-move-ask");
+    let d = old_vault("addons-move-ask");
+    let mut app = app_on(&d);
+    let ctx = egui::Context::default();
+    let before = snapshot(&d);
+    until(&mut app, &ctx, Phase::Asking);
+    assert!(!app.addons_move.running());
+    assert!(matches!(app.modal, Some(crate::app::Modal::AddonsMove)), "the question is a dialog");
+    // it names the folder, what moves from where to where, and how many notes get links rewritten
+    let q = app.addons_move.question.clone().expect("the question is there");
+    assert_eq!(crate::known_vaults::canonical(&q.root), crate::known_vaults::canonical(&d));
+    let p = q.preview.expect("the count is there");
+    let mail = p.groups.iter().find(|g| g.from == "Mail").expect("the mail note is counted");
+    assert_eq!((mail.notes, mail.files, mail.to.as_str()), (1, 1, "addons/Mail"), "{p:?}");
+    assert_eq!(p.rewritten, 2, "Home.md and the mail note itself get their links rewritten: {p:?}");
+    assert!(!p.interrupted);
+    // until the answer the sources and the add-ons write nothing, and the syncs of a vault without a journal are not held
+    assert!(app.sources_blocked().is_some_and(|w| w.contains("asks before it moves")), "{:?}", app.sources_blocked());
+    for _ in 0..5 {
+        app.addons_move_tick(&ctx);
+    }
+    assert!(!app.addons_move.running() && app.addons_move.phase == Phase::Asking);
+    assert_eq!(snapshot(&d), before, "nothing of the vault changed before the yes");
+    assert!(!consent::is_given(&app.cfg.addons_move_yes, &d));
+    // Not now: nothing changes, and it is not asked again in this session; Move now stays and is the yes
+    app.addons_move.not_now();
+    app.modal = None;
+    for _ in 0..5 {
+        app.addons_move_tick(&ctx);
+    }
+    assert!(app.modal.is_none() && app.addons_move.phase == Phase::Declined, "not asked again");
+    assert!(app.addons_move.shows_button(), "Move now is shown while the answer is open");
+    assert!(app.sources_blocked().is_some_and(|w| w.contains("Not now")), "{:?}", app.sources_blocked());
+    assert_eq!(snapshot(&d), before, "nothing of the vault changed after Not now");
+    app.addons_move_now();
+    app.addons_move_tick(&ctx);
+    assert!(app.addons_move.running(), "the click of Move now is the yes: it moves");
+    settle(&mut app, &ctx);
+    assert!(d.join("addons/Mail/2026/11/2026-12-01 Hello.md").is_file() && !d.join("Mail/2026-12-01 Hello.md").exists());
+    assert!(app.sources_blocked().is_none());
+    // the yes is in the device settings, by the resolved path, before the move changed anything; the vault holds none
+    assert!(consent::is_given(&app.cfg.addons_move_yes, &d));
+    assert!(std::fs::read_to_string(cfg.file()).unwrap().contains("addons_move_yes"), "saved in the settings file of this device");
+    assert!(!std::fs::read_to_string(d.join(".shale/settings.json")).unwrap_or_default().contains("addons_move_yes"));
+}
+
+// spec: ADDON-041
+#[test]
+fn addon_041_a_journal_without_a_yes_is_asked_and_nothing_is_read_repaired_or_removed_before_the_yes() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-foreign-journal");
+    let d = test_dir::TestDir::new("addons-move-foreign-journal");
+    put(&d, "Note.md", "# Note\n");
+    foreign_journal(&d);
+    let mut app = app_on(&d);
+    let ctx = egui::Context::default();
+    let before = snapshot(&d);
+    assert!(before.contains_key("partial.md.shale-move"));
+    until(&mut app, &ctx, Phase::Asking);
+    let p = app.addons_move.question.clone().unwrap().preview.unwrap();
+    assert!(p.interrupted && p.groups.is_empty(), "the question says that a move was interrupted: {p:?}");
+    // (the syncs wait for a journal, as they always did)
+    assert!(!app.start_sync_with(hermetic()));
+    for _ in 0..5 {
+        app.addons_move_tick(&ctx);
+    }
+    assert!(!app.addons_move.running());
+    assert_eq!(snapshot(&d), before, "the partial copy and the journal are as they were");
+    app.addons_move.not_now();
+    app.addons_move_tick(&ctx);
+    assert_eq!(snapshot(&d), before, "and after Not now");
+    // the yes takes the journal up: its partial copy is removed and the move ends
+    app.addons_move_now();
+    app.addons_move_tick(&ctx);
+    settle(&mut app, &ctx);
+    assert!(!journal::interrupted(&d) && !d.join("partial.md.shale-move").exists());
+}
+
+// spec: ADDON-041, ADDON-023
+#[test]
+fn addon_041_an_interrupted_move_after_a_yes_goes_on_without_a_question() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-resume-yes");
+    let d = old_vault("addons-move-resume-yes");
+    foreign_journal(&d);
+    let mut app = app_on(&d);
+    say_yes(&mut app);
+    let ctx = egui::Context::default();
+    app.addons_move_tick(&ctx);
+    assert!(app.addons_move.running() && app.modal.is_none() && app.addons_move.question.is_none(), "no question");
+    settle(&mut app, &ctx);
+    assert!(!journal::interrupted(&d) && !d.join("partial.md.shale-move").exists());
+    assert!(d.join("addons/Mail/2026/11/2026-12-01 Hello.md").is_file());
+}
+
+// spec: ADDON-041
+#[test]
+fn addon_041_being_a_known_vault_is_no_yes() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-known");
+    let d = old_vault("addons-move-known");
+    let mut app = app_on(&d);
+    app.cfg.vaults.add(&d);
+    app.cfg.remember_vault(d.to_path_buf());
+    let ctx = egui::Context::default();
+    let before = snapshot(&d);
+    until(&mut app, &ctx, Phase::Asking);
+    for _ in 0..3 {
+        app.addons_move_tick(&ctx);
+    }
+    assert!(!app.addons_move.running() && app.cfg.addons_move_yes.is_empty());
+    assert_eq!(snapshot(&d), before);
+}
+
+// spec: ADDON-041, ADDON-027
+#[test]
+fn addon_041_a_copied_vault_with_the_marker_and_an_interrupted_journal_is_asked_and_a_marker_with_nothing_to_move_asks_nothing() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-copied");
+    let d = old_vault("addons-move-copied");
+    // a folder that comes from elsewhere: it carries the marker of a move done there, and the journal of one that was interrupted
+    let mut data = crate::vault_state::VaultData::load(&d).0;
+    data.settings.addons_moved = migrate::MOVE_VERSION;
+    data.save().unwrap();
+    foreign_journal(&d);
+    let mut app = app_on(&d);
+    let ctx = egui::Context::default();
+    let before = snapshot(&d);
+    until(&mut app, &ctx, Phase::Asking);
+    for _ in 0..3 {
+        app.addons_move_tick(&ctx);
+    }
+    assert!(!app.addons_move.running(), "the marker is no yes");
+    assert!(app.addons_move.question.as_ref().is_some_and(|q| q.preview.as_ref().is_ok_and(|p| p.interrupted)));
+    assert_eq!(snapshot(&d), before);
+    // the marker and nothing to move and no journal: nothing is asked
+    let e = test_dir::TestDir::new("addons-move-marker-only");
+    put(&e, "Note.md", "# Note\n");
+    let mut data = crate::vault_state::VaultData::load(&e).0;
+    data.settings.addons_moved = migrate::MOVE_VERSION;
+    data.save().unwrap();
+    let mut other = app_on(&e);
+    other.addons_move_tick(&ctx);
+    assert!(other.addons_move.phase == Phase::Open && other.addons_move.question.is_none() && other.modal.is_none());
+    assert!(other.sources_blocked().is_none());
+}
+
+// spec: ADDON-041
+#[test]
+fn addon_041_a_yes_that_cannot_be_saved_moves_nothing_and_says_so() {
+    let cfg = crate::config::testing::TestConfig::new("addons-move-unsaved");
+    let d = old_vault("addons-move-unsaved");
+    let mut app = app_on(&d);
+    let ctx = egui::Context::default();
+    until(&mut app, &ctx, Phase::Asking);
+    let before = snapshot(&d);
+    // the folder of the settings file is a file: the settings cannot be written
+    let dir = cfg.file().parent().unwrap().to_path_buf();
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::write(&dir, "in the way").unwrap();
+    app.addons_move_now();
+    app.addons_move_tick(&ctx);
+    assert!(!app.addons_move.running(), "nothing moves");
+    assert_eq!(snapshot(&d), before);
+    assert!(!consent::is_given(&app.cfg.addons_move_yes, &d), "the yes is not kept in memory either");
+    assert!(app.addons_move.last.as_deref().is_some_and(|l| l.contains("could not be saved")), "{:?}", app.addons_move.last);
+    assert!(app.toasts.iter().any(|(t, _)| t.contains("could not be saved")));
+    assert!(app.addons_move.phase == Phase::Asking && app.sources_blocked().is_some(), "still asked, still nothing written");
+}
+
+// spec: ADDON-041
+#[test]
+fn addon_041_no_source_may_write_before_the_folder_was_looked_at() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-first-frame");
+    let d = test_dir::TestDir::new("addons-move-first-frame");
+    put(&d, "Note.md", "# Note\n");
+    let mut app = app_on(&d);
+    // before the first frame: not looked at yet, so every source and add-on waits and says why
+    assert!(app.sources_blocked().is_some_and(|w| w.contains("looking at")), "{:?}", app.sources_blocked());
+    assert!(app.archive_folder().is_err(), "the chat archive writes nothing yet");
+    // the folder has nothing to move: after the first look nothing is asked and the sources write
+    let ctx = egui::Context::default();
+    app.addons_move_tick(&ctx);
+    assert!(app.sources_blocked().is_none() && !app.archive_folder().is_err_and(|e| e.contains("looking at")));
+    assert!(app.modal.is_none());
+}
+
+// spec: ADDON-041
+#[test]
+fn addon_041_the_question_is_a_dialog_and_not_now_changes_nothing_and_is_not_asked_again() {
+    use crate::ui_test_support::{poll_until, Headless};
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-dialog");
+    let d = old_vault("addons-move-dialog");
+    let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+    app.sync.git = hermetic();
+    app.persist_config = true;
+    let mut hl = Headless::new();
+    poll_until("the question is open", || {
+        hl.frame(&mut app, vec![]);
+        matches!(app.modal, Some(crate::app::Modal::AddonsMove))
+    });
+    hl.frames(&mut app, 4);
+    let at = hl.find_label(&mut app, "Not now").center();
+    hl.click(&mut app, at, egui::PointerButton::Primary);
+    assert_eq!(app.addons_move.phase, Phase::Declined);
+    hl.frames(&mut app, 5);
+    assert!(!matches!(app.modal, Some(crate::app::Modal::AddonsMove)), "not asked again in this session");
+    assert!(d.join("Mail/2026-12-01 Hello.md").is_file() && d.join("z_media/2026/11/att.pdf").is_file() && !d.join("addons").exists());
+    assert!(app.sources_blocked().is_some());
+}
+
+// spec: ADDON-041, ADDON-028, ADDON-023
+#[test]
+fn addon_041_a_run_that_fails_and_keeps_its_journal_keeps_the_sources_blocked_and_move_now_goes_on_when_the_cause_is_gone() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-failed-run");
+    let d = old_vault("addons-move-failed-run");
+    // the list of files left over cannot be kept (a folder is in its place): the run ends with an error after it moved, and its journal stays
+    let left = crate::device_local::local_dir(&d).join(migrate::retry::FILE);
+    std::fs::create_dir_all(&left).unwrap();
+    let mut app = app_on(&d);
+    say_yes(&mut app);
+    let ctx = egui::Context::default();
+    app.addons_move_tick(&ctx);
+    settle(&mut app, &ctx);
+    assert!(journal::interrupted(&d), "the journal of the failed run is kept");
+    assert!(app.addons_move.last.as_deref().is_some_and(|l| l.contains("failed")), "{:?}", app.addons_move.last);
+    // the vault may be half moved: no source and no add-on writes into it, and Move now goes on
+    assert!(app.sources_blocked().is_some_and(|w| w.contains("interrupted") && w.contains("Move now")), "{:?}", app.sources_blocked());
+    assert!(app.addons_move.shows_button());
+    for _ in 0..3 {
+        app.addons_move_tick(&ctx);
+    }
+    assert!(!app.addons_move.running(), "it does not start again by itself: the yes was given, the cause is not gone");
+    std::fs::remove_dir_all(&left).unwrap();
+    app.addons_move_now();
+    app.addons_move_tick(&ctx);
+    assert!(app.addons_move.running(), "Move now goes on with the journal");
+    settle(&mut app, &ctx);
+    assert!(!journal::interrupted(&d));
+    assert!(app.sources_blocked().is_none(), "{:?}", app.sources_blocked());
+    assert!(d.join("addons/Mail/2026/11/2026-12-01 Hello.md").is_file());
+}
+
+// spec: ADDON-041, ADDON-028
+#[test]
+fn addon_041_a_start_that_was_refused_runs_later_without_a_second_question_and_nothing_is_written_in_between() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-refused");
+    let ctx = egui::Context::default();
+    // with a recorded yes
+    let d = old_vault("addons-move-refused");
+    let mut app = app_on(&d);
+    say_yes(&mut app);
+    let hold = app.busy.begin(super::addons_move::ADDONS_MOVE, "held by another job").expect("the key is free");
+    let before = snapshot(&d);
+    for _ in 0..4 {
+        app.addons_move_tick(&ctx);
+    }
+    assert!(!app.addons_move.running() && app.modal.is_none() && app.addons_move.question.is_none(), "refused, and no question");
+    assert!(app.sources_blocked().is_some_and(|w| w.contains("as soon as")), "{:?}", app.sources_blocked());
+    assert!(app.addons_move.shows_button());
+    assert_eq!(snapshot(&d), before, "nothing was written in between");
+    drop(hold);
+    app.addons_move_tick(&ctx);
+    assert!(app.addons_move.running(), "it ran as soon as the key was free");
+    settle(&mut app, &ctx);
+    assert!(app.sources_blocked().is_none() && d.join("addons/Mail/2026/11/2026-12-01 Hello.md").is_file());
+    // with the answer Move: the yes is kept, there is no second question, and it runs later
+    let e = old_vault("addons-move-refused-asked");
+    let mut other = app_on(&e);
+    until(&mut other, &ctx, Phase::Asking);
+    let hold = other.busy.begin(super::addons_move::ADDONS_MOVE, "held by another job").expect("the key is free");
+    other.addons_move_now();
+    for _ in 0..3 {
+        other.addons_move_tick(&ctx);
+    }
+    assert!(consent::is_given(&other.cfg.addons_move_yes, &e) && !other.addons_move.running());
+    assert!(other.sources_blocked().is_some() && !e.join("addons").exists());
+    drop(hold);
+    other.addons_move_tick(&ctx);
+    assert!(other.addons_move.running());
+    settle(&mut other, &ctx);
+    assert!(e.join("addons/Mail/2026/11/2026-12-01 Hello.md").is_file());
+}
+
+// spec: ADDON-041
+#[test]
+fn addon_041_a_click_made_in_another_vault_is_no_yes_for_the_vault_that_is_open_now() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-other-vault");
+    let a = old_vault("addons-move-other-vault-a");
+    let b = old_vault("addons-move-other-vault-b");
+    let mut app = app_on(&a);
+    let ctx = egui::Context::default();
+    until(&mut app, &ctx, Phase::Asking);
+    // Move is clicked, and in the same frame the other vault is opened
+    app.addons_move_now();
+    app.open_vault(&b);
+    until(&mut app, &ctx, Phase::Asking);
+    assert!(!consent::is_given(&app.cfg.addons_move_yes, &a) && !consent::is_given(&app.cfg.addons_move_yes, &b), "no yes for either");
+    assert!(!app.addons_move.running() && !a.join("addons").exists() && !b.join("addons").exists());
+    // a click that names another vault is dropped as well
+    app.addons_move.now = Some(app.vault.as_ref().map(|v| v.uid).unwrap().wrapping_add(1));
+    app.addons_move_tick(&ctx);
+    assert!(app.addons_move.now.is_none() && app.cfg.addons_move_yes.is_empty() && !app.addons_move.running());
 }

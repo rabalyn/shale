@@ -37,6 +37,11 @@ impl Spool {
         Ok(spool)
     }
 
+    /// The spool's folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// The bytes the spool holds.
     pub fn size(&self) -> u64 {
         files_below(&self.dir).iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum()

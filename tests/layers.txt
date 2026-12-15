@@ -70,8 +70,8 @@ encoding base
 env_lock base
 events shared
 exe_paths base
-eyeballs base
 extension feature
+eyeballs base
 field_select shared
 file_drag shared
 file_picker shared

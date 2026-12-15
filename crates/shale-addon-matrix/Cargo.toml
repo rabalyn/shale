@@ -30,6 +30,8 @@ fake = []
 [dependencies]
 shale-source-protocol = { path = "../shale-source-protocol" }
 shale-addon-sdk = { path = "../shale-addon-sdk" }
+# the safe file functions the program uses too: every read and write of a file (#1366)
+shale-fsio = { path = "../shale-fsio" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "automatic-room-key-forwarding", "sqlite", "bundled-sqlite", "rustls-aws-lc-rs"] }

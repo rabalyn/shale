@@ -753,7 +753,7 @@ fn recovery_file(repo: &Repo) -> Result<PathBuf, String> {
 /// next sync finds the marker on the remote and takes the rewrite in like any other device. True when it rolled back.
 pub fn recover(repo: &Repo) -> Result<bool, String> {
     let file = recovery_file(repo)?;
-    let Ok(bytes) = std::fs::read(&file) else { return Ok(false) };
+    let Ok(bytes) = crate::fsutil::read(&file) else { return Ok(false) };
     let note: Recovery = serde_json::from_slice(&bytes).unwrap_or_default();
     // #1381: a ref goes back only while it stands where the purge left it (the rewritten branch, or the marker commit on top
     // of it); a snapshot or a commit made since stays on the branch. A note from the instant before the refs moved has
@@ -890,7 +890,10 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     if diverged {
         // everything of this device is committed first (what is held back too), so a rebase has a clean tree
         let commit_all = |why: &str| -> Result<(), String> {
-            repo.ok(&os(&["add", "-A", "--", ".", ":(exclude,glob)**/.shale-tmp-*", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json"]))?;
+            super::settle_hidden_names(&repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel))?;
+            let mut add = os(&["add", "-A", "--", ".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json"]);
+            add.extend(super::temp_excludes().into_iter().map(OsString::from));
+            repo.ok(&add)?;
             if !repo.ok(&os(&["diff", "--cached", "--name-only", "-z"]))?.stdout.is_empty() {
                 let mut c = ident.clone();
                 c.extend(os(&["commit", "--quiet", "--no-verify", "-m", &opts.message(why, super::history::Reason::Sync)]));

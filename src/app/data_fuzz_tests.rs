@@ -16,6 +16,9 @@
 //!    it, where a temporary file of a bad path would land).
 //! 4. **No temporary files** (`.shale-tmp-*`) are left anywhere.
 //! 5. No unsaved buffer is for a note that could not be read.
+//!
+//! Text files (`.txt`, one of them in Windows-1252) take part (#1369, EDIT-315): typing, text that their character set cannot hold, saving, an
+//! outside change, trash and rename, in the same checks. Before the end every buffer that could not be saved as it is gets Save as UTF-8.
 
 use super::*;
 use crate::vault::Stamp;
@@ -116,6 +119,11 @@ fn holders(app: &ShaleApp, root: &Path) -> BTreeMap<u64, Vec<Holder>> {
             m.entry(t).or_default().push(Holder::Mem);
         }
     }
+    for d in app.text_tabs.values().filter_map(|t| t.doc.as_ref()).filter(|d| d.dirty) {
+        if let Some(t) = token(d.text.as_bytes()) {
+            m.entry(t).or_default().push(Holder::Mem);
+        }
+    }
     m
 }
 
@@ -147,8 +155,91 @@ impl Sim {
             let p = sim.root.join(folder).join(format!("{stem}.md"));
             crate::fsutil::write_atomic(&p, text.as_bytes()).unwrap();
         }
+        // two text files: one UTF-8, one in Windows-1252
+        for (name, latin) in [("Text1.txt", false), ("Text2.txt", true)] {
+            let folder = FOLDERS[sim.rng.below(FOLDERS.len())];
+            let bytes = sim.text_bytes(latin);
+            crate::fsutil::write_atomic(&sim.root.join(folder).join(name), &bytes).unwrap();
+        }
         sim.app.vault.as_mut().unwrap().rescan();
         sim
+    }
+
+    /// The bytes of a text file with a new token; `latin`: with a letter that is one byte in Windows-1252 and no UTF-8.
+    fn text_bytes(&mut self, latin: bool) -> Vec<u8> {
+        let n = self.next;
+        self.next += 1;
+        let mut bytes = format!("<{n}> text").into_bytes();
+        if latin {
+            bytes.extend_from_slice(b" caf\xe9");
+        }
+        bytes.extend_from_slice(format!("\n<{n}> END\n").as_bytes());
+        bytes
+    }
+
+    fn texts_on_disk(&self) -> Vec<PathBuf> {
+        all_files(&self.root).into_iter().map(|f| f.0).filter(|p| p.extension().is_some_and(|e| e == "txt") && !p.starts_with(".trash") && !p.starts_with(".shale")).collect()
+    }
+
+    /// Open the text file `rel` in a tab with its buffer; false when it has none (it is read-only).
+    fn open_text(&mut self, rel: &Path) -> bool {
+        self.app.open(rel, false);
+        let abs = self.root.join(rel);
+        let tab = self.app.text_tabs.entry(rel.to_path_buf()).or_default();
+        if tab.doc.is_none() {
+            tab.take_disk(&abs);
+        }
+        tab.doc.is_some()
+    }
+
+    /// One random step on a text file. Returns the versions it replaces on purpose.
+    fn text_step(&mut self) -> Vec<u64> {
+        let mut allowed = vec![];
+        let texts = self.texts_on_disk();
+        let Some(rel) = self.rng.pick(&texts).cloned() else { return allowed };
+        match self.rng.below(9) {
+            // type something that can be saved, or something that the file's character set cannot hold (it stays unsaved)
+            0..=3 => {
+                if self.open_text(&rel) {
+                    let n = self.next;
+                    self.next += 1;
+                    let unencodable = self.rng.below(3) == 0;
+                    let text = if unencodable { format!("<{n}> \u{141}\n<{n}> END\n") } else { format!("<{n}> typed\n<{n}> END\n") };
+                    let doc = self.app.text_tabs.get_mut(&rel).and_then(|t| t.doc.as_mut()).unwrap();
+                    if doc.dirty {
+                        allowed.extend(token(doc.text.as_bytes()));
+                    }
+                    self.log.push(format!("type text {} <{n}>{}", rel.display(), if unencodable { " (Ł)" } else { "" }));
+                    doc.text = text;
+                    doc.dirty = true;
+                    doc.last_edit = Instant::now() - Duration::from_secs(5);
+                }
+            }
+            4 | 5 => {
+                self.log.push("autosave".into());
+                self.app.autosave();
+            }
+            // another program writes the file
+            6 => {
+                let old = crate::fsutil::read(self.root.join(&rel)).ok();
+                allowed.extend(old.as_deref().and_then(token));
+                let bytes = self.text_bytes(false);
+                // another program is not held back by the folder that Shale's write fails in
+                self.unlock_all();
+                self.log.push(format!("outside write text {}", rel.display()));
+                crate::fsutil::write_atomic(&self.root.join(&rel), &bytes).unwrap();
+            }
+            7 => {
+                self.log.push(format!("trash text {}", rel.display()));
+                self.app.trash(&rel);
+            }
+            _ => {
+                let name = format!("{}.txt", STEMS[self.rng.below(STEMS.len())]);
+                self.log.push(format!("rename text {} -> {name}", rel.display()));
+                let _ = self.app.rename(&rel, &name);
+            }
+        }
+        allowed
     }
 
     fn content(&mut self) -> String {
@@ -220,6 +311,11 @@ impl Sim {
             let d = dirs[self.rng.below(dirs.len())].clone();
             self.log.push(format!("lock {}", d.display()));
             self.lock(&d);
+        }
+        if self.rng.below(100) < 25 {
+            allowed = self.text_step();
+            self.unlock_all();
+            return allowed;
         }
         match op {
             // create
@@ -377,7 +473,8 @@ impl Sim {
     fn run(&mut self, steps: usize) {
         for i in 0..steps {
             let before = holders(&self.app, &self.root);
-            let bases: HashMap<PathBuf, Stamp> = self.app.notes.iter().map(|(p, d)| (p.clone(), d.base)).collect();
+            let mut bases: HashMap<PathBuf, Stamp> = self.app.notes.iter().map(|(p, d)| (p.clone(), d.base)).collect();
+            bases.extend(self.app.text_tabs.iter().filter_map(|(p, t)| Some((p.clone(), t.doc.as_ref()?.base))));
             let from = self.log.len();
             let allowed = self.step();
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.check(&before, &bases, &allowed)));
@@ -392,9 +489,13 @@ impl Sim {
     /// With every problem gone, one flush must save everything that is still unsaved.
     fn settle(&mut self) {
         self.unlock_all();
+        // a text that its character set cannot hold is saved as UTF-8, as the person is offered
+        for doc in self.app.text_tabs.values_mut().filter_map(|t| t.doc.as_mut()).filter(|d| d.dirty) {
+            doc.use_utf8();
+        }
         self.app.flush_all();
         self.app.flush_all();
-        let dirty: Vec<_> = self.app.notes.iter().filter(|(_, d)| d.dirty).map(|(p, _)| p.clone()).collect();
+        let dirty = self.app.dirty_buffers();
         assert!(dirty.is_empty(), "still unsaved after the problems are gone: {dirty:?}");
         let before = holders(&self.app, &self.root);
         self.check(&before, &HashMap::new(), &[]).unwrap();

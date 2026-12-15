@@ -242,7 +242,7 @@ const ASSET_READERS: [&str; 4] = ["tex", "sty", "cls", "def"];
 /// The text of a plain file of at most `limit` bytes, none when it is a link, too large or not UTF-8.
 fn read_small(path: &Path, limit: u64) -> Option<String> {
     std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.len() <= limit)?;
-    String::from_utf8(std::fs::read(path).ok()?).ok()
+    String::from_utf8(shale_fsio::read(path).ok()?).ok()
 }
 
 /// Copy the images (logos, pictures) that the template's files name with `\includegraphics{…}` into `tex/` at the same relative place (the compile finds them through `TEXINPUTS`,
@@ -470,7 +470,7 @@ fn assemble(ctx: &Ctx, src: &Path, out: &Path) -> Result<SetSummary, Stop> {
     let known = asked.or_else(|| recognise(&req.known, &tex));
     let (id, name, version, logo_file) = match known {
         Some(r) => {
-            let class_version = r.signature.as_ref().zip(r.version_class.as_ref()).and_then(|(file, class)| std::fs::read(tex.join(file)).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| provided_version(&t, class)));
+            let class_version = r.signature.as_ref().zip(r.version_class.as_ref()).and_then(|(file, class)| shale_fsio::read(tex.join(file)).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|t| provided_version(&t, class)));
             (r.id.clone(), r.name.clone(), class_version.or_else(|| r.version.clone()), r.logo_file.clone())
         }
         None => {

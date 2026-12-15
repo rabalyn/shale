@@ -37,7 +37,7 @@ fn ext_220_the_crate_depends_on_the_protocol_crate_and_external_crates_only() {
     // the SDK is a dependency and, with its testing kit, a dev-dependency
     shale.sort();
     shale.dedup();
-    assert_eq!(shale, ["shale-addon-sdk", "shale-source-protocol"], "an add-on depends on no Shale crate but the protocol and the SDK (EXT-254): {deps:?}");
+    assert_eq!(shale, ["shale-addon-sdk", "shale-fsio", "shale-source-protocol"], "an add-on depends on no Shale crate but the protocol, the SDK (EXT-254) and the file crate (#1366): {deps:?}");
     let bins: Vec<&str> = doc["bin"].as_array().unwrap().iter().filter_map(|b| b["name"].as_str()).collect();
     assert_eq!(bins, ["shale-source-typst"]);
 }

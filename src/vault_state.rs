@@ -67,7 +67,7 @@ pub fn load_with<T: Versioned>(path: &Path, decode: Decode) -> Loaded<T> {
             Loaded { value, writable: false, existed: true, problem: Some(format!("The {} ({}) were written by a newer Shale. They are used as far as this version understands them, and not changed.", T::WHAT, path.display())) }
         }
         Err(why) => {
-            let kept = broken_name(path);
+            let kept = crate::fsutil::broken_name(path);
             match crate::fsutil::rename_noreplace(path, &kept) {
                 Ok(()) => Loaded { value: T::default(), writable: true, existed: false, problem: Some(format!("The {} could not be loaded ({why}). The file was kept as {} and defaults are used.", T::WHAT, kept.display())) },
                 Err(e) => Loaded { value: T::default(), writable: false, existed: true, problem: Some(format!("The {} could not be loaded ({why}) nor set aside ({e}); defaults are used and the file is left alone.", T::WHAT)) },
@@ -144,22 +144,6 @@ fn save_as<T: Serialize>(path: &Path, value: &T, writable: bool, private: bool) 
         crate::fsutil::write_atomic(path, &bytes)?;
     }
     Ok(true)
-}
-
-/// `name.broken-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
-pub fn broken_name(path: &Path) -> PathBuf {
-    let secs = crate::time::now();
-    let (days, sod) = crate::time::utc_to_local(secs);
-    let (y, m, d) = crate::time::civil_from_days(days);
-    let stamp = format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}", sod / 3600, sod % 3600 / 60, sod % 60);
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
-    let mut n = 1;
-    while std::fs::symlink_metadata(&out).is_ok() {
-        out = path.with_file_name(format!("{name}.broken-{stamp}-{n}"));
-        n += 1;
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -622,6 +606,16 @@ pub struct VaultState {
     pub highlight_colour: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "text_or_none")]
     pub font_colour: Option<String>,
+    /// The text files whose line ends the person chose to keep when the tab asked to convert them (EDIT-315), vault-relative paths.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keep_line_ends: Vec<String>,
+    /// The text files whose encoding the person chose to keep when the tab asked to convert them to UTF-8 (EDIT-315, ADR-0079).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keep_encoding: Vec<String>,
+    /// The character set the person chose for a text file in the menu of its status line (EDIT-315), by vault-relative path, by name
+    /// (`ISO-8859-2`): it wins over the detector. A file without an entry is detected.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub text_charsets: BTreeMap<String, String>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -740,6 +734,9 @@ impl Default for VaultState {
             tree_filters: BTreeMap::new(),
             highlight_colour: None,
             font_colour: None,
+            keep_line_ends: vec![],
+            keep_encoding: vec![],
+            text_charsets: BTreeMap::new(),
             other: Map::new(),
         }
     }

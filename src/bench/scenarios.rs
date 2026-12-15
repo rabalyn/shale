@@ -328,6 +328,38 @@ fn vault_rescan_large(fx: &mut Fixtures) -> Body {
     })
 }
 
+/// A note of about 200 KiB of UTF-8 (umlauts, links, lists), written into a folder of its own; `tag` changes one word, so two texts differ.
+fn long_note_text(tag: &str) -> String {
+    let paragraph = format!("Grüße aus dem Garten, {tag}: [[Notiz]] und #tag, äöü ß – “Zitat”.\n- Punkt eins mit Über\n- Punkt zwei\n\n");
+    paragraph.repeat(200 * 1024 / paragraph.len())
+}
+
+fn note_read_long(fx: &mut Fixtures) -> Body {
+    let dir = fx.scratch("note-read");
+    let file = dir.join("Long.md");
+    std::fs::write(&file, long_note_text("lesen")).expect("the long note is written");
+    Box::new(move || {
+        black_box(crate::vault::read_note_file(&file).expect("the long note is read"));
+    })
+}
+
+fn note_save_long(fx: &mut Fixtures) -> Body {
+    let dir = fx.scratch("note-save");
+    std::fs::write(dir.join("Long.md"), long_note_text("a")).expect("the long note is written");
+    let mut v = Vault::open(&dir).expect("the benchmark vault opens");
+    let rel = std::path::PathBuf::from("Long.md");
+    let texts = [long_note_text("b"), long_note_text("c")];
+    let mut base = crate::vault::Stamp::of(&v.notes[&rel].text);
+    let mut turn = 0;
+    // each run saves the other text, so the bytes differ and the safe write happens
+    Box::new(move || {
+        turn ^= 1;
+        if let Ok(crate::vault::Saved::Written(stamp)) = v.save_checked(&rel, &texts[turn], base) {
+            base = stamp;
+        }
+    })
+}
+
 fn markdown_scan_long(fx: &mut Fixtures) -> Body {
     let text = fx.long_text(Size::Large);
     Box::new(move || {
@@ -536,6 +568,8 @@ fn core() -> Vec<Scenario> {
         p("vault.open.small", 20, true, |fx| vault_open(fx, Size::Small)),
         p("vault.open.large", 5, true, |fx| vault_open(fx, Size::Large)),
         p("vault.rescan.large", 10, false, vault_rescan_large),
+        p("note.read.long", 30, true, note_read_long),
+        p("note.save.long", 20, true, note_save_long),
         p("markdown.scan.long", 20, true, markdown_scan_long),
         p("editor.highlight.long", 20, true, editor_highlight_long),
         p("editor.layout.long", 10, false, editor_layout_long),
@@ -658,6 +692,8 @@ mod tests {
             "vault.open.small",
             "vault.open.large",
             "markdown.scan.long",
+            "note.read.long",
+            "note.save.long",
             "search.all.large",
             "index.backlinks.large",
             "graph.build.large",

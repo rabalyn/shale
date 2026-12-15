@@ -17,7 +17,7 @@ base and shared, never another feature.
 
 ## Files, paths and the vault on disk
 
-- `fsutil` the one place that writes user data to disk (atomic writes, create-new, copy-new, no following of links); use it for every file you save, never `fs::write` or `File::create`.
+- `fsutil` the one place that writes user data to disk (atomic writes, create-new, copy-new, no following of links); use it for every file you save, never `fs::write` or `File::create`. The write, create, copy, rename and read functions are the crate `crates/shale-fsio`, which `fsutil` re-exports and the add-ons depend on, so there is one implementation (DATA-004, #1366); a place that must call `fs::write` and the like itself is a named exception of `fsutil/guard_tests.rs`, never an unmarked call.
 - `vault_path` a path inside the vault that has been checked (relative, no `..`, no root); turn every path a person types into a `VaultPath` before it reaches the disk.
 - `userdirs` the only place that asks for the user's folders (settings, data, cache, home, documents); use it instead of the `dirs` crate, so a test never touches the real folders.
 - `work_dir` a private temporary folder for one run of a program that works in files, removed when dropped; use it for a TeX compile or an unpacking.
@@ -113,7 +113,7 @@ base and shared, never another feature.
 - `html_markdown` HTML to Markdown and small text helpers for networks, chat and the clipper (entities, safe link addresses, plain text of a post); use it for converting outside HTML.
 - `remote_text` makes text from other people inert before it is written into a note (links, embeds); use it for every post, chat message and mail you import.
 - `ui_text` helpers to shape a line of text for a label, a post's links and opening a web address; use it so no source uses another for this.
-- `encoding` base64 (standard and URL), percent and form encoding; use it instead of writing one.
+- `encoding` base64 (standard and URL), percent and form encoding, and the character sets of text (UTF-8, UTF-16, Windows-1252, ISO-8859-1, -2 and -15, Windows-1250 and -1251, KOI8-R: hand-written tables, `Charset::decode_single`, `encode_single`, `from_label`, and `detect`, which finds the set a file is in, ADR-0079); use it for any text that is not UTF-8 and for base64 and percent encoding, never a crate or a second table.
 - `digest` SHA-256 (bytes or hex) and FNV-1a (a short stable file name for an address).
 - `random` random bytes and ids from the operating system; use it for ids and nonces.
 - `time` date and time without a date library: civil dates, day numbers, local time, named time zones, a freezable clock; use it for every date calculation and for the month names (`MONTHS`, `MONTHS_SHORT`: English, also what RFC 2822 and IMAP need), never a list of your own.

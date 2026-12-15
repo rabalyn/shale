@@ -287,7 +287,7 @@ fn chat_107_pictures_come_in_lazily_a_missing_one_says_why_and_a_file_is_saved_l
     assert_eq!(h.st.saves.len(), 1, "the picker was asked");
     let key = h.st.saves.keys().next().unwrap().clone();
     let dest = h.dir.join("report.pdf");
-    h.st.complete_save(&key, &dest);
+    h.st.complete_save(&key, &dest, None);
     assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-1.4 a made-up report");
     assert!(h.st.messages.iter().any(|m| m.starts_with("Saved ")));
     // decrypted media is in memory only: the one file on disk is the one saved by choice

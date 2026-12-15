@@ -105,18 +105,23 @@ fn extension(kind: &EntryKind, format: Option<&str>) -> &'static str {
 /// Copies `from` to `to` and gives the size and the SHA-256 of what was copied.
 fn copy_hashing(from: &Path, to: &Path) -> Result<(u64, String), String> {
     let mut input = crate::fsutil::open_read(from).map_err(|e| e.to_string())?;
-    let mut output = std::fs::File::create(to).map_err(|e| format!("the copy of {} cannot be made ({e})", from.display()))?;
     let mut ctx = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
-    let mut buf = vec![0u8; 64 * 1024];
     let mut size = 0u64;
-    loop {
-        let n = input.read(&mut buf).map_err(|e| format!("{} cannot be read ({e})", from.display()))?;
-        if n == 0 {
-            break;
+    // (the spool is the run's own folder and goes with it, `finish`: the copy appears whole or not at all and never over a file, but it is not synced to disk,
+    // which would cost a flush for every file of a push, DATA-004)
+    crate::fsutil::create_new_scratch_with(to, |output| {
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = input.read(&mut buf).map_err(|e| std::io::Error::new(e.kind(), format!("{} cannot be read ({e})", from.display())))?;
+            if n == 0 {
+                break;
+            }
+            ctx.update(&buf[..n]);
+            output.write_all(&buf[..n])?;
+            size += n as u64;
         }
-        ctx.update(&buf[..n]);
-        output.write_all(&buf[..n]).map_err(|e| format!("the copy of {} cannot be written ({e})", from.display()))?;
-        size += n as u64;
-    }
+        Ok(())
+    })
+    .map_err(|e| format!("the copy of {} cannot be made ({e})", from.display()))?;
     Ok((size, ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect()))
 }
