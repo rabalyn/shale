@@ -6,7 +6,7 @@ use super::{muted, ShaleApp};
 use crate::busy::{self, Key};
 use crate::git::host::test_sync;
 use crate::git::{self, lfs, Git, TreeGuard, TreeLock};
-use crate::gitsync::{self, Report};
+use crate::gitsync::{self, Report, SyncFailure};
 use crate::theme;
 use crate::vault_state::LfsDownload;
 use eframe::egui::{self, Ui};
@@ -39,7 +39,7 @@ pub struct SyncState {
     /// The managed git and the choice of git (SYNC-023…SYNC-029).
     pub managed: crate::git::install_ui::ManagedState,
     /// A running sync: its vault and where its result arrives.
-    pub(crate) job: Option<(PathBuf, busy::Job<Result<Report, String>>)>,
+    pub(crate) job: Option<(PathBuf, busy::Job<Result<Report, SyncFailure>>)>,
     /// Held by the job while it changes files in the vault, and by the window while it writes
     /// notes (SYNC-013).
     pub tree: TreeLock,
@@ -727,6 +727,38 @@ mod tests {
         wait(&mut app);
         gitsync::sync(&git, &a, &opts, &busy).unwrap();
         assert_eq!(crate::fsutil::read_to_string(a.join(&copies[0])).unwrap(), "typed during the sync\n");
+    }
+
+    // spec: SYNC-123, SYNC-014
+    #[test]
+    fn a_sync_that_fails_after_the_merge_still_brings_the_buffers_in_line_and_says_what_came_in() {
+        let root = test_dir::TestDir::new("app-sync-failed");
+        let git = hermetic();
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let (a, b) = (root.join("a"), root.join("b"));
+        for v in [&a, &b] {
+            std::fs::create_dir_all(v).unwrap();
+            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+        }
+        crate::fsutil::write_atomic(&a.join("Clean.md"), b"base\n").unwrap();
+        let busy = TreeLock::default();
+        let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        let mut app = app_on(&b);
+        app.start_sync();
+        wait(&mut app);
+        app.open(Path::new("Clean.md"), false);
+        crate::fsutil::write_atomic(&a.join("Clean.md"), b"remote clean\n").unwrap();
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        let rep = gitsync::sync(&git, &b, &opts, &busy).unwrap();
+        // the push after the merge failed: the report comes back with the error
+        // (the line to undo: the `take_in` call in the error branch of `after_sync`)
+        app.after_sync(&b, Err(gitsync::SyncFailure { error: "git push: the remote said no".into(), report: rep }));
+        assert_eq!(app.notes[Path::new("Clean.md")].text, "remote clean\n", "the buffer follows the file the merge changed");
+        assert!(matches!(&app.sync.last, Some((_, Err(e))) if e.contains("the remote said no")), "{:?}", app.sync.last);
+        assert!(app.toasts.iter().any(|(t, _)| t.contains("1 file(s) updated from the remote")), "{:?}", app.toasts);
     }
 
     // spec: DATA-003, SYNC-013

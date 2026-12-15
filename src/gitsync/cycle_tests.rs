@@ -1139,3 +1139,38 @@ fn a_note_renamed_differently_on_two_devices_stays_whole_under_both_names_withou
     assert_no_markers(&a);
     assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
 }
+
+// spec: SYNC-123, SYNC-014
+#[cfg(unix)]
+#[test]
+fn a_push_that_fails_after_a_good_merge_hands_back_what_the_merge_did() {
+    let env = Env::new("failed-push-report");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "base\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&a, "Note.md", "a's version\n");
+    write(&a, "New.md", "from a\n");
+    env.sync(&a);
+    write(&b, "Note.md", "b's version\n");
+    // the server refuses every push from now on
+    crate::test_exec::write_script(&remote.join("hooks").join("pre-receive"), "#!/bin/sh\necho no >&2\nexit 1\n");
+    let failure = crate::gitsync::sync_report(&env.git, &b, &env.opts("test"), &TreeLock::default()).unwrap_err();
+    assert!(failure.error.contains("git push"), "{}", failure.error);
+    // the line to undo: `Err(error) => Err(SyncFailure { error, report })` of `sync_report` (without it the report is empty)
+    let r = &failure.report;
+    assert_eq!(r.conflicts.len(), 1, "{r:?}");
+    assert!(r.changed.contains(&PathBuf::from("New.md")) && r.changed.contains(&r.conflicts[0].1), "{r:?}");
+    let mut unique = r.changed.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), r.changed.len(), "no file twice, although the push was tried three times: {r:?}");
+    assert!(r.changed.len() >= r.conflicts.len(), "the count of the summary cannot underflow");
+    assert!(!r.pushed && r.summary().contains("conflict copy"), "{}", r.summary());
+    // the merge is there and nothing is lost
+    assert_eq!(read(&b, "Note.md"), "a's version\n");
+    assert_eq!(read(&b, "Note (conflict 2026-11-14 1200).md"), "b's version\n");
+    assert_eq!(read(&b, "New.md"), "from a\n");
+}

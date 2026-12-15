@@ -60,7 +60,7 @@ impl Report {
         if self.committed > 0 {
             parts.push(format!("{} file(s) committed", self.committed));
         }
-        let incoming = self.changed.len() - self.conflicts.len();
+        let incoming = self.changed.len().saturating_sub(self.conflicts.len());
         if incoming > 0 {
             parts.push(format!("{incoming} file(s) updated from the remote"));
         }
@@ -82,9 +82,44 @@ impl Report {
     }
 }
 
+/// A sync that failed, with what it had done before it failed: files merged in and conflict copies made are real, and the
+/// window must still show them, rescan, reload the settings and say so (SYNC-014, SYNC-123).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SyncFailure {
+    /// What went wrong, in git's words.
+    pub error: String,
+    /// What was done until then.
+    pub report: Report,
+}
+
+impl From<&str> for SyncFailure {
+    fn from(error: &str) -> Self {
+        SyncFailure::from(error.to_string())
+    }
+}
+
+impl From<String> for SyncFailure {
+    fn from(error: String) -> Self {
+        SyncFailure { error, report: Report::default() }
+    }
+}
+
 /// Run one sync cycle (ADR-0008 §4). `tree` is held while files in the vault are changed,
 /// so the app cannot save a note meanwhile.
 pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Report, String> {
+    sync_report(git, vault, opts, tree).map_err(|f| f.error)
+}
+
+/// [`sync`] that hands back the report with the error when the cycle fails after it changed files (SYNC-123).
+pub fn sync_report(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Report, SyncFailure> {
+    let mut report = Report::default();
+    match cycle(git, vault, opts, tree, &mut report) {
+        Ok(()) => Ok(report),
+        Err(error) => Err(SyncFailure { error, report }),
+    }
+}
+
+fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut Report) -> Result<(), String> {
     let _flow = tracing::info_span!("flow.git_sync", peer = "sync").entered();
     if !git::is_repo(vault) {
         return Err("The vault is not a git repository".into());
@@ -98,7 +133,6 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
     purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None })?;
     drop(inspect);
-    let mut report = Report::default();
 
     // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)
     tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault).and_then(|()| if lfs::in_use(vault) { lfs::refresh_block(vault) } else { Ok(()) }))?;
@@ -130,7 +164,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
 
     // 2. with a remote: fetch, merge, push (SYNC-007), a few times if the remote moves on
     if !has_remote {
-        return Ok(report);
+        return Ok(());
     }
     report.remote = true;
     let before = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
@@ -157,14 +191,14 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
             if local.as_deref() != Some(theirs.as_str()) {
                 commit_clashes(git, vault, opts, &ident, &held, local.as_deref(), &theirs)?;
                 let local = rev(git, vault, "HEAD")?;
-                tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, &mut report))?;
+                tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, report))?;
                 // another machine may have set LFS up (SYNC-019)
                 tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault))?;
             }
         }
         if rev(git, vault, "HEAD")?.is_none() {
             // an empty repository and an empty remote: nothing to push yet
-            return Ok(report);
+            return Ok(());
         }
         // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
         let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
@@ -174,7 +208,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
             }
         }
         if !report.blocked.is_empty() {
-            return Ok(report);
+            return Ok(());
         }
         // SYNC-021: the files first, so the pointers never reach the remote without them
         if lfs::in_use(vault) {
@@ -185,14 +219,14 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
         let push = tracing::info_span!("flow.git_sync.push", peer = "remote").in_scope(|| git.run(vault, args!["push", "--quiet", "--set-upstream", REMOTE, spec]))?;
         if push.ok {
             report.pushed = true;
-            return Ok(report);
+            return Ok(());
         }
         let rejected = ["rejected", "fetch first", "non-fast-forward"].iter().any(|w| push.stderr.contains(w));
         if !rejected || attempt == 2 {
             return Err(format!("git push: {}", push.stderr));
         }
     }
-    Ok(report)
+    Ok(())
 }
 
 /// A held file (CHAT-443) that the remote changed too is committed now: a merge never overwrites an uncommitted file,
@@ -274,8 +308,12 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
                 return Err(format!("git merge: {}", m.stderr));
             }
             if let Err(e) = tracing::info_span!("flow.git_sync.resolve", peer = "git").in_scope(|| resolve(git, vault, opts, ident, report)) {
-                let _ = git.run(vault, args!["merge", "--abort"]);
-                return Err(format!("{e} (the merge was undone; local changes are in the last commit)"));
+                // SYNC-123: the undo is checked, and the message says what is true
+                return Err(match git.run(vault, args!["merge", "--abort"]) {
+                    Ok(o) if o.ok => format!("{e} (the merge was undone; local changes are in the last commit)"),
+                    Ok(o) => format!("{e} (the merge could NOT be undone: {}; run `git merge --abort` in the vault folder before anything else)", o.stderr),
+                    Err(u) => format!("{e} (the merge could NOT be undone: {u}; run `git merge --abort` in the vault folder before anything else)"),
+                });
             }
         }
     }

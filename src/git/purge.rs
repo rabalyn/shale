@@ -606,8 +606,10 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     let rewritten = match rewrite(repo, reds) {
         Ok(r) => r,
         Err(e) => {
-            let _ = recover(repo);
-            return Err(e);
+            return Err(match recover(repo) {
+                Ok(_) => e,
+                Err(u) => format!("{e} (and the refs could not be put back: {u}; the next sync tries again)"),
+            });
         }
     };
     let marker = repo.vault.join(MARKER);
@@ -647,17 +649,30 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
         return Err(tests_crash::MESSAGE.into()); // the process "died": nothing is cleaned up
     }
     if let Err(e) = attempt {
-        let _ = restore(repo, &rewritten);
-        let _ = std::fs::remove_file(&file);
-        match before {
-            Some(b) => {
-                let _ = crate::fsutil::write_atomic_in(&repo.vault, &marker, &b);
+        // every undo is checked (SYNC-123): what failed to go back is said, and the note for `recover` stays then
+        let mut failed: Vec<String> = vec![];
+        match restore(repo, &rewritten) {
+            Ok(()) => {
+                if let Err(u) = std::fs::remove_file(&file) {
+                    failed.push(format!("the note of the rewrite could not be removed: {u}"));
+                }
             }
-            None => {
-                let _ = std::fs::remove_file(&marker);
-            }
+            Err(u) => failed.push(format!("the branches could not be put back: {u}")),
         }
-        return Err(format!("{e} (nothing was changed: the history is as it was; the remote is as it is)"));
+        let marker_back = match before {
+            Some(b) => crate::fsutil::write_atomic_in(&repo.vault, &marker, &b),
+            None => match std::fs::remove_file(&marker) {
+                Err(u) if u.kind() != io::ErrorKind::NotFound => Err(u),
+                _ => Ok(()),
+            },
+        };
+        if let Err(u) = marker_back {
+            failed.push(format!("the marker file could not be put back: {u}"));
+        }
+        if failed.is_empty() {
+            return Err(format!("{e} (nothing was changed: the history is as it was; the remote is as it is)"));
+        }
+        return Err(format!("{e} (NOT undone completely: {}; the next sync tries to put the branches back)", failed.join("; ")));
     }
     let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
     let _ = std::fs::remove_file(&file);
