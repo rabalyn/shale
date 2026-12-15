@@ -21,6 +21,14 @@ struct Entry {
     run: fn(&Path) -> io::Result<()>,
 }
 
+/// `Ok` only when the new content is in place: a "changed" answer is a failure of the table's own, nothing else writes there.
+fn done(r: io::Result<Replaced>) -> io::Result<()> {
+    match r? {
+        Replaced::Done => Ok(()),
+        other => Err(io::Error::other(format!("not done: {other:?}"))),
+    }
+}
+
 fn entries() -> Vec<Entry> {
     fn e(name: &'static str, old: Option<&'static [u8]>, source: bool, run: fn(&Path) -> io::Result<()>) -> Entry {
         Entry { name, old, source, run }
@@ -37,6 +45,8 @@ fn entries() -> Vec<Entry> {
         e("create_new_private", None, false, |d| create_new_private(&d.join(TARGET), NEW)),
         e("copy_new", None, true, |d| copy_new(&d.join("src.bin"), &d.join(TARGET))),
         e("copy_new_scratch", None, true, |d| copy_new_scratch(&d.join("src.bin"), &d.join(TARGET))),
+        e("replace_if_unchanged_in", Some(OLD), false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))),
+        e("replace_if_unchanged_in (no file)", None, false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))),
     ]
 }
 
@@ -102,7 +112,7 @@ fn data_016_every_step_of_every_entry_point_fails_or_crashes_and_leaves_old_or_n
         for (i, step) in steps.iter().enumerate() {
             let nth = steps[..i].iter().filter(|s| *s == step).count();
             let mut kinds = vec![Kind::Error, Kind::NoSpace, Kind::Crash];
-            if matches!(step, Step::SyncFile | Step::SyncDir | Step::CopyAttrs) {
+            if matches!(step, Step::SyncFile | Step::SyncDir | Step::CopyAttrs | Step::Exchange) {
                 kinds.push(Kind::Unsupported);
             }
             for kind in kinds {
@@ -229,4 +239,120 @@ fn data_013_a_crash_after_the_name_was_taken_loses_nothing() {
     drop(armed);
     assert_eq!(fs::read(&from).unwrap(), b"mine");
     assert_eq!(fs::read(&to).unwrap(), b"", "an empty placeholder, nothing of the person's");
+}
+
+/// Whether this system can exchange two files in one step (the tests of the exchange only mean something where it can).
+fn can_exchange(d: &Path) -> bool {
+    let (a, b) = (d.join("x-a"), d.join("x-b"));
+    fs::write(&a, b"a").unwrap();
+    fs::write(&b, b"b").unwrap();
+    let ok = matches!(exchange_files(&a, &b), Some(Ok(_)));
+    let _ = fs::remove_file(&a);
+    let _ = fs::remove_file(&b);
+    ok
+}
+
+// spec: DATA-003, DATA-016
+#[test]
+fn data_003_a_file_that_is_changed_before_the_exchange_stays_and_the_new_text_is_not_written_over_it() {
+    let d = quiet_dir("replace-race");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // another program saves in the moment between the caller's look and the exchange
+    let p2 = p.clone();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&p2, b"theirs").unwrap())));
+    let r = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap();
+    drop(armed);
+    assert_eq!(r, Replaced::Changed { kept: None });
+    assert_eq!(fs::read(&p).unwrap(), b"theirs", "their version is where it was");
+    assert_eq!(names(&d), vec![TARGET], "nothing of ours is left behind");
+}
+
+// spec: DATA-003, DATA-016
+#[test]
+fn data_003_the_plain_way_without_an_exchange_still_notices_a_change_it_can_see() {
+    let d = quiet_dir("replace-noexchange");
+    let p = d.join(TARGET);
+    fs::write(&p, b"theirs").unwrap();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Changed { kept: None });
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"theirs");
+    fs::write(&p, OLD).unwrap();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-016
+#[test]
+fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
+    let d = quiet_dir("replace-appears");
+    let p = d.join(TARGET);
+    let p2 = p.clone();
+    let armed = fault::arm(Step::Rename, 0, Fault::Run(Box::new(move || fs::write(&p2, b"theirs").unwrap())));
+    assert_eq!(replace_if_unchanged_in(&d, &p, None, NEW).unwrap(), Replaced::Changed { kept: None });
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"theirs");
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-016
+#[test]
+fn data_003_a_file_deleted_meanwhile_is_written_again() {
+    let d = quiet_dir("replace-deleted");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::remove_file(&p2).unwrap())));
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-016
+#[test]
+fn data_003_a_crash_between_the_exchange_and_the_look_keeps_the_swapped_out_file_where_no_sweep_deletes_it() {
+    let d = quiet_dir("replace-crash");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let armed = fault::arm(Step::Verify, 0, Fault::Crash);
+    assert!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).is_err());
+    assert!(fault::crashed());
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW, "the new text is in place");
+    let kept: Vec<String> = names(&d).into_iter().filter(|n| n != TARGET).collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with(SWAP_PREFIX), "{kept:?}: not the name the sweep of old temporary files leaves alone");
+    assert!(!kept[0].starts_with(".shale-tmp-"));
+    assert_eq!(fs::read(d.join(&kept[0])).unwrap(), OLD, "what was swapped out is whole");
+}
+
+// spec: DATA-003, DATA-016
+#[test]
+fn data_003_a_failure_to_look_at_the_swapped_out_file_puts_it_back() {
+    let d = quiet_dir("replace-noverify");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let armed = fault::arm(Step::Verify, 0, Fault::Error);
+    assert!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).is_err());
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+/// The names in a folder, sorted.
+fn names(d: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
 }

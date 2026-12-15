@@ -33,6 +33,8 @@ pub enum Step {
     Rename,
     /// the exchange of two files (`replace_if_unchanged`)
     Exchange,
+    /// reading the file that came out of the exchange
+    Verify,
     /// the hard link of the no-replace fallback
     Link,
     /// the no-replace fallback has taken the name of the target and the rename follows

@@ -675,6 +675,236 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, fill: impl Fn
     Ok(())
 }
 
+/// The start of the name of a file that an exchange (`replace_if_unchanged_in`) put aside: it holds the new text before the exchange and
+/// the file that was replaced after it. The sweep of old temporary files (`.shale-tmp-`) never touches such a file: after a crash it may
+/// hold the only copy of what another program wrote (#1398).
+pub const SWAP_PREFIX: &str = ".shale-swap-";
+
+/// How [`replace_if_unchanged_in`] ended. Nothing is ever lost in any of them.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Replaced {
+    /// The file was what the caller expected; it holds the new bytes now.
+    Done,
+    /// Another program changed the file after the caller looked: its version is still at the path, the new bytes were not written
+    /// (the caller keeps them, as a conflict copy). `kept` is set in the rare case that a third version came out of the exchange: that
+    /// file is kept at this path (hidden, never swept) and the caller should tell the person.
+    Changed { kept: Option<PathBuf> },
+    /// The new bytes are at the path, and the version of another program, which was there a moment before, could not be put back: it is
+    /// kept at `theirs` (hidden, never swept); the caller should make it a conflict copy.
+    Swapped { theirs: PathBuf },
+}
+
+/// A free hidden name `<prefix>…` in `dir`.
+fn hidden_name(dir: &Path, prefix: &str) -> io::Result<PathBuf> {
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    (0..100)
+        .map(|_| {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+            dir.join(format!("{prefix}{}-{}-{nanos:x}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)))
+        })
+        .find(|t| fs::symlink_metadata(t).is_err())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))
+}
+
+/// Replace `path` with `bytes` only if it still holds `expected` (`None`: it must not exist), for the file inside the vault `root` (a link
+/// is refused like in [`write_atomic_in`]). The caller read the file, decided that it is unchanged and wants the new text in; another program
+/// can write between that look and the replacing rename, and its version would be gone (DATA-003, #1398). So the file is not renamed over:
+///
+/// 1. the new bytes go to a temporary file, which is renamed to a name that starts with [`SWAP_PREFIX`];
+/// 2. that file and `path` are **exchanged** in one step (Linux `renameat2(RENAME_EXCHANGE)`, macOS `renamex_np(RENAME_SWAP)`, Windows
+///    `ReplaceFileW` with a backup name), so the version that was at `path` is not destroyed but sits at the swap name;
+/// 3. the swapped-out file is read: when it is what the caller expected it is removed ([`Replaced::Done`]); when it is not, the
+///    exchange is made again, which puts the other program's version back ([`Replaced::Changed`]).
+///
+/// A crash between 2 and 3 leaves the swapped-out file under its hidden swap name, which nothing deletes. A file system that cannot
+/// exchange (the call is refused as unsupported) gets the plain way: read the file again, then rename over it; the window between that
+/// read and the rename is microseconds long, and a version written in it is lost. A file that was deleted meanwhile is written anew.
+pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<Replaced> {
+    ensure_no_links(root, path)?;
+    let existing = match fs::metadata(path) {
+        Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
+        Ok(m) => Some(m.permissions()),
+        Err(_) => None,
+    };
+    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), true, |f| f.write_all(bytes))?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let Some(want) = expected else {
+        // there was no file: the rename that never replaces decides, so nothing of another program can be replaced
+        return match rename_noreplace(&tmp, path) {
+            Ok(()) => {
+                guard.disarm();
+                sync_dir(dir);
+                Ok(Replaced::Done)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+            Err(e) => Err(named(path, e)),
+        };
+    };
+    let swap = hidden_name(dir, SWAP_PREFIX).map_err(|e| named(path, e))?;
+    rename_noreplace(&tmp, &swap).map_err(|e| named(path, e))?;
+    // until the exchange the swap file holds only the new text: the guard removes it when the save fails
+    guard.0 = Some(swap.clone());
+    match exchange_files(&swap, path) {
+        None => replace_without_exchange(path, want, &swap, &mut guard),
+        Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => {
+            // deleted meanwhile (or never there): no conflict, the text is written anew, and only into a free name
+            match rename_noreplace(&swap, path) {
+                Ok(()) => {
+                    guard.disarm();
+                    sync_dir(dir);
+                    Ok(Replaced::Done)
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+                Err(e) => Err(named(path, e)),
+            }
+        }
+        Some(Err(e)) => Err(named(path, e)),
+        Some(Ok(old_at)) => {
+            // from here the file that was replaced lives only at `old_at`: the guard must never remove it
+            guard.disarm();
+            match hit!(Verify).and_then(|_| fs::read(&old_at)) {
+                Ok(came_out) if came_out == want => {
+                    cleanup_remove(&old_at);
+                    sync_dir(dir);
+                    Ok(Replaced::Done)
+                }
+                Ok(_) => put_back(path, bytes, &old_at),
+                Err(e) => {
+                    // it cannot be looked at: undo the exchange when possible, else both files stay where they are
+                    if let Some(Ok(ours_at)) = exchange_files(&old_at, path) {
+                        cleanup_remove(&ours_at);
+                    }
+                    Err(named(path, e))
+                }
+            }
+        }
+    }
+}
+
+/// The exchange found another program's version at `path` (now at `theirs_at`, ours at `path`): exchange again, so that theirs is back at `path`.
+fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced> {
+    match exchange_files(theirs_at, path) {
+        Some(Ok(ours_at)) => match fs::read(&ours_at) {
+            Ok(b) if b == bytes => {
+                cleanup_remove(&ours_at);
+                Ok(Replaced::Changed { kept: None })
+            }
+            // a third program wrote in the same moment: what came out is not ours, and is kept
+            _ => Ok(Replaced::Changed { kept: Some(ours_at) }),
+        },
+        // the first exchange cannot be undone: ours is at the path, theirs is kept
+        _ => Ok(Replaced::Swapped { theirs: theirs_at.to_path_buf() }),
+    }
+}
+
+/// [`replace_if_unchanged_in`] where the file system cannot exchange: look again, then rename over (the window is documented there).
+fn replace_without_exchange(path: &Path, want: &[u8], swap: &Path, guard: &mut TempGuard) -> io::Result<Replaced> {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    match fs::read(path) {
+        Ok(now) if now == want => {
+            rename_replace(swap, path).map_err(|e| named(path, e))?;
+            guard.disarm();
+            sync_dir(dir);
+            Ok(Replaced::Done)
+        }
+        Ok(_) => Ok(Replaced::Changed { kept: None }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match rename_noreplace(swap, path) {
+            Ok(()) => {
+                guard.disarm();
+                sync_dir(dir);
+                Ok(Replaced::Done)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+            Err(e) => Err(named(path, e)),
+        },
+        Err(e) => Err(named(path, e)),
+    }
+}
+
+/// Exchange the files `new` and `path`: `new` is at `path` afterwards and what was at `path` is in the file the answer names (on Linux
+/// and macOS the name `new` itself; on Windows `ReplaceFileW` moves it to a backup name). `None` when the system or the file system has
+/// no such call.
+#[cfg(target_os = "linux")]
+fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    match hit!(Exchange) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(()) => {}
+    }
+    let a = CString::new(new.as_os_str().as_bytes()).ok()?;
+    let b = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
+    let r = unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) };
+    if r == 0 {
+        return Some(Ok(new.to_path_buf()));
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP) => None,
+        _ => Some(Err(e)),
+    }
+}
+
+/// See the Linux version: `renamex_np(RENAME_SWAP)`.
+#[cfg(target_os = "macos")]
+fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    match hit!(Exchange) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(()) => {}
+    }
+    let a = CString::new(new.as_os_str().as_bytes()).ok()?;
+    let b = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
+    let r = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
+    if r == 0 {
+        return Some(Ok(new.to_path_buf()));
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::ENOTSUP) | Some(libc::EINVAL) => None,
+        _ => Some(Err(e)),
+    }
+}
+
+/// See the Linux version: `ReplaceFileW` puts `new` in place of `path` and keeps the old file under a backup name (a file name of its own
+/// that starts with [`SWAP_PREFIX`]); it also keeps the attributes of the old file.
+#[cfg(windows)]
+fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
+    match hit!(Exchange) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(()) => {}
+    }
+    let backup = match hidden_name(path.parent().unwrap_or(Path::new("")), SWAP_PREFIX) {
+        Ok(b) => b,
+        Err(e) => return Some(Err(e)),
+    };
+    let (replaced, replacement, backup_w) = (win32_path(path), win32_path(new), win32_path(&backup));
+    // SAFETY: the three buffers are NUL-terminated UTF-16 strings that outlive the call; the last two arguments must be null.
+    let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReplaceFileW(replaced.as_ptr(), replacement.as_ptr(), backup_w.as_ptr(), 0, std::ptr::null(), std::ptr::null()) };
+    if ok != 0 {
+        return Some(Ok(backup));
+    }
+    let e = io::Error::last_os_error();
+    // the file to replace is gone (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND): the same answer as `renameat2`
+    match e.raw_os_error() {
+        Some(2) | Some(3) => Some(Err(io::Error::new(io::ErrorKind::NotFound, e))),
+        // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED: a file system that does not do it
+        Some(1) | Some(50) => None,
+        _ => Some(Err(e)),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn exchange_files(_: &Path, _: &Path) -> Option<io::Result<PathBuf>> {
+    None
+}
+
 fn create_new_with(path: &Path, perms: Perms, durable: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, "the file exists")));
