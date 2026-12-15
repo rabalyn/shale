@@ -141,7 +141,7 @@ impl CalendarStore {
 
 /// What a person sees of the parts of an event, one line each and in a fixed order: what two copies of an event are compared by
 /// (the address, the version tag and the lines a write adds, such as the stamp, are not a change of the event).
-pub(super) fn content(parts: &[Event]) -> Vec<String> {
+pub(in crate::calendar::store) fn content(parts: &[Event]) -> Vec<String> {
     let mut v: Vec<String> = parts
         .iter()
         .map(|e| {

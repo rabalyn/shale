@@ -1734,6 +1734,7 @@ impl ShaleApp {
         self.drop_vault_state();
         self.load_vault_data(&v.root);
         self.calendar.vault_root = Some(v.root.clone());
+        self.calendar.tree = Some(self.sync.tree.clone());
         self.vault = Some(v);
         if known {
             // a folder that is new to the list and lies in or around another vault: warned once (VAULT-039)

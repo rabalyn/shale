@@ -9,7 +9,8 @@
 //! The way to the add-on is the shell's: the store holds an [`AddonLink`] that gives a job its [`AddonCall`] (made on the window's thread, used on the
 //! job's thread). Without a link, or while the add-on is off or not installed, a calendar of an add-on says so in words and loses nothing (EXT-187).
 
-use super::{local_read, local_write, Loaded};
+use super::reschedule::content;
+use super::{local_read, local_update, Loaded, CHANGED_IN_FILE};
 use crate::busy::Cancel;
 use crate::calendar::ics::{self, Event};
 use serde_json::{json, Value};
@@ -64,6 +65,8 @@ pub(super) struct Local {
     pub(super) name: String,
     /// The root of the open vault: the base of the link check of a file inside it (SEC-056).
     pub(super) vault: Option<PathBuf>,
+    /// The vault's tree lock, held while a file in the vault is written (SYNC-013).
+    pub(super) tree: Option<crate::git::TreeLock>,
 }
 
 impl CalendarBackend for Local {
@@ -83,18 +86,38 @@ impl CalendarBackend for Local {
         local_read(&self.file).map(|events| Loaded { events: Some(events), tag: None, read_only: None })
     }
 
-    fn write(&self, parts: &[Event], _in_place: bool, _before: &[Event]) -> Result<Written, String> {
+    /// The file is read again under the locks (CAL-053). An event that is to be replaced (`in_place`) must still be what was loaded (`before`), else it was changed by
+    /// another program or a sync meanwhile and nothing is written; an event that is new here must not find its ID taken (a move into a calendar that has it), as a server
+    /// says (CAL-020).
+    fn write(&self, parts: &[Event], in_place: bool, before: &[Event]) -> Result<Written, String> {
         let Some(e) = parts.first() else { return Ok(None) };
-        let mut evs = local_read(&self.file)?;
-        evs.retain(|x| x.uid != e.uid);
-        evs.extend(parts.iter().map(|p| Event { href: None, etag: None, ..p.clone() }));
-        local_write(&self.file, self.vault.as_deref(), &self.name, &evs).map(|_| None)
+        local_update(&self.file, self.vault.as_deref(), self.tree.as_ref(), &self.name, |mut evs| {
+            let here: Vec<Event> = evs.iter().filter(|x| x.uid == e.uid).cloned().collect();
+            if !here.is_empty() {
+                if !in_place {
+                    return Err(ID_TAKEN.to_string());
+                }
+                if content(&here) != content(before) {
+                    return Err(CHANGED_IN_FILE.to_string());
+                }
+            }
+            evs.retain(|x| x.uid != e.uid);
+            evs.extend(parts.iter().map(|p| Event { href: None, etag: None, ..p.clone() }));
+            Ok(Some(evs))
+        })
+        .map(|()| None)
     }
 
-    fn remove(&self, e: &Event, _series: &[Event]) -> Result<(), String> {
-        let mut evs = local_read(&self.file)?;
-        evs.retain(|x| x.uid != e.uid);
-        local_write(&self.file, self.vault.as_deref(), &self.name, &evs)
+    /// The event is removed only while the file still holds what was loaded of it (`series`); a change meanwhile is refused (CAL-053).
+    fn remove(&self, e: &Event, series: &[Event]) -> Result<(), String> {
+        local_update(&self.file, self.vault.as_deref(), self.tree.as_ref(), &self.name, |mut evs| {
+            let here: Vec<Event> = evs.iter().filter(|x| x.uid == e.uid).cloned().collect();
+            if !here.is_empty() && content(&here) != content(series) {
+                return Err(CHANGED_IN_FILE.to_string());
+            }
+            evs.retain(|x| x.uid != e.uid);
+            Ok(Some(evs))
+        })
     }
 }
 

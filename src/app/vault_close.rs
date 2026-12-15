@@ -173,6 +173,7 @@ impl ShaleApp {
         }
         self.drop_vault_state();
         self.calendar.vault_root = None;
+        self.calendar.tree = None;
         self.vault = None;
         self.vdata = Default::default();
     }
