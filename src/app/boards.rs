@@ -362,16 +362,25 @@ impl ShaleApp {
     /// the new state. An open buffer is changed and saved as the editor saves it (DATA-003, an
     /// undo step each side), a note without one is edited on disk.
     pub(crate) fn edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnOnce(&str) -> Option<String>) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        if let Err(why) = self.try_edit_note_text(rel, expected, f) {
+            self.toast(why);
+        }
+    }
+
+    /// `edit_note_text` that says why nothing was written when the note could not be changed (the sync holds the
+    /// tree, the buffer could not be read, the file could not be written): `Ok` is a change that was made or one
+    /// that was not wanted (the note said something else than `expected`, or `f` gave no new text). A caller that
+    /// tells the person "done" calls this, so that a failure is never reported as success (#1373).
+    pub(crate) fn try_edit_note_text(&mut self, rel: &Path, expected: &str, f: impl FnOnce(&str) -> Option<String>) -> Result<(), String> {
+        let Some(_tree) = self.hold_sync_tree() else { return Err("The sync is still changing files in the vault; try again in a moment".to_string()) };
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
-                self.toast(format!("“{}” could not be read, so it is not changed", crate::vault::rel_to_string(rel)));
-                return;
+                return Err(format!("“{}” could not be read, so it is not changed", crate::vault::rel_to_string(rel)));
             }
             if doc.text != expected {
-                return;
+                return Ok(());
             }
-            let Some(new) = f(&doc.text).filter(|n| *n != doc.text) else { return };
+            let Some(new) = f(&doc.text).filter(|n| *n != doc.text) else { return Ok(()) };
             self.undo.of(rel).checkpoint(&doc.text);
             doc.text = new.into();
             doc.dirty = true;
@@ -382,10 +391,11 @@ impl ShaleApp {
             }
             self.undo.of(rel).checkpoint(&text);
             self.save_note(rel);
+            Ok(())
         } else if let Some(v) = self.vault.as_mut() {
-            if let Err(e) = v.edit_note(rel, |disk| if disk == expected { f(disk) } else { None }) {
-                self.toast(format!("Could not change “{}”: {e}", crate::vault::rel_to_string(rel)));
-            }
+            v.edit_note(rel, |disk| if disk == expected { f(disk) } else { None }).map_err(|e| format!("Could not change “{}”: {e}", crate::vault::rel_to_string(rel)))
+        } else {
+            Ok(())
         }
     }
 

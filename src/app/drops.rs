@@ -358,7 +358,7 @@ impl ShaleApp {
                 // an item imported before and ticked again replaces its note: an open buffer of it is saved first, then reloaded (ADDON-012)
                 let replaces = d.items.iter().any(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some());
                 let chains = replaces || d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
-                let _tree = if chains {
+                let tree = if chains {
                     let Some(g) = self.hold_sync_tree() else {
                         d.error = Some("The sync is still changing files in the vault; try again in a moment.".into());
                         return false;
@@ -403,7 +403,7 @@ impl ShaleApp {
                 self.clip_dialog_done(&d.items);
                 if d.link_on {
                     if let Some(note) = d.link_into.clone() {
-                        self.add_links(&note, &made, &files, &linked, &reused);
+                        self.add_links(&note, &made, &files, &linked, &reused, tree.as_ref());
                     }
                 }
                 // remember the folder and tags for next time
@@ -495,8 +495,9 @@ impl ShaleApp {
 
     /// Add "- [[note]]" lines for the new notes and "- ![[file]]" / "- [[file]]" lines for the saved
     /// media files, and a line with the link of each file that stays where it is, at the end of
-    /// `note` (also when it is open).
-    fn add_links(&mut self, note: &Path, made: &[PathBuf], files: &[PathBuf], linked: &[import::Linked], reused: &[import::Reused]) {
+    /// `note` (also when it is open). `tree` is the guard of the tree lock that the caller holds already (the lock is not
+    /// re-entrant: taking it again would wait 30 s and then add nothing, #1373); none: it is taken here.
+    pub(super) fn add_links(&mut self, note: &Path, made: &[PathBuf], files: &[PathBuf], linked: &[import::Linked], reused: &[import::Reused], tree: Option<&crate::git::TreeGuard>) {
         let mut lines: String = made.iter().map(|m| format!("- [[{}]]\n", crate::markdown::strip_md_ext(&m.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))).collect();
         lines.extend(files.iter().map(|f| format!("- {}\n", crate::media::link_for(f))));
         lines.extend(linked.iter().map(|l| format!("- {}\n", l.link)));
@@ -516,7 +517,10 @@ impl ShaleApp {
             doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(10);
             return;
         }
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let own = if tree.is_some() { None } else { self.hold_sync_tree() };
+        if tree.is_none() && own.is_none() {
+            return;
+        }
         let Some(v) = &mut self.vault else { return };
         // the file as it is now; one that can't be read is left alone
         if let Err(e) = v.edit_note(note, |old| Some(join(old))) {
