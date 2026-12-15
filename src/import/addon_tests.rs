@@ -138,6 +138,69 @@ my edit
     assert!(all.iter().all(|f| !f.contains(" 1 files") && !f.contains("Grundriß EG 1")), "{all:?}");
 }
 
+/// Import the sample mail, then change its note and its first attachment as a person would (a line of text, an annotated PDF), and ticked it again: the paths of
+/// the note and of the attachment, the edited text and the annotated bytes.
+fn imported_and_edited(tag: &str, annotate: bool) -> (Vault, test_dir::TestDir, Vec<Item>, PathBuf, PathBuf, String) {
+    let (mut v, d) = vault(tag);
+    let items = vec![mail_item()];
+    let Imported { notes, errors, .. } = import(&mut v, &items, &options("Alt"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let note = notes[0].clone();
+    let edited = std::fs::read_to_string(v.abs(&note)).unwrap() + "\nmy edit\n";
+    std::fs::write(v.abs(&note), &edited).unwrap();
+    let attachment = files_below(&v.root.join("addons/Mail/data")).into_iter().find(|f| f.ends_with("Grundriß EG.pdf")).map(|f| PathBuf::from("addons/Mail/data").join(f)).expect("the attachment is saved");
+    if annotate {
+        std::fs::write(v.abs(&attachment), b"annotated by the person").unwrap();
+    }
+    v.rescan();
+    let mut again = items;
+    mark_duplicates(&v, &mut again);
+    again[0].include = true;
+    (v, d, again, note, attachment, edited)
+}
+
+// spec: ADDON-012, DATA-017
+#[test]
+fn data_017_a_re_import_keeps_the_edited_note_and_attachment_in_the_trash_before_it_replaces_them() {
+    let (mut v, _d, again, note, attachment, edited) = imported_and_edited("again-trash", true);
+    let Imported { errors, .. } = import(&mut v, &again, &options("Alt"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let day = Path::new(crate::vault::TRASH_DIR).join(crate::today::today_string());
+    // the line that undoes the fix: remove the `keep_replaced_note` call of `import` and the copy of `addon::save`
+    assert_eq!(std::fs::read_to_string(v.abs(&day.join(&note))).unwrap(), edited, "the edited note is in the trash");
+    assert_eq!(std::fs::read(v.abs(&day.join(&attachment))).unwrap(), b"annotated by the person", "the annotated file is in the trash");
+    assert!(!std::fs::read_to_string(v.abs(&note)).unwrap().contains("my edit"), "and the import replaced them");
+    assert_ne!(std::fs::read(v.abs(&attachment)).unwrap(), b"annotated by the person");
+    // an import that writes the same again keeps nothing: nothing was edited
+    let before = files_below(&v.root.join(crate::vault::TRASH_DIR)).len();
+    let mut third = again.clone();
+    mark_duplicates(&v, &mut third);
+    third[0].include = true;
+    let Imported { errors, .. } = import(&mut v, &third, &options("Alt"));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(files_below(&v.root.join(crate::vault::TRASH_DIR)).len(), before, "the same text and bytes need no copy");
+}
+
+// spec: ADDON-012, DATA-017
+#[test]
+fn data_017_when_the_copy_cannot_be_kept_nothing_is_replaced() {
+    let (mut v, _d, again, note, attachment, edited) = imported_and_edited("again-no-trash", true);
+    // the trash cannot be made: a file is where its folder should be
+    std::fs::write(v.root.join(crate::vault::TRASH_DIR), b"not a folder").unwrap();
+    let Imported { notes, errors, .. } = import(&mut v, &again, &options("Alt"));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(errors.iter().any(|e| e.contains("could not be kept in the trash")), "{errors:?}");
+    assert_eq!(std::fs::read_to_string(v.abs(&note)).unwrap(), edited, "the edited note is as it was");
+    assert_eq!(std::fs::read(v.abs(&attachment)).unwrap(), b"annotated by the person", "the annotated file is as it was");
+    // only the note was edited: its copy cannot be kept either, and it is not replaced
+    let (mut v, _d, again, note, _attachment, edited) = imported_and_edited("again-no-trash-note", false);
+    std::fs::write(v.root.join(crate::vault::TRASH_DIR), b"not a folder").unwrap();
+    let Imported { notes, errors, .. } = import(&mut v, &again, &options("Alt"));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(errors.iter().any(|e| e.contains("a copy of the note could not be kept in the trash")), "{errors:?}");
+    assert_eq!(std::fs::read_to_string(v.abs(&note)).unwrap(), edited);
+}
+
 // spec: ADDON-006, IMP-006, IMP-003
 #[test]
 fn addon_006_a_path_that_fails_on_use_stops_that_item_names_the_setting_and_writes_nothing() {

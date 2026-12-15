@@ -135,7 +135,7 @@ fn split_date(title: &str) -> (&str, &str) {
 /// Save `data` as a file called `name` in the vault-relative folder `dir` (made when needed): a
 /// portable name, a taken name gets a number and nothing is overwritten (ADDON-013, DATA-013),
 /// never through a link (SEC-047), never a note (SEC-041). With `replace` (a re-import, ADDON-012) a
-/// file of that name is replaced instead of numbered. The file comes from a server (a mail, a calendar, a
+/// file of that name is replaced instead of numbered, after a copy of what differs went to the trash (when that fails, nothing is replaced). The file comes from a server (a mail, a calendar, a
 /// post), so a type that does not open at once gets the harmless suffix and the file is marked as downloaded
 /// (SEC-091). Returns the vault-relative path.
 pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> io::Result<PathBuf> {
@@ -148,6 +148,15 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
     let portable = crate::fsutil::portable_name(&safe, crate::fsutil::MADE_NAME_MAX - 8);
     let portable = if portable.trim().is_empty() { "file".to_string() } else { portable };
     if replace {
+        // what is there and differs goes to the trash first; when that fails, nothing is replaced (#1376, ADR-0003)
+        match crate::fsutil::read(abs.join(&portable)) {
+            Ok(old) if old == data => return Ok(dir.join(&portable)),
+            Ok(_) => {
+                crate::vault::copy_to_trash(root, &dir.join(&portable)).map_err(|e| io::Error::new(e.kind(), format!("a copy of {portable} could not be kept in the trash, so it was not replaced: {e}")))?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io::Error::new(e.kind(), format!("{portable} could not be read, so it was not replaced: {e}"))),
+        }
         crate::fsutil::write_atomic_in(root, &abs.join(&portable), data)?;
         let _ = crate::opener::mark_downloaded(&abs.join(&portable), None);
         return Ok(dir.join(&portable));

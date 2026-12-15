@@ -629,6 +629,27 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other("there are too many files with that name in today's trash"))
 }
 
+/// A copy of the file `rel` as it is now in `.trash/<date>/<path>` (a number is added when the name is taken), the file itself stays: what is kept before a
+/// re-import replaces it (#1376, ADR-0003). An error means no copy was made, and the caller replaces nothing.
+pub fn copy_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
+    VaultPath::new(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", rel.display())))?;
+    let day = Path::new(TRASH_DIR).join(crate::today::today_string());
+    write_path(root, &root.join(&day))?;
+    write_path(root, root.join(rel).parent().unwrap_or(root))?;
+    for n in 1..=1000 {
+        let dest = day.join(numbered(rel, n, false));
+        if let Some(parent) = root.join(&dest).parent() {
+            fs::create_dir_all(parent)?;
+        }
+        match fsutil::copy_new(&root.join(rel), &root.join(&dest)) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+            Ok(()) => return Ok(dest),
+        }
+    }
+    Err(io::Error::other("there are too many files with that name in today's trash"))
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many notes [`Vault::refresh_type`] read the `type:` of on this thread, for the tests that count the work of a save (LINK-067).

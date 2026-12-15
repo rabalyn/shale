@@ -1274,6 +1274,13 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     Some(t) => t.note.clone(),
                     None => vault.new_note_path_max(&o.folder, &title, crate::fsutil::MADE_NAME_MAX),
                 };
+                // what the note holds now goes to the trash first, unless the import writes the same; when that fails the note is not replaced (#1376)
+                if replacing {
+                    if let Err(e) = keep_replaced_note(vault, &rel, &text) {
+                        errors.push(format!("“{title}”: {e}"));
+                        continue;
+                    }
+                }
                 // the note of an item imported before is replaced through the vault's own write (ADDON-012);
                 // the caller saved unsaved edits of an open buffer first and reloads it from `touched`
                 let write = |vault: &mut Vault| if replacing { vault.edit_note(&rel, |_| Some(text.clone())).map(|_| rel.clone()) } else { vault.create_file(&rel, &text) };
@@ -1317,6 +1324,17 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
     // the index is written once the import is done (IMP-100)
     let _ = media::dedup::flush(&root);
     Imported { notes: made, files, linked, reused, errors, touched }
+}
+
+/// Before a re-import replaces a note (ADDON-012, #1376): its text as it is on disk now goes to the trash, unless the import writes the same. An error says why the note
+/// is not replaced.
+fn keep_replaced_note(vault: &Vault, rel: &Path, new_text: &str) -> Result<(), String> {
+    match crate::fsutil::read(vault.abs(rel)) {
+        Ok(old) if old == new_text.as_bytes() => Ok(()),
+        Ok(_) => crate::vault::copy_to_trash(&vault.root, rel).map(|_| ()).map_err(|e| format!("a copy of the note could not be kept in the trash ({e}), so it was not replaced")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("the note could not be read ({e}), so it was not replaced")),
+    }
 }
 
 #[cfg(test)]
