@@ -22,15 +22,15 @@ use std::path::{Path, PathBuf};
 
 // The safe write, create, copy, rename and read functions are the crate `shale-fsio`, which the add-ons use too (#1366); they are
 // re-exported here, so every caller keeps writing `fsutil::write_atomic`.
-use shale_fsio::named;
 #[cfg(windows)]
 pub(crate) use shale_fsio::winacl;
 #[cfg(unix)]
 use shale_fsio::PRIVATE_MODE;
 pub use shale_fsio::{
-    copy_new, copy_new_scratch, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_read, read, read_small, read_small_to_string, read_to_string,
-    rename_noreplace, rename_replace, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
+    copy_new, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_read, read, read_small, read_small_to_string, read_to_string, rename_noreplace,
+    rename_replace, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
 };
+use shale_fsio::{named, refuse_link_at};
 
 /// Windows: what tells one file from another even when its name and times are the same: the volume
 /// and the file index (the counterpart of the inode, DATA-002). A file made by an atomic save has
@@ -769,6 +769,26 @@ mod tests {
         // plain_path acts on Windows only: a Unix name may well start with a backslash
         let odd = PathBuf::from(r"\\?\C:\x");
         assert_eq!(plain_path(odd.clone()), if cfg!(windows) { PathBuf::from(r"C:\x") } else { odd });
+    }
+
+    // spec: DATA-010, EXT-288
+    #[test]
+    fn data_010_a_damaged_file_is_kept_whole_beside_itself_and_a_line_is_added_at_the_end_of_what_is_there() {
+        use std::io::Write;
+        let d = test_dir::TestDir::new("fsutil-aside");
+        let file = d.join("a.jsonl");
+        std::fs::write(&file, "one").unwrap();
+        let first = set_aside(&file).unwrap();
+        assert!(!file.exists() && first.file_name().unwrap().to_string_lossy().starts_with("a.jsonl.broken-"));
+        std::fs::write(&file, "two").unwrap();
+        let second = set_aside(&file).unwrap();
+        assert_ne!(first, second, "an earlier one is never replaced");
+        assert_eq!((std::fs::read(&first).unwrap(), std::fs::read(&second).unwrap()), (b"one".to_vec(), b"two".to_vec()));
+        assert_eq!(set_aside(&file).unwrap_err().kind(), io::ErrorKind::NotFound);
+        for line in ["x\n", "y\n"] {
+            open_append(&file).unwrap().write_all(line.as_bytes()).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x\ny\n");
     }
 
     // spec: VAULT-026

@@ -63,7 +63,7 @@ fn ext_138_the_state_and_the_body_are_replaced_whole_and_leave_no_temporary_file
     save_state(output, &State::default()).unwrap();
     let body = write_body(output, "<page/>").unwrap();
     assert_eq!(fs::read_to_string(d.path().join(&body)).unwrap(), "<page/>");
-    assert_eq!(read_state(d.path().join(STATE_NAME).to_str().unwrap()), State::default());
+    assert_eq!(read_state(d.path().join(STATE_NAME).to_str().unwrap()).unwrap(), State::default());
     assert_eq!(names(d.path()), vec![body, STATE_NAME.to_string()], "no temporary or part file");
     // an output folder that is not there is an error that names the file
     let e = save_state(d.path().join("missing").to_str().unwrap(), &State::default()).unwrap_err();

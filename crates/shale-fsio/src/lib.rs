@@ -58,7 +58,7 @@ pub fn write_atomic_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// An error naming `path` when it is a link (a symbolic link, on Windows also a junction).
-fn refuse_link_at(path: &Path) -> io::Result<()> {
+pub fn refuse_link_at(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if is_link(&m) => Err(named(path, io::Error::new(io::ErrorKind::PermissionDenied, "a link: Shale does not write through links in a vault"))),
         _ => Ok(()),
