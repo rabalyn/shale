@@ -35,6 +35,7 @@
 #   fuse-dir print the FUSE mount point when it is mounted (exit 3 and a hint when it is not)
 #   reset    down, and forget the share's content
 # up, down, mount, umount, fuse-mount, fuse-umount and reset take the machine-wide lock of the podman stacks (tests/env-lock.sh, DEV-034).
+# SHALE_SMB_ENV_WRITE_BACK=<duration> sets rclone's --vfs-write-back for fuse-mount (default 0s, the hardest case: a closed file is uploaded at once; rclone's own default is 5s, #1421);
 # SHALE_SMB_ENV_ENGINE=docker selects Docker instead of Podman; SHALE_SMB_ENV_VERS=<n> the SMB protocol version (default 3.0).
 set -eu
 cd "$(dirname "$0")"
@@ -128,7 +129,7 @@ case "${1:-}" in
     RCLONE_CONFIG_SHALESMB_TYPE=smb RCLONE_CONFIG_SHALESMB_HOST=127.0.0.1 RCLONE_CONFIG_SHALESMB_PORT=$PORT \
       RCLONE_CONFIG_SHALESMB_USER=shale RCLONE_CONFIG_SHALESMB_PASS=$("$rclone" obscure shale) RCLONE_CONFIG=/dev/null \
       "$rclone" mount SHALESMB:vault "$FMNT" --daemon --daemon-wait 30s \
-        --vfs-cache-mode writes --vfs-cache-max-age 1m --vfs-write-back 0s --dir-cache-time 1s --attr-timeout 1s \
+        --vfs-cache-mode writes --vfs-cache-max-age 1m --vfs-write-back ${SHALE_SMB_ENV_WRITE_BACK:-0s} --dir-cache-time 1s --attr-timeout 1s \
         --cache-dir "$FCACHE" --log-file "$FCACHE/rclone.log" --log-level NOTICE 7>&-
     fmounted || { echo "the rclone mount did not come up; its log:" >&2; cat "$FCACHE/rclone.log" >&2 2>/dev/null || true; exit 1; }
     echo "mounted: $FMNT"

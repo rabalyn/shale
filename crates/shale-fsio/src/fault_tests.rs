@@ -19,6 +19,8 @@ struct Entry {
     /// the file `src.bin` (holding `NEW`) is there too: the source of a copy
     source: bool,
     run: fn(&Path) -> io::Result<()>,
+    /// the file is made in place (#1423): a crash may leave a half-written file under the final name, a failure that is no crash never does
+    in_place: bool,
 }
 
 /// `Ok` only when the new content is in place: a "changed" answer is a failure of the table's own, nothing else writes there.
@@ -31,7 +33,10 @@ fn done(r: io::Result<Replaced>) -> io::Result<()> {
 
 fn entries() -> Vec<Entry> {
     fn e(name: &'static str, old: Option<&'static [u8]>, source: bool, run: fn(&Path) -> io::Result<()>) -> Entry {
-        Entry { name, old, source, run }
+        Entry { name, old, source, run, in_place: false }
+    }
+    fn ip(name: &'static str, old: Option<&'static [u8]>, source: bool, run: fn(&Path) -> io::Result<()>) -> Entry {
+        Entry { name, old, source, run, in_place: true }
     }
     vec![
         e("write_atomic", Some(OLD), false, |d| write_atomic(&d.join(TARGET), NEW)),
@@ -47,6 +52,23 @@ fn entries() -> Vec<Entry> {
         e("copy_new_scratch", None, true, |d| copy_new_scratch(&d.join("src.bin"), &d.join(TARGET))),
         e("replace_if_unchanged_in", Some(OLD), false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))),
         e("replace_if_unchanged_in (no file)", None, false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))),
+        // a file system that has neither a rename that never replaces nor a link (an rclone mount): the file is made in place (#1423)
+        ip("create_new (in place)", None, false, |d| {
+            fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+            create_new(&d.join(TARGET), NEW)
+        }),
+        ip("create_new_private (in place)", None, false, |d| {
+            fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+            create_new_private(&d.join(TARGET), NEW)
+        }),
+        ip("copy_new (in place)", None, true, |d| {
+            fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+            copy_new(&d.join("src.bin"), &d.join(TARGET))
+        }),
+        ip("replace_if_unchanged_in (no file, in place)", None, false, |d| {
+            fault::also(Step::ProbeNoReplace, 0, Fault::Unsupported);
+            done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))
+        }),
         // a file system that says "no exchange" when the folder is asked (#1421): one rename, no swap name
         e("replace_if_unchanged_in (no exchange)", Some(OLD), false, |d| {
             fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
@@ -106,7 +128,7 @@ fn data_021_every_step_of_every_entry_point_fails_or_crashes_and_leaves_old_or_n
         let steps = steps_of(&e);
         // the steps that must be there: a missing hook is a step the table does not test
         let durable = !e.name.contains("scratch");
-        for must in [Step::OpenTemp, Step::Write, Step::ShortWrite, Step::Rename] {
+        for must in [Step::OpenTemp, Step::Write, Step::ShortWrite].into_iter().chain((!e.in_place).then_some(Step::Rename)) {
             assert!(steps.contains(&must), "{}: no step {must:?} in {steps:?}", e.name);
         }
         if durable {
@@ -117,7 +139,7 @@ fn data_021_every_step_of_every_entry_point_fails_or_crashes_and_leaves_old_or_n
         for (i, step) in steps.iter().enumerate() {
             let nth = steps[..i].iter().filter(|s| *s == step).count();
             let mut kinds = vec![Kind::Error, Kind::NoSpace, Kind::Crash];
-            if matches!(step, Step::SyncFile | Step::SyncDir | Step::CopyAttrs | Step::Exchange | Step::ProbeExchange) {
+            if matches!(step, Step::SyncFile | Step::SyncDir | Step::CopyAttrs | Step::Exchange | Step::ProbeExchange | Step::ProbeNoReplace) {
                 kinds.push(Kind::Unsupported);
             }
             for kind in kinds {
@@ -150,7 +172,9 @@ fn check_case(e: &Entry, step: Step, nth: usize, kind: Kind) {
     // the target: whole, old or new
     let target = after.get(TARGET).map(|b| b.as_slice());
     let ok_states: Vec<Option<&[u8]>> = vec![e.old, Some(NEW)];
-    assert!(ok_states.contains(&target), "{what}: the target is {target:?}, neither old nor new");
+    // made in place, a crash leaves the start of the new content under the final name (and nothing else): the one price of #1423
+    let half = e.in_place && crashed && target.is_some_and(|t| NEW.starts_with(t));
+    assert!(ok_states.contains(&target) || half, "{what}: the target is {target:?}, neither old nor new");
     if matches!(kind, Kind::Unsupported) {
         assert!(result.is_ok(), "{what}: a file system that cannot do this is no reason to fail the save: {result:?}");
     }
@@ -409,6 +433,112 @@ fn data_022_the_answer_whether_a_folder_can_exchange_is_found_once_per_folder_an
     assert!(!folder_exchanges(&c), "the armed answer");
     drop(armed);
     assert!(folder_exchanges(&c), "the answer of the file system");
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_where_the_file_system_has_neither_a_noreplace_rename_nor_a_link_a_new_file_is_made_in_place_without_any_rename() {
+    let d = quiet_dir("in-place");
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    create_new(&d.join(TARGET), NEW).unwrap();
+    let steps = fault::seen();
+    drop(armed);
+    // the break: delete the block `if !folder_renames_noreplace(…) { return create_in_place(…) }` of `create_new_with`; the file then goes through a
+    // temporary name, a rename and (here) the placeholder of the fallback, and the steps below show it
+    for step in [Step::Rename, Step::Link, Step::Reserve] {
+        assert!(!steps.contains(&step), "{step:?} in {steps:?}: the new file must be made where it stays");
+    }
+    assert_eq!(fs::read(d.join(TARGET)).unwrap(), NEW);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_file_made_in_place_never_replaces_a_file_that_is_there_and_a_failed_write_removes_only_its_own_file() {
+    let d = quiet_dir("in-place-own");
+    let p = d.join(TARGET);
+    // another program makes the name between our look and our creation: its file stays, with its content
+    let p2 = p.clone();
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    fault::also(Step::OpenTemp, 0, Fault::Run(Box::new(move || fs::write(&p2, b"theirs").unwrap())));
+    let e = create_new(&p, NEW).unwrap_err();
+    drop(armed);
+    assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(fs::read(&p).unwrap(), b"theirs");
+    fs::remove_file(&p).unwrap();
+    // a write that fails removes the file this call made
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    fault::also(Step::SyncFile, 0, Fault::Error);
+    assert!(create_new(&p, NEW).is_err());
+    drop(armed);
+    assert_eq!(names(&d), Vec::<String>::new());
+    // ... but not a file that another program put there meanwhile (a different file under the same name)
+    let p3 = p.clone();
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    fault::also(
+        Step::SyncFile,
+        0,
+        Fault::RunThenError(Box::new(move || {
+            fs::remove_file(&p3).unwrap();
+            fs::write(&p3, b"theirs").unwrap();
+        })),
+    );
+    assert!(create_new(&p, NEW).is_err());
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"theirs", "a file of another program is never removed");
+}
+
+// spec: DATA-013
+#[cfg(unix)]
+#[test]
+fn data_013_the_answer_whether_a_folder_renames_without_replacing_is_found_once_per_folder() {
+    let (a, b) = (quiet_dir("noreplace-a"), quiet_dir("noreplace-b"));
+    fault::reset();
+    assert!(folder_renames_noreplace(&a), "a local folder has the call");
+    assert!(folder_renames_noreplace(&a));
+    assert_eq!(fault::seen().iter().filter(|s| **s == Step::ProbeNoReplace).count(), 1, "asked once for the folder");
+    assert!(folder_renames_noreplace(&b));
+    assert_eq!(fault::seen().iter().filter(|s| **s == Step::ProbeNoReplace).count(), 2, "another folder is asked for itself");
+    fault::reset();
+    assert_eq!(names(&a), Vec::<String>::new(), "no probe file is left");
+    // the answer of a test is not remembered
+    let c = quiet_dir("noreplace-c");
+    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
+    assert!(!folder_renames_noreplace(&c));
+    drop(armed);
+    assert!(folder_renames_noreplace(&c));
+}
+
+// spec: DATA-004, DATA-021
+#[test]
+fn data_004_every_replacing_write_reads_its_file_back_and_a_copy_that_streams_does_not() {
+    let d = quiet_dir("readback-plain");
+    let p = d.join(TARGET);
+    fault::reset();
+    write_atomic(&p, OLD).unwrap();
+    // the break: remove the `if let (true, Some(bytes)) = (durable, expect)` block of `finish_file`; the step is not seen then
+    assert!(fault::seen().contains(&Step::ReadBack));
+    fault::reset();
+    create_new_scratch(&d.join("scratch.bin"), NEW).unwrap();
+    fs::write(d.join("src.bin"), NEW).unwrap();
+    copy_new(&d.join("src.bin"), &d.join("copy.bin")).unwrap();
+    assert!(!fault::seen().contains(&Step::ReadBack), "a scratch file and a streamed copy are not read back");
+    // what comes back differently fails the save, and the old file is untouched
+    let dir = d.path().to_path_buf();
+    let armed = fault::arm(
+        Step::ReadBack,
+        0,
+        Fault::Run(Box::new(move || {
+            for e in fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(TMP_PREFIX)) {
+                fs::write(e.path(), b"garbage").unwrap();
+            }
+        })),
+    );
+    assert!(write_atomic(&p, NEW).is_err());
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), OLD);
 }
 
 // spec: DATA-003, DATA-022, DATA-021

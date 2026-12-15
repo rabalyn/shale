@@ -82,14 +82,14 @@ enum Perms {
 /// link, one of Shale's own files outside a vault, is written with [`write_atomic_follow`].
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     refuse_link_at(path)?;
-    write_atomic_with(path, Perms::Normal, false, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Normal, false, bytes, |f| f.write_all(bytes))
 }
 
 /// [`write_atomic`] for a file of Shale's own outside any vault (settings, caches, the autostart
 /// entry, `known_hosts`), which a person may keep as a link (a dotfile manager does): a link at
 /// `path` is followed, and the write goes to what it points at. Never for a path inside a vault.
 pub fn write_atomic_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, Perms::Normal, true, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Normal, true, bytes, |f| f.write_all(bytes))
 }
 
 /// A file that is marked read-only (Windows: the attribute; Linux and macOS: no write bit at all) is not replaced, on any system the same
@@ -116,19 +116,19 @@ pub fn refuse_link_at(path: &Path) -> io::Result<()> {
 /// pointed at.
 pub fn write_atomic_in(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     ensure_no_links(root, path)?;
-    write_atomic_with(path, Perms::Normal, false, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Normal, false, bytes, |f| f.write_all(bytes))
 }
 
 /// Like [`write_atomic`], for files only the owner may read (settings, tokens): the file is
 /// created with mode 0600, so it is never readable by others, not even for a moment.
 pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_atomic_with(path, Perms::Private, true, |f| f.write_all(bytes))
+    write_atomic_with(path, Perms::Private, true, bytes, |f| f.write_all(bytes))
 }
 
 /// Create `path` with `bytes`; fails with `AlreadyExists` if something is there already.
 /// The file appears complete or not at all, and an existing file is never clobbered.
 pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_new_with(path, Perms::Normal, true, None, |f| f.write_all(bytes))
+    create_new_with(path, Perms::Normal, true, None, Some(bytes), |f| f.write_all(bytes))
 }
 
 /// [`create_new`] for a file of a run's own scratch or output folder (the folder of a compile, an import or a spool: it belongs to one run and
@@ -136,18 +136,18 @@ pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// synced to disk, which would cost a flush for every file of a run that is simply started again when it is interrupted. Never for a file of
 /// the person.
 pub fn create_new_scratch(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_new_with(path, Perms::Normal, false, None, |f| f.write_all(bytes))
+    create_new_with(path, Perms::Normal, false, None, Some(bytes), |f| f.write_all(bytes))
 }
 
 /// [`create_new_scratch`] for content that is made while it is written (a copy that is hashed on the way): `fill` writes it into the
 /// temporary file, and an error of `fill` leaves no file. The error names `path`.
 pub fn create_new_scratch_with(path: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    create_new_with(path, Perms::Normal, false, None, fill)
+    create_new_with(path, Perms::Normal, false, None, None, fill)
 }
 
 /// [`create_new`] for a file only the owner may read (mode 0600, SEC-048): saved chats, for one.
 pub fn create_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_new_with(path, Perms::Private, true, None, |f| f.write_all(bytes))
+    create_new_with(path, Perms::Private, true, None, Some(bytes), |f| f.write_all(bytes))
 }
 
 /// Copy the file `src` to `dest`, which must not exist (`AlreadyExists` otherwise). Atomic like
@@ -175,7 +175,7 @@ fn copy_new_with(src: &Path, dest: &Path, durable: bool) -> io::Result<()> {
     };
     #[cfg(not(unix))]
     let keep: Option<fs::Permissions> = None;
-    create_new_with(dest, Perms::Normal, durable, keep.as_ref(), |f| io::copy(&mut from, f).map(|_| ()))
+    create_new_with(dest, Perms::Normal, durable, keep.as_ref(), None, |f| io::copy(&mut from, f).map(|_| ()))
 }
 
 /// The mode of a copy: the owner, group and other bits of `src`, without setuid, setgid, sticky and
@@ -963,15 +963,39 @@ fn new_file_mode(dir: &Path) -> u32 {
     }
 }
 
-/// Write a temporary file with `fill`, and make it durable (data synced) with the right permissions.
-fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: Option<&Path>, durable: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
-    let (mut f, tmp) = make_temp(target, perms)?;
+/// Write a temporary file with `fill`, and make it durable (data synced) with the right permissions. `expect`: the bytes `fill` writes, when
+/// the caller has them (not a streamed copy): the file is then read back and compared, see [`finish_file`].
+fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: Option<&Path>, durable: bool, expect: Option<&[u8]>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
+    let (f, tmp) = make_temp(target, perms)?;
     let guard = TempGuard(Some(tmp.clone()));
+    finish_file(f, &tmp, &Finish { target, perms, keep, old, durable, expect }, fill)?;
+    Ok((guard, tmp))
+}
+
+/// What [`finish_file`] needs to know about the file it completes.
+struct Finish<'a> {
+    /// the file the content is for (named in errors, its folder decides the mode)
+    target: &'a Path,
+    perms: Perms,
+    keep: Option<&'a fs::Permissions>,
+    old: Option<&'a Path>,
+    durable: bool,
+    expect: Option<&'a [u8]>,
+}
+
+/// Fill the new file `f` (at `at`, a temporary file, or the final file of [`create_in_place`]), give it its permissions, sync it, close it and,
+/// when `expect` is given and the file is durable, **read it back and compare** (#1421). The read does two things. A network or FUSE client that
+/// uploads a file after it was closed (rclone over FUSE with `--vfs-write-back 0s`) loses or misplaces a file that is renamed within
+/// milliseconds of the close, and reading it first settles that (measured; see DATA-022). And a file system that stored something else than
+/// it was given fails the save, the old file untouched. The cost is one read of what was just written (from the page cache on a local disk);
+/// a streamed copy has no bytes to compare and is not read back, and neither is a scratch file (`durable` false).
+fn finish_file(mut f: File, at: &Path, spec: &Finish, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let Finish { target, perms, keep, old, durable, expect } = *spec;
     hit!(Write).map_err(|e| named(target, e))?;
     fill(&mut f).map_err(|e| named(target, e))?;
     #[cfg(any(test, feature = "fault-injection"))]
     if let Err(e) = hit!(ShortWrite) {
-        // the write stopped half way: the temporary file keeps half of the content
+        // the write stopped half way: the file keeps half of the content
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         let _ = f.set_len(len / 2);
         return Err(named(target, e));
@@ -994,7 +1018,7 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: 
         f.set_permissions(want).map_err(|e| named(target, e))?;
     }
     #[cfg(not(unix))]
-    let _ = keep;
+    let _ = (perms, keep);
     if durable {
         match hit!(SyncFile).and_then(|_| f.sync_all()) {
             Ok(()) => {}
@@ -1004,7 +1028,15 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: 
             Err(e) => return Err(named(target, e)),
         }
     }
-    Ok((guard, tmp))
+    drop(f);
+    if let (true, Some(bytes)) = (durable, expect) {
+        match hit!(ReadBack).and_then(|_| fs::read(at)) {
+            Ok(b) if b == bytes => {}
+            Ok(_) => return Err(named(target, io::Error::new(io::ErrorKind::InvalidData, "the file reads back differently from what was written"))),
+            Err(e) => return Err(named(target, e)),
+        }
+    }
+    Ok(())
 }
 
 /// The folders where a sync was refused or failed, and which: the newest 32 (a bounded list; the program asks per vault, DATA-025).
@@ -1117,7 +1149,7 @@ pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, bytes: &[u8], fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let target = if follow_link { resolve(path)? } else { path.to_path_buf() };
     let existing = match fs::metadata(&target) {
         Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
@@ -1125,7 +1157,7 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, fill: impl Fn
         Err(_) => None,
     };
     refuse_read_only(path, existing.as_ref())?;
-    let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, fill)?;
+    let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, Some(bytes), fill)?;
     rename_replace(&tmp, &target).map_err(|e| named(path, e))?;
     guard.disarm();
     sync_dir(target.parent().unwrap_or(Path::new(".")));
@@ -1185,10 +1217,18 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     };
     refuse_read_only(path, existing.as_ref())?;
     let dir = path.parent().unwrap_or(Path::new(""));
+    // no file, and a file system that has neither a rename that never replaces nor a link: the file is made in place (#1423)
+    #[cfg(unix)]
+    if expected.is_none() && !folder_renames_noreplace(dir) {
+        return match create_in_place(path, Perms::Normal, true, None, Some(bytes), |f| f.write_all(bytes)) {
+            Ok(()) => Ok(Replaced::Done),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+            Err(e) => Err(e),
+        };
+    }
     // decided before the new file gets a name: a file system without an exchange never sees a swap name
     let exchange = expected.is_none() || folder_exchanges(dir);
-    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, |f| f.write_all(bytes))?;
-    read_back(path, &tmp, bytes)?;
+    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, Some(bytes), |f| f.write_all(bytes))?;
     let Some(want) = expected else {
         // there was no file: the rename that never replaces decides, so nothing of another program can be replaced
         return match rename_noreplace(&tmp, path) {
@@ -1203,14 +1243,14 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     };
     if !exchange {
         // one rename, from the temporary name: the guard (it holds `tmp`) removes the file when the save does not happen
-        return replace_without_exchange(path, want, &tmp, &mut guard);
+        return replace_without_exchange(path, want, bytes, &tmp, &mut guard);
     }
     let swap = swap_name(path).map_err(|e| named(path, e))?;
     rename_noreplace(&tmp, &swap).map_err(|e| named(path, e))?;
     // until the exchange the swap file holds only the new text: the guard removes it when the save fails
     guard.0 = Some(swap.clone());
     match exchange_files(&swap, path) {
-        None => replace_without_exchange(path, want, &swap, &mut guard),
+        None => replace_without_exchange(path, want, bytes, &swap, &mut guard),
         Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => {
             // deleted meanwhile (or never there): no conflict, the text is written anew, and only into a free name
             match rename_noreplace(&swap, path) {
@@ -1247,18 +1287,6 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     }
 }
 
-/// Read the temporary file `tmp` of a checked save back and compare it with `bytes`, which were written to it. The read does two things: a
-/// network or FUSE client that uploads a file after it was closed is done with it when the read returns (renaming the file earlier made
-/// rclone lose it, #1421), and what comes back is what the person's text is, so a file system that stored something else fails the save
-/// with the old note untouched (the guard of the caller removes `tmp`).
-fn read_back(path: &Path, tmp: &Path, bytes: &[u8]) -> io::Result<()> {
-    match hit!(ReadBack).and_then(|_| fs::read(tmp)) {
-        Ok(b) if b == bytes => Ok(()),
-        Ok(_) => Err(named(path, io::Error::new(io::ErrorKind::InvalidData, "the temporary file reads back differently from what was written"))),
-        Err(e) => Err(named(path, e)),
-    }
-}
-
 /// The exchange found another program's version at `path` (now at `theirs_at`, ours at `path`): exchange again, so that theirs is back at `path`.
 fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced> {
     match exchange_files(theirs_at, path) {
@@ -1278,7 +1306,9 @@ fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced>
 /// [`replace_if_unchanged_in`] where the file system cannot exchange: look again, then rename `from` over the note, once (the window is
 /// documented there). `from` is the temporary file, or, where the exchange was tried and refused after the file had its swap name (only a
 /// system whose answer of [`folder_exchanges`] was wrong or is not asked, Windows), the swap file.
-fn replace_without_exchange(path: &Path, want: &[u8], from: &Path, guard: &mut TempGuard) -> io::Result<Replaced> {
+fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path, guard: &mut TempGuard) -> io::Result<Replaced> {
+    #[cfg(not(unix))]
+    let _ = bytes;
     let dir = path.parent().unwrap_or(Path::new(""));
     match fs::read(path) {
         Ok(now) if now == want => {
@@ -1288,6 +1318,14 @@ fn replace_without_exchange(path: &Path, want: &[u8], from: &Path, guard: &mut T
             Ok(Replaced::Done)
         }
         Ok(_) => Ok(Replaced::Changed { kept: None }),
+        // deleted meanwhile: written anew. Where the file system has no rename that never replaces the file is made in place; the guard
+        // removes `from` when this returns
+        #[cfg(unix)]
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !folder_renames_noreplace(dir) => match create_in_place(path, Perms::Normal, true, None, Some(bytes), |f| f.write_all(bytes)) {
+            Ok(()) => Ok(Replaced::Done),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+            Err(e) => Err(e),
+        },
         Err(e) if e.kind() == io::ErrorKind::NotFound => match rename_noreplace(from, path) {
             Ok(()) => {
                 guard.disarm();
@@ -1476,17 +1514,105 @@ fn exchange_files(_: &Path, _: &Path) -> Option<io::Result<PathBuf>> {
     None
 }
 
-fn create_new_with(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::Permissions>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+fn create_new_with(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::Permissions>, expect: Option<&[u8]>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     if fs::symlink_metadata(path).is_ok() {
         return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, "the file exists")));
     }
-    let (_guard, tmp) = write_temp(path, perms, keep, None, durable, fill)?;
+    // a file system that refuses both `RENAME_NOREPLACE` and a hard link (an rclone mount) gets no temporary file and no rename at all: the
+    // placeholder of the fallback loses the text there (#1423)
+    #[cfg(unix)]
+    if !folder_renames_noreplace(path.parent().unwrap_or(Path::new(""))) {
+        return create_in_place(path, perms, durable, keep, expect, fill);
+    }
+    let (_guard, tmp) = write_temp(path, perms, keep, None, durable, expect, fill)?;
     // the guard removes the temporary name whether the move worked (it is gone then) or not
     rename_noreplace(&tmp, path).map_err(|e| named(path, e))?;
     if durable {
         sync_dir(path.parent().unwrap_or(Path::new(".")));
     }
     Ok(())
+}
+
+/// Removes the file a call made itself (`create_in_place`) when dropped, unless it was completed: only while the name still holds that very
+/// file (device and inode), so a file that another program put there meanwhile is never removed. Not after a simulated crash.
+#[cfg(unix)]
+struct OwnFile {
+    path: PathBuf,
+    id: (u64, u64),
+    done: bool,
+}
+
+#[cfg(unix)]
+impl Drop for OwnFile {
+    fn drop(&mut self) {
+        if !self.done && fs::symlink_metadata(&self.path).is_ok_and(|m| m.is_file() && identity(&m) == self.id) {
+            cleanup_remove(&self.path);
+        }
+    }
+}
+
+/// Make the new file `path` where the file system can neither rename without replacing nor link (see [`folder_renames_noreplace`]): the
+/// target itself is created with `O_EXCL` (so it can never be a file of another program, whatever happens), filled, synced, closed and read
+/// back, with no temporary file, no placeholder and no rename (#1423). A failed write removes only the file this call made. The price: a
+/// crash in the middle leaves a half-written file under its final name (the spec row DATA-013 says what each caller loses then).
+#[cfg(unix)]
+fn create_in_place(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::Permissions>, expect: Option<&[u8]>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    hit!(OpenTemp).map_err(|e| named(path, e))?;
+    let f = OpenOptions::new().write(true).create_new(true).mode(PRIVATE_MODE).open(path).map_err(|e| named(path, e))?;
+    let mut own = OwnFile { path: path.to_path_buf(), id: identity(&f.metadata().map_err(|e| named(path, e))?), done: false };
+    finish_file(f, path, &Finish { target: path, perms, keep, old: None, durable, expect }, fill)?;
+    own.done = true;
+    if durable {
+        sync_dir(path.parent().unwrap_or(Path::new(".")));
+    }
+    Ok(())
+}
+
+/// Whether the file system of `dir` has a way to move a file without replacing something: `renameat2(RENAME_NOREPLACE)` (`renamex_np` on
+/// macOS) or a hard link, tried on two empty probe files (`.shale-tmp-probe-…`) once per folder, remembered for that folder only (at most 64).
+/// `false` only when both are refused as "not supported" (`EINVAL`, `ENOSYS`, `ENOTSUP`, `EPERM`: an rclone mount); an inconclusive probe
+/// says `true` and is not remembered. Windows has the call and is never asked.
+#[cfg(unix)]
+fn folder_renames_noreplace(dir: &Path) -> bool {
+    use std::sync::Mutex;
+    static KNOWN: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    if let Some((_, yes)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| d == dir) {
+        return *yes;
+    }
+    match hit!(ProbeNoReplace) {
+        // the tests say no: not what the file system said, so not remembered
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return false,
+        Err(_) => return true,
+        Ok(()) => {}
+    }
+    let Some(answer) = probe_noreplace(dir) else { return true };
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if known.len() >= 64 {
+        known.remove(0);
+    }
+    known.push((dir.to_path_buf(), answer));
+    answer
+}
+
+#[cfg(unix)]
+fn probe_noreplace(dir: &Path) -> Option<bool> {
+    let name = |tag: &str| dir.join(format!("{TMP_PREFIX}probe-{}-{}-{tag}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let (a, b) = (name("a"), name("b"));
+    OpenOptions::new().write(true).create_new(true).open(&a).ok()?;
+    let answer = match renameat2_noreplace(&a, &b) {
+        Some(Ok(())) => Some(true),
+        Some(Err(_)) => None,
+        None => match fs::hard_link(&a, &b) {
+            Ok(()) => Some(true),
+            Err(e) if is_unsupported(&e) || e.kind() == io::ErrorKind::PermissionDenied => Some(false),
+            Err(_) => None,
+        },
+    };
+    cleanup_remove(&a);
+    cleanup_remove(&b);
+    answer
 }
 
 #[cfg(test)]

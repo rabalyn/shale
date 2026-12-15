@@ -36,8 +36,11 @@ pub enum Step {
     /// the question, asked once per folder before a checked save writes anything, whether the file system of the folder can exchange two
     /// files (`Fault::Unsupported`: it cannot, and the save does not give the new file a swap name at all, #1421)
     ProbeExchange,
-    /// reading the temporary file of a checked save back, before it is put in place (#1421)
+    /// reading a file back after it was written and closed, before it is put in place or reported done (#1421)
     ReadBack,
+    /// the question, asked once per folder before a new file is made, whether its file system has a rename that never replaces or a hard link
+    /// (`Fault::Unsupported`: it has neither, and the file is made in place, #1423)
+    ProbeNoReplace,
     /// reading the file that came out of the exchange
     Verify,
     /// the hard link of the no-replace fallback
