@@ -1227,6 +1227,11 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                                 .map_err(|e| format!("could not save “{}”: {e}", a.name))?;
                             if let media::dedup::Stored::Reused(rel) = &stored {
                                 aliases.push((rel.clone(), a.name.clone()));
+                                // a file of the item's own folder that is reused keeps its name taken: no other file of the item may replace it (ADDON-012)
+                                let own = target.as_ref().map(|t| t.files.as_path());
+                                if own.is_some() && rel.parent() == own {
+                                    used.borrow_mut().push(rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                                }
                             }
                             atts.push(stored.rel().to_path_buf());
                         }

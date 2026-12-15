@@ -320,3 +320,48 @@ fn own_027_a_note_of_a_newer_shale_is_refused_before_any_file_is_written() {
     assert_eq!(files_of(&v), before, "no file was replaced");
     assert_eq!(std::fs::read_to_string(v.abs(&rel)).unwrap(), foreign);
 }
+
+// spec: ADDON-012, OWN-028
+#[test]
+fn addon_012_a_file_that_is_reused_keeps_its_name_taken_and_no_other_file_of_the_item_replaces_it() {
+    let (mut v, _d) = vault("reused-name");
+    let item = with_files("1", "first", &[("plan.pdf", b"%PDF A"), ("plan.pdf", b"%PDF B")]);
+    run(&mut v, &item);
+    let first = files_of(&v);
+    assert_eq!(first.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), vec!["plan 2.pdf", "plan.pdf"], "{first:?}");
+    // the person changes the second file: the first one is reused, and the second must not be put over it
+    let second = walk_named(&v.root.join("addons"), "plan 2.pdf").unwrap();
+    std::fs::write(&second, b"%PDF B annotated").unwrap();
+    run(&mut v, &again_item(&v, &item));
+    let now = files_of(&v);
+    assert!(now.iter().any(|(n, d)| n == "plan.pdf" && d == b"%PDF A"), "A is as it was: {now:?}");
+    assert!(now.iter().any(|(n, d)| n == "plan 2.pdf" && d == b"%PDF B"), "{now:?}");
+    assert!(now.iter().any(|(n, d)| n.contains("(conflict") && d == b"%PDF B annotated"), "the person's file is kept: {now:?}");
+}
+
+// spec: ADDON-012, OWN-028
+#[test]
+fn addon_012_names_that_differ_only_in_case_are_two_files_with_two_names_on_every_run() {
+    let (mut v, _d) = vault("case");
+    let item = with_files("1", "first", &[("Plan.pdf", b"%PDF one"), ("plan.pdf", b"%PDF two")]);
+    run(&mut v, &item);
+    let first = files_of(&v);
+    assert_eq!(first.iter().map(|f| f.0.to_lowercase()).collect::<Vec<_>>(), vec!["plan 2.pdf", "plan.pdf"], "{first:?}");
+    run(&mut v, &again_item(&v, &item));
+    assert_eq!(files_of(&v), first);
+    assert_eq!(copies(&v), 0);
+}
+
+fn walk_named(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if let Some(f) = walk_named(&p, name) {
+                return Some(f);
+            }
+        } else if e.file_name().to_string_lossy() == name {
+            return Some(p);
+        }
+    }
+    None
+}

@@ -132,6 +132,11 @@ fn split_date(title: &str) -> (&str, &str) {
     }
 }
 
+/// Whether `dir` holds a file called `name`, case ignored.
+fn name_taken(dir: &Path, name: &str) -> bool {
+    dir.join(name).exists() || std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_lowercase() == name.to_lowercase())
+}
+
 /// The name a file of a source is saved under (a portable name with room for a number).
 pub(super) fn portable_name(name: &str) -> String {
     let clean = crate::media::outside_file_name(&crate::opener::remote_file_name(name));
@@ -162,7 +167,8 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
         return Ok(dir.join(&portable));
     }
     for _ in 0..10_000 {
-        let free = layout::free_name(&abs, &portable, false);
+        // two names that differ in case are one file on Windows and macOS: they are numbered here on every system, so a vault gives the same names everywhere
+        let free = crate::vault_check::free_name(&portable, false, |n| name_taken(&abs, n));
         match crate::fsutil::create_new(&abs.join(&free), data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => {

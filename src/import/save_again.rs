@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 /// Save `data` as the file `name` in the folder `dir` of the item's files, replacing the file that is there:
 /// * the same bytes: nothing is written;
 /// * other bytes: the file that is there is copied first, as `<name> (conflict …).<ext>`, and when that copy fails the file is not replaced and the error is returned;
-/// * `used` holds the names this item took in this run: a second file with a name that is used is numbered (`name 2.ext`, the numbering of the vault), so two files of one
+/// * `used` holds the names this item took in this run (a file the vault reused from the item's own folder counts, see `import`; names are compared without case, as
+///   Windows and macOS see them): a second file with a name that is used is numbered (`name 2.ext`, the numbering of the vault), so two files of one
 ///   item never replace each other, and the same names come out every run.
 ///
 /// Returns the vault-relative path.
@@ -16,7 +17,7 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], used: &mut Vec<Str
     let abs = root.join(dir);
     crate::vault::write_path(root, &abs)?;
     std::fs::create_dir_all(&abs)?;
-    let free = crate::vault_check::free_name(&addon::portable_name(name), false, |n| used.iter().any(|u| u == n));
+    let free = crate::vault_check::free_name(&addon::portable_name(name), false, |n| used.iter().any(|u| u.to_lowercase() == n.to_lowercase()));
     used.push(free.clone());
     let file = abs.join(&free);
     match std::fs::read(&file) {
