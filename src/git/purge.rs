@@ -724,6 +724,10 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     }
     let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
     let _ = std::fs::remove_file(&file);
+    // the rewritten tip is on the remote and is this device's: the note of the tip taken in moves on to it (the tip before the rewrite is no ancestor of it)
+    if let Ok(head) = repo.ok(&os(&["rev-parse", "HEAD"])) {
+        let _ = super::taken_in::moved_on(&repo.git, &repo.vault, branch, &head.text(), true);
+    }
     collect(repo, &rewritten)?;
     Ok((rewritten.commits, stashes_holding(repo, reds)?))
 }
@@ -852,7 +856,7 @@ pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
 /// text or the files of the redactions.
 fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, theirs: &str) -> Result<bool, String> {
     // SEC-033, unchanged: a plain continuation of what this device had is no rewrite, whatever its own commits hold. `before` is the tip this device last
-    // finished taking in (the note of `gitsync::before_note`), so a try that failed after the fetch does not turn the new tip into a "continuation".
+    // finished taking in (the note of `git::taken_in`), so a try that failed after the fetch does not turn the new tip into a "continuation".
     if before.is_some_and(|b| repo.run(&os(&["merge-base", "--is-ancestor", b, theirs])).is_ok_and(|o| o.ok)) {
         return Ok(false);
     }

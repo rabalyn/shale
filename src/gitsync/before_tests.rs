@@ -1,10 +1,10 @@
-//! The note of the tip the sync started from (SEC-033, CHAT-449, SYNC-128): when it is kept, written, ignored and removed.
+//! The note of the tip this device last finished taking in (SEC-033, CHAT-449, SYNC-128): when it is kept, written, moved on and ignored.
 
-use super::before_note::{before, done};
+use crate::git::taken_in::{before, moved_on};
 use crate::git::tests::{read, write, Env};
 use shale_fsio::fault::{self, Fault, Step};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A vault with a remote and one synced commit; the tip it has now.
 fn synced(tag: &str) -> (Env, PathBuf, PathBuf, String) {
@@ -17,41 +17,67 @@ fn synced(tag: &str) -> (Env, PathBuf, PathBuf, String) {
     (env, remote, a, tip)
 }
 
-fn note(a: &std::path::Path) -> PathBuf {
+fn note(a: &Path) -> PathBuf {
     a.join(".git").join("shale-before.json")
+}
+
+fn read_note(a: &Path) -> String {
+    fs::read_to_string(note(a)).unwrap()
+}
+
+/// The tip the note names (None: the note says "none", or there is no note).
+fn tip_of_note(a: &Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&read_note(a)).ok()?;
+    v["tip"].as_str().map(str::to_string)
 }
 
 // spec: SEC-033, SYNC-128
 #[test]
-fn the_note_keeps_the_first_tip_until_the_taking_in_is_done() {
-    let (env, _remote, a, tip) = synced("before-keep");
-    write(&a, "Other.md", "two\n");
-    env.sync(&a);
+fn the_note_is_moved_on_by_every_sync_and_by_a_push_and_a_fetch_by_hand_does_not_move_it() {
+    let (env, remote, a, tip) = synced("before-moves");
+    assert_eq!(tip_of_note(&a), Some(tip.clone()), "the first push moved the note on from \"none\" to the pushed tip, and the sync left it");
+    // another device pushes; a `git fetch` by hand moves the remote-tracking branch and not the note
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&b, "New.md", "n\n");
+    env.sync(&b);
+    env.git(&a, &["fetch", "-q", "origin"]);
     let newer = env.git(&a, &["rev-parse", "refs/remotes/origin/main"]);
-    assert_ne!(tip, newer);
-    // no note: it is written with the tip of the moment
-    assert!(!note(&a).exists(), "a finished sync leaves none");
-    assert_eq!(before(&env.git, &a, "main", Some(&tip)).unwrap(), Some(tip.clone()));
-    assert!(note(&a).exists());
-    // a note that fits is kept, and the tip it names is the one to judge against, not the tip of the moment
-    assert_eq!(before(&env.git, &a, "main", Some(&newer)).unwrap(), Some(tip.clone()), "(the line to undo: `read` in `before`)");
-    // removed when done, twice without a complaint; the next call writes one for the tip it has
-    done(&env.git, &a).unwrap();
-    done(&env.git, &a).unwrap();
-    assert!(!note(&a).exists());
-    assert_eq!(before(&env.git, &a, "main", Some(&newer)).unwrap(), Some(newer));
-    // "no tip" is a tip too: the device had none, and a later try still has none
-    done(&env.git, &a).unwrap();
-    assert_eq!(before(&env.git, &a, "main", None).unwrap(), None);
-    assert_eq!(before(&env.git, &a, "main", Some(&tip)).unwrap(), None);
+    assert_ne!(newer, tip);
+    // (the line to undo: the note's tip is used, not the tip of the moment)
+    assert_eq!(before(&env.git, &a, "main", Some(&newer)).unwrap(), Some(tip.clone()));
+    assert_eq!(tip_of_note(&a), Some(tip));
+    // the sync takes it in, and the note moves on
+    env.sync(&a);
+    assert_eq!(read(&a, "New.md"), "n\n");
+    assert_eq!(tip_of_note(&a), Some(env.git(&a, &["rev-parse", "HEAD"])));
+    assert_eq!(tip_of_note(&a), Some(newer));
+}
+
+// spec: SEC-033, SYNC-128
+#[test]
+fn no_tip_is_a_tip_too_and_the_address_is_stored_without_its_password() {
+    let env = Env::new("before-none");
+    let remote = env.bare();
+    let c = env.vault("c", &remote);
+    // a device that has none: the note says so, and a later try still has none
+    assert_eq!(before(&env.git, &c, "main", None).unwrap(), None);
+    assert_eq!(before(&env.git, &c, "main", Some("0123456789abcdef0123456789abcdef01234567")).unwrap(), None);
+    // the address of the remote may hold a password or a token: the note holds it hidden
+    env.git(&c, &["remote", "set-url", "origin", "https://me:secret@example.org/r.git"]);
+    fs::remove_file(note(&c)).unwrap();
+    assert_eq!(before(&env.git, &c, "main", None).unwrap(), None);
+    let text = read_note(&c);
+    assert!(!text.contains("secret") && text.contains("***"), "{text}");
+    // (the line to undo: `hide_passwords` in `key`) and it still fits the same address
+    assert_eq!(before(&env.git, &c, "main", Some("0123456789abcdef0123456789abcdef01234567")).unwrap(), None);
 }
 
 // spec: SEC-033, SYNC-128
 #[test]
 fn a_note_for_another_remote_or_branch_or_an_unreadable_or_dangling_one_is_never_believed() {
     let (env, _remote, a, tip) = synced("before-ignored");
-    let current = "refs/remotes/origin/main";
-    let now = env.git(&a, &["rev-parse", current]);
+    let now = tip.clone();
     assert_eq!(before(&env.git, &a, "main", Some(&tip)).unwrap(), Some(tip.clone()));
     // another branch: the tip of the moment, and the note is made new for it
     assert_eq!(before(&env.git, &a, "other", Some(&now)).unwrap(), Some(now.clone()));
@@ -70,16 +96,15 @@ fn a_note_for_another_remote_or_branch_or_an_unreadable_or_dangling_one_is_never
     assert_eq!(before(&env.git, &a, "other", Some(&now)).unwrap(), Some(now));
 }
 
-fn read_note(a: &std::path::Path) -> String {
-    fs::read_to_string(note(a)).unwrap()
-}
-
 // spec: SEC-033, SYNC-128
 #[test]
 fn a_note_that_cannot_be_written_stops_the_sync_before_it_fetches() {
-    let (env, remote, a, old) = synced("before-fault");
+    let env = Env::new("before-fault");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "one\n");
+    env.sync(&a);
     let b = env.vault("b", &remote);
-    env.sync(&b);
     write(&a, "New.md", "from a\n");
     env.sync(&a);
     let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
@@ -87,10 +112,52 @@ fn a_note_that_cannot_be_written_stops_the_sync_before_it_fetches() {
     assert!(fault::seen().contains(&Step::OpenTemp));
     drop(armed);
     assert!(e.contains("shale-before.json"), "the error is shown: {e}");
-    assert_eq!(env.git(&b, &["rev-parse", "refs/remotes/origin/main"]), old, "nothing was fetched");
+    assert!(!env.git.run(&b, &[std::ffi::OsStr::new("rev-parse"), std::ffi::OsStr::new("--verify"), std::ffi::OsStr::new("--quiet"), std::ffi::OsStr::new("refs/remotes/origin/main")]).unwrap().ok, "nothing was fetched");
     assert!(!b.join("New.md").exists() && !note(&b).exists());
-    // the next run, without the fault, goes on as always
+    // the next run, without the fault, goes on as always, and leaves the note at the tip it took in
     env.sync(&b);
     assert_eq!(read(&b, "New.md"), "from a\n");
-    assert!(!note(&b).exists(), "and leaves no note");
+    assert_eq!(tip_of_note(&b), Some(env.git(&b, &["rev-parse", "refs/remotes/origin/main"])));
+}
+
+// spec: SEC-033, SYNC-128
+#[test]
+fn a_moved_on_note_that_cannot_be_written_is_removed_and_the_sync_goes_on() {
+    let (env, _remote, a, tip) = synced("before-moved-fault");
+    // the note is there: the first write of the next sync is the moved-on one, and it fails; the sync goes on, and its push moves the note on again
+    write(&a, "Own.md", "own\n");
+    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    let r = env.try_sync(&a).unwrap();
+    assert!(fault::seen().contains(&Step::OpenTemp));
+    drop(armed);
+    assert!(r.pushed, "{r:?}");
+    assert_eq!(tip_of_note(&a), Some(env.git(&a, &["rev-parse", "HEAD"])));
+    // the function itself: a write that fails removes the stale note; after a rewrite, a removal that fails too is an error
+    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    moved_on(&env.git, &a, "main", &tip, false).unwrap();
+    drop(armed);
+    assert!(!note(&a).exists(), "the older tip is not left");
+    fs::create_dir(note(&a)).unwrap(); // (a note that cannot be written or removed)
+    let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
+    moved_on(&env.git, &a, "main", &tip, false).unwrap();
+    let e = moved_on(&env.git, &a, "main", &tip, true);
+    drop(armed);
+    assert!(e.is_err(), "a taken-in rewrite that cannot be noted is told");
+}
+
+// spec: SEC-033, SYNC-128
+#[test]
+fn a_fetch_by_hand_of_a_normal_continuation_changes_nothing_and_the_note_moves_on() {
+    let (env, remote, a, tip) = synced("before-hand-normal");
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    write(&b, "New.md", "n\n");
+    env.sync(&b);
+    env.git(&a, &["fetch", "-q", "origin"]);
+    assert_eq!(tip_of_note(&a), Some(tip));
+    let r = env.sync(&a);
+    assert_eq!(read(&a, "New.md"), "n\n");
+    assert!(!env.git.run(&a, &[std::ffi::OsStr::new("config"), std::ffi::OsStr::new("--get-all"), std::ffi::OsStr::new("shale.rewriteApplied")]).unwrap().ok, "no rewrite was taken in");
+    assert!(r.changed.contains(&PathBuf::from("New.md")), "{r:?}");
+    assert_eq!(tip_of_note(&a), Some(env.git(&a, &["rev-parse", "refs/remotes/origin/main"])));
 }

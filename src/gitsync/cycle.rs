@@ -4,10 +4,9 @@
 //! commit, the history, the ignore rules, LFS, the purge's rollback and adoption) and is the add-on's part:
 //! the core never calls it.
 
-use super::before_note;
 use super::interrupted;
 use crate::git::incoming::Saved;
-use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, Git, Options, TreeLock, REMOTE};
+use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, taken_in, Git, Options, TreeLock, REMOTE};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -192,7 +191,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     report.remote = true;
     let current = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
     // CHAT-449, SEC-033: the tip this device last finished taking in, which a try that failed after its fetch must not lose (a note in the git folder)
-    let before = before_note::before(git, vault, &branch, current.as_deref())?;
+    let mut before = taken_in::before(git, vault, &branch, current.as_deref())?;
     for attempt in 0..3 {
         tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", REMOTE]))?;
         if attempt == 0 {
@@ -201,17 +200,20 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         let remote_ref = format!("refs/remotes/{REMOTE}/{branch}");
         let remote_tip = rev(git, vault, &remote_ref)?;
         let push_base = remote_tip.clone();
+        let mut rewrote = false;
         if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
             // another device rewrote the history to remove deleted chat messages (CHAT-449)
             let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
             let mut adopted = purge::Adopted::default();
-            tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
+            rewrote = tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
             absorb(report, Saved { copies: adopted.kept, shelved: vec![] });
             report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
         }
-        if attempt == 0 {
-            // the rewrite, if there was one, is taken in, or none was found: nothing is left to redo with the old tip
-            before_note::done(git, vault)?;
+        if let Some(theirs) = &remote_tip {
+            // taken in up to here: a rewrite was taken in, or none was found, or the device is level with the remote already (the person pulled by hand: nothing of its
+            // own that a marker could delete, nothing to merge back); the note moves on, and so does what the next attempt compares with
+            taken_in::moved_on(git, vault, &branch, theirs, rewrote)?;
+            before = Some(theirs.clone());
         }
         let local = rev(git, vault, "HEAD")?;
         if let Some(theirs) = remote_tip {
@@ -246,6 +248,10 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         let push = tracing::info_span!("flow.git_sync.push", peer = "remote").in_scope(|| git.run(vault, args!["push", "--quiet", "--set-upstream", REMOTE, spec]))?;
         if push.ok {
             report.pushed = true;
+            // what is on the remote now is this device's: the note moves on to it (it would say "none" after a first push to an empty remote)
+            if let Some(tip) = rev(git, vault, "HEAD")? {
+                taken_in::moved_on(git, vault, &branch, &tip, false)?;
+            }
             return Ok(());
         }
         let rejected = ["rejected", "fetch first", "non-fast-forward"].iter().any(|w| push.stderr.contains(w));
