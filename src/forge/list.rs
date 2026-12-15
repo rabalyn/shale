@@ -15,7 +15,7 @@ const TITLE_MIN: f32 = 200.0;
 
 /// The id of the filter box (a key focuses it).
 fn filter_id() -> egui::Id {
-    egui::Id::new("forge-filter-box")
+    egui::Id::unique("forge-filter-box")
 }
 
 /// The rows the filter box leaves of a page: each row is matched as `#id title labels author` with the fuzzy matcher of the notes.
@@ -84,7 +84,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     let data = st.lists.get(&key).cloned();
     let rows = filter_rows(data.as_ref(), &u.text);
     u.cursor = u.cursor.min(rows.len().saturating_sub(1));
-    egui::Panel::bottom(egui::Id::new(("forge-footer", r.account.as_str(), r.repo.as_str(), r.kind))).show(ui, |ui| footer(ui, st, &key, &mut u, data.as_ref()));
+    egui::Panel::bottom(egui::Id::unique(("forge-footer", r.account.as_str(), r.repo.as_str(), r.kind))).show(ui, |ui| footer(ui, st, &key, &mut u, data.as_ref()));
     notices(ui, st, &key, data.is_some());
     if data.is_some() && rows.is_empty() {
         let words = if data.as_ref().is_some_and(|d| d.items.is_empty()) { crate::i18n::tr("forge-nothing-here") } else { crate::i18n::tr("forge-no-match") };
@@ -311,7 +311,7 @@ fn rows_view(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, u: &mut ListUi, row
         }
     });
     st.rects.extend(row_rects);
-    u.offset = out.state.offset.y;
+    u.offset = out.state.clamped_offset().y;
     u.viewport = out.inner_rect.height();
     if let Some(i) = clicked {
         u.cursor = i;

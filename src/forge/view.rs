@@ -102,7 +102,7 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
             detail::show(ui, st, &key, asks);
         }
         Some(key) => {
-            egui::Panel::right(egui::Id::new(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
+            egui::Panel::right(egui::Id::unique(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
                 let close = ui.small_button("×").on_hover_text(crate::i18n::tr("forge-close"));
                 st.rects.push(("forge:close".into(), close.rect));
                 if close.clicked() {
