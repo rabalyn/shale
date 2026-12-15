@@ -351,7 +351,9 @@ impl ShaleApp {
     }
 
     /// [`Self::try_hold_sync_tree`] that, when the lock is taken and `wake` is given, wakes the window once the lock is let go (PERF-027), so a held-back save is made at once.
+    /// After a move that ended the next frame, soon, finds it followed and the lock free.
     pub(crate) fn try_hold_sync_tree_or_wake(&mut self, wake: Option<egui::Context>) -> Option<TreeGuard> {
+        let window = wake.clone();
         let g = match wake {
             Some(ctx) => self.sync.tree.try_hold_or_wake(move || ctx.request_repaint())?,
             None => self.sync.tree.try_hold()?,
@@ -361,6 +363,9 @@ impl ShaleApp {
         }
         drop(g);
         self.addons_move_poll();
+        if let Some(ctx) = window {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         None
     }
 

@@ -2255,14 +2255,16 @@ impl ShaleApp {
     /// A failed write of the state is not told here (it is, at the next save of the config); the settings are written only when one was
     /// changed here (CFG-094), and what stops that is told once.
     ///
-    /// The window wakes for it only when it has reason to think the state moved (PERF-021): a frame
-    /// came between two looks, or the last look found a change or was a frame with input.
+    /// The window wakes for it only when it has reason to think the state moved (PERF-021): a frame with input came
+    /// between two looks, the vault was not looked at yet, or the last look found a change or was a frame with input. A frame without input (a
+    /// retry of a held save, the result of a job) is no reason: what it may have moved is written by the next look,
+    /// at the latest at the safety frame, and at exit.
     fn state_tick(&mut self, ctx: &egui::Context) {
         if self.vault.is_none() || !self.persist_config {
             return;
         }
         if crate::scheduler::now().saturating_duration_since(self.state_tick.0) < STATE_EVERY {
-            self.state_tick.2 = true;
+            self.state_tick.2 |= self.state_tick.1.is_none() || ctx.input(|i| !i.events.is_empty());
             return;
         }
         self.state_tick.0 = crate::scheduler::now();

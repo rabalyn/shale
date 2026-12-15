@@ -12,7 +12,7 @@ fn counter() -> (Arc<AtomicUsize>, impl FnOnce() + Send + 'static) {
     })
 }
 
-// spec: PERF-027
+// spec: PERF-027, SYNC-013
 #[test]
 fn perf_027_a_wake_kept_while_the_tree_is_held_runs_once_when_it_is_let_go() {
     let lock = TreeLock::default();
@@ -26,7 +26,7 @@ fn perf_027_a_wake_kept_while_the_tree_is_held_runs_once_when_it_is_let_go() {
     assert_eq!(n.load(Ordering::SeqCst), 1, "once: the next release says nothing");
 }
 
-// spec: PERF-027
+// spec: PERF-027, SYNC-013
 #[test]
 fn perf_027_a_release_before_the_asking_is_never_lost_the_tree_is_taken() {
     let lock = TreeLock::default();
@@ -38,7 +38,7 @@ fn perf_027_a_release_before_the_asking_is_never_lost_the_tree_is_taken() {
     assert_eq!(n.load(Ordering::SeqCst), 0);
 }
 
-// spec: PERF-027
+// spec: PERF-027, SYNC-013
 #[test]
 fn perf_027_a_later_wake_replaces_the_earlier_one() {
     let lock = TreeLock::default();
@@ -49,7 +49,7 @@ fn perf_027_a_later_wake_replaces_the_earlier_one() {
     assert_eq!((first.load(Ordering::SeqCst), second.load(Ordering::SeqCst)), (0, 1));
 }
 
-// spec: PERF-027
+// spec: PERF-027, SYNC-013
 #[test]
 fn perf_027_the_wake_runs_after_a_panic_of_the_holder() {
     let lock = TreeLock::default();
@@ -65,7 +65,7 @@ fn perf_027_the_wake_runs_after_a_panic_of_the_holder() {
     assert!(lock.try_hold().is_some(), "and the tree is free");
 }
 
-// spec: PERF-027
+// spec: PERF-027, SYNC-013
 #[test]
 fn perf_027_the_wake_runs_with_the_mutex_free_so_it_can_take_the_tree() {
     let lock = TreeLock::default();
@@ -83,7 +83,7 @@ fn perf_027_the_wake_runs_with_the_mutex_free_so_it_can_take_the_tree() {
     assert_eq!(took.load(Ordering::SeqCst), 1, "no deadlock, and the lock was free for the call");
 }
 
-// spec: PERF-027
+// spec: PERF-027, SYNC-013
 #[test]
 fn perf_027_a_release_by_another_thread_wakes_the_waiter() {
     let lock = TreeLock::default();

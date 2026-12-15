@@ -99,7 +99,7 @@ fn perf_027_a_tree_freed_in_the_middle_of_a_job_saves_while_the_job_goes_on() {
     job.join().unwrap();
 }
 
-// spec: PERF-027, DATA-011
+// spec: PERF-027, SYNC-013, DATA-011
 #[test]
 fn perf_027_closing_during_the_backoff_with_the_tree_free_again_writes_the_note() {
     let (mut w, rel, held) = held_for_long("exit-free");
@@ -108,7 +108,7 @@ fn perf_027_closing_during_the_backoff_with_the_tree_free_again_writes_the_note(
     assert!(saved(&w, &rel), "written at the exit, with no frame in between");
 }
 
-// spec: PERF-027, DATA-011
+// spec: PERF-027, SYNC-013, DATA-011
 #[test]
 fn perf_027_closing_while_the_tree_is_still_held_leaves_the_vault_alone_and_rescues_a_note_a_drawing_and_a_text_file() {
     let (mut w, rel, held) = held_for_long("exit-held");
@@ -133,7 +133,7 @@ fn other_vault(tag: &str) -> test_dir::TestDir {
     other
 }
 
-// spec: PERF-027, DATA-009
+// spec: PERF-027, SYNC-013, DATA-009
 #[test]
 fn perf_027_switching_the_vault_during_the_backoff_with_the_tree_free_again_saves_the_note_first() {
     let (mut w, rel, held) = held_for_long("switch-free");
@@ -144,7 +144,7 @@ fn perf_027_switching_the_vault_during_the_backoff_with_the_tree_free_again_save
     assert_ne!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(w.dir.to_path_buf()), "and the switch went on");
 }
 
-// spec: PERF-027, DATA-009
+// spec: PERF-027, SYNC-013, DATA-009
 #[test]
 fn perf_027_switching_the_vault_while_the_tree_is_still_held_is_refused_and_the_buffers_stay_dirty() {
     let (mut w, rel, held) = held_for_long("switch-held");
@@ -174,7 +174,7 @@ fn perf_027_a_window_that_lost_the_focus_during_the_backoff_saves_at_the_release
     assert!(!w.app.notes[&rel].dirty && saved(&w, &rel));
 }
 
-// spec: PERF-027, DATA-009
+// spec: PERF-027, SYNC-013, DATA-009
 #[test]
 fn perf_027_after_the_release_and_one_frame_the_file_holds_the_edit_for_a_crash() {
     let (mut w, rel, held) = held_for_long("crash");
@@ -219,14 +219,39 @@ fn perf_027_a_tree_held_for_ten_minutes_stays_dirty_without_a_message_loop_and_o
     assert!(w.on_disk(&second).contains("second edit"));
 }
 
-// spec: PERF-027
+// spec: PERF-027, SYNC-013
 #[test]
 fn perf_027_a_window_with_nothing_to_save_is_not_woken_by_a_sync() {
     let mut w = window("no-wake");
     assert!(w.app.autosave_due().is_none());
+    // the look at the chat notes for text below deleted messages is over: it wants the tree as well, once after a change (OWN-016)
+    crate::ui_test_support::poll_until("the chat notes were looked at", || {
+        w.hl.frames(&mut w.app, 1);
+        w.app.chat.archive.questions_key.is_some()
+    });
     let held = w.app.sync.tree.try_hold().expect("the tree is free");
     w.hl.frames(&mut w.app, 2);
     // (the lock is asked, not the count of wakes: an event of the folder's watcher may wake the window at any time)
     assert!(!w.app.sync.tree.wakes_on_release(), "no wake is kept when no buffer waits");
     drop(held);
+}
+
+// spec: PERF-027, SYNC-013, OWN-016
+#[test]
+fn perf_027_the_look_at_the_chat_notes_does_not_stop_the_window_while_the_tree_is_held_and_is_made_at_the_release() {
+    let mut w = window("questions");
+    // a wait for the tree inside a frame would end at once and say that the sync is still changing files
+    w.app.sync.tree_wait = Some(Duration::ZERO);
+    let held = w.app.sync.tree.try_hold().expect("the tree is free");
+    w.app.chat.archive.questions_show = true;
+    w.app.toasts.clear();
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.app.chat.archive.questions_show, "a sync holds the tree: the look waits");
+    assert!(!w.app.toasts.iter().any(|(t, _)| t.contains("still changing")), "the frame did not wait for the tree: {:?}", w.app.toasts);
+    assert!(w.app.sync.tree.wakes_on_release(), "the release will wake the window");
+    w.hl.take_wakes();
+    drop(held);
+    assert!(w.hl.take_wakes() > 0, "the release asked the window for a frame");
+    w.hl.frames(&mut w.app, 1);
+    assert!(!w.app.chat.archive.questions_show, "looked at by the first frame after the release");
 }

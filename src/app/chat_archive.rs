@@ -133,6 +133,13 @@ fn do_answers(
 }
 
 impl ShaleApp {
+    /// The lock on the vault's files for what the archive does in a frame by itself: taken when it is free right now. While a sync or a move has
+    /// it nothing is done, what was to be done stays where it is, and the release wakes the window (PERF-027). The window never waits for the lock
+    /// here: that stopped it for up to 30 seconds, again and again for as long as the sync ran.
+    fn archive_tree(&mut self, ctx: &eframe::egui::Context) -> Option<crate::git::TreeGuard> {
+        self.try_hold_sync_tree_or_wake(Some(ctx.clone()))
+    }
+
     /// The archive folder of the settings, as a folder of the vault: below the addons folder (ADDON-002, CHAT-412),
     /// checked again each time it is used (ADDON-006). A refusal names the setting; the action stops and nothing is written.
     pub(super) fn archive_folder(&self) -> Result<PathBuf, String> {
@@ -311,7 +318,7 @@ impl ShaleApp {
     /// The question about the text below deleted messages (OWN-016): the notes are scanned when the vault or an open buffer has changed and stayed so for a moment, the window
     /// opens when there is something to ask that was not put off and the person is not typing (until then they are told once), and what was answered is done: Keep is remembered,
     /// Delete takes exactly the blocks that were shown out of the note and its copies. Nothing is written while a sync changes the files: the answers wait in the state until it is
-    /// done, and none is dropped. There is no wakeup of its own: it runs with the frames the window has anyway.
+    /// done, and none is dropped. It runs with the frames the window has anyway, and with the one that the end of the sync asks for.
     fn archive_questions(&mut self, ctx: &eframe::egui::Context) {
         use crate::chat::archive::questions::{self, Answer};
         if self.vault.is_none() {
@@ -347,8 +354,8 @@ impl ShaleApp {
         if !scan && !answering {
             return;
         }
-        // writing waits for the sync to be done
-        let Some(_tree) = self.hold_sync_tree() else { return ctx.request_repaint_after(AUTO_EVERY) };
+        // writing waits for the sync to be done, the window does not
+        let Some(_tree) = self.archive_tree(ctx) else { return };
         let Some(vault) = self.vault.as_mut() else { return };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
         let Ok(dir) = io.purge_store() else { return };
@@ -434,7 +441,7 @@ impl ShaleApp {
             return;
         }
         if self.chat.archive.follow.has_answers() {
-            let Some(_tree) = self.hold_sync_tree() else { return ctx.request_repaint_after(AUTO_EVERY) };
+            let Some(_tree) = self.archive_tree(ctx) else { return };
             for (account, events) in self.chat.archive.follow.take_answers() {
                 let (Some(entry), Some(vault)) = (self.cfg.chat_accounts.iter().find(|e| e.id == account).cloned(), self.vault.as_mut()) else { continue };
                 let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
@@ -506,7 +513,7 @@ impl ShaleApp {
             ctx.request_repaint_after(AUTO_EVERY);
             return;
         }
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(_tree) = self.archive_tree(ctx) else { return };
         self.chat.archive.last_auto = Some(Instant::now());
         let folder = match self.archive_folder() {
             Ok(f) => f,
@@ -567,16 +574,19 @@ impl ShaleApp {
         if on {
             self.chat.pump_archive_files();
         }
-        // a write that ended: link the file in its block
-        if let Some((w, result)) = self.chat.archive.files.poll_write() {
-            match result {
-                Ok(rel) => self.archive_link_file(&w, &rel),
-                Err(why) => self.chat.archive.files.failed(&w, &format!("Could not save {}: {why}", w.name)),
+        // a write that ended: link the file in its block; while a sync changes the files the end of the write stays where it is
+        if self.chat.archive.files.is_writing() {
+            let Some(_tree) = self.archive_tree(ctx) else { return };
+            if let Some((w, result)) = self.chat.archive.files.poll_write() {
+                match result {
+                    Ok(rel) => self.archive_link_file(&w, &rel),
+                    Err(why) => self.chat.archive.files.failed(&w, &format!("Could not save {}: {why}", w.name)),
+                }
             }
         }
         // the next file that arrived is written
         while on && self.chat.archive.files.can_write() {
-            let Some(_tree) = self.hold_sync_tree() else { break };
+            let Some(_tree) = self.archive_tree(ctx) else { return };
             let Some((w, bytes)) = self.chat.archive.files.next_write() else { break };
             let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { continue };
             let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id && save::attachment_of(e).is_some_and(|a| a.source == w.key));
@@ -606,11 +616,10 @@ impl ShaleApp {
         }
     }
 
-    /// Put the link of a file that was written into its message's block.
+    /// Put the link of a file that was written into its message's block. The caller holds the lock on the vault's files.
     fn archive_link_file(&mut self, w: &files::Want, rel: &Path) {
         let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == w.chat.account).cloned() else { return };
         let event = state::loaded_events(&self.chat, &w.chat).into_iter().find(|e| e.event_id == w.event_id);
-        let Some(_tree) = self.hold_sync_tree() else { return self.chat.archive.files.failed(w, "The sync was changing files.") };
         let (Some(event), Some(vault)) = (event, self.vault.as_mut()) else { return self.chat.archive.files.failed(w, "The message is not loaded any more.") };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
         match files::link(&mut io, &entry, &event, rel) {
