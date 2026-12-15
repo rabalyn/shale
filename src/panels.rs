@@ -1172,6 +1172,32 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            // the first move of the source folders: the yes is Move (saved before anything changes, ADDON-041); Not now, Esc and the close box change nothing
+            Modal::AddonsMove => {
+                let question = self.addons_move.question.clone();
+                let (mut yes, mut not_now) = (false, false);
+                let resp = crate::dialog::Dialog::new("addons-move", crate::i18n::tr("addons-move-title")).width(560.0).show(&ctx, |ui| {
+                    if let Some(q) = &question {
+                        q.show(ui);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button(egui::RichText::new(crate::i18n::tr("addons-move-yes")).strong()).on_hover_text(crate::i18n::tr("addons-move-yes-hover")).clicked() {
+                            yes = true;
+                        }
+                        if ui.button(crate::i18n::tr("addons-move-not-now")).on_hover_text(crate::i18n::tr("addons-move-not-now-hover")).clicked() {
+                            not_now = true;
+                        }
+                    });
+                });
+                if yes {
+                    // the tick takes it from here, as with Move now in Settings → Vault
+                    self.addons_move.now = true;
+                    keep = false;
+                } else if not_now || resp.should_close() || !self.addons_move.asking() {
+                    self.addons_move.not_now();
+                    keep = false;
+                }
+            }
             Modal::OutsideFiles { text } => {
                 // the keyboard belongs to the question, not to the note behind it
                 if let Some(id) = ctx.memory(|m| m.focused()) {
