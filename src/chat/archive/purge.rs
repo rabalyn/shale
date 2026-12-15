@@ -84,18 +84,61 @@ fn remove_file(p: &Path) -> io::Result<()> {
     }
 }
 
-/// Does anything else in the vault name the file (SEC-033)? Any note, also the note of the message itself (another
-/// message may link it), a board, a Markdown link (`](z_media/a%20b.png)`) or a wiki link: the name of the file, plain or
-/// percent-encoded, anywhere in the text of a note counts.
+/// Does anything else in the vault name the file (SEC-033, #1375)? In doubt it does, and the file stays. Any note, also the note of the message itself (another
+/// message may link it), counts when
+/// - its text holds the file's path or its name, plain or percent-encoded (`](z_media/a%20b.png)`), anywhere, or
+/// - one of its links, **resolved by the vault** from the note (`![[photo.png]]`, a short name, `../z_media/photo.png`, a Markdown link), is the file.
+///
+/// A drawing or a canvas (a board of cards on a canvas) counts when the vault's index of it resolves a link to the file, or its text holds the name. A base and
+/// a text file count when their text holds the name. A note or a drawing that cannot be read counts as naming it.
 fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> bool {
     let plain = crate::vault::rel_to_string(file);
     let encoded = plain.replace(' ', "%20");
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name_encoded = name.replace(' ', "%20");
+    let names = |t: &str| t.contains(&plain) || t.contains(&encoded) || (!name.is_empty() && (t.contains(&name) || t.contains(&name_encoded)));
+    let v = io.vault();
     let mut notes = vec![];
     holding::notes_below(root, Path::new(""), &mut notes);
-    notes.iter().any(|n| {
-        let text = io.open_text(n).map(String::from).or_else(|| crate::fsutil::read_to_string(root.join(n)).ok());
-        text.is_some_and(|t| t.contains(&plain) || t.contains(&encoded))
+    // (the text is the open buffer's, or the file's: the note of the message was changed a moment ago)
+    let resolves = |n: &Path, t: &str| {
+        crate::markdown::find_links(t).iter().any(|l| {
+            let decoded = l.target.replace("%20", " ");
+            [l.target.as_str(), decoded.as_str()].iter().any(|target| v.resolve(target, Some(n)).as_deref() == Some(file))
+        })
+    };
+    let in_notes = notes.iter().any(|n| match io.open_text(n).map(String::from).or_else(|| crate::fsutil::read_to_string(root.join(n)).ok()) {
+        Some(t) => names(&t) || resolves(n, &t),
+        None => true,
+    });
+    if in_notes {
+        return true;
+    }
+    use crate::vault::FileKind;
+    let mut others = vec![];
+    others_below(root, Path::new(""), &mut others);
+    others.iter().any(|f| {
+        let drawing = crate::vault::kind_of(f) == FileKind::Drawing;
+        (drawing && v.outgoing(f).iter().any(|(_, _, r)| r.as_deref() == Some(file))) || crate::fsutil::read_small_to_string(root.join(f), 64 << 20).map_or(drawing, |t| names(&t))
     })
+}
+
+/// The drawings, canvases, bases and text files below `dir` (not the hidden ones, no link followed), as paths below `rel`: what can name a file besides a note.
+fn others_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(kind) = e.file_type() else { continue };
+        if name.starts_with('.') || kind.is_symlink() {
+            continue;
+        }
+        let child = rel.join(&name);
+        if kind.is_dir() {
+            others_below(&e.path(), &child, out);
+        } else if matches!(crate::vault::kind_of(&child), crate::vault::FileKind::Drawing | crate::vault::FileKind::Base | crate::vault::FileKind::Text) {
+            out.push(child);
+        }
+    }
 }
 
 /// The copies of the note and of the files in `.trash/<day>/` (also those the trash numbered): the note loses the text
@@ -247,6 +290,36 @@ mod tests {
         after_deletion(&mut v, note, "$g:x", "![[z_media/../../outside-sec033.txt]]").unwrap();
         assert!(outside.exists());
         let _ = std::fs::remove_file(outside);
+    }
+
+    // spec: CHAT-444, SEC-033
+    #[test]
+    fn chat_444_a_file_that_a_short_link_a_relative_link_a_canvas_or_a_drawing_uses_stays_when_its_message_is_deleted() {
+        let (mut v, _d) = vault("chat-purge-1375");
+        let root = v.root.clone();
+        let note = Path::new("Chat/Day.md");
+        std::fs::create_dir_all(root.join("Chat")).unwrap();
+        std::fs::write(root.join(note), "x\n").unwrap();
+        // (the file that links, what it says: `{rel}` is the file's path in the vault, `{name}` its name)
+        let cases = [
+            ("Short.md", "see ![[{name}]]\n"),
+            ("z_media/2026/11/Beside.md", "![picture]({name})\n"),
+            ("Board.canvas", "{\"nodes\": [{\"id\": \"1\", \"type\": \"file\", \"file\": \"{rel}\"}]}"),
+            ("Sketch.excalidraw.md", "# Excalidraw Data\n![[{name}]]\n"),
+            ("Old sketch.excalidraw", "{\"files\": {\"a\": {\"name\": \"{name}\"}}}"),
+        ];
+        // the line that undoes the fix: let `linked_elsewhere` look for the full path in the notes only, as it did
+        for (i, (linking, text)) in cases.iter().enumerate() {
+            let rel = crate::media::save_bytes(&root, &format!("p{i}.png"), b"picture", (2026, 11, 20)).unwrap();
+            let (rel_text, name) = (crate::vault::rel_to_string(&rel), rel.file_name().unwrap().to_string_lossy().into_owned());
+            std::fs::write(root.join(linking), text.replace("{rel}", &rel_text).replace("{name}", &name)).unwrap();
+            after_deletion(&mut v, note, &format!("$e{i}:x"), &format!("![[{rel_text}]]")).unwrap();
+            assert!(root.join(&rel).exists(), "{linking} uses the file, so it stays");
+        }
+        // nothing uses this one: it goes
+        let lone = crate::media::save_bytes(&root, "lone.png", b"picture", (2026, 11, 20)).unwrap();
+        after_deletion(&mut v, note, "$z:x", &format!("![[{}]]", crate::vault::rel_to_string(&lone))).unwrap();
+        assert!(!root.join(&lone).exists());
     }
 
     // spec: SEC-033
