@@ -73,7 +73,8 @@ impl ShaleApp {
             None => {}
         }
         match result {
-            DialogResult::Export => d.error = self.start_docx_export(d, ctx).err(),
+            // a file that is there is not replaced without asking: the first press says so, the second replaces it (DATA-016)
+            DialogResult::Export => d.error = self.confirm_replace(&d.rel, &d.path).and_then(|()| self.start_docx_export(d, ctx)).err(),
             // Cancel stops the export that is running, and a second one closes the dialog
             DialogResult::Cancel if d.working() => d.cancel(),
             DialogResult::Cancel => keep = false,

@@ -930,6 +930,8 @@ pub struct ShaleApp {
     /// When the session state was looked at, what was written then, and whether it may have moved since: the window
     /// wakes to look again only then (PERF-021).
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
+    /// The export that the person was told would replace a file, and pressed Export again for: the note or folder and the file (DATA-016, #1387).
+    pub(crate) export_replace: Option<(PathBuf, PathBuf)>,
     pub welcome_path: String,
     /// screenshot mode: where the picture goes and whether it was saved
     shot: screenshot::ScreenshotRun,
@@ -1350,6 +1352,7 @@ impl ShaleApp {
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
             state_tick: (Instant::now(), None, false),
+            export_replace: None,
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
@@ -3600,11 +3603,32 @@ impl ShaleApp {
         self.save_file(path, bytes, "PDF")
     }
 
-    /// Save the bytes of an export (`what`: "PDF") at `path`, made with its folder when it is not there yet; the vault is scanned again.
-    fn save_file(&mut self, path: &str, bytes: &[u8], what: &str) -> Result<PathBuf, String> {
+    /// An export does not replace a file that is there without asking (DATA-016, #1387): `exports/Plan.pdf` is the default name of every note called Plan. The first
+    /// press of Export on a file that exists says so and starts nothing; the second one, for the same note or folder and the same file, replaces it.
+    pub(crate) fn confirm_replace(&mut self, rel: &Path, path: &str) -> Result<(), String> {
         let out = PathBuf::from(crate::layout::shellexpand(path));
+        if out.as_os_str().is_empty() || std::fs::symlink_metadata(&out).is_err() {
+            return Ok(());
+        }
+        let key = (rel.to_path_buf(), out.clone());
+        if self.export_replace.as_ref() == Some(&key) {
+            return Ok(());
+        }
+        self.export_replace = Some(key);
+        Err(format!("{} is there already. Press Export again to replace it, or choose another name.", out.display()))
+    }
+
+    /// Save the bytes of an export (`what`: "PDF") at `path`, made with its folder when it is not there yet; the vault is scanned again. A file that is there
+    /// and was not asked about (it appeared while the export ran, or the export was started another way) is not replaced: the export is saved under a numbered name
+    /// next to it (DATA-016).
+    fn save_file(&mut self, path: &str, bytes: &[u8], what: &str) -> Result<PathBuf, String> {
+        let mut out = PathBuf::from(crate::layout::shellexpand(path));
         if out.as_os_str().is_empty() {
             return Err(format!("Choose where to save the {what}"));
+        }
+        let asked = self.export_replace.take().is_some_and(|(_, file)| file == out);
+        if !asked {
+            out = crate::vault::free_export_path(&out);
         }
         // the folder of the vault is checked for links, a place outside it is the person's own (SEC-047)
         let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
@@ -5531,6 +5555,37 @@ mod export_tests {
         let out = export_now(&mut app, &mut dialog).unwrap();
         let bytes = std::fs::read(out).unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("/MediaBox [0 0 595.00 842.00]"));
+    }
+
+    // spec: DATA-016
+    #[test]
+    fn data_016_an_export_asks_before_it_replaces_a_file_and_a_late_one_is_saved_under_a_numbered_name() {
+        let (mut app, d) = test_app("replace");
+        let file = d.join("exports").join("Plan.pdf");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"the first Plan, annotated").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        // the first press says so and starts nothing; the second one, for the same note and file, goes on
+        let said = app.confirm_replace(Path::new("Work/Plan.md"), &path).unwrap_err();
+        assert!(said.contains("is there already") && said.contains("Press Export again"), "{said}");
+        // another note with the same name has to be asked about too, and so has the first one again
+        assert!(app.confirm_replace(Path::new("Home/Plan.md"), &path).is_err());
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_ok());
+        // a file that is not there needs no question
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &d.join("exports").join("New.pdf").to_string_lossy()).is_ok());
+        // an export that was not asked about does not replace the file: it is saved beside it
+        app.export_replace = None;
+        // the line that undoes the fix: let `save_file` write to `out` as it is, without `free_export_path`
+        let saved = app.save_file(&path, b"the second Plan", "PDF").unwrap();
+        assert_eq!(saved, d.join("exports").join("Plan (2).pdf"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"the first Plan, annotated");
+        assert_eq!(std::fs::read(&saved).unwrap(), b"the second Plan");
+        // asked about, it replaces
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_ok());
+        assert_eq!(app.save_file(&path, b"the new Plan", "PDF").unwrap(), file);
+        assert_eq!(std::fs::read(&file).unwrap(), b"the new Plan");
     }
 
     // spec: PDF-001
