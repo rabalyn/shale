@@ -472,8 +472,8 @@ pub(crate) mod tests {
         // the file of a message that the note holds: nothing is kept, and the person is told
         let second = save(&mut v, &job(&entry, &file, &bytes)).unwrap();
         assert!(second.files.is_empty() && second.problems.iter().any(|p| p.contains("newer Shale")), "{second:?}");
-        // new messages for the note that holds some: nothing is saved, and it says so
-        let more = demo_events("report.pdf", "Release plan");
+        // new messages (those from the release plan on, the same day) for the note that holds the file message: nothing is saved, and it says so
+        let more = demo_events("Release plan", "report.pdf");
         let err = save(&mut v, &job(&entry, &more, &bytes)).unwrap_err();
         assert!(err.contains("nothing was saved") && err.contains("Update Shale"), "{err}");
         assert_eq!(text(&v, &note), foreign, "not a byte of the note changes");

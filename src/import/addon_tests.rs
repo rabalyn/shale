@@ -24,6 +24,16 @@ fn mail_item() -> Item {
     it
 }
 
+/// The same mail as the source says it now: its text was corrected.
+fn corrected(mut items: Vec<Item>) -> Vec<Item> {
+    for it in &mut items {
+        if let Source::Email { mail, .. } = &mut it.source {
+            mail.text.push_str("\n\nCorrected after the first import.");
+        }
+    }
+    items
+}
+
 /// The files below `dir` (not the folders), relative to it with `/`, sorted.
 fn files_below(dir: &Path) -> Vec<String> {
     let mut out = vec![];
@@ -130,14 +140,29 @@ my edit
     assert_eq!(notes, vec![moved.clone()]);
     assert_eq!(touched, vec![moved.clone()], "the caller reloads an open buffer of it");
     let text = std::fs::read_to_string(v.abs(&moved)).unwrap();
-    // (what the person wrote stays in a block below the import's text, OWN-009, OWN-028 / ADR-0080: the import does not overwrite it)
-    let block = format!("{}\nmy edit\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE);
-    assert!(text.starts_with("---\ntype: email\n") && text.contains(&block) && !text.replacen(&block, "", 1).contains("my edit"), "{text}");
+    // the source says nothing new (the same mail again): the part stays as the person has it, in place and in no block (OWN-009: an edited part is updated only when the
+    // source changed). The line that breaks it: `decide` answering Replace for `hn == s`
+    assert!(text.starts_with("---\ntype: email\n") && text.contains("\nmy edit\n") && !text.contains(crate::own::blocks::OPEN), "{text}");
     let all = files_below(&v.root.join("addons/Mail"));
     assert_eq!(all.iter().filter(|f| f.ends_with(".md")).count(), 1, "no second note: {all:?}");
     // the files of the first import were replaced, not numbered
     assert!(all.iter().filter(|f| f.ends_with("Grundriß EG.pdf")).count() == 1, "{all:?}");
     assert!(all.iter().all(|f| !f.contains(" 1 files") && !f.contains("Grundriß EG 1")), "{all:?}");
+}
+
+// spec: ADDON-012, OWN-009
+#[test]
+fn addon_012_a_mail_whose_text_changed_at_the_source_replaces_the_part_and_the_persons_line_goes_into_a_block() {
+    let (mut v, _d, again, note, _attachment, edited) = imported_and_edited("again-changed", false);
+    let again = corrected(again);
+    let Imported { errors, .. } = import(&mut v, &again, &options("Alt"));
+    assert!(errors.is_empty(), "{errors:?}");
+    let now = std::fs::read_to_string(v.abs(&note)).unwrap();
+    let (outside, blocks) = crate::own::blocks::extract(&now, &own_text::is_start);
+    assert!(now.contains("Corrected after the first import.") && !outside.contains("my edit"), "{now}");
+    assert!(blocks.iter().any(|b| b.inner.contains("my edit")), "the person's line is in a block: {now}");
+    let day = Path::new(crate::vault::TRASH_DIR).join(crate::today::today_string());
+    assert_eq!(std::fs::read_to_string(v.abs(&day.join(&note))).unwrap(), edited, "the edited note is in the trash");
 }
 
 /// Import the sample mail, then change its note and its first attachment as a person would (a line of text, an annotated PDF), and ticked it again: the paths of
@@ -171,10 +196,9 @@ fn data_017_a_re_import_keeps_the_edited_note_and_attachment_in_the_trash_before
     // the line that undoes the fix: remove the `keep_replaced_note` call of `import` and the copy of `addon::save`
     assert_eq!(std::fs::read_to_string(v.abs(&day.join(&note))).unwrap(), edited, "the edited note is in the trash");
     assert_eq!(std::fs::read(v.abs(&day.join(&attachment))).unwrap(), b"annotated by the person", "the annotated file is in the trash");
-    // (the import's text is the note's, and the person's line stays below it in a block, OWN-009 / ADR-0080: the copy in the trash is a second safeguard)
+    // (the source did not change: the note keeps the person's line in place, OWN-009; the copy in the trash is a safeguard all the same, the file is replaced)
     let now = std::fs::read_to_string(v.abs(&note)).unwrap();
-    let block = format!("{}\nmy edit\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE);
-    assert!(now.contains(&block) && !now.replacen(&block, "", 1).contains("my edit"), "and the import replaced them: {now}");
+    assert!(now.contains("\nmy edit\n") && !now.contains(crate::own::blocks::OPEN), "{now}");
     assert_ne!(std::fs::read(v.abs(&attachment)).unwrap(), b"annotated by the person");
     // an import that writes the same files again keeps no second copy of them: nothing of them was edited since
     let copies = |v: &Vault| files_below(&v.root.join(crate::vault::TRASH_DIR)).into_iter().filter(|f| f.ends_with("Grundriß EG.pdf")).count();

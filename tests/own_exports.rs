@@ -105,7 +105,7 @@ const RAW_READS: [(&str, usize, &str); 18] = [
     ("src/actions/export_tex.rs", 1, "the top note's properties, read through `private_out` quietly"),
     ("src/drawing/canvas.rs", 1, "the file of a converted canvas is looked at for its mark; its text is not output"),
     ("src/markdown/export_prep.rs", 1, "the accessor itself"),
-    ("src/pdf/book_export.rs", 3, "a note straight into `expand`, which strips first (the others are the anchors of the same text, read quietly)"),
+    ("src/pdf/book_export.rs", 2, "a note straight into `expand`, which strips first (the other read is the anchors of the same text, in `note_block_ids`, read quietly; the two places that read them before are one function now)"),
     ("src/pdf/tex/book.rs", 2, "a note straight into `expand`, which strips first (the second reads the anchors of the same text quietly)"),
     ("src/pdf/tex/newdoc.rs", 1, "a starter file of a set, not a note"),
     ("src/pdf/tex/sets.rs", 3, "files of a set, not notes"),

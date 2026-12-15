@@ -195,6 +195,25 @@ fn zam_064_two_zammad_contacts_with_one_name_are_possible_matches_of_the_one_own
     }
 }
 
+// spec: ZAM-063, ZAM-065, OWN-017
+#[test]
+fn zam_063_a_copy_beside_a_contact_note_is_no_contact_so_the_name_still_matches_and_the_copy_stays_as_it_was() {
+    let (_d, root) = disk("zammad-matching-copy");
+    let book = root.join("addons/Zammad-Kontakte/2026/10");
+    let (note, copy, my_edit) = (book.join("Max Mustermann.md"), book.join("Max Mustermann (conflict 2026-12-15 1000).md"), book.join("Max Mustermann (my edit 2026-12-15).md"));
+    for p in [&note, &copy, &my_edit] {
+        std::fs::write(p, ZAMMAD).unwrap();
+    }
+    std::fs::write(root.join("Adressbuch/Max Mustermann.md"), "# Max\n").unwrap();
+    let found = family_notes(&root, Path::new("addons"), &["zammad-user-id".to_string()]);
+    assert_eq!(found, vec![note.clone()], "only the note is a contact of the family");
+    let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
+    assert_eq!(run(&own, &found).unwrap(), 1);
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    assert!(read(&note).contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: name\n"), "matched by name, not unclear: {}", read(&note));
+    assert_eq!((read(&copy), read(&my_edit)), (ZAMMAD.to_string(), ZAMMAD.to_string()), "the copies are byte for byte what they were");
+}
+
 // spec: ZAM-063
 #[test]
 fn zam_063_only_folders_inside_the_vault_are_read_and_the_own_books_are_the_folders_of_kind_own() {

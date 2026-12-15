@@ -76,17 +76,58 @@ fn own_016_the_history_loses_the_text_the_block_and_the_value_and_nothing_else_a
     done(&dir, &reds, 1).unwrap();
     assert!(pending(&dir).is_empty());
     let all = all_objects(&repo);
-    assert!(!all.contains(SECRET) && !all.contains(&format!("{TWO}=")), "neither the text, nor the block, nor the value");
+    assert!(!all.contains(SECRET), "neither the text nor the block of the person is in any object");
     assert!(all.contains(NEIGHBOUR) && all.contains(MINE), "the block of another message and the person's block outside stay");
     let log_after = repo.run_for_test(&["log", "--format=%H"]);
     assert_eq!(log_after.lines().last().unwrap(), oldest, "the first version is the same commit");
     let vs = history::versions(&repo, Path::new(NOTE), 10).unwrap();
     let show = |i: usize| String::from_utf8(history::content_at(&repo, &vs[i].commit, Path::new(NOTE)).unwrap()).unwrap();
     assert_eq!(show(2), v0, "byte for byte");
+    // (only the block purge ran: message 2 itself, "world", and its value stay in the first version, which was not touched; the value says nothing that the text beside it does not say.
+    // The purge of the message takes both out: `own_016_the_purge_of_the_message_takes_the_text_and_the_value_out_of_every_version_the_first_included`)
+    assert!(!show(0).contains(&format!("{TWO}=")) && !show(1).contains(&format!("{TWO}=")), "no version that was rewritten has the value of message 2 (the check line forgot it with the blocks)");
     for i in [0, 1] {
         let expect = crate::chat::archive::owned::redact_history(if i == 0 { &v2 } else { &v1 }, TWO, &[]).unwrap();
         assert_eq!(show(i), expect, "the rest of the version is what it was");
     }
+}
+
+/// The note of three messages, the second one the message of `event`, with the line of every message.
+fn event_versions(event: &str) -> [String; 2] {
+    let id = |n: u64| if n == 2 { crate::chat::archive::render::anchor(event) } else { format!("m-{n:016x}") };
+    let m = |n: u64, body: &str, blocks: &[&str]| Msg { anchor: id(n), ..msg(n, body, blocks) };
+    let plain = [m(1, "hello", &[]), m(2, "world", &[]), m(3, "bye", &[])];
+    let blocks = [m(1, "hello", &[]), m(2, "world", &[SECRET]), m(3, "bye", &[NEIGHBOUR])];
+    [text(&plain, ""), text(&blocks, "")]
+}
+
+// spec: OWN-016
+#[test]
+fn own_016_the_purge_of_the_message_takes_the_text_and_the_value_out_of_every_version_the_first_included() {
+    let env = Env::new("purge-blocks-event");
+    let vault = env.folder("vault");
+    let repo = history::locate(&env.git, &vault, &env.folder("data/history")).unwrap();
+    history::ensure(&repo).unwrap();
+    let snap = || history::snapshot(&repo, &env.opts("laptop"), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    let event = "$two:x";
+    let anchor = crate::chat::archive::render::anchor(event);
+    let [v0, v1] = event_versions(event);
+    for v in [&v0, &v1] {
+        write(&vault, NOTE, v);
+        snap();
+    }
+    assert!(all_objects(&repo).contains(&format!("{anchor}=")) && all_objects(&repo).contains("world"));
+    // the message was deleted and the person answered Delete: the note has the tombstone and no block now, and the purge names the event and the block
+    let gone = crate::chat::archive::follow::redact_text(&v1, event).expect("the message is taken out of the note");
+    let gone = crate::chat::archive::owned::drop_blocks(&gone, &anchor, &[value(SECRET)]).unwrap_or(gone);
+    write(&vault, NOTE, &gone);
+    snap();
+    let reds = [Redaction { note: NOTE.into(), event_id: event.into(), also: vec![], files: vec![], blocks_of: Some(anchor.clone()), blocks: vec![value(SECRET)], answered: ANSWERED }];
+    run(&repo, &env.opts("laptop"), &TreeLock::default(), &reds, &Consent::No).unwrap();
+    let all = all_objects(&repo);
+    // (the line that makes it fail: leave `crate::own::line::forget` out of `follow::redact_text`, or the first version out of the purge)
+    assert!(!all.contains(SECRET) && !all.contains(&format!("{anchor}=")) && !all.contains("world"), "no version holds the text, the block or the value of the message, the first one included");
+    assert!(all.contains("hello") && all.contains("bye") && all.contains(NEIGHBOUR), "the other messages stay");
 }
 
 // spec: OWN-016
@@ -289,13 +330,22 @@ fn own_016_a_block_written_after_the_answer_stays_in_both_histories_and_the_olde
     assert!(!all_b.contains(SECRET) && !all_b.contains(DRAFT), "b's objects are clean");
     assert!(all_b.contains(NEW) && read(&b, NOTE) == after, "N is in b's note and in its history");
     let heads = |d: &Path| env.git(d, &["rev-parse", "HEAD"]);
+    // b takes the rewritten history in with a commit of its own first ("before taking in the rewritten history", SYNC-128), so a and b are the same one round later: they sync until
+    // they are, within a bound, and then nothing moves any more
+    for _ in 0..3 {
+        if heads(&a) == heads(&b) {
+            break;
+        }
+        env.sync(&a);
+        env.sync(&b);
+    }
+    assert_eq!(heads(&a), heads(&b), "both devices end at the same commit within three rounds");
     let before = (heads(&a), heads(&b));
     for _ in 0..2 {
         env.sync(&a);
         env.sync(&b);
     }
     assert_eq!((heads(&a), heads(&b)), before, "two more syncs on each side move no HEAD");
-    assert_eq!(before.0, before.1);
     assert!(read(&a, NOTE).contains(NEW) && read(&b, NOTE).contains(NEW));
 }
 

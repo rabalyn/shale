@@ -1166,13 +1166,19 @@ mod tests {
         propose.propose(&contact_params(7, "Julia Agent", &["julia@acme.example"])).unwrap();
         let out = propose.apply(&mut v, "addons");
         assert!(matches!(&out[..], [Outcome::Layout { change: Change::Unchanged, conflicts: 0, .. }]), "{out:?}");
-        // an edit of an owned key of a contact is no conflict: there is no hash to tell it by
+        // an edit of an owned key of a contact is no conflict (there is no hash to tell it by), and while the source says nothing new the person's value stays (OWN-009)
         let edited = std::fs::read_to_string(dir.join(&notes[0].2)).unwrap().replace("name: Julia Agent", "name: Julia A.");
         std::fs::write(dir.join(&notes[0].2), edited).unwrap();
         propose.propose(&contact_params(7, "Julia Agent", &["julia@acme.example"])).unwrap();
         let out = propose.apply(&mut v, "addons");
+        assert!(matches!(&out[..], [Outcome::Layout { change: Change::Unchanged, conflicts: 0, .. }]), "{out:?}");
+        assert!(std::fs::read_to_string(dir.join(&notes[0].2)).unwrap().contains("name: Julia A.\n"), "the source did not change the name: the person's value stays");
+        // the source changed the name: the new one is written and the person's value goes into a block (OWN-010), still no conflict copy
+        propose.propose(&contact_params(7, "Julia Agent-Meyer", &["julia@acme.example"])).unwrap();
+        let out = propose.apply(&mut v, "addons");
         assert!(matches!(&out[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{out:?}");
-        assert!(std::fs::read_to_string(dir.join(&notes[0].2)).unwrap().contains("name: Julia Agent\n"));
+        let now = std::fs::read_to_string(dir.join(&notes[0].2)).unwrap();
+        assert!(now.contains("name: Julia Agent-Meyer\n") && !now.contains("name: Julia A.\n") && now.contains("Julia A."), "{now}");
     }
 
     // spec: EXT-112, EXT-113
