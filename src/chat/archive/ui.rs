@@ -474,16 +474,11 @@ pub fn prompt(ctx: &egui::Context, st: &mut ChatState, entries: &[ChatAccountEnt
     ask.map(|a| (account, typed, st.archive.prompt.take().and_then(|p| p.then), a))
 }
 
-/// What the person answered about one deleted message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reply {
-    Keep,
-    Delete,
-}
-
 /// The window with the question about the text below deleted messages (OWN-016): one window for the whole batch, each message with its note and the person's text as it
-/// is in the note now, and Keep or Delete for each. Closing it, or Later, answers nothing: it is never Delete. What was answered is returned (index in `st.questions`).
-pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState) -> Vec<(usize, Reply)> {
+/// is in the note now, and Keep or Delete for each. Closing it, or Later, answers nothing: it is never Delete, and what was shown is put off (by note and block id, not by
+/// number). What was answered is returned with the note and the block id it was asked for, never an index of a list that may have changed.
+pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState) -> Vec<(PathBuf, String, super::questions::Reply)> {
+    use super::questions::Reply;
     if !st.questions_open {
         return vec![];
     }
@@ -499,19 +494,21 @@ pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState
             ui.set_max_width(520.0);
             ui.label("This message was deleted. Your text below it may contain parts of it. Delete your text too?");
             theme::hint(ui, "Delete takes your text out of the note and its copies. The earlier versions in the history of the note are not cleaned yet.");
-            for (i, q) in st.questions.iter().enumerate() {
-                ui.separator();
-                ui.label(RichText::new(crate::vault::rel_to_string(&q.note)).strong());
-                for b in &q.blocks {
-                    ui.add(egui::Label::new(RichText::new(b.as_str()).monospace()).wrap());
-                }
-                ui.horizontal(|ui| {
-                    if ui.button("Keep").clicked() {
-                        replies.push((i, Reply::Keep));
+            for q in &st.questions {
+                ui.push_id((q.note.clone(), q.anchor.clone()), |ui| {
+                    ui.separator();
+                    ui.label(RichText::new(crate::vault::rel_to_string(&q.note)).strong());
+                    for b in &q.blocks {
+                        ui.add(egui::Label::new(RichText::new(b.as_str()).monospace()).wrap());
                     }
-                    if ui.button("Delete").clicked() {
-                        replies.push((i, Reply::Delete));
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Keep").clicked() {
+                            replies.push((q.note.clone(), q.anchor.clone(), Reply::Keep));
+                        }
+                        if ui.button("Delete").clicked() {
+                            replies.push((q.note.clone(), q.anchor.clone(), Reply::Delete));
+                        }
+                    });
                 });
             }
             ui.separator();
@@ -521,7 +518,8 @@ pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState
         });
     if later || !open {
         st.questions_open = false;
-        st.questions_later = st.questions.iter().filter(|q| !q.kept).count();
+        let put_off: Vec<(PathBuf, String)> = st.questions.iter().filter(|q| !q.kept).map(|q| (q.note.clone(), q.anchor.clone())).collect();
+        st.questions_later.extend(put_off);
     }
     replies
 }

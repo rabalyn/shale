@@ -75,16 +75,20 @@ pub struct ArchiveState {
     pub pending: Vec<Pending>,
     /// rooms whose timeline changed since the automatic archive looked
     pub dirty: HashSet<ChatRef>,
-    /// the question about the text below deleted messages (OWN-016): what the window shows now, whether it is open, how many questions the notes hold, when the notes were
-    /// looked at, how many there were when the person said Later (it opens by itself again only for more), whether a request from the settings waits, and whether the
-    /// person was told that it waits for them to stop typing
+    /// the question about the text below deleted messages (OWN-016): what the window shows now and whether it is open, how many questions the notes hold, the state of the vault
+    /// and of the open buffers when the notes were scanned and when that state last changed (the notes are scanned again only when it changed and stayed so for a moment), the
+    /// questions the person put off with Later (by identity: note and block id), whether a request from the settings waits, whether the person was told that it waits for
+    /// them to stop typing, and the answers that wait for the sync to be done
     pub questions: Vec<super::questions::Question>,
     pub questions_open: bool,
     pub questions_total: usize,
-    pub questions_checked: Option<Instant>,
-    pub questions_later: usize,
+    pub questions_key: Option<(u64, u64)>,
+    pub questions_seen: Option<((u64, u64), Instant)>,
+    pub questions_later: HashSet<(PathBuf, String)>,
     pub questions_show: bool,
     pub questions_told: bool,
+    pub questions_damaged_told: bool,
+    pub answers: Vec<super::questions::Answer>,
     /// the notes of a newer Shale that the person was told about: they are left as they are and said once (OWN-003)
     pub left_alone: HashSet<PathBuf>,
     /// the last note that was written: its path and what was said

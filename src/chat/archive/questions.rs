@@ -9,6 +9,20 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// What the person answered about one deleted message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Keep,
+    Delete,
+}
+
+/// An answer of the window: the question as it was shown, and the reply. It waits in the state until the vault is free to be written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub question: Question,
+    pub reply: Reply,
+}
+
 /// What this device remembers of a question.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
@@ -36,9 +50,27 @@ fn file(dir: &Path) -> PathBuf {
     dir.join("questions.json")
 }
 
-/// What is remembered.
-pub fn read(dir: &Path) -> Vec<Record> {
-    crate::fsutil::read(file(dir)).ok().and_then(|b| serde_json::from_slice::<File>(&b).ok()).map(|f| f.records).unwrap_or_default()
+/// What is remembered. A file that is not there is nothing remembered; one that cannot be read is an **error**, and nothing is written over it; one that is damaged is set
+/// aside as `questions.json.damaged-N` first (what it held may be a `deleted` that the history is still to be cleaned of), and the list starts new ([`damaged`] says so).
+pub fn read(dir: &Path) -> io::Result<Vec<Record>> {
+    let bytes = match crate::fsutil::read(file(dir)) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    match serde_json::from_slice::<File>(&bytes) {
+        Ok(f) => Ok(f.records),
+        Err(_) => {
+            let aside = (1..).map(|n| dir.join(format!("questions.json.damaged-{n}"))).find(|p| !p.exists()).expect("a free name");
+            std::fs::rename(file(dir), aside)?;
+            Ok(vec![])
+        }
+    }
+}
+
+/// The files that hold what was set aside because it was damaged: the person is told, once.
+pub fn damaged(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("questions.json.damaged-"))).collect()
 }
 
 fn write(dir: &Path, records: Vec<Record>) -> io::Result<()> {
@@ -51,7 +83,7 @@ fn write(dir: &Path, records: Vec<Record>) -> io::Result<()> {
 /// two cannot lose the question (it is dropped later by [`reconcile`] when the note shows no block).
 pub fn record(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
     let key = crate::vault::rel_to_string(note);
-    let mut all = read(dir);
+    let mut all = read(dir)?;
     if all.iter().any(|r| r.note == key && r.anchor == anchor) {
         return Ok(());
     }
@@ -61,7 +93,7 @@ pub fn record(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()>
 
 fn update(dir: &Path, note: &Path, anchor: &str, now: i64, f: impl Fn(&mut Record)) -> io::Result<()> {
     let key = crate::vault::rel_to_string(note);
-    let mut all = read(dir);
+    let mut all = read(dir)?;
     match all.iter_mut().find(|r| r.note == key && r.anchor == anchor) {
         Some(r) => f(r),
         None => {
@@ -97,13 +129,13 @@ pub struct Question {
     pub kept: bool,
 }
 
-/// The archive notes of the vault with the text they have now (a note open in a tab counts with its buffer); a conflict copy is no note of the archive.
+/// The archive notes of the vault with the text they have now (a note open in a tab counts with its buffer). The conflict copies are in: a deletion can leave a block with the
+/// deleted text in a copy that is not the note's, and then nobody else would ask.
 fn archive_notes(io: &dyn NoteIo) -> Vec<(PathBuf, String)> {
     let mut paths: Vec<&PathBuf> = io.vault().notes.keys().collect();
     paths.sort();
     paths
         .into_iter()
-        .filter(|p| !p.file_name().is_some_and(|f| crate::conflict::original_of(&f.to_string_lossy()).is_some()))
         .filter_map(|p| {
             let text = io.open_text(p).map(String::from).or_else(|| io.vault().notes.get(p).map(|n| n.text.clone()))?;
             (looks_like_archive(&text) && text.contains(crate::own::blocks::OPEN) && text.contains(super::render::DELETED)).then(|| (p.clone(), text))
@@ -111,10 +143,17 @@ fn archive_notes(io: &dyn NoteIo) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// Every question the notes hold, whether it came from a deletion on this device or on another one.
-pub fn pending(io: &dyn NoteIo, dir: &Path) -> Vec<Question> {
-    let records = read(dir);
-    let mut out = vec![];
+/// The note that a conflict copy is a copy of (the same folder, the name the copy was made from), when it is one.
+fn original_of(copy: &Path) -> Option<PathBuf> {
+    let name = copy.file_name()?.to_string_lossy().into_owned();
+    crate::conflict::original_of(&name).map(|(_, base)| copy.with_file_name(base))
+}
+
+/// Every question the notes hold, whether it came from a deletion on this device or on another one: **one scan**, which the callers reuse. A copy of a note with the same
+/// block of the person's below the same message is the note's question (Delete takes it out of the copy too); a copy with another block, or the only one, is a question of
+/// its own.
+pub fn scan(io: &dyn NoteIo, records: &[Record]) -> Vec<Question> {
+    let mut out: Vec<Question> = vec![];
     for (note, text) in archive_notes(io) {
         let doc = transcript::parse(&text);
         for anchor in owned::questions(&text) {
@@ -124,19 +163,16 @@ pub fn pending(io: &dyn NoteIo, dir: &Path) -> Vec<Question> {
             out.push(Question { note: note.clone(), anchor, blocks: m.blocks.clone(), kept });
         }
     }
-    out
+    let grouped: Vec<bool> = out.iter().map(|q| original_of(&q.note).is_some_and(|o| out.iter().any(|n| n.note == o && n.anchor == q.anchor && n.blocks == q.blocks))).collect();
+    out.into_iter().zip(grouped).filter(|(_, g)| !g).map(|(q, _)| q).collect()
 }
 
-/// The records after the notes were looked at: a record whose message has no block of the person's any more is dropped (unless it waits for the purge of the history), and one
-/// whose note was renamed or moved is found again by the block id of its message.
-pub fn reconcile(io: &dyn NoteIo, dir: &Path) -> io::Result<()> {
-    let records = read(dir);
-    if records.is_empty() {
-        return Ok(());
-    }
-    let asked = pending(io, dir);
+/// The records after the notes were looked at (`asked` is the result of [`scan`]): a record whose message has no block of the person's any more is dropped (unless it waits for
+/// the purge of the history), and one whose note was renamed or moved is found again by the block id of its message.
+pub fn reconcile(dir: &Path, records: &[Record], asked: &[Question]) -> io::Result<()> {
     let mut out: Vec<Record> = vec![];
-    for mut r in records {
+    for r in records {
+        let mut r = r.clone();
         if asked.iter().any(|q| q.anchor == r.anchor && crate::vault::rel_to_string(&q.note) == r.note) {
             out.push(r);
         } else if let Some(q) = asked.iter().find(|q| q.anchor == r.anchor) {
@@ -146,7 +182,7 @@ pub fn reconcile(io: &dyn NoteIo, dir: &Path) -> io::Result<()> {
             out.push(r);
         }
     }
-    if out.len() == read(dir).len() && out == read(dir) {
+    if out == records {
         return Ok(());
     }
     write(dir, out)
@@ -158,14 +194,33 @@ pub enum Deleted {
     Done,
     /// The blocks are not the ones that were shown (the person changed them since): nothing was removed, the question is asked again.
     Changed,
+    /// The note was not changed for another reason (it could not be written, it is not as it was): nothing was scrubbed, queued or answered.
+    Nothing,
 }
 
-/// The answer Delete: **exactly the blocks that were shown** are taken out of the note, its undo steps, its conflict copies and the copies in the trash. A block that changed since it
-/// was shown is not removed. The history of the note is queued ([`queue_history_purge`]) and **not** said to be clean.
+/// The conflict copies of the note `note` (the copies of OWN-019 and of the sync): the only other notes that Delete touches.
+fn copies_of(root: &Path, note: &Path) -> Vec<PathBuf> {
+    let Some(name) = note.file_name().map(|n| n.to_string_lossy().into_owned()) else { return vec![] };
+    let dir = root.join(note.parent().unwrap_or(Path::new("")));
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| crate::conflict::original_of(&e.file_name().to_string_lossy()).is_some_and(|(_, base)| base == name))
+        .map(|e| note.with_file_name(e.file_name()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// The answer Delete: **exactly the blocks that were shown** are taken out of the note, its undo steps, **its conflict copies** and the copies in the trash; no other note is
+/// touched (another note that holds the message has a question of its own). A block that changed since it was shown is not removed. Nothing else is done unless the note
+/// itself was changed. The history of the note is queued ([`queue_history_purge`]) and **not** said to be clean.
 pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Result<Deleted> {
     let stale = std::cell::Cell::new(false);
     let shown = q.blocks.clone();
-    io.edit(&q.note, &|text| {
+    let changed = io.edit(&q.note, &|text| {
         let doc = transcript::parse(text);
         let Some(m) = doc.msgs.iter().find(|m| m.anchor == q.anchor) else {
             stale.set(true);
@@ -180,15 +235,24 @@ pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Re
     if stale.get() {
         return Ok(Deleted::Changed);
     }
+    if !changed {
+        return Ok(Deleted::Nothing);
+    }
     io.forget_undo(&q.note);
     let root = io.vault().root.clone();
     let drop = |t: &str| owned::drop_blocks(t, &q.anchor, &shown);
+    let mut failure = None;
+    for copy in copies_of(&root, &q.note) {
+        if let Err(e) = io.edit(&copy, &drop) {
+            failure.get_or_insert(e);
+        }
+    }
     let (mut also, mut files) = (vec![], vec![]);
-    let copies = purge::scrub_notes_holding(io, &root, &q.note, &q.anchor, &drop, &mut also);
-    let trash = purge::scrub_trash_with(&root, &q.note, &drop, &mut files, &mut also);
+    if let Err(e) = purge::scrub_trash_with(&root, &q.note, &drop, &mut files, &mut also) {
+        failure.get_or_insert(e);
+    }
     queue_history_purge(dir, &q.note, &q.anchor, now)?;
-    copies.and(trash)?;
-    Ok(Deleted::Done)
+    failure.map_or(Ok(Deleted::Done), Err)
 }
 
 #[cfg(test)]
@@ -215,44 +279,85 @@ mod tests {
         (v, d, note, id)
     }
 
+    fn scanned(v: &Vault, dir: &Path) -> Vec<Question> {
+        scan(v, &read(dir).unwrap())
+    }
+
     // spec: OWN-016
     #[test]
     fn own_016_the_question_is_read_from_the_note_and_kept_on_this_device_without_a_text() {
         let (mut v, _d, note, id) = asked("chat-questions-record");
         let dir = v.purge_store().unwrap();
         // written before the note was changed, and never a text
-        let records = read(&dir);
+        let records = read(&dir).unwrap();
         assert_eq!((records.len(), records[0].anchor.as_str(), records[0].note.as_str()), (1, id.as_str(), crate::vault::rel_to_string(&note).as_str()));
         let raw = std::fs::read_to_string(dir.join("questions.json")).unwrap();
         assert!(!raw.contains("MY LINE") && !raw.contains("Standup"), "{raw}");
         // the notes hold the question, also without a record (a deletion that came from another device)
-        let found = pending(&v, &dir);
+        let found = scanned(&v, &dir);
         assert_eq!((found.len(), found[0].blocks.clone(), found[0].kept), (1, vec!["MY LINE".to_string()], false));
         std::fs::remove_file(dir.join("questions.json")).unwrap();
-        assert_eq!(pending(&v, &dir).len(), 1);
+        assert_eq!(scanned(&v, &dir).len(), 1);
         // Keep is remembered and is not asked again by itself
         keep(&dir, &note, &id, 5).unwrap();
-        assert!(pending(&v, &dir)[0].kept);
+        assert!(scanned(&v, &dir)[0].kept);
         // a record of a message that has no block any more is dropped, a moved note is found again
         update(&dir, Path::new("Gone.md"), "m-00000000000000ff", 1, |_| {}).unwrap();
-        reconcile(&v, &dir).unwrap();
-        assert_eq!(read(&dir).len(), 1);
+        let (records, all) = (read(&dir).unwrap(), scanned(&v, &dir));
+        reconcile(&dir, &records, &all).unwrap();
+        assert_eq!(read(&dir).unwrap().len(), 1);
         let moved = PathBuf::from("Chat").join("Moved.md");
         v.rename(&note, &moved, false).unwrap();
-        reconcile(&v, &dir).unwrap();
-        assert_eq!(read(&dir)[0].note, crate::vault::rel_to_string(&moved));
+        let (records, all) = (read(&dir).unwrap(), scanned(&v, &dir));
+        reconcile(&dir, &records, &all).unwrap();
+        assert_eq!(read(&dir).unwrap()[0].note, crate::vault::rel_to_string(&moved));
     }
 
     // spec: OWN-016
     #[test]
-    fn own_016_delete_takes_out_exactly_the_blocks_that_were_shown_and_from_the_copies_and_does_not_say_the_history_is_clean() {
+    fn own_016_a_record_that_cannot_be_read_is_never_replaced_and_a_damaged_one_is_set_aside() {
+        let d = test_dir::TestDir::new("chat-questions-file");
+        let dir = d.join("purge");
+        std::fs::create_dir_all(&dir).unwrap();
+        // nothing there: nothing remembered
+        assert_eq!(read(&dir).unwrap(), vec![]);
+        // a record with a `deleted` in it
+        record(&dir, Path::new("Chat/a.md"), "m-0000000000000001", 1).unwrap();
+        queue_history_purge(&dir, Path::new("Chat/a.md"), "m-0000000000000001", 2).unwrap();
+        // it cannot be read (a folder where the file is): an error, and nothing is written over it
+        let file = dir.join("questions.json");
+        let good = std::fs::read(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(read(&dir).is_err() && record(&dir, Path::new("Chat/b.md"), "m-0000000000000002", 3).is_err());
+        assert!(file.is_dir());
+        std::fs::remove_dir(&file).unwrap();
+        // damaged: set aside first, with what it held, and the list starts new
+        std::fs::write(&file, b"{ \"records\": [ not json").unwrap();
+        assert_eq!(read(&dir).unwrap(), vec![]);
+        assert_eq!(damaged(&dir).len(), 1);
+        assert_eq!(std::fs::read(&damaged(&dir)[0]).unwrap(), b"{ \"records\": [ not json");
+        // (the good file is read as it is)
+        std::fs::write(&file, &good).unwrap();
+        assert!(read(&dir).unwrap()[0].deleted);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_delete_takes_out_exactly_the_blocks_that_were_shown_from_the_copies_of_the_note_only_and_does_not_say_the_history_is_clean() {
         let (mut v, _d, note, id) = asked("chat-questions-delete");
         let dir = v.purge_store().unwrap();
-        let q = pending(&v, &dir).remove(0);
-        // a copy of the note, as the rule of OWN-019 makes it
-        let copy = note.with_file_name("Copy (conflict 2026-12-01 1015).md");
-        std::fs::write(v.root.join(&copy), std::fs::read_to_string(v.root.join(&note)).unwrap()).unwrap();
+        let q = scanned(&v, &dir).remove(0);
+        // a copy of the note, as the rule of OWN-019 makes it, and another note that holds the message and has a question of its own
+        let note_text = std::fs::read_to_string(v.root.join(&note)).unwrap();
+        let copy = note.with_file_name(format!("{} (conflict 2026-12-01 1015).md", note.file_stem().unwrap().to_string_lossy()));
+        std::fs::write(v.root.join(&copy), &note_text).unwrap();
+        let other = note.with_file_name("Saved by hand.md");
+        std::fs::write(v.root.join(&other), &note_text).unwrap();
         v.rescan();
+        // the copy has the same block: it is the note's question; the other note is a question of its own
+        let found = scanned(&v, &dir);
+        assert_eq!(found.iter().map(|f| f.note.clone()).collect::<Vec<_>>(), vec![note.clone(), other.clone()], "{found:?}");
         // a block that changed since it was shown is not removed: it asks again
         let shown = Question { blocks: vec!["MY LINE, but not as it is".into()], ..q.clone() };
         assert_eq!(delete(&mut v, &dir, &shown, 9).unwrap(), Deleted::Changed);
@@ -262,9 +367,17 @@ mod tests {
             let t = std::fs::read_to_string(v.root.join(n)).unwrap();
             assert!(!t.contains("MY LINE") && t.contains("*Message deleted*") && t.contains(&format!("^{id}")), "{}: {t}", n.display());
         }
+        assert!(std::fs::read_to_string(v.root.join(&other)).unwrap().contains("MY LINE"), "another note is not touched by this answer");
         // the history is queued in one place and not said to be clean
-        let r = read(&dir);
-        assert!(r.iter().any(|r| r.anchor == id && r.deleted));
-        assert!(pending(&v, &dir).is_empty());
+        assert!(read(&dir).unwrap().iter().any(|r| r.anchor == id && r.deleted));
+        // the note that was not shown is asked about by itself
+        assert_eq!(scanned(&v, &dir).len(), 1);
+        // a copy whose block differs is a question of its own
+        let differs = std::fs::read_to_string(v.root.join(&other)).unwrap().replace("MY LINE", "MY OTHER LINE");
+        let third = note.with_file_name(format!("{} (conflict 2026-12-02 1015).md", note.file_stem().unwrap().to_string_lossy()));
+        std::fs::write(v.root.join(&third), differs).unwrap();
+        v.rescan();
+        let found = scanned(&v, &dir);
+        assert!(found.iter().any(|f| f.note == third && f.blocks == vec!["MY OTHER LINE".to_string()]), "{found:?}");
     }
 }

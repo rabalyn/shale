@@ -273,66 +273,101 @@ impl ShaleApp {
         self.archive_room_dir();
     }
 
-    /// The question about the text below deleted messages (OWN-016): the notes are looked at now and then, the window opens when there is something to ask and the person is not
-    /// typing (until then they are told once), and what was answered is done: Keep is remembered, Delete takes exactly the blocks that were shown out of the note and its copies.
+    /// The question about the text below deleted messages (OWN-016): the notes are scanned when the vault or an open buffer has changed and stayed so for a moment, the window
+    /// opens when there is something to ask that was not put off and the person is not typing (until then they are told once), and what was answered is done: Keep is remembered,
+    /// Delete takes exactly the blocks that were shown out of the note and its copies. Nothing is written while a sync changes the files: the answers wait in the state until it is
+    /// done, and none is dropped. There is no wakeup of its own: it runs with the frames the window has anyway.
     fn archive_questions(&mut self, ctx: &eframe::egui::Context) {
-        let Some(vault) = self.vault.as_mut() else { return };
+        use crate::chat::archive::questions::{self, Answer, Deleted, Reply};
+        if self.vault.is_none() {
+            return;
+        }
         let now = crate::time::now();
+        let replies = crate::chat::archive::ui::questions_window(ctx, &mut self.chat.archive);
+        for (note, anchor, reply) in replies {
+            if let Some(question) = self.chat.archive.questions.iter().find(|q| q.note == note && q.anchor == anchor).cloned() {
+                self.chat.archive.answers.push(Answer { question, reply });
+            }
+        }
+        // has the vault, or a note that is open, changed since the notes were looked at?
+        let key = self.vault.as_ref().map(|v| (v.generation, self.notes.values().fold(0u64, |a, d| a.wrapping_add(d.text.rev())))).unwrap_or_default();
         let st = &mut self.chat.archive;
-        let due = st.questions_show || st.questions_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(30));
-        if due {
-            st.questions_checked = Some(Instant::now());
-            let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-            let Ok(dir) = io.purge_store() else { return };
-            let _ = crate::chat::archive::questions::reconcile(&io, &dir);
-            let all = crate::chat::archive::questions::pending(&io, &dir);
+        if st.questions_seen.as_ref().map(|s| s.0) != Some(key) {
+            st.questions_seen = Some((key, Instant::now()));
+        }
+        let settled = st.questions_seen.as_ref().is_some_and(|s| s.1.elapsed() > Duration::from_secs(1));
+        let scan = st.questions_show || (settled && st.questions_key != Some(key));
+        if !scan && st.answers.is_empty() {
+            return;
+        }
+        // writing waits for the sync to be done
+        let Some(_tree) = self.hold_sync_tree() else { return ctx.request_repaint_after(AUTO_EVERY) };
+        let Some(vault) = self.vault.as_mut() else { return };
+        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let Ok(dir) = io.purge_store() else { return };
+        let mut told = vec![];
+        let answers = std::mem::take(&mut self.chat.archive.answers);
+        let mut waiting = vec![];
+        for a in answers {
+            let done = match a.reply {
+                Reply::Keep => questions::keep(&dir, &a.question.note, &a.question.anchor, now).map(|_| Deleted::Done),
+                Reply::Delete => questions::delete(&mut io, &dir, &a.question, now),
+            };
+            let name = crate::vault::rel_to_string(&a.question.note);
+            match done {
+                Ok(Deleted::Done) => self.chat.archive.questions.retain(|q| !(q.note == a.question.note && q.anchor == a.question.anchor)),
+                Ok(Deleted::Changed) => told.push(format!("{name} changed since it was shown: it asks again.")),
+                Ok(Deleted::Nothing) => told.push(format!("Your text in {name} was not taken out: the note could not be changed.")),
+                // not written: the answer waits and is tried again
+                Err(e) => {
+                    told.push(format!("Could not answer for {name}: {e}"));
+                    waiting.push(a);
+                }
+            }
+        }
+        self.chat.archive.answers = waiting;
+        if scan || !told.is_empty() {
+            let st = &mut self.chat.archive;
+            st.questions_key = Some(key);
+            let records = match questions::read(&dir) {
+                Ok(r) => r,
+                Err(e) => {
+                    told.push(format!("The record of the questions about deleted messages could not be read, so nothing is asked now: {e}"));
+                    Vec::new()
+                }
+            };
+            if !st.questions_damaged_told && !questions::damaged(&dir).is_empty() {
+                st.questions_damaged_told = true;
+                told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.damaged-… beside the purge queue; what you answered Keep is asked again.".to_string());
+            }
+            let all = questions::scan(&io, &records);
+            let _ = questions::reconcile(&dir, &records, &all);
             st.questions_total = all.len();
             let unanswered: Vec<_> = all.iter().filter(|q| !q.kept).cloned().collect();
+            let fresh = unanswered.iter().any(|q| !st.questions_later.contains(&(q.note.clone(), q.anchor.clone())));
             if st.questions_show {
-                // asked for from the settings: everything, what was kept too
+                // asked for from the settings: everything, what was kept too, and what was put off
                 st.questions_show = false;
                 st.questions = all;
                 st.questions_open = !st.questions.is_empty();
-            } else if !st.questions_open && unanswered.len() > st.questions_later {
+            } else if !st.questions_open && fresh {
                 if ctx.wants_keyboard_input() {
+                    // (not while the person types: the next scan, when the state changes, or the settings)
+                    st.questions_key = None;
                     if !st.questions_told {
                         st.questions_told = true;
-                        let n = unanswered.len();
-                        self.toast(format!("{n} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings, Matrix."));
+                        told.push(format!("{} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings, Matrix.", unanswered.len()));
                     }
                 } else {
                     st.questions = unanswered;
                     st.questions_open = true;
                     st.questions_told = false;
                 }
+            } else if st.questions_open {
+                // the list shown follows the notes: what was answered or changed elsewhere goes, what is new comes
+                st.questions = unanswered;
+                st.questions_open = !st.questions.is_empty();
             }
-        }
-        let replies = crate::chat::archive::ui::questions_window(ctx, &mut self.chat.archive);
-        if replies.is_empty() {
-            return;
-        }
-        let Some(vault) = self.vault.as_mut() else { return };
-        let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-        let Ok(dir) = io.purge_store() else { return };
-        let mut told = vec![];
-        for (i, reply) in replies {
-            let Some(q) = self.chat.archive.questions.get(i).cloned() else { continue };
-            use crate::chat::archive::{questions, ui::Reply};
-            let done = match reply {
-                Reply::Keep => questions::keep(&dir, &q.note, &q.anchor, now).map(|_| true),
-                Reply::Delete => questions::delete(&mut io, &dir, &q, now).map(|d| d == questions::Deleted::Done),
-            };
-            match done {
-                Ok(true) => {}
-                Ok(false) => told.push(format!("{} changed since it was shown: it asks again.", crate::vault::rel_to_string(&q.note))),
-                Err(e) => told.push(format!("Could not answer for {}: {e}", crate::vault::rel_to_string(&q.note))),
-            }
-        }
-        // what was answered leaves the window; the notes are looked at again at once
-        self.chat.archive.questions_checked = None;
-        self.chat.archive.questions.retain(|q| q.kept);
-        if self.chat.archive.questions.is_empty() {
-            self.chat.archive.questions_open = false;
         }
         for t in told {
             self.toast(t);
