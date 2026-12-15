@@ -87,17 +87,6 @@ pub fn anchors(text: &str) -> Vec<String> {
     without.lines().filter_map(anchor_of_line).map(String::from).collect()
 }
 
-/// A message as the first version wrote it, for a note of that version: a header of its name, its
-/// time with the day and its user id, then the text.
-fn legacy_block(m: &Msg) -> String {
-    let head = format!("**{}** · {} · {} ^{}", m.name, m.stamp, m.user, m.anchor);
-    if m.body.is_empty() {
-        head
-    } else {
-        format!("{head}\n\n{}", m.body)
-    }
-}
-
 /// `text` with the message `new` in the place of the one with its id; None when there is none, or it
 /// already reads so. A note of the first version (monthly) is changed where the message is and
 /// nothing else of it, any other note is written again from its messages. A message the person edited
@@ -115,29 +104,7 @@ pub fn replace_message_owned(text: &str, new: &Msg) -> Option<(String, bool)> {
     }
     let i = doc.msgs.iter().position(|m| m.anchor == new.anchor)?;
     if front_value(text, "month").is_some() {
-        let old = &doc.msgs[i];
-        if old.name == new.name && old.user == new.user && old.stamp == new.stamp && old.body == new.body {
-            return None;
-        }
-        let mut at = 0;
-        let mut span: Option<(usize, usize)> = None;
-        for line in text.split_inclusive('\n') {
-            let l = line.trim_end_matches(['\n', '\r']);
-            match (span, anchor_of_line(l)) {
-                (None, Some(id)) if id == new.anchor => span = Some((at, text.len())),
-                (Some((s, _)), Some(_)) => {
-                    span = Some((s, at));
-                    break;
-                }
-                _ => {}
-            }
-            at += line.len();
-        }
-        let (s, e) = span?;
-        let end = s + text[s..e].trim_end().len();
-        // a note of the first version has no check line: the state of its messages is unknown, so the note is copied whole before a text that differs is written (OWN-017)
-        let done = format!("{}{}{}", &text[..s], legacy_block(new), &text[end..]);
-        return (done != text).then_some((done, true));
+        return owned::replace_legacy(text, new);
     }
     let sec = doc.msgs[i].sec;
     let copy = match owned::update(&mut doc, i, new) {

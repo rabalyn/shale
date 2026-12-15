@@ -138,6 +138,11 @@ pub fn text_of(io: &dyn NoteIo, rel: &Path) -> Option<String> {
     io.open_text(rel).map(String::from).or_else(|| io.vault().notes.get(rel).map(|n| n.text.clone()))
 }
 
+/// Whether the note's check line is of a newer Shale (OWN-003).
+fn is_foreign(io: &dyn NoteIo, rel: &Path) -> bool {
+    text_of(io, rel).is_some_and(|t| super::transcript::parse(&t).foreign.is_some())
+}
+
 /// Keep the file of an event's attachment in the vault: the line that links it, or why not.
 fn keep_file(io: &mut dyn NoteIo, job: &Job, e: &EventItem, note: &Path, out: &mut Outcome) -> Option<String> {
     let a = attachment_of(e)?;
@@ -189,6 +194,11 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
         if render::saved_attachment_line(&old.body, &media).is_some() {
             continue;
         }
+        // a note of a newer Shale is not written: its file is not downloaded and kept for nothing (OWN-003)
+        if is_foreign(&*io, path) {
+            out.problems.push(format!("{} was written by a newer Shale and is left as it is: update Shale", crate::vault::rel_to_string(path)));
+            continue;
+        }
         let Some(line) = keep_file(io, job, e, path, &mut out) else { continue };
         let link = links(&no_batch);
         let Some(new) = render::message(e, Some(&line), &render::Cx { link_of: &link }) else { continue };
@@ -201,6 +211,9 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
     let want = if job.scope == Scope::Thread { Kind::Thread } else { Kind::Messages };
     // the note of a saved selection that holds some of these messages takes the new ones (CHAT-406)
     let holder = known.iter().filter_map(|e| index.find(user, &e.event_id)).filter(|f| f.1 != Kind::Archive).map(|f| (f.1 != want, f.0.clone())).min().map(|f| f.1);
+    if let Some(h) = holder.as_ref().filter(|h| is_foreign(&*io, h)) {
+        return Err(format!("{} was written by a newer Shale: nothing was saved. Update Shale.", crate::vault::rel_to_string(h)));
+    }
     if fresh.is_empty() {
         out.note = known.iter().filter_map(|e| index.find(user, &e.event_id)).map(|f| f.0.clone()).min();
         return Ok(out);
@@ -442,6 +455,28 @@ pub(crate) mod tests {
         let third = save(&mut v, &job(&entry, &file, &bytes)).unwrap();
         assert!(third.files.is_empty());
         assert_eq!(std::fs::read_dir(d.join(&second.files[0]).parent().unwrap()).map(|r| r.count()).unwrap_or(0), 1);
+    }
+
+    // spec: OWN-003
+    #[test]
+    fn own_003_a_note_of_a_newer_shale_takes_no_save_and_no_file_is_downloaded_and_kept() {
+        let (mut v, d) = vault("chat-save-foreign");
+        let entry = consenting();
+        let file = demo_events("report.pdf", "report.pdf");
+        let note = save(&mut v, &job(&entry, &file, &no_bytes)).unwrap().note.unwrap();
+        let foreign = text(&v, &note).replace("shale: check 1 ", "shale: check 2 ");
+        v.edit_note(&note, |_| Some(foreign.clone())).unwrap();
+        let files_before = std::fs::read_dir(d.join("Chat")).map(|r| r.count()).unwrap_or(0);
+        let bytes = |_: &Attachment| Some(Arc::new(b"%PDF".to_vec()));
+        // the file of a message that the note holds: nothing is kept, and the person is told
+        let second = save(&mut v, &job(&entry, &file, &bytes)).unwrap();
+        assert!(second.files.is_empty() && second.problems.iter().any(|p| p.contains("newer Shale")), "{second:?}");
+        // new messages for the note that holds some: nothing is saved, and it says so
+        let more = demo_events("report.pdf", "Release plan");
+        let err = save(&mut v, &job(&entry, &more, &bytes)).unwrap_err();
+        assert!(err.contains("nothing was saved") && err.contains("Update Shale"), "{err}");
+        assert_eq!(text(&v, &note), foreign, "not a byte of the note changes");
+        assert_eq!(std::fs::read_dir(d.join("Chat")).map(|r| r.count()).unwrap_or(0), files_before, "no file was kept for it");
     }
 
     // spec: CHAT-403, CHAT-408

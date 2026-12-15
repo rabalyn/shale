@@ -258,7 +258,7 @@ fn resolve(text: &str, open: Open, end: usize, msgs: &mut Vec<Msg>, seen: &mut H
 /// Read a note.
 pub fn parse(text: &str) -> Doc {
     // the note's check line is last, or where the person's typing left it (OWN-003); a message never contains it
-    let taken = line::take(text, &|l| anchor_of_line(l).is_some());
+    let (taken, judged) = line::take_at(text, &|l| anchor_of_line(l).is_some());
     let mut foreign = None;
     let without_foreign: String;
     let is_foreign = taken.state == State::Foreign;
@@ -266,18 +266,15 @@ pub fn parse(text: &str) -> Doc {
         State::Entries(e) => e,
         _ => vec![],
     };
-    let text = if is_foreign {
-        let lines: Vec<&str> = taken.text.split('\n').collect();
-        match lines.iter().rposition(|l| line::is_shaped(l)) {
-            Some(i) => {
-                foreign = Some(lines[i].to_string());
-                without_foreign = lines.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
-                without_foreign.as_str()
-            }
-            None => taken.text.as_str(),
+    // the line that `take` judged foreign, not any line of that shape: a shaped line in a block of the person's stays in it (OWN-027)
+    let text = match judged.filter(|_| is_foreign) {
+        Some(at) => {
+            let lines: Vec<&str> = taken.text.split('\n').collect();
+            foreign = Some(lines[at].to_string());
+            without_foreign = lines.iter().enumerate().filter(|(k, _)| *k != at).map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
+            without_foreign.as_str()
         }
-    } else {
-        taken.text.as_str()
+        None => taken.text.as_str(),
     };
     let first_day = super::notes::front_value(text, "date").and_then(|d| d.get(..10).map(String::from)).filter(|d| t::parse_ymd(d).is_some()).unwrap_or_else(|| "0000-00-00".into());
     // the line to the neighbours at the bottom is no part of the last message

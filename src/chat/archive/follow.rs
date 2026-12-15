@@ -308,10 +308,14 @@ pub fn redact_text(text: &str, event_id: &str) -> Option<String> {
 }
 
 fn redacted(text: &str, event_id: &str, keep: bool) -> Option<String> {
-    if notes::front_value(text, "month").is_some() {
-        return redact_first_version(text, event_id);
-    }
     let id = anchor(event_id);
+    // a note of the first version (monthly) is changed where the messages are, with the same steps (OWN-017)
+    if notes::front_value(text, "month").is_some() {
+        let done = owned::redact_legacy(text, &id, keep, &|body| forget_quote(body, &id));
+        let done = crate::own::line::forget(done.as_deref().unwrap_or(text), &id, &|l| anchor_of_line(l).is_some());
+        let done = notes::track_undecrypted(&done, &[(event_id, false)]);
+        return (done != text).then_some(done);
+    }
     let mut doc = transcript::parse(text);
     let mut changed = false;
     if let Some(i) = doc.msgs.iter().position(|m| m.anchor == id) {
@@ -329,24 +333,6 @@ fn redacted(text: &str, event_id: &str, keep: bool) -> Option<String> {
     // (a value in any line of the note, a broken one too, would confirm a guessed text)
     let base = if changed { transcript::render(&doc, !notes::is_daily(text)) } else { text.to_string() };
     let done = crate::own::line::forget(&base, &id, &|l| anchor_of_line(l).is_some());
-    let done = notes::track_undecrypted(&done, &[(event_id, false)]);
-    (done != text).then_some(done)
-}
-
-/// [`redact_text`] for a note of the first version (monthly): the block is changed where it is and nothing else of the note.
-fn redact_first_version(text: &str, event_id: &str) -> Option<String> {
-    let id = anchor(event_id);
-    let doc = transcript::parse(text);
-    let mut done = text.to_string();
-    if let Some(old) = doc.msgs.iter().find(|m| m.anchor == id) {
-        let new = Msg { body: render::DELETED.into(), ..old.clone() };
-        done = notes::replace_message(text, &new).unwrap_or(done);
-    }
-    for reply in doc.msgs.iter().filter(|m| m.anchor != id) {
-        if let Some(body) = forget_quote(&reply.body, &id) {
-            done = notes::replace_message(&done, &Msg { body, ..reply.clone() }).unwrap_or(done);
-        }
-    }
     let done = notes::track_undecrypted(&done, &[(event_id, false)]);
     (done != text).then_some(done)
 }

@@ -154,6 +154,12 @@ pub struct Taken {
 /// line before it when nothing but blank lines follows it. Text typed right at the end of the line, or in front of it, becomes a line of its own
 /// and stays (`glued`). A last line that lost its ` -->` and holds nothing a person could have typed (`is_cut`) is taken out as a damaged line.
 pub fn take(text: &str, is_start: &dyn Fn(&str) -> bool) -> Taken {
+    take_at(text, is_start).0
+}
+
+/// [`take`], and for a **foreign** line the index of the line it judged in the text it returns (that text has the glued lines split, so the index is for it): a reader that
+/// must keep the line whole takes exactly this one out and no other that has the shape (OWN-027). None for any other state.
+pub fn take_at(text: &str, is_start: &dyn Fn(&str) -> bool) -> (Taken, Option<usize>) {
     let orig: Vec<&str> = text.split('\n').collect();
     let spans = spans(&orig, is_start);
     let inside_orig = |i: usize| spans.iter().any(|s| s.0 <= i && i <= s.1);
@@ -173,10 +179,10 @@ pub fn take(text: &str, is_start: &dyn Fn(&str) -> bool) -> Taken {
     }
     let shaped = (0..lines.len()).rev().find(|&i| !inside[i] && is_shaped(&lines[i]));
     let cut = || (0..lines.len()).rev().find(|&i| !inside[i] && !lines[i].trim().is_empty()).filter(|&i| is_cut(&lines[i]));
-    let Some(at) = shaped.or_else(cut) else { return Taken { text: text.to_string(), state: State::Missing } };
+    let Some(at) = shaped.or_else(cut) else { return (Taken { text: text.to_string(), state: State::Missing }, None) };
     let state = if shaped.is_some() { parse(&lines[at]) } else { State::Damaged };
     if state == State::Foreign {
-        return Taken { text: text.to_string(), state };
+        return (Taken { text: lines.join("\n"), state }, Some(at));
     }
     let mut before: Vec<&str> = lines[..at].iter().map(String::as_str).collect();
     let text = if lines[at + 1..].iter().all(|l| l.trim().is_empty()) {
@@ -192,7 +198,7 @@ pub fn take(text: &str, is_start: &dyn Fn(&str) -> bool) -> Taken {
         before.extend(lines[at + 1..].iter().map(String::as_str));
         before.join("\n")
     };
-    Taken { text, state }
+    (Taken { text, state }, None)
 }
 
 /// The note with its line last: the text ends with a newline, an empty line, the line, a newline.
