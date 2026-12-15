@@ -1,0 +1,9 @@
+# Settings of every cargo call below this folder (BUILD-077, #1422).
+#
+# `aws-lc-sys` (the crypto of rustls, in the lock file) looks for an AWS-LC that the system provides (on Arch the package `aws-lc`, `libcrypto-awslc.so`) and links it
+# when it finds one. A program built that way needs the library at run time: the fence of the UI tests (`tests/ui-env/`) and a program that is shipped to another machine
+# do not have it ("error while loading shared libraries: libcrypto-awslc.so.1"), and the library's version is the machine's, not the one of the lock file. `0` is false
+# for the builder (`parse_to_bool`): it builds the AWS-LC of the crate from source, the same on every machine, and links it in. A variable that is already set in the
+# environment wins over this file, so a build that really wants the system's library can say so with `AWS_LC_SYS_USE_SYSTEM=1`.
+[env]
+AWS_LC_SYS_USE_SYSTEM = "0"
