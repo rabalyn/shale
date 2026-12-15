@@ -1112,7 +1112,7 @@ fn a_note_converted_to_utf8_is_kept_in_the_history_like_any_save() {
     assert_eq!(t.repo().run_for_test(&["show", "HEAD:Old.md"]), "# Café\n", "the converted note is the newest version");
 }
 
-// spec: SYNC-124
+// spec: SYNC-124, SYNC-128
 #[test]
 fn a_snapshot_that_waits_for_something_the_person_must_settle_says_why_once_and_a_passing_wait_says_nothing() {
     let merge = "git is in the middle of a merge; finish or abort it in the vault first (sync paused)";
