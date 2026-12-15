@@ -139,7 +139,7 @@ impl ShaleApp {
     /// What the window shows now, for the event log (DEV-134); text of a person only in a run that keeps content.
     fn events_snapshot(&self, ctx: &egui::Context, content: bool) -> Snapshot {
         let tab = self.tabbar.tabs.get(self.tabbar.active);
-        let mut dirty: Vec<String> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(p, _)| crate::vault::rel_to_string(p)).collect();
+        let mut dirty: Vec<String> = self.dirty_buffers().iter().map(|p| crate::vault::rel_to_string(p)).collect();
         dirty.sort();
         let mut drawn: Vec<String> = if content { self.script.texts.iter().map(|(t, _)| t.clone()).collect() } else { vec![] };
         drawn.sort();

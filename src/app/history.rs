@@ -279,9 +279,8 @@ impl ShaleApp {
         let sync_busy = self.sync.running() || self.sync.lfs_job_running() || self.sync.setup.joining.active();
         if self.history.job.is_none() && self.history.thin.is_none() && !sync_busy && now >= self.history.not_before {
             let cfg: HistoryConfig = self.cfg.history.clone();
-            let (notes, drawings) = (&self.notes, &self.drawings);
-            let texts = &self.text_tabs;
-            let editing = |p: &Path| notes.get(p).is_some_and(|d| d.dirty) || drawings.get(p).is_some_and(|d| d.dirty) || texts.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty);
+            let dirty: std::collections::HashSet<PathBuf> = self.dirty_buffers().into_iter().collect();
+            let editing = |p: &Path| dirty.contains(p);
             let mut due: Vec<(Reason, Vec<PathBuf>)> = vec![];
             for (path, reason) in self.history.sched.due(now, &cfg, editing) {
                 match due.iter_mut().find(|(r, _)| *r == reason) {
@@ -737,8 +736,17 @@ impl ShaleApp {
     /// open tab reads the file again; a snapshot with reason `restore` names the version. What was on the screen was saved before (`flush_all`).
     fn history_apply_restore_text(&mut self, rel: &Path, commit: &str, bytes: &[u8]) {
         let Some(_tree) = self.hold_sync_tree() else { return };
+        let name = rel_to_string(rel);
+        // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is (DATA-009)
+        if self.is_dirty_at(rel) {
+            return self.toast(format!("“{name}” has changes that are not saved, so it is not restored to the version"));
+        }
+        // what is on disk now stays in the history first, so that the restore loses nothing (SYNC-038); when it cannot be kept, nothing is replaced
+        if !self.history_keep_original(rel) {
+            return self.toast(format!("“{name}” could not be kept in the history as it is now, so it is not restored to the version"));
+        }
         let Some(v) = self.vault.as_mut() else { return };
-        let (name, abs) = (rel_to_string(rel), v.abs(rel));
+        let abs = v.abs(rel);
         let base = crate::fsutil::read(&abs).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default();
         match v.save_bytes_checked(rel, bytes, base) {
             Ok(crate::vault::Saved::Written(_)) => {}
@@ -759,19 +767,25 @@ impl ShaleApp {
     /// The first save of a text file that Shale edits (EDIT-315), the caller holding the tree lock: the file as it is on disk, before this save writes
     /// it, becomes its first version when the history does not hold it, so the first edit has something to go back to. It is made now, not
     /// queued (a queued one could run after the write and keep the edited text), as the one before a trash is (SYNC-046). Viewing a file makes none.
-    pub(crate) fn history_keep_original(&mut self, rel: &Path) {
+    /// True when the original is safe: committed, already equal to what the history holds, or the history is off (the person's choice); false when the
+    /// history could not take it now (busy, an error), and the caller keeps the bytes some other way.
+    pub(crate) fn history_keep_original(&mut self, rel: &Path) -> bool {
         if !self.history_active() {
-            return;
+            return true;
         }
         #[cfg(test)]
         {
             let held_by_the_caller = self.sync.tree.try_hold().is_none();
             self.history.kept_under_lock.push((rel.to_path_buf(), held_by_the_caller));
         }
-        let Some((git, root, hist, opts)) = self.history_job_data() else { return };
-        let result = history::locate(&git, &root, &hist).and_then(|repo| history::snapshot_held(&repo, &opts, &Request::new(Reason::Save, vec![rel.to_path_buf()])));
-        if let Err(e) = result {
-            self.toast(format!("Could not keep the history: {e}"));
+        let Some((git, root, hist, opts)) = self.history_job_data() else { return false };
+        match history::locate(&git, &root, &hist).and_then(|repo| history::snapshot_held(&repo, &opts, &Request::new(Reason::Save, vec![rel.to_path_buf()]))) {
+            Ok(Outcome::Committed(_) | Outcome::Unchanged) => true,
+            Ok(Outcome::Busy(_)) => false,
+            Err(e) => {
+                self.toast(format!("Could not keep the history: {e}"));
+                false
+            }
         }
     }
 

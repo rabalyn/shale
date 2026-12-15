@@ -13,17 +13,13 @@ impl ShaleApp {
     /// lock** (SYNC-013): the save writes the file and, the first time, a snapshot of the original is made under it (`history_keep_original`); the lock is
     /// not re-entrant, so it is not taken here. `flush_all` and the autosave hold it; Save as UTF-8 takes it if it is free.
     pub fn save_text(&mut self, rel: &Path) {
-        // the first write of a file: what is on disk now is its first version, kept before it is written over (EDIT-315, SYNC-034)
-        if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()).filter(|d| d.dirty && !d.original_kept) {
-            doc.original_kept = true;
-            self.history_keep_original(rel);
-        }
+        self.keep_original_of(rel);
         let (Some(v), Some(doc)) = (self.vault.as_mut(), self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut())) else { return };
         if !doc.dirty {
             return;
         }
         let name = rel_to_string(rel);
-        let (mut reload, mut snapshot) = (None, false);
+        let (mut reload, mut snapshot, mut kept) = (None, false, None);
         let rendered = match doc.render() {
             Ok(r) => r,
             Err((c, line)) => {
@@ -38,14 +34,17 @@ impl ShaleApp {
                 return;
             }
         };
-        let msg = match v.save_bytes_checked(rel, &rendered.bytes, doc.base) {
-            Ok(Saved::Written(stamp)) => {
+        // a file that Save as UTF-8 or Convert to UTF-8 changes: what is on disk goes to the trash first, as a note's does (DATA-008)
+        let keep = doc.was.map(|set| format!("original, {}", set.name()));
+        let msg = match v.save_bytes_keeping(rel, &rendered.bytes, doc.base, keep.as_deref()) {
+            Ok((Saved::Written(stamp), in_trash)) => {
+                kept = in_trash;
                 doc.settle(&rendered, stamp);
                 // a saved text file is kept in the history like a note, up to the size limit (SYNC-033, EDIT-315)
                 snapshot = rendered.bytes.len() <= crate::limits::MAX_TEXT_FILE_BYTES;
                 None
             }
-            Ok(Saved::Conflict { copy, .. }) => {
+            Ok((Saved::Conflict { copy, .. }, _)) => {
                 reload = Some(v.abs(rel));
                 Some(conflict_message(&name, &rel_to_string(&copy)))
             }
@@ -68,18 +67,36 @@ impl ShaleApp {
         if let Some(m) = msg {
             self.toast(m);
         }
-    }
-
-    /// The open text files with unsaved edits.
-    pub(crate) fn dirty_texts(&self) -> Vec<PathBuf> {
-        self.text_tabs.iter().filter(|(_, t)| t.doc.as_ref().is_some_and(|d| d.dirty)).map(|(r, _)| r.clone()).collect()
-    }
-
-    /// Save every text file with unsaved edits (the save key, the end of a sync, the exit); the caller holds the tree lock.
-    pub(crate) fn flush_texts(&mut self) {
-        for rel in self.dirty_texts() {
-            self.save_text(&rel);
+        if let Some(original) = kept {
+            self.toast(format!("“{name}” is saved as UTF-8. The original is kept as “{}” in the trash", rel_to_string(&original)));
         }
+    }
+
+    /// The first write of a text file: what is on disk now is its first version, kept before it is written over (EDIT-315, SYNC-034). It goes into
+    /// the history; when the history cannot hold it (busy, an error) the bytes go to the trash instead, and when that fails too the person is told and
+    /// the save goes on: what was typed is never held back. Settled once, so that it does not come back at every autosave.
+    fn keep_original_of(&mut self, rel: &Path) {
+        if !self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty && !d.original_kept) {
+            return;
+        }
+        if !self.history_keep_original(rel) {
+            self.keep_original_in_trash(rel);
+        }
+        if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()) {
+            doc.original_kept = true;
+        }
+    }
+
+    /// The file on disk, before the first save writes over it, into the vault's trash (the history could not keep it).
+    fn keep_original_in_trash(&mut self, rel: &Path) {
+        let Some(v) = self.vault.as_ref() else { return };
+        let Ok(bytes) = crate::fsutil::read(v.abs(rel)) else { return };
+        let name = rel_to_string(rel);
+        let told = match v.trash_bytes(rel, "original", &bytes) {
+            Ok(kept) => format!("The history could not keep “{name}” as it was, so the file is in the trash as “{}”", rel_to_string(&kept)),
+            Err(e) => format!("“{name}” as it was could not be kept in the history or in the trash ({e}); it is saved all the same"),
+        };
+        self.toast(told);
     }
 
     /// Autosave: the text files whose edit has rested for `wait` are saved.
@@ -93,10 +110,5 @@ impl ShaleApp {
     /// When the first text file that is not saved has rested long enough to be (PERF-021).
     pub(crate) fn texts_due(&self, wait: Duration) -> Option<Instant> {
         self.text_tabs.values().filter_map(|t| t.doc.as_ref()).filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait)).min()
-    }
-
-    /// At exit: what still could not be saved of the text files, to go to the recovery folder (DATA-011).
-    pub(crate) fn texts_to_rescue(&self) -> Vec<(PathBuf, Vec<u8>)> {
-        self.text_tabs.iter().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.dirty).and_then(|d| d.render().ok()).map(|rendered| (r.clone(), rendered.bytes))).collect()
     }
 }
