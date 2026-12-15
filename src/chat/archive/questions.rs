@@ -67,7 +67,7 @@ fn file(dir: &Path) -> PathBuf {
 }
 
 /// What is remembered. A file that is not there is nothing remembered; one that cannot be read is an **error**, and nothing is written over it; one that is damaged is set
-/// aside as `questions.json.damaged-N` first (what it held may be a `deleted` that the history is still to be cleaned of), and the list starts new ([`damaged`] says so).
+/// aside as `questions.json.broken-…` first (what it held may be a `deleted` that the history is still to be cleaned of), and the list starts new ([`damaged`] says so).
 pub fn read(dir: &Path) -> io::Result<Vec<Record>> {
     let bytes = match crate::fsutil::read(file(dir)) {
         Ok(b) => b,
@@ -77,8 +77,8 @@ pub fn read(dir: &Path) -> io::Result<Vec<Record>> {
     match serde_json::from_slice::<File>(&bytes) {
         Ok(f) => Ok(f.records),
         Err(_) => {
-            let aside = (1..).map(|n| dir.join(format!("questions.json.damaged-{n}"))).find(|p| !p.exists()).expect("a free name");
-            crate::fsutil::rename_noreplace(&file(dir), &aside)?;
+            // (kept beside itself under a name that is free, with what it held)
+            crate::fsutil::set_aside(&file(dir))?;
             Ok(vec![])
         }
     }
@@ -86,7 +86,7 @@ pub fn read(dir: &Path) -> io::Result<Vec<Record>> {
 
 /// The files that hold what was set aside because it was damaged: the person is told, once.
 pub fn damaged(dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("questions.json.damaged-"))).collect()
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("questions.json.broken-"))).collect()
 }
 
 fn write(dir: &Path, records: Vec<Record>) -> io::Result<()> {

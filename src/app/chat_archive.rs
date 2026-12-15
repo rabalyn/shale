@@ -382,7 +382,7 @@ impl ShaleApp {
             };
             if !st.questions_damaged_told && !questions::damaged(&dir).is_empty() {
                 st.questions_damaged_told = true;
-                told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.damaged-… beside the purge queue; what you answered Keep is asked again.".to_string());
+                told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.broken-… beside the purge queue; what you answered Keep is asked again.".to_string());
             }
             // a Delete that was interrupted is finished first (the purge of the history must not be lost)
             if records.iter().any(|r| r.deleting && !r.deleted) && questions::finish(&mut io, &dir, now).is_err() {
