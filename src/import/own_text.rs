@@ -206,7 +206,7 @@ pub fn found(vault: &Vault, it: &Item) -> Option<PathBuf> {
         Source::Social { saved, .. } => saved.thread.iter().any(|p| crate::social::note::note_has_post(text, &p.id)),
         _ => marker.as_ref().is_some_and(|m| front_lines(text).any(|l| l.trim() == m)),
     };
-    let held = it.already.as_ref().filter(|p| !crate::addons::layout_note::find::is_conflict_copy(p) && std::fs::read_to_string(vault.abs(p)).is_ok_and(|t| says(&t)));
+    let held = it.already.as_ref().filter(|p| !crate::addons::layout_note::find::is_conflict_copy(p) && crate::fsutil::read_to_string(vault.abs(p)).is_ok_and(|t| says(&t)));
     // the first by path, whatever order the index has (two notes that say they are the item: the second is the person's)
     let all = vault.notes.iter().filter(|(p, n)| !crate::addons::layout_note::find::is_conflict_copy(p) && says(&n.text)).map(|(p, _)| p.clone()).min();
     match (held, all) {

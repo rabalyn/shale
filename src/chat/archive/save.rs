@@ -211,7 +211,8 @@ pub fn save(io: &mut dyn NoteIo, job: &Job) -> Result<Outcome, String> {
     let want = if job.scope == Scope::Thread { Kind::Thread } else { Kind::Messages };
     // the note of a saved selection that holds some of these messages takes the new ones (CHAT-406)
     let holder = known.iter().filter_map(|e| index.find(user, &e.event_id)).filter(|f| f.1 != Kind::Archive).map(|f| (f.1 != want, f.0.clone())).min().map(|f| f.1);
-    if let Some(h) = holder.as_ref().filter(|h| is_foreign(&*io, h)) {
+    // (only new messages need the note to be written: a note of a newer Shale that has nothing to take is no error, its files were told above)
+    if let Some(h) = holder.as_ref().filter(|h| !fresh.is_empty() && is_foreign(&*io, h)) {
         return Err(format!("{} was written by a newer Shale: nothing was saved. Update Shale.", crate::vault::rel_to_string(h)));
     }
     if fresh.is_empty() {

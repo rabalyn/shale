@@ -240,14 +240,14 @@ fn read_queue_to_write(dir: &Path) -> io::Result<Queue> {
         Ok(q) => Ok(q),
         Err(_) => {
             let aside = (1..).map(|n| dir.join(format!("pending.json.damaged-{n}"))).find(|p| std::fs::symlink_metadata(p).is_err()).expect("a free name");
-            std::fs::rename(&file, &aside)?;
+            crate::fsutil::rename_noreplace(&file, &aside)?;
             Ok(Queue::default())
         }
     }
 }
 
 fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    crate::fsutil::ensure_private_dir(dir)?;
     let bytes = serde_json::to_vec_pretty(q).map_err(io::Error::other)?;
     crate::fsutil::write_atomic(&dir.join("pending.json"), &bytes)
 }

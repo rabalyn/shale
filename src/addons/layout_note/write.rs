@@ -119,7 +119,7 @@ pub fn keep_copy(root: &Path, note: &Path, old: &str) -> Result<(), String> {
     let same = |dir: &Path| {
         std::fs::read_dir(dir).into_iter().flatten().flatten().any(|f| {
             let n = f.file_name().to_string_lossy().into_owned();
-            crate::conflict::original_of(&n).is_some_and(|(_, base)| base == name) && std::fs::read(f.path()).is_ok_and(|b| b == old.as_bytes())
+            crate::conflict::original_of(&n).is_some_and(|(_, base)| base == name) && crate::fsutil::read(f.path()).is_ok_and(|b| b == old.as_bytes())
         })
     };
     if note.parent().is_some_and(same) {

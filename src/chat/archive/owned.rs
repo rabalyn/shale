@@ -90,7 +90,7 @@ pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
 /// such message, the one that holds the message: the person moved it), its conflict copies and the copies `also` names. What the person wrote after the answer is in it. **A
 /// note, a copy or a folder that cannot be read is an error**, never an empty answer: the purge stops and says so.
 pub fn held_values(root: &Path, rel: &str, also: &[String], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
-    let read = |p: &Path| match std::fs::read(p) {
+    let read = |p: &Path| match crate::fsutil::read(p) {
         Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("{} cannot be read: {e}", p.display())),

@@ -503,7 +503,7 @@ fn data_019_a_file_that_changed_during_the_download_is_never_replaced() {
         Ok(false)
     );
     assert_eq!(asked, 1, "the checkout did not run for it");
-    assert_eq!(fs::read(&abs).unwrap(), b"mine, typed meanwhile");
+    assert_eq!(crate::fsutil::read(&abs).unwrap(), b"mine, typed meanwhile");
     // a file that is gone is not made again
     fs::remove_file(&abs).unwrap();
     assert_eq!(
