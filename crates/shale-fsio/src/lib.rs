@@ -237,6 +237,11 @@ pub fn open_read(path: impl AsRef<Path>) -> io::Result<File> {
     open_retrying(path).map_err(|e| named(path, e))
 }
 
+/// Open a file to add lines at its end; it is made when missing. What is there is never changed.
+pub fn open_append(path: &Path) -> io::Result<File> {
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
 /// Flush a file this program did not write itself (a copy another library made, such as a
 /// database backup) to disk. The error says which file.
 pub fn sync_file(path: &Path) -> io::Result<()> {

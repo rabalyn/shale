@@ -28,7 +28,7 @@ pub(crate) use shale_fsio::winacl;
 #[cfg(unix)]
 use shale_fsio::PRIVATE_MODE;
 pub use shale_fsio::{
-    copy_new, copy_new_scratch, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_read, read, read_small, read_small_to_string, read_to_string,
+    copy_new, copy_new_scratch, create_new, create_new_private, create_new_scratch, create_new_scratch_with, ensure_no_links, is_case_only_rename, is_link, open_append, open_read, read, read_small, read_small_to_string, read_to_string,
     rename_noreplace, rename_replace, sync_file, write_atomic, write_atomic_follow, write_atomic_in, write_atomic_private,
 };
 
@@ -100,6 +100,35 @@ pub fn removable_folder(data: &Path, folder: &Path, allowed: &[PathBuf], what: &
         return Err(format!("{} is not a plain folder (a link, or a file): nothing was removed", folder.display()));
     }
     Ok(())
+}
+
+/// A new private folder for the temporary files of one job, with everything in it removed when this is dropped.
+pub struct OwnDir(PathBuf);
+
+impl OwnDir {
+    /// A folder below `base` (made when missing). One that is there, left by a Shale that was stopped or made by another one, is never adopted.
+    pub fn new_in(base: &Path) -> io::Result<OwnDir> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        fs::create_dir_all(base)?;
+        loop {
+            let dir = base.join(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string());
+            match create_private_dir_new(&dir) {
+                Ok(()) => return Ok(OwnDir(dir)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for OwnDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 /// A folder `<prefix>-<user id>` for temporary files that must stay private: in the user's runtime
@@ -222,12 +251,40 @@ pub fn convert_lock(file: &File, shared: bool) -> io::Result<bool> {
     }
 }
 
+/// `YYYY-MM-DD-HHMMSS` in local time: the date of a `.broken-` name.
+pub fn broken_stamp() -> String {
+    let (days, sod) = crate::time::utc_to_local(crate::time::now());
+    let (y, m, d) = crate::time::civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}", sod / 3600, sod % 3600 / 60, sod % 60)
+}
+
+/// `name.broken-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
+pub fn broken_name(path: &Path) -> PathBuf {
+    let stamp = broken_stamp();
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
+    let mut n = 1;
+    while std::fs::symlink_metadata(&out).is_ok() {
+        out = path.with_file_name(format!("{name}.broken-{stamp}-{n}"));
+        n += 1;
+    }
+    out
+}
+
+/// Keep the damaged file at `path` beside itself under [`broken_name`] and say where; nothing is replaced.
+pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let kept = broken_name(path);
+    rename_noreplace(path, &kept)?;
+    Ok(kept)
+}
+
 /// Open an owner-only file for a debug log (not user data): started empty, or with `append`
-/// added to. Created with mode 0600.
+/// added to. Created with mode 0600. A link at `path` is an error and is never followed (#1360).
 pub fn open_private_log(path: &Path, append: bool) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         ensure_private_dir(dir)?;
     }
+    refuse_link_at(path)?;
     let mut o = OpenOptions::new();
     o.create(true);
     if append {
@@ -238,7 +295,8 @@ pub fn open_private_log(path: &Path, append: bool) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        o.mode(PRIVATE_MODE);
+        // O_NOFOLLOW: a link that appears after the check above is refused by the open itself
+        o.mode(PRIVATE_MODE).custom_flags(libc::O_NOFOLLOW);
         let f = o.open(path)?;
         // an older file may have been created with wider permissions
         f.set_permissions(fs::Permissions::from_mode(PRIVATE_MODE))?;
@@ -565,6 +623,17 @@ mod tests {
     fn a_private_log_is_started_empty_or_appended_and_owner_only() {
         let d = tmp("log");
         let p = d.join("sub").join("x.log");
+        #[cfg(unix)]
+        {
+            // #1360: a link at the log is refused and its target is left as it is
+            let target = d.join("target.txt");
+            fs::write(&target, "keep").unwrap();
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&target, &p).unwrap();
+            assert!(open_private_log(&p, true).is_err() && open_private_log(&p, false).is_err());
+            assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+            fs::remove_file(&p).unwrap();
+        }
         use std::io::Write;
         open_private_log(&p, false).unwrap().write_all(b"one").unwrap();
         open_private_log(&p, true).unwrap().write_all(b"two").unwrap();

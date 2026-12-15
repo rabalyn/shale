@@ -12,7 +12,7 @@
 use crate::extension::accounts::Account;
 use crate::extension::host::Requester;
 use serde_json::to_value;
-use shale_source_protocol::{methods, AccountRecord, NeedsConfirm, SyncCounts, SyncParams, SyncResult, TaskCancel, UsagePrune, UsagePruned};
+use shale_source_protocol::{methods, AccountRecord, NeedsConfirm, PendingProposal, SyncCounts, SyncParams, SyncResult, TaskCancel, UsagePrune, UsagePruned};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,6 +72,9 @@ pub struct Target {
     pub confirmed: bool,
     /// the person started the run ("Sync now"): the add-on may ask again what a scheduled run does not (ZAM-059)
     pub manual: bool,
+    /// the proposals that the host accepted and has not written yet, which the add-on proposes again whatever its sync point says (feature
+    /// `sync-pending`, EXT-289)
+    pub pending: Vec<PendingProposal>,
 }
 
 /// A run that ended, as the window takes it in.
@@ -277,6 +280,7 @@ impl Scheduler {
             manual: target.manual,
             record: target.record.clone(),
             horizon_months: target.horizon_months,
+            pending: target.pending.clone(),
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);

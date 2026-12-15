@@ -165,6 +165,15 @@ impl AddonLink {
         }
     }
 
+    /// The person stopped the helper (EXT-283): the requests that wait are answered with the reason. Unlike [`AddonLink::fail`] nothing is remembered, so the helper
+    /// starts again as soon as the window may start it.
+    pub fn refuse(&self, why: &str) {
+        let mut s = lock(&self.state);
+        for q in std::mem::take(&mut s.queue) {
+            let _ = q.reply.send(Err(RpcError::new(INTERNAL_ERROR, why)));
+        }
+    }
+
     /// The helper cannot be started: the requests that wait are answered with the reason, and no start is tried again until something changed (`enabled` is whether the
     /// add-on was switched on when it was found).
     pub fn fail(&self, why: &str, enabled: bool) {

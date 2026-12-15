@@ -103,7 +103,13 @@ impl ShaleApp {
     /// they proposed are handed to the background writers and what they finished is taken on this thread, which owns the vault (EXT-118), and the settings of the vault are read again when an add-on kept
     /// a value of its own in them.
     fn addons_serve(&mut self, ctx: &Context, root: Option<&std::path::Path>) {
+        self.addons_app.set_tree(&self.sync.tree);
+        self.addons_app.set_paused(self.sources_blocked().is_some());
         self.addons_app.bind_vault(root, &self.vdata.settings.addons_folder);
+        // the ledger of accepted notes was damaged or cannot be read (EXT-289): the person is told
+        for notice in self.addons_app.take_ledger_notices() {
+            self.toast(notice);
+        }
         self.addons_claims(false);
         if let Some(vault) = self.vault.as_mut() {
             let outcomes = self.addons_app.apply_proposals(vault, &self.vdata.settings.addon_grants);
@@ -132,7 +138,9 @@ impl ShaleApp {
         }
         // a writer is at work: come back soon for what it has finished (EXT-118)
         if self.addons_app.writing() {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            // (a held lock is a sync or a save: the window comes back less often until it is free)
+            let held = self.sync.tree.try_hold().is_none();
+            ctx.request_repaint_after(Duration::from_millis(if held { 500 } else { 50 }));
         }
     }
 
@@ -148,6 +156,15 @@ impl ShaleApp {
             }
         }
         if added {
+            self.save_config();
+        }
+    }
+
+    /// At the start: a profile with Matrix accounts gets the Matrix add-on switched on, once (#1359, EXT-174: `chat::migrate::enable_once`). Saved when it changed.
+    pub(crate) fn migrate_matrix(&mut self) {
+        let Some(data) = crate::userdirs::data_dir() else { return };
+        let installed = self.addons_app.is_installed(crate::extension::chat::MATRIX);
+        if crate::extension::chat::migrate::enable_once(&mut self.cfg, &data, installed) {
             self.save_config();
         }
     }
@@ -224,6 +241,7 @@ impl ShaleApp {
     /// records that it uses it (EXT-088). A start that is refused says why and records nothing.
     pub(crate) fn addon_start(&mut self, ctx: &Context, id: &str) -> Result<(), String> {
         self.addons_claims(true);
+        self.addons_app.allow_start(id);
         self.addons_app.start(id, &self.cfg.enabled_addons, &waker_of(ctx))?;
         if self.vault.is_some() && requires::record(&mut self.vdata.settings, id) {
             self.save_config();
@@ -238,6 +256,7 @@ impl ShaleApp {
                 let list = &mut self.cfg.enabled_addons;
                 let was = list.contains(&id);
                 if on && !was {
+                    self.addons_app.allow_start(&id);
                     list.push(id);
                     list.sort();
                 } else if !on && was {
@@ -257,7 +276,7 @@ impl ShaleApp {
                 false
             }
             Action::Stop(id) => {
-                self.addons_app.stop(&id);
+                self.addons_app.stop_by_person(&id);
                 false
             }
             Action::Retry(id) => {

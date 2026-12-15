@@ -171,6 +171,11 @@ pub mod feature {
     /// Every feature of 1.2, in the order of the rows. Each is used only when both sides list it (EXT-162).
     pub const V1_2: [&str; 6] = [CHAT_TIMELINE, CHAT_SEND, CHAT_TRUST, CHAT_MEDIA, SESSION_SECRET, NET_ALLOW];
 
+    /// `pending` in the params of `sync`: the proposals the host accepted (`vault/propose` was answered) and has not written, which the add-on
+    /// proposes again at the next run whatever its sync point says (EXT-289, #1390). Used only when both sides list it; within a major it changes
+    /// only by adding. It is not one of [`V1_1`], like `sinks` and `importers`.
+    pub const SYNC_PENDING: &str = "sync-pending";
+
     /// The manifest's `[[engines]]` and the methods `engine/check` and `engine/compile`, answered with `engine/result` (EXT-220 to EXT-222, #1026, ADR-0073).
     /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.
     pub const ENGINES: &str = "engines";

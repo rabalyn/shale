@@ -207,6 +207,9 @@ mod addons_move_tests;
 mod addons_tests;
 pub(crate) mod bib;
 mod boards;
+mod buffers;
+#[cfg(test)]
+mod buffers_tests;
 #[cfg(test)]
 mod busy_jobs;
 #[cfg(test)]
@@ -480,6 +483,8 @@ pub enum Modal {
     },
     /// an add-on proposed its first note into this vault: may it write there? Allow stores the grant of this vault, Not now holds the notes (EXT-020, EXT-033)
     AddonConsent(crate::extension::app::consent::Ask),
+    /// the first move of the source folders of this vault into the addons folder: Move or Not now (ADDON-041, the question is `addons_move.question`)
+    AddonsMove,
     /// a file is to be sent to Paperless: may it leave the computer, which details, or what to do about a duplicate (DMS-049, DMS-050, DMS-054)
     PaperlessUpload(Box<crate::dms::upload_ui::Ask>),
     /// an Obsidian canvas is being opened: convert it or open it read-only?
@@ -1062,6 +1067,8 @@ impl ShaleApp {
         app.install_calendar_link();
         // the CalDAV calendars of an older Shale move to the add-on, once (EXT-196)
         app.migrate_caldav();
+        // the Matrix add-on is switched on for a profile that had Matrix accounts, once (#1359)
+        app.migrate_matrix();
         // a screenshot run keeps the layout it starts with, so the pictures do not depend on what the keyboard is set to
         app.layout_follow = persist.then(|| crate::keymap_view::Follower::new(app.default_layout));
         if scripted {
@@ -1692,8 +1699,8 @@ impl ShaleApp {
     pub(crate) fn prepare_vault_switch(&mut self) -> bool {
         self.flush_all();
         self.history_flush_now();
-        if let Some(bad) = self.notes.iter().find(|(_, d)| d.dirty).map(|(k, _)| k).or_else(|| self.drawings.iter().find(|(_, d)| d.dirty).map(|(k, _)| k)) {
-            let bad = rel_to_string(bad);
+        if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
+            let bad = rel_to_string(&bad);
             self.toast(format!("“{bad}” has changes that could not be saved, so the vault is not switched"));
             return false;
         }
@@ -2644,30 +2651,18 @@ impl ShaleApp {
 
     /// Save every dirty buffer; the caller holds the tree lock.
     fn flush_dirty(&mut self) {
-        let dirty_notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect();
-        for rel in dirty_notes {
-            self.save_note(&rel);
-        }
-        let dirty_drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect();
-        for rel in dirty_drawings {
-            self.save_drawing(&rel);
-        }
-        self.flush_texts();
+        self.flush_buffers();
     }
 
     /// At exit: what still could not be saved goes to the recovery folder instead of being lost
     /// (DATA-011, and the text of the settings tab, CFG-015). Returns where each text went. Failures are the last resort: stderr.
     pub fn rescue_unsaved(&mut self) -> Vec<PathBuf> {
         let date = crate::today::today_string();
-        let mut texts: Vec<(PathBuf, Vec<u8>)> = self.notes.iter().filter(|(_, d)| d.dirty && d.unreadable.is_none()).map(|(r, d)| (r.clone(), d.text.clone().into_bytes())).collect();
-        for (rel, d) in &self.drawings {
-            if d.dirty {
-                if let Ok(t) = d.file_text() {
-                    texts.push((rel.clone(), t.into_bytes()));
-                }
-            }
+        // every kind of buffer, from the one list (#1369)
+        let (mut texts, problems) = self.buffers_to_rescue();
+        for p in problems {
+            eprintln!("{p}");
         }
-        texts.extend(self.texts_to_rescue());
         // the settings tab: text with an error, or kept while the file changed outside (CFG-015)
         if self.sf.dirty {
             texts.push((PathBuf::from("settings/config.toml"), self.sf.text.clone().into_bytes()));
@@ -2832,7 +2827,7 @@ impl ShaleApp {
         failed
             .into_iter()
             .map(|(p, why)| {
-                let unsaved = self.notes.get(&p).is_some_and(|d| d.dirty) || self.drawings.get(&p).is_some_and(|d| d.dirty);
+                let unsaved = self.is_dirty_at(&p);
                 if unsaved {
                     (p, "its unsaved changes could not be saved before the rename, so the file was left as it is".to_string())
                 } else {
@@ -2868,23 +2863,7 @@ impl ShaleApp {
         }
         // the notes the graphs leave out follow the move (LINK-030)
         crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
-        let keys: Vec<PathBuf> = self.notes.keys().cloned().collect();
-        for k in keys {
-            if let Some(nk) = remap(&k) {
-                if let Some(d) = self.notes.remove(&k) {
-                    self.notes.insert(nk, d);
-                }
-            }
-        }
-        let dkeys: Vec<PathBuf> = self.drawings.keys().cloned().collect();
-        for k in dkeys {
-            if let Some(nk) = remap(&k) {
-                if let Some(mut d) = self.drawings.remove(&k) {
-                    d.rel = nk.clone();
-                    self.drawings.insert(nk, d);
-                }
-            }
-        }
+        self.move_buffers(&remap);
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
                 match view {
@@ -2973,7 +2952,7 @@ impl ShaleApp {
         let Some(_tree) = self.hold_sync_tree() else { return };
         self.flush_dirty();
         // unsaved edits that could not be saved must not go away with the buffer (DATA-009)
-        if let Some(bad) = self.notes.iter().find(|(k, d)| k.starts_with(rel) && d.dirty).map(|(k, _)| rel_to_string(k)).or_else(|| self.drawings.iter().find(|(k, d)| k.starts_with(rel) && d.dirty).map(|(k, _)| rel_to_string(k))) {
+        if let Some(bad) = self.first_dirty_buffer(rel).map(|k| rel_to_string(&k)) {
             self.toast(format!("“{bad}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(rel)));
             return;
         }
@@ -2983,8 +2962,7 @@ impl ShaleApp {
             Ok(in_trash) => {
                 self.history_trashed(rel);
                 self.trashed.push(in_trash);
-                self.notes.retain(|k, _| !k.starts_with(rel));
-                self.drawings.retain(|k, _| !k.starts_with(rel));
+                self.drop_buffers_below(rel);
                 for t in self.all_tabs_mut() {
                     if t.view.path().map(|p| p.starts_with(rel)).unwrap_or(false) {
                         t.view = t.back.pop().unwrap_or(View::Empty);

@@ -61,15 +61,8 @@ impl ShaleApp {
         });
         crate::theme::section_break(ui);
         if anchor(ui, "vault.close", |ui| ui.button("Close this vault (back to the start screen)").clicked()) {
-            self.flush_all();
-            self.remember_open_files();
-            self.save_config();
-            self.vdata = crate::vault_state::VaultData::default();
-            self.media.stop();
-            self.vault = None;
-            self.tabbar.tabs.clear();
-            self.cfg.vault = None;
-            asks.close = true;
+            // the settings close only when the vault did: an edit that could not be saved keeps it open (DATA-009)
+            asks.close = self.close_vault_to_start();
         }
         changed |= self.addons_folder_ui(ui);
         crate::theme::section(ui, "Address books");
@@ -152,7 +145,7 @@ impl ShaleApp {
                         )
                         .clicked()
                     {
-                        self.addons_move.now = true;
+                        self.addons_move_now();
                     }
                     if running {
                         ui.label("Moving…");

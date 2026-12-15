@@ -590,3 +590,36 @@ pdf-rest-not-shown-time =
         [one] { $shown } weitere Seite wird nicht angezeigt: Das Zeichnen dieses PDFs hat zu lange gedauert. Öffne das PDF, um sie zu sehen.
        *[other] { $shown } weitere Seiten werden nicht angezeigt: Das Zeichnen dieses PDFs hat zu lange gedauert. Öffne das PDF, um sie zu sehen.
     }
+
+# Die Frage vor dem ersten Verschieben der Quellordner in den Addons-Ordner (ADDON-041, #1389).
+addons-move-title = Quellordner in den Addons-Ordner verschieben?
+addons-move-folder = Der Ordner: { $path }
+addons-move-interrupted = Ein Verschieben der Quellordner in diesem Ordner wurde unterbrochen: Sein Protokoll liegt hier. Shale hat davon bisher nichts gelesen, repariert oder entfernt. Beim Verschieben wird es wieder aufgenommen und beendet.
+addons-move-top-folder = der oberste Ordner des Tresors
+addons-move-group = { $notes } und { $files } werden von { $from } nach { $to } verschoben
+addons-move-notes =
+    { $count ->
+        [one] { $shown } Notiz
+       *[other] { $shown } Notizen
+    }
+addons-move-files =
+    { $count ->
+        [one] { $shown } Datei
+       *[other] { $shown } Dateien
+    }
+addons-move-left-files =
+    { $count ->
+        [one] { $shown } Datei, die ein früheres Verschieben nicht verschieben konnte, wird zuerst noch einmal versucht.
+       *[other] { $shown } Dateien, die ein früheres Verschieben nicht verschieben konnte, werden zuerst noch einmal versucht.
+    }
+addons-move-rewrite =
+    { $count ->
+        [one] Die Links in { $shown } Notiz werden umgeschrieben, damit sie dem Verschobenen folgen.
+       *[other] Die Links in { $shown } Notizen werden umgeschrieben, damit sie dem Verschobenen folgen.
+    }
+addons-move-count-failed = Was verschoben würde, konnte nicht gezählt werden: { $why }
+addons-move-hint = In diesem Ordner wurde nichts geändert. Das Verschieben ist ein Eintrag im Verlauf und lässt sich abbrechen; was übrig bleibt, wird beim nächsten Mal verschoben. Bis du antwortest, wird nichts in die Quellordner geschrieben und die Add-ons warten. Mit „Jetzt nicht“ fragt Shale beim nächsten Start wieder.
+addons-move-yes = Verschieben
+addons-move-yes-hover = Shale merkt sich deine Antwort für diesen Ordner auf diesem Computer und verschiebt dann die Notizen und ihre Dateien.
+addons-move-not-now = Jetzt nicht
+addons-move-not-now-hover = Nichts ändert sich. Du kannst weiterhin „Jetzt verschieben“ unter Einstellungen → Tresor benutzen.

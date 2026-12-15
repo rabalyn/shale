@@ -2,7 +2,7 @@
 
 use super::model::Item;
 use super::schema::AccountRecord;
-use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ID, MAX_SMALL_LIST, MAX_TEXT};
+use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_ID, MAX_SMALL_LIST, MAX_TEXT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use shale_tzrule::Rule;
@@ -46,6 +46,16 @@ pub struct Changes {
     pub list_diffs: Vec<ListDiff>,
 }
 
+/// A proposal the host accepted and has not written into the vault yet (feature `sync-pending`, EXT-289, #1390): the account is the one of
+/// the `sync` params, the family and the id are those of the `vault/propose` the host answered. Never a text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingProposal {
+    /// The family of the proposal (EXT-111); none: the add-on's main family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SyncParams {
     pub account: String,
@@ -76,6 +86,11 @@ pub struct SyncParams {
     /// retention, as the host works it out; none is no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizon_months: Option<u32>,
+    /// Feature `sync-pending` (EXT-289): the proposals of this account that the host accepted and has not written yet (it was refused, held, or
+    /// Shale ended first). The add-on proposes each of them again at this run, whatever its sync point says and also when the item is as
+    /// the note has it. An entry it does not propose again is the item that is gone. Not sent when empty, so a 1.0 call is unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<PendingProposal>,
 }
 
 /// The question a run puts to the person before it writes anything (EXT-105, ZAM-031): the host asks and calls `sync`
@@ -159,6 +174,13 @@ impl Validate for SyncParams {
         }
         if self.horizon_months.is_some_and(|m| !(1..=crate::v1::MAX_RETENTION_MONTHS).contains(&m)) {
             return Err(fail("sync.horizon_months", "is not between 1 and 120"));
+        }
+        check_len("sync.pending", self.pending.len(), MAX_ENTRIES)?;
+        for p in &self.pending {
+            check_id("sync.pending.id", &p.id)?;
+            if let Some(f) = &p.family {
+                check_id("sync.pending.family", f)?;
+            }
         }
         Ok(())
     }
@@ -263,7 +285,18 @@ mod tests {
     // spec: EXT-099, EXT-103, EXT-105
     #[test]
     fn ext_103_the_sync_params_carry_the_vault_id_the_zone_and_the_confirmation_and_a_1_0_call_is_unchanged() {
-        let p = SyncParams { account: "a".into(), collection: "c".into(), token: None, vault: Some("9f2c".into()), time_zone: Some("CET-1CEST,M3.5.0,M10.5.0/3".into()), confirmed: true, manual: true, record: None, horizon_months: None };
+        let p = SyncParams {
+            account: "a".into(),
+            collection: "c".into(),
+            token: None,
+            vault: Some("9f2c".into()),
+            time_zone: Some("CET-1CEST,M3.5.0,M10.5.0/3".into()),
+            confirmed: true,
+            manual: true,
+            record: None,
+            horizon_months: None,
+            pending: vec![],
+        };
         round_trip(&p);
         p.validate().unwrap();
         let v = serde_json::to_value(&p).unwrap();
@@ -317,6 +350,31 @@ mod tests {
         let i: InvokeParams = serde_json::from_value(json!({"account": "w", "action": "check", "record": {"url": "https://z.example"}})).unwrap();
         assert_eq!(i.record.unwrap().url, "https://z.example");
         assert!(serde_json::to_value(InvokeParams { account: "a".into(), action: "x".into(), items: vec![], params: json!(null), record: None }).unwrap().get("record").is_none());
+    }
+
+    // spec: EXT-289
+    #[test]
+    fn ext_289_the_sync_params_name_the_pending_proposals_and_a_call_without_any_is_unchanged() {
+        let old = SyncParams { account: "a".into(), collection: "c".into(), ..SyncParams::default() };
+        assert!(serde_json::to_value(&old).unwrap().get("pending").is_none(), "not sent when empty");
+        assert!(serde_json::from_value::<SyncParams>(json!({"account": "a", "collection": "c"})).unwrap().pending.is_empty());
+        let p = SyncParams { pending: vec![PendingProposal { family: None, id: "42".into() }, PendingProposal { family: Some("contact".into()), id: "7".into() }], ..old.clone() };
+        round_trip(&p);
+        p.validate().unwrap();
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["pending"], json!([{"id": "42"}, {"family": "contact", "id": "7"}]), "no text, and no family for the main one");
+        // an add-on of a later version that sends more fields in an entry is read as well
+        let later: SyncParams = serde_json::from_value(json!({"account": "a", "collection": "c", "pending": [{"id": "1", "future": true}]})).unwrap();
+        assert_eq!(later.pending, vec![PendingProposal { family: None, id: "1".into() }]);
+        for bad in [
+            PendingProposal { family: None, id: String::new() },
+            PendingProposal { family: Some(String::new()), id: "1".into() },
+            PendingProposal { family: None, id: "i".repeat(MAX_ID + 1) },
+            PendingProposal { family: None, id: "a\nb".into() },
+        ] {
+            assert!(SyncParams { pending: vec![bad.clone()], ..old.clone() }.validate().is_err(), "{bad:?}");
+        }
+        assert!(SyncParams { pending: vec![PendingProposal { family: None, id: "1".into() }; MAX_ENTRIES + 1], ..old }.validate().is_err());
     }
 
     // spec: ZAM-035, EXT-105

@@ -680,6 +680,11 @@ pub struct Config {
     /// again on request. Left out of the file while empty.
     #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
     pub dismissed_hints: Vec<String>,
+    /// The vaults whose source folders this device may move into the addons folder (ADDON-041, #1389): the resolved path of each
+    /// ([`crate::known_vaults::canonical`]), written when the person says Move or clicks Move now. It is kept here and never in the vault, because a
+    /// folder that comes from elsewhere can carry its own `.shale/`. Left out of the file while empty.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub addons_move_yes: Vec<String>,
     /// The search over notes, mail and posts: the letters of the source prefixes and the default
     /// selection of the sources (NAV-050…NAV-054, CFG-067).
     #[serde(deserialize_with = "lenient")]
@@ -799,6 +804,7 @@ impl Default for Config {
             addons: serde_json::Map::new(),
             enabled_addons: vec![],
             dismissed_hints: vec![],
+            addons_move_yes: vec![],
             search: Default::default(),
             clipper: Default::default(),
             keybindings: Default::default(),

@@ -15,6 +15,7 @@
 //! rule of a sync with it) only; it must stay free of the rest of Shale's own code. It does no I/O (EXT-076): a guard test scans its source.
 
 pub mod framing;
+pub mod scrub;
 pub mod testing;
 pub mod transport;
 pub mod v1;

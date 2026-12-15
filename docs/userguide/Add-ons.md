@@ -65,7 +65,7 @@ An add-on can also declare **note types** (`[[note_types]]` in its manifest): a 
 
 An add-on starts only when something needs it, and stops again by itself when it has been idle for a while. **Start** (shown
 for an add-on that is on and not running) starts it now and asks it to answer; the line **Last start** says whether it did.
-**Stop** stops it. Nothing else ever starts an add-on.
+**Stop** stops it, and it stays stopped (even when an add-on such as Matrix has accounts that would start it) until you press **Start**, switch it off and on again, or restart Shale. Nothing else ever starts an add-on.
 
 # What an add-on that is on shows elsewhere
 
@@ -137,7 +137,7 @@ cannot show, the page says why and leaves what is written for it in the file as 
 # Accounts and syncing
 
 An add-on that works with a server (a helpdesk, for instance) has **accounts**. On the add-on's own page, below its settings, under **Accounts of** and its name,
-Shale lists them, and **Add account** opens the form. The form is the same for every add-on: **Name**, **Address** of
+Shale lists them, and **Add account** opens the form. A chat add-on such as Matrix has no list or form here: its accounts are the chat's and are managed in Settings → Chat (Matrix accounts and saving chats), where this section says so. The form is the same for every add-on: **Name**, **Address** of
 the server, **Folder** below the vault's addons folder (empty: the add-on's own folder), **Sync when Shale starts** and **Sync every**
 a number of hours (0: not regularly), then the fields the add-on asks for. A field may be a text, a number, a box, a **secret**, or a
 **list of entries** drawn as a small table with **Add entry** and **Remove entry** (the search queries of a helpdesk, for example).
@@ -175,6 +175,10 @@ a second computer can offer them. When you open a vault that needs an add-on tha
 not have, Shale says so once, and the section **Needed by this vault** of Settings → Add-ons has the note: **Enable** switches on an add-on
 that is there, and for one that is not, the note says why it cannot be installed. Nothing is installed or switched on without your click,
 and the notes of the vault stay plain Markdown files whatever happens.
+
+# What an add-on says when it fails
+
+An add-on that runs as a program of its own may print messages about what goes wrong. Shale keeps them in the file `helper.log` in a folder of its own for the add-on (the `shale/addon-logs/<name>` folder of Shale's data folder, apart from the add-on's other files, so that the add-on program cannot change its log), one line to a line, **with access tokens, passwords and the query part of addresses taken out**. The file stays small: at 512 KiB it becomes `helper.log.1` (the one before it is replaced), so the two files together are at most 1 MiB, the newest lines last. Open it in any text editor when an add-on does not work and its page only says that something failed. Shale also writes the reason of a failed chat connection to its own log.
 
 # Logins
 

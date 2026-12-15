@@ -2154,14 +2154,31 @@ impl Vault {
     /// encoding, EDIT-315): the same check against `base`, the same conflict copy and the same safe write, with `bytes` written as they
     /// are and no note's stamp.
     pub fn save_bytes_checked(&mut self, rel: &Path, bytes: &[u8], base: Stamp) -> io::Result<Saved> {
+        self.save_bytes_keeping(rel, bytes, base, None).map(|(saved, _)| saved)
+    }
+
+    /// [`Vault::save_bytes_checked`] that first puts the bytes on disk in the trash under the label `keep` (“Name (label).ext”), after the conflict
+    /// check and before the write: the file that a conversion of its encoding is about to replace (EDIT-315, DATA-008). When the trash fails nothing
+    /// is written. There is nothing to keep when the file is not there or holds the bytes already. The trash path of the original comes with it.
+    pub fn save_bytes_keeping(&mut self, rel: &Path, bytes: &[u8], base: Stamp, keep: Option<&str>) -> io::Result<(Saved, Option<PathBuf>)> {
         let abs = self.abs_checked(rel)?;
         let disk = Self::read_disk(&abs)?;
         if let Some(conflict) = self.check_conflict(rel, (disk.as_deref(), None), "", &|| Ok(std::borrow::Cow::Borrowed(bytes)), base)? {
-            return Ok(conflict);
+            return Ok((conflict, None));
         }
-        self.write_if_changed(&abs, disk.as_deref(), bytes)?;
+        let kept = match (keep, disk.as_deref()) {
+            (Some(label), Some(on_disk)) if on_disk != bytes => Some(self.trash_bytes(rel, label, on_disk)?),
+            _ => None,
+        };
+        if let Err(e) = self.write_if_changed(&abs, disk.as_deref(), bytes) {
+            // the write is atomic, so the original is still in place: the copy just made is not needed, and a retry would make another
+            if let Some(copy) = &kept {
+                let _ = std::fs::remove_file(self.abs(copy));
+            }
+            return Err(e);
+        }
         self.index_written(rel, std::str::from_utf8(bytes).unwrap_or_default());
-        Ok(Saved::Written(Stamp::of_bytes(bytes)))
+        Ok((Saved::Written(Stamp::of_bytes(bytes)), kept))
     }
 
     /// The bytes of the file at `abs`, or `None` when it is not there.
@@ -2502,13 +2519,24 @@ impl Vault {
         done
     }
 
+    /// The keys of the old paths of `done` (from, to) whose file is at `to` now, as [`Vault::resolve`] looks a path up: a note is found with its `.md` and
+    /// without it (the index keeps the target of a link without it), and an exact file name wins over the short form of a note.
+    fn by_old_path<'a>(&self, done: &'a [(PathBuf, PathBuf)]) -> HashMap<String, &'a PathBuf> {
+        let mut out: HashMap<String, &PathBuf> = done.iter().filter(|(_, t)| self.abs(t).is_file()).map(|(f, t)| (name_key(&rel_to_string(f)), t)).collect();
+        let short: Vec<(String, &PathBuf)> = out.iter().filter_map(|(k, t)| Some((crate::drawing::excalidraw_md::strip_suffix_ci(k, ".md")?.to_string(), *t))).collect();
+        for (key, to) in short {
+            out.entry(key).or_insert(to);
+        }
+        out
+    }
+
     /// After an interrupted batch of moves (ADDON-038): rewrite the links that name a path of `done` (from, to) by that old path, so they
     /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
     /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
     /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name
     /// (LINK-012) cannot do. Returns whether every note that needed it was rewritten.
     pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> bool {
-        let by_old: HashMap<String, &PathBuf> = done.iter().map(|(f, t)| (name_key(&rel_to_string(f)), t)).filter(|(_, t)| self.abs(t).is_file()).collect();
+        let by_old = self.by_old_path(done);
         let old_of: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
         let mut ok = true;
         let paths: Vec<PathBuf> = self.notes.keys().cloned().collect();
