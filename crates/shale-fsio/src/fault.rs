@@ -66,7 +66,7 @@ struct Plan {
 
 #[derive(Default)]
 struct State {
-    plan: Option<Plan>,
+    plans: Vec<Plan>,
     seen: Vec<Step>,
     crashed: bool,
 }
@@ -84,11 +84,16 @@ impl Drop for Armed {
     }
 }
 
-/// Make the `skip`-th (counting from 0) hit of `step` on this thread do `fault`. Clears what was seen before.
+/// Make the `skip`-th (counting from 0) hit of `step` on this thread do `fault`. Clears what was seen before and every other fault.
 pub fn arm(step: Step, skip: usize, fault: Fault) -> Armed {
     reset();
-    STATE.with(|s| s.borrow_mut().plan = Some(Plan { step, skip, fault }));
+    also(step, skip, fault);
     Armed(())
+}
+
+/// One more fault next to the armed ones (each counts the hits of its own step): a second exchange that fails, a third writer.
+pub fn also(step: Step, skip: usize, fault: Fault) {
+    STATE.with(|s| s.borrow_mut().plans.push(Plan { step, skip, fault }));
 }
 
 /// Forget the plan, the steps seen and a crash.
@@ -132,21 +137,18 @@ pub fn hit(step: Step) -> io::Result<()> {
             return Do::Fail(error_of(&Fault::Crash));
         }
         s.seen.push(step);
-        let fire = match &mut s.plan {
-            Some(p) if p.step == step => {
+        let mut fire = None;
+        for (i, p) in s.plans.iter_mut().enumerate() {
+            if p.step == step {
                 if p.skip > 0 {
                     p.skip -= 1;
-                    false
-                } else {
-                    true
+                } else if fire.is_none() {
+                    fire = Some(i);
                 }
             }
-            _ => false,
-        };
-        if !fire {
-            return Do::Pass;
         }
-        let plan = s.plan.take().expect("a plan fires only when there is one");
+        let Some(i) = fire else { return Do::Pass };
+        let plan = s.plans.remove(i);
         match plan.fault {
             Fault::Run(f) => Do::Run(f),
             Fault::Crash => {

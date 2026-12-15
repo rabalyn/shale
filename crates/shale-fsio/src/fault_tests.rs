@@ -549,11 +549,12 @@ fn data_025_a_file_system_that_cannot_sync_does_not_fail_the_save_but_a_real_err
     write_atomic(&p, NEW).unwrap();
     drop(armed);
     assert_eq!(fs::read(&p).unwrap(), NEW);
-    assert!(durability_gaps().file_sync_unsupported);
+    assert!(durability_gaps_in(&d).file_sync_unsupported);
+    assert_eq!(durability_gaps_in(&quiet_dir("sync-other")), Durability::default(), "another folder has no gap");
     let armed = fault::arm(Step::SyncDir, 0, Fault::Unsupported);
     write_atomic(&p, OLD).unwrap();
     drop(armed);
-    assert!(durability_gaps().folder_sync_gap);
+    assert!(durability_gaps_in(&d).folder_sync_gap);
     // a real error of the disk fails it, and the old text stays
     for kind in [Fault::Error, Fault::NoSpace] {
         let armed = fault::arm(Step::SyncFile, 0, kind);

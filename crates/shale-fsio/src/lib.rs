@@ -20,7 +20,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(windows)]
 pub mod winacl;
@@ -398,19 +398,45 @@ fn parse_case(rest: &str) -> Option<(u64, &str)> {
     (pid.parse::<u32>().is_ok() && n.parse::<u64>().is_ok() && !name.is_empty()).then_some((secs.parse::<u64>().ok()?, name))
 }
 
+/// Whether a hidden name made at second `secs` is too young for a later run to touch it: another Shale (on a shared folder) may be in the
+/// middle of the very rename or save. A time in the future counts as young only up to `min_age` (a clock that is a little ahead); further
+/// ahead (a clock that was set back, another device's clock) the name is stranded like any old one, or it would be "running" for as long as
+/// the clock stays behind.
+fn is_young(secs: u64, now: u64, min_age: u64) -> bool {
+    if secs > now {
+        secs - now <= min_age
+    } else {
+        now - secs < min_age
+    }
+}
+
+/// A hidden name that a rename left, whose old name is taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// the file or folder, under its hidden name
+    pub hidden: PathBuf,
+    /// the name it had, which something else has now
+    pub wanted: PathBuf,
+}
+
 /// What the recovery of renames found.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Recovered {
     /// files and folders that got their old name back
     pub given_back: usize,
     /// names that are too young (a rename of another program may be running right now) and were left alone
     pub running: usize,
+    /// old enough, but the old name is taken by something else: the caller decides (a conflict copy, or the same bytes)
+    pub taken: Vec<Taken>,
+    /// old enough and could not be given back for another reason (no permission, a read-only folder), and folders that could not be read:
+    /// something may be hidden there. These are never "nothing found": a sync that leaves them out would see a note as deleted.
+    pub stuck: Vec<PathBuf>,
 }
 
 /// Finish what a crash left of a rename that only changed the letter case: a file or folder that still has the temporary name of
-/// [`CASE_PREFIX`] and is at least `min_age` old (by the time in its name; another Shale may be renaming right now) gets its old name back
-/// when that name is free. Is it not free (the person did it again, or another file has the name) it is left alone with its hidden name;
-/// nothing is ever deleted. Looks in `root` and below, except `.git`. A sync that is about to commit must stop while `running` is not 0.
+/// [`CASE_PREFIX`] and is at least `min_age` old (by the time in its name, [`is_young`]) gets its old name back when that name is free.
+/// Nothing is ever deleted: a name that cannot be given back is reported, in [`Recovered::taken`] or [`Recovered::stuck`]. Looks in `root` and
+/// below, except `.git`. A sync that is about to commit must stop while `running` or `stuck` is not empty.
 pub fn recover_interrupted_renames(root: &Path, now: std::time::SystemTime, min_age: std::time::Duration) -> Recovered {
     let mut out = Recovered::default();
     recover_in(root, unix_secs(now), min_age.as_secs(), &mut out);
@@ -418,15 +444,27 @@ pub fn recover_interrupted_renames(root: &Path, now: std::time::SystemTime, min_
 }
 
 fn recover_in(dir: &Path, now: u64, min_age: u64, out: &mut Recovered) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+        Err(_) => {
+            out.stuck.push(dir.to_path_buf());
+            return;
+        }
+    };
     for e in rd.flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
         if let Some((secs, old)) = name.strip_prefix(CASE_PREFIX).and_then(parse_case) {
-            if now.saturating_sub(secs) < min_age {
+            if is_young(secs, now, min_age) {
                 out.running += 1;
-            } else if rename_noreplace_once(&e.path(), &dir.join(old)).is_ok() {
-                out.given_back += 1;
+                continue;
+            }
+            let wanted = dir.join(old);
+            match rename_noreplace_once(&e.path(), &wanted) {
+                Ok(()) => out.given_back += 1,
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists || fs::symlink_metadata(&wanted).is_ok() => out.taken.push(Taken { hidden: e.path(), wanted }),
+                Err(_) => out.stuck.push(e.path()),
             }
         } else if name != ".git" && e.file_type().is_ok_and(|t| t.is_dir()) {
             recover_in(&e.path(), now, min_age, out);
@@ -445,25 +483,45 @@ pub struct StrandedSwap {
     pub name: String,
 }
 
-/// The hidden swap files of `root` and below that are at least `min_age` old and that nothing has settled (see [`replace_if_unchanged_in`]).
-/// Settling them (compare with the target, make a conflict copy, tell the person) is up to the caller, which knows the names of conflict
-/// copies; this only finds them.
-pub fn stranded_swaps(root: &Path, now: std::time::SystemTime, min_age: std::time::Duration) -> Vec<StrandedSwap> {
-    let mut out = Vec::new();
+/// What [`stranded_swaps`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Swaps {
+    /// old enough to be settled
+    pub ready: Vec<StrandedSwap>,
+    /// too young: a save of another program may be running right now ([`is_young`])
+    pub young: usize,
+    /// folders that could not be read: swap files may be hidden there
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// The hidden swap files of `root` and below, those that are at least `min_age` old apart from those that are not (see
+/// [`replace_if_unchanged_in`]). Settling them (compare with the target, make a conflict copy, tell the person) is up to the caller, which
+/// knows the names of conflict copies; this only finds them.
+pub fn stranded_swaps(root: &Path, now: std::time::SystemTime, min_age: std::time::Duration) -> Swaps {
+    let mut out = Swaps::default();
     stranded_in(root, unix_secs(now), min_age.as_secs(), &mut out);
     out
 }
 
-fn stranded_in(dir: &Path, now: u64, min_age: u64, out: &mut Vec<StrandedSwap>) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
+fn stranded_in(dir: &Path, now: u64, min_age: u64, out: &mut Swaps) {
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+        Err(_) => {
+            out.unreadable.push(dir.to_path_buf());
+            return;
+        }
+    };
     let entries: Vec<fs::DirEntry> = rd.flatten().collect();
     for e in &entries {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
         if let Some((secs, hash, short)) = name.strip_prefix(SWAP_PREFIX).and_then(parse_swap) {
-            if now.saturating_sub(secs) >= min_age && e.file_type().is_ok_and(|t| t.is_file()) {
+            if is_young(secs, now, min_age) {
+                out.young += 1;
+            } else if e.file_type().is_ok_and(|t| t.is_file()) {
                 let target = entries.iter().filter(|t| t.file_name().to_str().is_some_and(|n| !is_hidden_name(n) && name_hash(n) == hash)).map(|t| t.path()).next();
-                out.push(StrandedSwap { swap: e.path(), target, name: short.to_string() });
+                out.ready.push(StrandedSwap { swap: e.path(), target, name: short.to_string() });
             }
         } else if name != ".git" && e.file_type().is_ok_and(|t| t.is_dir()) {
             stranded_in(&e.path(), now, min_age, out);
@@ -919,7 +977,7 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: 
         match hit!(SyncFile).and_then(|_| f.sync_all()) {
             Ok(()) => {}
             // a file system that cannot sync a file: the save goes on, and the program can learn it (DATA-025)
-            Err(e) if is_unsupported(&e) => FILE_SYNC_UNSUPPORTED.store(true, Ordering::Relaxed),
+            Err(e) if is_unsupported(&e) => note_gap(target.parent().unwrap_or(Path::new("")), true),
             // a real error (the disk, EIO, a full disk) fails the save
             Err(e) => return Err(named(target, e)),
         }
@@ -927,13 +985,24 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: 
     Ok((guard, tmp))
 }
 
-/// Set when a file system said it cannot sync a file (the sync of a temporary file was "not supported": a save went on without it).
-static FILE_SYNC_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
-/// Set when a file system said it cannot sync a folder, or the sync of a folder failed.
-static DIR_SYNC_GAP: AtomicBool = AtomicBool::new(false);
+/// The folders where a sync was refused or failed, and which: the newest 32 (a bounded list; the program asks per vault, DATA-025).
+static GAPS: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
 
-/// What this program could not promise since it started (DATA-025): the saves worked, but the file system gave no guarantee that they
-/// survive a power cut. The program tells the person once per vault.
+/// Remember that the file system of `dir` could not sync a file (`file` true) or a folder.
+fn note_gap(dir: &Path, file: bool) {
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let mut gaps = GAPS.lock().unwrap_or_else(|e| e.into_inner());
+    if gaps.iter().any(|(d, f)| d == dir && *f == file) {
+        return;
+    }
+    if gaps.len() >= 32 {
+        gaps.remove(0);
+    }
+    gaps.push((dir.to_path_buf(), file));
+}
+
+/// What a file system could not promise (DATA-025): the saves worked, but there is no guarantee that they survive a power cut. The program
+/// tells the person once per vault.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Durability {
     /// a file system refused to sync a file (a network or FUSE file system, some others): a save may be lost in a power cut
@@ -942,9 +1011,19 @@ pub struct Durability {
     pub folder_sync_gap: bool,
 }
 
-/// What could not be promised so far. Only ever turns on.
-pub fn durability_gaps() -> Durability {
-    Durability { file_sync_unsupported: FILE_SYNC_UNSUPPORTED.load(Ordering::Relaxed), folder_sync_gap: DIR_SYNC_GAP.load(Ordering::Relaxed) }
+/// What could not be promised in `root` or below (a vault), since the program started: a gap of the settings folder or of another vault
+/// is not this one's.
+pub fn durability_gaps_in(root: &Path) -> Durability {
+    let gaps = GAPS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Durability::default();
+    for (_, file) in gaps.iter().filter(|(d, _)| d.starts_with(root)) {
+        if *file {
+            out.file_sync_unsupported = true;
+        } else {
+            out.folder_sync_gap = true;
+        }
+    }
+    out
 }
 
 /// Whether the error says the system cannot do the call at all (`ENOSYS`, `ENOTSUP`, `EOPNOTSUPP`, `EINVAL`; on Windows
@@ -974,7 +1053,7 @@ fn is_unsupported(e: &io::Error) -> bool {
 fn sync_dir(dir: &Path) {
     let synced = hit!(SyncDir).and_then(|_| sync_dir_now(dir));
     if synced.is_err() && !simulated_crash() {
-        DIR_SYNC_GAP.store(true, Ordering::Relaxed);
+        note_gap(dir, false);
     }
 }
 
@@ -1004,7 +1083,7 @@ pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
         let mut tries = 0;
         loop {
             match fs::rename(from, to) {
-                Err(e) if tries < 40 && (e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32)) => {
+                Err(e) if tries < 40 && (e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32) | Some(33))) => {
                     tries += 1;
                     std::thread::sleep(std::time::Duration::from_millis(25));
                 }
@@ -1241,7 +1320,7 @@ fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
         let e = io::Error::last_os_error();
         // a scanner or an indexer holds the file for a moment (as `rename_replace` has it): when nothing was moved, try again
         let moved = fs::symlink_metadata(path).is_err();
-        if !moved && tries < 40 && (e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(32)) {
+        if !moved && tries < 40 && (e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32) | Some(33))) {
             tries += 1;
             std::thread::sleep(std::time::Duration::from_millis(25));
             continue;
