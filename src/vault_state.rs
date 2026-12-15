@@ -36,6 +36,9 @@ pub struct Loaded<T> {
     pub existed: bool,
     /// Something the user should be told.
     pub problem: Option<String>,
+    /// The bytes the value was read from (None: no file, or it could not be read): the stamp a later save compares
+    /// the file with (CFG-014).
+    pub bytes: Option<Vec<u8>>,
 }
 
 /// Load a versioned file. Never fails: problems come back in `problem`.
@@ -58,22 +61,39 @@ fn decode_json(bytes: &[u8]) -> Result<Map<String, Value>, String> {
 pub fn load_with<T: Versioned>(path: &Path, decode: Decode) -> Loaded<T> {
     let bytes = match crate::fsutil::read(path) {
         Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded { value: T::default(), writable: true, existed: false, problem: None },
-        Err(e) => return Loaded { value: T::default(), writable: false, existed: true, problem: Some(format!("The {} ({}) could not be read, so defaults are used and the file is left alone: {e}", T::WHAT, path.display())) },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded { value: T::default(), writable: true, existed: false, problem: None, bytes: None },
+        Err(e) => return Loaded { value: T::default(), writable: false, existed: true, problem: Some(format!("The {} ({}) could not be read, so defaults are used and the file is left alone: {e}", T::WHAT, path.display())), bytes: None },
     };
     match parse_with::<T>(&bytes, decode) {
-        Ok((value, false)) => Loaded { value, writable: true, existed: true, problem: None },
-        Ok((value, true)) => {
-            Loaded { value, writable: false, existed: true, problem: Some(format!("The {} ({}) were written by a newer Shale. They are used as far as this version understands them, and not changed.", T::WHAT, path.display())) }
-        }
+        Ok((value, false)) => Loaded { value, writable: true, existed: true, problem: None, bytes: Some(bytes) },
+        Ok((value, true)) => Loaded {
+            value,
+            writable: false,
+            existed: true,
+            problem: Some(format!("The {} ({}) were written by a newer Shale. They are used as far as this version understands them, and not changed.", T::WHAT, path.display())),
+            bytes: Some(bytes),
+        },
+        // a file of a newer Shale that this one cannot read (a field of another type) is never renamed or replaced (CFG-014)
+        Err(why) if is_newer(&bytes, decode, T::CURRENT) => Loaded {
+            value: T::default(),
+            writable: false,
+            existed: true,
+            problem: Some(format!("The {} ({}) were written by a newer Shale and cannot be read by this one ({why}). Defaults are used and the file is left alone.", T::WHAT, path.display())),
+            bytes: Some(bytes),
+        },
         Err(why) => {
             let kept = broken_name(path);
             match crate::fsutil::rename_noreplace(path, &kept) {
-                Ok(()) => Loaded { value: T::default(), writable: true, existed: false, problem: Some(format!("The {} could not be loaded ({why}). The file was kept as {} and defaults are used.", T::WHAT, kept.display())) },
-                Err(e) => Loaded { value: T::default(), writable: false, existed: true, problem: Some(format!("The {} could not be loaded ({why}) nor set aside ({e}); defaults are used and the file is left alone.", T::WHAT)) },
+                Ok(()) => Loaded { value: T::default(), writable: true, existed: false, problem: Some(format!("The {} could not be loaded ({why}). The file was kept as {} and defaults are used.", T::WHAT, kept.display())), bytes: None },
+                Err(e) => Loaded { value: T::default(), writable: false, existed: true, problem: Some(format!("The {} could not be loaded ({why}) nor set aside ({e}); defaults are used and the file is left alone.", T::WHAT)), bytes: Some(bytes) },
             }
         }
     }
+}
+
+/// Whether the file says it is of a version after `current`.
+fn is_newer(bytes: &[u8], decode: Decode, current: u64) -> bool {
+    decode(bytes).ok().and_then(|m| m.get("version").and_then(Value::as_u64)).is_some_and(|v| v > current)
 }
 
 /// Parse and migrate. Ok((value, newer)) where `newer` = written by a newer version.
@@ -148,15 +168,20 @@ fn save_as<T: Serialize>(path: &Path, value: &T, writable: bool, private: bool) 
 
 /// `name.broken-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
 pub fn broken_name(path: &Path) -> PathBuf {
+    aside_name(path, "broken")
+}
+
+/// `name.<what>-YYYY-MM-DD-HHMMSS` next to the file (a number is added if that is taken).
+pub fn aside_name(path: &Path, what: &str) -> PathBuf {
     let secs = crate::time::now();
     let (days, sod) = crate::time::utc_to_local(secs);
     let (y, m, d) = crate::time::civil_from_days(days);
     let stamp = format!("{y:04}-{m:02}-{d:02}-{:02}{:02}{:02}", sod / 3600, sod % 3600 / 60, sod % 60);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut out = path.with_file_name(format!("{name}.broken-{stamp}"));
+    let mut out = path.with_file_name(format!("{name}.{what}-{stamp}"));
     let mut n = 1;
     while std::fs::symlink_metadata(&out).is_ok() {
-        out = path.with_file_name(format!("{name}.broken-{stamp}-{n}"));
+        out = path.with_file_name(format!("{name}.{what}-{stamp}-{n}"));
         n += 1;
     }
     out
@@ -1120,6 +1145,38 @@ pub struct VaultData {
     state_writable: bool,
     settings_existed: bool,
     state_existed: bool,
+    /// The settings file as it was when it was loaded or last written (None: there was none): a save looks at the file
+    /// first, and when it is not this any more, another program or a sync changed it meanwhile (CFG-094).
+    settings_stamp: Option<Vec<u8>>,
+    /// The settings as they were then, as JSON: what a save compares each key with to know which ones were changed here.
+    settings_base: Value,
+    /// What the person was told about the settings file the last time a save could not go through, so the same
+    /// thing is not said every 5 seconds.
+    settings_told: Option<String>,
+    /// Said to the person after a save that kept a copy of the other version of a key (CFG-094); the window shows and clears it.
+    pub notices: Vec<String>,
+}
+
+/// What a save of the settings did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SettingsSave {
+    /// Nothing was changed here, or the file already holds the settings.
+    Unchanged,
+    /// The file was written.
+    Written,
+    /// The vault was busy (the tree lock is held by a sync): the change stays and the save is tried again.
+    Busy,
+}
+
+/// The one lock of the read-change-write of a vault's settings file, shared by the window and the threads that change the file
+/// (`vault/state` of an add-on, CFG-094): whoever loads, changes and saves it holds it throughout, so neither loses the other's change.
+pub type SettingsGate = std::sync::MutexGuard<'static, ()>;
+
+static SETTINGS_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Wait for [`SettingsGate`].
+pub fn settings_gate() -> SettingsGate {
+    SETTINGS_GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl VaultData {
@@ -1138,7 +1195,20 @@ impl VaultData {
         let problems = s.problem.iter().chain(t.problem.iter()).cloned().collect();
         let mut settings = s.value;
         settings.sync_people_dir();
-        let d = VaultData { root: root.to_path_buf(), settings, state: t.value, settings_writable: s.writable, state_writable: t.writable, settings_existed: s.existed, state_existed: t.existed };
+        let settings_base = serde_json::to_value(&settings).unwrap_or(Value::Null);
+        let d = VaultData {
+            root: root.to_path_buf(),
+            settings,
+            state: t.value,
+            settings_writable: s.writable,
+            state_writable: t.writable,
+            settings_existed: s.existed,
+            state_existed: t.existed,
+            settings_stamp: s.bytes,
+            settings_base,
+            settings_told: None,
+            notices: Vec::new(),
+        };
         (d, problems)
     }
 
@@ -1152,7 +1222,16 @@ impl VaultData {
         self.settings.sync_people_dir();
         self.settings_writable = s.writable;
         self.settings_existed = s.existed;
+        self.settings_stamp = s.bytes;
+        self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
         s.problem
+    }
+
+    /// Whether a setting was changed here since the file was loaded or written: only then a save writes the settings
+    /// file. Settings that were not changed here are never written back, so an older copy in memory cannot undo what
+    /// a sync or another program put into the file (CFG-094).
+    pub fn settings_dirty(&self) -> bool {
+        self.settings_writable && !self.root.as_os_str().is_empty() && serde_json::to_value(&self.settings).ok().as_ref() != Some(&self.settings_base)
     }
 
     /// Both files may be written.
@@ -1199,24 +1278,161 @@ impl VaultData {
             return Ok(());
         }
         let mut errors = vec![];
-        // `.shale/` or a file in it that is a link would send the write out of the vault (SEC-047);
-        // the state file is in the device-local folder, which is outside the vault when it is synced
-        let checked = |p: PathBuf| if p.starts_with(&self.root) { crate::vault::write_path(&self.root, &p) } else { Ok(p) };
-        let settings = checked(Self::settings_path(&self.root)).and_then(|p| save(&p, &self.settings, self.settings_writable));
-        match settings {
-            Ok(w) => self.settings_existed |= w,
-            Err(e) => errors.push(format!("Could not save the vault settings: {e}")),
+        if let Err(e) = self.save_settings() {
+            errors.push(e);
         }
-        let state = checked(Self::state_path(&self.root)).and_then(|p| save(&p, &self.state, self.state_writable));
-        match state {
-            Ok(w) => self.state_existed |= w,
-            Err(e) => errors.push(format!("Could not save the vault state: {e}")),
+        if let Err(e) = self.save_state() {
+            errors.push(e);
         }
         if errors.is_empty() {
             Ok(())
         } else {
             Err(errors.join("; "))
         }
+    }
+
+    /// `.shale/` or a file in it that is a link would send the write out of the vault (SEC-047); the state file is in
+    /// the device-local folder, which is outside the vault when it is synced.
+    fn checked(&self, p: PathBuf) -> std::io::Result<PathBuf> {
+        if p.starts_with(&self.root) {
+            crate::vault::write_path(&self.root, &p)
+        } else {
+            Ok(p)
+        }
+    }
+
+    /// Write the session state only (the open files and the cursor change all the time, NAV-041); the settings file is not touched.
+    pub fn save_state(&mut self) -> Result<(), String> {
+        if self.root.as_os_str().is_empty() {
+            return Ok(());
+        }
+        match self.checked(Self::state_path(&self.root)).and_then(|p| save(&p, &self.state, self.state_writable)) {
+            Ok(w) => {
+                self.state_existed |= w;
+                Ok(())
+            }
+            Err(e) => Err(format!("Could not save the vault state: {e}")),
+        }
+    }
+
+    /// Write the settings (CFG-094). Waits for the [`SettingsGate`].
+    pub fn save_settings(&mut self) -> Result<(), String> {
+        let gate = settings_gate();
+        self.save_settings_with(&gate).map(|_| ())
+    }
+
+    /// [`save_settings`](Self::save_settings) for the window's tick: it does nothing while no setting was changed here, and while a
+    /// sync holds the vault's tree lock (`tree`) it leaves the change in memory and says [`SettingsSave::Busy`], to be tried again.
+    pub fn save_settings_unless_busy(&mut self, tree: &crate::git::TreeLock) -> Result<SettingsSave, String> {
+        if !self.settings_dirty() {
+            return Ok(SettingsSave::Unchanged);
+        }
+        let Some(_tree) = tree.try_hold() else { return Ok(SettingsSave::Busy) };
+        let gate = settings_gate();
+        let told = self.settings_told.clone();
+        match self.save_settings_with(&gate) {
+            // what was told before is not told every 5 seconds: the change stays, and the next look tries again
+            Err(e) if told.as_ref() == Some(&e) => Ok(SettingsSave::Busy),
+            other => other,
+        }
+    }
+
+    /// The save of the settings, under the caller's [`SettingsGate`] (a caller that loaded the file under the gate keeps it until
+    /// here). The file is compared with the one that was loaded: when it is the same, the settings are written as they are (nothing
+    /// when none was changed here); when another program or a sync changed it meanwhile, it is read again and only the keys changed here
+    /// are applied to it. A key changed on both sides takes ours, and the other file is kept as `settings.json.conflict-<date>`
+    /// and told in `notices`. A file of a newer Shale, or one that cannot be read, is left alone and the change stays in memory.
+    pub fn save_settings_with(&mut self, _gate: &SettingsGate) -> Result<SettingsSave, String> {
+        if self.root.as_os_str().is_empty() || !self.settings_writable {
+            return Ok(SettingsSave::Unchanged);
+        }
+        let result = self.save_settings_inner();
+        match &result {
+            Err(e) if self.settings_told.as_ref() == Some(e) => {}
+            Err(e) => self.settings_told = Some(e.clone()),
+            Ok(_) => self.settings_told = None,
+        }
+        result
+    }
+
+    fn save_settings_inner(&mut self) -> Result<SettingsSave, String> {
+        let path = self.checked(Self::settings_path(&self.root)).map_err(|e| format!("Could not save the vault settings: {e}"))?;
+        let disk = match crate::fsutil::read(&path) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("Could not save the vault settings, the file cannot be read: {e}")),
+        };
+        let ours = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+        if disk == self.settings_stamp {
+            if disk.is_some() && ours == self.settings_base {
+                return Ok(SettingsSave::Unchanged);
+            }
+            return self.write_settings(&path, disk.as_deref());
+        }
+        // the file is not the one that was loaded: another program or a sync changed it
+        let Some(disk_bytes) = disk else {
+            // it was deleted: ours is written, nothing is there to lose
+            return self.write_settings(&path, None);
+        };
+        let theirs = match parse::<VaultSettings>(&disk_bytes) {
+            Ok((t, false)) => t,
+            Ok((_, true)) => return Err(format!("The vault settings were changed by a newer Shale ({}); this change is kept until they can be merged and the file is left alone.", path.display())),
+            Err(why) => return Err(format!("The vault settings ({}) were changed by another program and cannot be read ({why}); this change is kept and the file is left alone.", path.display())),
+        };
+        let theirs_json = serde_json::to_value(&theirs).unwrap_or(Value::Null);
+        let (Value::Object(ours), Value::Object(base), Value::Object(theirs_map)) = (ours, self.settings_base.clone(), theirs_json) else {
+            return Err("The vault settings could not be compared with the file.".into());
+        };
+        let mut merged = theirs_map.clone();
+        let mut clash = Vec::new();
+        let keys: std::collections::BTreeSet<&String> = ours.keys().chain(base.keys()).chain(theirs_map.keys()).collect();
+        for key in keys {
+            let (o, b, t) = (ours.get(key), base.get(key), theirs_map.get(key));
+            if o == b || o == t {
+                continue; // not changed here, or the same on both sides: the file's value stands
+            }
+            if t != b {
+                clash.push(key.clone());
+            }
+            match o {
+                Some(v) => merged.insert(key.clone(), v.clone()),
+                None => merged.remove(key),
+            };
+        }
+        if merged == theirs_map {
+            // nothing was changed here that the file does not have: it is taken over as it is, and not written
+            let mut taken = theirs;
+            taken.sync_people_dir();
+            self.settings = taken;
+            self.settings_stamp = Some(disk_bytes);
+            self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+            return Ok(SettingsSave::Unchanged);
+        }
+        let mut settings: VaultSettings = serde_json::from_value(Value::Object(merged)).map_err(|e| format!("The vault settings could not be merged with the file: {e}"))?;
+        settings.sync_people_dir();
+        if !clash.is_empty() {
+            let copy = aside_name(&path, "conflict");
+            crate::fsutil::create_new(&copy, &disk_bytes).map_err(|e| format!("The vault settings were changed elsewhere and their copy could not be kept ({e}); this change is kept and the file is left alone."))?;
+            self.notices.push(format!("Another program or a sync changed the vault settings ({}) at the same time. Yours were kept; the other version is saved as {}.", clash.join(", "), copy.display()));
+        }
+        self.settings = settings;
+        self.write_settings(&path, Some(&disk_bytes))
+    }
+
+    /// Write `self.settings` over what is on disk (`disk`), when it differs, and take it as loaded.
+    fn write_settings(&mut self, path: &Path, disk: Option<&[u8]>) -> Result<SettingsSave, String> {
+        let bytes = to_bytes(&self.settings);
+        let wrote = disk != Some(bytes.as_slice());
+        if wrote {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| format!("Could not save the vault settings: {e}"))?;
+            }
+            crate::fsutil::write_atomic(path, &bytes).map_err(|e| format!("Could not save the vault settings: {e}"))?;
+            self.settings_existed = true;
+        }
+        self.settings_stamp = Some(bytes);
+        self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
+        Ok(if wrote { SettingsSave::Written } else { SettingsSave::Unchanged })
     }
 }
 
@@ -1834,5 +2050,112 @@ mod tests {
         d.adopt_legacy(&old);
         assert_eq!(d.settings.people_dir, "Mine");
         assert_eq!(d.state.recent_tags, vec!["t".to_string()]);
+    }
+
+    /// A vault whose settings file holds `text`, loaded.
+    fn vault_with(tag: &str, text: &str) -> (test_dir::TestDir, VaultData) {
+        let root = tmp(tag);
+        let p = VaultData::settings_path(&root);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        crate::fsutil::write_atomic(&p, text.as_bytes()).unwrap();
+        let (d, _) = VaultData::load(&root);
+        (root, d)
+    }
+
+    fn on_disk(root: &Path) -> Value {
+        serde_json::from_slice(&crate::fsutil::read(VaultData::settings_path(root)).unwrap()).unwrap()
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_a_save_that_changed_no_setting_does_not_write_back_an_older_copy_over_what_a_sync_brought() {
+        let (root, mut d) = vault_with("sync-revert", r#"{"version": 1, "bibliography": "old.bib"}"#);
+        // a sync merges another device's settings into the file
+        crate::fsutil::write_atomic(&VaultData::settings_path(&root), br#"{"version": 1, "bibliography": "new.bib"}"#).unwrap();
+        // the tab changed: only the state is different here
+        d.state.tabs = vec![file_tab("a.md", false)];
+        d.save().unwrap();
+        assert_eq!(on_disk(&root)["bibliography"], "new.bib", "the older copy in memory must not revert the file");
+        // (the line that undoes the fix: in `save_settings_inner` write `self.settings` whatever the file holds, as the old `save` did)
+        assert_eq!(d.settings.bibliography, "new.bib");
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_a_setting_changed_here_is_merged_into_the_file_another_program_changed_and_both_stay() {
+        let (root, mut d) = vault_with("merge", r#"{"version": 1, "bibliography": "old.bib", "print_font": "A"}"#);
+        crate::fsutil::write_atomic(&VaultData::settings_path(&root), br#"{"version": 1, "bibliography": "old.bib", "print_font": "A", "print_font_sans": "Theirs"}"#).unwrap();
+        d.settings.bibliography = "mine.bib".into();
+        d.save_settings().unwrap();
+        let v = on_disk(&root);
+        assert_eq!((&v["bibliography"], &v["print_font_sans"]), (&Value::from("mine.bib"), &Value::from("Theirs")), "{v}");
+        assert!(d.notices.is_empty(), "no key was changed on both sides");
+        assert!(!std::fs::read_dir(root.join(".shale")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".conflict-")));
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_a_key_changed_on_both_sides_takes_ours_and_keeps_the_other_version_as_a_copy_that_is_told() {
+        let theirs = br#"{"version": 1, "bibliography": "theirs.bib"}"#;
+        let (root, mut d) = vault_with("clash", r#"{"version": 1, "bibliography": "old.bib"}"#);
+        crate::fsutil::write_atomic(&VaultData::settings_path(&root), theirs).unwrap();
+        d.settings.bibliography = "mine.bib".into();
+        d.save_settings().unwrap();
+        assert_eq!(on_disk(&root)["bibliography"], "mine.bib");
+        let copies: Vec<_> = std::fs::read_dir(root.join(".shale")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("settings.json.conflict-")).collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(std::fs::read(&copies[0]).unwrap(), theirs.to_vec());
+        assert_eq!(d.notices.len(), 1);
+        assert!(d.notices[0].contains("bibliography") && d.notices[0].contains("settings.json.conflict-"), "{:?}", d.notices);
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_a_file_of_a_newer_shale_with_a_field_of_another_type_is_never_renamed_or_replaced() {
+        let original = r#"{"version": 99, "sync": 5, "people_dir": "Kontakte"}"#;
+        let (root, mut d) = vault_with("newer-type", original);
+        let p = VaultData::settings_path(&root);
+        assert!(!d.settings_writable());
+        d.settings.people_dir = "x".into();
+        d.save().unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), original.as_bytes());
+        assert!(!std::fs::read_dir(root.join(".shale")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".broken-")), "undo the fix: remove the `is_newer` arm of `load_with`");
+        // a file that turns newer while the window runs is not written either, and the change stays in memory
+        let (root, mut d) = vault_with("newer-later", r#"{"version": 1}"#);
+        let p = VaultData::settings_path(&root);
+        crate::fsutil::write_atomic(&p, br#"{"version": 99, "sync": 5}"#).unwrap();
+        d.settings.bibliography = "mine.bib".into();
+        assert!(d.save_settings().unwrap_err().contains("newer"));
+        assert_eq!(std::fs::read(&p).unwrap(), br#"{"version": 99, "sync": 5}"#.to_vec());
+        assert!(d.settings_dirty(), "the change is kept");
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_while_the_vault_is_busy_the_change_stays_and_is_written_when_it_is_free() {
+        let (root, mut d) = vault_with("busy", r#"{"version": 1}"#);
+        let tree = crate::git::TreeLock::default();
+        d.settings.bibliography = "mine.bib".into();
+        let held = tree.try_hold().unwrap();
+        assert_eq!(d.save_settings_unless_busy(&tree).unwrap(), SettingsSave::Busy);
+        assert!(on_disk(&root).get("bibliography").is_none());
+        assert!(d.settings_dirty(), "never dropped");
+        drop(held);
+        assert_eq!(d.save_settings_unless_busy(&tree).unwrap(), SettingsSave::Written);
+        assert_eq!(on_disk(&root)["bibliography"], "mine.bib");
+        assert!(!d.settings_dirty());
+        assert_eq!(d.save_settings_unless_busy(&tree).unwrap(), SettingsSave::Unchanged);
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_the_state_is_saved_alone_and_leaves_the_settings_file_as_it_is() {
+        let (root, mut d) = vault_with("state-only", r#"{"version": 1, "bibliography": "a.bib"}"#);
+        crate::fsutil::write_atomic(&VaultData::settings_path(&root), br#"{"version": 1, "bibliography": "b.bib"}"#).unwrap();
+        d.settings.bibliography = "c.bib".into();
+        d.state.tabs = vec![file_tab("a.md", false)];
+        d.save_state().unwrap();
+        assert_eq!(on_disk(&root)["bibliography"], "b.bib");
+        assert!(crate::fsutil::read(VaultData::state_path(&root)).unwrap().len() > 2);
     }
 }

@@ -2113,7 +2113,8 @@ impl ShaleApp {
 
     /// The session state is written when something in it changed, looked at every 5 seconds: the
     /// cursor and scroll of a note change all the time and are not written at every frame (NAV-041).
-    /// A failed write is not told here (it is, at the next save of the config).
+    /// A failed write of the state is not told here (it is, at the next save of the config); the settings are written only when one was
+    /// changed here (CFG-094), and what stops that is told once.
     ///
     /// The window wakes for it only when it has reason to think the state moved (PERF-021): a frame
     /// came between two looks, or the last look found a change or was a frame with input.
@@ -2129,10 +2130,24 @@ impl ShaleApp {
         self.remember_open_files();
         let changed = self.state_tick.1.as_ref() != Some(&self.vdata.state);
         if changed {
-            let _ = self.vdata.save();
+            let _ = self.vdata.save_state();
             self.state_tick.1 = Some(self.vdata.state.clone());
         }
-        self.state_tick.2 = changed || ctx.input(|i| !i.events.is_empty());
+        // the settings are written only when one was changed here, merged with what the file holds now (CFG-094); while a sync holds
+        // the vault the change stays in memory and the next look tries again
+        let mut waiting = false;
+        match self.vdata.save_settings_unless_busy(&self.sync.tree) {
+            Ok(crate::vault_state::SettingsSave::Busy) => waiting = true,
+            Ok(_) => {}
+            Err(e) => {
+                waiting = true;
+                self.toast(e);
+            }
+        }
+        for notice in std::mem::take(&mut self.vdata.notices) {
+            self.toast(notice);
+        }
+        self.state_tick.2 = changed || waiting || ctx.input(|i| !i.events.is_empty());
     }
 
     pub fn current_path(&self) -> Option<PathBuf> {

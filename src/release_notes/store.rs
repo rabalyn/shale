@@ -85,8 +85,8 @@ pub fn load(path: &Path) -> Loaded<Saved> {
     if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES) {
         let kept = crate::vault_state::broken_name(path);
         return match crate::fsutil::rename_noreplace(path, &kept) {
-            Ok(()) => Loaded { value: Saved::default(), writable: true, existed: false, problem: Some(format!("The {} is too big and was kept as {}; a new one is started.", Saved::WHAT, kept.display())) },
-            Err(e) => Loaded { value: Saved::default(), writable: false, existed: true, problem: Some(format!("The {} is too big and could not be set aside ({e}); it is left alone.", Saved::WHAT)) },
+            Ok(()) => Loaded { value: Saved::default(), writable: true, existed: false, problem: Some(format!("The {} is too big and was kept as {}; a new one is started.", Saved::WHAT, kept.display())), bytes: None },
+            Err(e) => Loaded { value: Saved::default(), writable: false, existed: true, problem: Some(format!("The {} is too big and could not be set aside ({e}); it is left alone.", Saved::WHAT)), bytes: None },
         };
     }
     let mut loaded = crate::vault_state::load::<Saved>(path);
