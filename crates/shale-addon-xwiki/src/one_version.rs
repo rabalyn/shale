@@ -19,6 +19,7 @@ use crate::multipart;
 use crate::plan::Attached;
 use crate::push::{changed_since, explained_by_us, is_what_we_send, note_versions, open, version_parts, Decision, Outcome, Run, Seen, Stored, Wanted};
 use shale_addon_sdk::host::Host;
+use shale_source_protocol::SinkOverwrite;
 
 /// How many more versions than Shale's own the history is asked for.
 const HISTORY_ASK: usize = 10;
@@ -47,6 +48,9 @@ struct Job<'a> {
     create: bool,
     /// the version the decision rests on; none for a new page
     known: Option<String>,
+    /// the confirmation of an overwrite, as it was shown (XWIKI-183): the files are then compared with what was seen, not with what the state says, and the
+    /// comment says it was on purpose. Only [`save_confirmed`] sets it.
+    overwrite: Option<&'a SinkOverwrite>,
 }
 
 /// What the page is right before the save: a new page (the date is now, in milliseconds) or the version and date of an existing one, with its files of that moment.
@@ -74,7 +78,17 @@ enum Check {
 
 /// Saves the page and the files `wanted` as one version (XWIKI-172). An `Err` is a login or server problem that ends the run; everything else is an [`Ended`].
 pub(crate) fn save(host: &mut dyn Host, client: &mut Client, r: &Run, seen: &Seen, wanted: &[Wanted], now: &mut Stored, out: &mut Outcome) -> Result<Ended, Error> {
-    let job = Job { seen, r, files: wanted.iter().map(|w| w.file).collect(), create: matches!(seen.decision, Decision::Create), known: seen.remote.map(|x| x.version.clone()) };
+    save_with(host, client, r, seen, wanted, (None, now), out)
+}
+
+/// XWIKI-183: the same save for a page the person confirmed to overwrite, with the files compared with what was shown (`overwrite`). The guard is built right
+/// before the save from the page as it is then, and the page it rests on is the one of `seen.remote`, which the caller has compared with what was shown.
+pub(crate) fn save_confirmed(host: &mut dyn Host, client: &mut Client, r: &Run, seen: &Seen, wanted: &[Wanted], (overwrite, now): (&SinkOverwrite, &mut Stored), out: &mut Outcome) -> Result<Ended, Error> {
+    save_with(host, client, r, seen, wanted, (Some(overwrite), now), out)
+}
+
+fn save_with(host: &mut dyn Host, client: &mut Client, r: &Run, seen: &Seen, wanted: &[Wanted], (overwrite, now): (Option<&SinkOverwrite>, &mut Stored), out: &mut Outcome) -> Result<Ended, Error> {
+    let job = Job { seen, r, files: wanted.iter().map(|w| w.file).collect(), create: matches!(seen.decision, Decision::Create), known: seen.remote.map(|x| x.version.clone()), overwrite };
     if let Some(why) = unsuitable(client, &job) {
         return Ok(Ended::Fallback(why));
     }
@@ -121,6 +135,9 @@ fn unsuitable(client: &Client, job: &Job) -> Option<String> {
 /// it without a word, the server does not notice a file). Read before the first upload and **again right before the save** ([`guard_of`], with the files of that
 /// moment): every file to send that the page has now is compared with the state. `files` are the files of the answer that has the page's version (XWIKI-171).
 fn colleagues_files(host: &mut dyn Host, client: &mut Client, job: &Job, files: Option<&[RemoteAttachment]>) -> Result<Check, Error> {
+    if let Some(o) = job.overwrite {
+        return files_as_shown(host, client, job, files, o);
+    }
     let Some(stored) = job.seen.stored.filter(|_| !job.create) else { return Ok(Check::Clear) };
     let names: Vec<&str> = job.files.iter().map(|a| a.name.as_str()).collect();
     let there = match client.attachments_named(host, &job.seen.page.page, files, &names) {
@@ -142,6 +159,41 @@ fn colleagues_files(host: &mut dyn Host, client: &mut Client, job: &Job, files: 
             Here::Unclear(why) => format!("the file {name} could not be asked for ({why})"),
         };
         return Ok(Check::Refuse(why));
+    }
+    Ok(Check::Clear)
+}
+
+/// XWIKI-183: for a confirmed overwrite every file to send is compared with what the window showed. A file that is not there is fine when none was shown for it;
+/// one that is there must be the one that was shown (its version, or `present` for a file whose version a hidden page does not tell), or be Shale's own file in
+/// the version the state says (it is then no colleague's). The hash of what would be sent must be the shown one too. Anything else is a refusal: the page is
+/// `stale` and nothing is written. A file that could not be asked for never passes.
+fn files_as_shown(host: &mut dyn Host, client: &mut Client, job: &Job, files: Option<&[RemoteAttachment]>, o: &SinkOverwrite) -> Result<Check, Error> {
+    let names: Vec<&str> = job.files.iter().map(|a| a.name.as_str()).collect();
+    let there = match client.attachments_named(host, &job.seen.page.page, files, &names) {
+        Ok(t) => t,
+        Err(e) if e.kind == Kind::Page => return Ok(Check::Refuse(format!("the files of the page could not be asked for ({})", e.message))),
+        Err(e) => return Err(e),
+    };
+    let stored = job.seen.stored.filter(|_| !job.create);
+    for (name, here) in there {
+        let shown = o.files.iter().find(|f| f.name == name);
+        let file = job.files.iter().find(|a| a.name == name);
+        if let (Some(f), Some(a)) = (shown, file) {
+            if !f.sent_sha256.is_empty() && f.sent_sha256 != a.content_sha256 {
+                return Ok(Check::Refuse(format!("the file {name} changed here since the window was drawn")));
+            }
+        }
+        let now = match &here {
+            Here::Gone => String::new(),
+            Here::Listed(v) => v.clone(),
+            Here::Unlisted => "present".to_string(),
+            Here::Unclear(why) => return Ok(Check::Refuse(format!("the file {name} could not be asked for ({why})"))),
+        };
+        let as_shown = shown.map(|f| f.server.as_str()) == Some(now.as_str()) || (shown.is_none() && now.is_empty());
+        let ours_unchanged = stored.is_some_and(|s| s.attachments.contains_key(&name) && (matches!(here, Here::Unlisted) || s.attachment_versions.get(&name) == Some(&now)));
+        if !(as_shown || ours_unchanged || (shown.is_some_and(|f| f.server.is_empty()) && now.is_empty())) {
+            return Ok(Check::Refuse(format!("the file {name} is not as the window showed it (it is {})", if now.is_empty() { "gone".to_string() } else { format!("version {now}") })));
+        }
     }
     Ok(Check::Clear)
 }
@@ -295,7 +347,7 @@ fn now_ms() -> i64 {
 /// minor edit, as the old way sends it; a new page `isNew=true`, the version `0.1` and the time now, so the server answers 409 for a page that exists.
 fn fields(job: &Job, token: &str, guard: &Guard) -> Vec<(&'static str, String)> {
     let page = job.seen.page;
-    let mut form = vec![("form_token", token.to_string()), ("title", page.title.clone()), ("content", page.content.clone()), ("syntaxId", "xwiki/2.1".to_string()), ("comment", format!("Shale: {}", &job.seen.hash[..8]))];
+    let mut form = vec![("form_token", token.to_string()), ("title", page.title.clone()), ("content", page.content.clone()), ("syntaxId", "xwiki/2.1".to_string()), ("comment", comment_of(job))];
     match guard {
         Guard::New { date } => form.extend([("ajax", "1".to_string()), ("previousVersion", "0.1".to_string()), ("editingVersionDate", date.to_string()), ("isNew", "true".to_string())]),
         Guard::At { version, date, .. } => {
@@ -304,6 +356,16 @@ fn fields(job: &Job, token: &str, guard: &Guard) -> Vec<(&'static str, String)> 
     }
     form.extend(job.files.iter().map(|a| ("uploadedFiles", a.name.clone())));
     form
+}
+
+/// The comment of the version (XWIKI-173, XWIKI-188): Shale's short hash, and for a confirmed overwrite the words that say it was on purpose; never a text of a page.
+fn comment_of(job: &Job) -> String {
+    let short = &job.seen.hash[..8];
+    if job.overwrite.is_some() {
+        format!("Shale: {short}, overwritten on purpose")
+    } else {
+        format!("Shale: {short}")
+    }
 }
 
 /// What the answer of the save means (XWIKI-173, XWIKI-178): only 200 with a new version is read as a success, and even that is read back; a merge and a 409

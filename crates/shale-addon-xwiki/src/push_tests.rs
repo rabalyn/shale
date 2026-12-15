@@ -667,7 +667,7 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
         let entries = crate::sink::read_plan(&mut w.host, &p.run).unwrap();
         let by = Entries::of(&entries);
         let lay = layout(&cfg, &Entries::note_keys(&entries));
-        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None, outside: &[] };
+        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None, outside: &[], overwrite: &[] };
         let mut client = Client::new("push", &cfg);
         push::run(&mut w.host, &mut client, &run, State::default())
     };

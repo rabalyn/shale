@@ -9,12 +9,13 @@ use crate::config::Config;
 use crate::files;
 use crate::names::PageRef;
 use crate::one_version::{self, Ended};
+use crate::overwrite;
 use crate::plan::{build_page, Attached, Entries, Layout, Page};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shale_addon_sdk::host::{notify, request, Host};
 use shale_source_protocol::doc::Doc;
-use shale_source_protocol::{methods, SinkOpen, SinkOpened, SinkOutside, TaskProgress, SINK_OPEN};
+use shale_source_protocol::{methods, SinkOpen, SinkOpened, SinkOutside, SinkOverwrite, TaskProgress, SINK_OPEN};
 use std::collections::{BTreeMap, HashSet};
 
 /// What the add-on knows of the last push, per page by its reference.
@@ -84,6 +85,10 @@ pub struct Outcome {
     /// how many times the state file was written, and how many pages were done since the last time
     pub state_writes: usize,
     pub unsaved: usize,
+    /// pages whose confirmed overwrite was **not** written because the page is no longer what was shown (XWIKI-183, EXT-321): the note's key and why
+    pub stale: Vec<(String, String)>,
+    /// pages that were overwritten on purpose (XWIKI-188): the note's key and the words that name the version holding the old text
+    pub overwritten: Vec<(String, String)>,
 }
 
 /// The state is written after this many pages, and at the end of the run, also one that failed or was cancelled: writing it after every page costs
@@ -139,7 +144,7 @@ pub(crate) fn changed_since(r: &Remote, held: &str) -> String {
     format!("it was changed in the XWiki since Shale's last push (version {} instead of {held}, by {}, {})", r.version, who(&r.author), r.modified)
 }
 
-fn who(author: &str) -> &str {
+pub(crate) fn who(author: &str) -> &str {
     let a = author.rsplit('.').next().unwrap_or(author);
     if a.is_empty() {
         "somebody"
@@ -167,6 +172,8 @@ pub struct Run<'a> {
     pub only: Option<&'a HashSet<String>>,
     /// the notes the host says lie outside every home folder (XWIKI-159, EXT-156): key and hash, never in the plan
     pub outside: &'a [SinkOutside],
+    /// the pages the person confirmed to overwrite, as they were shown (EXT-321, XWIKI-183): only a page the decision refuses and that is named here is written
+    pub overwrite: &'a [SinkOverwrite],
 }
 
 impl Run<'_> {
@@ -260,7 +267,7 @@ pub fn run(host: &mut dyn Host, client: &mut Client, r: &Run, previous: State) -
     (out, result.err())
 }
 
-fn problem(note: &str, reference: &str, why: String) -> Problem {
+pub(crate) fn problem(note: &str, reference: &str, why: String) -> Problem {
     Problem { note: note.to_string(), reference: reference.to_string(), why }
 }
 
@@ -316,6 +323,11 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
                 Err(e) if e.kind == Kind::Page => decision = Decision::Refuse(why),
                 Err(e) => return Err(stopped(r, state, e)),
             }
+        }
+        // XWIKI-183: a refused page that the person confirmed to overwrite, exactly as it was shown, is written by the guarded save; any difference is `stale`
+        if let (Decision::Refuse(why), Some(o)) = (&decision, r.overwrite.iter().find(|o| o.key == *key)) {
+            overwrite::go(host, client, r, (&mut *state, &mut *out), (key, &reference, &page, why), (remote.as_ref(), stored.as_ref()), o).map_err(|e| stopped(r, state, e))?;
+            continue;
         }
         let mut now = stored.clone().unwrap_or_default();
         let seen = Seen { state: &*state, decision: &decision, key, reference: &reference, page: &page, hash: &hash, remote: remote.as_ref(), stored: stored.as_ref() };
@@ -513,7 +525,7 @@ fn settle_version(host: &mut dyn Host, client: &mut Client, page: &PageRef, (ref
 /// no version stored for an attachment (an older Shale) cannot tell, so it does not allow it. The error is the one of the listing. The files are those of the
 /// answer that has the page's version (`?attachments=true`), also for a hidden page (XWIKI-171); **without them a hidden page lists no file whatever it has
 /// (#1413), so what is not listed cannot tell: it does not allow it.**
-fn attachments_as_sent(host: &mut dyn Host, client: &mut Client, page: &PageRef, stored: &Stored, remote: Option<&Remote>) -> Result<bool, Error> {
+pub(crate) fn attachments_as_sent(host: &mut dyn Host, client: &mut Client, page: &PageRef, stored: &Stored, remote: Option<&Remote>) -> Result<bool, Error> {
     let list = match remote.and_then(|r| r.files.clone()) {
         Some(list) => list,
         // an answer without the files (an older XWiki): the listing of a hidden page is empty whatever it holds, so it cannot tell

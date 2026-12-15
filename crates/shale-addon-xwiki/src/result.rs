@@ -55,6 +55,12 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
     for p in &out.failed {
         lines.push(line(LineLevel::Error, Some(&p.note), format!("failed {}: {}", p.reference, p.why)));
     }
+    for (key, why) in &out.stale {
+        lines.push(line(LineLevel::Warn, Some(key), why.clone()));
+    }
+    for (key, said) in &out.overwritten {
+        lines.push(line(LineLevel::Info, Some(key), said.clone()));
+    }
     for w in &out.warnings {
         lines.push(line(LineLevel::Warn, None, w.clone()));
     }
@@ -100,8 +106,8 @@ pub fn of(cfg: &Config, lay: &Layout, out: &Outcome, error: Option<&Error>, dry_
         Some(e) if matches!(e.kind, Kind::Login | Kind::Session) => (SinkOutcome::Auth, e.message.clone()),
         Some(e) => (SinkOutcome::Failed, e.message.clone()),
         None if out.cancelled => (SinkOutcome::Partly, format!("{line_of_counts} Cancelled before the end.")),
-        None if !out.refused.is_empty() || !out.failed.is_empty() => (SinkOutcome::Partly, line_of_counts),
+        None if !out.refused.is_empty() || !out.failed.is_empty() || !out.stale.is_empty() => (SinkOutcome::Partly, line_of_counts),
         None => (SinkOutcome::Done, line_of_counts),
     };
-    SinkResult { outcome, counts, summary, lines, stale: Vec::new() }
+    SinkResult { outcome, counts, summary, lines, stale: out.stale.iter().map(|(k, _)| k.clone()).collect() }
 }
