@@ -96,16 +96,14 @@ fn free_path(dir: &Path, file: &str, bytes: &[u8]) -> (PathBuf, String) {
 /// bytes wait in a private folder of Shale outside the vault (a folder of its own below `base`, next to the spool) until the note is written under the
 /// vault lock (EXT-097, #1377), and `place` reads one file at a time. The folder is removed when this is dropped, on every path.
 pub struct Fetched {
-    dir: PathBuf,
+    dir: crate::fsutil::OwnDir,
     files: HashMap<String, Option<PathBuf>>,
 }
 
 impl Fetched {
     /// A folder of its own below `base` (made when missing).
     pub fn new(base: &Path) -> Result<Fetched, String> {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = base.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        std::fs::create_dir_all(&dir).map_err(|e| format!("the folder for the downloads, {}, could not be made ({e})", dir.display()))?;
+        let dir = crate::fsutil::OwnDir::new_in(base).map_err(|e| format!("the folder for the downloads could not be made in {} ({e})", base.display()))?;
         Ok(Fetched { dir, files: HashMap::new() })
     }
 
@@ -116,20 +114,14 @@ impl Fetched {
     fn keep(&mut self, key: &str, bytes: Option<&[u8]>) -> Result<(), String> {
         let path = match bytes {
             Some(b) => {
-                let path = self.dir.join(format!("{}", self.files.len()));
-                crate::fsutil::create_new(&path, b).map_err(|e| format!("a download could not be kept in {} ({e})", self.dir.display()))?;
+                let path = self.dir.path().join(format!("{}", self.files.len()));
+                crate::fsutil::create_new(&path, b).map_err(|e| format!("a download could not be kept in {} ({e})", self.dir.path().display()))?;
                 Some(path)
             }
             None => None,
         };
         self.files.insert(key.to_string(), path);
         Ok(())
-    }
-}
-
-impl Drop for Fetched {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

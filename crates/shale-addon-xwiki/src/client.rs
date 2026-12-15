@@ -581,11 +581,12 @@ pub fn remote_of(text: &str) -> Result<Remote, Error> {
     Ok(Remote { version, author: field("author").unwrap_or_default(), modified: field("modified").unwrap_or_default() })
 }
 
-/// The versions an answer of `…/history` lists (`historySummary`), with who made each.
+/// The versions an answer of `…/history` lists (`historySummary`), with who made each. An entry without a version is kept with an empty one, so that it
+/// explains nothing (`push::explained_by_us`, #1388) instead of being left out.
 pub fn history_of(text: &str) -> Result<Vec<Revision>, Error> {
     let doc = crate::xml::parse(text).map_err(|e| err(Kind::Page, format!("the answer of the server could not be read ({e})")))?;
     let field = |n: roxmltree::Node, tag: &str| n.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    Ok(doc.descendants().filter(|n| n.has_tag_name("historySummary")).filter_map(|n| Some(Revision { version: field(n, "version")?, modifier: field(n, "modifier").unwrap_or_default() })).collect())
+    Ok(doc.descendants().filter(|n| n.has_tag_name("historySummary")).map(|n| Revision { version: field(n, "version").unwrap_or_default(), modifier: field(n, "modifier").unwrap_or_default() }).collect())
 }
 
 /// The attachments an answer of `…/attachments` lists, with their versions.

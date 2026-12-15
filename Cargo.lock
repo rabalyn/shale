@@ -7260,6 +7260,7 @@ dependencies = [
  "shale-addon-typst",
  "shale-addon-xwiki",
  "shale-addon-zammad",
+ "shale-fsio",
  "shale-ical",
  "shale-people",
  "shale-source-protocol",
@@ -7311,6 +7312,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shale-addon-sdk",
+ "shale-fsio",
  "shale-source-protocol",
  "shale-tzrule",
  "test-dir",
@@ -7327,6 +7329,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shale-addon-sdk",
+ "shale-fsio",
  "shale-source-protocol",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
@@ -7347,6 +7350,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shale-addon-sdk",
+ "shale-fsio",
  "shale-source-protocol",
  "test-dir",
  "tokio",
@@ -7370,6 +7374,7 @@ dependencies = [
  "epaint_default_fonts",
  "serde_json",
  "shale-addon-sdk",
+ "shale-fsio",
  "shale-source-protocol",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
@@ -7388,6 +7393,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shale-addon-sdk",
+ "shale-fsio",
  "shale-source-protocol",
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
@@ -7403,6 +7409,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "shale-addon-sdk",
+ "shale-fsio",
  "shale-people",
  "shale-source-protocol",
  "shale-tzrule",
@@ -7416,6 +7423,15 @@ version = "0.9.0"
 dependencies = [
  "roxmltree 0.20.0",
  "shale-ical",
+]
+
+[[package]]
+name = "shale-fsio"
+version = "0.9.0"
+dependencies = [
+ "libc",
+ "test-dir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

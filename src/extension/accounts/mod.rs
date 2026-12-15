@@ -29,9 +29,10 @@ use serde_json::{Map, Value};
 use shale_source_protocol::{feature, Manifest};
 use std::collections::{HashMap, HashSet};
 
-/// The features of protocol 1.1 the host serves with the accounts (EXT-094, EXT-104, EXT-105): the host announces them in its
+/// The features of protocol 1.1 the host serves with the accounts (EXT-094, EXT-104, EXT-105, EXT-289): the host announces them in its
 /// `hello`, and an add-on that lists them too uses them. The other features of 1.1 are announced by the steps that build them.
-pub const FEATURES: [&str; 3] = [feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::SYNC_CONFIRM];
+/// `sync-pending` names, in the params of `sync`, the proposals the host accepted and has not written yet.
+pub const FEATURES: [&str; 4] = [feature::CREDENTIAL_STORED, feature::ACCOUNT_SCHEMA, feature::SYNC_CONFIRM, feature::SYNC_PENDING];
 
 /// What the host tells a started add-on about its accounts.
 #[derive(Default)]

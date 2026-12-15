@@ -66,6 +66,92 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     assert!(r.summary().contains("no remote"));
 }
 
+// spec: SYNC-006, DATA-021
+#[test]
+fn data_021_a_half_renamed_note_gets_its_name_back_before_the_commit_and_hidden_swap_files_are_never_committed() {
+    let env = Env::new("hidden-names");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Plan.md", "my plan\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a crash left the note under its hidden name (long ago), and a swap file next to it
+    fs::rename(v.join("Plan.md"), v.join(format!("{}1-2-0-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
+    write(&v, &format!("{}1-3-0-{:016x}-Other.md", shale_fsio::SWAP_PREFIX, 0), "left over");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // the note is back under its name, so nothing is deleted; the old swap file is settled before the commit: its text is a visible conflict
+    // copy (the one change of this sync), and no hidden name is ever committed
+    assert_eq!(r.committed, 1);
+    assert_eq!(fs::read_to_string(v.join("Plan.md")).unwrap(), "my plan\n");
+    let files = env.git(&v, &["ls-files"]);
+    let files: Vec<&str> = files.lines().collect();
+    assert!(files.len() == 2 && files.contains(&"Plan.md") && files.iter().any(|f| f.starts_with("Other (conflict ")), "{files:?}");
+    // a young swap file (a save that may be running now) and a temporary file are left out of the commit, and the sync does not wait for them
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    write(&v, &format!("{}1-9-{now}-{:016x}-Young.md", shale_fsio::SWAP_PREFIX, 0), "running");
+    write(&v, &format!("{}1-9-9", shale_fsio::TMP_PREFIX), "half written");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    assert_eq!(r.committed, 0);
+    // a name that is too young may belong to a rename that is running now: the sync stops with an error and commits nothing
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    fs::rename(v.join("Plan.md"), v.join(format!("{}1-4-{now}-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
+    let Err(e) = sync(&env.git, &v, &opts, &TreeLock::default()) else { panic!("the sync must stop") };
+    assert!(e.contains("renamed"), "{e}");
+    assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "2");
+}
+
+// spec: SYNC-006, DATA-021, DATA-022
+#[cfg(unix)]
+#[test]
+fn data_021_a_hidden_name_that_cannot_be_settled_stops_the_sync_and_names_the_file() {
+    let env = Env::new("hidden-stuck");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "hello\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a hidden link whose old name is taken: it is neither a file nor a folder, so nothing can be done with it
+    let hidden = v.join(format!("{}1-2-0-Link.md", shale_fsio::CASE_PREFIX));
+    std::os::unix::fs::symlink("Note.md", &hidden).unwrap();
+    write(&v, "Link.md", "taken\n");
+    let Err(e) = sync(&env.git, &v, &opts, &TreeLock::default()) else { panic!("the sync must stop") };
+    assert!(e.contains(".shale-case-") && e.contains("hidden name"), "{e}");
+    assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "1", "nothing was committed");
+}
+
+// spec: SYNC-006, DATA-021, DATA-022
+#[cfg(unix)]
+#[test]
+fn data_021_an_unreadable_folder_stops_the_sync_only_when_git_tracks_files_below_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new("unreadable");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "hello\n");
+    write(&v, "tracked/a.md", "a\n");
+    let opts = Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
+    sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
+    // a `lost+found` that git knows nothing of: the sync goes on (git ignores what it cannot read only when it is no tracked folder)
+    let lost = v.join("lost+found");
+    fs::create_dir(&lost).unwrap();
+    fs::set_permissions(&lost, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&lost).is_ok() {
+        fs::set_permissions(&lost, fs::Permissions::from_mode(0o755)).unwrap();
+        return; // root reads everything
+    }
+    write(&v, "Note.md", "changed\n");
+    let r = sync(&env.git, &v, &opts, &TreeLock::default());
+    // a tracked folder that cannot be read stops it, with an error that names the folder
+    let tracked = v.join("tracked");
+    fs::set_permissions(&tracked, fs::Permissions::from_mode(0o000)).unwrap();
+    let stopped = sync(&env.git, &v, &opts, &TreeLock::default());
+    fs::set_permissions(&tracked, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&lost, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(r.is_ok(), "an untracked unreadable folder does not stop the sync: {:?}", r.err());
+    let Err(e) = stopped else { panic!("a tracked folder that cannot be read must stop the sync") };
+    assert!(e.contains("tracked") && e.contains("cannot be read"), "{e}");
+}
+
 // spec: SYNC-007
 #[test]
 fn two_vaults_sync_through_a_bare_remote() {

@@ -1,8 +1,9 @@
 //! EXT-141 (the tests of the add-on moved with its code), XWIKI-003 to XWIKI-006, XWIKI-041, XWIKI-063 to XWIKI-067, XWIKI-071, XWIKI-097 to XWIKI-099, EXT-133, EXT-137, EXT-138, EXT-142: the push of a plan against the
 //! pretend XWiki, through `sink::push` as the host calls it. Everything is counted from the host's record (requests, copies, notifications), never timed.
 
+use crate::client::Revision;
 use crate::fake_host::{hex, FakeHost, RUN, SERVER};
-use crate::push::State;
+use crate::push::{explained_by_us, State};
 use crate::sink::{check, push};
 use crate::status::{State as Mark, Status};
 use serde_json::json;
@@ -1207,7 +1208,7 @@ fn pushed_then_changed(tag: &str) -> World {
     w
 }
 
-// spec: XWIKI-003
+// spec: XWIKI-003, XWIKI-164
 #[test]
 fn xwiki_003_a_page_whose_new_versions_are_only_shales_own_uploads_is_not_refused_at_the_next_push() {
     let mut w = pushed_then_changed("xwiki-003-own");
@@ -1241,7 +1242,27 @@ fn xwiki_003_an_edit_of_a_colleague_between_the_upload_and_the_read_is_refused_a
     assert_eq!(count(&next, "refused"), 1, "{next:?}");
 }
 
-// spec: XWIKI-003, XWIKI-114
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_a_history_entry_that_does_not_parse_explains_nothing_and_is_never_left_out() {
+    let rev = |version: &str, modifier: &str| Revision { version: version.into(), modifier: modifier.into() };
+    let ours = [rev("1.1", "XWiki.me"), rev("2.1", "xwiki:XWiki.me")];
+    assert!(explained_by_us("1.1", Some(&ours[..]), 1, Some("XWiki.me")), "the opposite: only our own version above the known one");
+    // an entry that cannot be read could be an edit of another: before, it was dropped from the list and the rest explained the version
+    for odd in ["", "x.y", "3", "3.", ".4"] {
+        let history = [rev("1.1", "XWiki.me"), rev(odd, "XWiki.colleague"), rev("2.1", "XWiki.me")];
+        assert!(!explained_by_us("1.1", Some(&history[..]), 3, Some("XWiki.me")), "{odd:?}");
+    }
+    // more versions than Shale made operations are not explained, also when all of them name Shale's own user: the person edited the page in the browser
+    // with the same account, or the server makes more versions than one for an upload; the next push refuses the page, it never overwrites it
+    let one_more = [rev("1.1", "XWiki.me"), rev("2.1", "XWiki.me"), rev("2.2", "XWiki.me")];
+    assert!(!explained_by_us("1.1", Some(&one_more[..]), 1, Some("XWiki.me")) && explained_by_us("1.1", Some(&one_more[..]), 2, Some("XWiki.me")));
+    // versions are numbers: 1.10 is newer than 1.9, so a colleague's 1.10 is never overlooked
+    assert!(!explained_by_us("1.9", Some(&[rev("1.9", "XWiki.me"), rev("1.10", "XWiki.colleague")]), 1, Some("XWiki.me")));
+    assert!(!explained_by_us("1.1", None, 1, Some("XWiki.me")) && !explained_by_us("1.1", Some(&ours[..]), 1, None));
+}
+
+// spec: XWIKI-003, XWIKI-114, EXT-288
 #[test]
 fn xwiki_114_a_state_that_is_not_one_or_cannot_be_read_stops_the_push_and_nothing_is_renamed() {
     let mut w = world("xwiki-114-damaged-state");

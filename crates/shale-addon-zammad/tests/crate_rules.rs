@@ -33,7 +33,7 @@ fn ext_106_the_crate_depends_on_the_protocol_crate_and_external_crates_only() {
     let shale: Vec<&String> = deps.iter().filter(|d| d.as_str() == "shale" || d.starts_with("shale-")).collect();
     // the protocol crate and the pure domain helper crates of EXT-253 (BUILD-056), no other Shale crate
     // and the add-on SDK (EXT-250)
-    let allowed = ["shale-source-protocol", "shale-addon-sdk", "shale-tzrule", "shale-ical", "shale-dav", "shale-people"];
+    let allowed = ["shale-source-protocol", "shale-addon-sdk", "shale-fsio", "shale-tzrule", "shale-ical", "shale-dav", "shale-people"];
     assert!(shale.iter().all(|d| allowed.contains(&d.as_str())), "an add-on depends on no Shale crate but the protocol and the helper crates: {deps:?}");
     assert!(!deps.iter().any(|d| d.starts_with("shale-addon-") && d != "shale-addon-sdk"), "{deps:?}");
     // the binary is the helper of BUILD-054
@@ -206,7 +206,7 @@ fn zam_126_the_manifest_names_the_key_of_the_ticket_address_and_it_is_owned() {
 #[test]
 fn ext_106_the_hello_of_the_helper_lists_the_features_of_1_1_and_the_manifests_id_and_version() {
     let h = shale_addon_zammad::server::hello();
-    assert_eq!(h.features, feature::V1_1.map(String::from));
+    assert_eq!(h.features, feature::V1_1.iter().chain([&feature::SYNC_PENDING]).map(|f| f.to_string()).collect::<Vec<_>>(), "the features of 1.1 and `sync-pending` (EXT-289)");
     let e = h.extension.unwrap();
     assert_eq!((e.id.as_str(), e.version.as_str()), (manifest().id.as_str(), manifest().version.as_str()));
     // EXT-004: the hash of the manifest text, which the host compares with the manifest it read

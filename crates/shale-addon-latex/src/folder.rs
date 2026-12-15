@@ -6,6 +6,7 @@
 //! input folder with all its sub folders, and then its own trees, the order the host's compile had against a set.
 
 use crate::confine::SEARCH_PATH_SEP;
+use crate::unpack::copy_new;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -77,14 +78,6 @@ fn regular(dir: &Path, name: &str) -> Result<PathBuf, String> {
         Ok(_) => Err(format!("{name} is no plain file of the input folder")),
         Err(_) => Err(format!("{name} is not in the input folder")),
     }
-}
-
-/// Copy `from` to the new file `to` (never through an existing file).
-fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut source = std::fs::File::open(from)?;
-    let mut target = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
-    std::io::copy(&mut source, &mut target)?;
-    Ok(())
 }
 
 /// Make the scratch folder and put into it what TeX reads from its working directory: `main_tex` and the font files of the top level of the input

@@ -13,6 +13,7 @@
 //! in the queue for the next writer of the same vault and is dropped with the queue otherwise.
 
 use super::folders::AccountFolders;
+use super::ledger::{Key, Ledger};
 use super::propose::{Grant, Outcome};
 use crate::addons::layout_note::files::Fetch;
 use crate::addons::layout_note::find::Index;
@@ -71,6 +72,9 @@ pub struct Shared {
     scans: AtomicUsize,
     /// Counts the demands that the indexes be made again (a test stands in for a pause of [`INDEX_KEEP`]).
     expired: AtomicU64,
+    /// How often the writer found the vault's lock taken.
+    #[cfg(test)]
+    lock_waits: AtomicUsize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -149,6 +153,27 @@ impl Shared {
         self.scans.load(Ordering::SeqCst)
     }
 
+    /// The writer found the vault's lock taken (counted for the tests).
+    #[cfg(test)]
+    fn note_lock_wait(&self) {
+        let _q = lock(&self.q);
+        self.lock_waits.fetch_add(1, Ordering::SeqCst);
+        self.cv.notify_all();
+    }
+
+    /// Waits until the writer stands at the vault's lock (`true`) or has finished a note without it (`false`); it panics after `limit`.
+    #[cfg(test)]
+    pub fn wait_for_the_lock_or_a_note(&self, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        let mut q = lock(&self.q);
+        while self.lock_waits.load(Ordering::SeqCst) == 0 && q.done.is_empty() {
+            let left = end.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "the writer came neither to the lock nor to a note in {limit:?}");
+            q = self.cv.wait_timeout(q, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        q.done.is_empty()
+    }
+
     /// Waits until the writer has finished a note, or has nothing to write; a test helper (DEV-041), not a sleep: it panics after `limit`.
     #[cfg(test)]
     pub fn wait_for_progress(&self, limit: Duration) {
@@ -173,6 +198,8 @@ pub struct Snapshot {
     pub tree: TreeLock,
     /// Where the downloads of a note wait for the lock: outside the vault, next to the spool.
     pub scratch: PathBuf,
+    /// The proposals accepted and not written yet (EXT-289): a note that was written leaves it, a refused one stays.
+    pub ledger: Option<Arc<Ledger>>,
 }
 
 /// The thread that writes the layout notes of one add-on in one vault; dropping it stops the thread after the note it is writing.
@@ -245,6 +272,10 @@ fn run(shared: &Shared, snap: &Snapshot, epoch: u64) {
         }
         let id = p.id.clone();
         let finished = crate::jobs::catch(|| write_one(shared, snap, epoch, &grant, &mut indexes.by_family, &p)).unwrap_or_else(|why| Finished { outcome: Outcome::Refused { id, why }, text: None });
+        // the note is written (or was as it should be, or is frozen): its entry leaves the ledger; a refusal, whatever the reason, leaves it (EXT-289)
+        if let Some(ledger) = &snap.ledger {
+            ledger.settle(&Key::of(&p), matches!(finished.outcome, Outcome::Layout { .. } | Outcome::Written { .. }));
+        }
         let mut q = lock(&shared.q);
         q.done.push_back(finished);
         q.finished += 1;
@@ -304,6 +335,8 @@ fn hold_tree(shared: &Shared, tree: &TreeLock, epoch: u64) -> Result<TreeGuard, 
         if let Some(guard) = tree.try_hold() {
             return Ok(guard);
         }
+        #[cfg(test)]
+        shared.note_lock_wait();
         if lock(&shared.q).epoch != epoch {
             return Err("the vault was closed before the note was written: nothing was written".into());
         }

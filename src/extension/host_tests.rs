@@ -2,14 +2,14 @@
 //! a thread), and the Host over a real child process (the test binary started again as the helper).
 
 use super::check::{admit_features, check, check_build, check_hello, Checked, Incoming};
-use super::host::{slow_answer, Config, Host, Status, SLOW_ANSWER};
+use super::host::{for_negotiated, slow_answer, Config, Host, Status, SLOW_ANSWER};
 use super::launch::{work_dir, InProcessLauncher, Launcher, ProcessLauncher};
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{Id, Message, RpcError, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{Endpoint, PipeEndpoint};
 use shale_source_protocol::validate::MAX_TEXT;
-use shale_source_protocol::{methods, Changes, Envelope, ExtensionInfo, Family, Hello, Item, Notify, ProtocolVersion, SyncParams, TaskProgress, Urgency};
+use shale_source_protocol::{feature, methods, Changes, Envelope, ExtensionInfo, Family, Hello, Item, Negotiated, Notify, ProtocolVersion, SyncParams, TaskProgress, Urgency};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;
@@ -300,6 +300,21 @@ fn ext_002_an_extension_is_idle_only_when_quiet_and_not_busy() {
     assert!(!idle_expired(start, start + Duration::from_secs(59), false, &t));
     assert!(idle_expired(start, start + Duration::from_secs(60), false, &t));
     assert!(!idle_expired(start, start + Duration::from_secs(600), true, &t), "a request in flight or a long-lived connection");
+}
+
+// spec: EXT-289, EXT-004
+#[test]
+fn ext_289_the_pending_field_of_a_sync_goes_only_to_an_add_on_that_negotiated_sync_pending() {
+    let with = json!({"account": "a", "collection": "*", "pending": [{"id": "7"}], "vault": "v"});
+    let without = json!({"account": "a", "collection": "*", "vault": "v"});
+    let yes = Negotiated { version: ProtocolVersion::CURRENT, features: vec![feature::SYNC_CONFIRM.into(), feature::SYNC_PENDING.into()] };
+    let no = Negotiated { version: ProtocolVersion::CURRENT, features: vec![feature::SYNC_CONFIRM.into()] };
+    assert_eq!(for_negotiated(methods::SYNC, with.clone(), Some(&yes)), with, "an add-on that listed the feature is told");
+    assert_eq!(for_negotiated(methods::SYNC, with.clone(), Some(&no)), without, "an add-on that did not list it gets the call it always got");
+    assert_eq!(for_negotiated(methods::SYNC, with.clone(), None), without, "nor does one that has not agreed on anything");
+    assert_eq!(for_negotiated(methods::SYNC, without.clone(), Some(&no)), without);
+    assert_eq!(for_negotiated(methods::INVOKE, with.clone(), Some(&no)), with, "only the params of `sync` are looked at");
+    assert_eq!(for_negotiated(methods::SYNC, json!("not an object"), None), json!("not an object"));
 }
 
 // ---------------------------------------------------------------- EXT-001, EXT-002, EXT-005 over the in-process transport

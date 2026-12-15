@@ -358,6 +358,8 @@ impl ShaleApp {
             self.toast("That template is not shipped any more, so there is no original to restore");
             return;
         };
+        // what is open is saved, and the copy goes to the trash, under the tree lock (SYNC-013)
+        let Some(_tree) = self.hold_sync_tree() else { return };
         self.flush_dirty();
         let rel = tpl::copy_rel(id);
         match source.restore(&root, id) {

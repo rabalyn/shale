@@ -580,7 +580,7 @@ impl Service {
     fn read_blob(&self, blob: &BlobHandle) -> Result<Vec<u8>, String> {
         use sha2::{Digest, Sha256};
         blob.validate().map_err(|e| e.to_string())?;
-        let bytes = std::fs::read(self.spool().join(&blob.path)).map_err(|e| format!("the file of the spool could not be read: {e}"))?;
+        let bytes = shale_fsio::read(self.spool().join(&blob.path)).map_err(|e| format!("the file of the spool could not be read: {e}"))?;
         if bytes.len() as u64 != blob.size || crate::files::hex(&Sha256::digest(&bytes)) != blob.sha256 {
             return Err("the file of the spool is not the one that was named".to_string());
         }

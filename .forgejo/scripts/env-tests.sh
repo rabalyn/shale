@@ -15,7 +15,7 @@
 # `matrix-seed.env` it sourced), which the tool reads as its defaults, so it finds the same files as the tests (#975). Usage:
 #   env-tests.sh suites <base> <head>
 #       prints the suites the change from <base> to <head> needs, space separated (empty: none):
-#       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `src/vault.rs` and `tests/smb-env/` (NET-018),
+#       `smb_fuse_env` for `src/netshare_env_tests.rs`, `src/fsutil.rs`, `crates/shale-fsio/` (the atomic save code moved there, #1366), `src/vault.rs` and `tests/smb-env/` (NET-018),
 #       `addon_caldav::env_tests` (the CalDAV add-on and the calendar store over it, against Radicale in a podman stack, in process and as the real helper in the sandbox, EXT-198, EXT-199: the helper built first by `cargo build -p shale-addon-caldav`) for `src/calendar/`, `src/addon_caldav/`, `crates/shale-addon-caldav/` and `tests/caldav-env/`, `mail_env` for `src/mail*` and
 #       `tests/mail-env/`, `tex_env` for `src/pdf/tex`, `src/latex_engine.rs`, `crates/shale-addon-latex/`, `assets/tex/` and `tests/tex-env/`, `extension_env` for `extension/`, `scripts/extension-crx.mjs` and
 #       `tests/ext-env/` (the Playwright and geckodriver tests of the browser extension, CLIP-016 to CLIP-031 and CLIP-076, Chromium and Firefox, in the pinned image with no network:
@@ -364,7 +364,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/mail|tests/mail-env/)'; then out="$out mail_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|src/latex_engine|crates/shale-addon-latex/|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|crates/shale-fsio/|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-matrix/|src/extension/chat/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/addon_zammad/|src/addons/|crates/shale-addon-zammad/|tests/zammad-env/)'; then out="$out zammad::env_tests"; fi

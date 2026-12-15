@@ -38,7 +38,7 @@ pub fn settle_state(path: &Path) -> Result<Option<String>, String> {
         Ok(v) if v.is_object() => Ok(None),
         other => {
             let why = other.err().map_or_else(|| "it is not a JSON object".to_string(), |e| e.to_string());
-            let kept = crate::vault_state::broken_name(path);
+            let kept = crate::fsutil::broken_name(path);
             crate::fsutil::rename_noreplace(path, &kept).map_err(|e| unusable(format!("is damaged ({why}) and could not be set aside ({e})")))?;
             Ok(Some(format!("the state of the last push was damaged ({why}): it is kept as {}. Pages that exist in the wiki are refused until their version is taken in", kept.display())))
         }

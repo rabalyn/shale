@@ -117,7 +117,7 @@ const CURRENT: u64 = 1;
 
 /// A file of this module: read leniently (a missing or damaged file is the default, which is a seed).
 fn load<T: Default + DeserializeOwned>(path: &Path) -> T {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    shale_fsio::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
 /// `name.broken-<seconds since 1970>` next to the file (a number is added if that is taken).
@@ -138,7 +138,7 @@ fn broken_name(path: &Path) -> PathBuf {
 /// `<name>.broken-<seconds>` when `set_aside` (the next run starts without it), else it is left where it is; both are errors, so a run never goes on
 /// as if the file had been empty. The retired ids are not set aside: a run without them would fetch the tickets the retention deleted again (ZAM-047).
 pub fn check<T: DeserializeOwned>(path: &Path, set_aside: bool) -> Result<(), String> {
-    let bytes = match std::fs::read(path) {
+    let bytes = match shale_fsio::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(format!("{} cannot be read ({e}): it is left as it is and nothing was changed", path.display())),
@@ -148,11 +148,12 @@ pub fn check<T: DeserializeOwned>(path: &Path, set_aside: bool) -> Result<(), St
         return Err(format!("{} is damaged ({e}): it is left as it is, so that nothing the retention deleted comes back; restore it or move it away, then run again", path.display()));
     }
     let kept = broken_name(path);
-    std::fs::rename(path, &kept).map_err(|r| format!("{} is damaged ({e}) and could not be set aside ({r}): it is left as it is", path.display()))?;
+    shale_fsio::rename_noreplace(path, &kept).map_err(|r| format!("{} is damaged ({e}) and could not be set aside ({r}): it is left as it is", path.display()))?;
     Err(format!("{} was damaged ({e}): it is kept as {} and the next run starts without it", path.display(), kept.display()))
 }
 
-/// Written whole through a temporary file and renamed, so a stop never leaves half a file. A file that is there and cannot be read or does not parse is
+/// Written whole (a temporary file, synced, and renamed over the old one, by the file crate that the program uses too, DATA-004, #1366), so a stop or a
+/// full disk never leaves half a file and the old file stays when the write fails. A file that is there and cannot be read or does not parse is
 /// never replaced silently: see [`check`] (`set_aside`: false for the retired ids, which stay where they are).
 fn save<T: Serialize + DeserializeOwned>(path: &Path, value: &T, what: &str, set_aside: bool) -> Result<(), String> {
     let fail = |e: &dyn std::fmt::Display| format!("could not save {what} {}: {e}", path.display());
@@ -163,9 +164,7 @@ fn save<T: Serialize + DeserializeOwned>(path: &Path, value: &T, what: &str, set
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
     }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, bytes).map_err(|e| fail(&e))?;
-    std::fs::rename(&temp, path).map_err(|e| fail(&e))
+    shale_fsio::write_atomic(path, &bytes).map_err(|e| fail(&e))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -205,14 +204,27 @@ fn old_path_of(dir: &Path, account: &str, vault: &str) -> PathBuf {
 }
 
 /// The state file to use for a run: `path_of`, filled from a file of the first format of this account and vault when there is
-/// no file yet (the old one stays; it goes with the account, [`is_state_of`]).
-pub fn path_for_run(dir: &Path, account: &str, vault: &str) -> PathBuf {
+/// no file yet (the old one stays; it goes with the account, [`is_state_of`]). The old file is looked at first (#1394): one that cannot be
+/// read or does not parse is **not** taken for an empty state and nothing is written; the error says so and the old file is left as it is. A new
+/// file that cannot be looked at (a permission error is not "not there") stops the run in the same way.
+pub fn path_for_run(dir: &Path, account: &str, vault: &str) -> Result<PathBuf, String> {
     let new = path_of(dir, account, vault);
     let old = old_path_of(dir, account, vault);
-    if !new.exists() && old.is_file() {
-        let _ = save(&new, &load::<AccountState>(&old), "the sync state", true);
+    // (`exists()` is false on an error such as a refused permission: only "not found" means there is no file)
+    match std::fs::symlink_metadata(&new) {
+        Ok(_) => return Ok(new),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{} cannot be looked at ({e}): it is left as it is and nothing was changed", new.display())),
     }
-    new
+    match std::fs::metadata(&old) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(new),
+        Err(e) => return Err(format!("{} cannot be looked at ({e}): it is left as it is and nothing was changed", old.display())),
+    }
+    let bytes = shale_fsio::read(&old).map_err(|e| format!("{} cannot be read ({e}): it is left as it is and nothing was changed", old.display()))?;
+    let state: AccountState = serde_json::from_slice(&bytes).map_err(|e| format!("{} is damaged ({e}): it is left as it is and nothing was changed; restore it or move it away, then run again", old.display()))?;
+    save(&new, &state, "the sync state", true)?;
+    Ok(new)
 }
 
 /// Whether `file_name` is a state file of exactly this account, in any vault: `<account part>-<10 hex digits>.json`

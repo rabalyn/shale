@@ -1,7 +1,7 @@
 //! EXT-141 (the tests of the add-on moved with its code), XWIKI-010, XWIKI-012, XWIKI-013, XWIKI-020, XWIKI-047 to XWIKI-050, XWIKI-058, XWIKI-062 to XWIKI-066: the REST calls as `http/request`s of the host,
 //! against the pretend XWiki of `fake_host.rs`. What the helper sends is read from the host's record, never from a clock.
 
-use crate::client::{attachments_of, edit_right_of, pages_found, remote_of, Client, Kind, Put, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
+use crate::client::{attachments_of, edit_right_of, history_of, pages_found, remote_of, Client, Kind, Put, Target, EXPIRED, MAX_ATTACHMENT, MAX_PAGE, NOT_SIGNED_IN};
 use crate::config::{Config, Home, Login};
 use crate::fake_host::{FakeHost, SERVER, TOKEN};
 use crate::names::PageRef;
@@ -176,7 +176,7 @@ fn xwiki_063_an_attachment_is_deleted_with_a_delete_of_its_url_and_no_body_and_a
 // spec: XWIKI-064
 #[test]
 fn xwiki_064_the_attachments_of_a_page_are_listed_with_their_versions() {
-    let xml = "<attachments xmlns=\"http://www.xwiki.org\"><attachment><name>a.png</name><version>1.2</version></attachment><attachment><name>b.pdf</name><version>2.1</version></attachment><attachment><version>1.1</version></attachment></attachments>";
+    let xml = "<attachments><attachment><name>a.png</name><version>1.2</version></attachment><attachment><name>b.pdf</name><version>2.1</version></attachment><attachment><version>1.1</version></attachment></attachments>";
     let list = attachments_of(xml).unwrap();
     assert_eq!(list.iter().map(|a| (a.name.as_str(), a.version.as_str())).collect::<Vec<_>>(), [("a.png", "1.2"), ("b.pdf", "2.1")], "one without a name is left out");
     let (_d, mut h) = host("xwiki-client-list");
@@ -296,4 +296,15 @@ fn xwiki_143_an_upload_whose_download_differs_is_an_error_of_the_page() {
     h.xwiki.no_content.insert("pic.png".into());
     let e = c.verify_attachment(&mut h, &page(), "pic.png", 9, &sha).unwrap_err();
     assert!(e.kind == Kind::Page && e.message.contains("without its content") && e.message.contains("404"), "{}", e.message);
+}
+
+// spec: XWIKI-003, XWIKI-164, EXT-289
+#[test]
+fn xwiki_003_a_history_entry_without_a_version_is_kept_with_an_empty_one_and_explains_nothing() {
+    let xml = "<history><historySummary><version>1.1</version><modifier>XWiki.me</modifier></historySummary><historySummary><modifier>XWiki.colleague</modifier></historySummary><historySummary><version>2.1</version><modifier>XWiki.me</modifier></historySummary></history>";
+    let list = history_of(xml).unwrap();
+    assert_eq!(list.len(), 3, "{list:?}");
+    assert_eq!((list[1].version.as_str(), list[1].modifier.as_str()), ("", "XWiki.colleague"));
+    assert!(!crate::push::explained_by_us("1.1", Some(&list[..]), 3, Some("XWiki.me")), "the entry that could be an edit of another explains nothing");
+    assert!(crate::push::explained_by_us("1.1", Some(&[list[0].clone(), list[2].clone()][..]), 1, Some("XWiki.me")), "the opposite: without it, our own version is explained");
 }

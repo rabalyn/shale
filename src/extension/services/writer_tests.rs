@@ -319,7 +319,7 @@ fn changed_with_file(id: u64, body: &str) -> Value {
     json!({"account": "Work", "id": id.to_string(), "layout": p})
 }
 
-// spec: EXT-097, SYNC-013, EXT-118
+// spec: EXT-097, SYNC-013, EXT-118, EXT-287
 #[test]
 fn ext_097_an_edit_made_while_the_files_download_is_merged_and_not_overwritten_and_no_lock_is_held_during_the_download() {
     let (mut v, dir) = vault("fetch-edit");
@@ -351,6 +351,7 @@ fn sync_013_a_held_lock_means_no_note_is_written_and_it_is_written_when_the_lock
     propose.pump(&mut v, "addons");
     assert!(gate.entered(1, LIMIT), "the download runs without the lock");
     gate.release(1);
+    assert!(propose.wait_for_the_lock_or_a_note(LIMIT), "the writer waits for the lock that is held elsewhere");
     assert!(!dir.join("addons").exists(), "nothing is written while the lock is held");
     drop(held);
     let (out, _) = frames(&propose, &mut v);
@@ -404,7 +405,7 @@ fn ext_057_a_whole_note_the_person_edited_is_kept_as_a_copy_before_it_is_replace
     assert_eq!(std::fs::read_to_string(copy.path()).unwrap(), typed);
 }
 
-// spec: ADDON-028, ADDON-023
+// spec: ADDON-028, ADDON-023, ADDON-040
 #[test]
 fn addon_028_proposals_wait_while_the_source_folders_move_and_are_written_when_that_is_over() {
     let (mut v, dir) = vault("paused");

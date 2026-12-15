@@ -132,7 +132,7 @@ pub fn peek(root: &Path) -> Peek {
 }
 
 /// Read the list for a run. A list that cannot be read is an error that stops the run and leaves the file as it is; a damaged one is set aside as
-/// `<file>.broken-<date>` (`vault_state::broken_name`) and the run goes on with the lines that could be read; when it cannot be set aside the run stops.
+/// `<file>.broken-<date>` ([`crate::fsutil::set_aside`]) and the run goes on with the lines that could be read; when it cannot be set aside the run stops.
 pub fn load(root: &Path) -> Result<Loaded, String> {
     let seen = peek(root);
     if let Some(why) = seen.unreadable {
@@ -144,8 +144,7 @@ pub fn load(root: &Path) -> Result<Loaded, String> {
     let file = path(root);
     let stopped = |why: String| format!("The list of open links of the move is damaged and could not be set aside ({why}): it is kept as it is and nothing is moved.");
     crate::device_local::write_path(root, &file).map_err(|e| stopped(e.to_string()))?;
-    let kept = crate::vault_state::broken_name(&file);
-    crate::fsutil::rename_noreplace(&file, &kept).map_err(|e| stopped(e.to_string()))?;
+    let kept = crate::fsutil::set_aside(&file).map_err(|e| stopped(e.to_string()))?;
     // the lines that could be read go back at once: a stop before the end of the run must not lose them
     if !seen.entries.is_empty() {
         write(root, &seen.entries).map_err(|e| format!("The list of open links of the move was damaged and is kept as {}, but the entries that could be read could not be written back ({e}): nothing is moved.", kept.display()))?;

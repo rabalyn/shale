@@ -281,7 +281,7 @@ fn ext_115_a_family_whose_folder_is_refused_is_not_matched_and_the_person_is_tol
     assert!(r.contact().contains(LINKED), "the other family is matched as before");
 }
 
-// spec: ADDON-020, EXT-115
+// spec: ADDON-020, EXT-115, ADDON-041
 #[test]
 fn addon_020_no_matching_starts_while_the_source_folders_wait_for_the_answer_and_the_due_one_runs_afterwards() {
     let mut r = Rig::new("contacts-service-paused");

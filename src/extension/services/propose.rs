@@ -25,6 +25,7 @@
 //! note that names another (a link, EXT-113) finds it when it was proposed first.
 
 use super::folders::AccountFolders;
+use super::ledger::{Key, Ledger};
 use super::writer::{Finished, LayoutSupport, Shared, Snapshot, Writer};
 use crate::addons::layout;
 use crate::addons::layout_note::files::Fetch;
@@ -152,6 +153,8 @@ pub struct Propose {
     scratch: Mutex<PathBuf>,
     /// The queue of the writer (EXT-118); it stays with the proposals while the writer thread is stopped and started again.
     shared: Arc<Shared>,
+    /// The proposals accepted and not written yet, on this computer (EXT-289, #1390); none in a test that does not look at it.
+    ledger: Mutex<Option<Arc<Ledger>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -203,6 +206,7 @@ impl Propose {
             tree: Mutex::new(TreeLock::default()),
             scratch: Mutex::new(std::env::temp_dir().join("shale-addon-scratch")),
             shared: Arc::new(Shared::default()),
+            ledger: Mutex::new(None),
         }))
     }
 
@@ -242,6 +246,17 @@ impl Propose {
         *lock(&self.tree) = tree;
     }
 
+    /// The ledger of the proposals accepted and not written yet (EXT-289): every proposal is recorded in it before `vault/propose` is answered, and
+    /// goes from it when its note was written. The app sets it before the first proposal; until then none is kept.
+    pub fn set_ledger(&self, ledger: Arc<Ledger>) {
+        *lock(&self.ledger) = Some(ledger);
+    }
+
+    /// The ledger, when there is one.
+    pub fn ledger(&self) -> Option<Arc<Ledger>> {
+        lock(&self.ledger).clone()
+    }
+
     /// The folder outside the vault for the downloads of the notes (next to the spool); until the app tells it, one in the system's temporary folder.
     pub fn set_scratch(&self, scratch: PathBuf) {
         *lock(&self.scratch) = scratch;
@@ -268,10 +283,15 @@ impl Propose {
         if let Some(free) = p.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
             check_relative(free).map_err(|r| invalid(format!("vault.folder: {r}")))?;
         }
-        let mut state = lock(&self.state);
-        if state.incoming.len() + state.held.len() + self.shared.outstanding() >= MAX_QUEUE {
+        if self.waiting() >= MAX_QUEUE {
             return Err(RpcError::new(INTERNAL_ERROR, "too many proposals wait to be written"));
         }
+        // the proposal is on disk before it is answered (EXT-289): when it cannot be recorded it is refused, with the reason in words, and the
+        // add-on keeps its sync point where it was; this is done outside the queue's lock, so the window never waits for the disk
+        if let Some(ledger) = self.ledger() {
+            ledger.accept(&Key::of(&p)).map_err(|why| RpcError::new(INTERNAL_ERROR, why))?;
+        }
+        let mut state = lock(&self.state);
         let status = if !state.grant.folders.is_empty() { ProposeStatus::Queued } else { ProposeStatus::Waiting };
         state.incoming.push_back(p);
         Ok(VaultProposed { status, conflicts: 0, files_skipped: 0 })
@@ -446,7 +466,15 @@ impl Propose {
             // the writer starts with the first proposal handed over, and again after the vault was closed and opened (EXT-118)
             let mut s = lock(&self.state);
             if s.writer.is_none() && self.shared.has_work() {
-                let snapshot = Snapshot { root: vault.root.clone(), addons_folder: addons_folder.to_string(), folders: Arc::clone(&self.folders), layout: self.layout.clone(), tree: self.tree(), scratch: lock(&self.scratch).clone() };
+                let snapshot = Snapshot {
+                    root: vault.root.clone(),
+                    addons_folder: addons_folder.to_string(),
+                    folders: Arc::clone(&self.folders),
+                    layout: self.layout.clone(),
+                    tree: self.tree(),
+                    scratch: lock(&self.scratch).clone(),
+                    ledger: self.ledger(),
+                };
                 s.writer = Some(Writer::start(&self.shared, snapshot));
             }
         }
@@ -473,6 +501,13 @@ impl Propose {
         s.wrote |= outcomes.iter().any(|o| !matches!(o, Outcome::Refused { .. }));
         let idle = s.incoming.iter().all(|p| self.target(addons_folder, p).is_some_and(|f| !grant.covers(&f))) && self.shared.outstanding() == 0;
         let batch_done = idle && std::mem::take(&mut s.wrote);
+        drop(s);
+        // nothing waits: the ledger's dead lines are written away (EXT-289)
+        if idle {
+            if let Some(ledger) = self.ledger() {
+                ledger.compact();
+            }
+        }
         Pumped { outcomes, batch_done, idle }
     }
 
@@ -501,6 +536,12 @@ impl Propose {
         self.shared.wait_for_progress(limit);
     }
 
+    /// Waits until the writer stands at the vault's lock (`true`) or has finished a note without it (`false`); tests only.
+    #[cfg(test)]
+    pub fn wait_for_the_lock_or_a_note(&self, limit: Duration) -> bool {
+        self.shared.wait_for_the_lock_or_a_note(limit)
+    }
+
     /// The writer makes its indexes again for the next note, as after a pause (a test of EXT-118).
     #[cfg(test)]
     pub fn expire_indexes(&self) {
@@ -517,13 +558,18 @@ impl Propose {
     fn write_whole(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, tree: &TreeGuard) -> Outcome {
         let key = format!("{}\u{1f}{}", p.account, p.id);
         let known = lock(&self.state).written.get(&key).cloned();
-        match self.write(vault, addons_folder, grant, p, known, tree) {
+        let outcome = match self.write(vault, addons_folder, grant, p, known, tree) {
             Ok((path, replaced, left)) => {
                 lock(&self.state).written.insert(key, (path.clone(), left));
                 Outcome::Written { id: p.id.clone(), path, replaced }
             }
             Err(why) => Outcome::Refused { id: p.id.clone(), why },
+        };
+        // a written note leaves the ledger; a refused one stays in it (EXT-289)
+        if let Some(ledger) = self.ledger() {
+            ledger.settle(&Key::of(p), matches!(outcome, Outcome::Written { .. }));
         }
+        outcome
     }
 
     fn write(&self, vault: &mut Vault, addons_folder: &str, grant: &Grant, p: &VaultPropose, known: Option<(PathBuf, String)>, _tree: &TreeGuard) -> Result<(PathBuf, bool, String), String> {

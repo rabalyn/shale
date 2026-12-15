@@ -1,0 +1,2018 @@
+//! The one implementation of the safe file functions, for the program and for the add-ons (DATA-004, DATA-010, #1366).
+//!
+//! "We never lose or corrupt data" (ADR-0003): a crash, a full disk or a second writer must never leave a half-written file.
+//! Every write of a file of the person goes through these functions, in `shale` (through its module `fsutil`, which
+//! re-exports them) and in every add-on helper (which depends on this crate): the safe behaviour is written, and tested,
+//! exactly once. A test of `shale` (`fsutil::guard_tests`) fails when any other source file calls `fs::write`,
+//! `File::create`, `File::open`, `OpenOptions`, `fs::copy`, `fs::read`, `fs::read_to_string` or `fs::rename`.
+//!
+//! - [`write_atomic`] replaces a file in one step: the new content is written to a temporary file in the same folder,
+//!   synced to disk and renamed over the original. Readers see the old or the new file, never a mix. On any error the
+//!   original is untouched and the temporary file is removed.
+//! - [`create_new`] and [`copy_new`] create a file but never overwrite an existing one.
+//! - [`rename_noreplace`] moves a file or folder but never replaces the target.
+//! - [`read`] and [`read_to_string`] return errors that name the file; nothing is silently empty.
+//!
+//! The crate has no dependency on another Shale crate (a guard test checks it), and uses no other external crate than
+//! `libc` and `windows-sys`, which the program uses too. A helper that the sandbox confines to its folder can use it: the
+//! sync of the folder that follows a rename is best effort.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(windows)]
+pub mod winacl;
+
+/// The fault hook of the tests (#1398): in a test build of this crate and with the feature `fault-injection`, never in a release build.
+#[cfg(any(test, feature = "fault-injection"))]
+pub mod fault;
+
+/// A step where the tests can make something fail or stop (`fault::Step`): an `io::Result<()>`, always `Ok` in a build without the hook.
+#[cfg(any(test, feature = "fault-injection"))]
+macro_rules! hit {
+    ($step:ident) => {
+        fault::hit(fault::Step::$step)
+    };
+}
+#[cfg(not(any(test, feature = "fault-injection")))]
+macro_rules! hit {
+    ($step:ident) => {
+        Ok::<(), io::Error>(())
+    };
+}
+
+/// Remove a file that is no longer wanted (a temporary file). Not after a simulated crash: a dead process cleans up nothing.
+fn cleanup_remove(p: &Path) {
+    if !simulated_crash() {
+        let _ = fs::remove_file(p);
+    }
+}
+
+/// Whether the tests made the process "crash" (`fault::Fault::Crash`): cleanup and undoing do nothing then.
+#[cfg(any(test, feature = "fault-injection"))]
+fn simulated_crash() -> bool {
+    fault::crashed()
+}
+#[cfg(not(any(test, feature = "fault-injection")))]
+fn simulated_crash() -> bool {
+    false
+}
+
+/// Permission bits of a new file before the umask is applied (what `fs::write` uses).
+#[cfg(unix)]
+const DEFAULT_MODE: u32 = 0o666;
+/// Permission bits of a private file (settings, secrets): the owner only.
+#[cfg(unix)]
+pub const PRIVATE_MODE: u32 = 0o600;
+
+/// How new files get their permissions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Perms {
+    /// A file that exists keeps its permissions; a new one gets the usual default.
+    Normal,
+    /// The file is owner-only, whatever it was before.
+    Private,
+}
+
+/// Replace `path` with `bytes` in one step (see the module comment). Makes no folders.
+/// An existing file keeps its permissions; a new one gets the default for new files. A link at
+/// `path` is an error that names the file, never followed (SEC-047); a file that is meant to be a
+/// link, one of Shale's own files outside a vault, is written with [`write_atomic_follow`].
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    refuse_link_at(path)?;
+    write_atomic_with(path, Perms::Normal, false, |f| f.write_all(bytes))
+}
+
+/// [`write_atomic`] for a file of Shale's own outside any vault (settings, caches, the autostart
+/// entry, `known_hosts`), which a person may keep as a link (a dotfile manager does): a link at
+/// `path` is followed, and the write goes to what it points at. Never for a path inside a vault.
+pub fn write_atomic_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_with(path, Perms::Normal, true, |f| f.write_all(bytes))
+}
+
+/// A file that is marked read-only (Windows: the attribute; Linux and macOS: no write bit at all) is not replaced, on any system the same
+/// (DATA-024, #1398): a rename over it would drop the mark without a word on Linux and macOS and fail on Windows. The person has marked
+/// it so on purpose; the error says what to do, so the window can show it.
+fn refuse_read_only(path: &Path, existing: Option<&fs::Permissions>) -> io::Result<()> {
+    match existing {
+        Some(p) if p.readonly() => Err(named(path, io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only; Shale does not replace it. Remove the read-only mark first, or save under another name"))),
+        _ => Ok(()),
+    }
+}
+
+/// An error naming `path` when it is a link (a symbolic link, on Windows also a junction).
+pub fn refuse_link_at(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if is_link(&m) => Err(named(path, io::Error::new(io::ErrorKind::PermissionDenied, "a link: Shale does not write through links in a vault"))),
+        _ => Ok(()),
+    }
+}
+
+/// [`write_atomic`] for a file inside the vault `root` (SEC-056): a link at `path`, or in a folder
+/// of it below `root`, is an error (`ensure_no_links`) and is never followed. Should a link appear
+/// at `path` after the check, the write replaces the link itself and writes nothing into what it
+/// pointed at.
+pub fn write_atomic_in(root: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    ensure_no_links(root, path)?;
+    write_atomic_with(path, Perms::Normal, false, |f| f.write_all(bytes))
+}
+
+/// Like [`write_atomic`], for files only the owner may read (settings, tokens): the file is
+/// created with mode 0600, so it is never readable by others, not even for a moment.
+pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic_with(path, Perms::Private, true, |f| f.write_all(bytes))
+}
+
+/// Create `path` with `bytes`; fails with `AlreadyExists` if something is there already.
+/// The file appears complete or not at all, and an existing file is never clobbered.
+pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_new_with(path, Perms::Normal, true, None, |f| f.write_all(bytes))
+}
+
+/// [`create_new`] for a file of a run's own scratch or output folder (the folder of a compile, an import or a spool: it belongs to one run and
+/// is thrown away or taken whole when the run ends). The file still appears complete or not at all and never replaces one, but it is not
+/// synced to disk, which would cost a flush for every file of a run that is simply started again when it is interrupted. Never for a file of
+/// the person.
+pub fn create_new_scratch(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_new_with(path, Perms::Normal, false, None, |f| f.write_all(bytes))
+}
+
+/// [`create_new_scratch`] for content that is made while it is written (a copy that is hashed on the way): `fill` writes it into the
+/// temporary file, and an error of `fill` leaves no file. The error names `path`.
+pub fn create_new_scratch_with(path: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    create_new_with(path, Perms::Normal, false, None, fill)
+}
+
+/// [`create_new`] for a file only the owner may read (mode 0600, SEC-048): saved chats, for one.
+pub fn create_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_new_with(path, Perms::Private, true, None, |f| f.write_all(bytes))
+}
+
+/// Copy the file `src` to `dest`, which must not exist (`AlreadyExists` otherwise). Atomic like
+/// [`create_new`]; the copy keeps the read and execute bits of the original, but never a setuid,
+/// setgid or sticky bit, nor write access for group and others, and never more than the umask
+/// allowed for a new file (SEC-049).
+pub fn copy_new(src: &Path, dest: &Path) -> io::Result<()> {
+    copy_new_with(src, dest, true)
+}
+
+/// [`copy_new`] for a file of a run's own scratch or output folder, not synced to disk (see [`create_new_scratch`]).
+pub fn copy_new_scratch(src: &Path, dest: &Path) -> io::Result<()> {
+    copy_new_with(src, dest, false)
+}
+
+fn copy_new_with(src: &Path, dest: &Path, durable: bool) -> io::Result<()> {
+    let mut from = File::open(src).map_err(|e| named(src, e))?;
+    // the mode of the copy is known before a byte is written: the temporary file is owner-only and gets it when it is complete, so a copy
+    // of a private file is never readable by others, not even for a moment (#1398)
+    #[cfg(unix)]
+    let keep = {
+        use std::os::unix::fs::PermissionsExt;
+        let src_mode = from.metadata().map_err(|e| named(src, e))?.permissions().mode();
+        Some(fs::Permissions::from_mode(copied_mode(src_mode, new_file_mode(dir_of(dest)))))
+    };
+    #[cfg(not(unix))]
+    let keep: Option<fs::Permissions> = None;
+    create_new_with(dest, Perms::Normal, durable, keep.as_ref(), |f| io::copy(&mut from, f).map(|_| ()))
+}
+
+/// The mode of a copy: the owner, group and other bits of `src`, without setuid, setgid, sticky and
+/// the write bits of group and others, and only what the freshly made file (`made`, which the umask
+/// shaped: `0666 & !umask`) allows; the execute bits are kept for the classes that may read it.
+#[cfg(unix)]
+fn copied_mode(src: u32, made: u32) -> u32 {
+    let mut mode = src & 0o755;
+    for shift in [3, 0] {
+        // the umask took the read bit of this class from a new file: it gets no access at all
+        if made >> shift & 0o4 == 0 {
+            mode &= !(0o7 << shift);
+        }
+    }
+    mode
+}
+
+/// Refuse a link in the way of a write: an error when `path` or any folder of it below `root` is a
+/// symbolic link (or, on Windows, a junction or other reparse point), so that a write cannot leave
+/// the vault through a link another program, or a synced folder, put there (SEC-047). Components
+/// that do not exist yet are fine (they are made by the caller, as plain folders); `root` itself and
+/// what is above it are not looked at. `path` must be below `root`, else it is refused.
+pub fn ensure_no_links(root: &Path, path: &Path) -> io::Result<()> {
+    let rest = path.strip_prefix(root).map_err(|_| named(path, io::Error::new(io::ErrorKind::InvalidInput, "outside the folder")))?;
+    let mut cur = root.to_path_buf();
+    for c in rest.components() {
+        cur.push(c);
+        match fs::symlink_metadata(&cur) {
+            Ok(m) if is_link(&m) => return Err(named(&cur, io::Error::new(io::ErrorKind::PermissionDenied, "a link: Shale does not write through links in a vault"))),
+            Ok(_) => {}
+            // nothing here yet: nothing below can be a link either
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+/// Is this a symbolic link, or on Windows a junction or any reparse point?
+pub fn is_link(m: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        m.file_type().is_symlink() || m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    m.file_type().is_symlink()
+}
+
+/// Open a file for reading. On Windows a file that is being replaced at that moment (by an
+/// atomic save of another program, or of Shale) is "access denied" for a few milliseconds, so
+/// that error is tried again for a moment before it counts (DATA-013).
+fn open_retrying(path: &Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        let mut tries = 0;
+        loop {
+            match File::open(path) {
+                Err(e) if tries < 40 && e.kind() == io::ErrorKind::PermissionDenied => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                r => return r,
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    File::open(path)
+}
+
+/// Read a whole file. The error says which file could not be read.
+pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    let path = path.as_ref();
+    let mut buf = Vec::new();
+    open_retrying(path).and_then(|mut f| f.read_to_end(&mut buf)).map_err(|e| named(path, e))?;
+    Ok(buf)
+}
+
+/// Read a whole file as UTF-8 text. The error says which file, and a file that is not valid
+/// UTF-8 is an `InvalidData` error, never a lossy or empty string.
+pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
+    let path = path.as_ref();
+    let bytes = read(path)?;
+    String::from_utf8(bytes).map_err(|_| named(path, io::Error::new(io::ErrorKind::InvalidData, "not valid UTF-8 text")))
+}
+
+/// Read a small text file: `None` when it cannot be read, is not valid UTF-8 text or is `limit`
+/// bytes or more (a file that big is not read whole into memory).
+pub fn read_small_to_string(path: impl AsRef<Path>, limit: usize) -> Option<String> {
+    String::from_utf8(read_small(path, limit)?).ok()
+}
+
+/// Read a small file whole: `None` when it cannot be read or is `limit` bytes or more.
+pub fn read_small(path: impl AsRef<Path>, limit: usize) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    open_retrying(path.as_ref()).ok()?.take(limit as u64).read_to_end(&mut buf).ok()?;
+    (buf.len() < limit).then_some(buf)
+}
+
+/// Open a file for reading (for files too big or too odd to read whole, such as mailboxes).
+/// The error says which file could not be opened. (The Thunderbird lookup of dropped messages
+/// and the sound decoder use it.)
+pub fn open_read(path: impl AsRef<Path>) -> io::Result<File> {
+    let path = path.as_ref();
+    open_retrying(path).map_err(|e| named(path, e))
+}
+
+/// Open a file to add lines at its end; it is made when missing. What is there is never changed.
+pub fn open_append(path: &Path) -> io::Result<File> {
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
+/// Flush a file this program did not write itself (a copy another library made, such as a
+/// database backup) to disk. The error says which file.
+pub fn sync_file(path: &Path) -> io::Result<()> {
+    // Windows' FlushFileBuffers wants write access to the file; elsewhere a read-only open is enough
+    let mut o = OpenOptions::new();
+    o.read(true);
+    #[cfg(windows)]
+    o.write(true);
+    o.open(path).and_then(|f| f.sync_all()).map_err(|e| named(path, e))
+}
+
+/// Move a file or folder to `to`, which must not exist (`AlreadyExists` otherwise). Unlike a
+/// plain rename this can never replace something at the target, even if it appeared a moment
+/// ago. Where the file system can't promise that, it falls back to checking first. A rename that
+/// only changes the letter case of the name on a file system that ignores it (macOS, Windows:
+/// `to` "exists" because it is `from` itself) goes through a temporary name (DATA-013).
+pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    if is_case_only_rename(from, to) {
+        return rename_through_temp_name(from, to);
+    }
+    rename_noreplace_once(from, to)
+}
+
+fn rename_noreplace_once(from: &Path, to: &Path) -> io::Result<()> {
+    hit!(Rename)?;
+    match renameat2_noreplace(from, to) {
+        Some(r) => r,
+        None => rename_noreplace_fallback(from, to),
+    }
+}
+
+/// Whether `to` is `from` itself in another letter case on a file system that ignores letter case
+/// (macOS, Windows): the same folder, names that differ only in letter case, `to` is found, and
+/// the folder lists `from` by its own spelling but nothing spelled like `to`. On a file system
+/// that tells `plan.md` from `Plan.md` this is never true: a `to` that is found is listed.
+pub fn is_case_only_rename(from: &Path, to: &Path) -> bool {
+    let (Some(dir), Some(a), Some(b)) = (from.parent(), from.file_name(), to.file_name()) else { return false };
+    if to.parent() != Some(dir) || !differs_only_in_case(&a.to_string_lossy(), &b.to_string_lossy()) || fs::symlink_metadata(to).is_err() {
+        return false;
+    }
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let Ok(entries) = fs::read_dir(dir) else { return false };
+    let listed: Vec<std::ffi::OsString> = entries.flatten().map(|e| e.file_name()).collect();
+    listed.iter().any(|n| n == a) && !listed.iter().any(|n| n == b)
+}
+
+/// Two names that are not the same but equal when letter case is ignored.
+fn differs_only_in_case(a: &str, b: &str) -> bool {
+    a != b && a.to_lowercase() == b.to_lowercase()
+}
+
+/// The start of the name of a temporary file of a save (`<prefix><pid>-<n>-<nanos>`): the sweep of old temporary files removes what a crash
+/// left under it after a day (NET-016). It holds nothing the person has not got elsewhere.
+pub const TMP_PREFIX: &str = ".shale-tmp-";
+
+/// The start of the name a file or folder has for a moment during a rename that only changes the letter case (`<prefix><pid>-<n>-<unix
+/// seconds>-<its old name>`). The old name is part of the name, so that a later run can give it back ([`recover_interrupted_renames`]), the
+/// time says how old it is, and it is no `.shale-tmp-` name, so the sweep of old temporary files never deletes it: it is the person's note
+/// (#1398, DATA-013).
+pub const CASE_PREFIX: &str = ".shale-case-";
+
+/// The globs of every hidden name that this crate makes for a moment (`.shale-tmp-*`, `.shale-swap-*`, `.shale-case-*`): **the one list**
+/// that a snapshot, a sync, a backup, an export and the watcher use to leave them out. (A stranded `.shale-case-*` or `.shale-swap-*` file
+/// is given back or settled before anything is committed, so leaving it out never makes a note look deleted: `git::settle_hidden_names`.)
+pub const HIDDEN_GLOBS: [&str; 3] = [".shale-tmp-*", ".shale-swap-*", ".shale-case-*"];
+
+/// Whether this file name is one of the hidden names of [`HIDDEN_GLOBS`].
+pub fn is_hidden_name(name: &str) -> bool {
+    [TMP_PREFIX, SWAP_PREFIX, CASE_PREFIX].iter().any(|p| name.starts_with(p))
+}
+
+/// How old a stranded name has to be before a later run touches it: another Shale (on a shared or synced folder) may be in the middle of
+/// the very rename or save right now, which takes milliseconds, not minutes.
+pub const STRANDED_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Whether this system and this folder can exchange two files in one step (the tests of the exchange only mean something where it can).
+#[cfg(any(test, feature = "fault-injection"))]
+pub fn exchange_supported(dir: &Path) -> bool {
+    let probe = |n: &str| dir.join(format!("{TMP_PREFIX}probe-{}-{}-{n}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let (a, b) = (probe("a"), probe("b"));
+    let ok = fs::write(&a, b"a").is_ok() && fs::write(&b, b"b").is_ok() && matches!(exchange_files(&a, &b), Some(Ok(_)));
+    let _ = fs::remove_file(&a);
+    let _ = fs::remove_file(&b);
+    ok
+}
+
+/// Seconds since 1970.
+fn unix_secs(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The longest name (in bytes) the temporary name of a case-only rename may have: the limit of most file systems is 255.
+const MAX_NAME_BYTES: usize = 250;
+
+/// `from` → a free name that holds its old name ([`CASE_PREFIX`]) → `to`. If the second step fails the first is undone; if the process dies
+/// in between, a later run does it ([`recover_interrupted_renames`]).
+fn rename_through_temp_name(from: &Path, to: &Path) -> io::Result<()> {
+    let dir = from.parent().unwrap_or(Path::new(""));
+    let old = from.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let secs = unix_secs(std::time::SystemTime::now());
+    let tmp = (0..100)
+        .map(|_| {
+            let mut name = std::ffi::OsString::from(format!("{CASE_PREFIX}{}-{}-{secs}-", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            name.push(old);
+            dir.join(name)
+        })
+        .find(|t| fs::symlink_metadata(t).is_err())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))?;
+    if tmp.file_name().is_some_and(|n| n.len() > MAX_NAME_BYTES) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the name is too long to change its letter case in two steps"));
+    }
+    rename_noreplace_once(from, &tmp)?;
+    rename_noreplace_once(&tmp, to).inspect_err(|_| {
+        if !simulated_crash() {
+            let _ = rename_noreplace_once(&tmp, from);
+        }
+    })
+}
+
+/// What a case-only rename left: `rest` is the name without [`CASE_PREFIX`], `<pid>-<n>-<secs>-<name>`; the seconds and the old name.
+fn parse_case(rest: &str) -> Option<(u64, &str)> {
+    let mut parts = rest.splitn(4, '-');
+    let (pid, n, secs, name) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    (pid.parse::<u32>().is_ok() && n.parse::<u64>().is_ok() && !name.is_empty()).then_some((secs.parse::<u64>().ok()?, name))
+}
+
+/// Whether a hidden name made at second `secs` is too young for a later run to touch it: another Shale (on a shared folder) may be in the
+/// middle of the very rename or save. A time in the future counts as young only up to `min_age` (a clock that is a little ahead); further
+/// ahead (a clock that was set back, another device's clock) the name is stranded like any old one, or it would be "running" for as long as
+/// the clock stays behind.
+fn is_young(secs: u64, now: u64, min_age: u64) -> bool {
+    if secs > now {
+        secs - now <= min_age
+    } else {
+        now - secs < min_age
+    }
+}
+
+/// A hidden name that a rename left, whose old name is taken.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    /// the file or folder, under its hidden name
+    pub hidden: PathBuf,
+    /// the name it had, which something else has now
+    pub wanted: PathBuf,
+}
+
+/// What the recovery of renames found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recovered {
+    /// files and folders that got their old name back
+    pub given_back: usize,
+    /// names that are too young (a rename of another program may be running right now) and were left alone
+    pub running: usize,
+    /// old enough, but the old name is taken by something else: the caller decides (a conflict copy, or the same bytes)
+    pub taken: Vec<Taken>,
+    /// old enough and could not be given back for another reason (no permission, a read-only folder): a sync that leaves it out would see a
+    /// note as deleted, so it always stops it
+    pub stuck: Vec<PathBuf>,
+    /// folders that could not be read: a name may be hidden there. Never "nothing found"; whether it matters is the caller's to decide (a
+    /// `lost+found` that git knows nothing of does not)
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// Finish what a crash left of a rename that only changed the letter case: a file or folder that still has the temporary name of
+/// [`CASE_PREFIX`] and is at least `min_age` old (by the time in its name, [`is_young`]) gets its old name back when that name is free.
+/// Nothing is ever deleted: a name that cannot be given back is reported, in [`Recovered::taken`] or [`Recovered::stuck`]. Looks in `root` and
+/// below, except `.git`. A sync that is about to commit must stop while `running` or `stuck` is not empty.
+pub fn recover_interrupted_renames(root: &Path, now: std::time::SystemTime, min_age: std::time::Duration) -> Recovered {
+    let mut out = Recovered::default();
+    recover_in(root, unix_secs(now), min_age.as_secs(), &mut out);
+    out
+}
+
+fn recover_in(dir: &Path, now: u64, min_age: u64, out: &mut Recovered) {
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+        Err(_) => {
+            out.unreadable.push(dir.to_path_buf());
+            return;
+        }
+    };
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Some((secs, old)) = name.strip_prefix(CASE_PREFIX).and_then(parse_case) {
+            if is_young(secs, now, min_age) {
+                out.running += 1;
+                continue;
+            }
+            let wanted = dir.join(old);
+            match rename_noreplace_once(&e.path(), &wanted) {
+                Ok(()) => out.given_back += 1,
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists || fs::symlink_metadata(&wanted).is_ok() => out.taken.push(Taken { hidden: e.path(), wanted }),
+                Err(_) => out.stuck.push(e.path()),
+            }
+        } else if name != ".git" && e.file_type().is_ok_and(|t| t.is_dir()) {
+            recover_in(&e.path(), now, min_age, out);
+        }
+    }
+}
+
+/// A file that an interrupted checked save ([`replace_if_unchanged_in`]) left under a [`SWAP_PREFIX`] name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StrandedSwap {
+    /// the hidden file: the new text (the crash was before the exchange) or the file that was replaced (after it)
+    pub swap: PathBuf,
+    /// the file it belongs to, when that is still there
+    pub target: Option<PathBuf>,
+    /// the name of the target as far as the swap name holds it (cut at 120 bytes)
+    pub name: String,
+}
+
+/// What [`stranded_swaps`] found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Swaps {
+    /// old enough to be settled
+    pub ready: Vec<StrandedSwap>,
+    /// too young: a save of another program may be running right now ([`is_young`])
+    pub young: usize,
+    /// folders that could not be read: swap files may be hidden there
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// The hidden swap files of `root` and below, those that are at least `min_age` old apart from those that are not (see
+/// [`replace_if_unchanged_in`]). Settling them (compare with the target, make a conflict copy, tell the person) is up to the caller, which
+/// knows the names of conflict copies; this only finds them.
+pub fn stranded_swaps(root: &Path, now: std::time::SystemTime, min_age: std::time::Duration) -> Swaps {
+    let mut out = Swaps::default();
+    stranded_in(root, unix_secs(now), min_age.as_secs(), &mut out);
+    out
+}
+
+fn stranded_in(dir: &Path, now: u64, min_age: u64, out: &mut Swaps) {
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+        Err(_) => {
+            out.unreadable.push(dir.to_path_buf());
+            return;
+        }
+    };
+    let entries: Vec<fs::DirEntry> = rd.flatten().collect();
+    for e in &entries {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Some((secs, hash, short)) = name.strip_prefix(SWAP_PREFIX).and_then(parse_swap) {
+            if is_young(secs, now, min_age) {
+                out.young += 1;
+            } else if e.file_type().is_ok_and(|t| t.is_file()) {
+                let target = entries.iter().filter(|t| t.file_name().to_str().is_some_and(|n| !is_hidden_name(n) && name_hash(n) == hash)).map(|t| t.path()).next();
+                out.ready.push(StrandedSwap { swap: e.path(), target, name: short.to_string() });
+            }
+        } else if name != ".git" && e.file_type().is_ok_and(|t| t.is_dir()) {
+            stranded_in(&e.path(), now, min_age, out);
+        }
+    }
+}
+
+/// `<pid>-<n>-<secs>-<hash>-<name>` → the seconds, the hash of the whole target name and the name cut to 120 bytes.
+fn parse_swap(rest: &str) -> Option<(u64, u64, &str)> {
+    let mut parts = rest.splitn(5, '-');
+    let (pid, n, secs, hash, name) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    (pid.parse::<u32>().is_ok() && n.parse::<u64>().is_ok()).then_some(())?;
+    Some((secs.parse().ok()?, u64::from_str_radix(hash, 16).ok()?, name))
+}
+
+/// A hash of a name (FNV-1a), to find the target of a swap file whose name is cut.
+fn name_hash(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// A free name for the swap file of a checked save of `path`: `<SWAP_PREFIX><pid>-<n>-<secs>-<hash of the name>-<the name, cut at 120 bytes>`.
+/// It says which file it belongs to and when it was made, so that a later run can settle it (DATA-022).
+fn swap_name(path: &Path) -> io::Result<PathBuf> {
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut short = String::new();
+    for c in name.chars() {
+        if short.len() + c.len_utf8() > 120 {
+            break;
+        }
+        short.push(c);
+    }
+    let (hash, secs) = (name_hash(&name), unix_secs(std::time::SystemTime::now()));
+    (0..100)
+        .map(|_| dir.join(format!("{SWAP_PREFIX}{}-{}-{secs}-{hash:016x}-{short}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed))))
+        .find(|t| fs::symlink_metadata(t).is_err())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))
+}
+
+/// The way without `renameat2` (a file system that has no "rename, never replace": some network and FUSE ones): a hard link fails if
+/// the target exists (files only), else the name is taken first ([`rename_noreplace_reserving`]).
+fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if fs::symlink_metadata(from).map(|m| m.is_file()).unwrap_or(false) {
+        match hit!(Link).and_then(|_| fs::hard_link(from, to)) {
+            Ok(()) => return fs::remove_file(from),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+            Err(_) => {}
+        }
+    }
+    rename_noreplace_reserving(from, to)
+}
+
+/// What tells one file from another on this system (the device and the inode; elsewhere nothing, and the size has to do).
+fn identity(m: &fs::Metadata) -> (u64, u64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (m.dev(), m.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        (0, 0)
+    }
+}
+
+/// Move `from` to `to` without a check that a program could slip in behind (DATA-013, #1398): the name `to` is **taken first** (an empty
+/// file made with `create_new`, an empty folder made with `create_dir`; both fail when the name exists, and nobody can take it from then on),
+/// and the rename then replaces only our own placeholder.
+///
+/// - A folder: `rename` replaces an empty folder atomically and fails when another program put something in it meanwhile; that is then
+///   `AlreadyExists` and what it put there stays.
+/// - A file: the placeholder is looked at once more right before the rename. A program that deleted it and made a file of its own in
+///   the same microseconds is seen and its file stays (`AlreadyExists`); the one window left is between that look and the rename, and
+///   only a program that replaces a file without asking can hit it, one that makes it with `create_new` can not.
+/// - A crash in between leaves an empty file or folder at `to` and `from` whole: nothing is lost, and the move can be done again after
+///   the empty placeholder is removed.
+fn rename_noreplace_reserving(from: &Path, to: &Path) -> io::Result<()> {
+    // a missing source is `NotFound` before anything is made
+    let is_dir = fs::symlink_metadata(from)?.is_dir();
+    let mine = if is_dir {
+        fs::create_dir(to)?;
+        None
+    } else {
+        let f = OpenOptions::new().write(true).create_new(true).open(to)?;
+        Some(identity(&f.metadata()?))
+    };
+    let undo = |e: io::Error| {
+        // take the placeholder away again, but only while it is still ours and empty
+        let ours = match mine {
+            None => !simulated_crash() && fs::remove_dir(to).is_ok(),
+            Some(id) => match fs::symlink_metadata(to) {
+                Ok(m) if m.is_file() && m.len() == 0 && identity(&m) == id => {
+                    cleanup_remove(to);
+                    true
+                }
+                _ => false,
+            },
+        };
+        if ours {
+            e
+        } else {
+            io::Error::new(io::ErrorKind::AlreadyExists, "the target appeared while it was moved")
+        }
+    };
+    if let Err(e) = hit!(Reserve) {
+        return Err(undo(e));
+    }
+    if let Some(id) = mine {
+        match fs::symlink_metadata(to) {
+            Ok(m) if m.is_file() && m.len() == 0 && identity(&m) == id => {}
+            _ => return Err(io::Error::new(io::ErrorKind::AlreadyExists, "the target appeared while it was moved")),
+        }
+    }
+    fs::rename(from, to).map_err(undo)
+}
+
+/// `renameat2(RENAME_NOREPLACE)` on Linux. `None` when it is not available here (old kernels,
+/// file systems without support).
+#[cfg(target_os = "linux")]
+fn renameat2_noreplace(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let a = CString::new(from.as_os_str().as_bytes()).ok()?;
+    let b = CString::new(to.as_os_str().as_bytes()).ok()?;
+    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
+    let r = unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_NOREPLACE) };
+    if r == 0 {
+        return Some(Ok(()));
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP) => None,
+        _ => Some(Err(e)),
+    }
+}
+
+/// `renamex_np(RENAME_EXCL)` on macOS. `None` when the file system does not support it.
+#[cfg(target_os = "macos")]
+fn renameat2_noreplace(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let a = CString::new(from.as_os_str().as_bytes()).ok()?;
+    let b = CString::new(to.as_os_str().as_bytes()).ok()?;
+    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
+    let r = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_EXCL) };
+    if r == 0 {
+        return Some(Ok(()));
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::ENOTSUP) | Some(libc::EINVAL) => None,
+        _ => Some(Err(e)),
+    }
+}
+
+/// `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` on Windows: it fails if the target exists
+/// (`std::fs::rename` would replace it).
+#[cfg(windows)]
+fn renameat2_noreplace(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    let (a, b) = (win32_path(from), win32_path(to));
+    // SAFETY: both buffers are NUL-terminated UTF-16 strings that outlive the call.
+    let ok = unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(a.as_ptr(), b.as_ptr(), 0) };
+    if ok != 0 {
+        return Some(Ok(()));
+    }
+    let e = io::Error::last_os_error();
+    // ERROR_ALREADY_EXISTS (183) and ERROR_FILE_EXISTS (80) say AlreadyExists; a folder at the
+    // target may also come back as access denied, so look
+    if matches!(e.raw_os_error(), Some(80) | Some(183)) || (e.kind() == io::ErrorKind::PermissionDenied && fs::symlink_metadata(to).is_ok()) {
+        return Some(Err(io::Error::new(io::ErrorKind::AlreadyExists, "the target exists")));
+    }
+    Some(Err(e))
+}
+
+/// A path for a Win32 call, NUL-terminated. A long one (from 248 UTF-16 units, where folder calls
+/// already fail; `std::fs` draws the line there as well) is made absolute and gets the `\\?\`
+/// prefix, without which Windows refuses paths over 260 characters (`MAX_PATH`, DATA-013): a
+/// vault deep in a profile folder with a 200-byte note name is over it.
+#[cfg(windows)]
+fn win32_path(p: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = p.as_os_str().encode_wide().collect();
+    let mut out = if wide.len() < 248 {
+        wide
+    } else {
+        match std::path::absolute(p) {
+            Ok(abs) => verbatim(&abs.as_os_str().encode_wide().collect::<Vec<u16>>()),
+            Err(_) => wide,
+        }
+    };
+    out.push(0);
+    out
+}
+
+/// An absolute Windows path (UTF-16) with the `\\?\` prefix: `C:\x` → `\\?\C:\x`, `\\server\share`
+/// → `\\?\UNC\server\share`; a path that has a `\\?\` or `\\.\` prefix already stays as it is.
+/// Expects what `std::path::absolute` gives on Windows (backslashes, no `.` or `..`).
+#[cfg(any(windows, test))]
+fn verbatim(abs: &[u16]) -> Vec<u16> {
+    let starts = |pre: &str| abs.starts_with(&pre.encode_utf16().collect::<Vec<u16>>());
+    if starts(r"\\?\") || starts(r"\\.\") {
+        abs.to_vec()
+    } else if starts(r"\\") {
+        r"\\?\UNC\".encode_utf16().chain(abs[2..].iter().copied()).collect()
+    } else {
+        r"\\?\".encode_utf16().chain(abs.iter().copied()).collect()
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn renameat2_noreplace(_: &Path, _: &Path) -> Option<io::Result<()>> {
+    None
+}
+
+/// An error that says which file it is about (the other file functions of Shale name their file the same way).
+pub fn named(path: &Path, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+}
+
+/// Counter that makes temporary names unique inside this process.
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Removes the temporary file when dropped, unless it was renamed into place.
+struct TempGuard(Option<PathBuf>);
+
+impl TempGuard {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TempGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            cleanup_remove(&p);
+        }
+    }
+}
+
+/// The file to really write: `path` itself, or what it points to if it is a symbolic link (a
+/// rename would otherwise replace the link with a plain file).
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => fs::canonicalize(path).map_err(|e| named(path, e)),
+        _ => Ok(path.to_path_buf()),
+    }
+}
+
+/// A new, empty, uniquely named temporary file in the folder of `target` (created with
+/// `O_EXCL`, so it can never be an existing file or somebody's link).
+fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    hit!(OpenTemp).map_err(|e| named(target, e))?;
+    // only Windows sets the owner-only list on the empty file; everywhere else the file starts 0600 for every kind
+    #[cfg(not(windows))]
+    let _ = perms;
+    for _ in 0..100 {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
+        let tmp = dir.join(format!("{TMP_PREFIX}{}-{n}-{nanos:x}", std::process::id()));
+        let mut o = OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // every temporary file starts owner-only and is widened to what it should be only when it is complete (DATA-004, #1398)
+            o.mode(PRIVATE_MODE);
+        }
+        match o.open(&tmp) {
+            // Windows: still empty, so nothing is readable before the access list is owner-only (DATA-014)
+            #[cfg(windows)]
+            Ok(f) if perms == Perms::Private => match winacl::restrict_to_owner(&tmp, false) {
+                Ok(()) => return Ok((f, tmp)),
+                Err(e) => {
+                    drop(f);
+                    cleanup_remove(&tmp);
+                    return Err(named(target, e));
+                }
+            },
+            Ok(f) => return Ok((f, tmp)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(named(target, e)),
+        }
+    }
+    Err(named(target, io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name")))
+}
+
+/// Give the new file `new` the extended attributes of the file at `old` (Linux, macOS): the tags and comments a file manager keeps, a
+/// quarantine mark, and on Linux the POSIX access lists, which live in attributes (`system.posix_acl_access`). Every attribute alone is
+/// best effort: one that cannot be read or set (a file system without them, a name only root may set) is skipped and the save goes on.
+/// Not copied, and said in the spec (DATA-023): the owner and group, the access lists of macOS and Windows, Windows' alternate data
+/// streams, and the hard links of the old file, which keep the old text.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn copy_attributes(old: &Path, new: &File) {
+    use std::ffi::{c_char, c_void, CString};
+    use std::os::unix::io::AsRawFd;
+    fn list(fd: i32, buf: *mut c_char, len: usize) -> isize {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `buf` is null with length 0 or points to `len` writable bytes.
+            unsafe { libc::flistxattr(fd, buf, len) }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: as above; the last argument is the options (none).
+            unsafe { libc::flistxattr(fd, buf, len, 0) }
+        }
+    }
+    fn get(fd: i32, name: &CString, buf: *mut c_void, len: usize) -> isize {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `name` is a NUL-terminated string; `buf` is null with length 0 or points to `len` writable bytes.
+            unsafe { libc::fgetxattr(fd, name.as_ptr(), buf, len) }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: as above; position 0, options none.
+            unsafe { libc::fgetxattr(fd, name.as_ptr(), buf, len, 0, 0) }
+        }
+    }
+    fn set(fd: i32, name: &CString, value: &[u8]) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: `name` is a NUL-terminated string and `value` points to `value.len()` readable bytes.
+            unsafe { libc::fsetxattr(fd, name.as_ptr(), value.as_ptr() as *const c_void, value.len(), 0) == 0 }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: as above; position 0, options none.
+            unsafe { libc::fsetxattr(fd, name.as_ptr(), value.as_ptr() as *const c_void, value.len(), 0, 0) == 0 }
+        }
+    }
+    let Ok(from) = File::open(old) else { return };
+    let (a, b) = (from.as_raw_fd(), new.as_raw_fd());
+    let size = list(a, std::ptr::null_mut(), 0);
+    if size <= 0 {
+        return;
+    }
+    let mut names = vec![0u8; size as usize];
+    let got = list(a, names.as_mut_ptr() as *mut c_char, names.len());
+    if got <= 0 {
+        return;
+    }
+    names.truncate(got as usize);
+    for name in names.split(|&c| c == 0).filter(|n| !n.is_empty()) {
+        // the capabilities of a program (`setcap`) are not handed on to a new file: that is a privilege the person gave the old one
+        if name == b"security.capability" {
+            continue;
+        }
+        let Ok(name) = CString::new(name) else { continue };
+        let len = get(a, &name, std::ptr::null_mut(), 0);
+        if len < 0 {
+            continue;
+        }
+        let mut value = vec![0u8; len as usize];
+        let len = get(a, &name, value.as_mut_ptr() as *mut c_void, value.len());
+        if len < 0 {
+            continue;
+        }
+        value.truncate(len as usize);
+        // an attribute that cannot be set is skipped
+        let _ = set(b, &name, &value);
+    }
+}
+
+/// No extended attributes to carry over here (Windows keeps what `ReplaceFileW` keeps, where that is used; see DATA-023).
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn copy_attributes(old: &Path, new: &File) {
+    let _ = (old, new);
+}
+
+/// The folder a path is in; `.` for a bare file name.
+#[cfg(unix)]
+fn dir_of(p: &Path) -> &Path {
+    match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    }
+}
+
+/// The permission bits a new file gets in `dir` (`0666` minus the umask, and what a default access list or the mount says: what `fs::write`
+/// gives), found out by making a file there and looking at it: the umask of a process cannot be read without changing it, and changing it is
+/// not safe with other threads. A temporary file is made owner-only and widened to this when it is complete. The answer is remembered **for
+/// that folder only** (never for another: a folder with a default access list, a vfat or SMB mount say something else), at most 64 folders.
+/// When the probe file cannot be made the answer is `0600`, the safe side, and it is tried again next time.
+#[cfg(unix)]
+fn new_file_mode(dir: &Path) -> u32 {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::sync::Mutex;
+    static KNOWN: Mutex<Vec<(PathBuf, u32)>> = Mutex::new(Vec::new());
+    if let Some((_, mode)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| d == dir) {
+        return *mode;
+    }
+    let probe = || -> io::Result<u32> {
+        let name = dir.join(format!("{TMP_PREFIX}umask-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+        let f = OpenOptions::new().write(true).create_new(true).mode(DEFAULT_MODE).open(&name)?;
+        let mode = f.metadata().map(|m| m.permissions().mode() & 0o777);
+        drop(f);
+        cleanup_remove(&name);
+        mode
+    };
+    match probe() {
+        Ok(mode) => {
+            let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+            if known.len() >= 64 {
+                known.remove(0);
+            }
+            known.push((dir.to_path_buf(), mode));
+            mode
+        }
+        Err(_) => PRIVATE_MODE,
+    }
+}
+
+/// Write a temporary file with `fill`, and make it durable (data synced) with the right permissions.
+fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: Option<&Path>, durable: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
+    let (mut f, tmp) = make_temp(target, perms)?;
+    let guard = TempGuard(Some(tmp.clone()));
+    hit!(Write).map_err(|e| named(target, e))?;
+    fill(&mut f).map_err(|e| named(target, e))?;
+    #[cfg(any(test, feature = "fault-injection"))]
+    if let Err(e) = hit!(ShortWrite) {
+        // the write stopped half way: the temporary file keeps half of the content
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let _ = f.set_len(len / 2);
+        return Err(named(target, e));
+    }
+    // what belongs to the old file besides its text (tags, access lists) goes along where the system allows; never a reason to fail a save
+    if let Some(old) = old {
+        if hit!(CopyAttrs).is_ok() {
+            copy_attributes(old, &f);
+        }
+    }
+    hit!(SetMode).map_err(|e| named(target, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let want = match (perms, keep) {
+            (Perms::Private, _) => fs::Permissions::from_mode(PRIVATE_MODE),
+            (_, Some(p)) => p.clone(),
+            (_, None) => fs::Permissions::from_mode(new_file_mode(dir_of(target))),
+        };
+        f.set_permissions(want).map_err(|e| named(target, e))?;
+    }
+    #[cfg(not(unix))]
+    let _ = keep;
+    if durable {
+        match hit!(SyncFile).and_then(|_| f.sync_all()) {
+            Ok(()) => {}
+            // a file system that cannot sync a file: the save goes on, and the program can learn it (DATA-025)
+            Err(e) if is_unsupported(&e) => note_gap(target.parent().unwrap_or(Path::new("")), true),
+            // a real error (the disk, EIO, a full disk) fails the save
+            Err(e) => return Err(named(target, e)),
+        }
+    }
+    Ok((guard, tmp))
+}
+
+/// The folders where a sync was refused or failed, and which: the newest 32 (a bounded list; the program asks per vault, DATA-025).
+static GAPS: std::sync::Mutex<Vec<(PathBuf, bool)>> = std::sync::Mutex::new(Vec::new());
+
+/// Remember that the file system of `dir` could not sync a file (`file` true) or a folder.
+fn note_gap(dir: &Path, file: bool) {
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let mut gaps = GAPS.lock().unwrap_or_else(|e| e.into_inner());
+    if gaps.iter().any(|(d, f)| d == dir && *f == file) {
+        return;
+    }
+    if gaps.len() >= 32 {
+        gaps.remove(0);
+    }
+    gaps.push((dir.to_path_buf(), file));
+}
+
+/// What a file system could not promise (DATA-025): the saves worked, but there is no guarantee that they survive a power cut. The program
+/// tells the person once per vault.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Durability {
+    /// a file system refused to sync a file (a network or FUSE file system, some others): a save may be lost in a power cut
+    pub file_sync_unsupported: bool,
+    /// a folder could not be synced after a rename: the rename may be lost in a power cut (Windows has no folder sync and is not counted)
+    pub folder_sync_gap: bool,
+}
+
+/// What could not be promised in `root` or below (a vault), since the program started: a gap of the settings folder or of another vault
+/// is not this one's.
+pub fn durability_gaps_in(root: &Path) -> Durability {
+    let gaps = GAPS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut out = Durability::default();
+    for (_, file) in gaps.iter().filter(|(d, _)| d.starts_with(root)) {
+        if *file {
+            out.file_sync_unsupported = true;
+        } else {
+            out.folder_sync_gap = true;
+        }
+    }
+    out
+}
+
+/// Whether the error says the system cannot do the call at all (`ENOSYS`, `ENOTSUP`, `EOPNOTSUPP`, `EINVAL`; on Windows
+/// `ERROR_INVALID_FUNCTION` and `ERROR_NOT_SUPPORTED`), not that something went wrong with the disk.
+fn is_unsupported(e: &io::Error) -> bool {
+    if e.kind() == io::ErrorKind::Unsupported {
+        return true;
+    }
+    let code = e.raw_os_error();
+    #[cfg(unix)]
+    {
+        code == Some(libc::ENOSYS) || code == Some(libc::ENOTSUP) || code == Some(libc::EOPNOTSUPP) || code == Some(libc::EINVAL)
+    }
+    #[cfg(windows)]
+    {
+        code == Some(1) || code == Some(50)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = code;
+        false
+    }
+}
+
+/// Make the rename of a file in `dir` durable. Best effort: the content is already in place and some file systems can't sync a folder, so a
+/// failure here is not reported as a failed save; it is remembered ([`durability_gaps`]).
+fn sync_dir(dir: &Path) {
+    let synced = hit!(SyncDir).and_then(|_| sync_dir_now(dir));
+    if synced.is_err() && !simulated_crash() {
+        note_gap(dir, false);
+    }
+}
+
+fn sync_dir_now(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+        File::open(dir).and_then(|d| d.sync_all())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
+/// Rename `from` over `to` (the replacing rename of an atomic save, DATA-013). On Windows the
+/// target can be held open for a moment by a program that reads it (a virus scanner, the search
+/// indexer, another reader of Shale): the rename then fails with "access denied" or "sharing
+/// violation" and works a moment later, so it is tried again for about a second. Also the way an
+/// update puts the program files in place (UPD-014 to UPD-017; a running program can be replaced
+/// like this on Linux and macOS).
+pub fn rename_replace(from: &Path, to: &Path) -> io::Result<()> {
+    hit!(Rename)?;
+    #[cfg(windows)]
+    {
+        let mut tries = 0;
+        loop {
+            match fs::rename(from, to) {
+                Err(e) if tries < 40 && (e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32) | Some(33))) => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                r => return r,
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    fs::rename(from, to)
+}
+
+fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let target = if follow_link { resolve(path)? } else { path.to_path_buf() };
+    let existing = match fs::metadata(&target) {
+        Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
+        Ok(m) => Some(m.permissions()),
+        Err(_) => None,
+    };
+    refuse_read_only(path, existing.as_ref())?;
+    let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, fill)?;
+    rename_replace(&tmp, &target).map_err(|e| named(path, e))?;
+    guard.disarm();
+    sync_dir(target.parent().unwrap_or(Path::new(".")));
+    Ok(())
+}
+
+/// The start of the name of a file that an exchange (`replace_if_unchanged_in`) put aside: it holds the new text before the exchange and
+/// the file that was replaced after it. The sweep of old temporary files (`.shale-tmp-`) never touches such a file: after a crash it may
+/// hold the only copy of what another program wrote (#1398).
+pub const SWAP_PREFIX: &str = ".shale-swap-";
+
+/// How [`replace_if_unchanged_in`] ended. Nothing is ever lost in any of them.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Replaced {
+    /// The file was what the caller expected; it holds the new bytes now.
+    Done,
+    /// Another program changed the file after the caller looked: its version is still at the path, the new bytes were not written
+    /// (the caller keeps them, as a conflict copy). `kept` is set in the rare case that a third version came out of the exchange: that
+    /// file is kept at this path (hidden, never swept) and the caller should tell the person.
+    Changed { kept: Option<PathBuf> },
+    /// The new bytes are at the path, and the version of another program, which was there a moment before, could not be put back: it is
+    /// kept at `theirs` (hidden, never swept); the caller should make it a conflict copy.
+    Swapped { theirs: PathBuf },
+}
+
+/// Replace `path` with `bytes` only if it still holds `expected` (`None`: it must not exist), for the file inside the vault `root` (a link
+/// is refused like in [`write_atomic_in`]). The caller read the file, decided that it is unchanged and wants the new text in; another program
+/// can write between that look and the replacing rename, and its version would be gone (DATA-003, #1398). So the file is not renamed over:
+///
+/// 1. the new bytes go to a temporary file, which is renamed to a name that starts with [`SWAP_PREFIX`];
+/// 2. that file and `path` are **exchanged** in one step (Linux `renameat2(RENAME_EXCHANGE)`, macOS `renamex_np(RENAME_SWAP)`, Windows
+///    `ReplaceFileW` with a backup name), so the version that was at `path` is not destroyed but sits at the swap name;
+/// 3. the swapped-out file is read: when it is what the caller expected it is removed ([`Replaced::Done`]); when it is not, the
+///    exchange is made again, which puts the other program's version back ([`Replaced::Changed`]).
+///
+/// A crash between 2 and 3 leaves the swapped-out file under its hidden swap name, which nothing deletes. A file system that cannot
+/// exchange (the call is refused as unsupported) gets the plain way: read the file again, then rename over it; the window between that
+/// read and the rename is microseconds long, and a version written in it is lost. A file that was deleted meanwhile is written anew.
+pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<Replaced> {
+    ensure_no_links(root, path)?;
+    let existing = match fs::metadata(path) {
+        Ok(m) if m.is_dir() => return Err(named(path, io::Error::other("is a folder"))),
+        Ok(m) => Some(m.permissions()),
+        Err(_) => None,
+    };
+    refuse_read_only(path, existing.as_ref())?;
+    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, |f| f.write_all(bytes))?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let Some(want) = expected else {
+        // there was no file: the rename that never replaces decides, so nothing of another program can be replaced
+        return match rename_noreplace(&tmp, path) {
+            Ok(()) => {
+                guard.disarm();
+                sync_dir(dir);
+                Ok(Replaced::Done)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+            Err(e) => Err(named(path, e)),
+        };
+    };
+    let swap = swap_name(path).map_err(|e| named(path, e))?;
+    rename_noreplace(&tmp, &swap).map_err(|e| named(path, e))?;
+    // until the exchange the swap file holds only the new text: the guard removes it when the save fails
+    guard.0 = Some(swap.clone());
+    match exchange_files(&swap, path) {
+        None => replace_without_exchange(path, want, &swap, &mut guard),
+        Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => {
+            // deleted meanwhile (or never there): no conflict, the text is written anew, and only into a free name
+            match rename_noreplace(&swap, path) {
+                Ok(()) => {
+                    guard.disarm();
+                    sync_dir(dir);
+                    Ok(Replaced::Done)
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+                Err(e) => Err(named(path, e)),
+            }
+        }
+        Some(Err(e)) => Err(named(path, e)),
+        Some(Ok(old_at)) => {
+            // from here the file that was replaced lives only at `old_at`: the guard must never remove it
+            guard.disarm();
+            match hit!(Verify).and_then(|_| fs::read(&old_at)) {
+                Ok(came_out) if came_out == want => {
+                    // the folder first, then the removal: a power cut cannot leave only the removal of the old file (DATA-022)
+                    sync_dir(dir);
+                    cleanup_remove(&old_at);
+                    Ok(Replaced::Done)
+                }
+                Ok(_) => put_back(path, bytes, &old_at),
+                Err(e) => {
+                    // it cannot be looked at: undo the exchange when possible, else both files stay where they are
+                    if let Some(Ok(ours_at)) = exchange_files(&old_at, path) {
+                        cleanup_remove(&ours_at);
+                    }
+                    Err(named(path, e))
+                }
+            }
+        }
+    }
+}
+
+/// The exchange found another program's version at `path` (now at `theirs_at`, ours at `path`): exchange again, so that theirs is back at `path`.
+fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced> {
+    match exchange_files(theirs_at, path) {
+        Some(Ok(ours_at)) => match fs::read(&ours_at) {
+            Ok(b) if b == bytes => {
+                cleanup_remove(&ours_at);
+                Ok(Replaced::Changed { kept: None })
+            }
+            // a third program wrote in the same moment: what came out is not ours, and is kept
+            _ => Ok(Replaced::Changed { kept: Some(ours_at) }),
+        },
+        // the first exchange cannot be undone: ours is at the path, theirs is kept
+        _ => Ok(Replaced::Swapped { theirs: theirs_at.to_path_buf() }),
+    }
+}
+
+/// [`replace_if_unchanged_in`] where the file system cannot exchange: look again, then rename over (the window is documented there).
+fn replace_without_exchange(path: &Path, want: &[u8], swap: &Path, guard: &mut TempGuard) -> io::Result<Replaced> {
+    let dir = path.parent().unwrap_or(Path::new(""));
+    match fs::read(path) {
+        Ok(now) if now == want => {
+            rename_replace(swap, path).map_err(|e| named(path, e))?;
+            guard.disarm();
+            sync_dir(dir);
+            Ok(Replaced::Done)
+        }
+        Ok(_) => Ok(Replaced::Changed { kept: None }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match rename_noreplace(swap, path) {
+            Ok(()) => {
+                guard.disarm();
+                sync_dir(dir);
+                Ok(Replaced::Done)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(Replaced::Changed { kept: None }),
+            Err(e) => Err(named(path, e)),
+        },
+        Err(e) => Err(named(path, e)),
+    }
+}
+
+/// Exchange the files `new` and `path`: `new` is at `path` afterwards and what was at `path` is in the file the answer names (on Linux
+/// and macOS the name `new` itself; on Windows `ReplaceFileW` moves it to a backup name). `None` when the system or the file system has
+/// no such call.
+#[cfg(target_os = "linux")]
+fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    match hit!(Exchange) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(()) => {}
+    }
+    let a = CString::new(new.as_os_str().as_bytes()).ok()?;
+    let b = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
+    let r = unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) };
+    if r == 0 {
+        return Some(Ok(new.to_path_buf()));
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP) => None,
+        _ => Some(Err(e)),
+    }
+}
+
+/// See the Linux version: `renamex_np(RENAME_SWAP)`.
+#[cfg(target_os = "macos")]
+fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    match hit!(Exchange) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(()) => {}
+    }
+    let a = CString::new(new.as_os_str().as_bytes()).ok()?;
+    let b = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
+    let r = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
+    if r == 0 {
+        return Some(Ok(new.to_path_buf()));
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        Some(libc::ENOTSUP) | Some(libc::EINVAL) => None,
+        _ => Some(Err(e)),
+    }
+}
+
+/// See the Linux version: `ReplaceFileW` puts `new` in place of `path` and keeps the old file under a backup name (a file name of its own
+/// that starts with [`SWAP_PREFIX`]); it also keeps the attributes of the old file.
+#[cfg(windows)]
+fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
+    match hit!(Exchange) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return None,
+        Err(e) => return Some(Err(e)),
+        Ok(()) => {}
+    }
+    let backup = match swap_name(path) {
+        Ok(b) => b,
+        Err(e) => return Some(Err(e)),
+    };
+    let (replaced, replacement, backup_w) = (win32_path(path), win32_path(new), win32_path(&backup));
+    let mut tries = 0;
+    loop {
+        // SAFETY: the three buffers are NUL-terminated UTF-16 strings that outlive the call; the last two arguments must be null.
+        let ok = unsafe { windows_sys::Win32::Storage::FileSystem::ReplaceFileW(replaced.as_ptr(), replacement.as_ptr(), backup_w.as_ptr(), 0, std::ptr::null(), std::ptr::null()) };
+        if ok != 0 {
+            return Some(Ok(backup));
+        }
+        let e = io::Error::last_os_error();
+        // a scanner or an indexer holds the file for a moment (as `rename_replace` has it): when nothing was moved, try again
+        let moved = fs::symlink_metadata(path).is_err();
+        if !moved && tries < 40 && (e.kind() == io::ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(32) | Some(33))) {
+            tries += 1;
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            continue;
+        }
+        // ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 (1177): the old file is under the backup name and nothing is at the path. 1175 and 1176 leave
+        // everything where it was, which the same look finds out.
+        if moved && fs::symlink_metadata(&backup).is_ok() {
+            return Some(Err(put_backup_back(path, &backup, e)));
+        }
+        return match e.raw_os_error() {
+            // the file to replace is gone (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND): the same answer as `renameat2`
+            Some(2) | Some(3) => Some(Err(io::Error::new(io::ErrorKind::NotFound, e))),
+            // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED: a file system that does not do it
+            Some(1) | Some(50) => None,
+            _ => Some(Err(e)),
+        };
+    }
+}
+
+/// `ReplaceFileW` failed after it moved the old file to `backup`: move it back to `path`, never over another file (the rename that does not
+/// replace). The error to answer is `e` when that worked, else one that names where the file is.
+#[cfg(any(windows, test))]
+fn put_backup_back(path: &Path, backup: &Path, e: io::Error) -> io::Error {
+    match rename_noreplace_once(backup, path) {
+        Ok(()) => e,
+        Err(back) => io::Error::new(back.kind(), format!("{}: the file could not be put back and is kept as {}: {back} (after: {e})", path.display(), backup.display())),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn exchange_files(_: &Path, _: &Path) -> Option<io::Result<PathBuf>> {
+    None
+}
+
+fn create_new_with(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::Permissions>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, "the file exists")));
+    }
+    let (_guard, tmp) = write_temp(path, perms, keep, None, durable, fill)?;
+    // the guard removes the temporary name whether the move worked (it is gone then) or not
+    rename_noreplace(&tmp, path).map_err(|e| named(path, e))?;
+    if durable {
+        sync_dir(path.parent().unwrap_or(Path::new(".")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod fault_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    /// A symbolic link `link` to `target`, or false when this system does not let the test make one.
+    fn try_link(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let made = if target.is_dir() { std::os::windows::fs::symlink_dir(target, link) } else { std::os::windows::fs::symlink_file(target, link) };
+        made.is_ok()
+    }
+
+    /// A small deterministic random generator, so the tests need no extra crate.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn bytes(&mut self) -> Vec<u8> {
+            // many empty and small contents, some large; bytes are arbitrary (not UTF-8)
+            let len = match self.next() % 8 {
+                0 => 0,
+                1 => 1,
+                2 => 1 + (self.next() % 4096) as usize,
+                3 => 200_000 + (self.next() % 300_000) as usize,
+                _ => (self.next() % 300) as usize,
+            };
+            (0..len).map(|_| (self.next() >> 24) as u8).collect()
+        }
+    }
+
+    fn tmp(tag: &str) -> test_dir::TestDir {
+        let d = test_dir::TestDir::new(&format!("fsutil-{tag}"));
+        d
+    }
+
+    /// The names in a folder.
+    fn names(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn write_atomic_writes_and_replaces() {
+        let d = tmp("basic");
+        let p = d.join("a.md");
+        write_atomic(&p, b"one").unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"one");
+        write_atomic(&p, b"two, longer").unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"two, longer");
+        write_atomic(&p, b"x").unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"x");
+        assert_eq!(names(&d), vec!["a.md"]);
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn random_contents_survive_repeated_overwrites() {
+        let d = tmp("fuzz");
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let paths: Vec<PathBuf> = (0..4).map(|i| d.join(format!("note {i} ü.md"))).collect();
+        let mut expect: Vec<Option<Vec<u8>>> = vec![None; paths.len()];
+        for _ in 0..300 {
+            let i = (rng.next() % paths.len() as u64) as usize;
+            let data = rng.bytes();
+            write_atomic(&paths[i], &data).unwrap();
+            expect[i] = Some(data);
+            // every file written so far still holds exactly its last content
+            for (p, e) in paths.iter().zip(&expect) {
+                match e {
+                    Some(e) => assert_eq!(&fs::read(p).unwrap(), e),
+                    None => assert!(!p.exists()),
+                }
+            }
+        }
+        assert_eq!(names(&d).len(), paths.len(), "no temporary files left: {:?}", names(&d));
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn empty_large_and_non_utf8_contents() {
+        let d = tmp("sizes");
+        let p = d.join("f.bin");
+        for data in [vec![], vec![0u8], vec![0xff, 0xfe, 0x00, 0xc3], vec![7u8; 5_000_000], "Müll ✓ 日本語".as_bytes().to_vec()] {
+            write_atomic(&p, &data).unwrap();
+            assert_eq!(read(&p).unwrap(), data);
+        }
+    }
+
+    // spec: DATA-004, DATA-024
+    #[cfg(unix)]
+    #[test]
+    fn existing_permissions_are_kept_and_new_files_get_the_default() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("perms");
+        let p = d.join("run.sh");
+        fs::write(&p, "old").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o750)).unwrap();
+        write_atomic(&p, b"new").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o750);
+        let q = d.join("ro.md");
+        fs::write(&q, "old").unwrap();
+        fs::set_permissions(&q, fs::Permissions::from_mode(0o444)).unwrap();
+        // a read-only file is refused, whoever asks (DATA-024); the other modes are kept
+        let e = write_atomic(&q, b"new").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert!(e.to_string().contains("read-only") && e.to_string().contains("ro.md"), "{e}");
+        assert_eq!(fs::metadata(&q).unwrap().permissions().mode() & 0o777, 0o444);
+        assert_eq!(fs::read(&q).unwrap(), b"old");
+        let w = d.join("rw.md");
+        fs::write(&w, "old").unwrap();
+        fs::set_permissions(&w, fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&w, b"new").unwrap();
+        assert_eq!(fs::metadata(&w).unwrap().permissions().mode() & 0o777, 0o640);
+        // a new file: like fs::write (0666 minus the umask), so never executable
+        let n = d.join("new.md");
+        write_atomic(&n, b"x").unwrap();
+        let mode = fs::metadata(&n).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode & 0o111, 0);
+        assert_eq!(mode & 0o600, 0o600);
+    }
+
+    // spec: DATA-004, DATA-014
+    #[cfg(unix)]
+    #[test]
+    fn private_files_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("private");
+        let p = d.join("sub").join("config.json");
+        fs::create_dir(p.parent().unwrap()).unwrap();
+        fs::set_permissions(p.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+        write_atomic_private(&p, b"one").unwrap();
+        write_atomic_private(&p, b"two").unwrap();
+        assert_eq!(fs::read(&p).unwrap(), b"two");
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(p.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        // a file that was wider before becomes owner-only
+        let w = d.join("wide");
+        fs::write(&w, "x").unwrap();
+        fs::set_permissions(&w, fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic_private(&w, b"y").unwrap();
+        assert_eq!(fs::metadata(&w).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // spec: DATA-004
+    #[cfg(unix)]
+    #[test]
+    fn failed_writes_leave_the_original_and_no_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("readonly");
+        let p = d.join("a.md");
+        write_atomic(&p, b"precious").unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o555)).unwrap();
+        // root ignores folder permissions, so only check when the folder really is closed
+        let closed = File::create(d.join("probe")).is_err();
+        let r = write_atomic(&p, b"new");
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        if closed {
+            assert!(r.is_err());
+            assert_eq!(fs::read(&p).unwrap(), b"precious");
+            assert_eq!(names(&d), vec!["a.md"]);
+        }
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn errors_name_the_file_and_touch_nothing() {
+        let d = tmp("errors");
+        // a missing folder is an error (no folders are made), and nothing appears
+        let p = d.join("no").join("such").join("a.md");
+        let e = write_atomic(&p, b"x").unwrap_err();
+        assert!(e.to_string().contains("a.md"), "{e}");
+        assert!(!d.join("no").exists());
+        // writing "over" a folder fails and leaves it alone
+        let sub = d.join("folder");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("inside"), "keep").unwrap();
+        assert!(write_atomic(&sub, b"x").is_err());
+        assert_eq!(fs::read(sub.join("inside")).unwrap(), b"keep");
+        assert_eq!(names(&d), vec!["folder"]);
+    }
+
+    // spec: DATA-004, SEC-079
+    #[cfg(unix)]
+    #[test]
+    fn writing_through_a_symlink_keeps_the_link() {
+        let d = tmp("symlink");
+        let real = d.join("real.md");
+        let link = d.join("link.md");
+        fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic_follow(&link, b"new").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(&real).unwrap(), b"new");
+    }
+
+    // spec: SEC-047, SEC-056, SEC-079
+    #[test]
+    fn sec_047_write_atomic_refuses_a_link_at_the_target() {
+        let d = tmp("plain-nolink");
+        let outside = tmp("plain-nolink-outside");
+        fs::write(outside.join("f"), "outside").unwrap();
+        if !try_link(&outside.join("f"), &d.join("note.md")) {
+            println!("sec_047: no link can be made here, skipped");
+            return;
+        }
+        let err = write_atomic(&d.join("note.md"), b"new").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert!(err.to_string().contains("note.md"), "the error names the file: {err}");
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "outside");
+        write_atomic_follow(&d.join("note.md"), b"followed").unwrap();
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "followed");
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn create_new_never_clobbers() {
+        let d = tmp("create");
+        let p = d.join("a.md");
+        create_new(&p, b"first").unwrap();
+        let e = create_new(&p, b"second").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&p).unwrap(), b"first");
+        assert_eq!(names(&d), vec!["a.md"]);
+        // not even a dangling link or a folder is replaced
+        #[cfg(unix)]
+        {
+            let l = d.join("dangling");
+            std::os::unix::fs::symlink(d.join("nowhere"), &l).unwrap();
+            assert!(create_new(&l, b"x").is_err());
+            assert!(!d.join("nowhere").exists());
+        }
+        let f = d.join("folder");
+        fs::create_dir(&f).unwrap();
+        assert!(create_new(&f, b"x").is_err());
+        assert!(f.is_dir());
+        create_new(&d.join("empty"), b"").unwrap();
+        assert_eq!(fs::read(d.join("empty")).unwrap(), b"");
+    }
+
+    // spec: DATA-004, DATA-013
+    #[test]
+    fn only_one_of_many_creators_wins() {
+        let d = tmp("race-create");
+        let p = Arc::new(d.join("a.md"));
+        let handles: Vec<_> = (0..8u8)
+            .map(|i| {
+                let p = p.clone();
+                std::thread::spawn(move || create_new(&p, &[i; 1000]).is_ok())
+            })
+            .collect();
+        let wins = handles.into_iter().map(|h| h.join().unwrap()).filter(|w| *w).count();
+        assert_eq!(wins, 1);
+        let data = fs::read(&*p).unwrap();
+        assert_eq!(data.len(), 1000);
+        assert!(data.iter().all(|b| *b == data[0]));
+        assert_eq!(names(&d), vec!["a.md"]);
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn copy_new_copies_without_clobbering() {
+        let d = tmp("copy");
+        let mut rng = Rng(42);
+        let data = rng.bytes();
+        fs::write(d.join("src"), &data).unwrap();
+        copy_new(&d.join("src"), &d.join("dest")).unwrap();
+        assert_eq!(fs::read(d.join("dest")).unwrap(), data);
+        assert_eq!(copy_new(&d.join("src"), &d.join("dest")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert!(copy_new(&d.join("missing"), &d.join("other")).is_err());
+        assert!(!d.join("other").exists());
+        assert_eq!(names(&d), vec!["dest", "src"]);
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn the_scratch_variants_appear_whole_never_replace_and_leave_no_temporary_file() {
+        let d = tmp("scratch");
+        create_new_scratch(&d.join("a"), b"one").unwrap();
+        assert_eq!(fs::read(d.join("a")).unwrap(), b"one");
+        assert_eq!(create_new_scratch(&d.join("a"), b"two").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(d.join("a")).unwrap(), b"one", "a file that is there is never replaced");
+        // a link that is there is no free name either, and nothing is written through it
+        let outside = tmp("scratch-outside");
+        fs::write(outside.join("f"), "keep").unwrap();
+        if try_link(&outside.join("f"), &d.join("planted")) {
+            assert_eq!(create_new_scratch(&d.join("planted"), b"x").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(outside.join("f")).unwrap(), b"keep");
+        }
+        // content that is made while it is written: a failure halfway leaves no file and no temporary file
+        let e = create_new_scratch_with(&d.join("b"), |f| {
+            f.write_all(b"half")?;
+            Err(io::Error::other("the source broke"))
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains(&d.join("b").display().to_string()) && e.to_string().contains("the source broke"), "{e}");
+        assert!(!d.join("b").exists());
+        create_new_scratch_with(&d.join("c"), |f| f.write_all(b"whole")).unwrap();
+        assert_eq!(fs::read(d.join("c")).unwrap(), b"whole");
+        // a copy
+        fs::write(d.join("src"), b"copied").unwrap();
+        copy_new_scratch(&d.join("src"), &d.join("dest")).unwrap();
+        assert_eq!(fs::read(d.join("dest")).unwrap(), b"copied");
+        assert_eq!(copy_new_scratch(&d.join("src"), &d.join("dest")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert!(copy_new_scratch(&d.join("missing"), &d.join("other")).is_err());
+        assert!(!d.join("other").exists());
+        let mut found = names(&d);
+        found.retain(|n| n != "planted");
+        assert_eq!(found, vec!["a", "c", "dest", "src"]);
+    }
+
+    // spec: SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn sec_047_a_link_in_the_path_below_the_root_is_refused() {
+        let d = tmp("nolinks");
+        let outside = tmp("nolinks-outside");
+        fs::create_dir_all(d.join("a/b")).unwrap();
+        fs::write(outside.join("f"), "x").unwrap();
+        std::os::unix::fs::symlink(&*outside, d.join("a/link")).unwrap();
+        std::os::unix::fs::symlink(outside.join("f"), d.join("a/filelink")).unwrap();
+        ensure_no_links(&d, &d.join("a/b/new/deeper.md")).unwrap();
+        ensure_no_links(&d, &d).unwrap();
+        for bad in [d.join("a/link"), d.join("a/link/x.md"), d.join("a/link/x/y.md"), d.join("a/filelink")] {
+            assert_eq!(ensure_no_links(&d, &bad).unwrap_err().kind(), io::ErrorKind::PermissionDenied, "{}", bad.display());
+        }
+        assert_eq!(ensure_no_links(&d, &outside.join("f")).unwrap_err().kind(), io::ErrorKind::InvalidInput, "a path outside the root");
+    }
+
+    // spec: SEC-056, SEC-062
+    #[test]
+    fn sec_056_write_atomic_in_never_writes_into_what_a_link_points_at() {
+        let d = tmp("writein");
+        let outside = tmp("writein-outside");
+        fs::write(outside.join("f"), "outside").unwrap();
+        if !try_link(&outside.join("f"), &d.join("note.md")) {
+            println!("sec_056: no link can be made here, skipped");
+            return;
+        }
+        let err = write_atomic_in(&d, &d.join("note.md"), b"new").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_to_string(outside.join("f")).unwrap(), "outside", "the target of the link is untouched");
+        // a plain file, or none, is written
+        write_atomic_in(&d, &d.join("plain.md"), b"one").unwrap();
+        write_atomic_in(&d, &d.join("plain.md"), b"two").unwrap();
+        assert_eq!(fs::read_to_string(d.join("plain.md")).unwrap(), "two");
+    }
+
+    // spec: SEC-049
+    #[cfg(unix)]
+    #[test]
+    fn sec_049_a_copy_has_no_special_bits_and_no_write_access_for_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("copymode");
+        fs::write(d.join("src"), "x").unwrap();
+        fs::set_permissions(d.join("src"), fs::Permissions::from_mode(0o6777)).unwrap();
+        copy_new(&d.join("src"), &d.join("dest")).unwrap();
+        let mode = fs::metadata(d.join("dest")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7000, 0, "no setuid, setgid or sticky bit: {mode:o}");
+        assert_eq!(mode & 0o022, 0, "no write access for group and others: {mode:o}");
+        assert_eq!(mode & 0o700, 0o700, "the owner keeps what the original gave: {mode:o}");
+        assert_eq!(copied_mode(0o777, 0o600), 0o700, "a umask of 077 leaves nothing to group and others");
+        assert_eq!(copied_mode(0o664, 0o644), 0o644);
+    }
+
+    // spec: SEC-048
+    #[cfg(unix)]
+    #[test]
+    fn sec_048_a_private_new_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("newprivate");
+        create_new_private(&d.join("chat.md"), b"hi").unwrap();
+        assert_eq!(fs::metadata(d.join("chat.md")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(create_new_private(&d.join("chat.md"), b"again").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    }
+
+    // spec: DATA-004, DATA-013
+    #[test]
+    fn rename_noreplace_moves_files_and_folders_but_never_replaces() {
+        let d = tmp("rename");
+        fs::write(d.join("a"), "A").unwrap();
+        fs::write(d.join("b"), "B").unwrap();
+        assert_eq!(rename_noreplace(&d.join("a"), &d.join("b")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(d.join("a")).unwrap(), b"A");
+        assert_eq!(fs::read(d.join("b")).unwrap(), b"B");
+        rename_noreplace(&d.join("a"), &d.join("c")).unwrap();
+        assert_eq!(fs::read(d.join("c")).unwrap(), b"A");
+        assert!(!d.join("a").exists());
+        fs::create_dir(d.join("dir1")).unwrap();
+        fs::create_dir(d.join("dir2")).unwrap();
+        assert_eq!(rename_noreplace(&d.join("dir1"), &d.join("dir2")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        // a file onto a folder and a folder onto a file are refused too, and nothing is lost
+        fs::write(d.join("f"), "F").unwrap();
+        assert!(rename_noreplace(&d.join("f"), &d.join("dir2")).is_err());
+        assert!(rename_noreplace(&d.join("dir2"), &d.join("f")).is_err());
+        assert_eq!(fs::read(d.join("f")).unwrap(), b"F");
+        assert!(d.join("dir2").is_dir());
+        rename_noreplace(&d.join("dir1"), &d.join("dir3")).unwrap();
+        assert!(d.join("dir3").is_dir() && !d.join("dir1").exists());
+        assert!(rename_noreplace(&d.join("missing"), &d.join("x")).is_err());
+    }
+
+    // spec: DATA-013, NET-005
+    #[test]
+    fn a_rename_that_only_changes_letter_case_works_also_where_letter_case_is_ignored() {
+        let d = tmp("case-rename");
+        fs::write(d.join("plan.md"), "P").unwrap();
+        fs::create_dir(d.join("notes")).unwrap();
+        fs::write(d.join("notes").join("x"), "X").unwrap();
+        // on every system: afterwards the folder lists the new spelling, and the content is kept
+        rename_noreplace(&d.join("plan.md"), &d.join("Plan.md")).unwrap();
+        rename_noreplace(&d.join("notes"), &d.join("Notes")).unwrap();
+        assert_eq!(names(&d), vec!["Notes", "Plan.md"]);
+        assert_eq!(fs::read(d.join("Plan.md")).unwrap(), b"P");
+        assert_eq!(fs::read(d.join("Notes").join("x")).unwrap(), b"X");
+        // the two steps on their own (macOS and Windows take them): the temporary name is gone
+        rename_through_temp_name(&d.join("Plan.md"), &d.join("PLAN.md")).unwrap();
+        assert_eq!(names(&d), vec!["Notes", "PLAN.md"]);
+        // a second step that fails is undone: nothing is replaced and nothing is lost
+        fs::write(d.join("other"), "O").unwrap();
+        assert_eq!(rename_through_temp_name(&d.join("PLAN.md"), &d.join("other")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(names(&d), vec!["Notes", "PLAN.md", "other"]);
+        assert_eq!((fs::read(d.join("PLAN.md")).unwrap(), fs::read(d.join("other")).unwrap()), (b"P".to_vec(), b"O".to_vec()));
+        // another name, another folder, or a target that is not there is no case-only rename
+        assert!(!is_case_only_rename(&d.join("PLAN.md"), &d.join("other")));
+        assert!(!is_case_only_rename(&d.join("PLAN.md"), &d.join("Notes").join("plan.md")));
+        assert!(!is_case_only_rename(&d.join("PLAN.md"), &d.join("plan 2.md")));
+        // where letter case counts, two real files are two names, and one never replaces the other
+        if fs::write(d.join("plan.md"), "Q").is_ok() && names(&d).len() == 4 {
+            assert!(!is_case_only_rename(&d.join("PLAN.md"), &d.join("plan.md")));
+            assert_eq!(rename_noreplace(&d.join("PLAN.md"), &d.join("plan.md")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(d.join("plan.md")).unwrap(), b"Q");
+        } else {
+            // where it does not, the other spelling is the same file
+            assert!(is_case_only_rename(&d.join("PLAN.md"), &d.join("plan.md")));
+            println!("this file system ignores letter case: the part with two files that differ in it is skipped");
+        }
+    }
+
+    // spec: DATA-013
+    #[test]
+    fn rename_noreplace_works_on_paths_longer_than_260_characters() {
+        // Windows refuses a path over 260 characters without the \\?\ prefix
+        let d = tmp("rename-long");
+        let deep = d.join("f".repeat(120)).join("g".repeat(120));
+        fs::create_dir_all(&deep).unwrap();
+        let (a, b) = (deep.join(format!("{}.md", "a".repeat(150))), deep.join(format!("{}.md", "b".repeat(150))));
+        assert!(b.as_os_str().len() > 300);
+        create_new(&a, b"A").unwrap();
+        rename_noreplace(&a, &b).unwrap();
+        assert_eq!(fs::read(&b).unwrap(), b"A");
+        create_new(&a, b"A2").unwrap();
+        assert_eq!(rename_noreplace(&a, &b).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&b).unwrap(), b"A");
+    }
+
+    // spec: DATA-013
+    #[test]
+    fn a_long_windows_path_gets_the_verbatim_prefix_once() {
+        let v = |p: &str| String::from_utf16(&verbatim(&p.encode_utf16().collect::<Vec<u16>>())).unwrap();
+        assert_eq!(v(r"C:\Users\me\vault\note.md"), r"\\?\C:\Users\me\vault\note.md");
+        assert_eq!(v(r"\\server\share\vault\note.md"), r"\\?\UNC\server\share\vault\note.md");
+        assert_eq!(v(r"\\?\C:\already"), r"\\?\C:\already");
+        assert_eq!(v(r"\\.\pipe\x"), r"\\.\pipe\x");
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn the_fallback_without_renameat2_has_the_same_no_replace_guarantee() {
+        let d = tmp("rename-fallback");
+        fs::write(d.join("a"), "A").unwrap();
+        fs::write(d.join("b"), "B").unwrap();
+        // name taken: nothing moves, nothing is replaced
+        assert_eq!(rename_noreplace_fallback(&d.join("a"), &d.join("b")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(d.join("a")).unwrap(), b"A");
+        assert_eq!(fs::read(d.join("b")).unwrap(), b"B");
+        // free name: the file is moved (no second name is left behind)
+        rename_noreplace_fallback(&d.join("a"), &d.join("c")).unwrap();
+        assert_eq!(fs::read(d.join("c")).unwrap(), b"A");
+        assert_eq!(names(&d), vec!["b", "c"]);
+        // folders: no hard link, so the exists check decides (also for an empty target folder)
+        fs::create_dir(d.join("dir1")).unwrap();
+        fs::write(d.join("dir1/x"), "X").unwrap();
+        fs::create_dir(d.join("dir2")).unwrap();
+        assert_eq!(rename_noreplace_fallback(&d.join("dir1"), &d.join("dir2")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        rename_noreplace_fallback(&d.join("dir1"), &d.join("dir3")).unwrap();
+        assert_eq!(fs::read(d.join("dir3/x")).unwrap(), b"X");
+        assert!(!d.join("dir1").exists());
+        // a file onto a folder, a missing source, a missing target folder
+        assert_eq!(rename_noreplace_fallback(&d.join("b"), &d.join("dir2")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(rename_noreplace_fallback(&d.join("missing"), &d.join("y")).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(rename_noreplace_fallback(&d.join("b"), &d.join("nodir/z")).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read(d.join("b")).unwrap(), b"B");
+    }
+
+    // spec: DATA-004
+    #[test]
+    fn a_file_another_library_wrote_can_be_synced_and_a_missing_one_is_named() {
+        // Windows refuses to flush a file that was opened for reading only: a regression of the
+        // mail index backup ("Access is denied")
+        let d = tmp("sync");
+        fs::write(d.join("backup.sqlite"), "data").unwrap();
+        sync_file(&d.join("backup.sqlite")).unwrap();
+        assert!(sync_file(&d.join("missing.sqlite")).unwrap_err().to_string().contains("missing.sqlite"));
+    }
+
+    // spec: DATA-013
+    #[test]
+    fn the_atomic_save_replaces_but_the_no_replace_rename_does_not() {
+        // std::fs::rename replaces the target on Windows and Unix alike: that is what a save
+        // needs, and what rename_noreplace must never do
+        let d = tmp("replace-vs-noreplace");
+        fs::write(d.join("old"), "old").unwrap();
+        fs::write(d.join("new"), "new").unwrap();
+        fs::rename(d.join("new"), d.join("old")).unwrap();
+        assert_eq!(fs::read(d.join("old")).unwrap(), b"new");
+        fs::write(d.join("again"), "again").unwrap();
+        assert_eq!(rename_noreplace(&d.join("again"), &d.join("old")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(d.join("old")).unwrap(), b"new");
+        assert_eq!(fs::read(d.join("again")).unwrap(), b"again");
+    }
+
+    // spec: DATA-004, DATA-010
+    #[test]
+    fn reads_report_errors_with_the_name() {
+        let d = tmp("read");
+        let e = read(d.join("missing.md")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        assert!(e.to_string().contains("missing.md"));
+        fs::write(d.join("bad.md"), [0x66, 0xff, 0xfe]).unwrap();
+        let e = read_to_string(d.join("bad.md")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert!(e.to_string().contains("bad.md"));
+        assert_eq!(read(d.join("bad.md")).unwrap(), vec![0x66, 0xff, 0xfe]);
+        assert!(read(&d).is_err(), "a folder is not readable as a file");
+        fs::write(d.join("ok.md"), "Müll").unwrap();
+        assert_eq!(read_to_string(d.join("ok.md")).unwrap(), "Müll");
+        fs::write(d.join("empty.md"), "").unwrap();
+        assert_eq!(read_to_string(d.join("empty.md")).unwrap(), "");
+    }
+
+    // spec: DATA-004, DATA-013
+    #[test]
+    fn concurrent_writers_never_produce_a_torn_file() {
+        let d = tmp("race");
+        let p = Arc::new(d.join("shared.md"));
+        let mut rng = Rng(7);
+        // each writer has its own content (different sizes), so a mix would be visible
+        let contents: Arc<Vec<Vec<u8>>> = Arc::new((0..6u8).map(|i| vec![i + 1; 1 + (rng.next() % 400_000) as usize]).collect());
+        write_atomic(&p, &contents[0]).unwrap();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // all seven threads start together, so the reader runs while the writers write
+        let start = Arc::new(std::sync::Barrier::new(7));
+        let reader = {
+            let (p, c, stop, start) = (p.clone(), contents.clone(), stop.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                let mut seen = 0;
+                // at least one read even if the writers were done first on a busy machine
+                while seen == 0 || !stop.load(Ordering::Relaxed) {
+                    let data = read(&*p).unwrap();
+                    assert!(c.contains(&data), "torn read of {} bytes", data.len());
+                    seen += 1;
+                }
+                seen
+            })
+        };
+        let writers: Vec<_> = (0..6)
+            .map(|i| {
+                let (p, c, start) = (p.clone(), contents.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    for _ in 0..25 {
+                        write_atomic(&p, &c[i]).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap();
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert!(reader.join().unwrap() > 0);
+        let last = fs::read(&*p).unwrap();
+        assert!(contents.contains(&last));
+        assert_eq!(names(&d), vec!["shared.md"], "no temporary files left");
+    }
+
+    #[test]
+    fn temporary_names_are_unique() {
+        let d = tmp("names");
+        let mut seen = HashSet::new();
+        let mut files = Vec::new();
+        for _ in 0..50 {
+            let (f, p) = make_temp(&d.join("x"), Perms::Normal).unwrap();
+            assert!(seen.insert(p.clone()));
+            files.push((f, p));
+        }
+    }
+
+    // spec: DATA-010
+    #[test]
+    fn a_small_text_file_is_read_and_a_big_or_odd_one_is_none() {
+        let d = test_dir::TestDir::new("fsutil-small");
+        std::fs::write(d.join("a.txt"), "abc").unwrap();
+        std::fs::write(d.join("bin"), [0xff, 0xfe]).unwrap();
+        std::fs::write(d.join("big"), "x".repeat(10)).unwrap();
+        assert_eq!(read_small_to_string(d.join("a.txt"), 10).as_deref(), Some("abc"));
+        assert_eq!(read_small_to_string(d.join("big"), 10), None, "the limit is exclusive");
+        assert_eq!(read_small_to_string(d.join("big"), 11).as_deref(), Some("xxxxxxxxxx"));
+        assert_eq!(read_small_to_string(d.join("bin"), 10), None, "not UTF-8");
+        assert_eq!(read_small_to_string(d.join("missing"), 10), None);
+    }
+}

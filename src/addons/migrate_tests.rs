@@ -120,7 +120,7 @@ fn addon_022_a_file_that_cannot_be_moved_stays_is_named_and_is_moved_by_the_next
     assert!(migrate::retry::read(&d).is_empty() && go(&d, &Inputs { chat: "Chat".into(), clips: Some("webclipper".into()), ..inputs() }).is_idle(), "nothing is left to try");
 }
 
-// spec: ADDON-023
+// spec: ADDON-023, ADDON-040
 #[test]
 fn addon_023_the_old_lines_stay_in_the_journal_until_the_run_ended_and_a_journal_that_cannot_be_read_stops_the_run() {
     let d = old_vault("addons-move-journal-twice");
@@ -488,14 +488,15 @@ fn sec_056_the_retry_list_is_not_written_through_a_linked_local_folder() {
     assert!(fs::read_dir(&*outside).unwrap().next().is_none(), "nothing reached the folder behind the link");
 }
 
-// spec: ADDON-023
+// spec: ADDON-023, ADDON-040
 #[test]
 fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a_failure() {
     let d = old_vault("addons-move-repair-fails");
     put(&d, "Notes/A.md", "See [[Mail/B.md]]\n");
-    put(&d, "addons/Mail/B.md", "b\n");
+    // (the copy has another name: a link with the end of its path would still find it, and nothing had to be repaired)
+    put(&d, "addons/Mail/C.md", "b\n");
     let mut vault = crate::vault::Vault::open(&d).unwrap();
-    let done = vec![(PathBuf::from("Mail/B.md"), PathBuf::from("addons/Mail/B.md"))];
+    let done = vec![(PathBuf::from("Mail/B.md"), PathBuf::from("addons/Mail/C.md"))];
     // (the note is a folder now: it cannot be rewritten, the repair says so)
     fs::remove_file(d.join("Notes/A.md")).unwrap();
     fs::create_dir_all(d.join("Notes/A.md")).unwrap();
@@ -506,6 +507,38 @@ fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a
     // a note that is gone since is no failure
     let gone = vec![(PathBuf::from("Mail/Gone.md"), PathBuf::from("addons/Mail/Gone.md"), Some(PathBuf::from("Notes/Gone.md")))];
     assert!(migrate::repair_links(&mut vault, &[], &gone).open.is_empty());
+}
+
+// spec: ADDON-023, ADDON-038
+#[test]
+fn addon_038_after_an_interrupted_move_a_path_link_to_a_note_follows_it_also_when_another_note_has_its_name() {
+    let d = test_dir::TestDir::new("addons-move-note-links");
+    // two notes of one name moved; the links name the old paths, with and without `.md` (the repair by file name cannot tell the two apart)
+    put(&d, "addons/Mail/2026/B.md", "mail\n");
+    put(&d, "addons/Social/2026/B.md", "post\n");
+    put(&d, "A.md", "[[Mail/B.md]] [[Social/B]] [m](Mail/B.md) [[Mail/Other]]\n");
+    let mut vault = crate::vault::Vault::open(&d).unwrap();
+    let done = [("Mail/B.md", "addons/Mail/2026/B.md"), ("Social/B.md", "addons/Social/2026/B.md")].map(|(f, t)| (PathBuf::from(f), PathBuf::from(t)));
+    assert!(migrate::repair_links(&mut vault, &done, &[]).open.is_empty());
+    let mail = PathBuf::from("addons/Mail/2026/B.md");
+    let resolved = &vault.notes[Path::new("A.md")].resolved;
+    assert_eq!(resolved[..], [Some(mail.clone()), Some(PathBuf::from("addons/Social/2026/B.md")), Some(mail), None], "{}", read(&d, "A.md"));
+    assert!(read(&d, "A.md").ends_with("[[Mail/Other]]\n"), "a link that names no moved file stays as it was");
+}
+
+// spec: ADDON-038
+#[test]
+fn addon_038_a_link_to_a_file_without_an_extension_is_not_taken_for_one_to_the_moved_note_of_that_name() {
+    let d = test_dir::TestDir::new("addons-move-no-extension");
+    put(&d, "Mail/B", "a file of its own\n");
+    put(&d, "addons/Mail/2026/B.md", "mail\n");
+    put(&d, "A.md", "[[Mail/B]]\n");
+    let mut vault = crate::vault::Vault::open(&d).unwrap();
+    assert_eq!(vault.notes[Path::new("A.md")].resolved[..], [Some(PathBuf::from("Mail/B"))], "the link finds the file");
+    let done = [(PathBuf::from("Mail/B.md"), PathBuf::from("addons/Mail/2026/B.md"))];
+    let repaired = migrate::repair_links(&mut vault, &done, &[]);
+    assert!(repaired.open.is_empty() && repaired.rewritten.is_empty());
+    assert_eq!(read(&d, "A.md"), "[[Mail/B]]\n");
 }
 
 /// Every file and folder of `root` with its bytes (None: a folder).
@@ -897,6 +930,26 @@ fn addon_042_something_else_at_the_old_place_or_an_edited_copy_is_not_rewritten_
     put(&d, "B.md", "# B\n");
     go(&d, &inputs());
     assert!(open_of(&d).is_empty());
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_an_open_link_to_a_note_stays_listed_with_and_without_its_md_until_it_is_followed() {
+    for link in ["[[Mail/B.md]]", "[[Mail/B]]", "[m](Mail/B.md)"] {
+        let d = test_dir::TestDir::new("addons-move-open-note-link");
+        put(&d, "addons/Social/2026/B.md", "another note of that name\n");
+        put(&d, "A.md", &format!("# A\n\n{link}\n"));
+        open_links::write(&d, &[open_entry("A.md", "Mail/B.md", "addons/Mail/2026/B.md")]).unwrap();
+        // the note is not at its new place: the link still names the old one, so the entry is not forgotten
+        go(&d, &inputs());
+        assert_eq!(read(&d, "A.md"), format!("# A\n\n{link}\n"));
+        assert_eq!(open_of(&d).len(), 1, "{link}");
+        put(&d, "addons/Mail/2026/B.md", "mail\n");
+        go(&d, &inputs());
+        assert!(open_of(&d).is_empty(), "{link}: {:?}", open_of(&d));
+        let v = crate::vault::Vault::open(&d).unwrap();
+        assert_eq!(v.notes[Path::new("A.md")].resolved[..], [Some(PathBuf::from("addons/Mail/2026/B.md"))], "{link}");
+    }
 }
 
 // spec: ADDON-042

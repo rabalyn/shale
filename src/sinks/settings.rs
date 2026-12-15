@@ -45,7 +45,7 @@ pub fn write(settings: &mut VaultSettings, addon: &str, sink: &str, new: &SinkSe
     // `sinks_broken` first (#1394)
     if let Some(old) = of_addon.get(sink).filter(|v| serde_json::from_value::<SinkSettings>((*v).clone()).is_err()) {
         let mut kept = settings.other.remove(BROKEN).and_then(|v| if let Value::Object(m) = v { Some(m) } else { None }).unwrap_or_default();
-        kept.insert(format!("{addon}.{sink}.broken-{}", crate::vault_state::broken_stamp()), old.clone());
+        kept.insert(format!("{addon}.{sink}.broken-{}", crate::fsutil::broken_stamp()), old.clone());
         settings.other.insert(BROKEN.to_string(), Value::Object(kept));
     }
     if new.is_default() {
@@ -66,7 +66,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // spec: EXT-132, EXT-138
+    // spec: EXT-132, EXT-138, EXT-288
     #[test]
     fn ext_132_a_block_that_cannot_be_read_is_kept_before_the_next_change_replaces_it() {
         let mut settings = VaultSettings::default();

@@ -54,7 +54,13 @@ pub(crate) const WORKTREE_FILE: &str = "worktree";
 
 /// Names that no snapshot takes: Shale's temporary files and what cloud clients and network
 /// shares make next to the notes (`*` is any text; compared without letter case).
-const SKIPPED: &[&str] = &[".shale-tmp-*", ".syncthing.*.tmp", ".stfolder", ".stversions", ".stignore", ".~lock.*#", "~$*", "*.tmp", "*.part", ".nfs*", ".fuse_hidden*", "*.icloud", "desktop.ini", ".ds_store", "thumbs.db"];
+const SKIPPED: &[&str] = &[".syncthing.*.tmp", ".stfolder", ".stversions", ".stignore", ".~lock.*#", "~$*", "*.tmp", "*.part", ".nfs*", ".fuse_hidden*", "*.icloud", "desktop.ini", ".ds_store", "thumbs.db"];
+
+/// Every skipped glob: the hidden names of `shale-fsio` (`.shale-tmp-*`, `.shale-swap-*`, `.shale-case-*`, the one list that every snapshot, sync,
+/// backup and export uses, DATA-021) and the names of other programs.
+fn skipped_globs() -> impl Iterator<Item = &'static str> {
+    shale_fsio::HIDDEN_GLOBS.iter().copied().chain(SKIPPED.iter().copied())
+}
 
 /// The history settings (CFG-066).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -195,12 +201,12 @@ pub fn skipped(rel: &Path) -> bool {
     if names.first().is_some_and(|n| n == ".shale") && names.get(1).is_some_and(|n| n == "undo" || n == "state.json" || n == "media-hashes.json" || n == "personal-scan.json") {
         return true;
     }
-    names.iter().any(|n| SKIPPED.iter().any(|p| glob_match(p, n)))
+    names.iter().any(|n| skipped_globs().any(|p| glob_match(p, n)))
 }
 
-/// A path a snapshot takes: a note or a drawing (VAULT-002) outside hidden folders and not skipped.
+/// A path a snapshot takes: a note, a drawing (VAULT-002) or a text file (VAULT-061, [`text_wanted`]) outside hidden folders and not skipped.
 pub fn tracked(rel: &Path) -> bool {
-    !matches!(crate::vault::kind_of(rel), crate::vault::FileKind::Other | crate::vault::FileKind::Text) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !skipped(rel)
+    !matches!(crate::vault::kind_of(rel), crate::vault::FileKind::Other) && !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) && !skipped(rel)
 }
 
 /// The repository of one vault: the git to run, the vault, and the git directory when it is not
@@ -415,7 +421,7 @@ struct Plan {
 
 fn excludes() -> Vec<OsString> {
     let mut out = vec![OsString::from(":(exclude,glob)**/.*"), OsString::from(":(exclude,glob)**/.*/**")];
-    for p in SKIPPED {
+    for p in skipped_globs() {
         out.push(format!(":(exclude,glob,icase)**/{p}").into());
         out.push(format!(":(exclude,glob,icase)**/{p}/**").into());
     }
@@ -447,6 +453,23 @@ impl Plan {
     }
 }
 
+/// Is the file `p` taken by a snapshot for `reason`? A note or a drawing always; a text file (an editable one is kept like a note, EDIT-315) only
+/// when it is not over the size limit and either a save of it asks or the history knows it already, so a snapshot of a rename or an import
+/// never takes the text files of a vault into the history.
+fn text_wanted(repo: &Repo, p: &Path, abs: &Path, reason: Reason) -> Result<bool, String> {
+    if crate::vault::kind_of(p) != crate::vault::FileKind::Text {
+        return Ok(true);
+    }
+    if abs.metadata().map_or(true, |m| m.len() > crate::limits::MAX_TEXT_FILE_BYTES as u64) {
+        return Ok(false);
+    }
+    if matches!(reason, Reason::Save | Reason::Idle | Reason::Close | Reason::Restore) {
+        return Ok(true);
+    }
+    let known = repo.run(&osv!["--literal-pathspecs", "ls-files", "-z", "--", crate::vault::rel_to_string(p)])?;
+    Ok(known.ok && !known.stdout.is_empty())
+}
+
 fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
     let mut plan = Plan { literal: vec![], globs: vec![] };
     if req.reason == Reason::Initial {
@@ -464,7 +487,7 @@ fn plan(repo: &Repo, req: &Request) -> Result<Plan, String> {
                 plan.globs.extend(kind_globs(&crate::vault::rel_to_string(p)));
             }
         } else if abs.symlink_metadata().is_ok() {
-            if tracked(p) {
+            if tracked(p) && text_wanted(repo, p, &abs, req.reason)? {
                 plan.literal.push(pathspec(p));
             }
         } else if !skipped(p) && !p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
@@ -539,6 +562,12 @@ pub fn snapshot_held(repo: &Repo, opts: &Options, req: &Request) -> Result<Outco
 }
 
 fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
+    // the whole tree is taken: a note under a hidden name of an interrupted rename would be left out and look deleted (DATA-021)
+    if req.reason == Reason::Initial && repo.git_dir.is_none() {
+        if let Err(e) = super::settle_hidden_names(&repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel)) {
+            return Ok(Outcome::Busy(e));
+        }
+    }
     let mut plan = plan(repo, req)?;
     // the holding window (CHAT-443): young chat notes and their files are not committed yet
     let held = opts.holding.as_ref().map(|h| super::holding::held(&repo.vault, h)).unwrap_or_default();

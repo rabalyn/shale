@@ -6,7 +6,6 @@
 //! is written.
 
 use shale_source_protocol::{EXPANSION_SLACK, MAX_ARCHIVE_BYTES, MAX_EXPANSION, MAX_SET_BYTES, MAX_SET_FILES, MAX_SET_FILE_BYTES};
-use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 /// What an archive may unpack to.
@@ -296,17 +295,15 @@ fn read_tar(b: &[u8], lim: Limits) -> Result<Vec<Entry>, String> {
 
 // ---------------------------------------------------------------- writing
 
-/// A new file with `bytes` (never through a file or a link that is there already).
+/// A new file with `bytes` (never through a file or a link that is there already). It appears whole or not at all (the file crate that the program uses
+/// too, #1366); it is not synced to disk, as the folders it goes into are the run's own (the compile's scratch folder, the set that the host takes whole).
 pub fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut f| f.write_all(bytes).and_then(|()| f.flush()))
+    shale_fsio::create_new_scratch(path, bytes)
 }
 
-/// Copy `from` to the new file `to`.
+/// Copy `from` to the new file `to`, with the same guarantees as [`write_new`].
 pub fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut source = std::fs::File::open(from)?;
-    let mut target = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
-    std::io::copy(&mut source, &mut target)?;
-    target.flush()
+    shale_fsio::copy_new_scratch(from, to)
 }
 
 /// Unpack `bytes` (a zip or a gzipped tar, told apart by their first bytes) into `dest`, a folder that exists and is empty. Nothing is written when any entry is refused.
@@ -366,7 +363,7 @@ pub fn extract_file(path: &Path, dest: &Path) -> Result<(), String> {
     if meta.len() > MAX_ARCHIVE_BYTES {
         return Err(format!("the archive is larger than {} MB: refused", MAX_ARCHIVE_BYTES >> 20));
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("the archive cannot be read ({e})"))?;
+    let bytes = shale_fsio::read(path).map_err(|e| format!("the archive cannot be read ({e})"))?;
     extract(&bytes, dest)
 }
 
