@@ -4,6 +4,7 @@
 //! commit, the history, the ignore rules, LFS, the purge's rollback and adoption) and is the add-on's part:
 //! the core never calls it.
 
+use crate::git::incoming::Saved;
 use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, known, lfs, literal_exclude, purge, rev, Git, Options, TreeLock, REMOTE};
 use super::interrupted;
 use std::collections::BTreeMap;
@@ -57,6 +58,8 @@ pub struct Report {
     /// Why this sync ran without the lock of the vault's git folder (the folder cannot hold one): two computers must not sync the
     /// vault at once then (SYNC-126). None: the lock was held.
     pub no_lock: Option<String>,
+    /// Files in the git folder with conflict markers from a cut-off merge or rebase, which may hold what the person typed (absolute paths, SYNC-124).
+    pub shelved: Vec<PathBuf>,
 }
 
 impl Report {
@@ -79,6 +82,9 @@ impl Report {
             parts.push(guard::summary(&self.blocked));
         } else if self.pushed {
             parts.push("up to date with the remote".into());
+        }
+        if let Some(first) = self.shelved.first() {
+            parts.push(format!("{} file(s) with conflict markers from a merge that was cut off were kept in {} (they may hold what you typed)", self.shelved.len(), first.parent().unwrap_or(first).display()));
         }
         if let Some(why) = &self.no_lock {
             parts.push(format!("no lock in this folder ({why}): do not sync this vault from two computers at the same time"));
@@ -143,10 +149,8 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     // SYNC-126: the lock of the vault's git folder, so a second computer that syncs the same shared folder waits for this sync
     let _lock = take_repo_lock(git, vault, report)?;
     // SYNC-124: a merge of ours that was cut off is undone first, what changed meanwhile kept as copies
-    for (file, copy) in interrupted::recover(git, vault, opts, tree)? {
-        report.changed.push(copy.clone());
-        report.conflicts.push((file, copy));
-    }
+    absorb(report, interrupted::recover(git, vault, opts, tree)?);
+    absorb(report, purge::recover_rebase(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None }, &opts.stamp, tree)?);
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
     // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
@@ -200,10 +204,7 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
             let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
             let mut adopted = purge::Adopted::default();
             tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
-            for (file, copy) in adopted.kept {
-                report.changed.push(copy.clone());
-                report.conflicts.push((file, copy));
-            }
+            absorb(report, Saved { copies: adopted.kept, shelved: vec![] });
             report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
         }
         let local = rev(git, vault, "HEAD")?;
@@ -311,6 +312,8 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
     let _tree = tree.hold();
     // SYNC-121: an ignored file of this device that the incoming commit has too is kept as a copy first
     let kept = git::incoming::keep_clashing(git, vault, &opts.stamp, theirs)?;
+    // (in the report at once: an error later must not hide that a copy was made)
+    absorb(report, Saved { copies: kept.clone(), shelved: vec![] });
     let fast = match local {
         None => true,
         Some(l) => git.run(vault, args!["merge-base", "--is-ancestor", l, theirs])?.ok,
@@ -322,7 +325,7 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         let all: Vec<&OsStr> = ident.iter().map(OsStr::new).chain(["merge", "--no-ff", "--no-edit", "--quiet", "--allow-unrelated-histories", "-X", "no-renames", "-m", msg.as_str(), theirs].into_iter().map(OsStr::new)).collect();
         // SYNC-124: a note of our own, so a merge that is cut off (the window closed, a crash) is recognised and undone at the next sync
         if let Some(l) = local {
-            interrupted::begin(git, vault, l, theirs)?;
+            interrupted::begin(git, vault, l, theirs, &kept)?;
         }
         let m = tracing::info_span!("flow.git_sync.merge", peer = "git").in_scope(|| git.run(vault, &all))?;
         if !m.ok {
@@ -353,6 +356,8 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         let foreign = foreign_deletions(git, vault, l, theirs, &new)?;
         if !foreign.is_empty() {
             git.ok(vault, args!["reset", "--keep", "--quiet", l])?;
+            // an ignored file of this device that the merge had replaced is back under its own name
+            git::incoming::restore_kept(vault, &kept)?;
             return Err(format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”); it was undone and nothing was pushed", foreign.len(), foreign[0]));
         }
     }
@@ -364,10 +369,6 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         if !report.changed.contains(&name) {
             report.changed.push(name);
         }
-    }
-    for (file, copy) in kept {
-        report.changed.push(copy.clone());
-        report.conflicts.push((file, copy));
     }
     Ok(())
 }
@@ -509,4 +510,15 @@ fn digest(path: &Path) -> Option<u64> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut h);
     Some(h.finish())
+}
+
+/// What an undo or a copy kept goes into the report at once: the copies as changed files and conflicts, the shelved files with their paths.
+fn absorb(report: &mut Report, saved: Saved) {
+    for (file, copy) in saved.copies {
+        if !report.changed.contains(&copy) {
+            report.changed.push(copy.clone());
+        }
+        report.conflicts.push((file, copy));
+    }
+    report.shelved.extend(saved.shelved);
 }

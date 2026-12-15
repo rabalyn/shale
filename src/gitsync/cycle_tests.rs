@@ -1254,3 +1254,77 @@ fn a_sync_waits_for_the_lock_of_the_git_folder_and_says_when_the_folder_cannot_h
     let r = env.sync(&a);
     assert!(r.no_lock.is_some() && r.summary().contains("no lock in this folder"), "{r:?}");
 }
+
+// spec: SYNC-121
+#[test]
+fn an_ignored_file_where_a_folder_comes_and_an_ignored_folder_where_a_file_comes_are_kept() {
+    // (a) here an ignored FILE `priv`, incoming `priv/a.md`
+    let env = Env::new("clash-file-folder");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "priv/a.md", "a's note\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    write(&b, ".gitignore", "priv\n");
+    write(&b, "priv", "b's local file\n");
+    write(&b, "Own.md", "own\n");
+    let r = env.sync(&b);
+    // the lines to undo: the walk over the parents of the incoming path in `incoming::keep_clashing`
+    assert_eq!(read(&b, "priv/a.md"), "a's note\n");
+    assert_eq!(read(&b, "priv (conflict 2026-11-14 1200)"), "b's local file\n", "the file that was in the way is kept");
+    assert!(r.conflicts.contains(&(PathBuf::from("priv"), PathBuf::from("priv (conflict 2026-11-14 1200)"))), "{r:?}");
+    // (b) here an ignored FOLDER `priv` with files, incoming the file `priv`
+    let env = Env::new("clash-folder-file");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "priv", "a's file\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    write(&b, ".gitignore", "priv\n");
+    write(&b, "priv/x.md", "b's first\n");
+    write(&b, "priv/sub/y.md", "b's second\n");
+    write(&b, "Own.md", "own\n");
+    let r = env.sync(&b);
+    assert_eq!(read(&b, "priv"), "a's file\n");
+    assert_eq!(read(&b, "priv (conflict 2026-11-14 1200)/x.md"), "b's first\n");
+    assert_eq!(read(&b, "priv (conflict 2026-11-14 1200)/sub/y.md"), "b's second\n");
+    assert_eq!(r.conflicts.len(), 2, "{r:?}");
+    assert_no_markers(&b);
+}
+
+// spec: SYNC-121
+#[test]
+fn a_copy_is_not_made_again_by_the_next_try_a_link_in_the_way_stops_the_sync_and_a_replaced_file_is_put_back() {
+    let env = Env::new("clash-again");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Adressbuch/Max.md", "a's Max\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    write(&b, "Adressbuch/Max.md", "b's own Max\n");
+    env.git(&b, &["fetch", "-q", "origin"]);
+    let theirs = "refs/remotes/origin/main";
+    let first = crate::git::incoming::keep_clashing(&env.git, &b, STAMP, theirs).unwrap();
+    assert_eq!(first.len(), 1);
+    // the sync failed after that and tries again: the same text is not copied a second time
+    assert!(crate::git::incoming::keep_clashing(&env.git, &b, STAMP, theirs).unwrap().is_empty());
+    let copies = fs::read_dir(b.join("Adressbuch")).unwrap().count();
+    assert_eq!(copies, 2, "the file and one copy");
+    // the file was replaced (what an undone merge leaves): it comes back under its own name from the copy
+    fs::remove_file(b.join("Adressbuch/Max.md")).unwrap();
+    crate::git::incoming::restore_kept(&b, &first).unwrap();
+    assert_eq!(read(&b, "Adressbuch/Max.md"), "b's own Max\n");
+    // a link where an incoming folder needs a place: nothing is replaced, the sync stops with the reason
+    #[cfg(unix)]
+    {
+        let outside = test_dir::TestDir::new("clash-link-outside");
+        let a2 = env.vault("a2", &remote);
+        write(&a2, "lnk/a.md", "x\n");
+        env.sync(&a2);
+        let c = env.vault("c", &remote);
+        std::os::unix::fs::symlink(&*outside, c.join("lnk")).unwrap();
+        env.git(&c, &["fetch", "-q", "origin"]);
+        let e = crate::git::incoming::keep_clashing(&env.git, &c, STAMP, theirs).unwrap_err();
+        assert!(e.contains("link"), "{e}");
+    }
+}

@@ -911,9 +911,17 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
         } else if let Some(b) = before.filter(|_| local_commits != usize::MAX) {
             let mut a = ident.clone();
             a.extend(os(&["rebase", "--quiet", "--onto", theirs, b]));
+            // SYNC-124: a note of our own, so a rebase that is cut off is recognised and undone by the next sync (`recover_rebase`)
+            let note = rebase_note(repo)?;
+            write_json(&note, &RebaseNote { orig: head.text(), onto: theirs.to_string() })?;
             if !repo.run(&a)?.ok {
-                let _ = repo.run(&os(&["rebase", "--abort"]));
+                // the undo is checked: a rewrite never runs in the middle of a rebase
+                let undo = repo.run(&os(&["rebase", "--abort"]))?;
+                if !undo.ok {
+                    return Err(format!("git could not undo a rebase of the sync ({}); the next sync tries again", undo.stderr));
+                }
             }
+            let _ = std::fs::remove_file(&note);
         }
         // #1378 (CHAT-449): with no common past (`before` is None) or commits that cannot be replayed, nothing is reset and
         // nothing is committed on top of the remote's branch (that recorded every file of the others as deleted): the
@@ -929,6 +937,54 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     }
     adopted.stashes = stashes_holding(repo, &reds)?;
     Ok(true)
+}
+
+/// The refs a rebase of `adopt` started from, in the git folder while it runs (SYNC-124).
+#[derive(Serialize, Deserialize)]
+struct RebaseNote {
+    orig: String,
+    onto: String,
+}
+
+fn rebase_note(repo: &Repo) -> Result<PathBuf, String> {
+    Ok(repo.vault.join(repo.ok(&os(&["rev-parse", "--git-path", "shale-rebase.json"]))?.text()))
+}
+
+fn write_json(path: &Path, note: &RebaseNote) -> Result<(), String> {
+    crate::fsutil::write_atomic(path, &serde_json::to_vec(note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// A rebase of `adopt` that was cut off (the program ended in the middle of it) is undone: what the person may have written since is kept first
+/// (`incoming::save_edits`: copies on disk, text with markers in the git folder, all checked), then the tree goes back to the commit the rebase
+/// started from and the rebase is aborted (both checked). Without a rebase in progress the note is simply stale. The tree lock is taken here.
+pub fn recover_rebase(repo: &Repo, stamp: &str, tree: &TreeLock) -> Result<super::incoming::Saved, String> {
+    let path = rebase_note(repo)?;
+    let Ok(bytes) = std::fs::read(&path) else { return Ok(Default::default()) };
+    let Ok(note) = serde_json::from_slice::<RebaseNote>(&bytes) else {
+        let _ = std::fs::remove_file(&path);
+        return Ok(Default::default());
+    };
+    let dirs = ["rebase-merge", "rebase-apply"].map(|d| repo.ok(&os(&["rev-parse", "--git-path", d])).map(|o| repo.vault.join(o.text())));
+    let mut going = false;
+    for d in dirs {
+        going |= d?.exists();
+    }
+    if !going {
+        let _ = std::fs::remove_file(&path);
+        return Ok(Default::default());
+    }
+    let _tree = tree.hold();
+    let saved = super::incoming::save_edits(&repo.git, &repo.vault, stamp, &[note.orig.as_str(), note.onto.as_str()])?;
+    let reset = repo.run(&os(&["reset", "--hard", "--quiet", &note.orig]))?;
+    if !reset.ok {
+        return Err(format!("a rebase of the sync was cut off and git could not reset the files: {}; your texts are kept as copies", reset.stderr));
+    }
+    let undo = repo.run(&os(&["rebase", "--abort"]))?;
+    if !undo.ok {
+        return Err(format!("a rebase of the sync was cut off and git could not undo it: {}; run `git rebase --abort` in the vault folder", undo.stderr));
+    }
+    let _ = std::fs::remove_file(&path);
+    Ok(saved)
 }
 
 /// What taking in a rewrite left to tell the sync.

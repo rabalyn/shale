@@ -1,6 +1,9 @@
 //! A merge of the sync that was cut off is undone by the next sync (SYNC-124), against real `git` and a local bare remote.
 
-use crate::git::tests::{assert_no_markers, read, write, Env};
+use crate::git::history::Repo;
+use crate::git::purge;
+use crate::git::tests::{assert_no_markers, read, write, Env, STAMP};
+use crate::git::TreeLock;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
@@ -17,13 +20,14 @@ fn cut_off(tag: &str) -> (Env, PathBuf, PathBuf) {
     let b = env.vault("b", &remote);
     env.sync(&b);
     write(&a, "Note.md", "one\ntwo by a\nthree\n");
+    write(&a, "Other.md", "other\nby a\n");
     env.sync(&a);
     write(&b, "Note.md", "one\ntwo by b\nthree\n");
     env.git(&b, &["add", "-A"]);
     env.git(&b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's change"]);
     env.git(&b, &["fetch", "-q", "origin"]);
     let (ours, theirs) = (env.git(&b, &["rev-parse", "HEAD"]), env.git(&b, &["rev-parse", "refs/remotes/origin/main"]));
-    super::interrupted::begin(&env.git, &b, &ours, &theirs).unwrap();
+    super::interrupted::begin(&env.git, &b, &ours, &theirs, &[]).unwrap();
     let m = env.git.run(&b, &[OsStr::new("merge"), OsStr::new("--no-ff"), OsStr::new("--no-edit"), OsStr::new(&theirs)]).unwrap();
     assert!(!m.ok, "the merge stops with a conflict");
     assert!(read(&b, "Note.md").contains("<<<<<<<"), "the note shows markers");
@@ -34,15 +38,18 @@ fn cut_off(tag: &str) -> (Env, PathBuf, PathBuf) {
 #[test]
 fn a_merge_that_was_cut_off_is_undone_by_the_next_sync_and_nothing_is_lost() {
     let (env, remote, b) = cut_off("cut-off-merge");
-    // the person edits another note before the next start
+    // the person edits a note that merged cleanly (git staged it) before the next start: `merge --abort` fails on that, a reset does not
     write(&b, "Other.md", "edited after the cut-off\n");
     // the line to undo: the `interrupted::recover` call at the start of `cycle` (without it the sync refuses: "git is in the middle of a merge")
     let r = env.sync(&b);
     assert_no_markers(&b);
     assert_eq!(read(&b, "Note.md"), "one\ntwo by a\nthree\n", "the remote's version at its path");
     assert_eq!(read(&b, "Note (conflict 2026-11-14 1200).md"), "one\ntwo by b\nthree\n", "the local one next to it");
-    assert_eq!(read(&b, "Other.md"), "edited after the cut-off\n", "what the person wrote since is kept");
-    assert!(r.pushed && r.conflicts.len() == 1, "{r:?}");
+    assert_eq!(read(&b, "Other.md"), "other\nby a\n", "the merge was done again");
+    assert_eq!(read(&b, "Other (conflict 2026-11-14 1200).md"), "edited after the cut-off\n", "what the person wrote since is a copy, written before anything was undone");
+    assert!(r.pushed && r.conflicts.len() == 2, "{r:?}");
+    assert_eq!(r.shelved.len(), 1, "git's marker text is reported with its path: {r:?}");
+    assert!(r.shelved[0].ends_with("Note.md") && r.summary().contains("shale-recovered"), "{}", r.summary());
     assert_eq!(env.git(&b, &["status", "--porcelain"]), "");
     assert_eq!(env.git(&remote, &["rev-parse", "main"]), env.git(&b, &["rev-parse", "HEAD"]));
     let note = env.git(&b, &["rev-parse", "--git-path", "shale-merge.json"]);
@@ -120,4 +127,61 @@ fn an_old_lock_file_of_git_is_named_by_the_sync_and_a_young_one_is_no_reason_to_
     assert!(lock.exists(), "the file is never deleted by the sync");
     fs::remove_file(&lock).unwrap();
     env.sync(&a);
+}
+
+// spec: SYNC-124
+#[test]
+fn a_crash_while_git_wrote_the_files_before_the_merge_began_restores_the_marked_files_from_the_commit() {
+    let env = Env::new("cut-off-early");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "one\ntwo\n");
+    write(&a, "Mine.md", "mine\n");
+    env.sync(&a);
+    let head = env.git(&a, &["rev-parse", "HEAD"]);
+    // the note is there, `HEAD` is the note's commit, there is no MERGE_HEAD, and a file holds git's markers
+    super::interrupted::begin(&env.git, &a, &head, &head, &[]).unwrap();
+    write(&a, "Note.md", "<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> origin/main\n");
+    write(&a, "Mine.md", "typed after the crash\n");
+    // the line to undo: the `going.is_none() && at_ours` branch of `interrupted::recover` (without it the next commit takes the marker text as the person's)
+    let r = env.sync(&a);
+    assert_eq!(read(&a, "Note.md"), "one\ntwo\n", "restored from the commit");
+    assert_eq!(read(&a, "Mine.md"), "typed after the crash\n", "nothing else is reset: the person goes on working");
+    assert_eq!(r.shelved.len(), 1, "{r:?}");
+    assert!(fs::read_to_string(&r.shelved[0]).unwrap().contains("<<<<<<<"), "the marked text is kept and reported with its path");
+    assert!(!env.git(&a, &["show", "HEAD:Note.md"]).contains("<<<<<<<"));
+    assert_no_markers(&a);
+    assert!(!a.join(env.git(&a, &["rev-parse", "--git-path", "shale-merge.json"])).exists());
+}
+
+// spec: SYNC-124
+#[test]
+fn a_rebase_of_the_sync_that_was_cut_off_is_recognised_kept_and_undone() {
+    let env = Env::new("cut-off-rebase");
+    let v = env.folder("vault");
+    let commit = |why: &str| {
+        env.git(&v, &["add", "-A"]);
+        env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", why]);
+        env.git(&v, &["rev-parse", "HEAD"])
+    };
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "A.md", "1\n");
+    commit("c1");
+    write(&v, "A.md", "L\n");
+    let orig = commit("local");
+    env.git(&v, &["checkout", "-q", "-b", "other", "HEAD~1"]);
+    write(&v, "A.md", "R\n");
+    let onto = commit("remote");
+    env.git(&v, &["checkout", "-q", "main"]);
+    let m = env.git.run(&v, &[std::ffi::OsStr::new("rebase"), std::ffi::OsStr::new("other")]).unwrap();
+    assert!(!m.ok && read(&v, "A.md").contains("<<<<<<<"), "the rebase stops with a conflict");
+    fs::write(v.join(".git").join("shale-rebase.json"), format!("{{\"orig\":\"{orig}\",\"onto\":\"{onto}\"}}")).unwrap();
+    let repo = Repo { git: env.git.clone(), vault: v.clone(), git_dir: None };
+    let saved = purge::recover_rebase(&repo, STAMP, &TreeLock::default()).unwrap();
+    assert_eq!(env.git(&v, &["rev-parse", "HEAD"]), orig);
+    assert_eq!(env.git(&v, &["symbolic-ref", "--short", "HEAD"]), "main", "the branch is back");
+    assert_eq!(read(&v, "A.md"), "L\n");
+    assert!(!v.join(".git").join("rebase-merge").exists() && !v.join(".git").join("rebase-apply").exists());
+    assert_eq!(saved.shelved.len(), 1, "the marked text is kept in the git folder: {saved:?}");
+    assert_eq!(purge::recover_rebase(&repo, STAMP, &TreeLock::default()).unwrap(), Default::default(), "nothing more to do");
 }

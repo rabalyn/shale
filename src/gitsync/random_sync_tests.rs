@@ -1,5 +1,6 @@
 //! A randomised check of the git sync (SYNC-127, part of #1392): three devices over one bare remote, a seeded run of edits,
-//! renames, deletions, files that git ignores (some shared with `add -f`), syncs, and one purge of a deleted chat message in
+//! renames, deletions, files that git ignores (some shared with `add -f`), a local ignored file where another device's folder comes and
+//! a local ignored folder where another device's file comes, merges that are cut off, syncs, and one purge of a deleted chat message in
 //! the middle. At the end every typed line is in a file, a conflict copy or the history, no file has conflict markers, all devices
 //! stand on the remote's commit, and the purged text is in no object of any device or of the remote.
 //!
@@ -77,7 +78,7 @@ impl Run {
         let remote = env.bare();
         let devs: Vec<PathBuf> = (0..DEVICES).map(|i| env.vault(&format!("d{i}"), &remote)).collect();
         // a shared start: three notes, a chat note with a message that is deleted later, and a rule that ignores a folder
-        write(&devs[0], ".gitignore", "/Ignored/\n");
+        write(&devs[0], ".gitignore", "/Ignored/\n/p[0-9]*\n");
         write(&devs[0], "A.md", "A\n");
         write(&devs[0], "B.md", "B\n");
         write(&devs[0], "dir/C.md", "C\n");
@@ -106,13 +107,15 @@ impl Run {
 
     /// A note of the working tree that the random steps may change (never the chat note of the purge, never `.gitignore`).
     fn pick(&mut self, d: usize) -> Option<String> {
-        let files: Vec<String> = tree_files(&self.devs[d], false).into_iter().filter(|f| f != NOTE && f != PIC && f != ".gitignore" && f.ends_with(".md")).collect();
+        // (not the files of the clash steps: `p<step>`, ignored and local to a device)
+        let clash = |f: &str| f.starts_with('p') && f[1..].starts_with(|c: char| c.is_ascii_digit());
+        let files: Vec<String> = tree_files(&self.devs[d], false).into_iter().filter(|f| f != NOTE && f != PIC && f != ".gitignore" && f.ends_with(".md") && !clash(f)).collect();
         (!files.is_empty()).then(|| files[self.rng.below(files.len())].clone())
     }
 
     fn step(&mut self, step: usize) {
         let d = self.rng.below(DEVICES);
-        match self.rng.below(10) {
+        match self.rng.below(12) {
             0..=3 => {
                 // a line typed into an existing note, or into a new one
                 let rel = match self.pick(d).filter(|_| self.rng.below(4) != 0) {
@@ -139,6 +142,8 @@ impl Run {
                     fs::remove_file(self.devs[d].join(&rel)).unwrap();
                 }
             }
+            9 => self.clash(step, d),
+            10 => self.cut_off(d),
             _ => {
                 // a file of the ignored folder, now and then shared with `add -f` (then another device's own file there meets it)
                 let rel = format!("Ignored/P{}.md", self.rng.below(2));
@@ -148,6 +153,53 @@ impl Run {
                 if self.rng.below(2) == 0 {
                     self.env.git(&self.devs[d], &["add", "-f", rel.as_str()]);
                 }
+            }
+        }
+    }
+
+    /// A local ignored file where another device's folder comes, or a local ignored folder where its file comes (`add -f` makes the other
+    /// device's path tracked). Nothing of the local one may be lost.
+    fn clash(&mut self, step: usize, d: usize) {
+        let e = (d + 1) % DEVICES;
+        let name = format!("p{step}");
+        let (l1, l2) = (self.line(), self.line());
+        let (here, there) = if self.rng.below(2) == 0 { (name.clone(), format!("{name}/a.md")) } else { (format!("{name}/x.md"), name.clone()) };
+        write(&self.devs[d], &here, &format!("{l1}\n"));
+        write(&self.devs[e], &there, &format!("{l2}\n"));
+        self.env.git(&self.devs[e], &["add", "-f", there.as_str()]);
+    }
+
+    /// A merge that is cut off: d has a commit of its own on a note, e pushes a change of the same note, d fetches and starts the merge
+    /// as the sync does (with its note) and "dies" there; the next sync of d must undo it and lose nothing, also what is typed meanwhile.
+    fn cut_off(&mut self, d: usize) {
+        let e = (d + 1) % DEVICES;
+        self.sync(d);
+        self.sync(e);
+        let Some(rel) = self.pick(d) else { return };
+        if !self.devs[e].join(&rel).exists() {
+            return;
+        }
+        let (l1, l2) = (self.line(), self.line());
+        let old = fs::read_to_string(self.devs[d].join(&rel)).unwrap_or_default();
+        write(&self.devs[d], &rel, &format!("{old}{l1}\n"));
+        self.env.git(&self.devs[d], &["add", "-A"]);
+        self.env.git(&self.devs[d], &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "local"]);
+        let old = fs::read_to_string(self.devs[e].join(&rel)).unwrap_or_default();
+        write(&self.devs[e], &rel, &format!("{old}{l2}\n"));
+        self.sync(e);
+        self.env.git(&self.devs[d], &["fetch", "-q", "origin"]);
+        let ours = self.env.git(&self.devs[d], &["rev-parse", "HEAD"]);
+        let theirs = self.env.git(&self.devs[d], &["rev-parse", "refs/remotes/origin/main"]);
+        super::interrupted::begin(&self.env.git, &self.devs[d], &ours, &theirs, &[]).unwrap();
+        let m = self.env.git.run(&self.devs[d], &[std::ffi::OsStr::new("merge"), std::ffi::OsStr::new("--no-ff"), std::ffi::OsStr::new("--no-edit"), std::ffi::OsStr::new(&theirs)]).unwrap();
+        if m.ok {
+            super::interrupted::end(&self.env.git, &self.devs[d]).unwrap();
+        } else if self.rng.below(2) == 0 {
+            // the person goes on typing before the next start
+            if let Some(other) = self.pick(d) {
+                let l = self.line();
+                let old = fs::read_to_string(self.devs[d].join(&other)).unwrap_or_default();
+                write(&self.devs[d], &other, &format!("{old}{l}\n"));
             }
         }
     }
@@ -192,6 +244,15 @@ impl Run {
             universe.push_str(&self.env.git(d, &["log", "--all", "-p", "--format=", "--no-color"]));
         }
         universe.push_str(&self.env.git(&self.remote, &["log", "--all", "-p", "--format=", "--no-color"]));
+        // text with markers that a cut-off merge left is kept in the git folder (and reported), outside the vault
+        for d in &self.devs {
+            let shelf = d.join(".git").join("shale-recovered");
+            for f in tree_files(&shelf, true) {
+                if let Ok(t) = crate::fsutil::read_to_string(shelf.join(&f)) {
+                    universe.push_str(&t);
+                }
+            }
+        }
         for l in &self.typed {
             assert!(universe.contains(l.as_str()), "seed {}: the typed line {l} is lost", self.seed);
         }
