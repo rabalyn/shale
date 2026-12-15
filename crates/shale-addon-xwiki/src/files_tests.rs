@@ -46,6 +46,41 @@ fn xwiki_041_an_attachment_appears_whole_never_replaces_a_file_and_a_failed_copy
     assert_eq!(names(&page), vec!["folder", "old.png", "pic.png"], "no part of an attachment, no temporary file");
 }
 
+// spec: XWIKI-041, DATA-004, DATA-021
+#[test]
+fn xwiki_041_a_copy_that_fails_or_stops_half_way_leaves_no_attachment_and_a_crash_only_a_hidden_temporary_file() {
+    use shale_fsio::fault::{self, Fault, Step};
+    let d = TestDir::new("xwiki-attachments-faults");
+    let input = d.path().join("in");
+    let page = d.path().join("out").join("Page");
+    fs::create_dir_all(&input).unwrap();
+    fs::create_dir_all(&page).unwrap();
+    fs::write(input.join("1.bin"), vec![7u8; 300_000]).unwrap();
+    let input = input.to_str().unwrap();
+    // every step of the copy fails in turn: no attachment and no temporary file (the error says it)
+    for (step, fault) in [(Step::OpenTemp, Fault::Error), (Step::Write, Fault::NoSpace), (Step::ShortWrite, Fault::Error), (Step::SetMode, Fault::Error), (Step::SyncFile, Fault::Error), (Step::Rename, Fault::Error)] {
+        let armed = fault::arm(step, 0, fault);
+        let e = write_attachment(&page, input, "1.bin", "pic.png").unwrap_err();
+        drop(armed);
+        assert!(e.contains("pic.png could not be written"), "{step:?}: {e}");
+        assert!(names(&page).is_empty(), "{step:?}: no part of an attachment, no temporary file: {:?}", names(&page));
+    }
+    // the process dies half way through the write: the attachment is not there, only a hidden temporary file
+    let armed = fault::arm(Step::ShortWrite, 0, Fault::Crash);
+    assert!(write_attachment(&page, input, "1.bin", "pic.png").is_err());
+    drop(armed);
+    let left = names(&page);
+    assert!(!left.is_empty() && left.iter().all(|n| n.starts_with(".shale-tmp-")), "{left:?}");
+    for n in left {
+        fs::remove_file(page.join(n)).unwrap();
+    }
+    // a folder that cannot be synced afterwards is no failure: the attachment is whole
+    let armed = fault::arm(Step::SyncDir, 0, Fault::Error);
+    write_attachment(&page, input, "1.bin", "pic.png").unwrap();
+    drop(armed);
+    assert_eq!(fs::read(page.join("pic.png")).unwrap().len(), 300_000);
+}
+
 // spec: XWIKI-041, DATA-004
 #[test]
 fn xwiki_041_a_page_is_never_written_over_a_page() {

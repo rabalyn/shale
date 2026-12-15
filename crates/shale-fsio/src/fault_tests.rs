@@ -1,0 +1,761 @@
+//! The fault table (#1398, DATA-021): every step of every entry point fails in every way, or stops as a crash would; afterwards the old
+//! or the new content is whole, nothing else in the folder changed, and only a crash leaves a hidden temporary file behind.
+
+use super::fault::{self, Fault, Step};
+use super::*;
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+const TARGET: &str = "note.md";
+const OLD: &[u8] = b"the old text of the note";
+const NEW: &[u8] = b"the new text, which is longer than the old one, so a half write is visible";
+
+/// One entry point of the write functions, run on a folder that holds the target (or not) and a bystander.
+struct Entry {
+    name: &'static str,
+    /// the content of the target before (`None`: there is no file)
+    old: Option<&'static [u8]>,
+    /// the file `src.bin` (holding `NEW`) is there too: the source of a copy
+    source: bool,
+    run: fn(&Path) -> io::Result<()>,
+}
+
+/// `Ok` only when the new content is in place: a "changed" answer is a failure of the table's own, nothing else writes there.
+fn done(r: io::Result<Replaced>) -> io::Result<()> {
+    match r? {
+        Replaced::Done => Ok(()),
+        other => Err(io::Error::other(format!("not done: {other:?}"))),
+    }
+}
+
+fn entries() -> Vec<Entry> {
+    fn e(name: &'static str, old: Option<&'static [u8]>, source: bool, run: fn(&Path) -> io::Result<()>) -> Entry {
+        Entry { name, old, source, run }
+    }
+    vec![
+        e("write_atomic", Some(OLD), false, |d| write_atomic(&d.join(TARGET), NEW)),
+        e("write_atomic (new file)", None, false, |d| write_atomic(&d.join(TARGET), NEW)),
+        e("write_atomic_follow", Some(OLD), false, |d| write_atomic_follow(&d.join(TARGET), NEW)),
+        e("write_atomic_in", Some(OLD), false, |d| write_atomic_in(d, &d.join(TARGET), NEW)),
+        e("write_atomic_private", Some(OLD), false, |d| write_atomic_private(&d.join(TARGET), NEW)),
+        e("create_new", None, false, |d| create_new(&d.join(TARGET), NEW)),
+        e("create_new_scratch", None, false, |d| create_new_scratch(&d.join(TARGET), NEW)),
+        e("create_new_scratch_with", None, false, |d| create_new_scratch_with(&d.join(TARGET), |f| f.write_all(NEW))),
+        e("create_new_private", None, false, |d| create_new_private(&d.join(TARGET), NEW)),
+        e("copy_new", None, true, |d| copy_new(&d.join("src.bin"), &d.join(TARGET))),
+        e("copy_new_scratch", None, true, |d| copy_new_scratch(&d.join("src.bin"), &d.join(TARGET))),
+        e("replace_if_unchanged_in", Some(OLD), false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))),
+        e("replace_if_unchanged_in (no file)", None, false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))),
+    ]
+}
+
+/// The files of a folder with their content.
+fn snapshot(d: &Path) -> BTreeMap<String, Vec<u8>> {
+    fs::read_dir(d).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().to_string_lossy().into_owned(), fs::read(e.path()).unwrap_or_default())).collect()
+}
+
+fn setup(e: &Entry, tag: &str) -> test_dir::TestDir {
+    let d = test_dir::TestDir::new(&format!("fsio-fault-{tag}"));
+    if let Some(old) = e.old {
+        fs::write(d.join(TARGET), old).unwrap();
+    }
+    if e.source {
+        fs::write(d.join("src.bin"), NEW).unwrap();
+    }
+    fs::write(d.join("bystander.txt"), b"not touched").unwrap();
+    d
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Error,
+    NoSpace,
+    Unsupported,
+    Crash,
+}
+
+fn fault_of(k: Kind) -> Fault {
+    match k {
+        Kind::Error => Fault::Error,
+        Kind::NoSpace => Fault::NoSpace,
+        Kind::Unsupported => Fault::Unsupported,
+        Kind::Crash => Fault::Crash,
+    }
+}
+
+/// The steps an entry point goes through, in order.
+fn steps_of(e: &Entry) -> Vec<Step> {
+    let d = setup(e, "record");
+    fault::reset();
+    (e.run)(&d).unwrap_or_else(|err| panic!("{}: the plain run fails: {err}", e.name));
+    let seen = fault::seen();
+    fault::reset();
+    seen
+}
+
+// spec: DATA-021, DATA-004
+#[test]
+fn data_021_every_step_of_every_entry_point_fails_or_crashes_and_leaves_old_or_new_whole() {
+    for e in entries() {
+        let steps = steps_of(&e);
+        // the steps that must be there: a missing hook is a step the table does not test
+        let durable = !e.name.contains("scratch");
+        for must in [Step::OpenTemp, Step::Write, Step::ShortWrite, Step::Rename] {
+            assert!(steps.contains(&must), "{}: no step {must:?} in {steps:?}", e.name);
+        }
+        if durable {
+            for must in [Step::SyncFile, Step::SyncDir] {
+                assert!(steps.contains(&must), "{}: no step {must:?} in {steps:?}", e.name);
+            }
+        }
+        for (i, step) in steps.iter().enumerate() {
+            let nth = steps[..i].iter().filter(|s| *s == step).count();
+            let mut kinds = vec![Kind::Error, Kind::NoSpace, Kind::Crash];
+            if matches!(step, Step::SyncFile | Step::SyncDir | Step::CopyAttrs | Step::Exchange) {
+                kinds.push(Kind::Unsupported);
+            }
+            for kind in kinds {
+                check_case(&e, *step, nth, kind);
+            }
+        }
+    }
+}
+
+fn check_case(e: &Entry, step: Step, nth: usize, kind: Kind) {
+    let what = format!("{}: {kind:?} at {step:?} (hit {nth})", e.name);
+    let d = setup(e, "case");
+    let before = snapshot(&d);
+    let armed = fault::arm(step, nth, fault_of(kind));
+    let result = (e.run)(&d);
+    let crashed = fault::crashed();
+    drop(armed);
+    let after = snapshot(&d);
+
+    // nothing but the target and what a crash left changed
+    for (name, bytes) in &before {
+        if name != TARGET {
+            assert_eq!(after.get(name), Some(bytes), "{what}: {name} changed");
+        }
+    }
+    for name in after.keys().filter(|n| !before.contains_key(*n) && *n != TARGET) {
+        assert!(crashed, "{what}: {name} stays after a failure that is no crash");
+        assert!(name.starts_with(".shale-tmp-") || name.starts_with(".shale-swap-"), "{what}: {name} is no temporary file");
+    }
+    // the target: whole, old or new
+    let target = after.get(TARGET).map(|b| b.as_slice());
+    let ok_states: Vec<Option<&[u8]>> = vec![e.old, Some(NEW)];
+    assert!(ok_states.contains(&target), "{what}: the target is {target:?}, neither old nor new");
+    if matches!(kind, Kind::Unsupported) {
+        assert!(result.is_ok(), "{what}: a file system that cannot do this is no reason to fail the save: {result:?}");
+    }
+    match result {
+        Ok(()) => assert_eq!(target, Some(NEW), "{what}: reported done, but the new content is not there"),
+        Err(_) if !crashed => assert_eq!(target, e.old, "{what}: failed, but the target changed"),
+        Err(_) => {}
+    }
+}
+
+fn quiet_dir(tag: &str) -> test_dir::TestDir {
+    test_dir::TestDir::new(&format!("fsio-fault-{tag}"))
+}
+
+// spec: DATA-013, DATA-021
+#[test]
+fn data_013_the_fallback_takes_the_name_first_so_no_program_can_slip_in_and_be_replaced() {
+    let d = quiet_dir("reserve-file");
+    let (from, to) = (d.join("from.md"), d.join("to.md"));
+    fs::write(&from, b"mine").unwrap();
+    // another program that makes the file with create_new in the moment between our check and our rename finds the name taken
+    let other = Rc::new(Cell::new(None));
+    let seen = other.clone();
+    let to2 = to.clone();
+    let armed = fault::arm(
+        Step::Reserve,
+        0,
+        Fault::Run(Box::new(move || {
+            seen.set(Some(OpenOptions::new().write(true).create_new(true).open(&to2).map(|_| ()).unwrap_err().kind()));
+        })),
+    );
+    rename_noreplace_reserving(&from, &to).unwrap();
+    drop(armed);
+    assert_eq!(other.get(), Some(io::ErrorKind::AlreadyExists), "the name was free in the middle of the move");
+    assert_eq!(fs::read(&to).unwrap(), b"mine");
+    assert!(!from.exists());
+}
+
+// spec: DATA-013, DATA-021
+#[test]
+fn data_013_a_file_that_replaces_the_reserved_name_is_kept_and_nothing_is_moved_over_it() {
+    let d = quiet_dir("reserve-replaced");
+    let (from, to) = (d.join("from.md"), d.join("to.md"));
+    fs::write(&from, b"mine").unwrap();
+    let to2 = to.clone();
+    let armed = fault::arm(
+        Step::Reserve,
+        0,
+        Fault::Run(Box::new(move || {
+            fs::remove_file(&to2).unwrap();
+            fs::write(&to2, b"theirs").unwrap();
+        })),
+    );
+    let err = rename_noreplace_reserving(&from, &to).unwrap_err();
+    drop(armed);
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&to).unwrap(), b"theirs", "their file is not replaced");
+    assert_eq!(fs::read(&from).unwrap(), b"mine", "mine is still where it was");
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_folder_that_got_content_while_it_was_reserved_is_not_replaced() {
+    let d = quiet_dir("reserve-dir");
+    let (from, to) = (d.join("from"), d.join("to"));
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("a.md"), b"A").unwrap();
+    let to2 = to.clone();
+    let armed = fault::arm(Step::Reserve, 0, Fault::Run(Box::new(move || fs::write(to2.join("theirs.md"), b"T").unwrap())));
+    let err = rename_noreplace_reserving(&from, &to).unwrap_err();
+    drop(armed);
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(to.join("theirs.md")).unwrap(), b"T");
+    assert_eq!(fs::read(from.join("a.md")).unwrap(), b"A");
+    // without a program in between it is a plain move
+    let (from2, to2) = (d.join("from2"), d.join("to2"));
+    fs::create_dir(&from2).unwrap();
+    fs::write(from2.join("b.md"), b"B").unwrap();
+    rename_noreplace_reserving(&from2, &to2).unwrap();
+    assert_eq!(fs::read(to2.join("b.md")).unwrap(), b"B");
+    assert!(!from2.exists());
+}
+
+// spec: DATA-013, DATA-021
+#[test]
+fn data_013_a_crash_after_the_name_was_taken_loses_nothing() {
+    let d = quiet_dir("reserve-crash");
+    let (from, to) = (d.join("from.md"), d.join("to.md"));
+    fs::write(&from, b"mine").unwrap();
+    let armed = fault::arm(Step::Reserve, 0, Fault::Crash);
+    assert!(rename_noreplace_reserving(&from, &to).is_err());
+    assert!(fault::crashed());
+    drop(armed);
+    assert_eq!(fs::read(&from).unwrap(), b"mine");
+    assert_eq!(fs::read(&to).unwrap(), b"", "an empty placeholder, nothing of the person's");
+}
+
+/// Whether this system can exchange two files in one step (the tests of the exchange only mean something where it can).
+fn can_exchange(d: &Path) -> bool {
+    let (a, b) = (d.join("x-a"), d.join("x-b"));
+    fs::write(&a, b"a").unwrap();
+    fs::write(&b, b"b").unwrap();
+    let ok = matches!(exchange_files(&a, &b), Some(Ok(_)));
+    let _ = fs::remove_file(&a);
+    let _ = fs::remove_file(&b);
+    ok
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_file_that_is_changed_before_the_exchange_stays_and_the_new_text_is_not_written_over_it() {
+    let d = quiet_dir("replace-race");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // another program saves in the moment between the caller's look and the exchange
+    let p2 = p.clone();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&p2, b"theirs").unwrap())));
+    let r = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap();
+    drop(armed);
+    assert_eq!(r, Replaced::Changed { kept: None });
+    assert_eq!(fs::read(&p).unwrap(), b"theirs", "their version is where it was");
+    assert_eq!(names(&d), vec![TARGET], "nothing of ours is left behind");
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_the_plain_way_without_an_exchange_still_notices_a_change_it_can_see() {
+    let d = quiet_dir("replace-noexchange");
+    let p = d.join(TARGET);
+    fs::write(&p, b"theirs").unwrap();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Changed { kept: None });
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"theirs");
+    fs::write(&p, OLD).unwrap();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
+    let d = quiet_dir("replace-appears");
+    let p = d.join(TARGET);
+    let p2 = p.clone();
+    let armed = fault::arm(Step::Rename, 0, Fault::Run(Box::new(move || fs::write(&p2, b"theirs").unwrap())));
+    assert_eq!(replace_if_unchanged_in(&d, &p, None, NEW).unwrap(), Replaced::Changed { kept: None });
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"theirs");
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_file_deleted_meanwhile_is_written_again() {
+    let d = quiet_dir("replace-deleted");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p2 = p.clone();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::remove_file(&p2).unwrap())));
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_crash_between_the_exchange_and_the_look_keeps_the_swapped_out_file_where_no_sweep_deletes_it() {
+    let d = quiet_dir("replace-crash");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let armed = fault::arm(Step::Verify, 0, Fault::Crash);
+    assert!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).is_err());
+    assert!(fault::crashed());
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW, "the new text is in place");
+    let kept: Vec<String> = names(&d).into_iter().filter(|n| n != TARGET).collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with(SWAP_PREFIX), "{kept:?}: not the name the sweep of old temporary files leaves alone");
+    assert!(!kept[0].starts_with(".shale-tmp-"));
+    assert_eq!(fs::read(d.join(&kept[0])).unwrap(), OLD, "what was swapped out is whole");
+}
+
+// spec: DATA-003, DATA-022, DATA-021
+#[test]
+fn data_003_a_failure_to_look_at_the_swapped_out_file_puts_it_back() {
+    let d = quiet_dir("replace-noverify");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let armed = fault::arm(Step::Verify, 0, Fault::Error);
+    assert!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).is_err());
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+/// The names in a folder, sorted.
+fn names(d: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+// spec: DATA-013, DATA-021
+#[test]
+fn data_013_a_crash_between_the_two_renames_of_a_case_change_is_repaired_and_the_name_is_not_swept() {
+    let d = quiet_dir("case-crash");
+    let (from, to) = (d.join("plan.md"), d.join("Plan.md"));
+    fs::write(&from, b"my plan").unwrap();
+    // the process dies after the first rename
+    let armed = fault::arm(Step::Rename, 1, Fault::Crash);
+    assert!(rename_through_temp_name(&from, &to).is_err());
+    assert!(fault::crashed());
+    drop(armed);
+    let left = names(&d);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].starts_with(CASE_PREFIX), "{left:?}");
+    assert!(!left[0].starts_with(".shale-tmp-"), "the sweep of old temporary files would delete it");
+    assert!(left[0].ends_with("plan.md"), "the old name is part of the name: {left:?}");
+    // a rename that may be running right now (another Shale on a shared folder) is left alone; an old one is given back
+    let now = std::time::SystemTime::now();
+    assert_eq!(recover_interrupted_renames(&d, now, STRANDED_MIN_AGE), Recovered { running: 1, ..Recovered::default() });
+    assert_eq!(names(&d), left);
+    let later = now + STRANDED_MIN_AGE + std::time::Duration::from_secs(1);
+    assert_eq!(recover_interrupted_renames(&d, later, STRANDED_MIN_AGE), Recovered { given_back: 1, ..Recovered::default() });
+    assert_eq!(names(&d), vec!["plan.md"]);
+    assert_eq!(fs::read(&from).unwrap(), b"my plan");
+}
+
+// spec: DATA-013, DATA-021
+#[test]
+fn data_013_a_case_change_that_fails_is_undone_at_once_and_a_taken_old_name_is_never_overwritten() {
+    let d = quiet_dir("case-undo");
+    let (from, to) = (d.join("plan.md"), d.join("Plan.md"));
+    fs::write(&from, b"my plan").unwrap();
+    let armed = fault::arm(Step::Rename, 1, Fault::Error);
+    assert!(rename_through_temp_name(&from, &to).is_err());
+    drop(armed);
+    assert_eq!(names(&d), vec!["plan.md"], "undone");
+    // a stranded file whose old name is taken again stays as it is
+    fs::write(d.join(format!("{CASE_PREFIX}1-2-0-plan.md")), b"stranded").unwrap();
+    let r = recover_interrupted_renames(&d, std::time::SystemTime::now(), STRANDED_MIN_AGE);
+    assert_eq!((r.given_back, r.taken.len(), r.stuck.len()), (0, 1, 0), "reported, not given back: {r:?}");
+    assert_eq!(fs::read(d.join(format!("{CASE_PREFIX}1-2-0-plan.md"))).unwrap(), b"stranded");
+    assert_eq!(fs::read(&from).unwrap(), b"my plan");
+}
+
+/// The permission bits of a file.
+#[cfg(unix)]
+fn mode_of(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+// spec: DATA-004, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_004_a_temporary_file_is_owner_only_until_it_is_complete_and_gets_the_usual_mode_then() {
+    let d = quiet_dir("temp-mode");
+    fs::write(d.join("like-fs-write"), b"x").unwrap();
+    let usual = mode_of(&d.join("like-fs-write"));
+    let seen = Rc::new(Cell::new(0u32));
+    let seen2 = seen.clone();
+    let tmp_path = d.join("note.md");
+    create_new_scratch_with(&tmp_path, |f| {
+        use std::os::unix::fs::PermissionsExt;
+        seen2.set(f.metadata().unwrap().permissions().mode() & 0o777);
+        f.write_all(b"text")
+    })
+    .unwrap();
+    assert_eq!(seen.get(), 0o600, "while it is written nobody else can read it");
+    assert_eq!(mode_of(&tmp_path), usual, "complete: the mode a new file gets");
+}
+
+// spec: DATA-004, SEC-049, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_004_a_crash_before_the_mode_is_set_leaves_a_temporary_file_that_others_cannot_read_and_a_copy_is_private_as_its_source() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = quiet_dir("temp-mode-crash");
+    let armed = fault::arm(Step::SetMode, 0, Fault::Crash);
+    assert!(write_atomic(&d.join("n.md"), b"secret text").is_err());
+    drop(armed);
+    let left = names(&d);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].starts_with(".shale-tmp-"));
+    assert_eq!(mode_of(&d.join(&left[0])), 0o600);
+    // a copy of a private file: the mode is the source's from the moment the copy has its name
+    let src = d.join("private.txt");
+    fs::write(&src, b"private").unwrap();
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o600)).unwrap();
+    copy_new(&src, &d.join("copy.txt")).unwrap();
+    assert_eq!(mode_of(&d.join("copy.txt")), 0o600);
+    // and when setting the mode fails there is no copy at all
+    let armed = fault::arm(Step::SetMode, 0, Fault::Error);
+    assert!(copy_new(&src, &d.join("copy2.txt")).is_err());
+    drop(armed);
+    assert!(!d.join("copy2.txt").exists());
+}
+
+/// Set the extended attribute `name` of `p`; false where this system or file system has none.
+#[cfg(target_os = "linux")]
+fn set_xattr(p: &Path, name: &str, value: &[u8]) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let (path, name) = (CString::new(p.as_os_str().as_bytes()).unwrap(), CString::new(name).unwrap());
+    // SAFETY: both are NUL-terminated strings and the value is `value.len()` readable bytes.
+    unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), value.as_ptr() as *const libc::c_void, value.len(), 0) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+fn get_xattr(p: &Path, name: &str) -> Option<Vec<u8>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let (path, name) = (CString::new(p.as_os_str().as_bytes()).unwrap(), CString::new(name).unwrap());
+    let mut buf = vec![0u8; 256];
+    // SAFETY: both are NUL-terminated strings and `buf` is 256 writable bytes.
+    let n = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+    (n >= 0).then(|| buf[..n as usize].to_vec())
+}
+
+// spec: DATA-023, DATA-021
+#[cfg(target_os = "linux")]
+#[test]
+fn data_023_the_extended_attributes_of_the_old_file_go_to_the_new_one_and_a_failure_to_copy_them_does_not_fail_the_save() {
+    let d = quiet_dir("xattr");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    if !set_xattr(&p, "user.shale.test", b"a tag") {
+        return; // this file system keeps no user attributes
+    }
+    write_atomic(&p, NEW).unwrap();
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(get_xattr(&p, "user.shale.test").as_deref(), Some(&b"a tag"[..]), "the tag is kept");
+    // the copy fails: the text is saved all the same, without the tag
+    let armed = fault::arm(Step::CopyAttrs, 0, Fault::Error);
+    write_atomic(&p, OLD).unwrap();
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    assert_eq!(get_xattr(&p, "user.shale.test"), None);
+    // the checked save keeps it too
+    assert!(set_xattr(&p, "user.shale.test", b"again"));
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    assert_eq!(get_xattr(&p, "user.shale.test").as_deref(), Some(&b"again"[..]));
+}
+
+// spec: DATA-024, DATA-021
+#[test]
+fn data_024_a_read_only_file_is_refused_by_every_function_that_replaces_and_nothing_is_made() {
+    let d = quiet_dir("readonly");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let mut perms = fs::metadata(&p).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&p, perms).unwrap();
+    for (what, r) in [
+        ("write_atomic", write_atomic(&p, NEW)),
+        ("write_atomic_follow", write_atomic_follow(&p, NEW)),
+        ("write_atomic_in", write_atomic_in(&d, &p, NEW)),
+        ("replace_if_unchanged_in", replace_if_unchanged_in(&d, &p, Some(OLD), NEW).map(|_| ())),
+    ] {
+        let e = r.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{what}: {e}");
+        assert!(e.to_string().contains("read-only"), "{what}: {e}");
+    }
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    assert_eq!(names(&d), vec![TARGET]);
+    // the person removes the mark: the save works
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // SAFETY: the buffer is a NUL-terminated UTF-16 string that outlives the call (FILE_ATTRIBUTE_NORMAL clears the read-only mark).
+        assert_ne!(unsafe { windows_sys::Win32::Storage::FileSystem::SetFileAttributesW(win32_path(&p).as_ptr(), 0x80) }, 0);
+    }
+    write_atomic(&p, NEW).unwrap();
+}
+
+// spec: DATA-025, DATA-021
+#[test]
+fn data_025_a_file_system_that_cannot_sync_does_not_fail_the_save_but_a_real_error_does_and_the_program_can_learn_it() {
+    let d = quiet_dir("sync");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // not supported here: the save goes on
+    let armed = fault::arm(Step::SyncFile, 0, Fault::Unsupported);
+    write_atomic(&p, NEW).unwrap();
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert!(durability_gaps_in(&d).file_sync_unsupported);
+    assert_eq!(durability_gaps_in(&quiet_dir("sync-other")), Durability::default(), "another folder has no gap");
+    let armed = fault::arm(Step::SyncDir, 0, Fault::Unsupported);
+    write_atomic(&p, OLD).unwrap();
+    drop(armed);
+    assert!(durability_gaps_in(&d).folder_sync_gap);
+    // a real error of the disk fails it, and the old text stays
+    for kind in [Fault::Error, Fault::NoSpace] {
+        let armed = fault::arm(Step::SyncFile, 0, kind);
+        assert!(write_atomic(&p, NEW).is_err());
+        drop(armed);
+        assert_eq!(fs::read(&p).unwrap(), OLD);
+        assert_eq!(names(&d), vec![TARGET]);
+    }
+    #[cfg(unix)]
+    let not_supported = libc::ENOSYS;
+    #[cfg(not(unix))]
+    let not_supported = 50;
+    assert!(is_unsupported(&io::Error::from_raw_os_error(not_supported)));
+    assert!(!is_unsupported(&io::Error::other("EIO")));
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_a_swap_file_knows_its_target_and_its_age_and_a_young_one_is_not_stranded_yet() {
+    let d = quiet_dir("swap-name");
+    let long = format!("{}.md", "n".repeat(240));
+    for name in [TARGET.to_string(), "ü ünï.md".to_string(), long] {
+        let p = d.join(&name);
+        fs::write(&p, OLD).unwrap();
+        let swap = swap_name(&p).unwrap();
+        let file = swap.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(file.starts_with(SWAP_PREFIX) && file.len() <= MAX_NAME_BYTES, "{file}: {}", file.len());
+        fs::write(&swap, NEW).unwrap();
+        let now = std::time::SystemTime::now();
+        let young = stranded_swaps(&d, now, STRANDED_MIN_AGE);
+        assert_eq!((young.ready.len(), young.young), (0, 1), "too young: a save may be running");
+        let found = stranded_swaps(&d, now + STRANDED_MIN_AGE + std::time::Duration::from_secs(1), STRANDED_MIN_AGE).ready;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].swap, swap);
+        assert_eq!(found[0].target.as_deref(), Some(p.as_path()), "the target is found by the hash of its whole name");
+        fs::remove_file(&swap).unwrap();
+        fs::remove_file(&p).unwrap();
+    }
+    assert!(names(&d).is_empty());
+}
+
+// spec: DATA-021
+#[test]
+fn data_021_the_one_list_of_hidden_names_matches_every_name_the_crate_makes() {
+    let d = quiet_dir("hidden-list");
+    let swap = swap_name(&d.join(TARGET)).unwrap();
+    for name in [swap.file_name().unwrap().to_string_lossy().into_owned(), format!("{CASE_PREFIX}1-2-0-x.md"), format!("{TMP_PREFIX}1-2-3")] {
+        assert!(is_hidden_name(&name), "{name}");
+        assert!(HIDDEN_GLOBS.iter().any(|g| name.starts_with(g.trim_end_matches('*'))), "{name}");
+    }
+    assert!(!is_hidden_name("note.md") && !is_hidden_name(".shale-tmpfile"));
+}
+
+// spec: DATA-004
+#[cfg(unix)]
+#[test]
+fn data_004_the_mode_of_new_files_is_found_for_each_folder_and_never_taken_from_another() {
+    use std::os::unix::fs::PermissionsExt;
+    let (a, b) = (quiet_dir("mode-a"), quiet_dir("mode-b"));
+    let usual = new_file_mode(&a);
+    // a folder where no file can be made says 0600, the safe side, though another folder said otherwise before
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o555)).unwrap();
+    let closed = File::create(b.join("probe")).is_err();
+    let in_b = new_file_mode(&b);
+    fs::set_permissions(&b, fs::Permissions::from_mode(0o755)).unwrap();
+    if closed {
+        assert_eq!(in_b, PRIVATE_MODE);
+    }
+    assert_eq!(new_file_mode(&a), usual);
+}
+
+// spec: DATA-022
+#[test]
+fn data_022_a_replace_that_failed_after_the_old_file_moved_puts_it_back_but_never_over_another_file() {
+    let d = quiet_dir("backup-back");
+    let (path, backup) = (d.join(TARGET), d.join("backup.md"));
+    fs::write(&backup, OLD).unwrap();
+    let e = put_backup_back(&path, &backup, io::Error::other("1177"));
+    assert_eq!(e.to_string(), "1177");
+    assert_eq!(fs::read(&path).unwrap(), OLD);
+    assert!(!backup.exists());
+    // something is at the path now: it stays, the old file stays under the backup name, and the error says where it is
+    fs::write(&backup, b"older").unwrap();
+    let e = put_backup_back(&path, &backup, io::Error::other("1177"));
+    assert!(e.to_string().contains("backup.md"), "{e}");
+    assert_eq!(fs::read(&path).unwrap(), OLD);
+    assert_eq!(fs::read(&backup).unwrap(), b"older");
+}
+
+// spec: DATA-013, DATA-022
+#[test]
+fn data_013_a_time_far_in_the_future_in_a_name_is_stranded_not_running_and_a_small_lead_is_young() {
+    let d = quiet_dir("future");
+    let now = std::time::SystemTime::now();
+    let secs = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    // a clock that was set back: the name says an hour ahead
+    fs::write(d.join(format!("{CASE_PREFIX}1-2-{}-plan.md", secs + 3600)), b"a").unwrap();
+    // a clock a few seconds ahead
+    fs::write(d.join(format!("{CASE_PREFIX}1-3-{}-near.md", secs + 5)), b"b").unwrap();
+    let r = recover_interrupted_renames(&d, now, STRANDED_MIN_AGE);
+    assert_eq!((r.given_back, r.running), (1, 1), "{r:?}");
+    assert!(d.join("plan.md").exists());
+    // the same for a swap file
+    let swap_at = |secs: u64, n: u32| fs::write(d.join(format!("{SWAP_PREFIX}1-{n}-{secs}-{:016x}-x.md", 0)), b"s").unwrap();
+    swap_at(secs + 3600, 4);
+    swap_at(secs + 5, 5);
+    let found = stranded_swaps(&d, now, STRANDED_MIN_AGE);
+    assert_eq!((found.ready.len(), found.young), (1, 1), "{found:?}");
+}
+
+// spec: DATA-013, DATA-022
+#[test]
+fn data_013_a_name_that_cannot_be_given_back_is_counted_and_an_unreadable_folder_is_not_nothing_found() {
+    let d = quiet_dir("stuck");
+    let old = std::time::SystemTime::now();
+    // the old name is taken by another file
+    fs::write(d.join(format!("{CASE_PREFIX}1-2-0-plan.md")), b"mine").unwrap();
+    fs::write(d.join("plan.md"), b"theirs").unwrap();
+    let r = recover_interrupted_renames(&d, old, STRANDED_MIN_AGE);
+    assert_eq!(r.given_back, 0);
+    assert_eq!(r.taken, vec![Taken { hidden: d.join(format!("{CASE_PREFIX}1-2-0-plan.md")), wanted: d.join("plan.md") }]);
+    assert!(r.stuck.is_empty());
+    assert_eq!(fs::read(d.join("plan.md")).unwrap(), b"theirs");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // a folder that cannot be read may hold anything
+        let sub = d.join("closed");
+        fs::create_dir(&sub).unwrap();
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+        let closed = fs::read_dir(&sub).is_err();
+        let r = recover_interrupted_renames(&d, old, STRANDED_MIN_AGE);
+        let s = stranded_swaps(&d, old, STRANDED_MIN_AGE);
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+        if closed {
+            assert_eq!(r.unreadable, vec![sub.clone()]);
+            assert_eq!(s.unreadable, vec![sub]);
+        }
+        // a name that cannot be renamed (a folder that cannot be written) is stuck
+        let ro = d.join("ro");
+        fs::create_dir(&ro).unwrap();
+        fs::write(ro.join(format!("{CASE_PREFIX}1-3-0-note.md")), b"n").unwrap();
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o555)).unwrap();
+        let cannot = File::create(ro.join("probe")).is_err();
+        let r = recover_interrupted_renames(&d, old, STRANDED_MIN_AGE);
+        fs::set_permissions(&ro, fs::Permissions::from_mode(0o755)).unwrap();
+        if cannot {
+            assert_eq!(r.stuck, vec![ro.join(format!("{CASE_PREFIX}1-3-0-note.md"))]);
+        }
+    }
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_a_third_version_that_comes_out_of_the_second_exchange_is_kept_and_a_failed_second_exchange_keeps_theirs() {
+    let d = quiet_dir("replace-third");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // another program writes before the first exchange, and a third one in the moment before the second
+    let (p1, p2) = (p.clone(), p.clone());
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&p1, b"theirs").unwrap())));
+    fault::also(Step::Exchange, 1, Fault::Run(Box::new(move || fs::write(&p2, b"third").unwrap())));
+    let r = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap();
+    drop(armed);
+    let Replaced::Changed { kept: Some(third) } = r else { panic!("{r:?}") };
+    assert_eq!(fs::read(&third).unwrap(), b"third", "the third version is kept");
+    assert!(third.file_name().unwrap().to_string_lossy().starts_with(SWAP_PREFIX));
+    assert_eq!(fs::read(&p).unwrap(), b"theirs", "their version is back at the path");
+
+    // the second exchange fails: ours is at the path and theirs is kept hidden
+    let d = quiet_dir("replace-swapped");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let p1 = p.clone();
+    let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&p1, b"theirs").unwrap())));
+    fault::also(Step::Exchange, 1, Fault::Error);
+    let r = replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap();
+    drop(armed);
+    let Replaced::Swapped { theirs } = r else { panic!("{r:?}") };
+    assert_eq!(fs::read(&theirs).unwrap(), b"theirs");
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_the_old_file_is_removed_only_after_the_folder_is_synced() {
+    let d = quiet_dir("replace-order");
+    if !can_exchange(&d) {
+        return;
+    }
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // at the moment of the folder sync the swapped-out file must still be there: a power cut can then never leave only its removal
+    let (seen, d2) = (Rc::new(Cell::new(usize::MAX)), d.to_path_buf());
+    let seen_in = seen.clone();
+    let armed = fault::arm(Step::SyncDir, 0, Fault::Run(Box::new(move || seen_in.set(names(&d2).iter().filter(|n| n.starts_with(SWAP_PREFIX)).count()))));
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    drop(armed);
+    assert_eq!(seen.get(), 1, "the old file was gone before the folder was synced");
+    assert_eq!(names(&d), vec![TARGET]);
+}

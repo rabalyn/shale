@@ -223,6 +223,98 @@ impl Stamp {
     }
 }
 
+/// What [`settle_hidden`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Settled {
+    /// notes and folders that got their old name back after an interrupted case-only rename
+    pub renames: usize,
+    /// what the person has to be told (a conflict copy that was made)
+    pub told: Vec<String>,
+    /// case-rename names too young to touch (a rename of another Shale may be running now): a sync waits for them
+    pub young: bool,
+    /// swap files too young to touch (a save of another Shale may be running now): look again when they are old enough, a sync need not wait
+    pub young_swaps: bool,
+    /// old hidden names that could not be settled: a sync must not go on while this is not empty, because a note under a hidden name is
+    /// left out of a commit and looks deleted
+    pub stuck: Vec<PathBuf>,
+    /// folders that could not be read (a `lost+found`): a sync stops only if git tracks something below one
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// Settle what interrupted renames and saves left under hidden names (DATA-013, DATA-022): a note under a `.shale-case-*` name gets its name
+/// back; when the name is taken meanwhile, same bytes means the hidden file is removed, other bytes become a conflict copy (a folder gets a
+/// free visible name) and the person is told; a hidden swap file that equals the file it belongs to is removed, any other is kept as a
+/// conflict copy next to that file and removed, and the person is told. Only names that are old enough are touched (`now` is the time of
+/// the check). What cannot be settled stays where it is and is in `stuck`. The caller holds the tree lock.
+pub fn settle_hidden(root: &Path, now: SystemTime) -> Settled {
+    let mut out = Settled::default();
+    let rec = shale_fsio::recover_interrupted_renames(root, now, shale_fsio::STRANDED_MIN_AGE);
+    out.renames = rec.given_back;
+    out.young = rec.running > 0;
+    out.stuck.extend(rec.stuck);
+    out.unreadable.extend(rec.unreadable);
+    for t in &rec.taken {
+        settle_taken(root, t, &mut out);
+    }
+    let swaps = shale_fsio::stranded_swaps(root, now, shale_fsio::STRANDED_MIN_AGE);
+    out.young_swaps = swaps.young > 0;
+    for s in swaps.ready {
+        // the same bytes as the file it belongs to: nothing to keep (a swap file that cannot be read is not compared, only kept)
+        let same = fsutil::read(&s.swap).ok().is_some_and(|bytes| s.target.as_ref().and_then(|t| fsutil::read(t).ok()).is_some_and(|t| t == bytes));
+        if same && fs::remove_file(&s.swap).is_ok() {
+            continue;
+        }
+        let place = s.target.clone().unwrap_or_else(|| s.swap.with_file_name(&s.name));
+        let Ok(rel) = place.strip_prefix(root) else { continue };
+        match keep_as_conflict(root, rel, &s.swap) {
+            Ok(copy) => out.told.push(format!("A save of “{}” was interrupted. The text that was left is kept as “{}”.", rel.display(), copy.display())),
+            Err(e) => out.told.push(format!("A save of “{}” was interrupted and its text could not be moved: it is kept as “{}” ({e}).", rel.display(), s.swap.display())),
+        }
+    }
+    out
+}
+
+/// Move the hidden file `hidden` to the conflict copy name of `rel` (a free name, as [`write_conflict_copy`] finds one) in one rename that never
+/// replaces: no second copy when something fails, it works for a file that cannot be read, and the file keeps its permissions. A name that
+/// is taken meanwhile is tried again with the next one.
+fn keep_as_conflict(root: &Path, rel: &Path, hidden: &Path) -> io::Result<PathBuf> {
+    let stamp = crate::git::stamp_now();
+    let mut tried: Vec<PathBuf> = Vec::new();
+    loop {
+        let copy = crate::git::conflict_name(rel, &stamp, |p| fs::symlink_metadata(root.join(p)).is_ok() || tried.contains(&p.to_path_buf()));
+        match fsutil::rename_noreplace(hidden, &root.join(&copy)) {
+            Ok(()) => return Ok(copy),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => tried.push(copy),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// A note or folder under a hidden `.shale-case-*` name whose old name is taken: see [`settle_hidden`].
+fn settle_taken(root: &Path, t: &shale_fsio::Taken, out: &mut Settled) {
+    let (Ok(rel), Ok(meta)) = (t.wanted.strip_prefix(root), fs::symlink_metadata(&t.hidden)) else {
+        out.stuck.push(t.hidden.clone());
+        return;
+    };
+    let kept = if meta.is_file() {
+        // the same bytes: nothing to keep (a file that cannot be read is not compared, only kept)
+        let same = fsutil::read(&t.hidden).ok().is_some_and(|mine| fsutil::read(&t.wanted).is_ok_and(|theirs| theirs == mine));
+        if same && fs::remove_file(&t.hidden).is_ok() {
+            return;
+        }
+        keep_as_conflict(root, rel, &t.hidden).ok()
+    } else if meta.is_dir() {
+        let copy = crate::git::conflict_name(rel, &crate::git::stamp_now(), |p| fs::symlink_metadata(root.join(p)).is_ok());
+        fsutil::rename_noreplace(&t.hidden, &root.join(&copy)).ok().map(|_| copy)
+    } else {
+        None
+    };
+    match kept {
+        Some(copy) => out.told.push(format!("“{}” was left half renamed and its name is taken. It is kept as “{}”.", rel.display(), copy.display())),
+        None => out.stuck.push(t.hidden.clone()),
+    }
+}
+
 /// The result of [`Vault::save_checked`].
 #[derive(Debug)]
 pub enum Saved {
@@ -2120,7 +2212,13 @@ impl Vault {
         let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(rel, text, disk_text.as_deref(), crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
         let bytes = encode_note(text, charset)?;
-        self.write_if_changed(&abs, disk.as_deref(), &bytes)?;
+        let decode = |b: &[u8]| match charset {
+            Some(set) => Some(set.decode_single(b)),
+            None => std::str::from_utf8(b).ok().map(str::to_string),
+        };
+        if let Some(conflict) = self.write_checked(rel, &abs, disk.as_deref(), &bytes, &decode)? {
+            return Ok(conflict);
+        }
         self.index_written(rel, text);
         Ok(Saved::Written(Stamp::of(text)))
     }
@@ -2170,12 +2268,22 @@ impl Vault {
             (Some(label), Some(on_disk)) if on_disk != bytes => Some(self.trash_bytes(rel, label, on_disk)?),
             _ => None,
         };
-        if let Err(e) = self.write_if_changed(&abs, disk.as_deref(), bytes) {
-            // the write is atomic, so the original is still in place: the copy just made is not needed, and a retry would make another
-            if let Some(copy) = &kept {
-                let _ = std::fs::remove_file(self.abs(copy));
+        match self.write_checked(rel, &abs, disk.as_deref(), bytes, &|_| None) {
+            Ok(None) => {}
+            Ok(Some(conflict)) => {
+                // another program saved in the same moment: nothing was written, the copy of the original is not needed
+                if let Some(copy) = &kept {
+                    let _ = std::fs::remove_file(self.abs(copy));
+                }
+                return Ok((conflict, None));
             }
-            return Err(e);
+            Err(e) => {
+                // the write is atomic, so the original is still in place: the copy just made is not needed, and a retry would make another
+                if let Some(copy) = &kept {
+                    let _ = std::fs::remove_file(self.abs(copy));
+                }
+                return Err(e);
+            }
         }
         self.index_written(rel, std::str::from_utf8(bytes).unwrap_or_default());
         Ok((Saved::Written(Stamp::of_bytes(bytes)), kept))
@@ -2208,15 +2316,56 @@ impl Vault {
         Ok(Some(Saved::Conflict { copy, theirs }))
     }
 
-    /// The safe write (a temporary file, then a rename), unless the file already holds `bytes`.
-    fn write_if_changed(&self, abs: &Path, disk: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
-        if disk != Some(bytes) {
-            if let Some(p) = abs.parent() {
-                fs::create_dir_all(p)?;
-            }
-            fsutil::write_atomic_in(&self.root, abs, bytes)?;
+    /// The safe write of a checked save, unless the file already holds `bytes`: the file is replaced only if it still is what `disk` says (it
+    /// was read for the check): `fsutil::replace_if_unchanged_in` exchanges the two files and looks at what came out, so a program that
+    /// wrote between the check and the replace loses nothing (DATA-003, #1398). When it did, the text goes to a conflict copy like in
+    /// [`Vault::check_conflict`] and the answer is that conflict; `decode` makes the text of the other version, if it has one.
+    fn write_checked(&mut self, rel: &Path, abs: &Path, disk: Option<&[u8]>, bytes: &[u8], decode: &dyn Fn(&[u8]) -> Option<String>) -> io::Result<Option<Saved>> {
+        if disk == Some(bytes) {
+            return Ok(None);
         }
-        Ok(())
+        if let Some(p) = abs.parent() {
+            fs::create_dir_all(p)?;
+        }
+        match fsutil::replace_if_unchanged_in(&self.root, abs, disk, bytes)? {
+            fsutil::Replaced::Done => Ok(None),
+            replaced => {
+                // a version of another program may sit in a hidden file: no step below may fail without the error saying where it is
+                let hidden: Option<PathBuf> = match &replaced {
+                    fsutil::Replaced::Changed { kept } => kept.clone(),
+                    fsutil::Replaced::Swapped { theirs } => Some(theirs.clone()),
+                    fsutil::Replaced::Done => None,
+                };
+                let said = |e: io::Error| match &hidden {
+                    Some(h) => io::Error::new(e.kind(), format!("{e}; the version of the other program is kept as {}", h.display())),
+                    None => e,
+                };
+                let copy = write_conflict_copy(&self.root, rel, bytes).map_err(said)?;
+                match replaced {
+                    // a third version came out of the exchange, kept in a hidden file: it is a conflict copy too
+                    fsutil::Replaced::Changed { kept: Some(third) } => {
+                        keep_as_conflict(&self.root, rel, &third).map_err(said)?;
+                    }
+                    // the exchange could not be undone: our text is at the path (and safe in the copy) and theirs is kept hidden. Theirs goes
+                    // back to the path only if the path still holds exactly our bytes; else the path is not touched and theirs becomes a
+                    // conflict copy as well. (The microseconds between that look and the rename are a window left.)
+                    fsutil::Replaced::Swapped { theirs } => {
+                        if fsutil::read(abs).is_ok_and(|now| now == bytes) {
+                            fsutil::rename_replace(&theirs, abs).map_err(|e| io::Error::new(e.kind(), format!("{e}; the version of the other program is kept as {}", theirs.display())))?;
+                        } else {
+                            keep_as_conflict(&self.root, rel, &theirs).map_err(said)?;
+                        }
+                    }
+                    _ => {}
+                }
+                let theirs = match Self::read_disk(abs)? {
+                    Some(b) => decode(&b).ok_or_else(|| "it is not readable text".to_string()),
+                    None => Err("it was deleted".to_string()),
+                };
+                self.rescan();
+                Ok(Some(Saved::Conflict { copy, theirs }))
+            }
+        }
     }
 
     /// Change a note that has no open buffer: `f` gets the text on disk (read now, not from the
@@ -3736,6 +3885,171 @@ mod tests {
         assert_eq!(v.notes[Path::new("Tasks.md")].links[0].target, "New");
     }
     /// A vault made of `(path, text)` files.
+    // spec: DATA-003, DATA-021, DATA-022
+    #[test]
+    fn data_003_a_program_that_saves_between_the_check_and_the_replace_loses_nothing() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (mut v, d) = vault_with("save-race", &[("N.md", "aaaa")]);
+        let n = d.join("N.md");
+        // another program saves right after the check of `save_checked` and before the replacing step
+        let n2 = n.clone();
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n2, "their text").unwrap())));
+        let saved = v.save_checked(Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        let Saved::Conflict { copy, theirs } = saved else { panic!("a conflict, not {saved:?}") };
+        assert_eq!(fs::read_to_string(&n).unwrap(), "their text", "their version stays at the path");
+        assert!(fs::read_to_string(d.join(&copy)).unwrap().contains("bbbb"), "mine is in the copy");
+        assert_eq!(theirs.unwrap(), "their text");
+        assert!(fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".shale-")), "nothing hidden is left");
+    }
+
+    // spec: DATA-022, DATA-021
+    #[test]
+    fn data_022_a_swap_file_that_a_crash_left_is_removed_when_it_equals_the_file_and_else_a_conflict_copy_and_told() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (_v, d) = vault_with("settle-swap", &[("N.md", "aaaa"), ("M.md", "mmmm")]);
+        // a crash right after the exchange: the old text is under the hidden swap name
+        let crash = |name: &str, expect: &[u8], new: &[u8]| {
+            let armed = fault::arm(Step::Verify, 0, Fault::Crash);
+            let r = fsutil::replace_if_unchanged_in(&d, &d.join(name), Some(expect), new);
+            drop(armed);
+            r.is_err()
+        };
+        let hidden = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(shale_fsio::SWAP_PREFIX)).count();
+        if !crash("N.md", b"aaaa", b"bbbb") {
+            return; // this file system has no exchange: there is no such state
+        }
+        assert!(crash("M.md", b"mmmm", b"mmmm"));
+        assert_eq!(hidden(), 2);
+        let later = SystemTime::now() + std::time::Duration::from_secs(3600);
+        let told = settle_hidden(&d, later).told;
+        assert_eq!(hidden(), 0, "both settled");
+        // M.md: the swap held the same text as the file, nothing to tell; N.md: the old text is kept as a copy
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("N.md"), "{told:?}");
+        let copies: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(fs::read_to_string(d.join(&copies[0])).unwrap(), "aaaa");
+        assert_eq!(fs::read_to_string(d.join("N.md")).unwrap(), "bbbb");
+    }
+
+    // spec: DATA-022, DATA-003
+    #[test]
+    fn data_022_a_third_version_and_an_undone_exchange_become_conflict_copies_and_nothing_stays_hidden() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let copies = |d: &Path| -> Vec<String> { fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect() };
+        let hidden = |d: &Path| fs::read_dir(d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".shale-")).count();
+        // a third writer between the two exchanges
+        let (mut v, d) = vault_with("save-third", &[("N.md", "aaaa")]);
+        if !shale_fsio::exchange_supported(&d) {
+            return;
+        }
+        let n = d.join("N.md");
+        let (n1, n2) = (n.clone(), n.clone());
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
+        fault::also(Step::Exchange, 1, Fault::Run(Box::new(move || fs::write(&n2, "third").unwrap())));
+        let saved = v.save_checked(Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        assert!(matches!(saved, Saved::Conflict { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&n).unwrap(), "theirs");
+        let mut texts: Vec<String> = copies(&d).iter().map(|c| fs::read_to_string(d.join(c)).unwrap()).collect();
+        texts.sort();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert!(texts[0].contains("bbbb") && texts[1] == "third", "{texts:?}");
+        assert_eq!(hidden(&d), 0);
+        // the second exchange fails: our text is at the path, theirs goes back to it, ours is the copy
+        let (mut v, d) = vault_with("save-swapped", &[("N.md", "aaaa")]);
+        let n = d.join("N.md");
+        let n1 = n.clone();
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
+        fault::also(Step::Exchange, 1, Fault::Error);
+        let saved = v.save_checked(Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        assert!(matches!(saved, Saved::Conflict { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&n).unwrap(), "theirs");
+        let texts: Vec<String> = copies(&d).iter().map(|c| fs::read_to_string(d.join(c)).unwrap()).collect();
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].contains("bbbb"));
+        assert_eq!(hidden(&d), 0);
+    }
+
+    // spec: DATA-022, DATA-003
+    #[test]
+    fn data_022_a_third_writer_after_a_failed_second_exchange_leaves_all_three_versions_visible() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (mut v, d) = vault_with("save-third-writer", &[("N.md", "aaaa")]);
+        if !shale_fsio::exchange_supported(&d) {
+            return;
+        }
+        let n = d.join("N.md");
+        // another program saves before the exchange; then the exchange back fails, and a third one saves in the same moment
+        let (n1, n2) = (n.clone(), n.clone());
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
+        fault::also(Step::Exchange, 1, Fault::RunThenError(Box::new(move || fs::write(&n2, "third").unwrap())));
+        let saved = v.save_checked(Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        assert!(matches!(saved, Saved::Conflict { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&n).unwrap(), "third", "the path is left alone");
+        let names: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| !n.starts_with(".shale-")), "nothing hidden: {names:?}");
+        let mut copies: Vec<String> = names.iter().filter(|n| n.starts_with("N (conflict ")).map(|c| fs::read_to_string(d.join(c)).unwrap()).collect();
+        copies.sort();
+        assert_eq!(copies.len(), 2, "{names:?}");
+        assert!(copies[0].contains("bbbb") && copies[1] == "theirs", "{copies:?}");
+    }
+
+    // spec: DATA-022, DATA-013
+    #[test]
+    fn data_022_a_hidden_file_that_cannot_be_moved_is_tried_again_and_makes_exactly_one_copy() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (_v, d) = vault_with("settle-retry", &[("N.md", "aaaa")]);
+        let armed = fault::arm(Step::Verify, 0, Fault::Crash);
+        let crashed = fsutil::replace_if_unchanged_in(&d, &d.join("N.md"), Some(b"aaaa"), b"bbbb").is_err();
+        drop(armed);
+        if !crashed {
+            return; // no exchange here: there is no such state
+        }
+        let later = SystemTime::now() + std::time::Duration::from_secs(3600);
+        let copies = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("N (conflict ")).count();
+        let hidden = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(shale_fsio::SWAP_PREFIX)).count();
+        // the move fails at its step: nothing is copied, the file stays hidden, and the person is told where it is
+        let armed = fault::arm(Step::Rename, 0, Fault::Error);
+        let told = settle_hidden(&d, later).told;
+        drop(armed);
+        assert_eq!((copies(), hidden()), (0, 1));
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains(shale_fsio::SWAP_PREFIX), "{told:?}");
+        // the next run moves it: exactly one copy
+        let told = settle_hidden(&d, later).told;
+        assert_eq!((copies(), hidden()), (1, 0));
+        assert_eq!(told.len(), 1);
+        assert_eq!(settle_hidden(&d, later).told.len(), 0);
+    }
+
+    // spec: DATA-013, DATA-021, DATA-022
+    #[test]
+    fn data_013_a_half_renamed_note_whose_name_is_taken_becomes_a_conflict_copy_unless_it_is_the_same_text() {
+        let d = temp_vault("settle-taken");
+        let hidden = |name: &str| d.join(format!("{}1-2-0-{name}", shale_fsio::CASE_PREFIX));
+        fs::write(hidden("same.md"), "text").unwrap();
+        fs::write(d.join("same.md"), "text").unwrap();
+        fs::write(hidden("other.md"), "mine").unwrap();
+        fs::write(d.join("other.md"), "theirs").unwrap();
+        fs::create_dir(hidden("Folder")).unwrap();
+        fs::write(hidden("Folder").join("a.md"), "a").unwrap();
+        fs::create_dir(d.join("Folder")).unwrap();
+        let s = settle_hidden(&d, SystemTime::now());
+        assert!(s.stuck.is_empty() && !s.young, "{s:?}");
+        assert_eq!(s.told.len(), 2, "{:?}", s.told);
+        assert!(!hidden("same.md").exists() && !hidden("other.md").exists() && !hidden("Folder").exists(), "nothing stays hidden");
+        assert_eq!(fs::read_to_string(d.join("other.md")).unwrap(), "theirs");
+        let names: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let other_copy = names.iter().find(|n| n.starts_with("other (conflict ")).expect("a conflict copy of the note");
+        assert_eq!(fs::read_to_string(d.join(other_copy)).unwrap(), "mine");
+        let folder_copy = names.iter().find(|n| n.starts_with("Folder (conflict ")).expect("a free visible name for the folder");
+        assert_eq!(fs::read_to_string(d.join(folder_copy).join("a.md")).unwrap(), "a");
+    }
+
     fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
         let d = temp_vault(tag);
         for (p, t) in files {

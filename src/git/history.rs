@@ -54,7 +54,13 @@ pub(crate) const WORKTREE_FILE: &str = "worktree";
 
 /// Names that no snapshot takes: Shale's temporary files and what cloud clients and network
 /// shares make next to the notes (`*` is any text; compared without letter case).
-const SKIPPED: &[&str] = &[".shale-tmp-*", ".syncthing.*.tmp", ".stfolder", ".stversions", ".stignore", ".~lock.*#", "~$*", "*.tmp", "*.part", ".nfs*", ".fuse_hidden*", "*.icloud", "desktop.ini", ".ds_store", "thumbs.db"];
+const SKIPPED: &[&str] = &[".syncthing.*.tmp", ".stfolder", ".stversions", ".stignore", ".~lock.*#", "~$*", "*.tmp", "*.part", ".nfs*", ".fuse_hidden*", "*.icloud", "desktop.ini", ".ds_store", "thumbs.db"];
+
+/// Every skipped glob: the hidden names of `shale-fsio` (`.shale-tmp-*`, `.shale-swap-*`, `.shale-case-*`, the one list that every snapshot, sync,
+/// backup and export uses, DATA-021) and the names of other programs.
+fn skipped_globs() -> impl Iterator<Item = &'static str> {
+    shale_fsio::HIDDEN_GLOBS.iter().copied().chain(SKIPPED.iter().copied())
+}
 
 /// The history settings (CFG-066).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -195,7 +201,7 @@ pub fn skipped(rel: &Path) -> bool {
     if names.first().is_some_and(|n| n == ".shale") && names.get(1).is_some_and(|n| n == "undo" || n == "state.json" || n == "media-hashes.json" || n == "personal-scan.json") {
         return true;
     }
-    names.iter().any(|n| SKIPPED.iter().any(|p| glob_match(p, n)))
+    names.iter().any(|n| skipped_globs().any(|p| glob_match(p, n)))
 }
 
 /// A path a snapshot takes: a note, a drawing (VAULT-002) or a text file (VAULT-061, [`text_wanted`]) outside hidden folders and not skipped.
@@ -415,7 +421,7 @@ struct Plan {
 
 fn excludes() -> Vec<OsString> {
     let mut out = vec![OsString::from(":(exclude,glob)**/.*"), OsString::from(":(exclude,glob)**/.*/**")];
-    for p in SKIPPED {
+    for p in skipped_globs() {
         out.push(format!(":(exclude,glob,icase)**/{p}").into());
         out.push(format!(":(exclude,glob,icase)**/{p}/**").into());
     }
@@ -556,6 +562,12 @@ pub fn snapshot_held(repo: &Repo, opts: &Options, req: &Request) -> Result<Outco
 }
 
 fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String> {
+    // the whole tree is taken: a note under a hidden name of an interrupted rename would be left out and look deleted (DATA-021)
+    if req.reason == Reason::Initial && repo.git_dir.is_none() {
+        if let Err(e) = super::settle_hidden_names(&repo.vault, &|rel| super::tracks_below(&repo.git, &repo.vault, rel)) {
+            return Ok(Outcome::Busy(e));
+        }
+    }
     let mut plan = plan(repo, req)?;
     // the holding window (CHAT-443): young chat notes and their files are not committed yet
     let held = opts.holding.as_ref().map(|h| super::holding::held(&repo.vault, h)).unwrap_or_default();

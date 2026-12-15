@@ -1649,14 +1649,55 @@ impl ShaleApp {
         self.persist_config || self.config_kept
     }
 
+    /// What the person has to be told each frame by the keyring (SEC-011) and by the safe file functions: an interrupted save that the sweep settled, the look at hidden names
+    /// that were too young, and what the file system cannot promise (DATA-013, DATA-022, DATA-025).
+    fn file_safety_tick(&mut self, ctx: &egui::Context) {
+        // secrets the keyring refused to keep (SEC-011)
+        for m in crate::secrets::take_notices() {
+            self.toast(m);
+        }
+        // an interrupted save that the sweep of the start settled (DATA-022), and what the file system cannot promise (DATA-025)
+        for m in crate::device_local::take_notices() {
+            self.toast(m);
+        }
+        match crate::device_local::sweep_due() {
+            crate::device_local::Due::Now => {
+                if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
+                    self.start_sweep(&root);
+                }
+            }
+            crate::device_local::Due::Wait(left) => ctx.request_repaint_after(left),
+            crate::device_local::Due::Nothing => {}
+        }
+        if let Some(m) = self.vault.as_ref().and_then(|v| crate::device_local::durability_notice(&v.root)) {
+            self.toast(m);
+        }
+    }
+
+    /// The sweep of what crashes left in the vault (NET-016, DATA-013, DATA-022), in the background and under the tree lock. Hidden names that are
+    /// still too young, or a busy lock, are looked at again once later (`device_local::sweep_due`, asked in each frame).
+    fn start_sweep(&self, root: &Path) {
+        let (sweep_root, tree) = (root.to_path_buf(), self.sync.tree.clone());
+        crate::jobs::run(
+            move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now(), &tree),
+            |swept| {
+                if let Ok(swept) = swept {
+                    if swept.again {
+                        crate::device_local::sweep_again_in(shale_fsio::STRANDED_MIN_AGE + std::time::Duration::from_secs(5));
+                    }
+                    crate::device_local::tell(swept.told);
+                }
+            },
+        );
+    }
+
     /// Load the vault's own settings and state; the first vault opened after an upgrade takes
     /// over the per-vault fields of the old global config (CFG-008).
     fn load_vault_data(&mut self, root: &Path) {
         // before the state is read: a synced vault keeps it outside the folder (NET-016)
         let synced = !crate::git::detect::detect_real(root).is_empty();
         let mut problems: Vec<String> = crate::device_local::place(root, synced, &crate::device_local::default_base()).into_iter().collect();
-        let sweep_root = root.to_path_buf();
-        crate::jobs::run(move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now()), |_| {});
+        self.start_sweep(root);
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);
         for p in problems {
@@ -4465,10 +4506,7 @@ impl ShaleApp {
         for p in self.undo.take_problems() {
             self.toast(p);
         }
-        // secrets the keyring refused to keep (SEC-011)
-        for m in crate::secrets::take_notices() {
-            self.toast(m);
-        }
+        self.file_safety_tick(ui.ctx());
         let ctx = ui.ctx().clone();
         self.media_tick(&ctx);
         self.outside_copy_tick();
