@@ -13,7 +13,7 @@ pub fn key(root: &Path) -> String {
 /// Whether this device said yes to moving the source folders of the vault at `root`.
 pub fn is_given(yes: &[String], root: &Path) -> bool {
     let key = key(root);
-    yes.iter().any(|y| *y == key)
+    yes.contains(&key)
 }
 
 /// Record the yes for the vault at `root`; false when it was there already.

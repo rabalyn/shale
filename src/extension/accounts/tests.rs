@@ -453,7 +453,7 @@ fn ext_104_the_registration_lists_the_accounts_and_makes_a_connection_for_each_o
 // spec: EXT-094, EXT-104, EXT-105
 #[test]
 fn ext_105_the_host_announces_the_features_it_serves_and_the_add_on_uses_the_ones_it_lists_too() {
-    assert_eq!(FEATURES, ["credential-stored", "account-schema", "sync-confirm"]);
+    assert_eq!(FEATURES, ["credential-stored", "account-schema", "sync-confirm", "sync-pending"]);
     let script = Script::new(&shale_source_protocol::feature::V1_1);
     let host = testkit::host("ext105hello", &script, None);
     host.ensure_started();
