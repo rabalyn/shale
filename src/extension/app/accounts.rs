@@ -62,10 +62,33 @@ pub struct AddonAccounts {
     pub chat: bool,
 }
 
-/// Whether a run ended cleanly (EXT-289): it ended well and had no more pages (the scheduler says `Done` only then), was not cancelled, had no error and
-/// no item that failed.
+/// Whether a run ended cleanly (EXT-289): it ended well and had no more pages (the scheduler says `Done` only then), was not cancelled, had no error, no
+/// item that failed and **no right that the token lacked** (`counts.lacked`): an item that could not be read is not an item that is gone, so the entries of
+/// the ledger stay.
 fn run_was_clean(done: &Done) -> bool {
-    done.outcome == Outcome::Done && done.counts.as_ref().is_none_or(|c| c.failed == 0)
+    done.outcome == Outcome::Done && done.counts.as_ref().is_none_or(|c| c.failed == 0 && c.lacked.is_empty())
+}
+
+#[cfg(test)]
+mod clean_tests {
+    use super::*;
+    use shale_source_protocol::SyncCounts;
+
+    fn done(outcome: Outcome, counts: Option<SyncCounts>) -> Done {
+        Done { addon: "a".into(), account: "w".into(), outcome, counts }
+    }
+
+    // spec: EXT-289
+    #[test]
+    fn ext_289_a_run_that_lacked_a_right_or_failed_an_item_or_did_not_end_well_is_not_clean() {
+        assert!(run_was_clean(&done(Outcome::Done, None)));
+        assert!(run_was_clean(&done(Outcome::Done, Some(SyncCounts { new: 3, ..SyncCounts::default() }))));
+        assert!(!run_was_clean(&done(Outcome::Done, Some(SyncCounts { lacked: vec!["users".into()], ..SyncCounts::default() }))), "a right the token lacked");
+        assert!(!run_was_clean(&done(Outcome::Done, Some(SyncCounts { failed: 1, ..SyncCounts::default() }))));
+        for o in [Outcome::Cancelled, Outcome::Failed("x".into())] {
+            assert!(!run_was_clean(&done(o, None)));
+        }
+    }
 }
 
 /// Whether a manifest describes accounts: a schema or a credential (an add-on without either has none to draw).

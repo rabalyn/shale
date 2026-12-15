@@ -128,9 +128,26 @@ fn ext_289_the_entry_of_a_note_in_several_parts_stays_until_the_last_part_is_wri
     ledger.settle(&k, false);
     ledger.settle(&k, true);
     assert_eq!(ledger.entries(), [k.clone()], "a refused part keeps the entry whatever else is written");
-    // proposed again from nothing and written: the refusal of the earlier time is over
+    // part 1 is accepted and refused (settled) before part 2 is even proposed: part 2 does not wipe the refusal, and its write does not drop the entry
+    let ledger = Ledger::open(&ledger_path(&dir));
+    ledger.accept(&k).unwrap();
+    ledger.settle(&k, false);
     ledger.accept(&k).unwrap();
     ledger.settle(&k, true);
+    assert_eq!(ledger.entries(), [k.clone()], "part 1 is missing");
+    // the next run names it, proposes all again and all are written: now it goes
+    assert_eq!(names(&ledger.begin_run("Work")), ["/1"]);
+    ledger.accept(&k).unwrap();
+    ledger.accept(&k).unwrap();
+    ledger.settle(&k, true);
+    ledger.settle(&k, true);
+    assert!(ledger.entries().is_empty());
+    assert_eq!(ledger.end_run("Work", true), 0);
+    // a key refused outside a run is still settled by the next run: here the item is gone, and a clean run drops it
+    ledger.accept(&k).unwrap();
+    ledger.settle(&k, false);
+    assert_eq!(names(&ledger.begin_run("Work")), ["/1"]);
+    assert_eq!(ledger.end_run("Work", true), 1);
     assert!(ledger.entries().is_empty());
 }
 

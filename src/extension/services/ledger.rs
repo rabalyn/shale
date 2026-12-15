@@ -87,7 +87,7 @@ struct Inner {
     entries: BTreeSet<Key>,
     /// How many proposals of a key wait in the queue or are being written in this session (the parts of one note are several proposals).
     inflight: HashMap<Key, u32>,
-    /// A proposal of the key was refused since it was last accepted from nothing: the entry stays whatever else is written.
+    /// A proposal of the key was refused since the last run of its account began: the entry stays whatever else is written.
     failed: HashSet<Key>,
     /// The keys proposed in this session since the last run of their account began.
     seen: HashSet<Key>,
@@ -230,9 +230,6 @@ impl Ledger {
             }
             g.entries.insert(key.clone());
         }
-        if !g.inflight.contains_key(key) {
-            g.failed.remove(key);
-        }
         *g.inflight.entry(key.clone()).or_insert(0) += 1;
         g.seen.insert(key.clone());
         Ok(())
@@ -266,6 +263,10 @@ impl Ledger {
         if matches!(g.health, Health::Unusable(_)) {
             return Vec::new();
         }
+        // a refusal of an earlier time is over for the entries this run is told to propose again (never cleared by a proposal itself: the writer may
+        // settle a refused part 1 before part 2 comes, and part 2 must not wipe that)
+        let inflight = g.inflight.clone();
+        g.failed.retain(|k| k.account != account || inflight.contains_key(k));
         let named: Vec<Key> = g.entries.iter().filter(|k| k.account == account && !g.inflight.contains_key(*k)).take(MAX_ENTRIES).cloned().collect();
         let out = named.iter().map(Key::named).collect();
         g.named.insert(account.to_string(), named);
