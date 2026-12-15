@@ -3894,9 +3894,6 @@ mod tests {
         // a third writer between the two exchanges
         let (mut v, d) = vault_with("save-third", &[("N.md", "aaaa")]);
         let n = d.join("N.md");
-        if !matches!(fsutil::replace_if_unchanged_in(&d, &d.join("probe.md"), None, b"x"), Ok(fsutil::Replaced::Done)) {
-            return;
-        }
         let (n1, n2) = (n.clone(), n.clone());
         let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
         fault::also(Step::Exchange, 1, Fault::Run(Box::new(move || fs::write(&n2, "third").unwrap())));
