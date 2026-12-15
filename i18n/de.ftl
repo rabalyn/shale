@@ -617,6 +617,22 @@ addons-move-rewrite =
         [one] Die Links in { $shown } Notiz werden umgeschrieben, damit sie dem Verschobenen folgen.
        *[other] Die Links in { $shown } Notizen werden umgeschrieben, damit sie dem Verschobenen folgen.
     }
+addons-move-open-links =
+    { $count ->
+        [one] { $shown } Notiz hat Links, die ein früheres Verschieben nicht umschreiben konnte; sie werden noch einmal versucht.
+       *[other] { $shown } Notizen haben Links, die ein früheres Verschieben nicht umschreiben konnte; sie werden noch einmal versucht.
+    }
+addons-move-open-title =
+    { $count ->
+        [one] Die Links in { $shown } Notiz konnten nach dem Verschieben nicht umgeschrieben werden. Sie werden bei jedem Start und mit „Jetzt verschieben“ noch einmal versucht; nichts anderes wartet darauf:
+       *[other] Die Links in { $shown } Notizen konnten nach dem Verschieben nicht umgeschrieben werden. Sie werden bei jedem Start und mit „Jetzt verschieben“ noch einmal versucht; nichts anderes wartet darauf:
+    }
+addons-move-open-item = { $note }: { $why }
+addons-move-open-more =
+    { $count ->
+        [one] und { $shown } weitere Notiz
+       *[other] und { $shown } weitere Notizen
+    }
 addons-move-count-failed = Was verschoben würde, konnte nicht gezählt werden: { $why }
 addons-move-hint = In diesem Ordner wurde nichts geändert. Das Verschieben ist ein Eintrag im Verlauf und lässt sich abbrechen; was übrig bleibt, wird beim nächsten Mal verschoben. Bis du antwortest, wird nichts in die Quellordner geschrieben und die Add-ons warten. Mit „Jetzt nicht“ fragt Shale beim nächsten Start wieder.
 addons-move-yes = Verschieben

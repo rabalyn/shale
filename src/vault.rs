@@ -382,6 +382,24 @@ fn replace_link_targets(text: &str, pairs: &[(String, String)]) -> String {
     out
 }
 
+/// What [`Vault::repair_moved`] did.
+#[derive(Debug, Default)]
+pub struct Repair {
+    /// The notes whose links were rewritten.
+    pub rewritten: Vec<PathBuf>,
+    /// The notes that needed it and could not be rewritten.
+    pub failed: Vec<RepairFailure>,
+}
+
+/// A note that [`Vault::repair_moved`] could not rewrite (ADDON-042).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepairFailure {
+    pub note: PathBuf,
+    /// The moved paths its links named: (old, new).
+    pub pairs: Vec<(PathBuf, PathBuf)>,
+    pub why: String,
+}
+
 /// What a rename or move did to links elsewhere.
 #[derive(Debug, Default)]
 pub struct LinkUpdate {
@@ -635,6 +653,13 @@ type RewritePlan = (PathBuf, String, Vec<(LinkSpan, PathBuf)>);
 
 /// The links of a vault noted before a batch of moves ([`Vault::link_snapshot`], ADDON-038).
 pub struct LinkSnapshot(Vec<RewritePlan>);
+
+impl LinkSnapshot {
+    /// For each note or drawing of the snapshot: its path before the moves, and every path its links pointed at (ADDON-042).
+    pub fn targets(&self) -> Vec<(PathBuf, Vec<PathBuf>)> {
+        self.0.iter().map(|(src, _, links)| (src.clone(), links.iter().map(|(_, want)| want.clone()).collect())).collect()
+    }
+}
 
 /// Does a link target start with `./` or `../` (relative to the linking note)?
 fn is_relative_link(target: &str) -> bool {
@@ -2351,17 +2376,29 @@ impl Vault {
     /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
     /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
     /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name
-    /// (LINK-012) cannot do. Returns whether every note that needed it was rewritten.
-    pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> bool {
+    /// (LINK-012) cannot do. A pair whose `to` is not a file is left alone (nothing is pointed at a file that is not there). Returns the notes that were
+    /// rewritten and those that needed it and could not be (ADDON-042).
+    pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> Repair {
+        self.repair_moved_scoped(done, &[], None)
+    }
+
+    /// [`Vault::repair_moved`] for one note (`only`) or, with `None`, every note. `was` tells where notes were before they moved, as (now, was), for the notes
+    /// whose own move is not in `done`: a link relative to the note's old folder is read from there.
+    pub fn repair_moved_scoped(&mut self, done: &[(PathBuf, PathBuf)], was: &[(PathBuf, PathBuf)], only: Option<&Path>) -> Repair {
         let by_old: HashMap<String, &PathBuf> = done.iter().map(|(f, t)| (name_key(&rel_to_string(f)), t)).filter(|(_, t)| self.abs(t).is_file()).collect();
-        let old_of: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
-        let mut ok = true;
-        let paths: Vec<PathBuf> = self.notes.keys().cloned().collect();
+        let old_for_new: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
+        let old_of: HashMap<&Path, &Path> = old_for_new.iter().map(|(t, f)| (*t, *f)).chain(was.iter().map(|(now, was)| (now.as_path(), was.as_path()))).collect();
+        let mut out = Repair::default();
+        let paths: Vec<PathBuf> = match only {
+            Some(p) => vec![p.to_path_buf()],
+            None => self.notes.keys().cloned().collect(),
+        };
         for rel in paths {
             let Some(n) = self.notes.get(&rel) else { continue };
             let old_dir = old_of.get(rel.as_path()).copied().unwrap_or(rel.as_path()).parent().unwrap_or(Path::new("")).to_path_buf();
             let text = n.text.clone();
             let mut edits = Vec::new();
+            let mut pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
             for (l, r) in n.links.iter().zip(&n.resolved) {
                 let t = l.target.trim();
                 let want = match r {
@@ -2384,13 +2421,24 @@ impl Vault {
                 if let Some(want) = want {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &rel);
                     edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &written)));
+                    if let Some(old) = old_for_new.get(want.as_path()) {
+                        let pair = (old.to_path_buf(), want.clone());
+                        if !pairs.contains(&pair) {
+                            pairs.push(pair);
+                        }
+                    }
                 }
             }
-            if !edits.is_empty() && self.rewrite_note(&rel, &text, edits).is_err() {
-                ok = false;
+            if edits.is_empty() {
+                continue;
+            }
+            match self.rewrite_note(&rel, &text, edits) {
+                Ok(true) => out.rewritten.push(rel),
+                Ok(false) => {}
+                Err(e) => out.failed.push(RepairFailure { note: rel, pairs, why: e.to_string() }),
             }
         }
-        ok
+        out
     }
 
     /// Steps 1 to 3 of the rewrite of VAULT-016, after the files moved and the index was scanned: `plan` says what every

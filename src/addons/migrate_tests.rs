@@ -2,7 +2,7 @@
 //! released source in its old layout, moved and checked, an interrupted run, a file that cannot be moved,
 //! a second run (a second device), a Cancel, and the scan that no other code of a source moves a note.
 
-use super::migrate::{self, journal, Inputs, Report};
+use super::migrate::{self, journal, open_links, Inputs, Report};
 use crate::busy::Cancel;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
@@ -499,10 +499,13 @@ fn addon_023_a_repair_that_fails_is_told_and_one_that_has_nothing_to_do_is_not_a
     // (the note is a folder now: it cannot be rewritten, the repair says so)
     fs::remove_file(d.join("Notes/A.md")).unwrap();
     fs::create_dir_all(d.join("Notes/A.md")).unwrap();
-    assert!(!migrate::repair_links(&mut vault, &done, &[]).is_empty());
+    // (it is an open link now, with the reason, not a stop: ADDON-042)
+    let repaired = migrate::repair_links(&mut vault, &done, &[]);
+    assert_eq!(repaired.open.len(), 1, "{:?}", repaired.open);
+    assert_eq!((repaired.open[0].note.as_path(), repaired.open[0].old.as_path()), (Path::new("Notes/A.md"), Path::new("Mail/B.md")));
     // a note that is gone since is no failure
     let gone = vec![(PathBuf::from("Mail/Gone.md"), PathBuf::from("addons/Mail/Gone.md"), Some(PathBuf::from("Notes/Gone.md")))];
-    assert!(migrate::repair_links(&mut vault, &[], &gone).is_empty());
+    assert!(migrate::repair_links(&mut vault, &[], &gone).open.is_empty());
 }
 
 /// Every file and folder of `root` with its bytes (None: a folder).
@@ -581,4 +584,197 @@ fn addon_041_only_the_window_runs_the_move_the_command_line_never_moves() {
         }
     }
     assert!(scanned > 200, "the scan looked at the whole source: {scanned}");
+}
+
+/// A run that changes `rel` on the first call of its progress, as a person editing the note while the move runs: the link pass finds the note
+/// changed since it was noted and leaves it alone. Natural and portable: no permissions, no clock.
+fn go_while_editing(root: &Path, rel: &str, text: &str, inputs: &Inputs) -> Result<Report, String> {
+    let done = std::cell::Cell::new(false);
+    migrate::run(root, inputs, &HashSet::new(), &Cancel::default(), &|_, _| {
+        if !done.replace(true) {
+            fs::write(root.join(rel), text).unwrap();
+        }
+    })
+}
+
+fn open_of(d: &Path) -> Vec<open_links::Open> {
+    open_links::peek(d).entries
+}
+
+// spec: ADDON-043
+#[test]
+fn addon_043_a_note_whose_journal_line_cannot_be_written_is_not_moved() {
+    let d = old_vault("addons-move-journal-line-note");
+    let mut vault = Vault::open(&d).unwrap();
+    let plan = migrate::plan::make(&vault, &inputs());
+    let item = plan.items.iter().find(|i| i.from == Path::new("Mail/2026-12-01 Hello.md")).unwrap();
+    let mut journal = journal::Journal::unwritable(&d).unwrap();
+    let (mut report, mut batch) = (Report::default(), migrate::Batch::default());
+    migrate::move_item(&mut vault, &inputs(), item, &mut journal, &mut report, &mut batch);
+    assert_eq!(report.unmoved.len(), 1, "{report:?}");
+    assert!(report.unmoved[0].why.contains("journal"), "{report:?}");
+    assert!(there(&d, "Mail/2026-12-01 Hello.md") && !there(&d, "addons") && batch.moves.is_empty() && report.notes == 0, "nothing moved");
+}
+
+// spec: ADDON-043
+#[test]
+fn addon_043_a_file_whose_journal_line_cannot_be_written_is_not_moved_and_the_next_run_moves_it() {
+    let d = old_vault("addons-move-journal-line-file");
+    let mut vault = Vault::open(&d).unwrap();
+    let mut journal = journal::Journal::unwritable(&d).unwrap();
+    let mut batch = migrate::Batch::default();
+    let f = migrate::plan::FileMove { from: PathBuf::from("z_media/2026/11/att.pdf"), copy: false };
+    let moved = migrate::move_file(&mut vault, &mut journal, Path::new("Mail/2026-12-01 Hello.md"), &f, Path::new("addons/Mail/data/x"), &mut batch);
+    assert!(moved.is_err());
+    assert_eq!(read(&d, "z_media/2026/11/att.pdf"), "pdf");
+    assert!(!there(&d, "addons") && batch.moves.is_empty(), "not moved, so no link has to follow it");
+    // the file that crosses a mount: its line is written first as well
+    let mut batch = migrate::Batch::default();
+    migrate::FORCE_COPY_FALLBACK.with(|c| c.set(true));
+    let moved = migrate::move_file(&mut vault, &mut journal, Path::new("Mail/2026-12-01 Hello.md"), &f, Path::new("addons/Mail/data/x"), &mut batch);
+    migrate::FORCE_COPY_FALLBACK.with(|c| c.set(false));
+    assert!(moved.is_err());
+    assert_eq!(read(&d, "z_media/2026/11/att.pdf"), "pdf");
+    assert!(!there(&d, "addons/Mail/data/x/att.pdf") && !there(&d, "addons/Mail/data/x/att.pdf.shale-move") && batch.moves.is_empty());
+    let r = go(&d, &inputs());
+    assert!(r.complete && there(&d, "addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf"), "{r:?}");
+}
+
+// spec: ADDON-043, ADDON-038
+#[test]
+fn addon_043_the_line_comes_before_the_rename_and_a_stop_right_after_it_is_resumed_by_what_is_on_disk() {
+    let d = old_vault("addons-move-write-ahead");
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(true));
+    let crashed = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {});
+    migrate::CRASH_BEFORE_LINKS.with(|f| f.set(false));
+    assert!(crashed.is_err());
+    let text = fs::read_to_string(crate::device_local::local_dir(&d).join(journal::FILE)).unwrap();
+    assert!(text.contains("move Mail/2026-12-01 Hello.md\taddons/Mail/2026/11/2026-12-01 Hello.md"), "{text}");
+    // the line of a rename that never happened (the file is where it was, the name is free) claims nothing
+    fs::write(crate::device_local::local_dir(&d).join(journal::FILE), "move Home.md\taddons/Home.md\n").unwrap();
+    let (_j, left) = journal::Journal::open(&d).unwrap();
+    assert!(left.done.is_empty(), "{left:?}");
+    drop(_j);
+    // a `to` that was there for another reason with its `from` still there is not taken for a move either
+    fs::write(crate::device_local::local_dir(&d).join(journal::FILE), "move Home.md\taddons/Mail/2026/11/2026-12-01 Hello.md\n").unwrap();
+    let (_j, left) = journal::Journal::open(&d).unwrap();
+    assert!(left.done.is_empty(), "{left:?}");
+}
+
+// spec: ADDON-043
+#[test]
+fn addon_043_a_journal_in_the_old_format_and_one_in_the_new_are_both_read() {
+    let d = old_vault("addons-move-journal-formats");
+    put(&d, "addons/B.md", "b");
+    put(&d, "addons/D.md", "d");
+    let path = crate::device_local::local_dir(&d).join(journal::FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "done A.md\taddons/B.md\nmove C.md\taddons/D.md\ncopy x.png\taddons/x.png\tN.md\n").unwrap();
+    let (_j, left) = journal::Journal::open(&d).unwrap();
+    assert_eq!(left.done, vec![(PathBuf::from("A.md"), PathBuf::from("addons/B.md")), (PathBuf::from("C.md"), PathBuf::from("addons/D.md"))]);
+    assert_eq!(left.copies.len(), 1);
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_a_note_that_cannot_be_rewritten_is_listed_by_path_blocks_nothing_and_the_next_run_finishes_it() {
+    let d = old_vault("addons-move-open-note");
+    let r = go_while_editing(&d, "Home.md", "# Home\n\n[mail](Mail/2026-12-01 Hello.md)\n\nedited meanwhile\n", &inputs()).unwrap();
+    // the note is left as the person wrote it, and the state on disk and the line name it
+    assert_eq!(read(&d, "Home.md"), "# Home\n\n[mail](Mail/2026-12-01 Hello.md)\n\nedited meanwhile\n");
+    assert!(r.open_links.iter().any(|o| o.note == Path::new("Home.md")), "{r:?}");
+    let listed = open_of(&d);
+    assert!(listed.iter().any(|o| o.note == Path::new("Home.md") && o.old == Path::new("Mail/2026-12-01 Hello.md") && o.new == Path::new("addons/Mail/2026/11/2026-12-01 Hello.md") && o.why.contains("another program")), "{listed:?}");
+    assert!(r.line().contains("“Home.md”"), "{}", r.line());
+    // it blocks nothing: the journal is gone (sources and sync wait for a journal only) and the move is complete
+    assert!(!journal::interrupted(&d) && r.complete, "{r:?}");
+    // the next run (the cause is gone) rewrites it and the list is gone
+    let again = go(&d, &inputs());
+    assert!(again.open_links.is_empty() && open_of(&d).is_empty() && !crate::device_local::local_dir(&d).join(open_links::FILE).exists(), "{again:?}");
+    assert!(read(&d, "Home.md").contains("(addons/Mail/2026/11/2026-12-01%20Hello.md)") && read(&d, "Home.md").contains("edited meanwhile"));
+    assert!(again.rewritten.iter().any(|p| p == Path::new("Home.md")));
+    let v = Vault::open(&d).unwrap();
+    assert!(v.notes.values().all(|n| n.resolved.iter().all(Option::is_some)), "a link was left red");
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_the_original_of_a_file_that_crossed_a_mount_stays_while_a_link_is_open_and_goes_when_it_is_followed() {
+    let d = old_vault("addons-move-open-cross");
+    let mail = "Mail/2026-12-01 Hello.md";
+    migrate::FORCE_COPY_FALLBACK.with(|f| f.set(true));
+    let r = go_while_editing(&d, mail, &format!("{MAIL}edited meanwhile\n"), &inputs());
+    migrate::FORCE_COPY_FALLBACK.with(|f| f.set(false));
+    let r = r.unwrap();
+    assert_eq!(read(&d, "z_media/2026/11/att.pdf"), "pdf", "the original stays while a note still points at it");
+    assert_eq!(read(&d, "addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf"), "pdf");
+    assert!(open_of(&d).iter().any(|o| o.cross && o.old == Path::new("z_media/2026/11/att.pdf")), "{:?}", open_of(&d));
+    assert!(r.complete);
+    let again = go(&d, &inputs());
+    assert!(!there(&d, "z_media/2026/11/att.pdf"), "followed: the original goes");
+    assert!(open_of(&d).is_empty() && again.open_links.is_empty());
+    assert!(read(&d, "addons/Mail/2026/11/2026-12-01 Hello.md").contains("![[addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf]]"));
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_a_list_that_cannot_be_written_keeps_the_journal_and_the_next_run_goes_on() {
+    let d = old_vault("addons-move-open-unwritable");
+    let dir = crate::device_local::local_dir(&d);
+    fs::create_dir_all(&dir).unwrap();
+    // a link that leads nowhere in the place of the list: reading finds no list, writing one is refused (a link is never written through)
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(d.join("nowhere"), dir.join(open_links::FILE)).unwrap();
+        let r = go_while_editing(&d, "Home.md", "# Home\n\n[mail](Mail/2026-12-01 Hello.md)\n\nedited\n", &inputs());
+        assert!(r.is_err_and(|e| e.contains("open links")));
+        assert!(journal::interrupted(&d), "the journal stays while the list is not kept");
+        fs::remove_file(dir.join(open_links::FILE)).unwrap();
+        let again = go(&d, &inputs());
+        assert!(again.resumed && !journal::interrupted(&d), "{again:?}");
+        assert!(read(&d, "Home.md").contains("(addons/Mail/2026/11/2026-12-01%20Hello.md)"), "the resume found the links still to follow");
+    }
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_a_damaged_list_is_kept_and_said_and_one_that_cannot_be_read_stops_the_run_untouched() {
+    let d = old_vault("addons-move-open-damaged");
+    let dir = crate::device_local::local_dir(&d);
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(open_links::FILE);
+    // a line that names a path outside the vault is damage as well
+    fs::write(&file, "not a list\nA.md\t../x\tB.md\tA.md\tplain\twhy\n").unwrap();
+    let r = go(&d, &inputs());
+    let kept = r.open_broken.clone().expect("the damaged list was kept");
+    assert!(kept.to_string_lossy().contains(".broken-") && fs::read_to_string(&kept).unwrap().starts_with("not a list"), "{kept:?}");
+    assert!(r.line().contains(".broken-") && !file.exists());
+    // one that cannot be read (a folder where it belongs) stops the run before anything is touched or opened
+    fs::create_dir_all(&file).unwrap();
+    let before = bytes_of(&d);
+    let e = migrate::run(&d, &inputs(), &HashSet::new(), &Cancel::default(), &|_, _| {}).unwrap_err();
+    assert!(e.contains("cannot be read"), "{e}");
+    assert_eq!(bytes_of(&d), before, "not one byte changed, the list was not overwritten");
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_a_note_that_was_edited_or_whose_file_moved_again_meanwhile_is_not_pointed_at_a_wrong_target() {
+    let d = test_dir::TestDir::new("addons-move-open-meanwhile");
+    put(&d, "addons/Mail/data/f.png", "f");
+    put(&d, "Edited.md", "# Edited\n\n[[Other]]\n");
+    put(&d, "Other.md", "# Other\n");
+    put(&d, "Renamed.md", "# Renamed\n\n![[old/f.png]]\n");
+    put(&d, "Fine.md", "# Fine\n\n![[old/f.png]]\n");
+    let entry = |note: &str, new: &str| open_links::Open { note: note.into(), old: "old/f.png".into(), new: new.into(), was: note.into(), cross: false, why: "earlier".into() };
+    let list = [entry("Edited.md", "addons/Mail/data/f.png"), entry("Renamed.md", "addons/Mail/data/g.png"), entry("Fine.md", "addons/Mail/data/f.png"), entry("Gone.md", "addons/Mail/data/f.png")];
+    open_links::write(&d, &list).unwrap();
+    let r = go(&d, &inputs());
+    assert_eq!(read(&d, "Edited.md"), "# Edited\n\n[[Other]]\n", "the link was changed by the person: nothing is rewritten");
+    assert_eq!(read(&d, "Renamed.md"), "# Renamed\n\n![[old/f.png]]\n", "the new place is not there: not rewritten");
+    assert!(read(&d, "Fine.md").contains("![[addons/Mail/data/f.png]]"));
+    let left = open_of(&d);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(left[0].note == Path::new("Renamed.md") && left[0].why.contains("not there any more"), "{left:?}");
+    assert_eq!(r.open_links, left);
 }

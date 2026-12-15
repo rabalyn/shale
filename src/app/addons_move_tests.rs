@@ -570,3 +570,60 @@ fn addon_041_a_click_made_in_another_vault_is_no_yes_for_the_vault_that_is_open_
     app.addons_move_tick(&ctx);
     assert!(app.addons_move.now.is_none() && app.cfg.addons_move_yes.is_empty() && !app.addons_move.running());
 }
+
+/// A vault with nothing outside the addons folder, a note that links to a file that moved earlier, and the list of open links that says so.
+fn vault_with_open_link(tag: &str, new_there: bool) -> test_dir::TestDir {
+    let d = test_dir::TestDir::new(tag);
+    put(&d, "Home.md", "# Home\n\n![[old/f.png]]\n");
+    if new_there {
+        put(&d, "addons/Mail/data/f.png", "f");
+    }
+    let entry = migrate::open_links::Open { note: "Home.md".into(), old: "old/f.png".into(), new: "addons/Mail/data/f.png".into(), was: "Home.md".into(), cross: false, why: "earlier".into() };
+    migrate::open_links::write(&d, &[entry]).unwrap();
+    d
+}
+
+// spec: ADDON-042, ADDON-041
+#[test]
+fn addon_042_a_list_of_open_links_that_came_with_a_folder_is_asked_about_and_not_one_byte_changes_before_the_yes() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-open-foreign");
+    let d = vault_with_open_link("addons-move-open-foreign", true);
+    let mut app = app_on(&d);
+    let ctx = egui::Context::default();
+    let before = snapshot(&d);
+    until(&mut app, &ctx, Phase::Asking);
+    let p = app.addons_move.question.clone().unwrap().preview.unwrap();
+    assert!(p.groups.is_empty() && !p.interrupted && p.open_links == 1, "having only open links is something to do, and the question says so: {p:?}");
+    for _ in 0..5 {
+        app.addons_move_tick(&ctx);
+    }
+    assert!(!app.addons_move.running());
+    assert_eq!(snapshot(&d), before, "the list is not acted on without a yes");
+    // the yes: the link is followed and the list is gone
+    app.addons_move_now();
+    app.addons_move_tick(&ctx);
+    settle(&mut app, &ctx);
+    assert!(std::fs::read_to_string(d.join("Home.md")).unwrap().contains("![[addons/Mail/data/f.png]]"));
+    assert!(migrate::open_links::peek(&d).entries.is_empty() && app.addons_move.open_links.is_empty());
+}
+
+// spec: ADDON-042
+#[test]
+fn addon_042_an_open_link_blocks_neither_the_sources_nor_the_sync_and_is_listed_for_settings() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-open-blocks-nothing");
+    let d = vault_with_open_link("addons-move-open-blocks-nothing", false);
+    let mut app = app_on(&d);
+    say_yes(&mut app);
+    let ctx = egui::Context::default();
+    app.addons_move_tick(&ctx);
+    assert!(app.addons_move.running(), "with the yes the entries are tried again at the start");
+    settle(&mut app, &ctx);
+    // the file is not where the entry says: it is kept, with the reason, and listed
+    assert_eq!(app.addons_move.open_links.len(), 1);
+    assert!(app.addons_move.open_links[0].why.contains("not there any more"), "{:?}", app.addons_move.open_links);
+    assert!(app.addons_move.shows_button());
+    assert!(!journal::interrupted(&d));
+    assert!(app.sources_blocked().is_none(), "{:?}", app.sources_blocked());
+    // (the sync waits for a journal only, and there is none)
+    assert!(!journal::interrupted(&d) && !app.addons_move.running());
+}
