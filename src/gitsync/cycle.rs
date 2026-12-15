@@ -107,10 +107,7 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
     let commit_local = tracing::info_span!("flow.git_sync.commit_local", peer = "git").entered();
     let held = opts.holding.as_ref().map(|h| holding::held(vault, h)).unwrap_or_default();
     git::settle_hidden_names(vault, &|rel| git::tracks_below(git, vault, rel))?;
-    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json"]
-        .iter()
-        .map(OsString::from)
-        .collect();
+    let mut add: Vec<OsString> = ["add", "-A", "--", ".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json"].iter().map(OsString::from).collect();
     add.extend(git::temp_excludes().into_iter().map(OsString::from));
     add.extend(held.iter().map(|p| literal_exclude(p)));
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();

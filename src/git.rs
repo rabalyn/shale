@@ -698,7 +698,11 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     let ident = identity(git, vault)?;
     settle_hidden_names(vault, &|rel| tracks_below(git, vault, rel))?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
-        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p)).map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))).collect()
+        paths
+            .iter()
+            .filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p))
+            .map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p))))
+            .collect()
     };
     // a path that is gone and that git never knew would make `git add` fail as a whole: only what is there or tracked is named
     let mut ls: Vec<OsString> = ["ls-files", "-z", "--"].iter().map(OsString::from).collect();

@@ -1653,14 +1653,17 @@ impl ShaleApp {
     /// still too young, or a busy lock, are looked at again once later (`device_local::sweep_due`, asked in each frame).
     fn start_sweep(&self, root: &Path) {
         let (sweep_root, tree) = (root.to_path_buf(), self.sync.tree.clone());
-        crate::jobs::run(move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now(), &tree), |swept| {
-            if let Ok(swept) = swept {
-                if swept.again {
-                    crate::device_local::sweep_again_in(shale_fsio::STRANDED_MIN_AGE + std::time::Duration::from_secs(5));
+        crate::jobs::run(
+            move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now(), &tree),
+            |swept| {
+                if let Ok(swept) = swept {
+                    if swept.again {
+                        crate::device_local::sweep_again_in(shale_fsio::STRANDED_MIN_AGE + std::time::Duration::from_secs(5));
+                    }
+                    crate::device_local::tell(swept.told);
                 }
-                crate::device_local::tell(swept.told);
-            }
-        });
+            },
+        );
     }
 
     /// Load the vault's own settings and state; the first vault opened after an upgrade takes
