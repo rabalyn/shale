@@ -1,6 +1,6 @@
 //! Drag and drop into the app (e-mails, calendar events, files, text) and the Import dialog.
 
-use super::{Action, Modal, ShaleApp};
+use super::{Action, Modal, NoteDoc, ShaleApp};
 use crate::file_picker::Request;
 use crate::import::dialog::{ImportAction, ImportDialog};
 use crate::import::{self, Item};
@@ -517,6 +517,16 @@ impl ShaleApp {
         }
         let own = if tree.is_some() { None } else { self.hold_sync_tree() };
         if tree.is_none() && own.is_none() {
+            // the lock was not free in time (a sync, or a move of the source folders that was followed): the links are not dropped, they
+            // go into a buffer of the note, which the autosave writes as soon as the lock is free again and the exit flushes (SYNC-013, DATA-018)
+            let from_index = self.vault.as_ref().and_then(|v| v.notes.get(note)).filter(|n| n.unreadable.is_none()).map(|n| n.text.clone());
+            if let Some(text) = from_index {
+                let mut doc = NoteDoc::loaded(text, None);
+                doc.text = join(&doc.text).into();
+                doc.dirty = true;
+                doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+                self.notes.insert(note.to_path_buf(), doc);
+            }
             return;
         }
         let Some(v) = &mut self.vault else { return };
