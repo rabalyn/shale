@@ -73,7 +73,7 @@ features = ["main", "busy", "jobs", "scheduler", "program", "sandbox", "instance
 
 [[set]]
 name = "Add-on platform"
-features = ["extension", "own", "host_rewrite", "addon_ui", "addon_settings", "addon_templates", "note_rules", "connector_hosts", "grant", "logins"]
+features = ["extension", "own", "addon_ui", "addon_settings", "addon_templates", "note_rules", "connector_hosts", "grant", "logins"]
 
 [[set]]
 name = "Developer tooling"

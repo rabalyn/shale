@@ -128,10 +128,8 @@ pub fn rewritten(old: &str, new: &str) -> String {
     let (o, n) = (unix(old), unix(new));
     let State::Entries(entries) = line::take(&n, &|_| false).state else { return new.to_string() };
     let ids = |f: &dyn Fn(&str) -> bool| !entries.is_empty() && entries.iter().all(|e| f(&e.id));
-    let built_in = [
-        Parts { fits: |_| false, is_start: crate::own::kinds::whole_is_start, parts: crate::own::kinds::whole_parts },
-        Parts { fits: |_| false, is_start: crate::own::kinds::import_is_start, parts: crate::own::kinds::import_parts },
-    ];
+    let built_in =
+        [Parts { fits: |_| false, is_start: crate::own::kinds::whole_is_start, parts: crate::own::kinds::whole_parts }, Parts { fits: |_| false, is_start: crate::own::kinds::import_is_start, parts: crate::own::kinds::import_parts }];
     let kind = if ids(&|i| i == crate::own::kinds::WHOLE_PART) {
         Some(built_in[0])
     } else if ids(&|i| i == crate::own::kinds::FRONT || i == crate::own::kinds::BODY) {
