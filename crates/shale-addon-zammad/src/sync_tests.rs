@@ -25,6 +25,8 @@ struct Rig {
     contacts: bool,
     /// the run is one the person started by hand (ZAM-059)
     manual: bool,
+    /// the proposals the host accepted and did not write, named to the run (EXT-289)
+    pending: Vec<PendingProposal>,
 }
 
 /// The start of the first run of a seed in the tests: the server's clock of the pretend Zammad.
@@ -56,7 +58,7 @@ impl Rig {
         host.zammad.users.insert(7, json!({"id": 7, "firstname": "Julia", "lastname": "Agent", "login": "julia"}));
         host.zammad.users.insert(5, json!({"id": 5, "firstname": "Max", "lastname": "Mustermann", "login": "max@kunde.example"}));
         let settings = AccountConfig { url: "http://127.0.0.1:3000".into(), queries: vec![Query { name: "all".into(), text: "*".into(), paused: false }], ..AccountConfig::default() };
-        Rig { host, dir: test_dir::TestDir::new("zammad-sync"), settings, zone: Zone::utc(), ticks: 0, now: run_time(), contacts: false, manual: false }
+        Rig { host, dir: test_dir::TestDir::new("zammad-sync"), settings, zone: Zone::utc(), ticks: 0, now: run_time(), contacts: false, manual: false, pending: Vec::new() }
     }
 
     fn state(&self) -> PathBuf {
@@ -65,7 +67,7 @@ impl Rig {
 
     fn run_with(&mut self, confirmed: bool) -> RunResult {
         let state = self.state();
-        run(&mut self.host, &Run { account: "Work", settings: &self.settings, state_path: &state, zone: &self.zone, confirmed, manual: self.manual, now: self.now, contacts: self.contacts })
+        run(&mut self.host, &Run { account: "Work", settings: &self.settings, state_path: &state, zone: &self.zone, confirmed, manual: self.manual, now: self.now, contacts: self.contacts, pending: &self.pending })
     }
 
     fn run(&mut self) -> RunResult {
@@ -1332,4 +1334,94 @@ fn zam_059_an_interrupted_full_run_above_the_limit_does_not_ask_again_when_the_l
     let r = rig.run_with_later(false);
     assert_eq!((r.ask, r.clean), (None, true), "{r:?}");
     assert_eq!(AccountState::load(&rig.state()).state_types, TypeRun::Todo);
+}
+
+fn pending_ticket(id: &str) -> PendingProposal {
+    PendingProposal { family: None, id: id.into() }
+}
+
+fn pending_contact(id: &str) -> PendingProposal {
+    PendingProposal { family: Some(crate::people::FAMILY.into()), id: id.into() }
+}
+
+// spec: EXT-289
+#[test]
+fn ext_289_a_ticket_the_host_names_as_pending_is_proposed_again_in_full_though_the_note_has_its_updated_at_and_no_query_finds_it() {
+    let mut rig = Rig::new(3);
+    rig.run();
+    let first = rig.host.proposals_of(2).len();
+    let (of_1, of_3) = (rig.host.proposals_of(1).len(), rig.host.proposals_of(3).len());
+    assert!(first >= 1);
+    // a later run: the sync point moves on, so the next incremental run asks for nothing that is older than it
+    rig.host.zammad.date = "Wed, 02 Dec 2026 10:00:00 GMT".into();
+    let r = rig.run_later(1);
+    assert_eq!((r.unchanged, rig.host.proposals_of(2).len()), (3, first), "nothing is named: nothing is proposed again: {r:?}");
+    // the host names ticket 2: the search finds no ticket now, the ticket is asked for by its id and proposed in full, and nothing else is
+    rig.host.zammad.date = "Thu, 03 Dec 2026 10:00:00 GMT".into();
+    rig.pending = vec![pending_ticket("2")];
+    let mark = rig.host.zammad.requests().len();
+    let r = rig.run_later(1);
+    assert!(!r.failed_run() && r.stopped.is_none(), "{r:?}");
+    assert_eq!((r.changed, r.unchanged), (1, 0), "{r:?}");
+    assert_eq!(rig.host.proposals_of(2).len(), 2 * first, "every part of the note is proposed again");
+    assert_eq!((rig.host.proposals_of(1).len(), rig.host.proposals_of(3).len()), (of_1, of_3));
+    let asked = rig.requests_since(mark);
+    assert!(asked.iter().any(|q| q.contains("tickets/2?expand=true")), "the ticket is asked for by its id: {asked:?}");
+    assert_eq!(rig.value(2, "zammad-queries"), Some(&KeyValue::List(vec!["all".into()])), "the queries of its note stay");
+    // a ticket the server no longer has is not proposed again and is no failure: the host drops it after a clean run
+    rig.pending = vec![pending_ticket("2"), pending_ticket("99")];
+    let before = rig.host.proposals.len();
+    let r = rig.run_later(1);
+    assert!(!r.failed_run() && r.clean, "{r:?}");
+    assert_eq!(rig.host.proposals.len(), before + first, "ticket 2 again, and nothing for ticket 99");
+}
+
+// spec: EXT-289
+#[test]
+fn ext_289_a_ticket_found_by_a_query_and_named_pending_is_proposed_once_and_a_ticket_older_than_the_limit_is_still_proposed() {
+    let mut rig = Rig::new(2);
+    rig.run();
+    let first = rig.host.proposals_of(1).len();
+    rig.touch(1, |t| t["title"] = json!("Ticket 1 changed"));
+    rig.pending = vec![pending_ticket("1")];
+    let r = rig.run_later(1);
+    assert_eq!((r.changed, r.unchanged), (1, 1), "{r:?}");
+    assert_eq!(rig.host.proposals_of(1).len(), 2 * first, "one proposal of its parts, not two");
+    // the age limit would leave the ticket out; a proposal the host accepted is not lost for it
+    rig.settings.max_age_days = 1;
+    rig.now = parse_iso_utc("2027-06-01T00:00:00Z").unwrap();
+    rig.pending = vec![pending_ticket("2")];
+    let before = rig.host.proposals_of(2).len();
+    let r = rig.run();
+    assert_eq!(rig.host.proposals_of(2).len(), before * 2, "{r:?}");
+}
+
+// spec: EXT-289
+#[test]
+fn ext_289_a_contact_the_host_names_as_pending_is_proposed_again_and_one_that_is_gone_is_not() {
+    let mut rig = Rig::with_contacts(2);
+    rig.run();
+    assert_eq!(rig.contact_ids(), ["7", "5"]);
+    let before = rig.run_later(1);
+    assert!(!before.failed_run(), "{before:?}");
+    let known = rig.contact_ids();
+    rig.pending = vec![pending_contact("5"), pending_contact("8")];
+    rig.host.zammad.users_gone.insert(8);
+    let r = rig.run_later(1);
+    assert!(!r.failed_run(), "{r:?}");
+    let now = rig.contact_ids();
+    assert_eq!((now.len(), now.last().map(String::as_str)), (known.len() + 1, Some("5")), "contact 5 again, nothing for the user that is gone: {now:?}");
+    // a host that did not negotiate the families has no contacts to propose
+    let mut plain = Rig::new(2);
+    plain.run();
+    plain.pending = vec![pending_contact("5")];
+    plain.run_later(1);
+    assert!(plain.host.contact_proposals().is_empty());
+}
+
+// spec: EXT-289
+#[test]
+fn ext_289_a_pending_entry_of_another_family_or_with_an_id_that_is_no_number_is_left_alone() {
+    let (tickets, contacts) = pending_ids(&[pending_ticket("4"), pending_ticket("x"), pending_contact("9"), PendingProposal { family: Some("other".into()), id: "5".into() }, pending_contact(" 6 ")]);
+    assert_eq!((tickets.into_iter().collect::<Vec<_>>(), contacts.into_iter().collect::<Vec<_>>()), (vec![4], vec![6, 9]));
 }

@@ -27,7 +27,7 @@ use crate::state::{people_path, retired_path, AccountState, PeopleStore, QuerySt
 use crate::state_type::StateTypes;
 use serde_json::Value;
 use shale_addon_sdk::host::{notify, request, Host};
-use shale_source_protocol::{methods, KeyValue, ListedNote, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed};
+use shale_source_protocol::{methods, KeyValue, ListedNote, PendingProposal, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -117,6 +117,25 @@ pub struct Run<'a> {
     /// the host speaks the families and the retirement (`vault-families`, `vault-retire`, EXT-111, EXT-112): the people of the tickets
     /// get contact notes and the tickets link to them. Without it no contact is written and the people are text (ZAM-062).
     pub contacts: bool,
+    /// the proposals the host accepted and has not written yet (feature `sync-pending`, EXT-289): these tickets and contacts are proposed again whatever the
+    /// sync points say, also when the ticket is as the note has it, since a later part of the note may be the one that is missing. Empty when the host did
+    /// not name any or did not negotiate the feature.
+    pub pending: &'a [PendingProposal],
+}
+
+/// The ids of the tickets (the main family) and of the contacts (the family `contact`, by Zammad user id) of the pending proposals; an entry of another
+/// family, or whose id is no number, is not one of ours.
+fn pending_ids(pending: &[PendingProposal]) -> (BTreeSet<u64>, BTreeSet<u64>) {
+    let (mut tickets, mut contacts) = (BTreeSet::new(), BTreeSet::new());
+    for p in pending {
+        let Ok(id) = p.id.trim().parse::<u64>() else { continue };
+        match p.family.as_deref() {
+            None => tickets.insert(id),
+            Some(f) if f == FAMILY => contacts.insert(id),
+            Some(_) => false,
+        };
+    }
+    (tickets, contacts)
 }
 
 /// What `vault/list` knows of the note of a ticket.
@@ -329,17 +348,21 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// Propose the note of one ticket (a new one, or the update of its note: the host decides which).
-    fn ticket(&mut self, host: &mut dyn Host, hit: &Hit, known: Option<&Known>, result: &mut RunResult) -> Result<Outcome, Error> {
+    ///
+    /// `forced`: the host accepted a proposal of this ticket and did not write it (EXT-289): it is proposed in full again, also when the ticket is as the
+    /// note has it. A ticket that no query found (`hit.queries` empty) keeps the queries its note has.
+    fn ticket(&mut self, host: &mut dyn Host, hit: &Hit, known: Option<&Known>, forced: bool, result: &mut RunResult) -> Result<Outcome, Error> {
         let t = &hit.ticket;
         if known.is_some_and(|k| k.anonymized) {
             return Ok(Outcome::Skipped);
         }
+        let queries: Vec<String> = if hit.queries.is_empty() { known.map(|k| k.queries.clone()).unwrap_or_default() } else { hit.queries.clone() };
         // the ticket is as the note has it (ZAM-034): only the queries that found it may be new, and in the full run of ZAM-059 a note
         // that lacks the type of its state (a ticket of a type that is not known gets none)
         let same = known.is_some_and(|k| !t.updated_at.is_empty() && k.updated_at == t.updated_at);
-        let new_queries = hit.queries.iter().any(|q| !known.is_some_and(|k| k.queries.contains(q)));
+        let new_queries = queries.iter().any(|q| !known.is_some_and(|k| k.queries.contains(q)));
         // a ticket of queries that were complete, which has no note and is older than an incremental run would ask for: the person deleted the note
-        if known.is_none() && !hit.queries.is_empty() {
+        if known.is_none() && !forced && !hit.queries.is_empty() {
             let updated = parse_iso_utc(&t.updated_at);
             if hit.queries.iter().all(|q| self.keep_gone.get(q).is_some_and(|floor| updated.is_some_and(|u| u < *floor))) {
                 return Ok(Outcome::Skipped);
@@ -347,7 +370,7 @@ impl Ctx<'_> {
         }
         let state_type = self.types.as_ref().and_then(|types| types.of(t));
         let lacks_type = self.full && state_type.is_some() && known.is_some_and(|k| k.state_type.is_none());
-        if same && !new_queries && !lacks_type {
+        if same && !new_queries && !lacks_type && !forced {
             return Ok(Outcome::Unchanged);
         }
         let settings = self.run.settings;
@@ -358,7 +381,7 @@ impl Ctx<'_> {
             base_url: &base,
             ticket: t,
             tags: None,
-            queries: &hit.queries,
+            queries: &queries,
             extra: &settings.extra_fields,
             owner: None,
             customer: None,
@@ -372,7 +395,7 @@ impl Ctx<'_> {
         let tags: Option<Vec<String>>;
         let articles: Vec<ArticleIn>;
         // (when only the list of queries changes, the articles, the tags and the names stay as they are: the keys are left out)
-        if !same {
+        if !same || forced {
             let list = match self.client.articles(host, t.id) {
                 Ok(l) => l,
                 Err(Error::Removed) => return Ok(Outcome::Vanished),
@@ -480,6 +503,28 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     }
     let Some(Found { found, starts, reached, failed: failed_queries }) = search_queries(host, &client, &queries, &mut state, cutoff, &mut result) else { return result };
     let mut hits = query::merge_hits(found);
+    // the tickets whose proposals the host accepted and did not write (EXT-289): proposed again whatever the sync points say; one that no query found now
+    // is asked for by its id. A ticket that is gone (404) is not proposed again, and the host drops it after a clean run.
+    let (forced, forced_contacts) = pending_ids(run.pending);
+    let missing: Vec<u64> = forced.iter().filter(|id| !hits.iter().any(|h| h.ticket.id == **id)).copied().collect();
+    for id in missing {
+        if host.cancelled() {
+            result.cancelled = true;
+            break;
+        }
+        match client.ticket(host, id) {
+            Ok(ticket) => hits.push(Hit { ticket, queries: Vec::new() }),
+            Err(Error::Removed) => {}
+            Err(e) => {
+                result.failed += 1;
+                result.error(format!("Ticket {id}, which the vault had not written yet: {e}"));
+                if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                    result.stopped = Some(failure_text(&e));
+                    return result;
+                }
+            }
+        }
+    }
     hits.sort_by_key(|h| h.ticket.id);
     // what the host holds of the account's notes: only needed when there is a ticket to look at
     let listed = if hits.is_empty() { Ok(Vec::new()) } else { list_notes(host, run.account) };
@@ -491,6 +536,38 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
     let people = People { contacts: run.contacts.then(|| Contacts::new(run.account, &settings.user_id_field, run.zone, run.now)), ..People::default() };
     let full = types.is_some() && state.state_types == TypeRun::Running;
     let mut ctx = Ctx { run, client: &client, people, store: PeopleStore::load(&people_file), types, keep_gone, full };
+    // the contacts whose proposals the host accepted and did not write, before the tickets that name them (EXT-112); a user that is gone or that the
+    // token may not read is not proposed again
+    if ctx.people.contacts.is_some() {
+        for id in forced_contacts {
+            if host.cancelled() {
+                result.cancelled = true;
+                break;
+            }
+            match client.user(host, id) {
+                Ok(v) => {
+                    if let Err(e) = ctx.people.read(host, id, &v) {
+                        result.failed += 1;
+                        result.error(format!("The contact {id}, which the vault had not written yet: {e}"));
+                        if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                            result.stopped = Some(failure_text(&e));
+                            return result;
+                        }
+                    }
+                }
+                Err(Error::Status { code: 403, .. }) => lack(&mut result.lacked),
+                Err(Error::Status { code: 404, .. }) => {}
+                Err(e) => {
+                    result.failed += 1;
+                    result.error(format!("The contact {id}, which the vault had not written yet: {e}"));
+                    if matches!(e, Error::Unauthorized | Error::Network(_)) {
+                        result.stopped = Some(failure_text(&e));
+                        return result;
+                    }
+                }
+            }
+        }
+    }
     let total = hits.len();
     let retired = Retired::load(&retired_path(run.state_path)).ids;
     // a query whose seed or run had a failed ticket does not move its points on (ZAM-032)
@@ -505,8 +582,10 @@ pub fn run(host: &mut dyn Host, run: &Run) -> RunResult {
         }
         // a ticket the retention deleted, or one older than the age limit and the fetch window, is not fetched and its note is left alone: the
         // search asks for the range (ZAM-124, ZAM-049), but a server without an index may not apply it (ZAM-019, ZAM-047)
-        let old = cutoff.is_some_and(|c| parse_iso_utc(&hit.ticket.updated_at).is_some_and(|u| u < c));
-        let outcome = if old || retired.contains(&hit.ticket.id) { Ok(Outcome::Skipped) } else { ctx.ticket(host, hit, notes.get(&hit.ticket.id), &mut result) };
+        let is_forced = forced.contains(&hit.ticket.id);
+        // (a ticket whose proposal the host did not write is proposed whatever its age, which was no reason to leave it out when it was accepted)
+        let old = !is_forced && cutoff.is_some_and(|c| parse_iso_utc(&hit.ticket.updated_at).is_some_and(|u| u < c));
+        let outcome = if old || retired.contains(&hit.ticket.id) { Ok(Outcome::Skipped) } else { ctx.ticket(host, hit, notes.get(&hit.ticket.id), is_forced, &mut result) };
         match outcome {
             Ok(o) => {
                 match o {

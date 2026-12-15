@@ -18,7 +18,7 @@ use shale_addon_sdk::serve::{Addon, Conn};
 use shale_source_protocol::framing::{FrameError, RpcError, INTERNAL_ERROR, INVALID_PARAMS};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{feature, methods, AccountRecord, Hello, InvokeParams, NeedsConfirm, SyncCounts, SyncParams, SyncResult, UsageClear, UsagePrune, UsagePruned};
+use shale_source_protocol::{feature, methods, AccountRecord, Hello, InvokeParams, NeedsConfirm, PendingProposal, SyncCounts, SyncParams, SyncResult, UsageClear, UsagePrune, UsagePruned};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -28,7 +28,10 @@ const NEEDED: [&str; 4] = [feature::VAULT_LAYOUT, feature::VAULT_RETIRE, feature
 
 /// Our `ssp/hello`: protocol 1.0 and 1.1, the features of 1.1 (EXT-004).
 pub fn hello() -> Hello {
-    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), &state::sha256_hex(crate::MANIFEST), &V1_1, &feature::V1_1)
+    // the features of 1.1, and `sync-pending`: the proposals the host accepted and did not write are named in the sync params and proposed again (EXT-289)
+    let mut features = feature::V1_1.to_vec();
+    features.push(feature::SYNC_PENDING);
+    build_hello(crate::ID, env!("CARGO_PKG_VERSION"), &state::sha256_hex(crate::MANIFEST), &V1_1, &features)
 }
 
 /// Whether the host speaks what the sync needs. A host that sent no `ssp/hello` (a test) is taken as it is.
@@ -88,10 +91,12 @@ impl Zammad {
         let zone = Zone::of(req.time_zone.as_deref());
         // a host that did not negotiate the families and the retirement gets no contact notes (ZAM-062, EXT-111)
         let contacts = conn.has(feature::VAULT_FAMILIES) && conn.has(feature::VAULT_RETIRE);
+        // the proposals the host accepted and did not write are proposed again, when the host speaks the feature that names them (EXT-289)
+        let pending: &[PendingProposal] = if conn.has(feature::SYNC_PENDING) { &req.pending } else { &[] };
         let mut host = conn.session(Some(shale_source_protocol::sync_task_key(&account)));
         // (an old state file that is damaged or cannot be read stops the run with words, #1394)
         let state_path = state::path_for_run(&self.data_dir, &account, &vault).map_err(internal)?;
-        let done = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, manual: req.manual, now: now(), contacts });
+        let done = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, manual: req.manual, now: now(), contacts, pending });
         if let Some(count) = done.ask {
             return result(&SyncResult { more: false, needs_confirm: Some(NeedsConfirm { count, what: Some("tickets".into()) }), counts: None });
         }
