@@ -3,7 +3,7 @@
 //! written. The push then carries what was seen (`overwrite`, EXT-321). Nothing here is XWiki's: any sink may answer a review. Belongs to the
 //! protocol feature `sink-review` ([`super::feature::SINK_REVIEW`]) and the manifest's `review = true`.
 //!
-//! Every text of an answer is the add-on's (`remote_text`): [`SinkReviewed::checked`] is what the host runs on it before it draws anything.
+//! Every text of an answer is the add-on's (`remote_text`): [`SinkReviewed::checked`] bounds and checks it, [`visible`] is how the host draws it (nothing is hidden).
 
 use crate::v1::{SinkOutcome, SinkPush};
 use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ID};
@@ -15,7 +15,9 @@ use std::collections::HashSet;
 pub const MAX_REVIEW_PAGES: usize = 200;
 /// The most bytes of one text a review carries; a longer text is not sent, the page says `too_large` (EXT-320).
 pub const MAX_REVIEW_TEXT: usize = 256 * 1024;
-/// The most files named for one page (EXT-320).
+/// The most bytes of text one answer carries in all (EXT-320, G): pages after that come with their hashes and `text_omitted`.
+pub const MAX_REVIEW_ANSWER_TEXT: usize = 8 << 20;
+/// The most file changes named for one page; a page with more cannot be overwritten in the window (EXT-320, EXT-321).
 pub const MAX_REVIEW_FILES: usize = 50;
 /// The most pages a push may be told to overwrite (EXT-321).
 pub const MAX_OVERWRITE: usize = 200;
@@ -23,7 +25,7 @@ pub const MAX_OVERWRITE: usize = 200;
 pub const MAX_STALE: usize = 200;
 /// The longest one-line text of an answer, in characters (EXT-322).
 pub const MAX_REVIEW_LINE: usize = 200;
-/// The longest line of a text as it is drawn, in characters (EXT-322); the hash covers the whole text.
+/// The longest line of a text as it is drawn, in characters (EXT-322, F); the hash covers the whole text.
 pub const MAX_REVIEW_DRAWN_LINE: usize = 2000;
 
 open_enum! {
@@ -67,7 +69,7 @@ open_enum! {
 }
 
 /// The params of `sink/review` (EXT-320): those of `sink/push` without `dry_run` and `mode`. `only` names the notes whose pages are asked about, at
-/// most [`MAX_REVIEW_PAGES`]; the plan is the review's own (EXT-323).
+/// most [`MAX_REVIEW_PAGES`]; the plan is the review's own and is **exactly what a push with the current ticks would send** (EXT-323).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SinkReview {
     pub run: String,
@@ -120,24 +122,28 @@ impl Validate for SinkReview {
     }
 }
 
-/// One text of a page: its hash always, its bytes only when it is small enough to show (EXT-320).
+/// One text of a page: its hash always, its bytes only when it is small enough to show and within the answer's budget (EXT-320).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewText {
-    /// SHA-256 of the whole text, 64 lowercase hex digits.
+    /// SHA-256 of the whole text, 64 lowercase hex digits; empty only when there is no such text (a page that does not exist).
     #[serde(default)]
     pub sha256: String,
     /// The size of the whole text in bytes.
     #[serde(default)]
     pub bytes: u64,
-    /// The text, when it is at most [`MAX_REVIEW_TEXT`] bytes; none otherwise, or when there is no such text (a page that does not exist yet).
+    /// The text, when it is at most [`MAX_REVIEW_TEXT`] bytes and the answer has room; none otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// The text is there but too large to carry: no diff is drawn, and the window says so.
+    /// The text is there but too large to carry: no diff is drawn, and the window says so (EXT-320, J).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub too_large: bool,
+    /// The text is small enough but the answer's budget of [`MAX_REVIEW_ANSWER_TEXT`] was used up: the hash is there, and a review of this page
+    /// alone gives the text (EXT-320, G).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_omitted: bool,
 }
 
-/// What the page shows of the target now: opaque short texts the add-on gives and the host hands back unchanged (EXT-321).
+/// What the page shows of the target now: opaque short texts the add-on gives and the host hands back unchanged, **never repaired** (EXT-322).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewRemote {
     /// The version of the page, as the target names it.
@@ -159,11 +165,17 @@ pub struct Refusal {
     pub why: String,
 }
 
-/// A file of a page that the review names (EXT-320).
+/// A file of a page that the review names, with what was seen of it (EXT-320, EXT-321).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewFile {
     pub name: String,
     pub change: FileChange,
+    /// The version (or hash) of the file on the target as it was shown; empty when it is not there.
+    #[serde(default)]
+    pub server: String,
+    /// The hash of the file as the push would send it; empty when it sends none (a file somebody added, a missing one that is not resent).
+    #[serde(default)]
+    pub sent_sha256: String,
 }
 
 /// The review of one page (EXT-320).
@@ -188,6 +200,9 @@ pub struct ReviewPage {
     pub new_text: ReviewText,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<ReviewFile>,
+    /// There are more than [`MAX_REVIEW_FILES`] file changes: `files` holds the first ones, and the page **cannot be overwritten in the window**.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub files_over: bool,
 }
 
 /// The answer of `sink/review` (EXT-320). `outcome` is `done` when the review was made; `auth` and `failed` carry their words in `summary`.
@@ -209,65 +224,135 @@ pub struct CheckedReview {
     pub dropped: Vec<String>,
 }
 
-fn one_line(text: &str) -> String {
-    let flat: String = text.chars().filter(|c| !matches!(c, '<' | '>')).map(|c| if c.is_control() { ' ' } else { c }).collect();
-    flat.chars().take(MAX_REVIEW_LINE).collect::<String>().trim().to_string()
-}
-
 fn hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// A text as it is drawn: a carriage return and every control character but a line feed and a tab dropped, a line cut at [`MAX_REVIEW_DRAWN_LINE`].
-fn drawn(text: &str) -> String {
-    let clean: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
-    clean.split('\n').map(|l| l.chars().take(MAX_REVIEW_DRAWN_LINE).collect::<String>()).collect::<Vec<_>>().join("\n")
+/// An opaque value (a version, a date) that may be handed back as it is: short, with no control character (EXT-322 E). Such a value is never repaired.
+fn opaque_ok(s: &str) -> bool {
+    s.chars().count() <= MAX_REVIEW_LINE && !s.chars().any(char::is_control)
 }
 
-/// The lowercase hex SHA-256 of a text: the host passes its own (this crate has no crypto), the check of EXT-322 (3) is made with it.
-pub type Hasher<'a> = &'a dyn Fn(&[u8]) -> String;
+/// A text as the window draws it (EXT-322 F): **nothing is removed**. A control character, a direction control (U+202A to U+202E, U+2066 to U+2069,
+/// U+200E, U+200F), a zero-width character (U+200B to U+200D, U+2060, U+FEFF) and a carriage return become a visible placeholder `⟦U+XXXX⟧`; a line
+/// feed and a tab stay; a line longer than `max_line` characters is cut and ends with `… line cut, N more characters`.
+pub fn visible(text: &str, max_line: usize) -> Shown {
+    let mut cut = false;
+    let mut replaced = false;
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let mut out = String::new();
+            let mut n = 0usize;
+            let total = line.chars().count();
+            for c in line.chars() {
+                if n >= max_line {
+                    cut = true;
+                    out.push_str(&format!("… line cut, {} more characters", total - n));
+                    break;
+                }
+                n += 1;
+                let hidden = c != '\t' && (c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}'));
+                if hidden {
+                    replaced = true;
+                    out.push_str(&format!("⟦U+{:04X}⟧", c as u32));
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        })
+        .collect();
+    Shown { text: lines.join("\n"), cut, replaced }
+}
+
+/// The result of [`visible`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    pub text: String,
+    /// A line was cut: the window says "shown shortened".
+    pub cut: bool,
+    /// A hidden character was drawn as a placeholder.
+    pub replaced: bool,
+}
 
 impl ReviewText {
     /// Whether this text may be drawn: its hash is well formed (or there is no text at all), and a text that is there fits and hashes to it.
     fn plausible(&self, hash: Hasher) -> bool {
-        let no_text = self.sha256.is_empty() && self.text.is_none() && !self.too_large && self.bytes == 0;
+        let no_text = self.sha256.is_empty() && self.text.is_none() && !self.too_large && !self.text_omitted && self.bytes == 0;
         let fits = self.text.as_ref().is_none_or(|t| t.len() <= MAX_REVIEW_TEXT && hash(t.as_bytes()) == self.sha256);
         (no_text || hex64(&self.sha256)) && fits
     }
 }
 
+/// The lowercase hex SHA-256 of a text: the host passes its own (this crate has no crypto), the check of EXT-322 (3) is made with it.
+pub type Hasher<'a> = &'a dyn Fn(&[u8]) -> String;
+
+impl ReviewPage {
+    /// The confirmation of an overwrite of this page, made **only from what the add-on showed** (EXT-321, EXT-322 5); none when the page cannot be
+    /// ticked: it is not `refused`, its kind or state is one this version does not know, it has more file changes than are named, a page that exists
+    /// has no version, date or hash of its text (D), or the text to write has no hash.
+    pub fn overwrite(&self) -> Option<SinkOverwrite> {
+        let kind = self.refusal.as_ref().map(|r| &r.kind)?;
+        if self.state != ReviewState::Refused || self.files_over || !hex64(&self.new_text.sha256) {
+            return None;
+        }
+        let (version, modified, remote_sha256) = match (kind, &self.remote) {
+            (RefusalKind::RemoteChanged | RefusalKind::NotOurs, Some(r)) if hex64(&self.remote_text.sha256) && !r.version.is_empty() && !r.modified.is_empty() => (r.version.clone(), r.modified.clone(), self.remote_text.sha256.clone()),
+            (RefusalKind::RemoteDeleted, None) if self.remote_text.sha256.is_empty() => (String::new(), String::new(), String::new()),
+            _ => return None,
+        };
+        let files = self.files.iter().map(|f| OverwriteFile { name: f.name.clone(), change: f.change.clone(), server: f.server.clone(), sent_sha256: f.sent_sha256.clone() }).collect();
+        Some(SinkOverwrite { key: self.key.clone(), version, modified, remote_sha256, new_sha256: self.new_text.sha256.clone(), files })
+    }
+}
+
 impl SinkReviewed {
-    /// The answer as the host may draw it (EXT-322). `asked` are the keys the review was asked about, `plan_notes` the note entries of its plan and `hash` the host's SHA-256 as lowercase hex; a
-    /// page is dropped when its key is not asked for and a note of the plan or comes twice, when a text it gives does not hash to its hash, and a page over
-    /// [`MAX_REVIEW_PAGES`] is not read. Texts are made plain: a one-line text is cut and has no control character, `<` or `>`; a text to draw
-    /// keeps only its line feeds and tabs, its lines cut; a text over [`MAX_REVIEW_TEXT`] is no text and is `too_large`; the files are cut at
-    /// [`MAX_REVIEW_FILES`]; only a `refused` page keeps a `refusal`.
+    /// The answer as the host may draw it (EXT-322). `asked` are the keys the review was asked about, `plan_notes` the note entries of its plan and `hash`
+    /// the host's SHA-256 as lowercase hex. A page is **dropped** when its key is not asked for, not a note of the plan or comes twice; when a text it
+    /// gives does not hash to its hash; when a refused page that exists (`remote_changed`, `not_ours`) has no `remote` or no hash of its text (D); or when
+    /// its `version` or `modified` is not a plain value that could be handed back as it is (E: such a value is never repaired). Nothing else is changed:
+    /// the texts are drawn by [`visible`], which hides nothing. A page over [`MAX_REVIEW_PAGES`] is not read; a page with more than [`MAX_REVIEW_FILES`]
+    /// files keeps the first ones and says `files_over`; texts beyond [`MAX_REVIEW_ANSWER_TEXT`] bytes in all are set aside (`text_omitted`, G).
+    /// A page with a state or refusal kind this version does not know is kept and cannot be ticked ([`ReviewPage::overwrite`]).
     pub fn checked(self, asked: &HashSet<String>, plan_notes: &HashSet<String>, hash: Hasher) -> CheckedReview {
-        let mut out = CheckedReview { summary: one_line(&self.summary), ..CheckedReview::default() };
+        let mut out = CheckedReview { summary: self.summary, ..CheckedReview::default() };
         let mut seen: HashSet<String> = HashSet::new();
-        let mut not_asked = 0usize;
-        let mut broken = 0usize;
+        let (mut not_asked, mut broken, mut opaque, mut budget) = (0usize, 0usize, 0usize, 0usize);
         for mut page in self.pages.into_iter().take(MAX_REVIEW_PAGES) {
             if !asked.contains(&page.key) || !plan_notes.contains(&page.key) || !seen.insert(page.key.clone()) {
                 not_asked += 1;
                 continue;
             }
-            if !page.remote_text.plausible(hash) || !page.new_text.plausible(hash) || matches!(page.state, ReviewState::Other(_)) {
+            if !page.remote_text.plausible(hash) || !page.new_text.plausible(hash) {
                 broken += 1;
                 continue;
             }
-            page.reference = one_line(&page.reference);
-            page.refusal = page.refusal.filter(|_| page.state == ReviewState::Refused).map(|r| Refusal { why: one_line(&r.why), ..r });
-            if page.state == ReviewState::Refused && page.refusal.is_none() {
-                page.refusal = Some(Refusal { kind: RefusalKind::Other(String::new()), why: String::new() });
+            if page.remote.as_ref().is_some_and(|r| !opaque_ok(&r.version) || !opaque_ok(&r.modified)) {
+                opaque += 1;
+                continue;
             }
-            page.remote = page.remote.map(|r| ReviewRemote { version: one_line(&r.version), author: one_line(&r.author), modified: one_line(&r.modified) });
+            let exists = matches!(page.refusal.as_ref().map(|r| &r.kind), Some(RefusalKind::RemoteChanged | RefusalKind::NotOurs));
+            if page.state == ReviewState::Refused && exists && (page.remote.is_none() || page.remote_text.sha256.is_empty()) {
+                broken += 1;
+                continue;
+            }
+            if page.state != ReviewState::Refused {
+                page.refusal = None;
+            }
+            if page.files.len() > MAX_REVIEW_FILES {
+                page.files.truncate(MAX_REVIEW_FILES);
+                page.files_over = true;
+            }
             for t in [&mut page.remote_text, &mut page.new_text] {
-                t.text = t.text.take().map(|x| drawn(&x));
-            }
-            page.files.truncate(MAX_REVIEW_FILES);
-            for f in &mut page.files {
-                f.name = one_line(&f.name);
+                if let Some(x) = &t.text {
+                    if budget + x.len() > MAX_REVIEW_ANSWER_TEXT {
+                        t.text = None;
+                        t.text_omitted = true;
+                    } else {
+                        budget += x.len();
+                    }
+                }
             }
             out.pages.push(page);
         }
@@ -275,10 +360,24 @@ impl SinkReviewed {
             out.dropped.push(format!("{not_asked} page(s) of the review were not asked for, or came twice, and were dropped"));
         }
         if broken > 0 {
-            out.dropped.push(format!("{broken} page(s) of the review had a text that does not match its hash, or a state this version does not know, and were dropped"));
+            out.dropped.push(format!("{broken} page(s) of the review had a text that does not match its hash, or lacked what an overwrite needs, and were dropped"));
+        }
+        if opaque > 0 {
+            out.dropped.push(format!("{opaque} page(s) of the review had a version or date that could not be handed back as it is, and were dropped"));
         }
         out
     }
+}
+
+/// A file of a confirmed overwrite, as it was shown (EXT-321, C): compared again just before the save.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverwriteFile {
+    pub name: String,
+    pub change: FileChange,
+    #[serde(default)]
+    pub server: String,
+    #[serde(default)]
+    pub sent_sha256: String,
 }
 
 /// What the person saw of one refused page and confirmed to overwrite (EXT-321). The values are the ones the add-on gave in the review, never typed.
@@ -286,18 +385,22 @@ impl SinkReviewed {
 pub struct SinkOverwrite {
     /// The plan key of the note.
     pub key: String,
-    /// The `version` the review showed.
+    /// The `version` the review showed; empty only for a page that was deleted on the target.
     pub version: String,
-    /// The `modified` the review showed.
+    /// The `modified` the review showed; empty only for a page that was deleted on the target.
     pub modified: String,
-    /// The hash of the text on the server that was shown; empty for a page that was deleted there.
+    /// The hash of the text on the server that was shown; empty **only** for a page that does not exist (the add-on then makes it new and nothing else).
     #[serde(default)]
     pub remote_sha256: String,
     /// The hash of the text the push would write that was shown.
     pub new_sha256: String,
+    /// The file changes that were shown, at most [`MAX_REVIEW_FILES`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<OverwriteFile>,
 }
 
-/// Checks the `overwrite` of a push (EXT-321): at most [`MAX_OVERWRITE`], each key once, each a key of `only` when the push has one.
+/// Checks the `overwrite` of a push (EXT-321): at most [`MAX_OVERWRITE`], each key once, each a key of `only` when the push has one, well-formed hashes, a
+/// version and date unless the page does not exist, at most [`MAX_REVIEW_FILES`] files each.
 pub fn check_overwrite(overwrite: &[SinkOverwrite], only: Option<&[String]>) -> Result<(), String> {
     if overwrite.len() > MAX_OVERWRITE {
         return Err(format!("overwrite: {} pages are more than the {MAX_OVERWRITE} one push takes", overwrite.len()));
@@ -312,6 +415,12 @@ pub fn check_overwrite(overwrite: &[SinkOverwrite], only: Option<&[String]>) -> 
         }
         if !hex64(&o.new_sha256) || !(o.remote_sha256.is_empty() || hex64(&o.remote_sha256)) {
             return Err(format!("overwrite: the hashes of {} are not 64 lowercase hex digits", o.key));
+        }
+        if o.remote_sha256.is_empty() != (o.version.is_empty() && o.modified.is_empty()) || (o.version.is_empty() != o.modified.is_empty()) {
+            return Err(format!("overwrite: {} has a text hash without a version and date, or the other way round", o.key));
+        }
+        if o.files.len() > MAX_REVIEW_FILES || o.files.iter().any(|f| !f.sent_sha256.is_empty() && !hex64(&f.sent_sha256)) {
+            return Err(format!("overwrite: the files of {} are too many or have a hash that is not 64 lowercase hex digits", o.key));
         }
     }
     Ok(())

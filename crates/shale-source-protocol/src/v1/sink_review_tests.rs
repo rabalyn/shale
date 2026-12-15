@@ -85,57 +85,113 @@ fn ext_322_a_hostile_answer_keeps_only_asked_note_entries_once_and_texts_that_ma
     let answer = reviewed(vec![page("a.md", ReviewState::New), twice, page("not-asked.md", ReviewState::New), page("a-file.png", ReviewState::New), wrong_hash, unknown_state, page("b.md", ReviewState::Same)]);
     let c = answer.checked(&set(&["a.md", "b.md", "c.md", "d.md", "a-file.png"]), &set(&["a.md", "b.md", "c.md", "d.md"]), &fake);
     let keys: Vec<&str> = c.pages.iter().map(|p| p.key.as_str()).collect();
-    assert_eq!(keys, ["a.md", "b.md"], "a key not asked for, one that is no note of the plan, a repeat, a text that does not match its hash and an unknown state are dropped");
+    assert_eq!(keys, ["a.md", "b.md", "d.md"], "a key not asked for, one that is no note of the plan, a repeat and a text that does not match its hash are dropped");
     assert_eq!(c.pages[0].state, ReviewState::New, "the first of a repeated key is the one that stays");
     assert_eq!(c.dropped.len(), 2, "{:?}", c.dropped);
     assert!(c.dropped.iter().all(|l| !l.contains("something else")), "no text of a page is in a line for the log");
+    assert!(c.pages[2].overwrite().is_none(), "a state this version does not know cannot be ticked");
 }
 
 // spec: EXT-322
 #[test]
-fn ext_322_texts_are_made_plain_and_cut_and_only_a_refused_page_has_a_refusal() {
-    let mut p = page("a.md", ReviewState::Refused);
-    p.reference = "Main.A\u{1b}[31m<script>".into();
-    p.refusal = Some(Refusal { kind: RefusalKind::NotOurs, why: format!("<b>version 3.2</b>\n{}", "w".repeat(500)) });
-    p.remote = Some(ReviewRemote { version: "3.2\u{7}".into(), author: "ada <ada@x>".into(), modified: "x".repeat(300) });
-    p.remote_text = text("line one\r\nline\ttwo\u{1b}[0m\n<html> stays\u{0}");
-    p.files = (0..MAX_REVIEW_FILES + 10).map(|i| ReviewFile { name: format!("f{i}\n.png"), change: FileChange::Added }).collect();
-    let mut ok = page("b.md", ReviewState::Changed);
-    ok.refusal = Some(Refusal { kind: RefusalKind::RemoteChanged, why: "should not be here".into() });
-    // the hash covers the text as the add-on sent it; the host draws the cleaned one
-    let c = reviewed(vec![p, ok]).checked(&set(&["a.md", "b.md"]), &set(&["a.md", "b.md"]), &fake);
-    let (a, b) = (&c.pages[0], &c.pages[1]);
-    assert_eq!(a.reference, "Main.A [31mscript");
-    assert!(!a.refusal.as_ref().unwrap().why.contains(['<', '>', '\n']) && a.refusal.as_ref().unwrap().why.chars().count() <= MAX_REVIEW_LINE);
-    let r = a.remote.as_ref().unwrap();
-    assert!(!r.version.contains('\u{7}') && !r.author.contains(['<', '>']) && r.modified.chars().count() <= MAX_REVIEW_LINE);
-    assert_eq!(a.remote_text.text.as_deref(), Some("line one\nline\ttwo[0m\n<html> stays"), "text to draw keeps its line feeds, tabs and the markup characters as plain text");
-    assert_eq!(a.files.len(), MAX_REVIEW_FILES);
-    assert!(a.files.iter().all(|f| !f.name.contains('\n')));
-    assert!(b.refusal.is_none(), "a page that is not refused has no refusal");
+fn ext_322_a_refused_page_that_exists_without_a_version_or_a_hash_is_dropped_and_an_unknown_kind_cannot_be_ticked() {
+    let refused = |key: &str, kind: RefusalKind, remote: bool, hash: bool| {
+        let mut p = page(key, ReviewState::Refused);
+        p.refusal = Some(Refusal { kind, why: "why".into() });
+        p.remote = remote.then(|| ReviewRemote { version: "3.2".into(), author: "ada".into(), modified: "2026-12-14T09:00:00.000Z".into() });
+        p.remote_text = if hash { text("old") } else { ReviewText::default() };
+        p
+    };
+    let all = ["ok.md", "no-remote.md", "no-hash.md", "future.md", "gone.md", "gone-with-text.md"];
+    let answer = reviewed(vec![
+        refused("ok.md", RefusalKind::RemoteChanged, true, true),
+        refused("no-remote.md", RefusalKind::NotOurs, false, true),
+        refused("no-hash.md", RefusalKind::RemoteChanged, true, false),
+        refused("future.md", RefusalKind::Other("later".into()), true, true),
+        refused("gone.md", RefusalKind::RemoteDeleted, false, false),
+        refused("gone-with-text.md", RefusalKind::RemoteDeleted, false, true),
+    ]);
+    let c = answer.checked(&set(&all), &set(&all), &fake);
+    let keys: Vec<&str> = c.pages.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(keys, ["ok.md", "future.md", "gone.md", "gone-with-text.md"]);
+    let tickable: Vec<bool> = c.pages.iter().map(|p| p.overwrite().is_some()).collect();
+    assert_eq!(tickable, [true, false, true, false], "an empty hash of the old text is valid only for a page that does not exist");
+    let o = c.pages[2].overwrite().unwrap();
+    assert_eq!((o.version.as_str(), o.modified.as_str(), o.remote_sha256.as_str()), ("", "", ""));
 }
 
 // spec: EXT-322
 #[test]
-fn ext_322_a_text_over_the_limit_is_no_text_and_a_long_line_is_cut_for_the_drawing() {
+fn ext_322_a_version_or_a_date_that_would_have_to_be_repaired_drops_the_page() {
+    let with = |version: &str, modified: &str| {
+        let mut p = page("a.md", ReviewState::Same);
+        p.remote = Some(ReviewRemote { version: version.into(), author: "ada".into(), modified: modified.into() });
+        p
+    };
+    let long = "9".repeat(MAX_REVIEW_LINE + 1);
+    let answer = reviewed(vec![with("3.2", "2026-12-14T09:00:00.000Z"), with("3.2\u{7}", "m"), with("3.2", "a\nb"), with(&long, "m")]);
+    let keys = set(&["a.md"]);
+    let c = answer.checked(&keys, &keys, &fake);
+    assert_eq!(c.pages.len(), 1, "only the first page has values that can be handed back as they are");
+    let c2 = reviewed(vec![with("3.2\u{7}", "m")]).checked(&keys, &keys, &fake);
+    assert!(c2.pages.is_empty());
+    assert_eq!(c.pages[0].remote.as_ref().unwrap().version, "3.2", "a value that is fine is never changed");
+}
+
+// spec: EXT-322
+#[test]
+fn ext_322_what_is_drawn_hides_nothing_hidden_characters_and_cut_lines_are_marked() {
+    let s = visible("line\tone\r\nbidi \u{202E}evil\u{202C} zero\u{200B}width \u{1b}[0m\n<html> stays", 2000);
+    assert_eq!(s.text, "line\tone⟦U+000D⟧\nbidi ⟦U+202E⟧evil⟦U+202C⟧ zero⟦U+200B⟧width ⟦U+001B⟧[0m\n<html> stays");
+    assert!(s.replaced && !s.cut);
+    let long = visible(&"y".repeat(2050), MAX_REVIEW_DRAWN_LINE);
+    assert!(long.cut && long.text.ends_with("… line cut, 50 more characters"), "{}", &long.text[long.text.len() - 40..]);
+    assert_eq!(long.text.chars().filter(|c| *c == 'y').count(), MAX_REVIEW_DRAWN_LINE);
+    let plain = visible("nothing to hide\nhere", 2000);
+    assert!(!plain.cut && !plain.replaced && plain.text == "nothing to hide\nhere");
+}
+
+// spec: EXT-322
+#[test]
+fn ext_322_a_text_over_the_limit_is_a_broken_answer_pages_over_the_budget_keep_their_hashes_and_many_files_close_the_page() {
     let big = "x".repeat(MAX_REVIEW_TEXT + 1);
     let mut p = page("a.md", ReviewState::Changed);
-    p.new_text = ReviewText { sha256: fake(big.as_bytes()), bytes: big.len() as u64, text: Some(big), too_large: false };
-    let c = reviewed(vec![p]).checked(&set(&["a.md"]), &set(&["a.md"]), &fake);
-    assert!(c.pages.is_empty(), "a text over the limit that is carried anyway is a broken answer, not a diff");
-    let mut q = page("b.md", ReviewState::Changed);
-    q.new_text = text(&"y".repeat(MAX_REVIEW_DRAWN_LINE + 50));
-    let c = reviewed(vec![q]).checked(&set(&["b.md"]), &set(&["b.md"]), &fake);
-    assert_eq!(c.pages[0].new_text.text.as_ref().unwrap().chars().count(), MAX_REVIEW_DRAWN_LINE);
-    let many: Vec<ReviewPage> = (0..MAX_REVIEW_PAGES + 20).map(|i| page(&format!("n{i}.md"), ReviewState::Same)).collect();
-    let keys: HashSet<String> = (0..MAX_REVIEW_PAGES + 20).map(|i| format!("n{i}.md")).collect();
-    assert_eq!(reviewed(many).checked(&keys, &keys, &fake).pages.len(), MAX_REVIEW_PAGES);
+    p.new_text = ReviewText { sha256: fake(big.as_bytes()), bytes: big.len() as u64, text: Some(big), ..ReviewText::default() };
+    let keys = set(&["a.md"]);
+    assert!(reviewed(vec![p]).checked(&keys, &keys, &fake).pages.is_empty(), "a text over the limit that is carried anyway is a broken answer, not a diff");
+    // the budget of an answer: pages after it have their hashes and no text
+    let chunk = "z".repeat(MAX_REVIEW_TEXT);
+    let n = MAX_REVIEW_ANSWER_TEXT / MAX_REVIEW_TEXT + 2;
+    let names: Vec<String> = (0..n).map(|i| format!("n{i}.md")).collect();
+    let pages: Vec<ReviewPage> = names
+        .iter()
+        .map(|k| {
+            let mut p = page(k, ReviewState::Changed);
+            p.new_text = text(&chunk);
+            p
+        })
+        .collect();
+    let all: HashSet<String> = names.iter().cloned().collect();
+    let c = reviewed(pages).checked(&all, &all, &fake);
+    let omitted = c.pages.iter().filter(|p| p.new_text.text_omitted).count();
+    assert!(omitted >= 1 && omitted < n, "{omitted}");
+    assert!(c.pages.iter().all(|p| p.new_text.sha256 == fake(chunk.as_bytes()) && p.new_text.text.is_some() != p.new_text.text_omitted));
+    let text_bytes: usize = c.pages.iter().filter_map(|p| p.new_text.text.as_ref()).map(String::len).sum();
+    assert!(text_bytes <= MAX_REVIEW_ANSWER_TEXT);
+    // more file changes than are named: no silent cut, and the page cannot be overwritten in the window
+    let mut q = page("f.md", ReviewState::Refused);
+    q.refusal = Some(Refusal { kind: RefusalKind::RemoteDeleted, why: "w".into() });
+    q.files = (0..MAX_REVIEW_FILES + 3).map(|i| ReviewFile { name: format!("f{i}"), change: FileChange::Added, server: String::new(), sent_sha256: String::new() }).collect();
+    let k = set(&["f.md"]);
+    let c = reviewed(vec![q]).checked(&k, &k, &fake);
+    assert!(c.pages[0].files_over && c.pages[0].files.len() == MAX_REVIEW_FILES);
+    assert!(c.pages[0].overwrite().is_none());
 }
 
 // spec: EXT-321
 #[test]
 fn ext_321_the_overwrite_of_a_push_is_bounded_and_names_each_note_once_with_its_hashes() {
-    let one = |key: &str| SinkOverwrite { key: key.into(), version: "3.2".into(), modified: "2026-12-14T09:00:00.000Z".into(), remote_sha256: fake(b"old"), new_sha256: fake(b"new") };
+    let one = |key: &str| SinkOverwrite { key: key.into(), version: "3.2".into(), modified: "2026-12-14T09:00:00.000Z".into(), remote_sha256: fake(b"old"), new_sha256: fake(b"new"), files: Vec::new() };
     let both = vec!["a.md".to_string(), "b.md".to_string()];
     assert!(check_overwrite(&[one("a.md"), one("b.md")], Some(both.as_slice())).is_ok());
     assert!(check_overwrite(&[one("a.md")], None).is_ok(), "a full push has no `only` to hold it to");
@@ -146,7 +202,13 @@ fn ext_321_the_overwrite_of_a_push_is_bounded_and_names_each_note_once_with_its_
     assert!(check_overwrite(&[bad], None).is_err());
     let mut deleted = one("a.md");
     deleted.remote_sha256 = String::new();
-    assert!(check_overwrite(&[deleted], None).is_ok(), "a page deleted on the target has no text hash");
+    assert!(check_overwrite(&[deleted.clone()], None).is_err(), "an empty hash with a version is no page that does not exist");
+    deleted.version = String::new();
+    deleted.modified = String::new();
+    assert!(check_overwrite(&[deleted], None).is_ok(), "a page deleted on the target has no text hash, version or date");
+    let mut files = one("a.md");
+    files.files = (0..=MAX_REVIEW_FILES).map(|i| OverwriteFile { name: format!("f{i}"), change: FileChange::Replaced, server: "1.1".into(), sent_sha256: fake(b"f") }).collect();
+    assert!(check_overwrite(&[files], None).is_err(), "more file changes than the window names");
     let many: Vec<SinkOverwrite> = (0..=MAX_OVERWRITE).map(|i| one(&format!("n{i}.md"))).collect();
     assert!(check_overwrite(&many, None).is_err());
 }
@@ -157,8 +219,8 @@ fn ext_321_an_old_helper_and_an_old_host_work_without_the_new_fields() {
     let p: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "push", "input": "in"})).unwrap();
     assert!(p.overwrite.is_empty(), "absent: nothing is overwritten");
     assert!(serde_json::to_value(&p).unwrap().get("overwrite").is_none(), "an empty list is not sent, so an old helper never sees the field");
-    let with: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "push", "input": "in", "overwrite": [{"key": "a.md", "version": "3.2", "modified": "m", "new_sha256": fake(b"n")}]})).unwrap();
-    assert_eq!(with.overwrite[0].remote_sha256, "");
+    let with: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "push", "input": "in", "overwrite": [{"key": "a.md", "version": "3.2", "modified": "m", "remote_sha256": fake(b"o"), "new_sha256": fake(b"n")}]})).unwrap();
+    assert!(with.overwrite[0].files.is_empty());
     assert!(with.validate().is_ok());
     let r: SinkResult = serde_json::from_value(json!({"outcome": "done", "summary": "ok"})).unwrap();
     assert!(r.stale.is_empty());
