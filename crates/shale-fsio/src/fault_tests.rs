@@ -541,6 +541,142 @@ fn data_004_every_replacing_write_reads_its_file_back_and_a_copy_that_streams_do
     assert_eq!(fs::read(&p).unwrap(), OLD);
 }
 
+/// A folder with the file `from.md` (`OLD`) and the faults that make the file system refuse both `RENAME_NOREPLACE` and the hard link, as an
+/// rclone mount does. The probe of the folder says "yes" (it is a local folder: the answer that is remembered for a mount that came later).
+#[cfg(unix)]
+fn refusing(tag: &str) -> (test_dir::TestDir, fault::Armed) {
+    let d = quiet_dir(tag);
+    fs::write(d.join("from.md"), OLD).unwrap();
+    let armed = fault::arm(Step::NoReplace, 0, Fault::Unsupported);
+    fault::also(Step::Link, 0, Fault::Unsupported);
+    (d, armed)
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_file_is_moved_by_copy_when_both_the_rename_and_the_link_are_refused_and_no_placeholder_is_made() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let (d, armed) = refusing("move-copy");
+    fs::set_permissions(d.join("from.md"), fs::Permissions::from_mode(0o640)).unwrap();
+    let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    File::options().write(true).open(d.join("from.md")).unwrap().set_modified(old_time).unwrap();
+    // the answer remembered for this folder is "yes" (a stale one, as after a mount over the folder): the move must not rely on it
+    assert!(folder_renames_noreplace(&d));
+    rename_noreplace(&d.join("from.md"), &d.join("to.md")).unwrap();
+    let steps = fault::seen();
+    drop(armed);
+    // the break: in `rename_noreplace_fallback` answer `Err(_) => return move_by_copy(from, to)` with `Err(_) => {}` (the placeholder way again)
+    assert!(!steps.contains(&Step::Reserve), "no placeholder is made for a file: {steps:?}");
+    assert_eq!(fs::read(d.join("to.md")).unwrap(), OLD);
+    assert_eq!(names(&d), vec!["to.md"]);
+    let m = fs::metadata(d.join("to.md")).unwrap();
+    assert_eq!(m.mode() & 0o777, 0o640, "the permissions go along");
+    assert_eq!(m.modified().unwrap(), old_time, "the modification time goes along");
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_new_file_after_a_stale_yes_is_made_without_a_placeholder_too() {
+    let (d, armed) = refusing("move-stale-new");
+    assert!(folder_renames_noreplace(&d));
+    create_new(&d.join(TARGET), NEW).unwrap();
+    let steps = fault::seen();
+    drop(armed);
+    assert!(!steps.contains(&Step::Reserve), "{steps:?}");
+    assert_eq!(fs::read(d.join(TARGET)).unwrap(), NEW);
+    assert_eq!(names(&d), vec!["from.md", TARGET]);
+}
+
+/// Make the next no-replace rename meet a file system that refuses the call and the link (the plans fire once each).
+#[cfg(unix)]
+fn refuse_next() {
+    fault::also(Step::NoReplace, 0, Fault::Unsupported);
+    fault::also(Step::Link, 0, Fault::Unsupported);
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_move_by_copy_never_replaces_and_a_changed_source_or_a_different_copy_or_a_source_that_stays_leaves_one_note() {
+    let (d, armed) = refusing("move-copy-fail");
+    // a file at the new name: it stays, the source stays
+    fs::write(d.join("to.md"), b"theirs").unwrap();
+    assert_eq!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!((fs::read(d.join("to.md")).unwrap(), fs::read(d.join("from.md")).unwrap()), (b"theirs".to_vec(), OLD.to_vec()));
+    fs::remove_file(d.join("to.md")).unwrap();
+    // the source is written after the copy was compared: it stays as it is now, and our copy is removed
+    // (the break: delete the comparison of length and modification time in `move_by_copy`; the changed source is then removed)
+    let from = d.join("from.md");
+    refuse_next();
+    fault::also(Step::MoveRecheck, 0, Fault::Run(Box::new(move || fs::write(&from, b"changed meanwhile, and longer").unwrap())));
+    assert!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).is_err());
+    assert_eq!(fs::read(d.join("from.md")).unwrap(), b"changed meanwhile, and longer");
+    assert_eq!(names(&d), vec!["from.md"], "our own copy is removed");
+    fs::write(d.join("from.md"), OLD).unwrap();
+    // the copy is not what the source holds (the break: make `same_bytes` answer `Ok(true)`): the copy goes, the source stays
+    let to = d.join("to.md");
+    refuse_next();
+    fault::also(Step::MoveCompare, 0, Fault::Run(Box::new(move || fs::write(&to, b"garbled").unwrap())));
+    assert!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).is_err());
+    assert_eq!(fs::read(d.join("from.md")).unwrap(), OLD);
+    assert_eq!(names(&d), vec!["from.md"]);
+    // the source cannot be removed: the copy goes, so the move leaves one note, not two
+    // (the break: delete the `own` guard of `move_by_copy`, so a copy stays after a failed move)
+    refuse_next();
+    fault::also(Step::MoveRemove, 0, Fault::Error);
+    assert!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).is_err());
+    assert_eq!(fs::read(d.join("from.md")).unwrap(), OLD);
+    assert_eq!(names(&d), vec!["from.md"]);
+    drop(armed);
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_crash_in_a_move_by_copy_leaves_the_source_whole_and_the_copy_whole_or_half() {
+    for step in [Step::Write, Step::SyncFile, Step::MoveCompare, Step::MoveRemove] {
+        let (d, armed) = refusing("move-copy-crash");
+        fault::also(step, 0, Fault::Crash);
+        assert!(rename_noreplace(&d.join("from.md"), &d.join("to.md")).is_err(), "{step:?}");
+        assert!(fault::crashed(), "{step:?}");
+        drop(armed);
+        assert_eq!(fs::read(d.join("from.md")).unwrap(), OLD, "{step:?}: the source is whole");
+        if let Ok(copy) = fs::read(d.join("to.md")) {
+            assert!(OLD.starts_with(&copy) || copy == OLD, "{step:?}: the copy is whole or the start of the file");
+        }
+    }
+}
+
+// spec: DATA-013
+#[cfg(unix)]
+#[test]
+fn data_013_a_link_is_renamed_as_a_link_and_never_copied_through() {
+    let (d, armed) = refusing("move-link");
+    std::os::unix::fs::symlink("from.md", d.join("ln.md")).unwrap();
+    rename_noreplace(&d.join("ln.md"), &d.join("ln2.md")).unwrap();
+    drop(armed);
+    assert!(fs::symlink_metadata(d.join("ln2.md")).unwrap().file_type().is_symlink(), "still a link, not a copy of what it points at");
+    assert_eq!(fs::read(d.join("from.md")).unwrap(), OLD);
+}
+
+// spec: DATA-013
+#[cfg(unix)]
+#[test]
+fn data_013_the_answers_about_a_folder_are_kept_for_its_path_and_its_device() {
+    use std::os::unix::fs::MetadataExt;
+    let d = quiet_dir("remembered");
+    // the break: let `dir_key` answer `0` for the device
+    assert_eq!(dir_key(&d).1, fs::metadata(&d).unwrap().dev());
+    let known = Remembered::new();
+    let (a, b) = ((d.path().to_path_buf(), 1), (d.path().to_path_buf(), 2));
+    assert_eq!(known.get(&a), None);
+    known.put(a.clone(), true);
+    assert_eq!(known.get(&a), Some(true));
+    assert_eq!(known.get(&b), None, "a file system mounted over the same folder is asked again");
+}
+
 // spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {

@@ -313,7 +313,13 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
 
 fn rename_noreplace_once(from: &Path, to: &Path) -> io::Result<()> {
     hit!(Rename)?;
-    match renameat2_noreplace(from, to) {
+    // the tests can say that the file system does not have the call (`Fault::Unsupported`), like an rclone mount
+    let call = match hit!(NoReplace) {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => None,
+        Err(e) => return Err(e),
+        Ok(()) => renameat2_noreplace(from, to),
+    };
+    match call {
         Some(r) => r,
         None => rename_noreplace_fallback(from, to),
     }
@@ -583,18 +589,96 @@ fn swap_name(path: &Path) -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary name"))
 }
 
-/// The way without `renameat2` (a file system that has no "rename, never replace": some network and FUSE ones): a hard link fails if
-/// the target exists (files only), else the name is taken first ([`rename_noreplace_reserving`]).
+/// The way without `renameat2` (a file system that has no "rename, never replace": some network and FUSE ones): a hard link fails if the
+/// target exists (files only); where the link is refused too, a **file is copied** to the target, which is made in place with `O_EXCL`
+/// ([`move_by_copy`], #1424); a folder (and a link or special file, which are not copied through) takes its name first
+/// ([`rename_noreplace_reserving`]).
 fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
     #[cfg(unix)]
     if fs::symlink_metadata(from).map(|m| m.is_file()).unwrap_or(false) {
         match hit!(Link).and_then(|_| fs::hard_link(from, to)) {
             Ok(()) => return fs::remove_file(from),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
-            Err(_) => {}
+            Err(_) => return move_by_copy(from, to),
         }
     }
     rename_noreplace_reserving(from, to)
+}
+
+/// Move the file `from` to the new name `to` where the file system has neither `RENAME_NOREPLACE` nor a hard link (an rclone mount, #1424).
+/// The placeholder way (an empty file at `to`, then a rename over it) left the moved note empty on such a mount. So: the target is made in
+/// place with `O_EXCL` (it can never be a file of another program: `AlreadyExists`), the source is streamed into it, with its permissions and
+/// modification time, synced, closed, and both files are compared byte by byte (streamed, never all in memory); then the source is looked at
+/// again (same file, same length, same modification time as before the copy) and only then removed. Anything else (a different byte, a source
+/// that changed, a source that cannot be removed) removes the target this call made (only while the name still holds that very file) and
+/// fails: the source is untouched, and there are never two notes from one failed move. A crash leaves both files whole, or the source and a
+/// half target. A link or a special file is not copied: it takes the placeholder way (a link is renamed as a link). The price is a copy: a
+/// move costs the time of writing and reading the file once on such a mount.
+#[cfg(unix)]
+fn move_by_copy(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut src = File::open(from)?;
+    let before = src.metadata()?;
+    // the name still is the file that was opened, and a plain file (a link put there meanwhile is not followed into a copy)
+    match fs::symlink_metadata(from) {
+        Ok(m) if m.is_file() && identity(&m) == identity(&before) => {}
+        _ => return Err(io::Error::other("the file changed while it was moved")),
+    }
+    let mut f = OpenOptions::new().write(true).create_new(true).mode(PRIVATE_MODE).open(to)?;
+    // from here every early return removes the target (the guard); after the source is gone it stays
+    let mut own = OwnFile { path: to.to_path_buf(), id: identity(&f.metadata()?), done: false };
+    hit!(Write)?;
+    io::copy(&mut src, &mut f)?;
+    // closed before anything is compared or removed: a file that is still open cannot be removed on some mounts (rclone with `off` or `minimal`)
+    drop(src);
+    f.set_permissions(before.permissions())?;
+    f.set_modified(before.modified()?)?;
+    match hit!(SyncFile).and_then(|_| f.sync_all()) {
+        Ok(()) => {}
+        Err(e) if is_unsupported(&e) => note_gap(to.parent().unwrap_or(Path::new("")), true),
+        Err(e) => return Err(e),
+    }
+    drop(f);
+    hit!(MoveCompare)?;
+    if !same_bytes(from, to)? {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the copy differs from the file that was moved"));
+    }
+    hit!(MoveRecheck)?;
+    let now = fs::symlink_metadata(from)?;
+    if !(now.is_file() && identity(&now) == identity(&before) && now.len() == before.len() && now.modified()? == before.modified()?) {
+        return Err(io::Error::other("the file changed while it was moved"));
+    }
+    hit!(MoveRemove)?;
+    fs::remove_file(from)?;
+    own.done = true;
+    sync_dir(to.parent().unwrap_or(Path::new(".")));
+    Ok(())
+}
+
+/// Whether the two files hold the same bytes, read in pieces.
+#[cfg(unix)]
+fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+    fn fill(f: &mut File, buf: &mut [u8]) -> io::Result<usize> {
+        let mut n = 0;
+        while n < buf.len() {
+            match f.read(&mut buf[n..])? {
+                0 => break,
+                k => n += k,
+            }
+        }
+        Ok(n)
+    }
+    let (mut fa, mut fb) = (File::open(a)?, File::open(b)?);
+    let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let (na, nb) = (fill(&mut fa, &mut ba)?, fill(&mut fb, &mut bb)?);
+        if na != nb || ba[..na] != bb[..nb] {
+            return Ok(false);
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+    }
 }
 
 /// What tells one file from another on this system (the device and the inode; elsewhere nothing, and the size has to do).
@@ -1347,11 +1431,11 @@ fn replace_without_exchange(path: &Path, want: &[u8], bytes: &[u8], from: &Path,
 /// exchange says no.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn folder_exchanges(dir: &Path) -> bool {
-    use std::sync::Mutex;
-    static KNOWN: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+    static KNOWN: Remembered = Remembered::new();
     let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-    if let Some((_, yes)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| d == dir) {
-        return *yes;
+    let key = dir_key(dir);
+    if let Some(yes) = KNOWN.get(&key) {
+        return yes;
     }
     match hit!(ProbeExchange) {
         // the tests say no: that is not what the file system said, so it is not remembered
@@ -1360,11 +1444,7 @@ fn folder_exchanges(dir: &Path) -> bool {
         Ok(()) => {}
     }
     let Some(answer) = probe_exchange(dir) else { return true };
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    if known.len() >= 64 {
-        known.remove(0);
-    }
-    known.push((dir.to_path_buf(), answer));
+    KNOWN.put(key, answer);
     answer
 }
 
@@ -1575,11 +1655,11 @@ fn create_in_place(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::P
 /// says `true` and is not remembered. Windows has the call and is never asked.
 #[cfg(unix)]
 fn folder_renames_noreplace(dir: &Path) -> bool {
-    use std::sync::Mutex;
-    static KNOWN: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+    static KNOWN: Remembered = Remembered::new();
     let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-    if let Some((_, yes)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| d == dir) {
-        return *yes;
+    let key = dir_key(dir);
+    if let Some(yes) = KNOWN.get(&key) {
+        return yes;
     }
     match hit!(ProbeNoReplace) {
         // the tests say no: not what the file system said, so not remembered
@@ -1588,12 +1668,39 @@ fn folder_renames_noreplace(dir: &Path) -> bool {
         Ok(()) => {}
     }
     let Some(answer) = probe_noreplace(dir) else { return true };
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    if known.len() >= 64 {
-        known.remove(0);
-    }
-    known.push((dir.to_path_buf(), answer));
+    KNOWN.put(key, answer);
     answer
+}
+
+/// What a folder is for the answers that are remembered: its path **and the device it is on**, so a file system mounted over the same folder
+/// after the question was asked (rclone over a vault folder) is asked again (#1424).
+#[cfg(unix)]
+fn dir_key(dir: &Path) -> (PathBuf, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (dir.to_path_buf(), fs::metadata(dir).map(|m| m.dev()).unwrap_or(0))
+}
+
+/// The remembered yes/no answers about folders (at most 64, the oldest goes first).
+#[cfg(unix)]
+struct Remembered(std::sync::Mutex<Vec<((PathBuf, u64), bool)>>);
+
+#[cfg(unix)]
+impl Remembered {
+    const fn new() -> Remembered {
+        Remembered(std::sync::Mutex::new(Vec::new()))
+    }
+
+    fn get(&self, key: &(PathBuf, u64)) -> Option<bool> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == key).map(|(_, yes)| *yes)
+    }
+
+    fn put(&self, key: (PathBuf, u64), answer: bool) {
+        let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if known.len() >= 64 {
+            known.remove(0);
+        }
+        known.push((key, answer));
+    }
 }
 
 #[cfg(unix)]

@@ -38,6 +38,14 @@ pub enum Step {
     ProbeExchange,
     /// reading a file back after it was written and closed, before it is put in place or reported done (#1421)
     ReadBack,
+    /// the call `renameat2(RENAME_NOREPLACE)` of a no-replace rename (`Fault::Unsupported`: the file system does not have it, #1424)
+    NoReplace,
+    /// a move by copy (#1424): before the copy and the file are compared; `Fault::Run` can change one of them
+    MoveCompare,
+    /// a move by copy: before the source is looked at again (same file, same length, same time as before the copy)
+    MoveRecheck,
+    /// a move by copy: before the source is removed
+    MoveRemove,
     /// the question, asked once per folder before a new file is made, whether its file system has a rename that never replaces or a hard link
     /// (`Fault::Unsupported`: it has neither, and the file is made in place, #1423)
     ProbeNoReplace,

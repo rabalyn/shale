@@ -169,6 +169,39 @@ fn check_server_writes(label: &str, root: &Path) {
     assert_server_holds(label, root, &w.0, expect, "40 new files, a copy and a new note");
 }
 
+/// DATA-013 (#1424): a move of an existing file (a user rename, a case-only rename) leaves the whole text at the new name on the server and
+/// nothing at the old one, for a note saved just before and for notes that settled a few seconds ago.
+fn check_server_moves(label: &str, root: &Path) {
+    let w = Work::new(root, "server-moves");
+    let mut expect = Vec::new();
+    // saved just before the move
+    for i in 0..20 {
+        fsutil::create_new(&w.0.join(format!("old{i}.md")), note(i).as_bytes()).unwrap();
+        fsutil::rename_noreplace(&w.0.join(format!("old{i}.md")), &w.0.join(format!("moved{i}.md"))).unwrap();
+        expect.push((format!("moved{i}.md"), note(i).into_bytes()));
+    }
+    // settled
+    for i in 20..30 {
+        fsutil::create_new(&w.0.join(format!("old{i}.md")), note(i).as_bytes()).unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    for i in 20..30 {
+        fsutil::rename_noreplace(&w.0.join(format!("old{i}.md")), &w.0.join(format!("moved{i}.md"))).unwrap();
+        expect.push((format!("moved{i}.md"), note(i).into_bytes()));
+    }
+    // a rename that only changes the letter case, which goes through a temporary name where letter case is ignored
+    fsutil::create_new(&w.0.join("Plan.md"), b"plan").unwrap();
+    fsutil::rename_noreplace(&w.0.join("Plan.md"), &w.0.join("PLAN.md")).unwrap();
+    expect.push(("PLAN.md".to_string(), b"plan".to_vec()));
+    // it never replaces: a file at the new name stays, the source stays
+    fsutil::create_new(&w.0.join("src.md"), b"mine").unwrap();
+    fsutil::create_new(&w.0.join("taken.md"), b"theirs").unwrap();
+    assert_eq!(fsutil::rename_noreplace(&w.0.join("src.md"), &w.0.join("taken.md")).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists, "{label}");
+    expect.push(("src.md".to_string(), b"mine".to_vec()));
+    expect.push(("taken.md".to_string(), b"theirs".to_vec()));
+    assert_server_holds(label, root, &w.0, expect, "30 moves, a case-only rename and a refused move");
+}
+
 /// NET-002: a change made by another program, inside one timestamp tick, is seen by the next scan.
 fn check_outside_change(label: &str, root: &Path) {
     let w = Work::new(root, "outside");
@@ -306,6 +339,7 @@ fn check_names(label: &str, root: &Path) {
 fn storage_checks(label: &str, root: &Path, expect_exclusive_lock: bool) {
     check_atomic_save(label, root);
     check_server_writes(label, root);
+    check_server_moves(label, root);
     check_outside_change(label, root);
     check_conflict_copy(label, root);
     check_lock(label, root, expect_exclusive_lock);

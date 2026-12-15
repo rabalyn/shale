@@ -230,7 +230,7 @@ reads and hide another client's change), `--vfs-write-back 0s`, `--dir-cache-tim
 - **Caches.** rclone's directory cache (1 s) and the FUSE attribute timeout (1 s) stand in for the kernel client's attribute cache (`actimeo`, 1 s by default); other
   clients' changes show up after about a second, inside Shale's 3 s rescan.
 
-### A vault on an rclone mount: which options are safe (#1421, #1423)
+### A vault on an rclone mount: which options are safe (#1421, #1423, #1424)
 
 In plain words. rclone (`rclone mount`) shows a share as a folder, and sends a file to the server **in the background, after the program has
 closed it**. Shale saves a note by writing a temporary file and renaming it. If that rename comes before rclone has sent the file, rclone can send
@@ -240,15 +240,25 @@ a real Samba server, judging the server's own folder after the upload time and a
 
 | rclone option | Shale up to 0.9.0 | with these fixes |
 |---|---|---|
-| `--vfs-cache-mode writes` or `full`, **default `--vfs-write-back` (5 s)** or 1 s or more | **safe** (all saves, new files, renames whole) | safe |
-| `--vfs-write-back 0s` (what our test stack uses) | **not safe**: hidden `.shale-swap-…` files, notes empty or older on the server | saves and new files safe; **renaming or moving a note can leave it empty** (open, #1424) |
-| `--vfs-cache-mode minimal` or `off` | **not safe**: a checked save leaves the older text, new files are missing | saves and new files safe; renames: one of 40 left empty with `minimal` |
+| `--vfs-cache-mode writes` or `full`, **default `--vfs-write-back` (5 s)** or 1 s or more | **safe** (saves, new files, renames, folder moves whole) | safe |
+| `--vfs-write-back 0s` (what our test stack uses) | **not safe**: hidden `.shale-swap-…` files, notes empty or older on the server, renamed notes empty | saves, new files and renames of notes safe; **moving a folder right after saving notes in it can split it** (see below) |
+| `--vfs-cache-mode minimal` or `off` | **not safe**: a checked save leaves the older text, new files are missing | saves, new files and renames of notes safe; folder moves whole in the test |
 | a slow link (`--bwlimit`) | as above | safe: the read before the rename waits for the upload |
 
-What to do: **leave `--vfs-write-back` at rclone's default (5 s) or set it to 1 s or more, and use `--vfs-cache-mode writes` or `full`.** With
-`--vfs-write-back 0s`, `minimal` or `off`, do not rename or move notes in Shale until #1424 is settled. Whether a notice in Shale is wanted is a
-proposal only: the detection of SYNC-059 already knows `fuse.rclone` and could warn when the mount's options are one of the unsafe ones (they are
-not visible in the mount table, so the notice would say "check `--vfs-write-back`").
+What changed for you: **a note is read back before it is put in place, a new note is made where it stays, and renaming or moving a note is done by
+copying it** (the copy is compared with the original byte by byte, and the original is removed only then). **Cost: on such a mount, renaming or
+moving a note copies it.** A 50 MB file took 0.1 to 0.2 s here (a local share on the same machine); over a slow link a move takes as long as sending the
+file. On a normal disk or a kernel network mount a move is still one rename.
+
+What to do: **leave `--vfs-write-back` at rclone's default (5 s) or set it to 1 s or more, and use `--vfs-cache-mode writes` or `full`.** If you use
+`--vfs-write-back 0s`, wait a few seconds after editing notes in a folder before you move or rename that **folder** (measured: 5 folders moved right
+after their notes were saved: 3 rename errors, 2 folders with notes left under the old name; folders that had settled were whole). Whether a
+notice in Shale is wanted is a proposal only: the detection of SYNC-059 already knows `fuse.rclone` and could say "check `--vfs-write-back`" (the
+mount's options are not in the mount table, so Shale could not tell which setting is used).
+
+Which other file systems refuse both `RENAME_NOREPLACE` and a hard link: **unknown**. Only rclone's FUSE mount was measured; a kernel CIFS mount takes
+`RENAME_NOREPLACE` (by the kernel's source, not measured here), and gvfs and sshfs were not tried. Shale asks each folder once and does not depend on
+the name of the file system.
 
 ## Kernel mounts, to run by hand
 
