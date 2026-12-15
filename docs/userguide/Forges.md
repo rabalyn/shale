@@ -15,26 +15,25 @@ Forges is an **add-on** (see [[Add-ons]]). It runs in a sandbox of its own witho
 2. **Settings → Add-ons**: switch **Forges** on, then open its page and choose **Add an account.** Give it a name and the address of the forge (`https://github.com`, `https://codeberg.org`, or the address of your own Gitea, Forgejo or GitLab), the **kind of forge** (`github`, `gitea`, `forgejo` or `gitlab`) and the token. The token goes to the **system keyring**, never to a file: without a keyring Shale tells you so and does not save it.
 3. Under **Repositories to follow** list the repositories you want, as `owner/name` (on GitLab `group/project`). Without any, the repositories the token can see are offered.
 4. **Check the account** says who the token belongs to and what it reaches. A refused token, an address that cannot be reached and a certificate that is not trusted each have their own message.
-5. **Look for changes every (minutes)** is how often Shale asks the forge about what changed in the followed repositories; 0 never asks by itself.
 
-Leave **May write** off. It is for a later version; today it changes nothing.
+The account form has no setting for writing and none for how often Shale looks for changes: nothing writes to a forge yet, and a list is asked for again when you open or refresh it, not by a timer.
 
 # The Forges section
 
-The **Forges** icon in the ribbon (a forking line) comes once the first account exists; a person who takes it off the ribbon does not get it back by itself. The section lists your accounts with the kind of forge in words, and a red dot when the latest CI run of a followed repository failed. Under an account are the followed repositories, each with **Issues**, **Pull requests**, **Commits** and **Actions**, the numbers of open issues and pull requests, and the word "failed" at Actions when the latest run failed. **All repos…** opens a picker over every repository of the account. A click opens the list in a tab; Shift+click or a middle click opens a tab of its own.
+The **Forges** icon in the ribbon (a forking line) comes once the first account exists; a person who takes it off the ribbon does not get it back by itself. The section lists your accounts with the kind of forge in words, and a red dot when the latest run in Actions of a followed repository failed (the first run of the repository's Actions list). Under an account are the followed repositories, each with **Issues**, **Pull requests**, **Commits** and **Actions**, and the word "failed" at Actions when the latest run failed. Beside Issues and Pull requests is the number the forge reports for the repository: Gitea and Forgejo give both. GitHub and GitLab give no number of pull requests, so Pull requests shows 0 there, and GitHub's number beside Issues includes its pull requests. **All repos…** opens a picker over every repository of the account. A click opens the list in a tab; Shift+click or a middle click opens a tab of its own.
 
 # The list
 
 - Filter chips: **Open / Closed / All**, **Mine**, **Assigned**, **Review requested** (pull requests) and **Label**.
-- The filter box narrows the page you see at once; Enter asks the forge for the text.
+- The filter box narrows the page you see at once; Enter asks the forge to search for the text.
 - A row shows the state as an icon **and** a word, the number, the title, labels, the author, how long ago, the number of comments and, for pull requests, a CI chip with its state in words. The commits list shows the short id and the subject; Actions shows the workflow, the branch and what started the run.
-- `j` and `k` move, Enter opens the item, `n` and `p` turn the page, `/` goes to the filter box. The footer says how many items are shown, when the list was updated and, when it is older than it should be, that it is refreshing.
+- `j` and `k` move, Enter opens the item, `n` and `p` turn the page, `/` goes to the filter box. **Review requested** is on the pull request lists; GitLab has no such filter, so on a GitLab account the chip has no effect. The footer says how many items are shown, when the list was updated and, when it is older than it should be, that it is refreshing.
 
 # The detail
 
 Choosing an item shows it in a split on the right, or in the place of the list in a narrow window, with a **Back** button.
 
-- The title, the state, labels, the people it is assigned to and the milestone. For a pull request its branch, and a row of **CI** chips with one chip per check, in words; a click on a chip opens that run in your browser.
+- The title, the state, labels, the people it is assigned to and the milestone. For a pull request its branch. The CI result of a pull request, an issue or a commit is not shown yet: the views do not ask the forge for the checks of a commit. CI shows for the runs in **Actions**: a row has the state of the run in words, and opening a run shows it as one **CI** chip with that state (no chip per job yet), which opens the run in your browser.
 - The text of the item and then its **comments**, thirty at a time: **More comments** loads the next ones.
 - **Open in browser**, **Copy link** and **Copy as Markdown link**.
 

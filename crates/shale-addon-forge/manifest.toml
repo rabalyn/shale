@@ -57,16 +57,5 @@ label = "Repository"
 kind = "text"
 required = true
 
-[[account_schema.fields]]
-id = "write"
-label = "May write"
-kind = "checkbox"
-default = false
-help = "Off: Shale only reads. On: Shale may comment, react, open issues and close them after you confirmed each one. A token with read scopes cannot write whatever this says."
-
-[[account_schema.fields]]
-id = "poll_minutes"
-label = "Look for changes every (minutes)"
-kind = "number"
-default = 10
-help = "How often Shale asks the forge for what changed in the followed repositories. 0 never asks by itself."
+# No field for the write permission (`write`, FRG-007, #1335) and none for the poll interval (`poll_minutes`, #1336) until the code behind them is there: every write answers "not built yet" and
+# nothing polls with the interval. The helper keeps its defaults (write off, 10 minutes) when a record has no such value.
