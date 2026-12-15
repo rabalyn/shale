@@ -467,10 +467,14 @@ fn data_019_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_fil
     assert!(tree.try_hold().is_some(), "and let go at the end");
     // a transfer that failed replaces nothing
     let mut replaced = false;
-    let got = lfs::transfer_then_replace(&tree, || Err::<(), _>("offline".to_string()), |()| {
-        replaced = true;
-        Ok(())
-    });
+    let got = lfs::transfer_then_replace(
+        &tree,
+        || Err::<(), _>("offline".to_string()),
+        |()| {
+            replaced = true;
+            Ok(())
+        },
+    );
     assert_eq!((got, replaced), (Err("offline".to_string()), false));
 }
 
@@ -481,15 +485,34 @@ fn data_019_a_file_that_changed_during_the_download_is_never_replaced() {
     let abs = dir.join("Song.mp3");
     crate::fsutil::write_atomic(&abs, lfs::test_pointer(10).as_bytes()).unwrap();
     let mut asked = 0;
-    assert_eq!(lfs::replace_pointer(&abs, || { asked += 1; Ok(()) }), Ok(true), "a pointer is replaced");
+    assert_eq!(
+        lfs::replace_pointer(&abs, || {
+            asked += 1;
+            Ok(())
+        }),
+        Ok(true),
+        "a pointer is replaced"
+    );
     // the person put their own bytes in its place while the objects came in
     crate::fsutil::write_atomic(&abs, b"mine, typed meanwhile").unwrap();
-    assert_eq!(lfs::replace_pointer(&abs, || { asked += 1; Ok(()) }), Ok(false));
+    assert_eq!(
+        lfs::replace_pointer(&abs, || {
+            asked += 1;
+            Ok(())
+        }),
+        Ok(false)
+    );
     assert_eq!(asked, 1, "the checkout did not run for it");
     assert_eq!(fs::read(&abs).unwrap(), b"mine, typed meanwhile");
     // a file that is gone is not made again
     fs::remove_file(&abs).unwrap();
-    assert_eq!(lfs::replace_pointer(&abs, || { asked += 1; Ok(()) }), Ok(false));
+    assert_eq!(
+        lfs::replace_pointer(&abs, || {
+            asked += 1;
+            Ok(())
+        }),
+        Ok(false)
+    );
     assert_eq!(asked, 1);
 }
 

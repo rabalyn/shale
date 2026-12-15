@@ -4874,9 +4874,9 @@ mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
 #[cfg(test)]
-mod tree_wake_tests;
-#[cfg(test)]
 mod rescan_tests;
+#[cfg(test)]
+mod tree_wake_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

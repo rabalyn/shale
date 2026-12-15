@@ -30,12 +30,12 @@ pub mod req;
 pub mod sanitize;
 pub mod server;
 
+#[cfg(test)]
+pub mod fake_gitea;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake_net;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake_server;
-#[cfg(test)]
-pub mod fake_gitea;
 
 /// The add-on's id: the name of its helper `shale-source-forge`, the key of its data folder and of its settings.
 pub const ID: &str = "forge";

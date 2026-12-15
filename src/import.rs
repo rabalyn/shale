@@ -1364,13 +1364,8 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
 fn files_to_put<'a>(it: &'a Item, o: &Options) -> Vec<(String, &'a [u8])> {
     match &it.source {
         Source::Email { mail, original } => {
-            let mut v: Vec<(String, &[u8])> = mail
-                .attachments
-                .iter()
-                .zip(&it.att_on)
-                .filter(|(_, on)| **on)
-                .map(|(a, _)| (disguised(&a.name, &a.data[..a.data.len().min(512)]).map_or_else(|| a.name.clone(), |(safe, _)| safe), a.data.as_slice()))
-                .collect();
+            let mut v: Vec<(String, &[u8])> =
+                mail.attachments.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(a, _)| (disguised(&a.name, &a.data[..a.data.len().min(512)]).map_or_else(|| a.name.clone(), |(safe, _)| safe), a.data.as_slice())).collect();
             if o.keep_original {
                 v.push((original.0.clone(), original.1.as_slice()));
             }

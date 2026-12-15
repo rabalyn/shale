@@ -167,13 +167,7 @@ fn in_vault(file: &std::path::Path, vault: Option<&std::path::Path>) -> bool {
 /// Change the events of a local calendar file under its locks (CAL-053): the vault's tree lock when the file is in the vault, then the file's own. `change` gets the events
 /// as the file holds them now and says what to write (None: nothing). The file is read again under the lock, so a change that another program or a sync made since the
 /// window loaded it is seen by `change`, which refuses or keeps a copy.
-fn local_update(
-    file: &std::path::Path,
-    vault: Option<&std::path::Path>,
-    tree: Option<&crate::git::TreeLock>,
-    name: &str,
-    change: impl FnOnce(Vec<Event>) -> Result<Option<Vec<Event>>, String>,
-) -> Result<(), String> {
+fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: Option<&crate::git::TreeLock>, name: &str, change: impl FnOnce(Vec<Event>) -> Result<Option<Vec<Event>>, String>) -> Result<(), String> {
     let _tree = match tree.filter(|_| in_vault(file, vault)) {
         Some(t) => Some(t.hold_for(Duration::from_secs(30)).ok_or("the sync is still changing files in the vault; try again in a moment")?),
         None => None,

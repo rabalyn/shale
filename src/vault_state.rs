@@ -85,7 +85,9 @@ pub fn load_with<T: Versioned>(path: &Path, decode: Decode) -> Loaded<T> {
             let kept = crate::fsutil::broken_name(path);
             match crate::fsutil::rename_noreplace(path, &kept) {
                 Ok(()) => Loaded { value: T::default(), writable: true, existed: false, problem: Some(format!("The {} could not be loaded ({why}). The file was kept as {} and defaults are used.", T::WHAT, kept.display())), bytes: None },
-                Err(e) => Loaded { value: T::default(), writable: false, existed: true, problem: Some(format!("The {} could not be loaded ({why}) nor set aside ({e}); defaults are used and the file is left alone.", T::WHAT)), bytes: Some(bytes) },
+                Err(e) => {
+                    Loaded { value: T::default(), writable: false, existed: true, problem: Some(format!("The {} could not be loaded ({why}) nor set aside ({e}); defaults are used and the file is left alone.", T::WHAT)), bytes: Some(bytes) }
+                }
             }
         }
     }
