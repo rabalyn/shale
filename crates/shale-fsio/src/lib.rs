@@ -1491,7 +1491,7 @@ mod tests {
         }
     }
 
-    // spec: DATA-004
+    // spec: DATA-004, DATA-024
     #[cfg(unix)]
     #[test]
     fn existing_permissions_are_kept_and_new_files_get_the_default() {

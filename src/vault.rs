@@ -3883,7 +3883,7 @@ mod tests {
         assert_eq!(v.notes[Path::new("Tasks.md")].links[0].target, "New");
     }
     /// A vault made of `(path, text)` files.
-    // spec: DATA-003, DATA-021
+    // spec: DATA-003, DATA-021, DATA-022
     #[test]
     fn data_003_a_program_that_saves_between_the_check_and_the_replace_loses_nothing() {
         use shale_fsio::fault::{self, Fault, Step};
@@ -4024,7 +4024,7 @@ mod tests {
         assert_eq!(settle_hidden(&d, later).told.len(), 0);
     }
 
-    // spec: DATA-013, DATA-021
+    // spec: DATA-013, DATA-021, DATA-022
     #[test]
     fn data_013_a_half_renamed_note_whose_name_is_taken_becomes_a_conflict_copy_unless_it_is_the_same_text() {
         let d = temp_vault("settle-taken");

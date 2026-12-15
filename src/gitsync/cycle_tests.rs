@@ -79,18 +79,22 @@ fn data_021_a_half_renamed_note_gets_its_name_back_before_the_commit_and_hidden_
     fs::rename(v.join("Plan.md"), v.join(format!("{}1-2-0-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
     write(&v, &format!("{}1-3-0-{:016x}-Other.md", shale_fsio::SWAP_PREFIX, 0), "left over");
     let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
-    assert_eq!(r.committed, 0, "the note is back under its name: nothing changed, nothing is deleted");
+    // the note is back under its name, so nothing is deleted; the old swap file is settled before the commit: its text is a visible conflict
+    // copy (the one change of this sync), and no hidden name is ever committed
+    assert_eq!(r.committed, 1);
     assert_eq!(fs::read_to_string(v.join("Plan.md")).unwrap(), "my plan\n");
-    assert_eq!(env.git(&v, &["ls-files"]), "Plan.md");
+    let files = env.git(&v, &["ls-files"]);
+    let files: Vec<&str> = files.lines().collect();
+    assert!(files.len() == 2 && files.contains(&"Plan.md") && files.iter().any(|f| f.starts_with("Other (conflict ")), "{files:?}");
     // a name that is too young may belong to a rename that is running now: the sync stops with an error and commits nothing
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     fs::rename(v.join("Plan.md"), v.join(format!("{}1-4-{now}-Plan.md", shale_fsio::CASE_PREFIX))).unwrap();
     let Err(e) = sync(&env.git, &v, &opts, &TreeLock::default()) else { panic!("the sync must stop") };
     assert!(e.contains("renamed"), "{e}");
-    assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "1");
+    assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "2");
 }
 
-// spec: SYNC-006, DATA-021
+// spec: SYNC-006, DATA-021, DATA-022
 #[cfg(unix)]
 #[test]
 fn data_021_a_hidden_name_that_cannot_be_settled_stops_the_sync_and_names_the_file() {
@@ -109,7 +113,7 @@ fn data_021_a_hidden_name_that_cannot_be_settled_stops_the_sync_and_names_the_fi
     assert_eq!(env.git(&v, &["rev-list", "--count", "HEAD"]), "1", "nothing was committed");
 }
 
-// spec: SYNC-006, DATA-021
+// spec: SYNC-006, DATA-021, DATA-022
 #[cfg(unix)]
 #[test]
 fn data_021_an_unreadable_folder_stops_the_sync_only_when_git_tracks_files_below_it() {

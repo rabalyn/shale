@@ -398,7 +398,8 @@ fn data_013_a_case_change_that_fails_is_undone_at_once_and_a_taken_old_name_is_n
     assert_eq!(names(&d), vec!["plan.md"], "undone");
     // a stranded file whose old name is taken again stays as it is
     fs::write(d.join(format!("{CASE_PREFIX}1-2-0-plan.md")), b"stranded").unwrap();
-    assert_eq!(recover_interrupted_renames(&d, std::time::SystemTime::now(), STRANDED_MIN_AGE), Recovered::default());
+    let r = recover_interrupted_renames(&d, std::time::SystemTime::now(), STRANDED_MIN_AGE);
+    assert_eq!((r.given_back, r.taken.len(), r.stuck.len()), (0, 1, 0), "reported, not given back: {r:?}");
     assert_eq!(fs::read(d.join(format!("{CASE_PREFIX}1-2-0-plan.md"))).unwrap(), b"stranded");
     assert_eq!(fs::read(&from).unwrap(), b"my plan");
 }
@@ -664,7 +665,7 @@ fn data_013_a_time_far_in_the_future_in_a_name_is_stranded_not_running_and_a_sma
     assert_eq!((found.ready.len(), found.young), (1, 1), "{found:?}");
 }
 
-// spec: DATA-013
+// spec: DATA-013, DATA-022
 #[test]
 fn data_013_a_name_that_cannot_be_given_back_is_counted_and_an_unreadable_folder_is_not_nothing_found() {
     let d = quiet_dir("stuck");
