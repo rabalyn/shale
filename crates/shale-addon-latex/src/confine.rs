@@ -86,7 +86,7 @@ fn copy_tree(from: &Path, to: &Path, left: &mut u64) -> std::io::Result<()> {
                 return Ok(());
             }
             *left -= size;
-            std::fs::copy(entry.path(), &target)?;
+            shale_fsio::copy_new_scratch(&entry.path(), &target)?;
         }
     }
     Ok(())

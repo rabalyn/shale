@@ -21,7 +21,8 @@ path = "src/main.rs"
 # host wraps the SDK's fake host (EXT-251), so the feature switches the SDK's `testing` feature on.
 fake = ["shale-addon-sdk/testing"]
 
-# Only `shale-source-protocol`, the add-on SDK (EXT-250), the domain helper crates (EXT-253) and external crates (BUILD-056), all of them already in Cargo.lock:
+# Only `shale-source-protocol`, the add-on SDK (EXT-250), the domain helper crates (EXT-253), the file crate and external crates (BUILD-056), all of them already in Cargo.lock:
+#  - shale-fsio: the safe file functions the program uses too (`state.rs` writes and reads its files through them, #1366)
 #  - serde, serde_json: the messages (the protocol crate uses them too)
 #  - base64: the body of an `http/request` answer travels as base64 (`HttpResponse::body_base64`)
 #  - sha2: the pseudonyms of the anonymized notes (ZAM-048) and the name of a state file (EXT-103) are SHA-256, as before the move
@@ -29,6 +30,7 @@ fake = ["shale-addon-sdk/testing"]
 [dependencies]
 shale-source-protocol = { path = "../shale-source-protocol" }
 shale-addon-sdk = { path = "../shale-addon-sdk" }
+shale-fsio = { path = "../shale-fsio" }
 shale-tzrule = { path = "../shale-tzrule" }
 shale-people = { path = "../shale-people" }
 serde = { version = "1", features = ["derive"] }

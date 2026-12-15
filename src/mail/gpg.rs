@@ -245,7 +245,7 @@ impl Gnupg {
         let call = Call { program: self.program(s), missing: GpgError::Missing(s), fixed: &fixed, files, temp: &dir.path, daemons: Some(s) };
         let mut run = self.exec(&call, args, input, limit, cancel)?;
         if s == CryptoStandard::OpenPgp {
-            let mut bytes = std::fs::read(&status).unwrap_or_default();
+            let mut bytes = crate::fsutil::read(&status).unwrap_or_default();
             bytes.truncate(MAX_STDERR);
             run.status = parse_status(&bytes);
         } else {
@@ -844,7 +844,7 @@ impl Gnupg {
         // keyboxd (read-only) and put into the keybox of the throw-away home, which has no keyboxd (SEC-053)
         let keyboxd = uses_keyboxd(&real);
         for name in HOME_FILES.iter().filter(|n| !(keyboxd && **n == "pubring.kbx")) {
-            if let Ok(bytes) = std::fs::read(real.join(name)) {
+            if let Ok(bytes) = crate::fsutil::read(real.join(name)) {
                 crate::fsutil::write_atomic_private(&dir.path.join(name), &bytes).map_err(io)?;
             }
         }
@@ -853,12 +853,12 @@ impl Gnupg {
             let to = dir.path.join("crls.d");
             crate::fsutil::ensure_private_dir(&to).map_err(io)?;
             for e in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
-                if let Ok(bytes) = std::fs::read(e.path()) {
+                if let Ok(bytes) = crate::fsutil::read(e.path()) {
                     crate::fsutil::write_atomic_private(&to.join(e.file_name()), &bytes).map_err(io)?;
                 }
             }
         }
-        let mut conf = std::fs::read_to_string(dir.path.join("gpgsm.conf")).unwrap_or_default();
+        let mut conf = crate::fsutil::read_to_string(dir.path.join("gpgsm.conf")).unwrap_or_default();
         conf.push_str("\ndisable-ocsp\n");
         crate::fsutil::write_atomic_private(&dir.path.join("gpgsm.conf"), conf.as_bytes()).map_err(io)?;
         let no_pinentry = home_text(&dir.path.join("no-pinentry")).to_string_lossy().into_owned();
@@ -1016,7 +1016,7 @@ fn copy_home(from: &Path, to: &Path) -> std::io::Result<()> {
             crate::fsutil::ensure_private_dir(&to.join(&name))?;
             copy_home(&e.path(), &to.join(&name))?;
         } else if t.is_file() {
-            crate::fsutil::write_atomic_private(&to.join(&name), &std::fs::read(e.path())?)?;
+            crate::fsutil::write_atomic_private(&to.join(&name), &crate::fsutil::read(e.path())?)?;
         }
     }
     Ok(())
@@ -1049,7 +1049,7 @@ pub(crate) fn trust_settings(conf: &str) -> String {
 
 /// Does the GnuPG home `real` keep its certificates in keyboxd (`use-keyboxd` in its `common.conf`)?
 fn uses_keyboxd(real: &Path) -> bool {
-    std::fs::read_to_string(real.join("common.conf")).is_ok_and(|t| t.lines().any(|l| l.trim() == "use-keyboxd"))
+    crate::fsutil::read_to_string(real.join("common.conf")).is_ok_and(|t| t.lines().any(|l| l.trim() == "use-keyboxd"))
 }
 
 impl OfflineHome {

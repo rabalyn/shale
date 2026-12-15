@@ -85,27 +85,32 @@ fn text_or_blob(text: &str, output: &Path, n: usize) -> Result<(String, Option<B
     let dir = output.join("notes");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
     let file = dir.join(n.to_string());
-    std::fs::write(&file, text).map_err(|e| format!("{} could not be written ({e})", file.display()))?;
+    // (whole or not at all, by the file crate that the program uses too, #1366)
+    shale_fsio::write_atomic(&file, text.as_bytes()).map_err(|e| format!("{} could not be written ({e})", file.display()))?;
     let hex: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     Ok((String::new(), Some(BlobHandle { path: format!("notes/{n}"), size: text.len() as u64, sha256: hex })))
 }
 
-/// Copy `from` to the new file `to` and say its size and SHA-256 (64 lowercase hex digits).
+/// Copy `from` to the new file `to` and say its size and SHA-256 (64 lowercase hex digits). The file appears whole or not at all and never over a file that
+/// is there; it is not synced to disk (the output folder is the run's own: the host takes it whole or the run is made again, #1366).
 fn copy_hashed(from: &Path, to: &Path) -> Result<(u64, String), String> {
-    let mut reader = std::fs::File::open(from).map_err(|e| format!("{} cannot be read ({e})", from.display()))?;
-    let mut writer = std::fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(|e| format!("{} could not be made ({e})", to.display()))?;
+    let mut reader = shale_fsio::open_read(from).map_err(|e| format!("{} cannot be read ({e})", from.display()))?;
     let mut hash = Sha256::new();
-    let mut buffer = vec![0u8; 64 * 1024];
     let mut size = 0u64;
-    loop {
-        let n = reader.read(&mut buffer).map_err(|e| format!("{} cannot be read ({e})", from.display()))?;
-        if n == 0 {
-            break;
+    shale_fsio::create_new_scratch_with(to, |writer| {
+        let mut buffer = vec![0u8; 64 * 1024];
+        loop {
+            let n = reader.read(&mut buffer).map_err(|e| std::io::Error::new(e.kind(), format!("{} cannot be read ({e})", from.display())))?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buffer[..n]);
+            writer.write_all(&buffer[..n])?;
+            size += n as u64;
         }
-        hash.update(&buffer[..n]);
-        writer.write_all(&buffer[..n]).map_err(|e| format!("{} could not be written ({e})", to.display()))?;
-        size += n as u64;
-    }
+        Ok(())
+    })
+    .map_err(|e| format!("{} could not be made ({e})", to.display()))?;
     let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     Ok((size, hex))
 }

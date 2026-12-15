@@ -937,9 +937,13 @@ impl ChatState {
     }
 
     /// Write the file where the person chose: the one place decrypted content reaches a disk, by their own choice. Nothing goes to the server.
+    /// The file the person picked may be one that exists: it is replaced in one step (DATA-004, CHAT-402), so a write that fails halfway
+    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. A link at the place is an error and is
+    /// never written through (the place may be inside a vault, SEC-047); a file that exists keeps its permissions, a new one gets the usual
+    /// default (not owner-only: the person chose where it goes and may share it).
     pub fn complete_save(&mut self, key: &str, dest: &std::path::Path) {
         let Some(bytes) = self.saves.remove(key) else { return };
-        self.messages.push(match std::fs::write(dest, bytes.as_slice()) {
+        self.messages.push(match crate::fsutil::write_atomic(dest, bytes.as_slice()) {
             Ok(_) => format!("Saved {}", dest.display()),
             Err(e) => format!("Could not save {}: {e}", dest.display()),
         });
@@ -1190,6 +1194,59 @@ mod tests {
         st.complete_save(&k, &dir.join("no-such-folder").join("x.pdf"));
         assert!(st.messages[1].starts_with("Could not save "), "{:?}", st.messages);
         st.take_saves(&ctx);
+    }
+
+    /// The names in a folder, sorted.
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    // spec: CHAT-402, DATA-004
+    #[test]
+    fn chat_402_a_save_replaces_a_file_in_one_step_and_a_failed_one_keeps_the_old_file_and_leaves_no_temporary_file() {
+        let dir = test_dir::TestDir::new("chat-state-save-atomic");
+        let (mut st, _s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        let att = Attachment { name: "a.pdf".into(), mime: "application/pdf".into(), size: 10, source: MediaKey("mxc://x/a".into()), thumbnail: None, width: 0, height: 0 };
+        let ctx = egui::Context::default();
+        let save = |st: &mut ChatState, dest: &std::path::Path, bytes: &[u8]| {
+            st.start_save(&ctx, &id, &att, Arc::new(bytes.to_vec()));
+            let k = st.saves.keys().next().unwrap().clone();
+            st.complete_save(&k, dest);
+            st.messages.last().cloned().unwrap_or_default()
+        };
+        // a file that is there is replaced, whole, and nothing else is left in the folder
+        let dest = dir.join("saved.pdf");
+        std::fs::write(&dest, b"the old file").unwrap();
+        assert!(save(&mut st, &dest, b"the new bytes").starts_with("Saved "));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"the new bytes");
+        assert_eq!(names_in(&dir), vec!["saved.pdf"], "no temporary file");
+        // the place is a folder: the save fails, says so, and the folder is as it was
+        let folder = dir.join("a folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("inside"), b"keep").unwrap();
+        assert!(save(&mut st, &folder, b"x").starts_with("Could not save "));
+        assert_eq!(std::fs::read(folder.join("inside")).unwrap(), b"keep");
+        assert_eq!(names_in(&dir), vec!["a folder", "saved.pdf"], "no temporary file");
+        // the folder is closed (not for root, which ignores it, and not on Windows, where a folder's mode does not stop a file)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let closed = dir.join("closed");
+            std::fs::create_dir(&closed).unwrap();
+            std::fs::write(closed.join("keep.pdf"), b"the old file").unwrap();
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let really_closed = std::fs::File::create(closed.join("probe")).is_err();
+            let said = save(&mut st, &closed.join("keep.pdf"), b"the new bytes");
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+            if really_closed {
+                assert!(said.starts_with("Could not save "), "{said}");
+                assert_eq!(std::fs::read(closed.join("keep.pdf")).unwrap(), b"the old file", "the old file is kept");
+                assert_eq!(names_in(&closed), vec!["keep.pdf"], "no temporary file");
+            }
+        }
     }
 
     // spec: CHAT-104, CHAT-157

@@ -388,7 +388,7 @@ impl Host for FakeHost {
                 self.opened.push((p.key, p.block));
                 self.copies += 1;
                 let name = format!("{}.bin", self.copies);
-                std::fs::write(self.input.join(&name), &bytes).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
+                shale_fsio::write_atomic(&self.input.join(&name), &bytes).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
                 self.copied.insert(name.clone(), bytes);
                 serde_json::to_value(SinkOpened { spool_path: name }).map_err(invalid)
             }
@@ -397,7 +397,7 @@ impl Host for FakeHost {
                 let body: Vec<u8> = match (&req.body, &req.from_input, &req.from_output) {
                     (Some(t), None, None) => t.clone().into_bytes(),
                     (None, Some(name), None) => self.copied.get(name).cloned().ok_or_else(|| invalid("from_input: is not a copy of this run"))?,
-                    (None, None, Some(name)) => std::fs::read(self.output.as_ref().ok_or_else(|| invalid("from_output: no output folder"))?.join(name)).map_err(|e| invalid(format!("from_output: {e}")))?,
+                    (None, None, Some(name)) => shale_fsio::read(self.output.as_ref().ok_or_else(|| invalid("from_output: no output folder"))?.join(name)).map_err(|e| invalid(format!("from_output: {e}")))?,
                     _ => Vec::new(),
                 };
                 let token = req.headers.iter().find(|h| h.name == "XWiki-Form-Token").map(|h| h.value.clone());

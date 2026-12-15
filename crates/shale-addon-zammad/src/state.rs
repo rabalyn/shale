@@ -117,10 +117,11 @@ const CURRENT: u64 = 1;
 
 /// A file of this module: read leniently (a missing or damaged file is the default, which is a seed).
 fn load<T: Default + DeserializeOwned>(path: &Path) -> T {
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    shale_fsio::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// Written whole through a temporary file and renamed, so a stop never leaves half a file.
+/// Written whole (a temporary file, synced, and renamed over the old one, by the file crate that the program uses too, DATA-004, #1366), so a stop or a
+/// full disk never leaves half a file and the old file stays when the write fails.
 fn save<T: Serialize>(path: &Path, value: &T, what: &str) -> Result<(), String> {
     let fail = |e: &dyn std::fmt::Display| format!("could not save {what} {}: {e}", path.display());
     let mut value = serde_json::to_value(value).map_err(|e| fail(&e))?;
@@ -129,9 +130,7 @@ fn save<T: Serialize>(path: &Path, value: &T, what: &str) -> Result<(), String> 
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| fail(&e))?;
     }
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, bytes).map_err(|e| fail(&e))?;
-    std::fs::rename(&temp, path).map_err(|e| fail(&e))
+    shale_fsio::write_atomic(path, &bytes).map_err(|e| fail(&e))
 }
 
 fn hex(bytes: &[u8]) -> String {
