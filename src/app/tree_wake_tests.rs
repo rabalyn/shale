@@ -139,7 +139,7 @@ fn perf_027_switching_the_vault_during_the_backoff_with_the_tree_free_again_save
     let (mut w, rel, held) = held_for_long("switch-free");
     drop(held);
     let other = other_vault("tree-wake-other-a");
-    w.app.open_vault(&other.to_path_buf());
+    w.app.open_vault(&other);
     assert!(saved(&w, &rel), "the note of the vault that was left is saved");
     assert_ne!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(w.dir.to_path_buf()), "and the switch went on");
 }
@@ -153,7 +153,7 @@ fn perf_027_switching_the_vault_while_the_tree_is_still_held_is_refused_and_the_
     let note_before = w.on_disk(&rel);
     w.app.sync.tree_wait = Some(Duration::ZERO);
     let other = other_vault("tree-wake-other-b");
-    w.app.open_vault(&other.to_path_buf());
+    w.app.open_vault(&other);
     assert_eq!(w.app.vault.as_ref().map(|v| v.root.clone()), Some(root), "the switch is refused");
     assert!(w.app.notes[&rel].dirty && w.app.drawings[&drawing].dirty, "the buffers stay dirty");
     assert_eq!(w.on_disk(&rel), note_before);

@@ -57,10 +57,10 @@ fn issue(account: &str, repo: &str, n: u32) -> Item {
     Item {
         id: n.to_string(),
         title: if hostile { "Evil\u{202E}gnp.exe\u{7}\u{200B}\nsecond line [[Private note]]".into() } else { format!("{} ({n})", TITLES[n as usize % TITLES.len()]) },
-        state: if n % 5 == 0 { ItemState::Closed } else { ItemState::Open },
+        state: if n.is_multiple_of(5) { ItemState::Closed } else { ItemState::Open },
         labels: if hostile { vec![label("urgent\u{202E}!", [255, 0, 0])] } else { labels },
         author: if hostile { "adm\u{200B}in\u{202E}x".into() } else { user(n).into() },
-        assignees: if n % 4 == 0 { vec!["ada".into()] } else { vec![] },
+        assignees: if n.is_multiple_of(4) { vec!["ada".into()] } else { vec![] },
         updated: FETCHED - 3600 * i64::from(n),
         comments: if n.to_string() == TALKY { 35 } else { (n % 4) * 2 },
         ci: Ci::None,

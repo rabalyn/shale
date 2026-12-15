@@ -426,7 +426,10 @@ impl Seen {
 }
 
 /// Every commit reachable from `tips` with the target notes and files it holds, and the content of every note blob.
-fn gather(repo: &Repo, t: &Targets, tips: &[String]) -> Result<(Vec<Seen>, HashMap<String, Vec<u8>>), String> {
+/// What [`gather`] found: the commits, and the content of every note blob.
+type Gathered = (Vec<Seen>, HashMap<String, Vec<u8>>);
+
+fn gather(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Gathered, String> {
     let mut args = os(&["rev-list", "--topo-order", "--reverse", "--parents"]);
     args.extend(tips.iter().map(OsString::from));
     let listing = String::from_utf8_lossy(&repo.ok(&args)?.stdout).into_owned();

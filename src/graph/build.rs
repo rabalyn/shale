@@ -246,9 +246,12 @@ fn shape(nodes: Vec<GraphNode>, edges: Vec<(usize, usize)>, want: &Wanted, left_
     (nodes, edges)
 }
 
+/// What [`shape_counted`] gives: the nodes, the edges, and with a term the hits before the filters and after them.
+type Shaped = (Vec<GraphNode>, Vec<(usize, usize)>, Option<(usize, usize)>);
+
 /// [`shape`], and with a term how many hits there were before the filters and how many the filters let through (LINK-078). The order is the one of LINK-080:
 /// the filters, the reach of the local graph, the term and the walk from its hits, the notes without links, and the limit (which [`build_nodes`] applies).
-fn shape_counted(mut nodes: Vec<GraphNode>, mut edges: Vec<(usize, usize)>, want: &Wanted, left_out: &[String]) -> (Vec<GraphNode>, Vec<(usize, usize)>, Option<(usize, usize)>) {
+fn shape_counted(mut nodes: Vec<GraphNode>, mut edges: Vec<(usize, usize)>, want: &Wanted, left_out: &[String]) -> Shaped {
     let focus_key = want.focus.map(|(f, _)| crate::vault::rel_to_string(f));
     let hit = |n: &GraphNode| want.search.is_some_and(|h| h.is_hit(n, want.registry));
     let before = want.search.map(|_| nodes.iter().filter(|n| hit(n)).count());

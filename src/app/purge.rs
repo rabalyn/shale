@@ -194,7 +194,7 @@ impl ShaleApp {
     /// What the report says of the deleted messages whose question about the person's text below them is not answered: they wait for the answer, and the history is not
     /// said to be clean of them (OWN-016).
     fn waiting_for_answer(&self) -> Option<String> {
-        let Some(dir) = self.vault.as_ref().and_then(|v| purge::existing_store(&v.root)) else { return None };
+        let dir = self.vault.as_ref().and_then(|v| purge::existing_store(&v.root))?;
         match crate::chat::archive::questions::waiting_count(&dir) {
             None => Some("The record of the questions about deleted messages cannot be read: messages may wait for your answer, and the history is not known to be clean".into()),
             Some(n) => (n > 0).then(|| format!("{n} deleted message(s) wait for your answer about your text below them: the history is not clean of it yet")),

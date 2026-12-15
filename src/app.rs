@@ -784,6 +784,9 @@ pub struct TasksFilter {
     pub rows: crate::virtual_list::RowHeights,
 }
 
+/// What the Export button asked the person about before replacing a file: the note or folder, the file, and its size and time when asked (DATA-016).
+pub(crate) type ExportReplace = (PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>);
+
 pub struct ShaleApp {
     pub cfg: Config,
     pub persist_config: bool,
@@ -962,7 +965,7 @@ pub struct ShaleApp {
     pub(crate) tree_wait: Duration,
     /// The export that the person was told would replace a file, and pressed Export again for: the note or folder and the file (DATA-016, #1387).
     /// (the file's size and time when the person was asked: the question is void when the file changed since).
-    pub(crate) export_replace: Option<(PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>)>,
+    pub(crate) export_replace: Option<ExportReplace>,
     pub welcome_path: String,
     /// screenshot mode: where the picture goes and whether it was saved
     shot: screenshot::ScreenshotRun,

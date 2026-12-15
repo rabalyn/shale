@@ -10,8 +10,11 @@ use crate::own::rebase::rebase;
 
 type Parts = fn(&str) -> Vec<(String, String)>;
 
+/// Where a part starts and the parts of a note.
+type Splitter = (fn(&str) -> bool, Parts);
+
 /// The way to split a note of the kind the ids name: where a part starts and the parts.
-fn kind(entries: &[Entry]) -> Option<(fn(&str) -> bool, Parts)> {
+fn kind(entries: &[Entry]) -> Option<Splitter> {
     let ids = |f: &dyn Fn(&str) -> bool| !entries.is_empty() && entries.iter().all(|e| f(&e.id));
     if ids(&|i| i == "note") {
         Some((crate::extension::services::whole::is_part_start, crate::extension::services::whole::parts))
@@ -71,9 +74,8 @@ mod tests {
     // spec: OWN-013
     #[test]
     fn own_013_a_note_without_a_line_a_foreign_line_and_a_kind_that_is_not_known_come_back_as_the_rewrite_made_them() {
-        for (old, new) in [("a [[Old]]\n", "a [[New]]\n")] {
-            assert_eq!(rewritten(old, new), new);
-        }
+        let (old, new) = ("a [[Old]]\n", "a [[New]]\n");
+        assert_eq!(rewritten(old, new), new);
         let other = "x\n<!-- shale: check 1 sha256-64 f:title=0000000000000000 -->\n";
         assert_eq!(rewritten(other, &other.replace('x', "y")), other.replace('x', "y"));
         let foreign = whole("Old").replace("check 1", "check 2");

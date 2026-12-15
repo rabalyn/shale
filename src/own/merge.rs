@@ -221,12 +221,12 @@ mod tests {
             let side = |rnd: &mut dyn FnMut(u64) -> u64, tag: &str| {
                 let mut out = base.clone();
                 let mut did: Vec<(usize, u64)> = vec![];
-                for i in 0..n {
+                for (i, text) in texts.iter().enumerate().take(n) {
                     let k = rnd(5);
-                    let old = part(i, &texts[i]);
+                    let old = part(i, text);
                     match k {
                         1 => {
-                            let new = part(i, &format!("{} {tag} update", texts[i]));
+                            let new = part(i, &format!("{text} {tag} update"));
                             out = out.replace(&format!("{old}\n"), &format!("{new}\n")).replace(&format!("p{i}={}", value(&old)), &format!("p{i}={}", value(&new)));
                         }
                         2 => out = out.replace(&format!("{old}\n"), &format!("{old} {tag} mine\n")),

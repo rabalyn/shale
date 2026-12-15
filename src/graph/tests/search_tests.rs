@@ -500,7 +500,7 @@ fn link_082_a_click_on_a_hit_opens_the_note_at_its_first_match_and_a_neighbour_a
         other => panic!("a hit opens at its match, not {}", if other.is_some() { "another click" } else { "nothing" }),
     }
     let at = f.screen("Other");
-    assert!(matches!(f.click_at(at), Some(GraphClick::Open(rel)) if rel == PathBuf::from("Other.md")), "a note the depth brought opens as always");
+    assert!(matches!(f.click_at(at), Some(GraphClick::Open(rel)) if rel == *"Other.md"), "a note the depth brought opens as always");
 }
 
 // spec: LINK-084

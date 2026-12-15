@@ -590,7 +590,7 @@ mod tests {
         let t = text(&v, &note);
         assert!(t.contains("*Message deleted*") && !t.contains("Back from lunch") && !t.contains(&format!("{id}=")), "{t}");
         assert!(t.contains("<!-- shale: mine -->\nMy own comment\n<!-- /shale: mine -->"), "{t}");
-        assert_eq!(owned::questions(&t), [id.clone()], "the person is asked about it");
+        assert_eq!(owned::questions(&t), std::slice::from_ref(&id), "the person is asked about it");
         // a second answer changes nothing, and the block stays
         let mut again = events[0].clone();
         again.content = Content::Redacted;

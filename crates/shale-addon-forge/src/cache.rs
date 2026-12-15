@@ -16,7 +16,7 @@ pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 pub enum Payload {
     Repos(ForgeReposAnswer),
     List(ForgeListAnswer),
-    Detail(ForgeItemDetail),
+    Detail(Box<ForgeItemDetail>),
     Comments(ForgeCommentsAnswer),
     Runs(ForgeRunsAnswer),
     Statuses(ForgeStatusesAnswer),

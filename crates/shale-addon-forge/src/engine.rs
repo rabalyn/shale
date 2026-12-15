@@ -143,7 +143,7 @@ impl Engine {
         Ok(match req {
             Req::Repos(p) => got(backend.repos(&cx, p, etag)?, |v| (Payload::Repos(v), vec![])),
             Req::List(p) => got(backend.list(&cx, p, etag)?, |l| (Payload::List(l.answer), l.details)),
-            Req::Detail(p) => got(backend.detail(&cx, p, etag)?, |d| (Payload::Detail(d), vec![])),
+            Req::Detail(p) => got(backend.detail(&cx, p, etag)?, |d| (Payload::Detail(Box::new(d)), vec![])),
             Req::Comments(p) => got(backend.comments(&cx, p, etag)?, |c| (Payload::Comments(c), vec![])),
             Req::Runs(p) => got(backend.runs(&cx, p, etag)?, |r| (Payload::Runs(r), vec![])),
             Req::Statuses(p) => got(backend.statuses(&cx, p, etag)?, |s| (Payload::Statuses(s), vec![])),
@@ -156,7 +156,7 @@ impl Engine {
         let mut cache = lock(&self.cache);
         for detail in got.seeds {
             let key = detail.item.key();
-            let entry = Entry::new(Payload::Detail(detail), None, now, DETAIL_TTL_MS, key.clone());
+            let entry = Entry::new(Payload::Detail(Box::new(detail)), None, now, DETAIL_TTL_MS, key.clone());
             cache.put(&key, entry);
         }
         let payload = got.payload.clone();
@@ -267,7 +267,7 @@ impl Engine {
     pub fn item(self: &Arc<Self>, net: &Arc<dyn Net>, p: ForgeItemParams) -> Result<ForgeItemAnswer, ForgeError> {
         let served = self.serve(net, &Req::Detail(p.clone()))?;
         let (mut stale, mut fetched) = (served.stale, served.fetched_ms);
-        let detail = Engine::stamped(served, |p| if let Payload::Detail(d) = p { Some(d) } else { None }, |_, _, _| {})?;
+        let detail = Engine::stamped(served, |p| if let Payload::Detail(d) = p { Some(*d) } else { None }, |_, _, _| {})?;
         let counted = matches!(p.kind, ForgeItemKind::Issue | ForgeItemKind::Commit);
         let (mut comments, mut next) = (vec![], None);
         if !(counted && detail.item.comment_count == 0) && !matches!(p.kind, ForgeItemKind::Run) {

@@ -208,7 +208,7 @@ fn frg_130_what_the_add_on_says_changed_reaches_the_views_and_the_inbox_is_cappe
     assert_eq!(polled(&mut source).len(), MAX_CHANGED, "a flood is cut");
     let mine = ForgeChanged { account: "seam-test-account".into(), keys: vec!["k".into()] };
     push_changed(mine.clone());
-    assert!(lock(changed_inbox()).iter().any(|c| *c == mine), "the window's own inbox takes what the host drained");
+    assert!(lock(changed_inbox()).contains(&mine), "the window's own inbox takes what the host drained");
 }
 
 // spec: FRG-130, EXT-300

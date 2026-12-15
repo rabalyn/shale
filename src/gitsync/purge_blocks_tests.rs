@@ -1,15 +1,15 @@
 //! The history half of OWN-016 (#1396): when the person answered Delete to the question about their text below a deleted message, the blocks and the value of the message are
 //! taken out of every earlier version of its note, by the same purge as the message itself (`Redaction::blocks_of`), against real `git` and local bare repositories.
 
+use super::purge_sync_tests::{gc, objects};
 use crate::chat::archive::render::Msg;
 use crate::chat::archive::transcript::{self, Doc};
 use crate::git::history::{self, Reason, Request};
 use crate::git::purge::*;
-use crate::git::TreeLock;
 use crate::git::tests::{read, write, Env};
+use crate::git::TreeLock;
 use crate::own::canon::value;
 use crate::own::line::Entry;
-use super::purge_sync_tests::{gc, objects};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -372,11 +372,11 @@ fn own_016_a_second_answer_for_the_same_message_joins_the_queued_one_and_an_answ
     let d = test_dir::TestDir::new("purge-blocks-second-answer");
     let dir = d.join("purge").join("id");
     let (first, second) = (value("first text"), value("second text"));
-    queue_blocks(&dir, NOTE, TWO, &[first.clone()], 100).unwrap();
+    queue_blocks(&dir, NOTE, TWO, std::slice::from_ref(&first), 100).unwrap();
     let started_with = pending(&dir);
     // the person answers again while the run goes: the values join the entry, the earliest time stays
-    queue_blocks(&dir, NOTE, TWO, &[second.clone()], 50).unwrap();
-    queue_blocks(&dir, NOTE, TWO, &[second.clone()], 200).unwrap();
+    queue_blocks(&dir, NOTE, TWO, std::slice::from_ref(&second), 50).unwrap();
+    queue_blocks(&dir, NOTE, TWO, std::slice::from_ref(&second), 200).unwrap();
     let queued = pending(&dir);
     assert_eq!(queued.len(), 1);
     assert_eq!((queued[0].blocks.clone(), queued[0].answered), (vec![first.clone(), second.clone()], 50));

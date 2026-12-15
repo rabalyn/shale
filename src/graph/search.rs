@@ -324,7 +324,7 @@ impl GraphView {
 
     /// The match set for the build, while the term searches (LINK-078).
     pub(super) fn hits_for<'a>(&'a self, state: &'a State) -> Option<Hits<'a>> {
-        state.active.then(|| Hits { keys: &self.search.hits, addon: state.addon.as_deref(), depth: self.term.depth })
+        state.active.then_some(Hits { keys: &self.search.hits, addon: state.addon.as_deref(), depth: self.term.depth })
     }
 
     /// Work out which of the nodes are hits (LINK-081), once for each build.

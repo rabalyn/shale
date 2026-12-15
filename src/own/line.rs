@@ -375,7 +375,7 @@ mod tests {
         let inert = "a\n\\<!-- shale: check 1 sha256-64 a=0000000000000001 -->\nb\n";
         assert_eq!(take(inert, &start), Taken { text: inert.into(), state: State::Missing });
         // text on both sides
-        let t = take(&format!("## a\nP1<!-- shale: check 1 sha256-64 a=0000000000000001 -->P2\n"), &start);
+        let t = take("## a\nP1<!-- shale: check 1 sha256-64 a=0000000000000001 -->P2\n", &start);
         assert_eq!((t.text.as_str(), &t.state), ("## a\nP1\nP2\n", &State::Entries(l.clone())));
         // what reads the same: the unglued text, and the output
         assert_eq!(unglue(&format!("x\n{line}tail\n"), &start), format!("x\n{line}\ntail\n"));

@@ -757,7 +757,7 @@ impl CalendarStore {
         }
         // the series starts at another time now: its changed single dates stay with the dates they replace
         if let (None, Some((_, old))) = (event.recurrence_id, original) {
-            let delta = old.wall_delta(&event);
+            let delta = old.wall_delta(event);
             if old.rrule.is_some() && delta != 0 {
                 for p in parts.iter_mut().skip(1) {
                     p.recurrence_id = p.recurrence_id.map(|r| old.shift(r, delta));
