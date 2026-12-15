@@ -156,6 +156,8 @@ impl AddonsApp {
     /// proposals wait (they are not refused), and a retirement answers an error that the add-on can repeat; they go on when it is over.
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
+        // (the matching of the contacts writes notes too: none starts while paused, the due ones wait, #1389)
+        self.matching.set_paused(paused);
         for running in self.hosts.values() {
             running.services.set_paused(paused);
         }

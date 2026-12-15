@@ -126,9 +126,17 @@ pub struct Matching {
     jobs: BTreeMap<String, Job<Report>>,
     /// The window's lock on the vault's files (SYNC-013): a matching writes notes of the add-on, so it runs inside a hold of it (#1389, #1377).
     tree: TreeLock,
+    /// The source folders are being moved, or Shale has not been told yet that it may move them (ADDON-020, ADDON-028): no matching starts, the due
+    /// ones wait in `due` and run when it is over (#1389).
+    paused: bool,
 }
 
 impl Matching {
+    /// Every frame: while `paused` no matching starts (a matching writes notes of the add-on); what is due waits and runs afterwards (#1389).
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
     /// The window's lock on the vault's files, which a matching holds while it writes.
     pub fn set_tree(&mut self, tree: TreeLock) {
         self.tree = tree;
@@ -164,7 +172,7 @@ impl Matching {
             return tick;
         };
         if self.vault != Some(vault.uid) {
-            *self = Matching { vault: Some(vault.uid), jobs: std::mem::take(&mut self.jobs), due: std::mem::take(&mut self.due), tree: self.tree.clone(), ..Matching::default() };
+            *self = Matching { vault: Some(vault.uid), jobs: std::mem::take(&mut self.jobs), due: std::mem::take(&mut self.due), tree: self.tree.clone(), paused: self.paused, ..Matching::default() };
         }
         // an add-on that is no candidate (switched off, none of its families, another computer syncs it) is not matched
         self.due.retain(|a| candidates.iter().any(|c| c.addon == *a && c.here));
@@ -184,6 +192,11 @@ impl Matching {
                 continue;
             }
             if !c.idle || !(follow || self.due.contains(&c.addon)) {
+                continue;
+            }
+            // nothing is written while the move of the source folders is unanswered or runs; the wish is kept (#1389)
+            if self.paused {
+                self.due.insert(c.addon.clone());
                 continue;
             }
             let (root, books, families, w, tree) = (vault.root.clone(), books.clone(), c.families.clone(), waker.clone(), self.tree.clone());

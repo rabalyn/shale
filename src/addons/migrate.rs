@@ -14,8 +14,10 @@
 //! looks at the cancel token between two notes and reports progress. The window decides when it runs,
 //! holds the syncs back, makes the commit and writes the marker ([`MOVE_VERSION`], ADDON-027).
 
+pub mod consent;
 pub mod journal;
 pub mod plan;
+pub mod preview;
 pub mod retry;
 
 use self::journal::Journal;
