@@ -10,7 +10,7 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
 - A version of a note or drawing is kept when you save it (at most one per note every 10 minutes while
   you type), when you stop typing for a minute, when you close it and when the window closes.
   Only saved text is kept, never what is still being typed. Two saves with the same text make one version.
-- Notes and drawings are kept; sounds, videos and pictures are not (they are big, and they do not change).
+- Notes and drawings are kept, and so are the **text files you edit in Shale** ([[Text and code files]]) up to 2 MiB: the file as it was before your first edit is the first version, and every save is kept like a note's, in the file's own encoding and line ends. Sounds, videos and pictures are not kept (they are big, and they do not change).
   Temporary files of cloud folders and network shares are never kept.
 - A history kept on this computer is **thinned** once a day: every version of the last day stays, of the
   last month one per hour (the newest of each hour), of the six months before that one per day, up to two years
@@ -59,7 +59,7 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   (`+12 −3`). Hold the pointer on a version for the exact time and "12 lines added, 3 removed". A file that is not text just says
   "changed".
 - Without history (switched off, or no git) the panel says why and has a button to Settings → Sync.
-- The history holds notes and drawings only. Media files that a note links from outside the vault ([[Sounds and videos]]) are never part of it.
+- The history holds notes, drawings and the text files you edit only; restoring an old version of a text file writes its bytes back as they were. Media files that a note links from outside the vault ([[Sounds and videos]]) are never part of it.
 
 ![[file-history.webm]]
 

@@ -207,6 +207,9 @@ mod addons_move_tests;
 mod addons_tests;
 pub(crate) mod bib;
 mod boards;
+mod buffers;
+#[cfg(test)]
+mod buffers_tests;
 #[cfg(test)]
 mod busy_jobs;
 #[cfg(test)]
@@ -1696,8 +1699,8 @@ impl ShaleApp {
     pub(crate) fn prepare_vault_switch(&mut self) -> bool {
         self.flush_all();
         self.history_flush_now();
-        if let Some(bad) = self.notes.iter().find(|(_, d)| d.dirty).map(|(k, _)| k).or_else(|| self.drawings.iter().find(|(_, d)| d.dirty).map(|(k, _)| k)) {
-            let bad = rel_to_string(bad);
+        if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
+            let bad = rel_to_string(&bad);
             self.toast(format!("“{bad}” has changes that could not be saved, so the vault is not switched"));
             return false;
         }
@@ -2648,27 +2651,17 @@ impl ShaleApp {
 
     /// Save every dirty buffer; the caller holds the tree lock.
     fn flush_dirty(&mut self) {
-        let dirty_notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect();
-        for rel in dirty_notes {
-            self.save_note(&rel);
-        }
-        let dirty_drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect();
-        for rel in dirty_drawings {
-            self.save_drawing(&rel);
-        }
+        self.flush_buffers();
     }
 
     /// At exit: what still could not be saved goes to the recovery folder instead of being lost
     /// (DATA-011, and the text of the settings tab, CFG-015). Returns where each text went. Failures are the last resort: stderr.
     pub fn rescue_unsaved(&mut self) -> Vec<PathBuf> {
         let date = crate::today::today_string();
-        let mut texts: Vec<(PathBuf, Vec<u8>)> = self.notes.iter().filter(|(_, d)| d.dirty && d.unreadable.is_none()).map(|(r, d)| (r.clone(), d.text.clone().into_bytes())).collect();
-        for (rel, d) in &self.drawings {
-            if d.dirty {
-                if let Ok(t) = d.file_text() {
-                    texts.push((rel.clone(), t.into_bytes()));
-                }
-            }
+        // every kind of buffer, from the one list (#1369)
+        let (mut texts, problems) = self.buffers_to_rescue();
+        for p in problems {
+            eprintln!("{p}");
         }
         // the settings tab: text with an error, or kept while the file changed outside (CFG-015)
         if self.sf.dirty {
@@ -2711,13 +2704,14 @@ impl ShaleApp {
         for rel in drawings {
             self.save_drawing(&rel);
         }
+        self.autosave_texts(now, wait);
     }
 
     /// When the first buffer that is not saved has rested long enough to be (PERF-021).
     pub(crate) fn autosave_due(&self) -> Option<Instant> {
         let wait = autosave_wait();
         let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait));
-        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait))).min()
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait))).chain(self.texts_due(wait)).min()
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
@@ -2833,7 +2827,7 @@ impl ShaleApp {
         failed
             .into_iter()
             .map(|(p, why)| {
-                let unsaved = self.notes.get(&p).is_some_and(|d| d.dirty) || self.drawings.get(&p).is_some_and(|d| d.dirty);
+                let unsaved = self.is_dirty_at(&p);
                 if unsaved {
                     (p, "its unsaved changes could not be saved before the rename, so the file was left as it is".to_string())
                 } else {
@@ -2869,23 +2863,7 @@ impl ShaleApp {
         }
         // the notes the graphs leave out follow the move (LINK-030)
         crate::graph::left_out::moved(&mut self.vdata.settings.graph_left_out, remap);
-        let keys: Vec<PathBuf> = self.notes.keys().cloned().collect();
-        for k in keys {
-            if let Some(nk) = remap(&k) {
-                if let Some(d) = self.notes.remove(&k) {
-                    self.notes.insert(nk, d);
-                }
-            }
-        }
-        let dkeys: Vec<PathBuf> = self.drawings.keys().cloned().collect();
-        for k in dkeys {
-            if let Some(nk) = remap(&k) {
-                if let Some(mut d) = self.drawings.remove(&k) {
-                    d.rel = nk.clone();
-                    self.drawings.insert(nk, d);
-                }
-            }
-        }
+        self.move_buffers(&remap);
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
                 match view {
@@ -2974,7 +2952,7 @@ impl ShaleApp {
         let Some(_tree) = self.hold_sync_tree() else { return };
         self.flush_dirty();
         // unsaved edits that could not be saved must not go away with the buffer (DATA-009)
-        if let Some(bad) = self.notes.iter().find(|(k, d)| k.starts_with(rel) && d.dirty).map(|(k, _)| rel_to_string(k)).or_else(|| self.drawings.iter().find(|(k, d)| k.starts_with(rel) && d.dirty).map(|(k, _)| rel_to_string(k))) {
+        if let Some(bad) = self.first_dirty_buffer(rel).map(|k| rel_to_string(&k)) {
             self.toast(format!("“{bad}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(rel)));
             return;
         }
@@ -2984,8 +2962,7 @@ impl ShaleApp {
             Ok(in_trash) => {
                 self.history_trashed(rel);
                 self.trashed.push(in_trash);
-                self.notes.retain(|k, _| !k.starts_with(rel));
-                self.drawings.retain(|k, _| !k.starts_with(rel));
+                self.drop_buffers_below(rel);
                 for t in self.all_tabs_mut() {
                     if t.view.path().map(|p| p.starts_with(rel)).unwrap_or(false) {
                         t.view = t.back.pop().unwrap_or(View::Empty);
@@ -3753,7 +3730,7 @@ impl ShaleApp {
             // the last tab of a graph view: it is written and leaves memory, its file stays (LINK-070)
             self.graph_tab_closed(&closed.view);
             // the last tab of a note or drawing: its saved changes are snapshotted (SYNC-033)
-            if let View::Note(rel) | View::Drawing(rel) = &closed.view {
+            if let View::Note(rel) | View::Drawing(rel) | View::Text(rel) = &closed.view {
                 if !self.all_tabs().any(|t| t.view == closed.view) {
                     self.history_tab_closed(rel);
                 }
@@ -4624,7 +4601,7 @@ fn rewrite_problems(what: &str, changed: &[PathBuf], failed: &[(PathBuf, String)
 }
 
 /// The message after a save found the file changed by another program (DATA-003).
-fn conflict_message(name: &str, copy: &str) -> String {
+pub(crate) fn conflict_message(name: &str, copy: &str) -> String {
     format!("“{name}” was changed by another program while you were editing it. Your version is saved as “{copy}”; the other version stays in “{name}”.")
 }
 

@@ -755,7 +755,7 @@ impl ShaleApp {
         let mut split = None;
         for i in 0..self.tabbar.tabs.len() {
             let title = self.tab_title(&self.tabbar.tabs[i].view);
-            let dirty = self.tabbar.tabs[i].view.path().map(|p| self.notes.get(p).map(|d| d.dirty).unwrap_or(false) || self.drawings.get(p).map(|d| d.dirty).unwrap_or(false)).unwrap_or(false);
+            let dirty = self.tabbar.tabs[i].view.path().is_some_and(|p| self.is_dirty_at(p));
             let (r, resp) = child.allocate_exact_size(Vec2::new(tab_w, h - 6.0), Sense::click_and_drag());
             let resp = crate::clickable::pointer(resp);
             let active = i == self.tabbar.active;
@@ -784,7 +784,7 @@ impl ShaleApp {
             let close_resp = crate::clickable::pointer(close_resp);
             self.tabbar.tab_rects.push((r, cr));
             crate::script::hint(ui.ctx(), &format!("Tab {}", i + 1), r);
-            let failed = self.tabbar.tabs[i].view.path().map(|p| self.notes.get(p).map(|d| d.save_error.is_some()).unwrap_or(false) || self.drawings.get(p).map(|d| d.save_error.is_some()).unwrap_or(false)).unwrap_or(false);
+            let failed = self.tabbar.tabs[i].view.path().is_some_and(|p| self.save_failed_at(p));
             if failed && dirty && !close_resp.hovered() {
                 // not saved, and the save failed: a red mark instead of the grey dot (DATA-009)
                 child.painter().circle_filled(cr.center(), 4.5, theme::palette().link_missing);
@@ -882,6 +882,8 @@ impl ShaleApp {
             }
         }
         self.template_banner(ui, rel);
+        // a note in another encoding: the banner asks whether to convert it to UTF-8 (EDIT-315, ADR-0079)
+        self.note_encoding_bar(ui, rel);
         self.sink_note_bar(ui, rel);
     }
 
@@ -1365,6 +1367,13 @@ impl ShaleApp {
                     }
                 } else if let Some(d) = self.drawings.get(&rel) {
                     ui.label(small(format!("{} elements", d.scene.live().count())));
+                    if let (true, Some(e)) = (d.dirty, &d.save_error) {
+                        ui.label(egui::RichText::new("Not saved").size(11.5).color(theme::palette().link_missing)).on_hover_text(e);
+                    } else {
+                        ui.label(small(if d.dirty { "Saving…".to_string() } else { "Saved".to_string() }));
+                    }
+                } else if let Some(d) = self.text_tabs.get(&rel).and_then(|t| t.doc.as_ref()) {
+                    // a text file whose save failed says so with the reason, as a note does (DATA-009)
                     if let (true, Some(e)) = (d.dirty, &d.save_error) {
                         ui.label(egui::RichText::new("Not saved").size(11.5).color(theme::palette().link_missing)).on_hover_text(e);
                     } else {
