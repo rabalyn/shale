@@ -550,7 +550,7 @@ mod tests {
         let after = std::fs::read_to_string(&abs).unwrap();
         assert!(after.contains("title: Printer of Person-1\n") && after.contains("\n# Printer of Person-1\n") && after.contains("Person-1 wrote this") && !after.contains("The printer is broken"), "{after}");
         assert!(after.contains(&format!("zammad-anonymized: {}\n", crate::today::today_string())) && !after.contains("zammad-hash"), "{after}");
-        assert!(after.ends_with("## My notes\nPerson-1 called. See Person-1 and (file removed)\n"), "the person's part is anonymized too: {after}");
+        assert!(crate::own::line::without_line(&after).ends_with("## My notes\nPerson-1 called. See Person-1 and (file removed)\n"), "the person's part is anonymized too: {after}");
         assert!(!after.contains("Max"), "{after}");
         assert!(!w.dir.join("addons/Zammad/data/2026/10/20260002 Printer of Max files").exists(), "the files went to the trash");
         // a later proposal for the item leaves the frozen note alone

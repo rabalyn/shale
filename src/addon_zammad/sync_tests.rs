@@ -100,7 +100,7 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
     assert_eq!((again.new, again.changed, again.failed), (0, 0, 0), "{again:?}");
     assert!(rig.written.is_empty(), "the notes are not proposed again: {:?}", rig.written);
     // the person writes under My notes and adds a key of their own: not an edit of an owned part
-    let edit = |text: String| text.replacen("zammad-hash", "rating: 5\nzammad-hash", 1) + "Meine Notiz.\n";
+    let edit = |text: String| crate::own::line::typed_at_end(&text.replacen("zammad-hash", "rating: 5\nzammad-hash", 1), "Meine Notiz.\n");
     let (path, text) = note_of(&rig.all_notes(), 1);
     rig.write(&path, &edit(text));
     rig.server(|z| touch(z, 1, 1, "closed"));
@@ -371,7 +371,7 @@ fn zam_062_a_change_in_zammad_reaches_the_contact_note_and_the_matching_keys_sta
     golden.run();
     // the person's text and keys in the note of Max, and the keys the matching with the own address book wrote
     let (path, text) = contact_of(&rig.contacts(), "Max Mustermann");
-    let edit = |t: &str| t.replacen("zammad-active: true\n", "zammad-active: true\nown-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n", 1) + "Meine Notiz.\n";
+    let edit = |t: &str| crate::own::line::typed_at_end(&t.replacen("zammad-active: true\n", "zammad-active: true\nown-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n", 1), "Meine Notiz.\n");
     rig.write(&path, &edit(&text));
     // Zammad changes Max and deactivates him; no ticket moves, so no ticket is read again
     let change = |s: &mut dyn Seed| {
@@ -392,7 +392,10 @@ fn zam_062_a_change_in_zammad_reaches_the_contact_note_and_the_matching_keys_sta
     let now = rig.contacts();
     let (_, changed) = contact_of(&now, "Max Mustermann");
     assert!(changed.contains("email: max.new@kunde.example\nemails: [max.new@kunde.example, max@kunde.example]\nphone: +49 30 999\n") && changed.contains("department: Verkauf\n") && changed.contains("zammad-active: false\n"), "{changed}");
-    assert!(changed.contains("own-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n") && changed.ends_with("## My notes\nMeine Notiz.\n"), "the keys of the matching, the person's keys and text stay: {changed}");
+    assert!(
+        changed.contains("own-contact: \"[[People/Max M]]\"\nown-contact-match: id\nrating: 5\n") && crate::own::line::without_line(&changed).ends_with("## My notes\nMeine Notiz.\n"),
+        "the keys of the matching, the person's keys and text stay: {changed}"
+    );
     // (today's run also matches the contacts with the own address book at its end, which takes a link no own note supports away: that is the
     // host's service now, EXT-115, and its keys are the matching's)
     let without_matching =

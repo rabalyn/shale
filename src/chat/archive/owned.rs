@@ -41,6 +41,11 @@ pub fn redact_history(text: &str, anchor: &str, blocks: &[String]) -> Option<Str
     }
     let lines: Vec<&str> = text.split('\n').collect();
     let cut = blocks_below(&lines, anchor, &transcript::parse(&crate::own::canon::unix(text)), front_is_first_version(text), blocks).unwrap_or_default();
+    // a version that has no block of the list is not changed at all, its value of the message neither (the deletion of the message itself takes that out where it takes the
+    // text out): a purge must find nothing left to do after it, and the newest version stays as the person wrote it
+    if cut.is_empty() {
+        return None;
+    }
     // the lines of the blocks are cut out of the text itself, one blank line beside each with them, and every other byte stays as it is (line ends too)
     let now = lines.iter().enumerate().filter(|(i, _)| !cut.contains(i)).map(|(_, l)| *l).collect::<Vec<_>>().join("\n");
     let forgotten = crate::own::line::forget(&now, anchor, &is_part_start);
@@ -822,8 +827,7 @@ pub(crate) mod tests {
         // the list is all that counts: with both values both go, with none nothing but the value of the message
         let both = vec![value("SECRET below"), value("written after the answer")];
         assert!(!redact_history(&t, &msgs[1].anchor, &both).unwrap().contains("written after"));
-        let none = redact_history(&t, &msgs[1].anchor, &[]).unwrap();
-        assert!(none.contains("SECRET below") && none.contains("written after the answer") && !none.contains(&format!("{}=", msgs[1].anchor)), "{none}");
+        assert_eq!(redact_history(&t, &msgs[1].anchor, &[]), None, "no block of the list: not a byte changes, the value of the message stays");
         // the values of the drafts of a version
         assert_eq!(block_values(&t, &msgs[1].anchor), both);
     }

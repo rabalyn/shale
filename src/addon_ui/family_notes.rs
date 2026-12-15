@@ -120,8 +120,10 @@ fn title_of(rel: &Path, text: &str) -> String {
     let skipped = front_matter_lines(text);
     // (a version of the person's is no title: a card shows parts only, OWN-021)
     let lines: Vec<&str> = text.split('\n').collect();
-    let spans = crate::own::blocks::spans(&lines, &crate::own::output::export_start);
-    let heading = lines.iter().enumerate().skip(skipped).filter(|(i, _)| !spans.iter().any(|s| s.0 <= *i && *i <= s.1)).find_map(|(_, l)| l.strip_prefix("# ")).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    // (the markers pair whatever lies between them, a heading inside a version too; a marker without a partner: nothing can be told to be public, the title is the file name)
+    let heading = crate::own::output::pairs(&lines)
+        .ok()
+        .and_then(|spans| lines.iter().enumerate().skip(skipped).filter(|(i, _)| !spans.iter().any(|s| s.0 <= *i && *i <= s.1)).find_map(|(_, l)| l.strip_prefix("# ")).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
     heading.unwrap_or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
