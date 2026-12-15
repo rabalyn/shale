@@ -81,6 +81,9 @@ pub struct TextDoc {
     /// the first character the file's character set cannot hold, and its line (counted from 1): the save is stopped
     pub blocked: Option<(char, usize)>,
     pub retry: Retry,
+    /// the character set the file had before Save as UTF-8 or Convert to UTF-8 changed it: the save that writes the new one puts the bytes on disk
+    /// in the trash first (EDIT-315, DATA-008); `None` for a file that was UTF-8 already
+    pub was: Option<Charset>,
     /// the file as it was read is in the history (or the history is off): the first save does not keep it again (EDIT-315)
     pub original_kept: bool,
 }
@@ -165,6 +168,7 @@ impl TextDoc {
             save_error: None,
             blocked: None,
             retry: Retry::default(),
+            was: None,
             original_kept: false,
         })
     }
@@ -193,8 +197,8 @@ impl TextDoc {
             .collect()
     }
 
-    /// The buffer as the file's bytes, or the first character the character set cannot hold with its line (counted from 1).
-    pub fn render(&self) -> Result<Rendered, (char, usize)> {
+    /// The text as it is written before it is encoded: the lines with their own ends, and the end of each line.
+    fn wire(&self) -> (String, Vec<Eol>) {
         let ends = self.line_ends();
         let mut wire = String::with_capacity(self.text.len() + ends.len());
         for (line, end) in self.text.split_inclusive('\n').zip(&ends) {
@@ -206,6 +210,12 @@ impl TextDoc {
                 None => wire.push_str(line),
             }
         }
+        (wire, ends)
+    }
+
+    /// The buffer as the file's bytes, or the first character the character set cannot hold with its line (counted from 1).
+    pub fn render(&self) -> Result<Rendered, (char, usize)> {
+        let (wire, ends) = self.wire();
         let bytes = match self.charset {
             Charset::Utf8 if self.bom => format!("{BOM}{wire}").into_bytes(),
             Charset::Utf8 => wire.into_bytes(),
@@ -216,6 +226,12 @@ impl TextDoc {
         Ok(Rendered { bytes, ends })
     }
 
+    /// What goes to the recovery folder at exit (DATA-011): the file as it would be written, and when its character set cannot hold the text,
+    /// the same text with its line ends as UTF-8, so that a buffer that could not be saved is never left out.
+    pub fn rescue_bytes(&self) -> Vec<u8> {
+        self.render().map_or_else(|_| self.wire().0.into_bytes(), |r| r.bytes)
+    }
+
     /// The file was written as `rendered` and holds `stamp` now: this is what the lines are matched with from here on.
     pub fn settle(&mut self, rendered: &Rendered, stamp: Stamp) {
         let terminated = self.text.matches('\n').count();
@@ -224,12 +240,15 @@ impl TextDoc {
         self.common = most_common(&self.orig_ends);
         self.convert = None;
         self.bytes = rendered.bytes.len();
-        (self.base, self.dirty, self.save_error, self.blocked) = (stamp, false, None, None);
+        (self.base, self.dirty, self.save_error, self.blocked, self.was) = (stamp, false, None, None, None);
         self.retry.clear();
     }
 
     /// Write the file in UTF-8 from now on (the offer after a character the set cannot hold): the next save writes it so.
     pub fn use_utf8(&mut self) {
+        if self.charset != Charset::Utf8 {
+            self.was = Some(self.charset);
+        }
         (self.charset, self.bom, self.detected, self.blocked, self.save_error) = (Charset::Utf8, false, false, None, None);
         self.dirty = true;
         self.last_edit = crate::scheduler::now();

@@ -73,7 +73,7 @@ impl TextTab {
 }
 
 /// What the status line or the bar above the text asked for.
-enum Act {
+pub(crate) enum Act {
     /// read the file in this set, and remember the choice for the file
     Reopen(Option<Charset>),
     SaveUtf8,
@@ -383,9 +383,13 @@ impl crate::app::ShaleApp {
     }
 
     /// Do what the status line or the bar asked for the text file `rel` (EDIT-315).
-    fn text_act(&mut self, rel: &Path, abs: &Path, act: Act) {
+    pub(crate) fn text_act(&mut self, rel: &Path, abs: &Path, act: Act) {
         match act {
             Act::Reopen(set) => {
+                // the menu offers it only without unsaved edits; the act checks too, since reading the file again drops the buffer (DATA-009)
+                if self.is_dirty_at(rel) {
+                    return self.toast(format!("“{}” has changes that are not saved: save them first, then read the file again", crate::vault::rel_to_string(rel)));
+                }
                 self.remember_charset(rel, set);
                 self.text_tabs.entry(rel.to_path_buf()).or_default().reopen(abs, set);
             }
@@ -396,7 +400,11 @@ impl crate::app::ShaleApp {
                 if let Some(doc) = tab.doc.as_mut() {
                     doc.use_utf8();
                 }
-                self.save_text(rel);
+                // written like the autosave writes: not while a sync has the files (SYNC-013); the buffer is dirty, so the autosave saves it when it is free
+                let tree = self.sync.tree.clone();
+                if let Some(_held) = tree.try_hold() {
+                    self.save_text(rel);
+                }
             }
             Act::Convert(end) => {
                 if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()) {
@@ -440,7 +448,8 @@ impl crate::app::ShaleApp {
         let asked = tab.doc.as_ref().and_then(|doc| bars(ui, doc, kept));
         ui.add_space(4.0);
         let word = super::kind::language_of(&rel.to_string_lossy());
-        let id = ui.scope_id().with(("text-edit", &rel));
+        // (from the path on disk, not the one in the vault: the same path in another vault is another text box, and its undo cannot bring this one back)
+        let id = ui.scope_id().with(("text-edit", &abs));
         match &*loaded {
             _ if tab.doc.is_some() => edit_tab(ui, tab, &word, size, id),
             Loaded::Text(text) => read_only_tab(ui, tab, text, &word, size),
