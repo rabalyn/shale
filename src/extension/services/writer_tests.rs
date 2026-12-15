@@ -377,6 +377,51 @@ fn ext_099_a_note_whose_front_matter_the_person_removed_is_left_as_it_is_and_the
     assert_eq!(std::fs::read_to_string(dir.join(old)).unwrap(), "My own words, no front matter.\n", "what the person wrote stays as it is");
 }
 
+// spec: EXT-057, ADDON-012
+#[test]
+fn ext_057_a_whole_note_is_found_again_after_a_restart_and_a_note_that_is_not_it_is_never_overwritten() {
+    let (mut v, dir) = vault("whole-find");
+    let make = || {
+        let p = Propose::new("zammad", "Zammad").unwrap();
+        p.set_grant(grant());
+        p
+    };
+    let whole = |text: &str| json!({"account": "a", "id": "t1", "title": "One", "text": text});
+    let first = make();
+    first.propose(&whole("first")).unwrap();
+    let Outcome::Written { path, .. } = first.apply(&mut v, "addons").remove(0) else { panic!("written") };
+    // a new host process knows nothing of the note and finds it by what it says of itself: no second note
+    let second = make();
+    second.propose(&whole("second")).unwrap();
+    let out = second.apply(&mut v, "addons");
+    assert_eq!(out, vec![Outcome::Written { id: "t1".into(), path: path.clone(), replaced: true }]);
+    assert!(std::fs::read_to_string(dir.join(&path)).unwrap().contains("second"));
+    // the person moved the note and put another file where it was: the other file is not the note and is left alone
+    let moved = path.parent().unwrap().join("Moved.md");
+    std::fs::rename(dir.join(&path), dir.join(&moved)).unwrap();
+    std::fs::write(dir.join(&path), "---\ntitle: another note\n---\n\nnot the add-on's\n").unwrap();
+    first.propose(&whole("third")).unwrap();
+    let out = first.apply(&mut v, "addons");
+    assert!(matches!(&out[..], [Outcome::Written { replaced: true, path: p, .. }] if *p == moved), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join(&path)).unwrap(), "---\ntitle: another note\n---\n\nnot the add-on's\n");
+    // the person duplicated the note: the first by path is updated, the other stays as it is
+    let copy = path.parent().unwrap().join("Zzz copy.md");
+    std::fs::copy(dir.join(&moved), dir.join(&copy)).unwrap();
+    let before = std::fs::read_to_string(dir.join(&copy)).unwrap();
+    second.propose(&whole("fourth")).unwrap();
+    let out = second.apply(&mut v, "addons");
+    assert!(matches!(&out[..], [Outcome::Written { path: p, .. }] if *p == moved), "{out:?}");
+    assert_eq!(std::fs::read_to_string(dir.join(&copy)).unwrap(), before, "the other note is untouched");
+    // a change made between the write and the next proposal is an edit, not a note that the host left as it is
+    let mut edited = std::fs::read_to_string(dir.join(&moved)).unwrap();
+    edited = edited.replace("fourth", "fourth, and mine");
+    std::fs::write(dir.join(&moved), &edited).unwrap();
+    first.propose(&whole("fifth")).unwrap();
+    first.apply(&mut v, "addons");
+    let t = std::fs::read_to_string(dir.join(&moved)).unwrap();
+    assert!(t.contains("fifth") && t.contains("fourth, and mine") && t.contains("<!-- shale: mine -->"), "{t}");
+}
+
 // spec: EXT-057, OWN-009, OWN-026
 #[test]
 fn ext_057_a_whole_note_the_person_added_to_gets_the_new_version_and_their_text_in_a_block_and_waits_for_a_held_lock() {

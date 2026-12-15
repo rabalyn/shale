@@ -87,6 +87,10 @@ fn glued(line: &str) -> Option<Vec<String>> {
     let p = if line.starts_with(PREFIX) { 0 } else { line.rfind(PREFIX)? };
     let k = p + PREFIX.len() + line[p + PREFIX.len()..].find(SUFFIX)? + SUFFIX.len();
     let (before, check, after) = (&line[..p], &line[p..k], &line[k..]);
+    // a check line that has a backslash before it was made inert (OWN-007): it is text, not a line with text typed in front of it
+    if before.ends_with('\\') {
+        return None;
+    }
     let (b, a) = (!before.trim().is_empty(), !after.trim().is_empty());
     let ok = match (b, a) {
         (false, false) => false,
@@ -369,6 +373,9 @@ mod tests {
         }
         let in_block = format!("## a\n{}\ntyped {line}\n{}\n", super::super::blocks::OPEN, super::super::blocks::CLOSE);
         assert_eq!(take(&in_block, &start).text, in_block);
+        // a line made inert by a backslash is text
+        let inert = "a\n\\<!-- shale: check 1 sha256-64 a=0000000000000001 -->\nb\n";
+        assert_eq!(take(inert, &start), Taken { text: inert.into(), state: State::Missing });
         // text on both sides
         let t = take(&format!("## a\nP1<!-- shale: check 1 sha256-64 a=0000000000000001 -->P2\n"), &start);
         assert_eq!((t.text.as_str(), &t.state), ("## a\nP1\nP2\n", &State::Entries(l.clone())));
