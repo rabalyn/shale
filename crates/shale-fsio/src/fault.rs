@@ -128,6 +128,15 @@ pub fn reset() {
     STATE.with(|s| *s.borrow_mut() = State::default());
 }
 
+/// Whether a fault is armed on this thread (or a crash fired): only then do the waits of the crate shorten themselves, so that a test of a fault does not
+/// wait seconds, while a test against a real file system (the mounts of `smb_fuse_env`) waits as long as the program does.
+pub fn armed() -> bool {
+    STATE.with(|s| {
+        let s = s.borrow();
+        s.crashed || !s.plans.is_empty()
+    })
+}
+
 /// The steps this thread went through since the last [`reset`] or [`arm`], in order.
 pub fn seen() -> Vec<Step> {
     STATE.with(|s| s.borrow().seen.clone())

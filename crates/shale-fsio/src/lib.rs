@@ -1910,11 +1910,16 @@ fn truncate_in_place(target: &Path, perms: Perms) -> io::Result<()> {
 
 /// How long [`wait_until_empty`] waits: the tries and the pause between them. A mount that caches what it read (rclone with `--vfs-cache-mode off` or
 /// `minimal`) answered the OLD text for up to 1 to 5 ms after the file was emptied, and nothing later (40 of 40 notes empty from 5 ms on, #1421);
-/// 400 tries of 5 ms are 2 s, which is ample. The tests wait for a few milliseconds only.
-#[cfg(any(test, feature = "fault-injection"))]
-const EMPTY_WAIT: (u32, std::time::Duration) = (3, std::time::Duration::from_millis(1));
-#[cfg(not(any(test, feature = "fault-injection")))]
-const EMPTY_WAIT: (u32, std::time::Duration) = (400, std::time::Duration::from_millis(5));
+/// 400 tries of 5 ms are 2 s, which is ample. Only while a fault is armed on this thread (a test of a fault) the wait is three tries of a millisecond:
+/// a test against a real mount waits as long as the program does.
+#[cfg(unix)]
+fn empty_wait() -> (u32, std::time::Duration) {
+    #[cfg(any(test, feature = "fault-injection"))]
+    if fault::armed() {
+        return (3, std::time::Duration::from_millis(1));
+    }
+    (400, std::time::Duration::from_millis(5))
+}
 
 /// `Ok` only when the file reads back **empty**. The truncation is done and synced, and the file system the next read goes through may still show the
 /// old text for a moment; a save that reported "done" at that moment would be taken for a change of another program by the next scan (the old text
@@ -1923,7 +1928,7 @@ const EMPTY_WAIT: (u32, std::time::Duration) = (400, std::time::Duration::from_m
 /// never replaces.
 #[cfg(unix)]
 fn wait_until_empty(target: &Path) -> io::Result<()> {
-    let (tries, pause) = EMPTY_WAIT;
+    let (tries, pause) = empty_wait();
     for attempt in 0..tries {
         if attempt > 0 {
             std::thread::sleep(pause);
