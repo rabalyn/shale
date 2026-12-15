@@ -538,14 +538,54 @@ pub fn restore(repo: &Repo, done: &Rewritten) -> Result<(), String> {
     Ok(())
 }
 
-/// Forget the old commits: reflogs expired, leftovers of operations removed, the repository collected.
-pub fn collect(repo: &Repo) -> Result<(), String> {
-    repo.ok(&os(&["reflog", "expire", "--expire=now", "--expire-unreachable=now", "--all"]))?;
+/// Forget the old commits: the reflogs of the branches, the remote-tracking branches, the tags and `HEAD` expired, leftovers of operations
+/// removed, the repository collected. **Nothing else of the repository is touched** (#1383): the stashes live in the reflog
+/// of `refs/stash`, so `reflog expire --all` and a collection with the default reflog expiry would drop them; the reflogs of
+/// other refs stay as they are. A stash whose commits still hold the deleted text keeps those objects alive: see [`stashes_holding`].
+pub fn collect(repo: &Repo, done: &Rewritten) -> Result<(), String> {
+    // the refs that were rewritten, every branch, remote-tracking branch and tag (a fetch moved one of them past an old commit: its reflog
+    // still names it) and `HEAD`; never `refs/stash`
+    let all = repo.ok(&os(&["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"]))?;
+    let mut names: Vec<String> = String::from_utf8_lossy(&all.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    names.extend(done.old_refs.iter().map(|(n, _)| n.clone()).filter(|n| n != "refs/stash"));
+    names.push("HEAD".into());
+    names.sort();
+    names.dedup();
+    let mut expire = os(&["reflog", "expire", "--expire=now", "--expire-unreachable=now"]);
+    expire.extend(names.iter().map(OsString::from));
+    repo.ok(&expire)?;
     for r in ["ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD"] {
         let _ = repo.run(&os(&["update-ref", "-d", r]));
     }
-    repo.ok(&os(&["gc", "--prune=now", "--quiet"]))?;
+    repo.ok(&os(&["-c", "gc.reflogExpire=never", "-c", "gc.reflogExpireUnreachable=never", "gc", "--prune=now", "--quiet"]))?;
     Ok(())
+}
+
+/// How many stashes of the repository still hold text or files of the deletions in their own commits or in the history they
+/// hang on (a stash is not rewritten, CHAT-450). Zero without stashes.
+pub fn stashes_holding(repo: &Repo, reds: &[Redaction]) -> Result<usize, String> {
+    let list = repo.run(&os(&["reflog", "show", "--format=%H", "refs/stash"]))?;
+    if !list.ok {
+        return Ok(0);
+    }
+    let stashes: Vec<String> = list.text().lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    if stashes.is_empty() {
+        return Ok(0);
+    }
+    let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
+    let s = scan(repo, &t, &stashes)?;
+    let bad: HashSet<&str> = s.commits.iter().filter(|c| c.bad(&s.fixed)).map(|c| c.sha.as_str()).collect();
+    if bad.is_empty() {
+        return Ok(0);
+    }
+    let mut n = 0;
+    for stash in &stashes {
+        let reach = repo.ok(&os(&["rev-list", stash.as_str()]))?;
+        if String::from_utf8_lossy(&reach.stdout).lines().any(|c| bad.contains(c)) {
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -565,7 +605,8 @@ pub enum Outcome {
     /// No commit holds anything of the deletions.
     Clean,
     /// The commits were rewritten here (and on the remote when `pushed`).
-    Purged { commits: usize, pushed: bool },
+    /// `stashes`: stashes of the repository that still hold the deleted text or files (git does not let a rewrite reach them, CHAT-450).
+    Purged { commits: usize, pushed: bool, stashes: usize },
     /// A remote has commits with it, and there is no consent for this run: nothing was changed.
     NeedsConsent(Assessment),
 }
@@ -587,15 +628,15 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     }
     if !a.pushed {
         let r = rewrite(repo, reds)?;
-        collect(repo)?;
-        return Ok(Outcome::Purged { commits: r.commits, pushed: false });
+        collect(repo, &r)?;
+        return Ok(Outcome::Purged { commits: r.commits, pushed: false, stashes: stashes_holding(repo, reds)? });
     }
     let Consent::Given { tip } = consent else { return Ok(Outcome::NeedsConsent(a)) };
-    let commits = synced(repo, opts, reds, &branch, tip)?;
-    Ok(Outcome::Purged { commits, pushed: true })
+    let (commits, stashes) = synced(repo, opts, reds, &branch, tip)?;
+    Ok(Outcome::Purged { commits, pushed: true, stashes })
 }
 
-fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<usize, String> {
+fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &str) -> Result<(usize, usize), String> {
     if !repo.run(&os(&["merge-base", "--is-ancestor", tip, "HEAD"]))?.ok {
         return Err("this device has not taken in what the remote has yet; sync first, then purge again".into());
     }
@@ -682,8 +723,8 @@ fn synced(repo: &Repo, opts: &Options, reds: &[Redaction], branch: &str, tip: &s
     }
     let _ = repo.run(&os(&["config", "--add", APPLIED, &id]));
     let _ = std::fs::remove_file(&file);
-    collect(repo)?;
-    Ok(rewritten.commits)
+    collect(repo, &rewritten)?;
+    Ok((rewritten.commits, stashes_holding(repo, reds)?))
 }
 
 /// The refs before a synced rewrite, kept in the git directory until the rewrite is done or undone.
@@ -822,8 +863,9 @@ fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, their
 /// first; if the histories diverged, the unsynced commits are rebased onto the rewritten branch (when that is not
 /// possible, the history is only scrubbed and the sync's normal merge follows, #1378) and scrubbed; then the old objects are collected.
 /// `before` is the remote's commit before the fetch; an ignored file of the device that the rewritten branch has too is
-/// kept as a conflict copy first and listed in `kept` (SYNC-121). True when a rewrite was taken in.
-pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>, theirs: &str, kept: &mut Vec<(PathBuf, PathBuf)>) -> Result<bool, String> {
+/// kept as a conflict copy first and listed in `adopted.kept` (SYNC-121); `adopted.stashes` counts the stashes that still hold
+/// the deleted text (SYNC-125). True when a rewrite was taken in.
+pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>, theirs: &str, adopted: &mut Adopted) -> Result<bool, String> {
     let marker = repo.run(&os(&["show", &format!("{theirs}:{MARKER}")]))?;
     if !marker.ok {
         return Ok(false);
@@ -844,6 +886,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     scrub_tree(&repo.vault, &reds).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
     let head = repo.run(&os(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))?;
     let diverged = head.ok && !repo.run(&os(&["merge-base", "--is-ancestor", &head.text(), theirs]))?.ok;
+    let mut rewritten = Rewritten { old_refs: vec![], commits: 0 };
     if diverged {
         // everything of this device is committed first (what is held back too), so a rebase has a clean tree
         let commit_all = |why: &str| -> Result<(), String> {
@@ -856,7 +899,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
             Ok(())
         };
         commit_all(&format!("Sync from {}: before taking in the rewritten history", opts.host))?;
-        kept.extend(super::incoming::keep_clashing(&repo.git, &repo.vault, &opts.stamp, theirs)?);
+        adopted.kept.extend(super::incoming::keep_clashing(&repo.git, &repo.vault, &opts.stamp, theirs)?);
         let local_commits = match before {
             Some(b) if repo.run(&os(&["merge-base", "--is-ancestor", b, "HEAD"]))?.ok => repo.ok(&os(&["rev-list", "--count", &format!("{b}..HEAD")]))?.text().parse::<usize>().unwrap_or(0),
             _ => usize::MAX,
@@ -874,13 +917,23 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
         // nothing is committed on top of the remote's branch (that recorded every file of the others as deleted): the
         // device's own history is only scrubbed of the text, here, so the merge that follows cannot bring it back, and
         // the normal merge of the sync (conflict copies, no lost side) takes the rest in.
-        rewrite(repo, &reds)?;
+        rewritten = rewrite(repo, &reds)?;
     }
     for e in &fresh {
         repo.ok(&os(&["config", "--add", APPLIED, &e.id]))?;
     }
     if diverged {
-        collect(repo)?;
+        collect(repo, &rewritten)?;
     }
+    adopted.stashes = stashes_holding(repo, &reds)?;
     Ok(true)
+}
+
+/// What taking in a rewrite left to tell the sync.
+#[derive(Debug, Default)]
+pub struct Adopted {
+    /// (file, copy) of the ignored files of this device that the rewritten branch would have replaced (SYNC-121).
+    pub kept: Vec<(PathBuf, PathBuf)>,
+    /// Stashes that still hold the deleted text (SYNC-125).
+    pub stashes: usize,
 }

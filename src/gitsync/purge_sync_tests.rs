@@ -81,7 +81,7 @@ fn the_local_file_history_loses_the_text_from_every_commit_and_every_object_and_
     // what is deleted on disk is deleted in the history too
     scrub_tree(&vault, &[red()]).unwrap();
     assert!(!read(&vault, NOTE).contains("hunter2"));
-    let Outcome::Purged { commits, pushed } = run_ok(&repo, &env, &[red()], &Consent::No) else { panic!("purged") };
+    let Outcome::Purged { commits, pushed, .. } = run_ok(&repo, &env, &[red()], &Consent::No) else { panic!("purged") };
     assert_eq!((commits, pushed), (2, false), "the two versions with the text; the first one is untouched");
     let all = repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]);
     assert!(!all.contains("hunter2") && all.contains("Message deleted"), "no object holds the text any more");
@@ -175,7 +175,7 @@ fn a_confirmed_purge_rewrites_the_remote_with_a_lease_and_another_device_takes_i
     d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's own commit"]);
     write(&d.b, "Later.md", "written, not committed\n");
     let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
-    let Outcome::Purged { commits, pushed } = run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.clone().unwrap() }) else { panic!("purged") };
+    let Outcome::Purged { commits, pushed, .. } = run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.clone().unwrap() }) else { panic!("purged") };
     assert!(pushed && commits == 2, "the commit with the text and the one after it");
     // the remote: rewritten, with the marker on top, and (after its own collection) without the text
     assert!(d.env.git(&d.remote, &["show", "main:.shale/rewrites.json"]).contains(EVENT));
@@ -345,7 +345,7 @@ fn commits_that_never_left_the_device_are_rewritten_without_asking_even_in_a_syn
     scrub_tree(&a, &[red()]).unwrap();
     let repo = history::locate(&env.git, &a, &env.folder("data/history")).unwrap();
     let out = run_ok(&repo, &env, &[red()], &Consent::No);
-    let Outcome::Purged { commits, pushed } = out else { panic!("purged: {out:?}") };
+    let Outcome::Purged { commits, pushed, .. } = out else { panic!("purged: {out:?}") };
     assert_eq!((commits, pushed), (1, false));
     assert!(!objects(&env, &a).contains("hunter2"));
     assert!(env.git(&a, &["status", "--porcelain"]).is_empty(), "the files are as they were");
@@ -414,7 +414,7 @@ fn the_quote_of_a_deleted_message_in_another_note_is_gone_from_the_note_and_from
     scrub_tree(&vault, std::slice::from_ref(&red)).unwrap();
     let now = read(&vault, OTHER);
     assert!(!now.contains("hunter2") && now.contains("|message]]") && now.contains("thanks"), "{now}");
-    assert!(matches!(run_ok(&repo, &env, std::slice::from_ref(&red), &Consent::No), Outcome::Purged { commits: 1, pushed: false }));
+    assert!(matches!(run_ok(&repo, &env, std::slice::from_ref(&red), &Consent::No), Outcome::Purged { commits: 1, pushed: false, .. }));
     assert!(!repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2"));
 }
 
@@ -440,6 +440,36 @@ fn an_interrupted_synced_rewrite_is_rolled_back_by_the_next_sync_and_asks_again(
     assert!(!recover(&repo).unwrap(), "nothing more to roll back");
     // the deletion is still queued: the person is asked again before any push
     assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::No), Outcome::NeedsConsent(_)));
+}
+
+// spec: SYNC-125, CHAT-450
+#[test]
+fn a_purge_keeps_the_stashes_of_the_repository_and_tells_when_they_still_hold_the_deleted_text() {
+    let d = devices("purge-stash");
+    let repo = a_repo(&d);
+    // b has two stashes of unfinished work on the note that holds the secret
+    let stash = |what: &str| {
+        write(&d.b, NOTE, &format!("{}\n{what}\n", read(&d.b, NOTE)));
+        d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "stash", "push", "-q", "-m", what]);
+    };
+    stash("draft one");
+    stash("draft two");
+    assert_eq!(d.env.git(&d.b, &["stash", "list"]).lines().count(), 2);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    let r = d.env.sync(&d.b);
+    // the line to undo: `collect` in `purge.rs` listing the reflogs to expire (`reflog expire --all` empties the stash list)
+    let list = d.env.git(&d.b, &["stash", "list"]);
+    assert_eq!(list.lines().count(), 2, "both stashes are still there: {list}");
+    assert!(list.contains("draft one") && list.contains("draft two"));
+    assert_eq!(r.stashes_with_deleted_text, 2, "the person is told: {r:?}");
+    assert!(r.summary().contains("2 git stash(es) still hold deleted chat text"), "{}", r.summary());
+    // everything else of the old history is gone from b, as before
+    assert!(!read(&d.b, NOTE).contains("hunter2"));
+    d.env.git(&d.b, &["stash", "drop", "-q"]);
+    d.env.git(&d.b, &["stash", "drop", "-q"]);
+    gc(&d.env, &d.b);
+    assert!(!objects(&d.env, &d.b).contains("hunter2"), "without the stashes no object holds the text");
 }
 
 // spec: CHAT-448, SYNC-124

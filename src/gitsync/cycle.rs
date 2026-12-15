@@ -52,6 +52,8 @@ pub struct Report {
     pub pushed: bool,
     /// Files that may hold personal data and wait for the person's check: the push did not happen (SYNC-092).
     pub blocked: Vec<guard::Finding>,
+    /// Stashes of the repository that still hold text a chat purge took out of the history (SYNC-125).
+    pub stashes_with_deleted_text: usize,
 }
 
 impl Report {
@@ -74,6 +76,9 @@ impl Report {
             parts.push(guard::summary(&self.blocked));
         } else if self.pushed {
             parts.push("up to date with the remote".into());
+        }
+        if self.stashes_with_deleted_text > 0 {
+            parts.push(format!("{} git stash(es) still hold deleted chat text (stashes are not rewritten; drop them with git stash drop)", self.stashes_with_deleted_text));
         }
         if parts.is_empty() {
             "nothing to do".into()
@@ -185,12 +190,13 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         if let Some(theirs) = remote_tip.as_ref().filter(|t| rev(git, vault, "HEAD").ok().flatten().as_ref() != Some(*t)) {
             // another device rewrote the history to remove deleted chat messages (CHAT-449)
             let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
-            let mut kept = vec![];
-            tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs, &mut kept))?;
-            for (file, copy) in kept {
+            let mut adopted = purge::Adopted::default();
+            tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(&repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
+            for (file, copy) in adopted.kept {
                 report.changed.push(copy.clone());
                 report.conflicts.push((file, copy));
             }
+            report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
         }
         let local = rev(git, vault, "HEAD")?;
         if let Some(theirs) = remote_tip {
