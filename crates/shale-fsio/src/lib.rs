@@ -1155,15 +1155,27 @@ pub enum Replaced {
 /// is refused like in [`write_atomic_in`]). The caller read the file, decided that it is unchanged and wants the new text in; another program
 /// can write between that look and the replacing rename, and its version would be gone (DATA-003, #1398). So the file is not renamed over:
 ///
-/// 1. the new bytes go to a temporary file, which is renamed to a name that starts with [`SWAP_PREFIX`];
+/// 0. before anything is written it is found out, once per folder, whether the file system of the folder can **exchange** two files at all
+///    ([`folder_exchanges`]); this decides how the new file is named, because a file that is renamed twice in a row is lost on some file
+///    systems (see the end);
+/// 1. the new bytes go to a temporary file, which is read back and compared (the file system may still be busy with it) and, where the file
+///    system can exchange, renamed to a name that starts with [`SWAP_PREFIX`];
 /// 2. that file and `path` are **exchanged** in one step (Linux `renameat2(RENAME_EXCHANGE)`, macOS `renamex_np(RENAME_SWAP)`, Windows
 ///    `ReplaceFileW` with a backup name), so the version that was at `path` is not destroyed but sits at the swap name;
 /// 3. the swapped-out file is read: when it is what the caller expected it is removed ([`Replaced::Done`]); when it is not, the
 ///    exchange is made again, which puts the other program's version back ([`Replaced::Changed`]).
 ///
-/// A crash between 2 and 3 leaves the swapped-out file under its hidden swap name, which nothing deletes. A file system that cannot
-/// exchange (the call is refused as unsupported) gets the plain way: read the file again, then rename over it; the window between that
-/// read and the rename is microseconds long, and a version written in it is lost. A file that was deleted meanwhile is written anew.
+/// A crash between 2 and 3 leaves the swapped-out file under its hidden swap name, which nothing deletes. **A file system that cannot
+/// exchange** (found out in step 0) gets the plain way and only that: the temporary file keeps its `.shale-tmp-` name, the file is read
+/// again, and it is renamed over `path` **once**; the window between that read and the rename is microseconds long, and a version written
+/// in it is lost. A crash there leaves the old note whole and a temporary file that the sweep may delete (the new text was never the only
+/// copy: it is still in the editor). A file that was deleted meanwhile is written anew.
+///
+/// Why not rename twice (#1421): on an SMB share mounted with rclone over FUSE the client uploads a file after it was closed, and a
+/// file that is renamed within a few milliseconds of its close or of the creation of its target is uploaded under the old name, or as an
+/// empty file, or not at all, while the mount shows the right text until it forgets it. Two renames in a row (`.shale-tmp-X` to the
+/// swap name, then over the note) lost the text or left a hidden file per save there. The read of the temporary file before the rename
+/// is what settles the upload; it also proves that what is on disk is what the caller meant to write.
 pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<Replaced> {
     ensure_no_links(root, path)?;
     let existing = match fs::metadata(path) {
@@ -1172,8 +1184,11 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
         Err(_) => None,
     };
     refuse_read_only(path, existing.as_ref())?;
-    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, |f| f.write_all(bytes))?;
     let dir = path.parent().unwrap_or(Path::new(""));
+    // decided before the new file gets a name: a file system without an exchange never sees a swap name
+    let exchange = expected.is_none() || folder_exchanges(dir);
+    let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, |f| f.write_all(bytes))?;
+    read_back(path, &tmp, bytes)?;
     let Some(want) = expected else {
         // there was no file: the rename that never replaces decides, so nothing of another program can be replaced
         return match rename_noreplace(&tmp, path) {
@@ -1186,6 +1201,10 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
             Err(e) => Err(named(path, e)),
         };
     };
+    if !exchange {
+        // one rename, from the temporary name: the guard (it holds `tmp`) removes the file when the save does not happen
+        return replace_without_exchange(path, want, &tmp, &mut guard);
+    }
     let swap = swap_name(path).map_err(|e| named(path, e))?;
     rename_noreplace(&tmp, &swap).map_err(|e| named(path, e))?;
     // until the exchange the swap file holds only the new text: the guard removes it when the save fails
@@ -1228,6 +1247,18 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
     }
 }
 
+/// Read the temporary file `tmp` of a checked save back and compare it with `bytes`, which were written to it. The read does two things: a
+/// network or FUSE client that uploads a file after it was closed is done with it when the read returns (renaming the file earlier made
+/// rclone lose it, #1421), and what comes back is what the person's text is, so a file system that stored something else fails the save
+/// with the old note untouched (the guard of the caller removes `tmp`).
+fn read_back(path: &Path, tmp: &Path, bytes: &[u8]) -> io::Result<()> {
+    match hit!(ReadBack).and_then(|_| fs::read(tmp)) {
+        Ok(b) if b == bytes => Ok(()),
+        Ok(_) => Err(named(path, io::Error::new(io::ErrorKind::InvalidData, "the temporary file reads back differently from what was written"))),
+        Err(e) => Err(named(path, e)),
+    }
+}
+
 /// The exchange found another program's version at `path` (now at `theirs_at`, ours at `path`): exchange again, so that theirs is back at `path`.
 fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced> {
     match exchange_files(theirs_at, path) {
@@ -1244,18 +1275,20 @@ fn put_back(path: &Path, bytes: &[u8], theirs_at: &Path) -> io::Result<Replaced>
     }
 }
 
-/// [`replace_if_unchanged_in`] where the file system cannot exchange: look again, then rename over (the window is documented there).
-fn replace_without_exchange(path: &Path, want: &[u8], swap: &Path, guard: &mut TempGuard) -> io::Result<Replaced> {
+/// [`replace_if_unchanged_in`] where the file system cannot exchange: look again, then rename `from` over the note, once (the window is
+/// documented there). `from` is the temporary file, or, where the exchange was tried and refused after the file had its swap name (only a
+/// system whose answer of [`folder_exchanges`] was wrong or is not asked, Windows), the swap file.
+fn replace_without_exchange(path: &Path, want: &[u8], from: &Path, guard: &mut TempGuard) -> io::Result<Replaced> {
     let dir = path.parent().unwrap_or(Path::new(""));
     match fs::read(path) {
         Ok(now) if now == want => {
-            rename_replace(swap, path).map_err(|e| named(path, e))?;
+            rename_replace(from, path).map_err(|e| named(path, e))?;
             guard.disarm();
             sync_dir(dir);
             Ok(Replaced::Done)
         }
         Ok(_) => Ok(Replaced::Changed { kept: None }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => match rename_noreplace(swap, path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => match rename_noreplace(from, path) {
             Ok(()) => {
                 guard.disarm();
                 sync_dir(dir);
@@ -1268,18 +1301,89 @@ fn replace_without_exchange(path: &Path, want: &[u8], swap: &Path, guard: &mut T
     }
 }
 
+/// Whether the file system of `dir` can exchange two files in one step, found out by trying it on two empty probe files (`.shale-tmp-probe-…`,
+/// removed again, swept after a day when a crash leaves one) and remembered **for that folder only**, at most 64 folders: a mount below it is
+/// another folder, and its answer is asked for itself. A probe that cannot be made or that fails for another reason than "not supported" (no
+/// permission, a folder that cannot be written) says nothing and is not remembered: the save then goes the way that tries the exchange for
+/// real. Windows is not asked (`ReplaceFileW` has no probe; its refusal is handled by [`replace_without_exchange`]); a system without any
+/// exchange says no.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn folder_exchanges(dir: &Path) -> bool {
+    use std::sync::Mutex;
+    static KNOWN: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    if let Some((_, yes)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(d, _)| d == dir) {
+        return *yes;
+    }
+    match hit!(ProbeExchange) {
+        // the tests say no: that is not what the file system said, so it is not remembered
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => return false,
+        Err(_) => return true,
+        Ok(()) => {}
+    }
+    let Some(answer) = probe_exchange(dir) else { return true };
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if known.len() >= 64 {
+        known.remove(0);
+    }
+    known.push((dir.to_path_buf(), answer));
+    answer
+}
+
+/// `Some(true)`: two files in `dir` were exchanged; `Some(false)`: the file system said "not supported"; `None`: the probe says nothing.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn probe_exchange(dir: &Path) -> Option<bool> {
+    let make = |tag: &str| -> Option<PathBuf> {
+        for _ in 0..100 {
+            let p = dir.join(format!("{TMP_PREFIX}probe-{}-{}-{tag}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+            match OpenOptions::new().write(true).create_new(true).open(&p) {
+                Ok(_) => return Some(p),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return None,
+            }
+        }
+        None
+    };
+    let a = make("a")?;
+    let Some(b) = make("b") else {
+        cleanup_remove(&a);
+        return None;
+    };
+    let answer = match exchange_raw(&a, &b) {
+        None => Some(false),
+        Some(Ok(_)) => Some(true),
+        Some(Err(_)) => None,
+    };
+    cleanup_remove(&a);
+    cleanup_remove(&b);
+    answer
+}
+
+/// Windows and the rest ask nothing (the hook of the tests excepted): `ReplaceFileW` has no probe, and its refusal is handled by
+/// [`replace_without_exchange`]; a system without any exchange says no.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn folder_exchanges(_: &Path) -> bool {
+    !matches!(hit!(ProbeExchange), Err(e) if e.kind() == io::ErrorKind::Unsupported) && cfg!(windows)
+}
+
 /// Exchange the files `new` and `path`: `new` is at `path` afterwards and what was at `path` is in the file the answer names (on Linux
 /// and macOS the name `new` itself; on Windows `ReplaceFileW` moves it to a backup name). `None` when the system or the file system has
 /// no such call.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
     match hit!(Exchange) {
         Err(e) if e.kind() == io::ErrorKind::Unsupported => return None,
         Err(e) => return Some(Err(e)),
         Ok(()) => {}
     }
+    exchange_raw(new, path)
+}
+
+/// The call itself, without the hook of the tests (the probe of [`folder_exchanges`] uses it too).
+#[cfg(target_os = "linux")]
+fn exchange_raw(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
     let a = CString::new(new.as_os_str().as_bytes()).ok()?;
     let b = CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.
@@ -1296,14 +1400,9 @@ fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
 
 /// See the Linux version: `renamex_np(RENAME_SWAP)`.
 #[cfg(target_os = "macos")]
-fn exchange_files(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
+fn exchange_raw(new: &Path, path: &Path) -> Option<io::Result<PathBuf>> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
-    match hit!(Exchange) {
-        Err(e) if e.kind() == io::ErrorKind::Unsupported => return None,
-        Err(e) => return Some(Err(e)),
-        Ok(()) => {}
-    }
     let a = CString::new(new.as_os_str().as_bytes()).ok()?;
     let b = CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: both pointers are valid NUL-terminated strings that outlive the call.

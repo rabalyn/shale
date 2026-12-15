@@ -69,6 +69,26 @@ fn wait_until(secs: u64, what: &str, mut f: impl FnMut() -> bool) -> Duration {
     start.elapsed()
 }
 
+/// What the Samba server itself holds in the folder `dir` of the share that is mounted at `root` (#1421): the names (hidden ones too) and
+/// the bytes, read inside the server's container, not through the mount. A mount that shows a text the server does not hold is a lost save
+/// that only a restart of the mount would show. `None` for every stack that has no such server (the label says which one has) and when
+/// the container engine cannot be started.
+fn server_side(label: &str, root: &Path, dir: &Path) -> Option<Vec<(String, Vec<u8>)>> {
+    if label != SMB_FUSE_LABEL {
+        return None;
+    }
+    let rel: Vec<String> = dir.strip_prefix(root).ok()?.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let folder = format!("/share/{}", rel.join("/"));
+    let engine = std::env::var("SHALE_SMB_ENV_ENGINE").unwrap_or_else(|_| "podman".to_string());
+    let run = |args: &[&str]| Command::new(&engine).args(["exec", "shale-smb-env"]).args(args).output().ok().filter(|o| o.status.success());
+    let listed = run(&["ls", "-1A", &folder])?;
+    let mut out = Vec::new();
+    for name in String::from_utf8_lossy(&listed.stdout).lines().filter(|n| !n.is_empty()) {
+        out.push((name.to_string(), run(&["cat", &format!("{folder}/{name}")])?.stdout));
+    }
+    Some(out)
+}
+
 /// NET-001: an atomic save leaves no temporary file, and the vault scan never lists one.
 fn check_atomic_save(label: &str, root: &Path) {
     let w = Work::new(root, "atomic");
@@ -94,6 +114,21 @@ fn check_atomic_save(label: &str, root: &Path) {
         observe(label, &format!("the folder listing showed a temporary file for {} ms after the last save", start.elapsed().as_millis()));
     }
     assert_eq!(listed, ["N.md"], "{label}: no temporary file is left in the folder");
+    // What the SERVER holds is what the next start of the mount shows, whatever the mount showed meanwhile (#1421): the last text, in the
+    // note and nowhere else. The client may still be uploading the last save, so the server gets a few seconds to catch up like the listing.
+    if let Some(mut held) = server_side(label, root, &w.0) {
+        let last = fs::read(w.0.join("N.md")).unwrap();
+        let start = Instant::now();
+        while (held.len() != 1 || held[0] != ("N.md".to_string(), last.clone())) && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+            if let Some(now) = server_side(label, root, &w.0) {
+                held = now;
+            }
+        }
+        assert_eq!(held.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["N.md"], "{label}: the server holds the note and no hidden file");
+        assert_eq!(crate::note_props::unstamped(&String::from_utf8_lossy(&held[0].1)), note(39), "{label}: the server holds the LAST version of the note");
+        observe(label, &format!("the server holds the last version after {} ms", start.elapsed().as_millis()));
+    }
     // a temporary file that a crashed save left behind is in the folder but not in the vault
     fsutil::create_new(&w.0.join(".shale-tmp-1-1-abc"), b"half a note").unwrap();
     vault.rescan();

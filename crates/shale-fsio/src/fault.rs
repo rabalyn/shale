@@ -33,6 +33,11 @@ pub enum Step {
     Rename,
     /// the exchange of two files (`replace_if_unchanged`)
     Exchange,
+    /// the question, asked once per folder before a checked save writes anything, whether the file system of the folder can exchange two
+    /// files (`Fault::Unsupported`: it cannot, and the save does not give the new file a swap name at all, #1421)
+    ProbeExchange,
+    /// reading the temporary file of a checked save back, before it is put in place (#1421)
+    ReadBack,
     /// reading the file that came out of the exchange
     Verify,
     /// the hard link of the no-replace fallback

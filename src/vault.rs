@@ -258,18 +258,35 @@ pub fn settle_hidden(root: &Path, now: SystemTime) -> Settled {
     }
     let swaps = shale_fsio::stranded_swaps(root, now, shale_fsio::STRANDED_MIN_AGE);
     out.young_swaps = swaps.young > 0;
+    // the conflict copies made for each note, to tell the person once per note (a share that left 39 swap files tells it once, not 39 times, #1421)
+    let mut kept: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
     for s in swaps.ready {
+        let bytes = fsutil::read(&s.swap).ok();
+        // nothing in it: no text can be lost by removing it (the placeholder a file system without a rename that never replaces makes, #1421)
+        if bytes.as_ref().is_some_and(|b| b.is_empty()) && fs::remove_file(&s.swap).is_ok() {
+            continue;
+        }
         // the same bytes as the file it belongs to: nothing to keep (a swap file that cannot be read is not compared, only kept)
-        let same = fsutil::read(&s.swap).ok().is_some_and(|bytes| s.target.as_ref().and_then(|t| fsutil::read(t).ok()).is_some_and(|t| t == bytes));
+        let same = bytes.as_ref().is_some_and(|bytes| s.target.as_ref().and_then(|t| fsutil::read(t).ok()).is_some_and(|t| &t == bytes));
         if same && fs::remove_file(&s.swap).is_ok() {
             continue;
         }
         let place = s.target.clone().unwrap_or_else(|| s.swap.with_file_name(&s.name));
         let Ok(rel) = place.strip_prefix(root) else { continue };
         match keep_as_conflict(root, rel, &s.swap) {
-            Ok(copy) => out.told.push(format!("A save of “{}” was interrupted. The text that was left is kept as “{}”.", rel.display(), copy.display())),
+            Ok(copy) => match kept.iter_mut().find(|(r, _)| r == rel) {
+                Some((_, copies)) => copies.push(copy),
+                None => kept.push((rel.to_path_buf(), vec![copy])),
+            },
             Err(e) => out.told.push(format!("A save of “{}” was interrupted and its text could not be moved: it is kept as “{}” ({e}).", rel.display(), s.swap.display())),
         }
+    }
+    for (rel, copies) in kept {
+        out.told.push(match copies.as_slice() {
+            [copy] => format!("A save of “{}” was interrupted. The text that was left is kept as “{}”.", rel.display(), copy.display()),
+            [first, more @ ..] => format!("{} saves of “{}” were interrupted. The texts that were left are kept as “{}” and {} more conflict copies next to it.", copies.len(), rel.display(), first.display(), more.len()),
+            [] => continue,
+        });
     }
     out
 }
@@ -4215,6 +4232,29 @@ mod tests {
         copies.sort();
         assert_eq!(copies.len(), 2, "{names:?}");
         assert!(copies[0].contains("bbbb") && copies[1] == "theirs", "{copies:?}");
+    }
+
+    // spec: DATA-022, DATA-013
+    #[test]
+    fn data_022_an_empty_hidden_swap_file_is_removed_and_the_texts_left_for_one_note_are_told_once() {
+        let d = temp_vault("settle-many");
+        // what a share without a rename that never replaces left behind (#1421): empty placeholders and older versions; no target is found by the hash
+        let swap = |n: u32, text: &str| fs::write(d.join(format!("{}1-{n}-0-{:016x}-N.md", shale_fsio::SWAP_PREFIX, 0)), text).unwrap();
+        swap(1, "");
+        swap(2, "");
+        swap(3, "version one");
+        swap(4, "version two");
+        swap(5, "version three");
+        let s = settle_hidden(&d, SystemTime::now());
+        assert!(s.stuck.is_empty() && !s.young_swaps, "{s:?}");
+        assert_eq!(s.told.len(), 1, "{:?}", s.told);
+        assert!(s.told[0].contains("N.md") && s.told[0].contains("3 saves"), "{:?}", s.told);
+        let names: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| !n.starts_with(shale_fsio::SWAP_PREFIX)), "nothing stays hidden: {names:?}");
+        let mut texts: Vec<String> = names.iter().filter(|n| n.starts_with("N (conflict ")).map(|n| fs::read_to_string(d.join(n)).unwrap()).collect();
+        texts.sort();
+        assert_eq!(texts, ["version one", "version three", "version two"], "every text is kept, only the empty files are gone");
+        assert_eq!(settle_hidden(&d, SystemTime::now()).told.len(), 0);
     }
 
     // spec: DATA-022, DATA-013

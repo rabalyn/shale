@@ -47,6 +47,11 @@ fn entries() -> Vec<Entry> {
         e("copy_new_scratch", None, true, |d| copy_new_scratch(&d.join("src.bin"), &d.join(TARGET))),
         e("replace_if_unchanged_in", Some(OLD), false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))),
         e("replace_if_unchanged_in (no file)", None, false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))),
+        // a file system that says "no exchange" when the folder is asked (#1421): one rename, no swap name
+        e("replace_if_unchanged_in (no exchange)", Some(OLD), false, |d| {
+            fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
+            done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))
+        }),
     ]
 }
 
@@ -112,7 +117,7 @@ fn data_021_every_step_of_every_entry_point_fails_or_crashes_and_leaves_old_or_n
         for (i, step) in steps.iter().enumerate() {
             let nth = steps[..i].iter().filter(|s| *s == step).count();
             let mut kinds = vec![Kind::Error, Kind::NoSpace, Kind::Crash];
-            if matches!(step, Step::SyncFile | Step::SyncDir | Step::CopyAttrs | Step::Exchange) {
+            if matches!(step, Step::SyncFile | Step::SyncDir | Step::CopyAttrs | Step::Exchange | Step::ProbeExchange) {
                 kinds.push(Kind::Unsupported);
             }
             for kind in kinds {
@@ -287,6 +292,123 @@ fn data_003_the_plain_way_without_an_exchange_still_notices_a_change_it_can_see(
     drop(armed);
     assert_eq!(fs::read(&p).unwrap(), NEW);
     assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_where_the_file_system_cannot_exchange_the_new_file_is_renamed_once_and_never_gets_a_swap_name() {
+    let d = quiet_dir("replace-one-rename");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // what a file system without an exchange answers when the folder is asked; the second fault is what the old code ran into, which never asked
+    let armed = fault::arm(Step::ProbeExchange, 0, Fault::Unsupported);
+    fault::also(Step::Exchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    let steps = fault::seen();
+    drop(armed);
+    // the break: in `replace_if_unchanged_in` make the line `let exchange = expected.is_none() || folder_exchanges(dir);` read `let exchange = true;` (the
+    // file is then renamed to a swap name first and over the note after that): two renames and a refused exchange are seen, and both asserts fail
+    assert_eq!(steps.iter().filter(|s| **s == Step::Rename).count(), 1, "one rename, not two: {steps:?}");
+    assert!(!steps.contains(&Step::Exchange), "no exchange is tried where the folder said it cannot: {steps:?}");
+    assert_eq!(fs::read(&p).unwrap(), NEW);
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_a_checked_save_without_an_exchange_still_sees_a_change_and_a_deleted_note() {
+    let d = quiet_dir("replace-one-rename-changed");
+    let p = d.join(TARGET);
+    fs::write(&p, b"theirs").unwrap();
+    let armed = fault::arm(Step::ProbeExchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Changed { kept: None });
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), b"theirs", "their version stays, and no temporary file is left");
+    assert_eq!(names(&d), vec![TARGET]);
+    fs::remove_file(&p).unwrap();
+    let armed = fault::arm(Step::ProbeExchange, 0, Fault::Unsupported);
+    assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    drop(armed);
+    assert_eq!(fs::read(&p).unwrap(), NEW, "a note that was deleted meanwhile is written again");
+    assert_eq!(names(&d), vec![TARGET]);
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_a_crash_on_the_one_rename_way_leaves_the_old_or_the_new_note_and_never_a_swap_name() {
+    for (step, new_is_there) in [(Step::ReadBack, false), (Step::Rename, false), (Step::SyncDir, true)] {
+        let d = quiet_dir("replace-one-rename-crash");
+        let p = d.join(TARGET);
+        fs::write(&p, OLD).unwrap();
+        let armed = fault::arm(step, 0, Fault::Crash);
+        fault::also(Step::ProbeExchange, 0, Fault::Unsupported);
+        let r = replace_if_unchanged_in(&d, &p, Some(OLD), NEW);
+        assert!(fault::crashed(), "{step:?}");
+        drop(armed);
+        assert_eq!(r.is_ok(), new_is_there, "{step:?}: {r:?}");
+        assert_eq!(fs::read(&p).unwrap(), if new_is_there { NEW } else { OLD }, "{step:?}: the note is whole");
+        let rest: Vec<String> = names(&d).into_iter().filter(|n| n != TARGET).collect();
+        // before the rename the new text is a file the sweep may delete (the old note is whole and the new text is in the editor); never a
+        // name the sweep spares, which would show the person a file that is no one's copy
+        assert!(rest.iter().all(|n| n.starts_with(TMP_PREFIX)), "{step:?}: {rest:?}");
+        assert_eq!(rest.len(), usize::from(!new_is_there), "{step:?}: {rest:?}");
+    }
+}
+
+// spec: DATA-022, DATA-021
+#[test]
+fn data_022_a_temporary_file_that_does_not_read_back_as_written_fails_the_save_and_the_note_stays() {
+    let d = quiet_dir("replace-readback");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    // the file system stores something else than it was given
+    let dir = d.path().to_path_buf();
+    let armed = fault::arm(
+        Step::ReadBack,
+        0,
+        Fault::Run(Box::new(move || {
+            for e in fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(TMP_PREFIX)) {
+                fs::write(e.path(), b"garbage").unwrap();
+            }
+        })),
+    );
+    let r = replace_if_unchanged_in(&d, &p, Some(OLD), NEW);
+    drop(armed);
+    // taking out the comparison in `read_back` (the arm `Ok(b) if b == bytes`) lets the garbage be put in place and fails here
+    assert!(r.is_err(), "{r:?}");
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    assert_eq!(names(&d), vec![TARGET], "the temporary file is removed");
+}
+
+// spec: DATA-022
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn data_022_the_answer_whether_a_folder_can_exchange_is_found_once_per_folder_and_leaves_no_file() {
+    let (a, b) = (quiet_dir("probe-a"), quiet_dir("probe-b"));
+    if !can_exchange(&a) {
+        return;
+    }
+    let p = a.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    fault::reset();
+    assert_eq!(replace_if_unchanged_in(&a, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
+    assert_eq!(replace_if_unchanged_in(&a, &p, Some(NEW), OLD).unwrap(), Replaced::Done);
+    let in_a = fault::seen().iter().filter(|s| **s == Step::ProbeExchange).count();
+    assert_eq!(in_a, 1, "the second save of the folder does not ask again");
+    let q = b.join(TARGET);
+    fs::write(&q, OLD).unwrap();
+    assert_eq!(replace_if_unchanged_in(&b, &q, Some(OLD), NEW).unwrap(), Replaced::Done);
+    let in_both = fault::seen().iter().filter(|s| **s == Step::ProbeExchange).count();
+    assert_eq!(in_both, 2, "another folder is asked for itself");
+    fault::reset();
+    assert_eq!(names(&a), vec![TARGET]);
+    assert_eq!(names(&b), vec![TARGET]);
+    // a fault that says "no" is the test's answer, not the file system's: it is not remembered
+    let c = quiet_dir("probe-c");
+    let armed = fault::arm(Step::ProbeExchange, 0, Fault::Unsupported);
+    assert!(!folder_exchanges(&c), "the armed answer");
+    drop(armed);
+    assert!(folder_exchanges(&c), "the answer of the file system");
 }
 
 // spec: DATA-003, DATA-022, DATA-021
