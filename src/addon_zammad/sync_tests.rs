@@ -110,7 +110,7 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
     assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { change: Change::Changed, conflicts: 0, .. }]), "{:?}", rig.written);
     assert!(contacts_of(&rig.written).iter().all(|o| matches!(o, Outcome::Layout { change: Change::Unchanged, .. })), "the people of the ticket are proposed again and have not changed: {:?}", rig.written);
     let now = rig.note(1);
-    assert!(now.contains("rating: 5\n") && now.contains("## My notes\n\nMeine Notiz.\n\n<!-- shale: check 1 ") && now.contains("state: closed\n"), "{now}");
+    assert!(now.contains("rating: 5\n") && now.contains("## My notes\nMeine Notiz.\n\n<!-- shale: check 1 ") && now.contains("state: closed\n"), "{now}");
     assert_eq!(same_server(rig.all_notes(), &rig.base), same_server(golden.notes(), &golden.base()), "the update is the one of today");
     assert_eq!(rig.files().len(), 3, "no copy");
     // the person corrects a word in an article: an owned part. The ticket changes at the source, the article does not: the source says nothing new
@@ -123,7 +123,7 @@ fn zam_037_a_changed_ticket_updates_its_note_and_the_persons_text_and_keys_stay_
     assert!(matches!(&tickets_of(&rig.written)[..], [Outcome::Layout { conflicts: 0, .. }]), "{:?}", rig.written);
     assert_eq!(rig.files().len(), 3, "no copy");
     let fresh = rig.note(1);
-    assert!(fresh.contains("Hello, I changed this") && fresh.contains("state: open\n") && fresh.contains("rating: 5\n") && fresh.contains("## My notes\n\nMeine Notiz.\n"), "{fresh}");
+    assert!(fresh.contains("Hello, I changed this") && fresh.contains("state: open\n") && fresh.contains("rating: 5\n") && fresh.contains("## My notes\nMeine Notiz.\n"), "{fresh}");
 }
 
 // spec: ZAM-053, ZAM-054, ZAM-121, EXT-101
