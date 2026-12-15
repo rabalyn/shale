@@ -29,7 +29,7 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
 /// What a finished sync of `vault` says: the same for the command in this process and for the window's own sync that
 /// a command sent to the window waits for (CLI-035).
 pub fn outcome_of_report(vault: &std::path::Path, report: &super::Report) -> Outcome {
-    let updated = report.changed.len() - report.conflicts.len();
+    let updated = report.changed.len().saturating_sub(report.conflicts.len());
     let data = json!({ "vault": vault, "committed": report.committed, "updated": updated, "conflicts": report.conflicts.len(), "remote": report.remote, "pushed": report.pushed });
     Outcome::new(report.summary(), data)
 }

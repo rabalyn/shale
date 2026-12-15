@@ -9,7 +9,7 @@ use crate::drawing::DrawingDoc;
 use crate::git::host::diagnose;
 use crate::git::host::test_sync::Problem;
 use crate::git::{self, lfs, Git};
-use crate::gitsync::{self, Report};
+use crate::gitsync::{self, Report, SyncFailure};
 use crate::vault::rel_to_string;
 use eframe::egui;
 use std::path::{Path, PathBuf};
@@ -25,12 +25,12 @@ impl ShaleApp {
     pub(crate) fn git_sync_tick(&mut self, ctx: &egui::Context) {
         if let Some((root, rx)) = &self.sync.job {
             let r = match rx.try_recv() {
-                Ok(r) => r.unwrap_or_else(|_| Err("the sync stopped with an internal error".into())),
+                Ok(r) => r.unwrap_or_else(|_| Err(SyncFailure::from("the sync stopped with an internal error"))),
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(200));
                     return;
                 }
-                Err(TryRecvError::Disconnected) => Err("the sync stopped unexpectedly".into()),
+                Err(TryRecvError::Disconnected) => Err(SyncFailure::from("the sync stopped unexpectedly")),
             };
             let root = root.clone();
             self.sync.job = None;
@@ -104,18 +104,18 @@ impl ShaleApp {
             "Syncing with git…",
             move || {
                 let exclusive = match vault_lock.as_ref().map(|l| l.convert(false)) {
-                    Some(Ok(false)) => return Err("Another Shale command holds this vault; try again in a moment.".to_string()),
-                    Some(Err(e)) => return Err(format!("The lock of the vault could not be taken: {e}")),
+                    Some(Ok(false)) => return Err(SyncFailure::from("Another Shale command holds this vault; try again in a moment.")),
+                    Some(Err(e)) => return Err(SyncFailure::from(format!("The lock of the vault could not be taken: {e}"))),
                     held => held.is_some(),
                 };
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
-                let r = gitsync::sync(&git, &job_root, &opts, &tree);
+                let r = gitsync::sync_report(&git, &job_root, &opts, &tree);
                 if let Some(l) = vault_lock.as_ref().filter(|_| exclusive) {
                     // (a failure to take the shared lock back is not the sync's)
                     let _ = l.convert(true);
                 }
                 let found = match &r {
-                    Err(e) => diagnose::gather(&git, &job_root, &home, e),
+                    Err(f) => diagnose::gather(&git, &job_root, &home, &f.error),
                     Ok(_) => Default::default(),
                 };
                 if let Ok(mut f) = facts.lock() {
@@ -134,19 +134,23 @@ impl ShaleApp {
     }
 
     /// Bring buffers in line with what the sync changed (SYNC-013) and tell the user (SYNC-014).
-    pub(crate) fn after_sync(&mut self, root: &Path, r: Result<Report, String>) {
+    pub(crate) fn after_sync(&mut self, root: &Path, r: Result<Report, SyncFailure>) {
         let when = {
             let (_, sod) = crate::time::utc_to_local(crate::time::now());
             crate::time::hhmm(sod)
         };
         let report = match r {
             Ok(rep) => rep,
-            Err(e) => {
+            Err(SyncFailure { error: e, report }) => {
                 let repeated = matches!(&self.sync.last, Some((_, Err(old))) if *old == e);
                 if !repeated {
                     self.toast(format!("Git sync failed: {}", self.sync_problem(&e).map_or(e.clone(), |p| p.words())));
                 }
                 self.sync.last = Some((when, Err(e)));
+                // SYNC-123: what the sync did before it failed is real: the buffers, the settings and the conflict copies follow it
+                if !report.changed.is_empty() || !report.conflicts.is_empty() {
+                    self.take_in(root, &report);
+                }
                 return;
             }
         };
@@ -160,6 +164,12 @@ impl ShaleApp {
         if lfs::pull_after_sync(&self.vdata.settings.sync.lfs_download, root) && self.vault.as_ref().map(|v| v.root.as_path()) == Some(root) {
             self.sync.pulls.push_back(None);
         }
+        self.take_in(root, &report);
+    }
+
+    /// The files a sync changed, in the window: buffers reloaded, edits made meanwhile kept as copies, the settings read
+    /// again, the notes rescanned, and one message for what came in and for the copies (SYNC-013, SYNC-014).
+    fn take_in(&mut self, root: &Path, report: &Report) {
         if self.vault.as_ref().map(|v| v.root.as_path()) != Some(root) {
             return; // another vault was opened meanwhile
         }

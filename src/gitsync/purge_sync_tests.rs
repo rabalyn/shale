@@ -4,17 +4,17 @@
 
 use crate::git::history::{self, Reason, Request};
 use crate::git::purge::*;
-use crate::git::tests::{read, write, Env};
+use crate::git::tests::{assert_no_markers, read, write, Env};
 use crate::git::*;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
-const PIC: &str = "z_media/2026/11/pw.png";
+pub(super) const NOTE: &str = "addons/Chat/ada-x/Dev/2026/11/Dev 2026-11-27.md";
+pub(super) const PIC: &str = "z_media/2026/11/pw.png";
 const EVENT: &str = "$secret:x";
-const SECRET: &str = "The password is hunter2";
+pub(super) const SECRET: &str = "The password is hunter2";
 
 fn head() -> &'static str {
     "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\ndate: 2026-11-27\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\nhello ^m-0000000000000001\n"
@@ -25,21 +25,21 @@ fn note(body: &str) -> String {
     format!("{}\n*09:13*\n\n{body} ^{}\n", head(), anchor(EVENT))
 }
 
-fn secret_note() -> String {
+pub(super) fn secret_note() -> String {
     note(&format!("{SECRET}\n\n![[{PIC}]]"))
 }
 
-fn red() -> Redaction {
+pub(super) fn red() -> Redaction {
     Redaction { note: NOTE.into(), event_id: EVENT.into(), also: vec![], files: vec![PIC.into()] }
 }
 
 /// Every object of the repository (also those no ref reaches) as text.
-fn objects(env: &Env, dir: &Path) -> String {
+pub(super) fn objects(env: &Env, dir: &Path) -> String {
     let o = env.git.run(dir, &[OsStr::new("cat-file"), OsStr::new("--batch-all-objects"), OsStr::new("--batch")]).unwrap();
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
-fn gc(env: &Env, dir: &Path) {
+pub(super) fn gc(env: &Env, dir: &Path) {
     env.git(dir, &["reflog", "expire", "--expire=now", "--all"]);
     env.git(dir, &["gc", "--prune=now", "--quiet"]);
 }
@@ -81,7 +81,7 @@ fn the_local_file_history_loses_the_text_from_every_commit_and_every_object_and_
     // what is deleted on disk is deleted in the history too
     scrub_tree(&vault, &[red()]).unwrap();
     assert!(!read(&vault, NOTE).contains("hunter2"));
-    let Outcome::Purged { commits, pushed } = run_ok(&repo, &env, &[red()], &Consent::No) else { panic!("purged") };
+    let Outcome::Purged { commits, pushed, .. } = run_ok(&repo, &env, &[red()], &Consent::No) else { panic!("purged") };
     assert_eq!((commits, pushed), (2, false), "the two versions with the text; the first one is untouched");
     let all = repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]);
     assert!(!all.contains("hunter2") && all.contains("Message deleted"), "no object holds the text any more");
@@ -175,7 +175,7 @@ fn a_confirmed_purge_rewrites_the_remote_with_a_lease_and_another_device_takes_i
     d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b's own commit"]);
     write(&d.b, "Later.md", "written, not committed\n");
     let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
-    let Outcome::Purged { commits, pushed } = run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.clone().unwrap() }) else { panic!("purged") };
+    let Outcome::Purged { commits, pushed, .. } = run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.clone().unwrap() }) else { panic!("purged") };
     assert!(pushed && commits == 2, "the commit with the text and the one after it");
     // the remote: rewritten, with the marker on top, and (after its own collection) without the text
     assert!(d.env.git(&d.remote, &["show", "main:.shale/rewrites.json"]).contains(EVENT));
@@ -201,7 +201,7 @@ fn a_confirmed_purge_rewrites_the_remote_with_a_lease_and_another_device_takes_i
     gc(&d.env, &d.remote);
     assert!(!objects(&d.env, &d.remote).contains("hunter2") && !objects(&d.env, &d.a).contains("hunter2"));
     // the rewrite is taken in once
-    assert!(!adopt(&history::Repo { git: d.env.git.clone(), vault: d.b.clone(), git_dir: None }, &d.env.opts("b"), &TreeLock::default(), None, &d.env.git(&d.remote, &["rev-parse", "main"])).unwrap());
+    assert!(!adopt(&history::Repo { git: d.env.git.clone(), vault: d.b.clone(), git_dir: None }, &d.env.opts("b"), &TreeLock::default(), None, &d.env.git(&d.remote, &["rev-parse", "main"]), &mut vec![]).unwrap());
 }
 
 // spec: CHAT-449
@@ -222,6 +222,77 @@ fn a_device_whose_commit_cannot_be_replayed_keeps_its_files_and_loses_the_text()
     assert_eq!(read(&d.b, "Own.md"), "b's own note\n", "b's work is not lost");
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
     assert!(d.env.git(&d.b, &["status", "--porcelain"]).is_empty(), "nothing is left uncommitted");
+}
+
+// spec: CHAT-449, SYNC-120
+#[test]
+fn a_new_device_with_its_own_commit_joins_a_purged_remote_without_deleting_the_notes_of_the_others_or_bringing_the_text_back() {
+    let d = devices("purge-join");
+    let repo = a_repo(&d);
+    write(&d.a, "Shared.md", "shared by a\n");
+    d.env.sync(&d.a);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    write(&d.a, "After.md", "written by a after the purge\n");
+    d.env.sync(&d.a);
+    // c is new, has no common past with the remote and its own commit holds a copy of the deleted text
+    let c = d.env.vault("c", &d.remote);
+    write(&c, NOTE, &secret_note());
+    write(&c, PIC, "picture of a password");
+    write(&c, "C own.md", "c's own note\n");
+    d.env.sync(&c);
+    // the notes of the others are all still there, here and on the remote (the line to undo: the `reset --mixed` fallback of `purge::adopt`, which committed them as deleted)
+    let at_remote = files(&d.env, &d.remote, "main");
+    for f in [NOTE, "Shared.md", "After.md", "C own.md", ".shale/rewrites.json"] {
+        assert!(at_remote.contains(&f.to_string()), "{f} is on the remote: {at_remote:?}");
+    }
+    assert_eq!(read(&c, "Shared.md"), "shared by a\n");
+    assert_eq!(read(&c, "After.md"), "written by a after the purge\n");
+    assert_eq!(read(&c, "C own.md"), "c's own note\n");
+    assert_eq!(read(&d.a, "After.md"), "written by a after the purge\n");
+    // and the deleted text did not come back, in c's files, its history or the remote's
+    assert!(!read(&c, NOTE).contains("hunter2") && !c.join(PIC).exists() && !at_remote.contains(&PIC.to_string()));
+    assert!(!objects(&d.env, &c).contains("hunter2"), "c's own history was scrubbed before the merge");
+    gc(&d.env, &d.remote);
+    assert!(!objects(&d.env, &d.remote).contains("hunter2"));
+    assert_no_markers(&c);
+    assert!(d.env.git(&c, &["status", "--porcelain"]).is_empty());
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&c, &["rev-parse", "HEAD"]));
+}
+
+// spec: CHAT-449, SYNC-120
+#[test]
+fn a_device_whose_commit_cannot_be_replayed_merges_and_keeps_the_new_notes_and_the_edits_of_the_others() {
+    let d = devices("purge-adopt-merge");
+    let repo = a_repo(&d);
+    write(&d.a, "Shared.md", "shared by a\n");
+    d.env.sync(&d.a);
+    d.env.sync(&d.b);
+    // b edits the very message a deleted, in a commit of its own: replaying it onto the rewrite conflicts
+    write(&d.b, NOTE, &read(&d.b, NOTE).replace(SECRET, &format!("{SECRET} (b's edit)")));
+    write(&d.b, "Own.md", "b's own note\n");
+    d.env.git(&d.b, &["add", "-A"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b edits the secret"]);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    // a goes on after the purge: a new note and an edit of a note b has not changed
+    write(&d.a, "After.md", "a's new note\n");
+    write(&d.a, "Shared.md", "shared by a, edited\n");
+    d.env.sync(&d.a);
+    d.env.sync(&d.b);
+    // the line to undo: the `reset --mixed` fallback of `purge::adopt`, which reverted a's edit and deleted a's new note
+    assert_eq!(read(&d.b, "After.md"), "a's new note\n", "the others' new note is not deleted");
+    assert_eq!(read(&d.b, "Shared.md"), "shared by a, edited\n", "the others' edit is not reverted");
+    assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
+    assert!(!objects(&d.env, &d.b).contains("hunter2") && !read(&d.b, NOTE).contains("hunter2"));
+    let at_remote = files(&d.env, &d.remote, "main");
+    assert!(["After.md", "Shared.md", "Own.md"].iter().all(|f| at_remote.contains(&f.to_string())), "{at_remote:?}");
+    assert_no_markers(&d.b);
+    assert!(d.env.git(&d.b, &["status", "--porcelain"]).is_empty());
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
+    d.env.sync(&d.a);
+    assert_eq!(read(&d.a, "Own.md"), "b's own note\n");
+    assert_eq!(read(&d.a, "After.md"), "a's new note\n");
 }
 
 // spec: CHAT-448, SYNC-084
@@ -274,7 +345,7 @@ fn commits_that_never_left_the_device_are_rewritten_without_asking_even_in_a_syn
     scrub_tree(&a, &[red()]).unwrap();
     let repo = history::locate(&env.git, &a, &env.folder("data/history")).unwrap();
     let out = run_ok(&repo, &env, &[red()], &Consent::No);
-    let Outcome::Purged { commits, pushed } = out else { panic!("purged: {out:?}") };
+    let Outcome::Purged { commits, pushed, .. } = out else { panic!("purged: {out:?}") };
     assert_eq!((commits, pushed), (1, false));
     assert!(!objects(&env, &a).contains("hunter2"));
     assert!(env.git(&a, &["status", "--porcelain"]).is_empty(), "the files are as they were");
@@ -343,7 +414,7 @@ fn the_quote_of_a_deleted_message_in_another_note_is_gone_from_the_note_and_from
     scrub_tree(&vault, std::slice::from_ref(&red)).unwrap();
     let now = read(&vault, OTHER);
     assert!(!now.contains("hunter2") && now.contains("|message]]") && now.contains("thanks"), "{now}");
-    assert!(matches!(run_ok(&repo, &env, std::slice::from_ref(&red), &Consent::No), Outcome::Purged { commits: 1, pushed: false }));
+    assert!(matches!(run_ok(&repo, &env, std::slice::from_ref(&red), &Consent::No), Outcome::Purged { commits: 1, pushed: false, .. }));
     assert!(!repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2"));
 }
 
@@ -369,6 +440,56 @@ fn an_interrupted_synced_rewrite_is_rolled_back_by_the_next_sync_and_asks_again(
     assert!(!recover(&repo).unwrap(), "nothing more to roll back");
     // the deletion is still queued: the person is asked again before any push
     assert!(matches!(run_ok(&repo, &d.env, &[red()], &Consent::No), Outcome::NeedsConsent(_)));
+}
+
+// spec: SYNC-125, CHAT-450
+#[test]
+fn a_purge_keeps_the_stashes_of_the_repository_and_tells_when_they_still_hold_the_deleted_text() {
+    let d = devices("purge-stash");
+    let repo = a_repo(&d);
+    // b has two stashes of unfinished work on the note that holds the secret
+    let stash = |what: &str| {
+        write(&d.b, NOTE, &format!("{}\n{what}\n", read(&d.b, NOTE)));
+        d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "stash", "push", "-q", "-m", what]);
+    };
+    stash("draft one");
+    stash("draft two");
+    assert_eq!(d.env.git(&d.b, &["stash", "list"]).lines().count(), 2);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    let r = d.env.sync(&d.b);
+    // the line to undo: `collect` in `purge.rs` listing the reflogs to expire (`reflog expire --all` empties the stash list)
+    let list = d.env.git(&d.b, &["stash", "list"]);
+    assert_eq!(list.lines().count(), 2, "both stashes are still there: {list}");
+    assert!(list.contains("draft one") && list.contains("draft two"));
+    assert_eq!(r.stashes_with_deleted_text, 2, "the person is told: {r:?}");
+    assert!(r.summary().contains("2 git stash(es) still hold deleted chat text"), "{}", r.summary());
+    // everything else of the old history is gone from b, as before
+    assert!(!read(&d.b, NOTE).contains("hunter2"));
+    d.env.git(&d.b, &["stash", "drop", "-q"]);
+    d.env.git(&d.b, &["stash", "drop", "-q"]);
+    gc(&d.env, &d.b);
+    assert!(!objects(&d.env, &d.b).contains("hunter2"), "without the stashes no object holds the text");
+}
+
+// spec: CHAT-448, SYNC-124
+#[test]
+fn the_roll_back_of_an_interrupted_rewrite_leaves_a_commit_made_since_on_the_branch() {
+    let d = devices("purge-crash-newer");
+    let repo = a_repo(&d);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    tests_crash::arm();
+    run(&repo, &d.env.opts("a"), &TreeLock::default(), &[red()], &Consent::Given { tip: a.tip.unwrap() }).unwrap_err();
+    // a snapshot of the file history (or a commit of the person) lands on the rewritten branch before the next sync
+    write(&d.a, "Newer.md", "written after the crash\n");
+    d.env.git(&d.a, &["add", "-A"]);
+    d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "a newer snapshot"]);
+    // the line to undo: the `left_by_us` test in `purge::recover` (without it the branch goes back over the newer commit)
+    assert!(recover(&repo).unwrap());
+    let log = d.env.git(&d.a, &["log", "--format=%s", "main"]);
+    assert!(log.contains("a newer snapshot"), "the commit made since is still on the branch: {log}");
+    assert_eq!(read(&d.a, "Newer.md"), "written after the crash\n");
+    assert!(!recover(&repo).unwrap(), "the note of the rewrite is gone");
 }
 
 // spec: SEC-032
