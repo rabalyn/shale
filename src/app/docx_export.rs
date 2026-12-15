@@ -69,15 +69,26 @@ impl ShaleApp {
                 }
                 keep = false;
             }
-            Some(Err(e)) => d.error = Some(e),
+            Some(Err(e)) => {
+                // a failed export does not leave the answer "replace" behind (DATA-016)
+                self.export_replace = None;
+                d.error = Some(e);
+            }
             None => {}
         }
         match result {
-            DialogResult::Export => d.error = self.start_docx_export(d, ctx).err(),
+            // a file that is there is not replaced without asking: the first press says so, the second replaces it (DATA-016)
+            DialogResult::Export => d.error = self.confirm_replace(&d.rel, &d.path).and_then(|()| self.start_docx_export(d, ctx)).err(),
             // Cancel stops the export that is running, and a second one closes the dialog
-            DialogResult::Cancel if d.working() => d.cancel(),
+            DialogResult::Cancel if d.working() => {
+                self.export_replace = None;
+                d.cancel();
+            }
             DialogResult::Cancel => keep = false,
             DialogResult::Open => {}
+        }
+        if !keep || close_asked {
+            self.export_replace = None;
         }
         keep && !close_asked
     }

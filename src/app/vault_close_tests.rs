@@ -291,6 +291,92 @@ fn vault_036_a_buffer_that_cannot_be_saved_keeps_the_vault_open() {
     assert_eq!(app.notes[Path::new("Welcome.md")].text, "# lost\n", "the edit is still in the buffer");
 }
 
+// spec: CFG-094, VAULT-036
+#[test]
+fn cfg_094_the_settings_button_that_leaves_the_vault_keeps_a_changed_setting_while_a_sync_holds_the_lock() {
+    let _cfg = crate::config::testing::TestConfig::new("leave-settings");
+    let b = base("leave-settings");
+    let a = b.join("a");
+    make_vault(&a, "a");
+    let mut app = app();
+    app.persist_config = true;
+    app.recovery.root = b.join("recovery");
+    // (a short wait instead of the 30 seconds of the real window)
+    app.tree_wait = std::time::Duration::from_millis(20);
+    app.open_vault(&a);
+    app.vdata.settings.bibliography = "mine.bib".into();
+    let held = app.sync.tree.try_hold().unwrap();
+    // the line that undoes the fix: let the button drop `vdata` itself, as it did (`settings/vault.rs`)
+    app.leave_open_vault();
+    assert!(app.vault.is_none() && app.vdata.root.as_os_str().is_empty(), "the vault is left");
+    assert!(app.cfg.vault.is_none(), "and is not the one to open at the next start");
+    assert_eq!(app.cfg.vaults.entries().len(), 1, "it is still in the list");
+    let kept: Vec<_> = std::fs::read_dir(b.join("pending-settings")).unwrap().collect();
+    assert_eq!(kept.len(), 1, "the changed setting is kept on this device");
+    assert!(!std::fs::read_to_string(a.join(".shale/settings.json")).unwrap_or_default().contains("mine.bib"), "and was not written behind the sync");
+    drop(held);
+    // the next time the vault opens, it is merged in
+    app.open_vault(&a);
+    assert_eq!(app.vdata.settings.bibliography, "mine.bib");
+    assert!(app.vdata.settings_dirty());
+}
+
+// spec: CFG-094
+#[test]
+fn cfg_094_a_switch_while_a_sync_holds_the_lock_leaves_exactly_one_kept_file_of_the_settings() {
+    let _cfg = crate::config::testing::TestConfig::new("switch-settings");
+    let b = base("switch-settings");
+    let (a, c) = (b.join("a"), b.join("c"));
+    make_vault(&a, "a");
+    make_vault(&c, "c");
+    let mut app = app();
+    app.persist_config = true;
+    app.recovery.root = b.join("recovery");
+    app.tree_wait = std::time::Duration::from_millis(20);
+    app.open_vault(&a);
+    app.vdata.settings.bibliography = "mine.bib".into();
+    let held = app.sync.tree.try_hold().unwrap();
+    app.open_vault(&c);
+    assert_eq!(app.vault.as_ref().map(|v| v.root.clone()), Some(c), "the other vault is open");
+    let kept: Vec<_> = std::fs::read_dir(b.join("pending-settings")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(kept.len(), 1, "one kept file, not a second copy under another name: {kept:?}");
+    drop(held);
+}
+
+// spec: VAULT-036, DATA-009
+#[cfg(unix)]
+#[test]
+fn vault_036_the_settings_button_keeps_the_vault_open_and_the_text_in_memory_when_a_note_cannot_be_saved() {
+    let b = base("leave-unsaved");
+    let a = b.join("a");
+    make_vault(&a, "a");
+    let mut app = app();
+    app.open_vault(&a);
+    app.notes.get_mut(Path::new("Welcome.md")).unwrap().text = "# not lost\n".into();
+    app.notes.get_mut(Path::new("Welcome.md")).unwrap().dirty = true;
+    let note = a.join("Welcome.md");
+    std::fs::remove_file(&note).unwrap();
+    std::fs::create_dir_all(note.join("inner")).unwrap();
+    app.leave_open_vault();
+    assert!(app.vault.is_some(), "the vault stays open");
+    assert!(app.toasts.iter().any(|(m, _)| m.contains("could not be saved")), "{:?}", app.toasts);
+    assert_eq!(app.notes[Path::new("Welcome.md")].text, "# not lost\n", "the edit is still in the buffer");
+    assert!(app.notes[Path::new("Welcome.md")].dirty);
+}
+
+// spec: VAULT-036
+#[test]
+fn vault_036_the_settings_button_waits_for_a_running_sync_and_then_leaves_without_forgetting_the_vault() {
+    let (_b, mut app, _a, _c, gate) = with_running_sync("sync-leave");
+    app.leave_open_vault();
+    assert!(app.vault.is_some() && app.pending_leave.is_some(), "it waits, nothing happened yet");
+    gate.open();
+    frames_until(&mut app, "the leave did not complete", |a| a.vault.is_none());
+    assert!(app.pending_leave.is_none());
+    assert_eq!(app.cfg.vaults.entries().len(), 2, "no vault is forgotten");
+    assert!(app.cfg.vault.is_none());
+}
+
 // spec: VAULT-035
 #[test]
 fn vault_035_closing_a_vault_that_is_not_open_keeps_the_open_one_and_forgets_the_other() {

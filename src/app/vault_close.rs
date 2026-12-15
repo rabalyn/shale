@@ -20,6 +20,8 @@ pub(crate) const LEAVE_WAIT: Key = Key::new("vault-leave-wait");
 pub(crate) enum Leave {
     Open(PathBuf, After),
     Close(PathBuf, Remove),
+    /// "Close this vault (back to the start screen)" of the settings: the vault is left, and stays in the list
+    Start,
 }
 
 /// A close or switch that waits for a running sync. Nothing blocks: the window keeps drawing, and
@@ -154,6 +156,9 @@ impl ShaleApp {
             match p.what {
                 Leave::Open(path, after) => self.open_vault_in_background(&path, after),
                 Leave::Close(path, remove) => self.close_vault(&path, remove),
+                Leave::Start => {
+                    self.leave_open_vault();
+                }
             }
         }
     }
@@ -165,22 +170,20 @@ impl ShaleApp {
     /// save its state and drop everything the window keeps for it. The start screen shows.
     pub(crate) fn drop_open_vault(&mut self) {
         self.remember_open_files();
-        if self.persist_config {
-            if let Err(e) = self.vdata.save() {
-                self.toast(e);
-            }
-        }
+        self.save_vault_data_final();
         self.drop_vault_state();
         self.calendar.vault_root = None;
+        self.calendar.tree = None;
         self.vault = None;
         self.vdata = Default::default();
     }
 
-    /// "Close this vault (back to the start screen)" of the settings (VAULT-036): the buffers are saved as for any switch, and when one could not be
-    /// saved nothing is closed and the settings stay open (DATA-009). True: the vault is closed and the vault is no longer the one the window opens
-    /// at the next start.
-    pub(crate) fn close_vault_to_start(&mut self) -> bool {
-        if !self.prepare_vault_switch() {
+    /// "Close this vault (back to the start screen)" of the settings (VAULT-036): the way of [`close_vault`](Self::close_vault) without forgetting the vault. A running sync
+    /// is waited for, a buffer that could not be saved keeps the vault open with its text (DATA-009), then the vault's state and settings are saved
+    /// (the settings are kept for the next start when they cannot be) and everything the window keeps for it is dropped. The vault is not the one to open at the next start.
+    /// True: the vault is left now. False: it waits for the sync (`pending_leave` is set), or it stays open because a buffer could not be saved (the settings stay open then).
+    pub(crate) fn leave_open_vault(&mut self) -> bool {
+        if self.vault.is_none() || self.defer_leave(Leave::Start) || !self.prepare_vault_switch() {
             return false;
         }
         self.drop_open_vault();

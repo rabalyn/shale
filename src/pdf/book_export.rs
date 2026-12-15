@@ -700,6 +700,11 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
 /// page); the warnings about fonts and about web images that could not be had are returned. `web_images` is `--web-images`: the
 /// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005) and `engine` the add-on that compiles it (EXT-221).
 pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Vec<String>, String> {
+    export_folder_as(root, dir, file, web_images, typst, engine, true)
+}
+
+/// [`export_folder`] with `replace` saying whether a file that is there may be replaced; without it the write itself refuses (DATA-016, CLI-042).
+pub fn export_folder_as(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>, replace: bool) -> Result<Vec<String>, String> {
     let _flow = tracing::info_span!("flow.pdf_export_folder", peer = "cli").entered();
     if !root.is_dir() || !root.join(dir).is_dir() {
         return Err(format!("{} is not a folder", root.join(dir).display()));
@@ -707,7 +712,7 @@ pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typ
     let vault = tracing::info_span!("flow.pdf_export_folder.open_vault", peer = "vault").in_scope(|| Vault::open(root)).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let opts = ExportOptions { web_images, typst, engine, ..ExportOptions::for_note() }.with_include_books_property(&top_note_text(&vault, dir));
     let made = export_book_made(&vault, dir, &opts, None)?;
-    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file(root, file, &made.bytes))?;
+    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file_as(root, file, &made.bytes, replace))?;
     Ok(made.warnings)
 }
 
@@ -721,6 +726,21 @@ pub fn top_note_text(vault: &Vault, dir: &Path) -> String {
 /// Write `bytes` to `file`, with its folders, all or nothing; inside the vault at `root` no link is followed (SEC-047).
 pub fn write_file(root: &Path, file: &Path, bytes: &[u8]) -> Result<(), String> {
     crate::vault::write_export(root, file, bytes).map_err(|e| format!("could not write {}: {e}", file.display()))
+}
+
+/// [`write_file`] that replaces a file that is there only with `replace`; without it the write is one step that refuses (`create_new`), so a file made since the check is
+/// not replaced either (DATA-016, CLI-042).
+pub fn write_file_as(root: &Path, file: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    if replace {
+        return write_file(root, file, bytes);
+    }
+    crate::vault::write_export_new(root, file, bytes).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{} is there already; use --replace to replace it, or choose another file", file.display())
+        } else {
+            format!("could not write {}: {e}", file.display())
+        }
+    })
 }
 
 #[cfg(test)]
@@ -764,5 +784,18 @@ mod tests {
         let plain = sections(&v, &plan, false, false, &mut Vec::new());
         assert!(plain.iter().all(|s| s.number.is_none() && s.numbers.is_empty()));
         assert_eq!(plain.iter().find(|s| s.title == "x").unwrap().heads[0].label, "X");
+    }
+
+    // spec: CLI-042, DATA-016
+    #[test]
+    fn cli_042_the_write_of_an_export_without_replace_refuses_a_file_that_is_there_in_one_step() {
+        let d = test_dir::TestDir::new("write-file-as");
+        let file = d.join("out").join("a.pdf");
+        write_file_as(&d, &file, b"one", false).unwrap();
+        let e = write_file_as(&d, &file, b"two", false).unwrap_err();
+        assert!(e.contains("is there already") && e.contains("--replace"), "{e}");
+        assert_eq!(crate::fsutil::read(&file).unwrap(), b"one");
+        write_file_as(&d, &file, b"three", true).unwrap();
+        assert_eq!(crate::fsutil::read(&file).unwrap(), b"three");
     }
 }

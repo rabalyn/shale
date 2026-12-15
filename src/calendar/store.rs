@@ -126,6 +126,69 @@ fn local_read(file: &std::path::Path) -> Result<Vec<Event>, String> {
     }
 }
 
+/// [`local_read`] for a read that is followed by a write: a file with more events than Shale reads (SEC-059) is an error, so the next
+/// save never drops the events above the limit (CAL-053).
+fn local_read_all(file: &std::path::Path) -> Result<Vec<Event>, String> {
+    match ics::read_file(file) {
+        Ok(text) => {
+            let events = ics::parse_ics(&text);
+            let in_file = text.lines().filter(|l| l.trim().eq_ignore_ascii_case("BEGIN:VEVENT")).count();
+            if events.len() >= ics::MAX_ICS_EVENTS && in_file > events.len() {
+                return Err(format!("{} holds more events than Shale reads ({}), so it is not changed", file.display(), ics::MAX_ICS_EVENTS));
+            }
+            Ok(events)
+        }
+        Err(_) if !file.exists() => Ok(vec![]),
+        Err(e) => Err(format!("could not read {}: {e}", file.display())),
+    }
+}
+
+/// The one lock of a calendar file (CAL-053): a change reads the file, changes the events and writes it back, and each one runs on a thread of its own, so two
+/// at a time would lose one of them.
+fn file_lock(file: &std::path::Path) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<Vec<(PathBuf, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
+    let key = crate::fsutil::plain_path(file.to_path_buf());
+    let mut all = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, lock)) = all.iter().find(|(k, _)| *k == key) {
+        return lock.clone();
+    }
+    let lock = Arc::new(Mutex::new(()));
+    all.push((key, lock.clone()));
+    lock
+}
+
+/// Whether a calendar file lies in the vault, which the sync and the window's saves share the tree lock of (SYNC-013).
+fn in_vault(file: &std::path::Path, vault: Option<&std::path::Path>) -> bool {
+    let Some(v) = vault else { return false };
+    let plain = crate::fsutil::plain_path(file.to_path_buf());
+    plain.starts_with(v) || plain.starts_with(crate::known_vaults::canonical(v))
+}
+
+/// Change the events of a local calendar file under its locks (CAL-053): the vault's tree lock when the file is in the vault, then the file's own. `change` gets the events
+/// as the file holds them now and says what to write (None: nothing). The file is read again under the lock, so a change that another program or a sync made since the
+/// window loaded it is seen by `change`, which refuses or keeps a copy.
+fn local_update(
+    file: &std::path::Path,
+    vault: Option<&std::path::Path>,
+    tree: Option<&crate::git::TreeLock>,
+    name: &str,
+    change: impl FnOnce(Vec<Event>) -> Result<Option<Vec<Event>>, String>,
+) -> Result<(), String> {
+    let _tree = match tree.filter(|_| in_vault(file, vault)) {
+        Some(t) => Some(t.hold_for(Duration::from_secs(30)).ok_or("the sync is still changing files in the vault; try again in a moment")?),
+        None => None,
+    };
+    let lock = file_lock(file);
+    let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
+    match change(local_read_all(file)?)? {
+        Some(events) => local_write(file, vault, name, &events),
+        None => Ok(()),
+    }
+}
+
+/// What a person is told when an event in a local calendar file is not the one that was loaded (CAL-053).
+pub(crate) const CHANGED_IN_FILE: &str = "the event was changed in the calendar file meanwhile; refresh the calendar and try again";
+
 /// The base of the link check of a calendar file: the vault root when the file lies in the vault (a
 /// linked folder of the vault is refused too), else the file's folder. The path is compared as
 /// written, never resolved: a resolved path would leave the vault through the very link to refuse.
@@ -288,6 +351,8 @@ pub struct CalendarStore {
     /// the root of the open vault (set by the app): a local calendar file inside it is written with
     /// the vault as the base of the link check (SEC-056)
     pub vault_root: Option<PathBuf>,
+    /// The vault's tree lock (SYNC-013), which a write to a calendar file in the vault holds; set by the app with `vault_root`.
+    pub tree: Option<crate::git::TreeLock>,
     /// the ranges asked for since the last change of the events (PERF-005)
     ranges: Mutex<RangeCache>,
     /// the moves and resizes that can be undone, the last one at the end (CAL-040)
@@ -350,6 +415,7 @@ impl CalendarStore {
             trash_dir: local_dir.join(".calendar-trash"),
             local_dir,
             vault_root: None,
+            tree: None,
             ranges: Default::default(),
             undo: vec![],
             pending: vec![],
@@ -614,15 +680,6 @@ impl CalendarStore {
         CalendarSource { id, name: if name.trim().is_empty() { "My calendar".into() } else { name.trim().into() }, color, enabled: true, sync_minutes: DEFAULT_SYNC_MINUTES, kind: SourceKind::Local { file } }
     }
 
-    fn write_local(&mut self, id: &str, events: Vec<Event>) -> Result<(), String> {
-        let Some(s) = self.sources.iter().find(|s| s.id == id) else { return Err("no such calendar".into()) };
-        let SourceKind::Local { file } = &s.kind else { return Err("only local calendars can be edited here".into()) };
-        local_write(file, self.vault_root.as_deref(), &s.name, &events)?;
-        self.events.insert(id.to_string(), events);
-        self.generation += 1;
-        Ok(())
-    }
-
     /// Every loaded part (master and changed dates) of the event with this uid.
     fn series(&self, source_id: &str, uid: &str) -> Vec<Event> {
         self.events.get(source_id).into_iter().flatten().filter(|x| x.uid == uid).cloned().collect()
@@ -631,7 +688,7 @@ impl CalendarStore {
     /// The backend of a calendar (EXT-195): made on the window's thread, used on a job's. An error says in words why the calendar cannot be reached now.
     fn backend_of(&self, s: &CalendarSource) -> Result<Target, String> {
         Ok(match &s.kind {
-            SourceKind::Local { file } => Arc::new(backend::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone() }),
+            SourceKind::Local { file } => Arc::new(backend::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone(), tree: self.tree.clone() }),
             SourceKind::Caldav { .. } => return Err(self.unavailable(&s.id).map_or_else(|| tr("calendar-caldav-not-moved"), |u| u.note)),
             SourceKind::Addon { addon, account, collection } => backend::of_addon(self.link.as_ref(), addon, account, collection)?,
         })
@@ -696,6 +753,32 @@ impl CalendarStore {
         Ok(self.busy.spawn_cancellable(key, label, move |cancel| backend::offered(&mut *call, cancel), || {}))
     }
 
+    /// The parts a save of `event` writes: the event first, then the rest of its series (CAL-038). `original`: the calendar and the event as it was before, when it is an
+    /// edit; `in_place`: it stays in its calendar (a moved or new event is written without the address and version of the old place).
+    pub(super) fn parts_to_write(&self, event: &Event, original: Option<&(String, Event)>, in_place: bool) -> Vec<Event> {
+        // the rest of a repeating event's series travels with it
+        let mut parts = vec![event.clone()];
+        if let Some((sid, _)) = original {
+            parts.extend(self.events.get(sid).into_iter().flatten().filter(|x| x.uid == event.uid && x.recurrence_id != event.recurrence_id).cloned());
+        }
+        // the series starts at another time now: its changed single dates stay with the dates they replace
+        if let (None, Some((_, old))) = (event.recurrence_id, original) {
+            let delta = old.wall_delta(&event);
+            if old.rrule.is_some() && delta != 0 {
+                for p in parts.iter_mut().skip(1) {
+                    p.recurrence_id = p.recurrence_id.map(|r| old.shift(r, delta));
+                }
+            }
+        }
+        if !in_place {
+            for p in &mut parts {
+                p.href = None;
+                p.etag = None;
+            }
+        }
+        parts
+    }
+
     /// Save an event in the background.
     /// - new event (`original` None): created in `target_id`;
     /// - edited in the same calendar: replaced there;
@@ -716,26 +799,7 @@ impl CalendarStore {
             _ => None,
         };
         let in_place = original.is_some() && moved_from.is_none();
-        // the rest of a repeating event's series travels with it
-        let mut parts = vec![event.clone()];
-        if let Some((sid, _)) = &original {
-            parts.extend(self.events.get(sid).into_iter().flatten().filter(|x| x.uid == event.uid && x.recurrence_id != event.recurrence_id).cloned());
-        }
-        // the series starts at another time now: its changed single dates stay with the dates they replace
-        if let (None, Some((_, old))) = (event.recurrence_id, &original) {
-            let delta = old.wall_delta(&event);
-            if old.rrule.is_some() && delta != 0 {
-                for p in parts.iter_mut().skip(1) {
-                    p.recurrence_id = p.recurrence_id.map(|r| old.shift(r, delta));
-                }
-            }
-        }
-        if !in_place {
-            for p in &mut parts {
-                p.href = None;
-                p.etag = None;
-            }
-        }
+        let parts = self.parts_to_write(&event, original.as_ref(), in_place);
         let (fixes, fix_source, uid) = (self.fixes.clone(), target_id.to_string(), event.uid.clone());
         let before = self.series(target_id, &event.uid);
         let old_series = original.as_ref().map(|(sid, old)| self.series(sid, &old.uid)).unwrap_or_default();
@@ -829,13 +893,23 @@ impl CalendarStore {
         self.events.get(source_id).and_then(|v| v.iter().find(|e| e.uid == uid && e.recurrence_id.is_none()).or_else(|| v.iter().find(|e| e.uid == uid))).cloned()
     }
 
-    /// Fill a local calendar with sample events around today.
+    /// Fill a local calendar with sample events around today. The file is read again first: when it is not what was loaded (another program changed
+    /// it), nothing is written (CAL-053).
     pub fn fill_sample(&mut self, id: &str) -> Result<usize, String> {
-        let mut evs = self.events.get(id).cloned().unwrap_or_default();
+        let Some(s) = self.sources.iter().find(|s| s.id == id) else { return Err("no such calendar".into()) };
+        let SourceKind::Local { file } = &s.kind else { return Err("only local calendars can be edited here".into()) };
+        let loaded = reschedule::content(self.events.get(id).map(Vec::as_slice).unwrap_or_default());
         let sample = sample_events(t::today());
         let n = sample.len();
-        evs.extend(sample);
-        self.write_local(id, evs)?;
+        let tree = self.tree.clone();
+        local_update(file, self.vault_root.as_deref(), tree.as_ref(), &s.name, |mut now| {
+            if reschedule::content(&now) != loaded {
+                return Err(CHANGED_IN_FILE.to_string());
+            }
+            now.extend(sample);
+            Ok(Some(now))
+        })?;
+        self.reload_local();
         Ok(n)
     }
 }
@@ -1223,5 +1297,129 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(outside.join("t.ics"), &linked).unwrap();
         assert!(local_write(&linked, Some(&vault), "Home", &[]).is_err());
         assert_eq!(std::fs::read_to_string(outside.join("t.ics")).unwrap(), "outside");
+    }
+
+    /// A store with one local calendar "Home" that holds the events `uids` (one hour each, from `start`), loaded.
+    fn home_with(tag: &str, uids: &[&str]) -> (CalendarStore, CalendarSource, PathBuf, test_dir::TestDir) {
+        let dir = tmp(tag);
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+        let src = store.new_local_source("Home", &[]);
+        let file = file_of(&src).unwrap().to_path_buf();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let events: Vec<Event> = uids.iter().enumerate().map(|(i, u)| Event { uid: (*u).into(), summary: format!("Event {u}"), start: 1_800_000_000 + i as i64 * 7200, end: 1_800_003_600 + i as i64 * 7200, ..Default::default() }).collect();
+        crate::fsutil::write_atomic(&file, ics::to_ics("Home", &events).as_bytes()).unwrap();
+        store.set_sources(vec![src.clone()]);
+        (store, src, file, dir)
+    }
+
+    // spec: CAL-053
+    #[test]
+    fn cal_053_an_event_that_another_program_changed_since_it_was_loaded_is_not_replaced_by_a_save_or_a_delete() {
+        let (store, src, file, _dir) = home_with("c53-changed", &["a", "b"]);
+        let loaded = store.find(&src.id, "a").unwrap();
+        // another program changes it after the window loaded the calendar
+        let text = std::fs::read_to_string(&file).unwrap().replace("SUMMARY:Event a", "SUMMARY:Theirs");
+        crate::fsutil::write_atomic(&file, text.as_bytes()).unwrap();
+        let theirs = std::fs::read(&file).unwrap();
+        // the line that undoes the fix: let `Local::write` replace the events of the UID without comparing them with `before`
+        let edited = Event { summary: "Mine".into(), ..loaded.clone() };
+        let err = wait(&store.save_event(&src.id, edited, Some((src.id.clone(), loaded.clone())), None).unwrap()).unwrap_err();
+        assert!(err.contains("changed in the calendar file meanwhile"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "their change is still in the file");
+        let err = wait(&store.delete_event(&src.id, loaded, None).unwrap()).unwrap_err();
+        assert!(err.contains("changed in the calendar file meanwhile"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs);
+    }
+
+    // spec: CAL-053
+    #[test]
+    fn cal_053_an_event_moved_into_a_calendar_that_has_its_uid_is_refused_and_both_stay() {
+        let (mut store, home, home_file, dir) = home_with("c53-taken", &["x"]);
+        let mut work = store.new_local_source("Work", std::slice::from_ref(&home));
+        work.id = "work".into();
+        let work_file = dir.join("work.ics");
+        work.kind = SourceKind::Local { file: work_file.clone() };
+        let theirs = Event { uid: "x".into(), summary: "Already here".into(), start: 1_800_100_000, end: 1_800_103_600, ..Default::default() };
+        crate::fsutil::write_atomic(&work_file, ics::to_ics("Work", &[theirs]).as_bytes()).unwrap();
+        store.set_sources(vec![home.clone(), work.clone()]);
+        let (home_before, work_before) = (std::fs::read(&home_file).unwrap(), std::fs::read(&work_file).unwrap());
+        let moving = store.find(&home.id, "x").unwrap();
+        let err = wait(&store.save_event(&work.id, moving.clone(), Some((home.id.clone(), moving)), None).unwrap()).unwrap_err();
+        assert!(err.contains("same ID already exists"), "{err}");
+        assert_eq!((std::fs::read(&home_file).unwrap(), std::fs::read(&work_file).unwrap()), (home_before, work_before), "nothing was replaced or removed");
+    }
+
+    // spec: CAL-053
+    #[test]
+    fn cal_053_edits_that_run_at_the_same_time_on_one_file_all_stay() {
+        use super::backend::CalendarBackend as _;
+        let (store, src, file, _dir) = home_with("c53-lock", &["seed"]);
+        let backend = |n: usize| {
+            let (target, _) = store.target(&src.id).unwrap();
+            let e = Event { uid: format!("new-{n}"), summary: format!("New {n}"), start: 1_800_200_000 + n as i64 * 3600, end: 1_800_203_600 + n as i64 * 3600, ..Default::default() };
+            std::thread::spawn(move || target.write(&[e], false, &[]))
+        };
+        let threads: Vec<_> = (0..16).map(backend).collect();
+        for t in threads {
+            t.join().unwrap().unwrap();
+        }
+        let uids: HashSet<String> = ics::parse_ics(&std::fs::read_to_string(&file).unwrap()).into_iter().map(|e| e.uid).collect();
+        assert_eq!(uids.len(), 17, "{uids:?}");
+    }
+
+    // spec: CAL-053
+    #[test]
+    fn cal_053_a_file_in_the_vault_is_written_under_the_vaults_tree_lock_and_one_outside_is_not() {
+        let vault = tmp("c53-vault");
+        let inside = vault.join("cal").join("a.ics");
+        let outside = tmp("c53-outside").join("b.ics");
+        assert!(in_vault(&inside, Some(&*vault)));
+        assert!(!in_vault(&outside, Some(&*vault)));
+        assert!(!in_vault(&inside, None));
+        // a write waits for the lock and goes on when the sync lets go
+        let tree = crate::git::TreeLock::default();
+        let held = tree.try_hold().unwrap();
+        let (file, root, t2) = (inside.clone(), vault.to_path_buf(), tree.clone());
+        let writer = std::thread::spawn(move || local_update(&file, Some(&root), Some(&t2), "A", |_| Ok(Some(vec![]))));
+        drop(held);
+        writer.join().unwrap().unwrap();
+        assert!(inside.exists());
+        assert!(tree.try_hold().is_some(), "the lock is given back");
+    }
+
+    // spec: CAL-053
+    #[test]
+    fn cal_053_a_file_with_more_events_than_shale_reads_is_not_saved_over() {
+        let dir = tmp("c53-limit");
+        let file = dir.join("big.ics");
+        let mut text = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n");
+        for n in 0..ics::MAX_ICS_EVENTS + 3 {
+            text.push_str(&format!("BEGIN:VEVENT\r\nUID:u{n}\r\nDTSTART:20261110T090000Z\r\nDTEND:20261110T100000Z\r\nSUMMARY:E\r\nEND:VEVENT\r\n"));
+        }
+        text.push_str("END:VCALENDAR\r\n");
+        crate::fsutil::write_atomic(&file, text.as_bytes()).unwrap();
+        let err = local_update(&file, None, None, "Big", |mut evs| {
+            evs.push(Event { uid: "more".into(), ..Default::default() });
+            Ok(Some(evs))
+        })
+        .unwrap_err();
+        assert!(err.contains("more events than Shale reads"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), text.as_bytes(), "the events above the limit are still in the file");
+    }
+
+    // spec: CAL-053
+    #[test]
+    fn cal_053_the_sample_events_are_not_written_over_a_file_that_another_program_changed() {
+        let (mut store, src, file, _dir) = home_with("c53-sample", &["a"]);
+        let text = std::fs::read_to_string(&file).unwrap().replace("SUMMARY:Event a", "SUMMARY:Theirs");
+        crate::fsutil::write_atomic(&file, text.as_bytes()).unwrap();
+        let theirs = std::fs::read(&file).unwrap();
+        let err = store.fill_sample(&src.id).unwrap_err();
+        assert!(err.contains("changed in the calendar file meanwhile"), "{err}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs);
+        // loaded again, the samples are added to what the file holds
+        store.reload_local();
+        assert!(store.fill_sample(&src.id).unwrap() > 10);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("SUMMARY:Theirs"));
     }
 }

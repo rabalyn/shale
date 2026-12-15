@@ -247,6 +247,8 @@ pub(crate) fn clamp_tab_width(width: f32, dialog_width: f32) -> f32 {
 pub struct Asks {
     /// Close Settings (a vault was opened or closed).
     pub close: bool,
+    /// Leave the open vault for the start screen, the way closing it does (saved, waited for, nothing dropped that could not be saved).
+    pub leave: bool,
     pub calendars: bool,
     pub mail: bool,
     pub social: bool,

@@ -135,19 +135,16 @@ fn split_date(title: &str) -> (&str, &str) {
 /// Save `data` as a file called `name` in the vault-relative folder `dir` (made when needed): a
 /// portable name, a taken name gets a number and nothing is overwritten (ADDON-013, DATA-013),
 /// never through a link (SEC-047), never a note (SEC-041). With `replace` (a re-import, ADDON-012) a
-/// file of that name is replaced instead of numbered. The file comes from a server (a mail, a calendar, a
+/// file of that name is replaced instead of numbered, (the caller keeps a copy of what differs in the trash first, [`keep_before_replacing`]). The file comes from a server (a mail, a calendar, a
 /// post), so a type that does not open at once gets the harmless suffix and the file is marked as downloaded
 /// (SEC-091). Returns the vault-relative path.
 pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> io::Result<PathBuf> {
     let abs = root.join(dir);
     crate::vault::write_path(root, &abs)?;
     std::fs::create_dir_all(&abs)?;
-    let clean = crate::media::outside_file_name(&crate::opener::remote_file_name(name));
-    let safe = crate::markdown::link_safe_name(if clean.is_empty() { "file" } else { &clean });
-    // room for a number: the whole name stays within the portable limit
-    let portable = crate::fsutil::portable_name(&safe, crate::fsutil::MADE_NAME_MAX - 8);
-    let portable = if portable.trim().is_empty() { "file".to_string() } else { portable };
+    let portable = portable_of(name);
     if replace {
+        // (what is there and differs went to the trash before the item began, `keep_before_replacing`, #1376)
         crate::fsutil::write_atomic_in(root, &abs.join(&portable), data)?;
         let _ = crate::opener::mark_downloaded(&abs.join(&portable), None);
         return Ok(dir.join(&portable));
@@ -164,6 +161,50 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
         }
     }
     Err(io::Error::other("no free name for the file"))
+}
+
+/// The name a file called `name` is saved under (ADDON-013, DATA-013).
+pub fn portable_of(name: &str) -> String {
+    let clean = crate::media::outside_file_name(&crate::opener::remote_file_name(name));
+    let safe = crate::markdown::link_safe_name(if clean.is_empty() { "file" } else { &clean });
+    // room for a number: the whole name stays within the portable limit
+    let portable = crate::fsutil::portable_name(&safe, crate::fsutil::MADE_NAME_MAX - 8);
+    if portable.trim().is_empty() {
+        "file".to_string()
+    } else {
+        portable
+    }
+}
+
+/// Before a re-import replaces anything of an item (ADDON-012, #1376, ADR-0003): a copy of the note `note` (when `keep_note`) and of **every** file of `files` (name and
+/// bytes as [`save`] gets them, saved in `dir`) that is there and differs goes to the trash. Only when all copies are made does the caller replace anything; the first
+/// failure is the error, and nothing was replaced. A file that cannot be read counts as differing.
+pub fn keep_before_replacing(root: &Path, note: &Path, dir: &Path, files: &[(String, &[u8])]) -> Result<(), String> {
+    let mut copies: Vec<PathBuf> = Vec::new();
+    for (name, data) in files {
+        let rel = dir.join(portable_of(name));
+        match crate::fsutil::read(root.join(&rel)) {
+            Ok(old) if old.as_slice() == *data => {}
+            Ok(_) => copies.push(rel),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} could not be read ({e}), so nothing was replaced", rel_text(&rel))),
+        }
+    }
+    // only "not there" lets the note go without a copy: a note that cannot be looked at is not replaced (#1376)
+    match std::fs::symlink_metadata(root.join(note)) {
+        Ok(_) => copies.push(note.to_path_buf()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("the note could not be looked at ({e}), so nothing was replaced")),
+    }
+    for rel in copies {
+        let what = if rel == note { "the note".to_string() } else { rel_text(&rel) };
+        crate::vault::copy_to_trash(root, &rel).map_err(|e| format!("a copy of {what} could not be kept in the trash ({e}), so nothing was replaced"))?;
+    }
+    Ok(())
+}
+
+fn rel_text(rel: &Path) -> String {
+    crate::vault::rel_to_string(rel)
 }
 
 /// The length in UTF-16 units of the longest name among `names` (the files of one item), what

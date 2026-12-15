@@ -736,6 +736,17 @@ pub(crate) fn abs_checked_in(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     Ok(abs)
 }
 
+/// The `n`-th name of an export `file`: the name itself for 1, `name (2).ext`, `name (3).ext` … next to it after (DATA-016). The caller writes each with
+/// [`write_export_new`] and takes the next number when the name is taken, so an export never replaces a file it was not asked to.
+pub fn numbered_export_path(file: &Path, n: u32) -> PathBuf {
+    if n <= 1 {
+        return file.to_path_buf();
+    }
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    file.with_file_name(format!("{stem} ({n}){ext}"))
+}
+
 /// Write the bytes of an export to `file`, with its folders, all or nothing. `file` is where the person
 /// said (the default is `<vault>/exports/<name>`): inside the vault at `root` no link in its path is
 /// followed (an error, nothing is made or written behind it, SEC-047); outside the vault it is the person's
@@ -753,6 +764,22 @@ pub fn write_export(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
     } else {
         fsutil::write_atomic_follow(file, bytes)
     }
+}
+
+/// [`write_export`] that never replaces: the file is created (`AlreadyExists` when something, also a link, is there already, and nothing is written), with the same
+/// rules for links and folders (DATA-016, #1387). The check and the write are one step.
+pub fn write_export_new(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let inside = !root.as_os_str().is_empty() && file.starts_with(root);
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if inside {
+            write_path(root, dir)?;
+        }
+        fs::create_dir_all(dir).map_err(|e| io::Error::new(e.kind(), format!("Could not create the folder: {e}")))?;
+    }
+    if inside {
+        fsutil::ensure_no_links(root, file)?;
+    }
+    fsutil::create_new(file, bytes)
 }
 
 /// [`Vault::trash`] for a vault folder that is not held as a `Vault` (a background job of the TeX
@@ -781,6 +808,27 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("there are too many files with that name in today's trash"))
+}
+
+/// A copy of the file `rel` as it is now in `.trash/<date>/<path>` (a number is added when the name is taken), the file itself stays: what is kept before a
+/// re-import replaces it (#1376, ADR-0003). An error means no copy was made, and the caller replaces nothing.
+pub fn copy_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
+    VaultPath::new(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", rel.display())))?;
+    let day = Path::new(TRASH_DIR).join(crate::today::today_string());
+    write_path(root, &root.join(&day))?;
+    write_path(root, root.join(rel).parent().unwrap_or(root))?;
+    for n in 1..=1000 {
+        let dest = day.join(numbered(rel, n, false));
+        if let Some(parent) = root.join(&dest).parent() {
+            fs::create_dir_all(parent)?;
+        }
+        match fsutil::copy_new(&root.join(rel), &root.join(&dest)) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+            Ok(()) => return Ok(dest),
         }
     }
     Err(io::Error::other("there are too many files with that name in today's trash"))
@@ -5525,5 +5573,20 @@ mod tests {
         let epoch = v.types_epoch();
         v.trash(Path::new("D.md")).unwrap();
         assert_eq!(v.types_epoch(), epoch, "a deleted note without a type moves nothing");
+    }
+
+    // spec: DATA-016
+    #[test]
+    fn data_016_an_export_name_is_numbered_and_the_write_never_replaces() {
+        let d = test_dir::TestDir::new("free-export-path");
+        let file = d.join("exports").join("Plan.pdf");
+        assert_eq!(numbered_export_path(&file, 1), file);
+        assert_eq!(numbered_export_path(&file, 3), d.join("exports").join("Plan (3).pdf"));
+        assert_eq!(numbered_export_path(&d.join("Plan"), 2), d.join("Plan (2)"));
+        write_export_new(&d, &file, b"one").unwrap();
+        // the write itself refuses: the file is as it was
+        let e = write_export_new(&d, &file, b"two").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fsutil::read(&file).unwrap(), b"one");
     }
 }

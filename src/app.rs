@@ -935,6 +935,11 @@ pub struct ShaleApp {
     /// When the session state was looked at, what was written then, and whether it may have moved since: the window
     /// wakes to look again only then (PERF-021).
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
+    /// How long a save at an exit or a leave waits for the vault's tree lock (30 seconds; a test makes it short).
+    pub(crate) tree_wait: Duration,
+    /// The export that the person was told would replace a file, and pressed Export again for: the note or folder and the file (DATA-016, #1387).
+    /// (the file's size and time when the person was asked: the question is void when the file changed since).
+    pub(crate) export_replace: Option<(PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>)>,
     pub welcome_path: String,
     /// screenshot mode: where the picture goes and whether it was saved
     shot: screenshot::ScreenshotRun,
@@ -1357,6 +1362,8 @@ impl ShaleApp {
             trash_auto: Default::default(),
             rescan: rescan::RescanState::new(),
             state_tick: (Instant::now(), None, false),
+            tree_wait: Duration::from_secs(30),
+            export_replace: None,
             // (the start screen of a screenshot shows no real home folder)
             welcome_path: if opts.view.as_deref() == Some("start") && screenshot.is_some() { "~/Notes".into() } else { default_welcome.to_string_lossy().into_owned() },
             shot: screenshot::ScreenshotRun::new(screenshot),
@@ -1612,6 +1619,26 @@ impl ShaleApp {
     }
 
     /// Save the global config and the open vault's `.shale/` files.
+    /// Where changed vault settings are kept when they could not be saved at an exit (CFG-094): on this device, outside the vault, beside the recovery folder.
+    fn settings_rescue_dir(&self) -> PathBuf {
+        self.recovery.root.with_file_name("pending-settings")
+    }
+
+    /// Save the vault's state and settings where no tick follows (the end of the program, closing the vault, switching to another): the settings wait for the tree lock
+    /// as long as the other saves at exit (30 seconds); when they cannot be saved they are kept for the next start, never dropped (CFG-094).
+    pub(crate) fn save_vault_data_final(&mut self) {
+        if !self.persist_config || self.vdata.root.as_os_str().is_empty() {
+            return;
+        }
+        if let Err(e) = self.vdata.save_state() {
+            self.toast(e);
+        }
+        let dir = self.settings_rescue_dir();
+        if let Err(e) = self.vdata.save_settings_final(&dir, self.tree_wait) {
+            self.toast(e);
+        }
+    }
+
     pub fn save_config(&mut self) {
         // (which tab is open in each pane is saved with the rest)
         self.remember_open_files();
@@ -1700,6 +1727,14 @@ impl ShaleApp {
         self.start_sweep(root);
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);
+        d.tree = crate::vault_state::TreeHandle(Some(self.sync.tree.clone()));
+        // settings that could not be saved at an earlier exit are merged now
+        if self.persist_config {
+            let dir = self.settings_rescue_dir();
+            if let Some(told) = d.take_rescued(&dir) {
+                self.toast(told);
+            }
+        }
         for p in problems {
             self.toast(p);
         }
@@ -1719,6 +1754,13 @@ impl ShaleApp {
         let moved = crate::addons::migrate_xwiki::run_vault(root, &mut d);
         for p in moved.problems {
             self.toast(p);
+        }
+        // (a vault whose settings are still changed here, and not saved, is kept for the next start before it goes)
+        if self.persist_config && self.vdata.settings_dirty() {
+            let dir = self.settings_rescue_dir();
+            if let Err(e) = self.vdata.rescue_settings(&dir) {
+                self.toast(format!("The changed settings of the vault being left could not be kept: {e}"));
+            }
         }
         self.vdata = d;
         // the graph views of the vault: their files are read, and the old keys of the settings become the first view (LINK-047)
@@ -1774,14 +1816,13 @@ impl ShaleApp {
         // the vault being left keeps its open tabs
         self.remember_open_files();
         if self.persist_config {
-            if let Err(e) = tracing::info_span!("flow.vault_open.save_state", peer = "disk").in_scope(|| self.vdata.save()) {
-                self.toast(e);
-            }
+            tracing::info_span!("flow.vault_open.save_state", peer = "disk").in_scope(|| self.save_vault_data_final());
         }
         // nothing of the vault being left stays (VAULT-037)
         self.drop_vault_state();
         self.load_vault_data(&v.root);
         self.calendar.vault_root = Some(v.root.clone());
+        self.calendar.tree = Some(self.sync.tree.clone());
         self.vault = Some(v);
         if known {
             // a folder that is new to the list and lies in or around another vault: warned once (VAULT-039)
@@ -2161,7 +2202,8 @@ impl ShaleApp {
 
     /// The session state is written when something in it changed, looked at every 5 seconds: the
     /// cursor and scroll of a note change all the time and are not written at every frame (NAV-041).
-    /// A failed write is not told here (it is, at the next save of the config).
+    /// A failed write of the state is not told here (it is, at the next save of the config); the settings are written only when one was
+    /// changed here (CFG-094), and what stops that is told once.
     ///
     /// The window wakes for it only when it has reason to think the state moved (PERF-021): a frame
     /// came between two looks, or the last look found a change or was a frame with input.
@@ -2177,10 +2219,24 @@ impl ShaleApp {
         self.remember_open_files();
         let changed = self.state_tick.1.as_ref() != Some(&self.vdata.state);
         if changed {
-            let _ = self.vdata.save();
+            let _ = self.vdata.save_state();
             self.state_tick.1 = Some(self.vdata.state.clone());
         }
-        self.state_tick.2 = changed || ctx.input(|i| !i.events.is_empty());
+        // the settings are written only when one was changed here, merged with what the file holds now (CFG-094); while a sync holds
+        // the vault the change stays in memory and the next look tries again
+        let mut waiting = false;
+        match self.vdata.save_settings_unless_busy(&self.sync.tree) {
+            Ok(crate::vault_state::SettingsSave::Busy) => waiting = true,
+            Ok(_) => {}
+            Err(e) => {
+                waiting = true;
+                self.toast(e);
+            }
+        }
+        for notice in std::mem::take(&mut self.vdata.notices) {
+            self.toast(notice);
+        }
+        self.state_tick.2 = changed || waiting || ctx.input(|i| !i.events.is_empty());
     }
 
     pub fn current_path(&self) -> Option<PathBuf> {
@@ -3606,14 +3662,57 @@ impl ShaleApp {
         self.save_file(path, bytes, "PDF")
     }
 
-    /// Save the bytes of an export (`what`: "PDF") at `path`, made with its folder when it is not there yet; the vault is scanned again.
+    /// An export does not replace a file that is there without asking (DATA-016, #1387): `exports/Plan.pdf` is the default name of every note called Plan. The first
+    /// press of Export on a file that exists says so and starts nothing; the second one, for the same note or folder and the same file, replaces it.
+    pub(crate) fn confirm_replace(&mut self, rel: &Path, path: &str) -> Result<(), String> {
+        let out = PathBuf::from(crate::layout::shellexpand(path));
+        if out.as_os_str().is_empty() || std::fs::symlink_metadata(&out).is_err() {
+            return Ok(());
+        }
+        let key = (rel.to_path_buf(), out.clone(), export_stamp(&out));
+        if self.export_replace.as_ref() == Some(&key) {
+            return Ok(());
+        }
+        self.export_replace = Some(key);
+        Err(format!("{} is there already. Press Export again to replace it, or choose another name.", out.display()))
+    }
+
+    /// Save the bytes of an export (`what`: "PDF") at `path`, made with its folder when it is not there yet; the vault is scanned again. A file that is there
+    /// and was not asked about (it appeared while the export ran, or the export was started another way) is not replaced: the export is saved under a numbered name
+    /// next to it (DATA-016).
     fn save_file(&mut self, path: &str, bytes: &[u8], what: &str) -> Result<PathBuf, String> {
         let out = PathBuf::from(crate::layout::shellexpand(path));
         if out.as_os_str().is_empty() {
             return Err(format!("Choose where to save the {what}"));
         }
-        // the folder of the vault is checked for links, a place outside it is the person's own (SEC-047)
+        // asked about, and the file is still the one the question was about
+        let asked = self.export_replace.take().is_some_and(|(_, file, stamp)| file == out && stamp == export_stamp(&out));
         let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
+        if !asked {
+            // not asked about: the write itself refuses to replace, and the next number is tried when the name is taken (a file that appeared meanwhile too)
+            let wanted = out.clone();
+            let mut written: Result<PathBuf, String> = Err(format!("no free name next to {}", wanted.display()));
+            for n in 1..1000 {
+                let candidate = crate::vault::numbered_export_path(&wanted, n);
+                match crate::vault::write_export_new(&root, &candidate, bytes) {
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => {
+                        written = Err(format!("Could not save the {what}: {e}"));
+                        break;
+                    }
+                    Ok(()) => {
+                        written = Ok(candidate);
+                        break;
+                    }
+                }
+            }
+            let done = written?;
+            if let Some(v) = self.vault.as_mut() {
+                v.rescan();
+            }
+            return Ok(done);
+        }
+        // the folder of the vault is checked for links, a place outside it is the person's own (SEC-047)
         crate::vault::write_export(&root, &out, bytes).map_err(|e| format!("Could not save the {what}: {e}"))?;
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
@@ -4452,6 +4551,8 @@ impl eframe::App for ShaleApp {
         // the kept throw-away GnuPG home of the signature checks goes with the program (SEC-063)
         self.mail.gnupg.forget_cached_home();
         self.remember_open_files();
+        // every save first: the settings of the vault wait for a sync that holds the tree lock, and are kept for the next start when they cannot be saved (CFG-094)
+        self.save_vault_data_final();
         self.save_config();
         // "Restart now" of an update: the new program starts when everything is saved (UPD-019)
         self.update.start_restart();
@@ -5421,6 +5522,11 @@ pub(crate) mod tests {
     }
 }
 
+/// What an export asked about a file: its time and size, so a "press again" is void when the file changed since (DATA-016).
+fn export_stamp(file: &Path) -> Option<(std::time::SystemTime, u64)> {
+    std::fs::symlink_metadata(file).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+}
+
 #[cfg(test)]
 mod export_tests {
     use super::*;
@@ -5539,6 +5645,48 @@ mod export_tests {
         let out = export_now(&mut app, &mut dialog).unwrap();
         let bytes = std::fs::read(out).unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("/MediaBox [0 0 595.00 842.00]"));
+    }
+
+    // spec: DATA-016
+    #[test]
+    fn data_016_an_export_asks_before_it_replaces_a_file_and_a_late_one_is_saved_under_a_numbered_name() {
+        let (mut app, d) = test_app("replace");
+        let file = d.join("exports").join("Plan.pdf");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"the first Plan, annotated").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        // the first press says so and starts nothing; the second one, for the same note and file, goes on
+        let said = app.confirm_replace(Path::new("Work/Plan.md"), &path).unwrap_err();
+        assert!(said.contains("is there already") && said.contains("Press Export again"), "{said}");
+        // another note with the same name has to be asked about too, and so has the first one again
+        assert!(app.confirm_replace(Path::new("Home/Plan.md"), &path).is_err());
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_ok());
+        // a file that is not there needs no question
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &d.join("exports").join("New.pdf").to_string_lossy()).is_ok());
+        // an export that was not asked about does not replace the file: it is saved beside it
+        app.export_replace = None;
+        // the line that undoes the fix: let `save_file` write to `out` as it is, without `free_export_path`
+        let saved = app.save_file(&path, b"the second Plan", "PDF").unwrap();
+        assert_eq!(saved, d.join("exports").join("Plan (2).pdf"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"the first Plan, annotated");
+        assert_eq!(std::fs::read(&saved).unwrap(), b"the second Plan");
+        // asked about, it replaces
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_ok());
+        assert_eq!(app.save_file(&path, b"the new Plan", "PDF").unwrap(), file);
+        assert_eq!(std::fs::read(&file).unwrap(), b"the new Plan");
+        // the file changed after the question: the answer is void and the export is saved beside it (a number, as the next one is taken already)
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_ok());
+        std::fs::write(&file, b"changed meanwhile by somebody, longer").unwrap();
+        let beside = app.save_file(&path, b"the late Plan", "PDF").unwrap();
+        assert_eq!(beside, d.join("exports").join("Plan (3).pdf"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"changed meanwhile by somebody, longer");
+        // a question that was left open (the dialog closed) does not carry over: the window clears it
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
+        app.export_replace = None;
+        assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err(), "asked again");
     }
 
     // spec: PDF-001

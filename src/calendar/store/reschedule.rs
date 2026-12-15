@@ -23,6 +23,8 @@ pub struct UndoStep {
     pub(super) source: String,
     pub(super) uid: String,
     pub(super) before: Vec<Event>,
+    /// The event as the move leaves it, as [`content`] keys: undone only while it still is this (CAL-040).
+    pub(super) after: Vec<String>,
     /// the title of the event, for the messages and the tooltip
     pub title: String,
 }
@@ -65,8 +67,10 @@ impl CalendarStore {
             (series, ev.clone())
         };
         let title = ev.summary.clone();
-        let job = self.save_event(source_id, event, Some((source_id.to_string(), original)), ctx)?;
-        self.pending.push((job.clone(), Pending::Step(UndoStep { source: source_id.to_string(), uid: ev.uid, before, title })));
+        let original = (source_id.to_string(), original);
+        let after = content(&self.parts_to_write(&event, Some(&original), true));
+        let job = self.save_event(source_id, event, Some(original), ctx)?;
+        self.pending.push((job.clone(), Pending::Step(UndoStep { source: source_id.to_string(), uid: ev.uid, before, after, title })));
         Ok(job)
     }
 
@@ -90,8 +94,10 @@ impl CalendarStore {
     }
 
     /// Undo the last move or resize: the event with all its dates is written as it was before, over
-    /// what is stored now (with the version tag it has now, so a change made by someone else
-    /// meanwhile is refused, CAL-004). Returns the job and the id of the calendar to load again.
+    /// what is stored now, but only while that is still what the move left. When someone else changed
+    /// the event since (a sync loaded their version, or another program changed the file), the undo is
+    /// refused and nothing is written: it would take their change away without a copy (CAL-040). The
+    /// version tag it has now is sent, so a change the window has not seen yet is refused by the server (CAL-004). Returns the job and the id of the calendar to load again.
     pub fn undo_last(&mut self, ctx: Option<eframe::egui::Context>) -> Result<(Job, String), String> {
         let step = self.undo.pop().ok_or("There is nothing to undo")?;
         let started = (|| {
@@ -100,6 +106,9 @@ impl CalendarStore {
                 return Err(format!("“{name}” is read-only, so the move cannot be undone"));
             }
             let now = self.series(&step.source, &step.uid);
+            if content(&now) != step.after {
+                return Err(format!("“{}” was changed since the move (or the calendar has not loaded the move yet), so the move is not undone; refresh the calendar and try again", step.title));
+            }
             // a CalDAV event is one file on the server: what is stored now gives its address and version tag
             let (href, etag) = now.first().map(|e| (e.href.clone(), e.etag.clone())).unwrap_or_default();
             let parts: Vec<Event> = step.before.iter().map(|p| Event { href: href.clone(), etag: etag.clone(), ..p.clone() }).collect();
@@ -128,6 +137,25 @@ impl CalendarStore {
             }
         }
     }
+}
+
+/// What a person sees of the parts of an event, one line each and in a fixed order: what two copies of an event are compared by
+/// (the address, the version tag and the lines a write adds, such as the stamp, are not a change of the event).
+pub(in crate::calendar::store) fn content(parts: &[Event]) -> Vec<String> {
+    let mut v: Vec<String> = parts
+        .iter()
+        .map(|e| {
+            let mut exdates = e.exdates.clone();
+            exdates.sort_unstable();
+            // the people are compared by their words, in any order and case: how a writer spells `Name <address>` is not a change of the event
+            let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            let mut attendees: Vec<String> = e.attendees.iter().map(|a| words(a)).collect();
+            attendees.sort();
+            format!("{:?}", (&e.uid, e.recurrence_id, &e.summary, &e.description, &e.location, &e.url, words(&e.organizer), attendees, &e.status, e.start, e.end, e.all_day, &e.rrule, exdates, &e.categories, e.transparent))
+        })
+        .collect();
+    v.sort();
+    v
 }
 
 /// How far `new` is from `old` on the clock of `ev`.

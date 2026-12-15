@@ -1303,6 +1303,10 @@ impl ShaleApp {
                     },
                 );
                 let done = st.6;
+                if asks.leave && !self.leave_open_vault() && self.pending_leave.is_none() {
+                    // a buffer could not be saved: the vault and the settings stay open (DATA-009)
+                    asks.close = false;
+                }
                 if done || asks.close {
                     keep = false;
                 }
@@ -1486,9 +1490,25 @@ impl ShaleApp {
                     done(self, d, out);
                     keep = false;
                 }
-                Some(Err(e)) => d.error = Some(e),
+                Some(Err(e)) => {
+                    // a failed export does not leave the answer "replace" behind (DATA-016)
+                    self.export_replace = None;
+                    d.error = Some(e);
+                }
                 None => {}
             }
+            // a file that is there is not replaced without asking: the first press says so, the second replaces it (DATA-016)
+            let cancelled = result == crate::pdf::export_dialog::DialogResult::Cancel;
+            let result = match result {
+                crate::pdf::export_dialog::DialogResult::Export => match self.confirm_replace(&d.rel, &d.path) {
+                    Ok(()) => crate::pdf::export_dialog::DialogResult::Export,
+                    Err(e) => {
+                        d.error = Some(e);
+                        crate::pdf::export_dialog::DialogResult::Open
+                    }
+                },
+                other => other,
+            };
             match result {
                 // an export that waited for the font scan starts when it is in, or after a while (PDF-037)
                 crate::pdf::export_dialog::DialogResult::Cancel if d.fonts_wait.is_some() => d.fonts_wait = None,
@@ -1519,6 +1539,10 @@ impl ShaleApp {
             }
             if close_asked {
                 keep = false;
+            }
+            // a cancelled export or a closed dialog does not leave the answer "replace" behind (DATA-016)
+            if cancelled || !keep {
+                self.export_replace = None;
             }
         }
         if let Modal::ExportDocx(d) = &mut modal {

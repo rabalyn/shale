@@ -427,7 +427,7 @@ back with the sync, not at your click.
 
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
-- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when any note of yours, a board or a link in another message names it).
+- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when anything else in your vault uses it: a note that links it by its path, by its short name or by a relative link, a canvas, a drawing, a base or a text file; when in doubt the file stays).
 - The undo steps of that note are dropped, so no **Undo** brings the text back. The copies of the note and of the
   file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
 - **The file history and git history on your computer.** The older versions of the note are rewritten without the

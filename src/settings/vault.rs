@@ -61,8 +61,10 @@ impl ShaleApp {
         });
         crate::theme::section_break(ui);
         if anchor(ui, "vault.close", |ui| ui.button("Close this vault (back to the start screen)").clicked()) {
-            // the settings close only when the vault did: an edit that could not be saved keeps it open (DATA-009)
-            asks.close = self.close_vault_to_start();
+            // (the window leaves the vault once the page no longer borrows it: `leave_open_vault`; the settings close only when the vault did or waits
+            // for the sync, an edit that could not be saved keeps them open, DATA-009)
+            asks.leave = true;
+            asks.close = true;
         }
         changed |= self.addons_folder_ui(ui);
         crate::theme::section(ui, "Address books");
