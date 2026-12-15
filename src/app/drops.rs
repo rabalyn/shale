@@ -387,11 +387,9 @@ impl ShaleApp {
                     }
                 }
                 let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(v, &d.items, &opts);
-                // the open buffers of the neighbours show the line that was written
+                // the open buffers of the neighbours show the line that was written, unless they hold unsaved edits (#1372)
                 for c in &touched {
-                    if let (Some(doc), Some(n)) = (self.notes.get_mut(c), v.notes.get(c)) {
-                        doc.reload(n.text.clone(), n.unreadable.clone());
-                    }
+                    self.reload_buffer(c);
                 }
                 if made.is_empty() && files.is_empty() && linked.is_empty() && reused.is_empty() {
                     d.error = Some(if errors.is_empty() { "Nothing was imported.".into() } else { errors.join("\n") });

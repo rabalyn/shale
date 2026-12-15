@@ -5,6 +5,7 @@
 //! list as the enum. What belongs to one kind only (a drawing's `rel`, the scenes, the undo files, the folds, the reload of a note) stays where it is.
 
 use super::ShaleApp;
+use crate::drawing::DrawingDoc;
 use crate::vault::rel_to_string;
 use std::path::{Path, PathBuf};
 
@@ -83,6 +84,50 @@ impl ShaleApp {
                 self.save_buffer(*kind, &rel);
             }
         }
+    }
+
+    /// The file at `rel` was changed on disk by Shale itself (the links in it were rewritten by a rename, a move, an import or "Fix link"): every open
+    /// buffer of it takes the file as it is now, except one with unsaved edits. That one keeps its text and its old base, so that its next save finds the
+    /// file changed and writes the edits to a conflict copy, and the file stays as Shale wrote it (#1372, DATA-003, DATA-009). One `match` without a `_` arm.
+    pub(crate) fn reload_buffer(&mut self, rel: &Path) {
+        for kind in BufferKind::ALL {
+            match kind {
+                BufferKind::Note => {
+                    if let (Some(doc), Some(n)) = (self.notes.get_mut(rel), self.vault.as_ref().and_then(|v| v.notes.get(rel))) {
+                        doc.reload_clean(n.text.clone(), n.unreadable.clone());
+                    }
+                }
+                BufferKind::Drawing => {
+                    self.reload_drawing_unless_dirty(rel);
+                }
+                BufferKind::Text => {
+                    if let (Some(tab), Some(v)) = (self.text_tabs.get_mut(rel), self.vault.as_ref()) {
+                        tab.take_disk(&v.abs(rel));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Take the open drawing `rel` from disk again, unless it has unsaved edits: then nothing changes and the answer is false.
+    pub(crate) fn reload_drawing_unless_dirty(&mut self, rel: &Path) -> bool {
+        if self.drawings.get(rel).is_none_or(|d| d.dirty) {
+            return false;
+        }
+        self.reload_drawing_dropping_edits(rel);
+        true
+    }
+
+    /// The open drawing `rel` as it is on disk, its unsaved edits dropped: only for a caller that has put them somewhere else (a copy that was written,
+    /// the answer "Cancel" to the question of a shared drawing). A file that cannot be read gives an unreadable drawing, never an empty one.
+    pub(crate) fn reload_drawing_dropping_edits(&mut self, rel: &Path) {
+        let Some(v) = self.vault.as_ref() else { return };
+        let doc = match crate::fsutil::read_to_string(v.abs(rel)) {
+            Ok(t) => DrawingDoc::new(rel.to_path_buf(), &t),
+            Err(e) => DrawingDoc::unreadable(rel.to_path_buf(), &e.to_string()),
+        };
+        self.scenes.put(rel, doc.scene.clone());
+        self.drawings.insert(rel.to_path_buf(), doc);
     }
 
     /// Drop the buffers at or below `rel`: the file or the folder went to the trash.

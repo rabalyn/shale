@@ -1,6 +1,7 @@
 //! Saving the text files that are open for editing (EDIT-315): the same safe write, conflict rule, autosave timing and
 //! exit rescue as a note, and none of a note's own steps (no front matter, no stamps, no rules). What is written is the buffer.
 
+use crate::app::history::Original;
 use crate::app::{conflict_message, ShaleApp};
 use crate::vault::{rel_to_string, Saved};
 use std::path::{Path, PathBuf};
@@ -57,8 +58,9 @@ impl ShaleApp {
             }
         };
         if let Some(abs) = reload {
+            // the conflict copy holds the edits (it was written before the save answered): the buffer takes the other version
             if let Some(tab) = self.text_tabs.get_mut(rel) {
-                tab.take_disk(&abs);
+                tab.take_disk_dropping_edits(&abs);
             }
         }
         if snapshot {
@@ -73,30 +75,45 @@ impl ShaleApp {
     }
 
     /// The first write of a text file: what is on disk now is its first version, kept before it is written over (EDIT-315, SYNC-034). It goes into
-    /// the history; when the history cannot hold it (busy, an error) the bytes go to the trash instead, and when that fails too the person is told and
-    /// the save goes on: what was typed is never held back. Settled once, so that it does not come back at every autosave.
+    /// the history; when the history cannot hold it (busy, an error, or it leaves the file out, #1403) the bytes go to the trash instead, and when that
+    /// fails too the person is told and the save goes on: what was typed is never held back. Settled once, so that it does not come back at every autosave.
     fn keep_original_of(&mut self, rel: &Path) {
         if !self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty && !d.original_kept) {
             return;
         }
-        if !self.history_keep_original(rel) {
-            self.keep_original_in_trash(rel);
+        if let Err(why) = self.keep_original(rel, true) {
+            self.toast(format!("{why}; it is saved all the same"));
         }
         if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()) {
             doc.original_kept = true;
         }
     }
 
-    /// The file on disk, before the first save writes over it, into the vault's trash (the history could not keep it).
-    fn keep_original_in_trash(&mut self, rel: &Path) {
-        let Some(v) = self.vault.as_ref() else { return };
-        let Ok(bytes) = crate::fsutil::read(v.abs(rel)) else { return };
+    /// Keep the file on disk as it is before Shale writes over it, the caller holding the tree lock: in the history when that holds these very bytes, else in
+    /// the vault's trash (and the person is told). `trash_when_failed`: the trash also takes it when the history was busy or failed (the first save); without it
+    /// that is an error (a restore, which replaces nothing when it cannot keep the file). `Err` says in words why it is kept nowhere, with no full stop; a file
+    /// that is not on disk has nothing to keep.
+    pub(crate) fn keep_original(&mut self, rel: &Path, trash_when_failed: bool) -> Result<(), String> {
         let name = rel_to_string(rel);
-        let told = match v.trash_bytes(rel, "original", &bytes) {
-            Ok(kept) => format!("The history could not keep “{name}” as it was, so the file is in the trash as “{}”", rel_to_string(&kept)),
-            Err(e) => format!("“{name}” as it was could not be kept in the history or in the trash ({e}); it is saved all the same"),
+        let why = match self.history_keep_original(rel) {
+            Original::Kept => return Ok(()),
+            Original::Failed if !trash_when_failed => return Err(format!("“{name}” could not be kept in the history as it is now")),
+            Original::Failed => "The history could not keep",
+            Original::NotHeld => "The history does not keep",
         };
-        self.toast(told);
+        let Some(v) = self.vault.as_ref() else { return Ok(()) };
+        let bytes = match crate::fsutil::read(v.abs(rel)) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("“{name}” as it was could not be kept in the history or in the trash ({e})")),
+        };
+        match v.trash_bytes(rel, "original", &bytes) {
+            Ok(kept) => {
+                self.toast(format!("{why} “{name}” as it was, so the file is in the trash as “{}”", rel_to_string(&kept)));
+                Ok(())
+            }
+            Err(e) => Err(format!("“{name}” as it was could not be kept in the history or in the trash ({e})")),
+        }
     }
 
     /// Autosave: the text files whose edit has rested for `wait` are saved.
