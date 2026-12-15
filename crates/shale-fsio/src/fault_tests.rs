@@ -255,7 +255,7 @@ fn can_exchange(d: &Path) -> bool {
     ok
 }
 
-// spec: DATA-003, DATA-016
+// spec: DATA-003, DATA-017, DATA-016
 #[test]
 fn data_003_a_file_that_is_changed_before_the_exchange_stays_and_the_new_text_is_not_written_over_it() {
     let d = quiet_dir("replace-race");
@@ -271,7 +271,7 @@ fn data_003_a_file_that_is_changed_before_the_exchange_stays_and_the_new_text_is
     assert_eq!(names(&d), vec![TARGET], "nothing of ours is left behind");
 }
 
-// spec: DATA-003, DATA-016
+// spec: DATA-003, DATA-017, DATA-016
 #[test]
 fn data_003_the_plain_way_without_an_exchange_still_notices_a_change_it_can_see() {
     let d = quiet_dir("replace-noexchange");
@@ -289,7 +289,7 @@ fn data_003_the_plain_way_without_an_exchange_still_notices_a_change_it_can_see(
     assert_eq!(names(&d), vec![TARGET]);
 }
 
-// spec: DATA-003, DATA-016
+// spec: DATA-003, DATA-017, DATA-016
 #[test]
 fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
     let d = quiet_dir("replace-appears");
@@ -302,7 +302,7 @@ fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
     assert_eq!(names(&d), vec![TARGET]);
 }
 
-// spec: DATA-003, DATA-016
+// spec: DATA-003, DATA-017, DATA-016
 #[test]
 fn data_003_a_file_deleted_meanwhile_is_written_again() {
     let d = quiet_dir("replace-deleted");
@@ -316,7 +316,7 @@ fn data_003_a_file_deleted_meanwhile_is_written_again() {
     assert_eq!(names(&d), vec![TARGET]);
 }
 
-// spec: DATA-003, DATA-016
+// spec: DATA-003, DATA-017, DATA-016
 #[test]
 fn data_003_a_crash_between_the_exchange_and_the_look_keeps_the_swapped_out_file_where_no_sweep_deletes_it() {
     let d = quiet_dir("replace-crash");
@@ -337,7 +337,7 @@ fn data_003_a_crash_between_the_exchange_and_the_look_keeps_the_swapped_out_file
     assert_eq!(fs::read(d.join(&kept[0])).unwrap(), OLD, "what was swapped out is whole");
 }
 
-// spec: DATA-003, DATA-016
+// spec: DATA-003, DATA-017, DATA-016
 #[test]
 fn data_003_a_failure_to_look_at_the_swapped_out_file_puts_it_back() {
     let d = quiet_dir("replace-noverify");

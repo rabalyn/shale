@@ -938,12 +938,14 @@ impl ChatState {
 
     /// Write the file where the person chose: the one place decrypted content reaches a disk, by their own choice. Nothing goes to the server.
     /// The file the person picked may be one that exists: it is replaced in one step (DATA-004, CHAT-402), so a write that fails halfway
-    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. A link at the place is an error and is
-    /// never written through (the place may be inside a vault, SEC-047); a file that exists keeps its permissions, a new one gets the usual
+    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. A link at the place is followed, like the export
+    /// of a note to a place outside the vault (`vault::write_export`, #1398): the person picked that very file, and a link they keep there (a
+    /// dotfile manager, a synced folder) is theirs. (The window does not tell this state where the open vault is, so a place inside a vault
+    /// is treated the same; the refusal of SEC-047 for it needs the vault's root passed in, which is open.) A file that exists keeps its permissions, a new one gets the usual
     /// default (not owner-only: the person chose where it goes and may share it).
     pub fn complete_save(&mut self, key: &str, dest: &std::path::Path) {
         let Some(bytes) = self.saves.remove(key) else { return };
-        self.messages.push(match crate::fsutil::write_atomic(dest, bytes.as_slice()) {
+        self.messages.push(match crate::fsutil::write_atomic_follow(dest, bytes.as_slice()) {
             Ok(_) => format!("Saved {}", dest.display()),
             Err(e) => format!("Could not save {}: {e}", dest.display()),
         });
@@ -1201,6 +1203,23 @@ mod tests {
         let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
+    }
+
+    // spec: CHAT-402, DATA-004
+    #[cfg(unix)]
+    #[test]
+    fn chat_402_a_link_at_the_place_the_person_chose_is_followed_and_stays_a_link() {
+        let dir = test_dir::TestDir::new("chat-state-save-link");
+        let (mut st, _s) = state_with("ada");
+        let real = dir.join("real.txt");
+        std::fs::write(&real, b"old").unwrap();
+        let link = dir.join("chosen.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &link);
+        assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
+        assert_eq!(std::fs::read(&real).unwrap(), b"new", "the file behind the link is written");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "and the link stays");
     }
 
     // spec: CHAT-402, DATA-004
