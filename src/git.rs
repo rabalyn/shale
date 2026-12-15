@@ -601,6 +601,12 @@ impl TreeLock {
         Some(TreeGuard(self.clone()))
     }
 
+    /// Whether somebody has the lock right now: for work that can wait for a better time. It says nothing about the next moment, so what
+    /// changes files still takes the lock.
+    pub fn is_held(&self) -> bool {
+        self.state().held
+    }
+
     /// Whether the next release calls a wake that was kept.
     #[cfg(test)]
     pub(crate) fn wakes_on_release(&self) -> bool {

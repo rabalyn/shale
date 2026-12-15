@@ -551,6 +551,31 @@ fn thinning_never_runs_beside_a_snapshot_or_a_read_and_a_snapshot_waits_for_it()
     assert_eq!(t.versions("Note.md").len(), 3, "the start, two and three");
 }
 
+// spec: SYNC-070, PERF-027
+#[test]
+fn sync_070_a_thinning_that_found_the_tree_in_use_is_not_tried_again_before_the_tree_is_free() {
+    let mut t = setup("thin-busy", false);
+    t.start();
+    let base = THIN_BASE as u64;
+    let held = t.app.sync.tree.try_hold().expect("the tree is free");
+    t.at(base);
+    t.app.history_tick(&t.ctx);
+    assert!(t.app.history.thin.is_some(), "the first try waits for the tree for a moment");
+    t.settle();
+    assert_eq!(stamp(&t), None, "it found the tree in use");
+    // the time of the next try is long past, and the tree is still held
+    for later in [THIN_RETRY + 1, 600] {
+        t.at(base + later);
+        t.app.history_tick(&t.ctx);
+        assert!(t.app.history.thin.is_none(), "no job that only waits, {later} s later");
+    }
+    drop(held);
+    t.app.history_tick(&t.ctx);
+    assert!(t.app.history.thin.is_some(), "tried with the first frame after the release");
+    t.settle();
+    assert_eq!(stamp(&t), Some((base + 600).to_string()));
+}
+
 // spec: SYNC-069, SYNC-070
 #[test]
 fn a_vault_with_its_own_git_is_never_thinned_by_the_window() {
