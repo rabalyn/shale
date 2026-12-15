@@ -1649,7 +1649,11 @@ impl ShaleApp {
         let synced = !crate::git::detect::detect_real(root).is_empty();
         let mut problems: Vec<String> = crate::device_local::place(root, synced, &crate::device_local::default_base()).into_iter().collect();
         let sweep_root = root.to_path_buf();
-        crate::jobs::run(move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now()), |_| {});
+        crate::jobs::run(move || crate::device_local::sweep(&sweep_root, std::time::SystemTime::now()), |swept| {
+            if let Ok(swept) = swept {
+                crate::device_local::tell(swept.told);
+            }
+        });
         let (mut d, load_problems) = tracing::info_span!("flow.vault_open.load_state", peer = "disk").in_scope(|| crate::vault_state::VaultData::load(root));
         problems.extend(load_problems);
         for p in problems {
@@ -4489,6 +4493,13 @@ impl ShaleApp {
         }
         // secrets the keyring refused to keep (SEC-011)
         for m in crate::secrets::take_notices() {
+            self.toast(m);
+        }
+        // an interrupted save that the sweep of the start settled (DATA-022), and what the file system cannot promise (DATA-025)
+        for m in crate::device_local::take_notices() {
+            self.toast(m);
+        }
+        if let Some(m) = self.vault.as_ref().and_then(|v| crate::device_local::durability_notice(&v.root)) {
             self.toast(m);
         }
         let ctx = ui.ctx().clone();

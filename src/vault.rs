@@ -223,6 +223,29 @@ impl Stamp {
     }
 }
 
+/// Settle the hidden swap files that an interrupted checked save left in the vault `root` (`shale_fsio::stranded_swaps`, DATA-022): one that
+/// holds the same bytes as the file it belongs to is removed, any other is kept as a conflict copy next to that file (its text may be the
+/// person's new text from before the exchange, or the version of another program from after it) and removed, and the answer says for each
+/// what the person is told. Only swap files that are old enough (not one of a save that is running now) are looked at; one that cannot be
+/// settled stays and is tried again at the next start. `now` is the time of the check.
+pub fn settle_stranded_swaps(root: &Path, now: SystemTime) -> Vec<String> {
+    let mut told = Vec::new();
+    for s in shale_fsio::stranded_swaps(root, now, shale_fsio::STRANDED_MIN_AGE) {
+        let Ok(bytes) = fsutil::read(&s.swap) else { continue };
+        if s.target.as_ref().and_then(|t| fsutil::read(t).ok()).is_some_and(|t| t == bytes) {
+            let _ = fs::remove_file(&s.swap);
+            continue;
+        }
+        let place = s.target.clone().unwrap_or_else(|| s.swap.with_file_name(&s.name));
+        let Ok(rel) = place.strip_prefix(root) else { continue };
+        if let Ok(copy) = write_conflict_copy(root, rel, &bytes) {
+            let _ = fs::remove_file(&s.swap);
+            told.push(format!("A save of “{}” was interrupted. The text that was left is kept as “{}”.", rel.display(), copy.display()));
+        }
+    }
+    told
+}
+
 /// The result of [`Vault::save_checked`].
 #[derive(Debug)]
 pub enum Saved {
@@ -2212,22 +2235,25 @@ impl Vault {
         }
         match fsutil::replace_if_unchanged_in(&self.root, abs, disk, bytes)? {
             fsutil::Replaced::Done => Ok(None),
-            fsutil::Replaced::Changed { .. } => {
+            replaced @ (fsutil::Replaced::Changed { .. } | fsutil::Replaced::Swapped { .. }) => {
                 let copy = write_conflict_copy(&self.root, rel, bytes)?;
+                match replaced {
+                    // a third version came out of the exchange, kept in a hidden file: it is a conflict copy too
+                    fsutil::Replaced::Changed { kept: Some(third) } => {
+                        write_conflict_copy(&self.root, rel, &fsutil::read(&third)?)?;
+                        let _ = fs::remove_file(&third);
+                    }
+                    // the exchange could not be undone: our text is at the path and theirs is kept hidden. Put theirs back at the path
+                    // (our text is safe in the copy), so that this is the same conflict as any other (DATA-003)
+                    fsutil::Replaced::Swapped { theirs } => fsutil::rename_replace(&theirs, abs)?,
+                    _ => {}
+                }
                 let theirs = match Self::read_disk(abs)? {
                     Some(b) => decode(&b).ok_or_else(|| "it is not readable text".to_string()),
                     None => Err("it was deleted".to_string()),
                 };
                 self.rescan();
                 Ok(Some(Saved::Conflict { copy, theirs }))
-            }
-            fsutil::Replaced::Swapped { theirs } => {
-                // ours is in place; what another program had written in the same moment is kept as a conflict copy
-                let other = fsutil::read(&theirs)?;
-                write_conflict_copy(&self.root, rel, &other)?;
-                let _ = fs::remove_file(&theirs);
-                self.rescan();
-                Ok(None)
             }
         }
     }
@@ -3754,6 +3780,36 @@ mod tests {
         assert!(fs::read_to_string(d.join(&copy)).unwrap().contains("bbbb"), "mine is in the copy");
         assert_eq!(theirs.unwrap(), "their text");
         assert!(fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".shale-")), "nothing hidden is left");
+    }
+
+    // spec: DATA-022, DATA-021
+    #[test]
+    fn data_022_a_swap_file_that_a_crash_left_is_removed_when_it_equals_the_file_and_else_a_conflict_copy_and_told() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (_v, d) = vault_with("settle-swap", &[("N.md", "aaaa"), ("M.md", "mmmm")]);
+        // a crash right after the exchange: the old text is under the hidden swap name
+        let crash = |name: &str, expect: &[u8], new: &[u8]| {
+            let armed = fault::arm(Step::Verify, 0, Fault::Crash);
+            let r = fsutil::replace_if_unchanged_in(&d, &d.join(name), Some(expect), new);
+            drop(armed);
+            r.is_err()
+        };
+        let hidden = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(shale_fsio::SWAP_PREFIX)).count();
+        if !crash("N.md", b"aaaa", b"bbbb") {
+            return; // this file system has no exchange: there is no such state
+        }
+        assert!(crash("M.md", b"mmmm", b"mmmm"));
+        assert_eq!(hidden(), 2);
+        let later = SystemTime::now() + std::time::Duration::from_secs(3600);
+        let told = settle_stranded_swaps(&d, later);
+        assert_eq!(hidden(), 0, "both settled");
+        // M.md: the swap held the same text as the file, nothing to tell; N.md: the old text is kept as a copy
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("N.md"), "{told:?}");
+        let copies: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(fs::read_to_string(d.join(&copies[0])).unwrap(), "aaaa");
+        assert_eq!(fs::read_to_string(d.join("N.md")).unwrap(), "bbbb");
     }
 
     fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {

@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime};
 static OUTSIDE: Mutex<Option<HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
 
 /// The prefix of the temporary files of a save (NET-001).
-const TMP_PREFIX: &str = ".shale-tmp-";
+const TMP_PREFIX: &str = shale_fsio::TMP_PREFIX;
 /// The part of a Syncthing conflict copy's name between the file's name and its extension.
 const CONFLICT: &str = ".sync-conflict-";
 /// The file in the outside folder that says the files of the vault were moved out.
@@ -117,6 +117,48 @@ pub struct Swept {
     pub conflicts: usize,
     /// files and folders given back their name after a crash in the middle of a rename that only changed the letter case (DATA-013)
     pub renames: usize,
+    /// what the person has to be told: an interrupted save whose text was kept as a conflict copy (DATA-022)
+    pub told: Vec<String>,
+}
+
+/// What the sweep has to tell the person (an interrupted save whose text is kept as a conflict copy), until the window takes it.
+static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keep what the sweep has to tell the person for [`take_notices`] and wake the window.
+pub fn tell(messages: Vec<String>) {
+    if !messages.is_empty() {
+        TOLD.lock().unwrap_or_else(|e| e.into_inner()).extend(messages);
+        crate::jobs::wake_window();
+    }
+}
+
+/// The vaults the person was told about a sync gap, and which gaps (DATA-025).
+static GAPS_TOLD: Mutex<Vec<(PathBuf, shale_fsio::Durability)>> = Mutex::new(Vec::new());
+
+/// What the file system of the vault `root` could not promise since the program started (`shale_fsio::durability_gaps`, DATA-025), as a
+/// notice, **once per vault** (and again when another kind of gap shows up). `None` when there is no gap or the person was told.
+pub fn durability_notice(root: &Path) -> Option<String> {
+    let gaps = shale_fsio::durability_gaps();
+    if gaps == shale_fsio::Durability::default() {
+        return None;
+    }
+    let mut told = GAPS_TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if told.iter().any(|(r, g)| r == root && *g == gaps) {
+        return None;
+    }
+    told.retain(|(r, _)| r != root);
+    told.push((root.to_path_buf(), gaps));
+    let what = match (gaps.file_sync_unsupported, gaps.folder_sync_gap) {
+        (true, true) => "write a file or a folder to disk for sure",
+        (true, false) => "write a file to disk for sure",
+        _ => "write a folder to disk for sure",
+    };
+    Some(format!("The file system of this vault cannot be told to {what}. Your saves are whole, but after a power cut or a crash of the computer the last ones may be missing."))
+}
+
+/// What the sweep has told since the last call: shown by the window as notices.
+pub fn take_notices() -> Vec<String> {
+    std::mem::take(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// Remove what crashes and sync clients left (NET-016), best effort. Only these are touched:
@@ -131,7 +173,11 @@ pub struct Swept {
 /// Notes are never touched, and neither is a conflict copy of the settings or of the tag words:
 /// those hold the other device's change.
 pub fn sweep(root: &Path, now: SystemTime) -> Swept {
-    let mut out = Swept { renames: shale_fsio::recover_interrupted_renames(root), ..Swept::default() };
+    let mut out = Swept {
+        renames: shale_fsio::recover_interrupted_renames(root, now, shale_fsio::STRANDED_MIN_AGE).given_back,
+        told: crate::vault::settle_stranded_swaps(root, now),
+        ..Swept::default()
+    };
     sweep_temp(root, now, &mut out);
     let local = local_dir(root);
     let mut dirs = vec![root.join(".shale")];
@@ -194,21 +240,41 @@ mod tests {
         f.set_modified(SystemTime::now() - age).unwrap();
     }
 
-    // spec: NET-016, DATA-013
+    // spec: NET-016, DATA-013, DATA-022
     #[test]
-    fn data_013_the_sweep_gives_a_stranded_case_rename_its_name_back_and_never_deletes_it_or_a_swapped_out_file() {
+    fn data_013_the_sweep_gives_a_stranded_case_rename_its_name_back_and_settles_an_old_swap_file_instead_of_deleting_it() {
         let root = tmp("stranded");
-        let stranded = root.join(format!("sub/{}1-2-plan.md", shale_fsio::CASE_PREFIX));
-        let swapped = root.join(format!("sub/{}1-3-4", shale_fsio::SWAP_PREFIX));
+        let stranded = root.join(format!("sub/{}1-2-0-plan.md", shale_fsio::CASE_PREFIX));
+        // the file it belonged to is gone: its text is kept as a conflict copy, and the person is told
+        let swapped = root.join(format!("sub/{}1-3-0-{:016x}-gone.md", shale_fsio::SWAP_PREFIX, 0));
         put(&stranded, "my plan");
         put(&swapped, "theirs");
-        for p in [&stranded, &swapped] {
-            set_age(p, Duration::from_secs(60 * 24 * 3600));
-        }
+        // a young one may belong to a save that is running right now
+        let young = root.join(format!("sub/{}1-4-{}-{:016x}-new.md", shale_fsio::SWAP_PREFIX, std::time::UNIX_EPOCH.elapsed().unwrap().as_secs(), 0));
+        put(&young, "running");
         let swept = sweep(&root, SystemTime::now());
         assert_eq!((swept.temp, swept.renames), (0, 1));
         assert_eq!(std::fs::read_to_string(root.join("sub/plan.md")).unwrap(), "my plan");
-        assert_eq!(std::fs::read_to_string(&swapped).unwrap(), "theirs", "a swapped-out file is never swept");
+        assert!(!swapped.exists(), "settled");
+        assert_eq!(swept.told.len(), 1, "{:?}", swept.told);
+        let copies: Vec<_> = std::fs::read_dir(root.join("sub")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("gone (conflict ")).collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(std::fs::read_to_string(root.join("sub").join(&copies[0])).unwrap(), "theirs");
+        assert_eq!(std::fs::read_to_string(&young).unwrap(), "running", "a young swap file is left alone");
+    }
+
+    // spec: DATA-025
+    #[test]
+    fn data_025_a_sync_gap_is_told_once_per_vault() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (one, two) = (tmp("gap-one"), tmp("gap-two"));
+        let armed = fault::arm(Step::SyncFile, 0, Fault::Unsupported);
+        shale_fsio::write_atomic(&one.join("a.md"), b"x").unwrap();
+        drop(armed);
+        let first = durability_notice(&one).expect("told");
+        assert!(first.contains("write a file"), "{first}");
+        assert_eq!(durability_notice(&one), None, "once per vault");
+        assert!(durability_notice(&two).is_some(), "another vault is told again");
     }
 
     // spec: NET-016
@@ -331,7 +397,7 @@ mod tests {
             put(&root.join(n), "x");
         }
         let swept = sweep(&root, SystemTime::now());
-        assert_eq!(swept, Swept { temp: 2, conflicts: 2, renames: 0 });
+        assert_eq!(swept, Swept { temp: 2, conflicts: 2, ..Swept::default() });
         assert!(!old_tmp.exists() && !old_tmp_shale.exists());
         assert!(new_tmp.exists(), "a young temp file may belong to a running save");
         assert!(git_tmp.exists(), "nothing in .git is touched");
@@ -353,7 +419,7 @@ mod tests {
         put(&out.join("state.sync-conflict-20260101-000000-ABC.json"), "x");
         put(&out.join("undo/1.sync-conflict-20260101-000000-ABC.json"), "x");
         put(&out.join("state.json"), "{}");
-        assert_eq!(sweep(&root, SystemTime::now()), Swept { temp: 0, conflicts: 2, renames: 0 });
+        assert_eq!(sweep(&root, SystemTime::now()), Swept { temp: 0, conflicts: 2, ..Swept::default() });
         assert!(out.join("state.json").is_file());
     }
 }

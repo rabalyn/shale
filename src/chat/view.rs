@@ -115,7 +115,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     if let Some(text) = st.archive.copy.take() {
         ui.ctx().copy_text(text);
     }
-    st.take_saves(ui.ctx());
+    st.take_saves(ui.ctx(), tab.vault.map(|v| v.root.as_path()));
     let mut asks = vec![];
     let known = |c: &ChatRef| entries.iter().any(|e| e.id == c.account);
     let chat = tab.chat.as_ref().filter(|c| known(c));

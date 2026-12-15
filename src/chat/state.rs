@@ -927,25 +927,25 @@ impl ChatState {
     }
 
     /// Copy the files whose picker has answered. Called every frame.
-    pub fn take_saves(&mut self, ctx: &egui::Context) {
+    pub fn take_saves(&mut self, ctx: &egui::Context, vault_root: Option<&std::path::Path>) {
         let keys: Vec<String> = self.saves.keys().cloned().collect();
         for k in keys {
             if let Some(dest) = crate::file_picker::take(ctx, &k).and_then(|p| p.paths.into_iter().next()) {
-                self.complete_save(&k, &dest);
+                self.complete_save(&k, &dest, vault_root);
             }
         }
     }
 
     /// Write the file where the person chose: the one place decrypted content reaches a disk, by their own choice. Nothing goes to the server.
     /// The file the person picked may be one that exists: it is replaced in one step (DATA-004, CHAT-402), so a write that fails halfway
-    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. A link at the place is followed, like the export
-    /// of a note to a place outside the vault (`vault::write_export`, #1398): the person picked that very file, and a link they keep there (a
-    /// dotfile manager, a synced folder) is theirs. (The window does not tell this state where the open vault is, so a place inside a vault
-    /// is treated the same; the refusal of SEC-047 for it needs the vault's root passed in, which is open.) A file that exists keeps its permissions, a new one gets the usual
-    /// default (not owner-only: the person chose where it goes and may share it).
-    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path) {
+    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. The write is the one of an export of a note
+    /// (`vault::write_export`, SEC-047): inside the open vault (`vault_root`) no link on the way is followed, one is an error and nothing is
+    /// written behind it; outside it the place is the person's own and a link they keep at the file itself (a dotfile manager, a synced folder)
+    /// is followed and stays a link. A file that exists keeps its permissions, a new one gets the usual default (not owner-only: the person
+    /// chose where it goes and may share it).
+    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path, vault_root: Option<&std::path::Path>) {
         let Some(bytes) = self.saves.remove(key) else { return };
-        self.messages.push(match crate::fsutil::write_atomic_follow(dest, bytes.as_slice()) {
+        self.messages.push(match crate::vault::write_export(vault_root.unwrap_or(std::path::Path::new("")), dest, bytes.as_slice()) {
             Ok(_) => format!("Saved {}", dest.display()),
             Err(e) => format!("Could not save {}: {e}", dest.display()),
         });
@@ -1186,16 +1186,18 @@ mod tests {
         st.start_save(&ctx, &id, &att, bytes);
         let k = st.saves.keys().next().unwrap().clone();
         let dest = dir.join("saved.pdf");
-        st.complete_save(&k, &dest);
+        st.complete_save(&k, &dest, None);
         assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-bytes");
         assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
-        st.complete_save(&k, &dest);
+        st.complete_save(&k, &dest, None);
         assert_eq!(st.messages.len(), 1, "an answer counts once");
         // a place that cannot be written says so
         st.start_save(&ctx, &id, &att, Arc::new(vec![1]));
-        st.complete_save(&k, &dir.join("no-such-folder").join("x.pdf"));
+        // (a folder that is not there is made, as for an export; a place below a file cannot be)
+        std::fs::write(dir.join("a-file"), b"x").unwrap();
+        st.complete_save(&k, &dir.join("a-file").join("x.pdf"), None);
         assert!(st.messages[1].starts_with("Could not save "), "{:?}", st.messages);
-        st.take_saves(&ctx);
+        st.take_saves(&ctx, None);
     }
 
     /// The names in a folder, sorted.
@@ -1216,10 +1218,28 @@ mod tests {
         let link = dir.join("chosen.txt");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
-        st.complete_save("k", &link);
+        st.complete_save("k", &link, None);
         assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
         assert_eq!(std::fs::read(&real).unwrap(), b"new", "the file behind the link is written");
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "and the link stays");
+    }
+
+    // spec: CHAT-402, SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn chat_402_a_link_inside_the_open_vault_is_refused_and_nothing_is_written_behind_it() {
+        let dir = test_dir::TestDir::new("chat-state-save-vault-link");
+        let (mut st, _s) = state_with("ada");
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"old").unwrap();
+        let vault = dir.join("vault");
+        std::fs::create_dir(&vault).unwrap();
+        let link = vault.join("chosen.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &link, Some(&vault));
+        assert!(st.messages[0].starts_with("Could not save "), "{:?}", st.messages);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"old");
     }
 
     // spec: CHAT-402, DATA-004
@@ -1233,7 +1253,7 @@ mod tests {
         let save = |st: &mut ChatState, dest: &std::path::Path, bytes: &[u8]| {
             st.start_save(&ctx, &id, &att, Arc::new(bytes.to_vec()));
             let k = st.saves.keys().next().unwrap().clone();
-            st.complete_save(&k, dest);
+            st.complete_save(&k, dest, None);
             st.messages.last().cloned().unwrap_or_default()
         };
         // a file that is there is replaced, whole, and nothing else is left in the folder

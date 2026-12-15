@@ -614,6 +614,23 @@ impl Drop for TreeGuard {
 }
 
 /// `:(exclude,literal)path`: the pathspec that leaves one file out of an add.
+/// The pathspecs of `git add` that leave out the hidden names of `shale-fsio` (`shale_fsio::HIDDEN_GLOBS`, DATA-021).
+pub(crate) fn temp_excludes() -> Vec<String> {
+    shale_fsio::HIDDEN_GLOBS.iter().map(|g| format!(":(exclude,glob)**/{g}")).collect()
+}
+
+/// Before a commit takes the whole tree: a file or folder that an interrupted rename left under a hidden `.shale-case-*` name is given its
+/// name back. Without that it would be left out of the commit like any hidden name and look deleted to the sync, which would pass the
+/// deletion on to the other devices (DATA-021). A rename that may be running right now (the name is too young) stops the sync with an error;
+/// the next cycle finds it settled.
+pub(crate) fn settle_hidden_names(vault: &Path) -> Result<(), String> {
+    let r = shale_fsio::recover_interrupted_renames(vault, std::time::SystemTime::now(), shale_fsio::STRANDED_MIN_AGE);
+    if r.running > 0 {
+        return Err(format!("{} file(s) of the vault are being renamed or were left half renamed a moment ago; the sync waits for the next cycle", r.running));
+    }
+    Ok(())
+}
+
 pub(crate) fn literal_exclude(rel: &Path) -> OsString {
     OsString::from(format!(":(exclude,literal){}", crate::vault::rel_to_string(rel)))
 }
