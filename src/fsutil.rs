@@ -413,11 +413,12 @@ pub fn convert_lock(file: &File, shared: bool) -> io::Result<bool> {
 }
 
 /// Open an owner-only file for a debug log (not user data): started empty, or with `append`
-/// added to. Created with mode 0600.
+/// added to. Created with mode 0600. A link at `path` is an error and is never followed (#1360).
 pub fn open_private_log(path: &Path, append: bool) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         ensure_private_dir(dir)?;
     }
+    refuse_link_at(path)?;
     let mut o = OpenOptions::new();
     o.create(true);
     if append {
@@ -428,7 +429,8 @@ pub fn open_private_log(path: &Path, append: bool) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        o.mode(PRIVATE_MODE);
+        // O_NOFOLLOW: a link that appears after the check above is refused by the open itself
+        o.mode(PRIVATE_MODE).custom_flags(libc::O_NOFOLLOW);
         let f = o.open(path)?;
         // an older file may have been created with wider permissions
         f.set_permissions(fs::Permissions::from_mode(PRIVATE_MODE))?;
@@ -1072,6 +1074,17 @@ mod tests {
     fn a_private_log_is_started_empty_or_appended_and_owner_only() {
         let d = tmp("log");
         let p = d.join("sub").join("x.log");
+        #[cfg(unix)]
+        {
+            // #1360: a link at the log is refused and its target is left as it is
+            let target = d.join("target.txt");
+            fs::write(&target, "keep").unwrap();
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&target, &p).unwrap();
+            assert!(open_private_log(&p, true).is_err() && open_private_log(&p, false).is_err());
+            assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+            fs::remove_file(&p).unwrap();
+        }
         use std::io::Write;
         open_private_log(&p, false).unwrap().write_all(b"one").unwrap();
         open_private_log(&p, true).unwrap().write_all(b"two").unwrap();

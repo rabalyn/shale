@@ -1,6 +1,6 @@
 //! The window's side of the link of a chat add-on (EXT-170, EXT-172, EXT-180): every frame [`AddonsApp::serve_chat`] does what the source and the backend asked of
 //! the helper through their [`AddonLink`] (start it, stop it so that it starts again with a new grant of the broker, take its accounts), keeps the helper started while
-//! there are accounts to serve, and tells the link what it sees. The helper is the add-on's host like any other here: it is stopped by [`AddonsApp::stop`], and
+//! there are accounts to serve, and tells the link what it sees. The helper is the add-on's host like any other here: it is stopped by [`AddonsApp::stop`] (a stop by the person, [`AddonsApp::stop_by_person`], sticks, EXT-283), and
 //! [`AddonsApp::tick`] stops it for a new grant at a safe point, never while a flow is open (EXT-172); this makes it start again.
 
 use super::AddonsApp;
@@ -20,7 +20,12 @@ impl AddonsApp {
         if !self.hosts.contains_key(&id) {
             link.publish(None);
             let on = enabled.contains(&id);
-            if wants.start || link.serving(on) {
+            if self.is_stopped_by_person(&id) {
+                // (a stop by the person sticks until they start it again, EXT-283: the requests that wait are answered, nothing is started)
+                if wants.start {
+                    link.refuse(&format!("{} was stopped in Settings → Add-ons: start it there", super::page::name_of(&id)));
+                }
+            } else if wants.start || link.serving(on) {
                 if let Err(why) = self.start(&id, enabled, waker) {
                     link.fail(&why, on);
                 }
