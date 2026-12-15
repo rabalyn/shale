@@ -95,8 +95,6 @@ the GPU upload and drawing are left out. A frame has 16.7 ms at 60 Hz.
 | `vault.rescan.large` | `Vault::rescan` of an open, unchanged vault (what the 3-second timer does) |
 | `vault.check.large`, `vault.check.problems` | the vault check for other systems (`vault_check::check`) of L, and of a folder of 600 unportable names |
 | `markdown.scan.long` | links, tasks, tags, headings, math, footnotes and fences of the long note |
-| `note.read.long` | one note of about 200 KiB of UTF-8 read through `vault::read_note_file` (#1320) |
-| `note.save.long` | the same note saved through `Vault::save_checked`, the text alternating so each run writes (#1320) |
 | `editor.highlight.long`, `editor.layout.long` | the editor's layout job of the long note; and the galley egui makes from it |
 | `search.sidebar.large` | `Vault::search`, the sidebar search of a common word |
 | `search.all.large`, `.hit.large`, `.wild.large`, `.wild.hit.large` | `search_all::note_hits`: a word no note has (reads everything), a word most have (stops at the limit), and the same with a wildcard |
