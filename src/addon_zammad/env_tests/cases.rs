@@ -76,7 +76,6 @@ fn zam_088_the_stack_answers_with_its_seeded_people_and_tickets() {
 
 both!(zam_089_the_seed_run_writes_one_note_per_ticket_with_front_matter_headings_attachments_and_tags, seed_run);
 
-// spec: ZAM-089, ZAM-031, ZAM-050, ZAM-051, ZAM-053, ZAM-055
 /// The person's heading is the last thing before exactly one check line, and that line is the last line of the note (OWN-003).
 fn heading_then_one_line(n: &str) -> bool {
     let lines: Vec<&str> = n.strip_suffix('\n').unwrap_or(n).split('\n').collect();
@@ -85,6 +84,7 @@ fn heading_then_one_line(n: &str) -> bool {
     checks == 1 && n.ends_with('\n') && *heading == "## My notes" && blank.is_empty() && last.starts_with("<!-- shale: check 1 ") && last.ends_with(" -->")
 }
 
+// spec: ZAM-089, ZAM-031, ZAM-050, ZAM-051, ZAM-053, ZAM-055
 fn seed_run(mode: Mode) {
     let z = Zammad::start();
     let mut rig = EnvRig::new(mode, "seed", z.agent_token(), ALL);
