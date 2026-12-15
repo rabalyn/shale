@@ -54,6 +54,10 @@ pub const MAX_IMAP_RESPONSE_LINES: usize = 100_000;
 /// Time one IMAP command may take to be answered, however slowly the server sends.
 pub const IMAP_COMMAND_BUDGET: Duration = Duration::from_secs(1800);
 
+/// The most bytes of a text file that are read, edited and kept in the history (EDIT-204, EDIT-315, SYNC-034): a longer one is shown read-only
+/// from its start and gets no version.
+pub const MAX_TEXT_FILE_BYTES: usize = 2 << 20;
+
 /// A code block of more bytes than this is not highlighted on the GUI thread, whatever its number of lines.
 pub const MAX_HIGHLIGHT_SYNC_BYTES: usize = 4096;
 /// A line longer than this ends the highlighting of its block: the rest stays plain.

@@ -787,3 +787,162 @@ fn dev_055_the_history_read_is_a_busy_job_until_its_answer_is_taken() {
     assert!(t.app.history.query.is_none());
     assert!(t.app.busy_jobs().is_empty(), "{:?}", t.app.busy_jobs());
 }
+
+// spec: SYNC-040, SYNC-038, SYNC-039, DATA-008, EDIT-315
+#[test]
+fn a_windows_1252_note_deleted_comes_back_byte_identical_and_an_old_version_of_it_is_shown_and_restored_in_windows_1252() {
+    use crate::encoding::Charset::Windows1252;
+    let _clock = crate::time::pin_now(1_795_000_000);
+    let mut t = setup("history-1252", false);
+    let original = Windows1252.encode_single("# Café\n\nIl était “là”, 5 € – déjà.\n").unwrap();
+    std::fs::write(t.vault.join("Old.md"), &original).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.open(Path::new("Old.md"), false);
+    assert_eq!(t.app.notes[Path::new("Old.md")].text, "# Café\n\nIl était “là”, 5 € – déjà.\n");
+    // an edit: a second version, saved in Windows-1252
+    t.at(2_000);
+    t.type_into("Old.md", "# Café\n\nNeu, Äpfel – ok.\n");
+    t.settle();
+    let versions = t.versions("Old.md");
+    let first = versions.last().unwrap().clone();
+    // the oldest version is shown as text, in the panel's own view
+    t.app.history_view_version(&first);
+    t.settle();
+    let (_, shown) = t.app.history.changes.alone.clone().unwrap();
+    assert_eq!(shown, "# Café\n\nIl était “là”, 5 € – déjà.\n", "the old version is read as Windows-1252");
+    // restoring it writes it in Windows-1252 again (the chokepoint), not as UTF-8
+    t.app.history_restore_version(Path::new("Old.md"), &first);
+    t.settle();
+    let disk = std::fs::read(t.vault.join("Old.md")).unwrap();
+    assert!(std::str::from_utf8(&disk).is_err(), "still Windows-1252");
+    assert_eq!(crate::note_props::unstamped(&Windows1252.decode_single(&disk)), "# Café\n\nIl était “là”, 5 € – déjà.\n");
+    // deleted and restored: the blob's own bytes
+    std::fs::write(t.vault.join("Gone.md"), &original).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.at(3_000);
+    t.app.history.note_saved(Path::new("Gone.md"));
+    t.settle();
+    t.app.trash(Path::new("Gone.md"));
+    t.settle();
+    assert!(!t.vault.join("Gone.md").exists());
+    t.app.open_history_deleted();
+    t.settle();
+    let gone = t.app.history.deleted.list.iter().find(|d| d.path == Path::new("Gone.md")).cloned().expect("listed as deleted");
+    t.app.history_restore_deleted(&gone);
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("Gone.md")).unwrap(), original, "byte-identical");
+}
+
+// spec: SYNC-039, DATA-008, EDIT-315
+#[test]
+fn a_version_that_cannot_be_decoded_is_not_shown_or_restored() {
+    let mut t = setup("history-damaged", false);
+    let damaged = ["# Größe Über ".as_bytes(), &[0xff][..], " Äpfel\n".as_bytes()].concat();
+    t.app.history_use_text_for_test(Use::View("v".into()), damaged.clone(), Path::new("Old.md"));
+    assert!(t.app.history.changes.alone.is_none() && t.toasted("cannot be read"), "{:?}", t.app.toasts);
+    t.app.toasts.clear();
+    t.app.history_use_text_for_test(Use::View("v".into()), b"a\0\xe9b".to_vec(), Path::new("Old.md"));
+    assert!(t.app.history.changes.alone.is_none() && t.toasted("cannot be read"));
+}
+
+/// Open the text file `rel` in a tab and give the tab its buffer, as the first frame of the tab does.
+fn open_text(t: &mut T, rel: &str) {
+    t.app.open(Path::new(rel), false);
+    let abs = t.vault.join(rel);
+    t.app.text_tabs.entry(PathBuf::from(rel)).or_default().take_disk(&abs);
+}
+
+/// Type `text` into the buffer of the text file `rel` and save it, as the autosave does.
+fn type_text_file(t: &mut T, rel: &str, text: &str) {
+    let doc = t.app.text_tabs.get_mut(Path::new(rel)).and_then(|tab| tab.doc.as_mut()).expect("the file is edited");
+    doc.text = text.into();
+    doc.dirty = true;
+    t.app.save_text(Path::new(rel));
+}
+
+// spec: SYNC-033, SYNC-034, EDIT-315
+#[test]
+fn a_text_file_is_kept_in_the_history_from_its_first_save_and_looking_at_it_adds_nothing() {
+    let mut t = setup("text-kept", false);
+    write(&t.vault, "Plain.txt", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    assert_eq!(t.reasons(), [Some(Reason::Initial)], "a text file is not part of the first snapshot of the vault");
+    // opened and looked at: nothing is added to the history
+    open_text(&mut t, "Plain.txt");
+    t.settle();
+    assert_eq!(t.reasons(), [Some(Reason::Initial)]);
+    // typed and saved: the file as it was comes first, then the text as typed (no front matter and no stamp)
+    t.at(1_030);
+    type_text_file(&mut t, "Plain.txt", "two\n");
+    t.settle();
+    assert_eq!(t.reasons(), [Some(Reason::Save), Some(Reason::Save), Some(Reason::Initial)]);
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD~1:Plain.txt"]), "one\n", "the original, taken before the save wrote over it");
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Plain.txt"]), "two\n");
+    // saves within the window while it is edited make none, and the last tab closing makes one
+    t.at(1_040);
+    type_text_file(&mut t, "Plain.txt", "three\n");
+    t.app.text_tabs.get_mut(Path::new("Plain.txt")).unwrap().doc.as_mut().unwrap().dirty = true;
+    t.settle();
+    let before = t.messages().len();
+    t.app.text_tabs.get_mut(Path::new("Plain.txt")).unwrap().doc.as_mut().unwrap().dirty = false;
+    t.app.close_tab(0);
+    t.settle();
+    assert_eq!((t.messages().len(), t.reasons()[0]), (before + 1, Some(Reason::Close)));
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Plain.txt"]), "three\n");
+}
+
+// spec: SYNC-038, SYNC-039, EDIT-315
+#[test]
+fn an_old_version_of_a_text_file_is_shown_and_restored_byte_for_byte_with_its_line_ends_and_encoding() {
+    let mut t = setup("text-restore", false);
+    let original = b"caf\xe9\r\nna\xefve\r\n".to_vec();
+    std::fs::write(t.vault.join("Plain.txt"), &original).unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    open_text(&mut t, "Plain.txt");
+    t.settle();
+    t.at(1_030);
+    type_text_file(&mut t, "Plain.txt", "caf\u{e9}\nna\u{ef}ve, and more\n");
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("Plain.txt")).unwrap(), b"caf\xe9\r\nna\xefve, and more\r\n", "saved in its own encoding and line ends");
+    let versions = t.versions("Plain.txt");
+    assert_eq!(versions.len(), 2, "{versions:?}");
+    let first = versions.last().unwrap().clone();
+    // shown: decoded in the file's encoding, the line ends taken off as the tab shows it
+    t.app.history_view_version(&first);
+    t.settle();
+    assert_eq!(t.app.history.changes.alone.clone().unwrap().1, "caf\u{e9}\nna\u{ef}ve\n");
+    // restored: the very bytes
+    t.app.history_restore_version(Path::new("Plain.txt"), &first);
+    t.settle();
+    assert_eq!(std::fs::read(t.vault.join("Plain.txt")).unwrap(), original);
+    let doc = t.app.text_tabs[Path::new("Plain.txt")].doc.as_ref().unwrap();
+    assert_eq!((doc.text.as_str(), doc.dirty), ("caf\u{e9}\nna\u{ef}ve\n", false), "the open tab shows it");
+    assert_eq!(t.reasons()[0], Some(Reason::Restore));
+}
+
+// spec: SYNC-034, EDIT-204, EDIT-315
+#[test]
+fn a_text_file_over_the_size_limit_gets_no_version() {
+    let mut t = setup("text-big", false);
+    let big = "x".repeat(crate::limits::MAX_TEXT_FILE_BYTES + 10) + "\n";
+    write(&t.vault, "Big.txt", &big);
+    write(&t.vault, "Small.txt", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    // read-only: opened, never edited, never in the history
+    open_text(&mut t, "Big.txt");
+    t.settle();
+    assert!(t.app.text_tabs[Path::new("Big.txt")].doc.is_none());
+    assert!(!t.repo().run_for_test(&["log", "--name-only", "--format="]).contains("Big.txt"));
+    // a file that grows over the limit while it is edited: the save is written and no version is made of it
+    open_text(&mut t, "Small.txt");
+    t.settle();
+    t.at(1_030);
+    type_text_file(&mut t, "Small.txt", &big);
+    t.settle();
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Small.txt"]), "one\n", "the big text was not kept");
+    assert!(!t.app.history.sched.has_pending());
+}
