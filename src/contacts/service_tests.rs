@@ -280,3 +280,23 @@ fn ext_115_a_family_whose_folder_is_refused_is_not_matched_and_the_person_is_tol
     assert_eq!(t.toasts, ["Zammad: the matching with your address book: Address book folder: leaves the addons folder"]);
     assert!(r.contact().contains(LINKED), "the other family is matched as before");
 }
+
+// spec: ADDON-020, EXT-115
+#[test]
+fn addon_020_no_matching_starts_while_the_source_folders_wait_for_the_answer_and_the_due_one_runs_afterwards() {
+    let mut r = Rig::new("contacts-service-paused");
+    r.own("Max M.md", "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n");
+    let here = [candidate(true, true)];
+    // paused (the move of the source folders is unanswered or runs): a run that ended well wishes a matching, and none starts
+    r.matching.set_paused(true);
+    r.matching.runs_ended(&[ended(Outcome::Done)]);
+    for _ in 0..3 {
+        r.tick(&here);
+        assert!(!r.matching.running("zammad"), "nothing is written while paused");
+    }
+    assert_eq!(r.contact(), CONTACT);
+    // the wish is kept, and it is served when the pause is over
+    r.matching.set_paused(false);
+    let t = r.settle(&here);
+    assert!(t.changed && r.contact().contains(LINKED), "{}", r.contact());
+}

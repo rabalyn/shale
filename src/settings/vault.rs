@@ -152,7 +152,7 @@ impl ShaleApp {
                         )
                         .clicked()
                     {
-                        self.addons_move.now = true;
+                        self.addons_move_now();
                     }
                     if running {
                         ui.label("Moving…");

@@ -1,21 +1,28 @@
 //! The one-time move of the source folders into the addons folder, in the window (ADDON-020 to
-//! ADDON-023, ADDON-027 to ADDON-030, ADR-0058 §5): when a vault is opened, and with **Move now**, the
+//! ADDON-023, ADDON-027 to ADDON-030, ADDON-041, ADR-0058 §5): when a vault is opened, and with **Move now**, the
 //! window looks at what lies outside the addons folder and runs [`crate::addons::migrate::run`] as a
-//! background job with progress and Cancel (JOB-001). The job holds the tree lock of the vault, so the
+//! background job with progress and Cancel (JOB-001). **This is the one place that calls `run`** (a test scans for it): the command
+//! line never moves. **Shale asks first** (ADDON-041, owner decision 2026-12-15): while this device has no recorded yes for the vault's
+//! resolved path ([`consent`], kept in the device settings and never in the vault) and there is something to move, or a journal of an
+//! interrupted move, nothing of the folder is changed, read for repair or removed; the question says what would move (counted in the background,
+//! read only), and Move is the yes, Not now changes nothing and is asked again at the next start. Until the answer the sources and the
+//! add-ons write nothing ([`ShaleApp::sources_blocked`]). The job holds the tree lock of the vault, so the
 //! window writes no note and no sync runs while it works; an interrupted run is taken up again before
 //! any sync (the journal is in the device-local state). When it has ended the window follows the moves
 //! (open tabs, the index), converts the settings that named an old folder, writes the marker into the
 //! vault's settings and keeps one history snapshot of the move.
 
 use super::ShaleApp;
-use crate::addons::migrate::{self, journal, Inputs, Report};
+use crate::addons::migrate::preview::{self, Preview};
+use crate::addons::migrate::{self, consent, journal, Inputs, Report};
 use crate::busy::{self, Key};
 use crate::git;
 use crate::git::history::{self, Outcome, Reason, Request};
+use crate::i18n::{tr, tr_args, tr_count};
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{self, TryRecvError};
 
 /// The move as a task (JOB-003): it can be stopped between two notes; what is not moved is moved at the next start.
 pub(crate) const ADDONS_MOVE: Key = Key::new("addons-move");
@@ -27,14 +34,82 @@ pub(crate) struct Done {
     snapshot: Result<Option<String>, String>,
 }
 
+/// Where the window is with the question before the first move of a vault (ADDON-041).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// The folder was not looked at yet: nothing may write into a source (from the first frame of an opened vault).
+    #[default]
+    Unlooked,
+    /// Something is to be moved and there is no yes: the count runs in the background.
+    Counting,
+    /// The question is open (or waits for the window to be free of another dialog).
+    Asking,
+    /// The person said Not now: nothing moves and nothing is written into a source until Move now, or the next start.
+    Declined,
+    /// Nothing to ask: nothing to move, or a recorded yes, or the move was answered with yes.
+    Open,
+}
+
+/// What the question shows.
+#[derive(Clone, Debug)]
+pub(crate) struct Question {
+    /// The vault's folder.
+    pub root: PathBuf,
+    /// What would move, or why it could not be counted.
+    pub preview: Result<Preview, String>,
+}
+
+impl Question {
+    /// The body of the dialog (ADDON-041): the folder with its full path, what moves from where to where, how many notes get their links
+    /// rewritten, and that nothing was changed yet.
+    pub(crate) fn show(&self, ui: &mut egui::Ui) {
+        let path = consent::key(&self.root);
+        crate::theme::paragraph(ui, tr_args("addons-move-folder", &[("path", path.as_str())]));
+        match &self.preview {
+            Err(why) => {
+                crate::theme::problem(ui, tr_args("addons-move-count-failed", &[("why", why.as_str())]));
+            }
+            Ok(p) => {
+                if p.interrupted {
+                    crate::theme::problem(ui, tr("addons-move-interrupted"));
+                }
+                for g in &p.groups {
+                    let from = if g.from.is_empty() { tr("addons-move-top-folder") } else { g.from.clone() };
+                    let (notes, files) = (tr_count("addons-move-notes", g.notes), tr_count("addons-move-files", g.files));
+                    crate::theme::paragraph(ui, tr_args("addons-move-group", &[("notes", notes.as_str()), ("files", files.as_str()), ("from", from.as_str()), ("to", g.to.as_str())]));
+                }
+                if p.left_files > 0 {
+                    crate::theme::paragraph(ui, tr_count("addons-move-left-files", p.left_files));
+                }
+                if p.rewritten > 0 {
+                    crate::theme::paragraph(ui, tr_count("addons-move-rewrite", p.rewritten));
+                }
+            }
+        }
+        crate::theme::hint(ui, tr("addons-move-hint"));
+    }
+}
+
 /// What the window keeps of the move.
 #[derive(Default)]
 pub struct MoveState {
     job: Option<(PathBuf, busy::Job<Result<Done, String>>)>,
-    /// The vault (its `uid`) that was looked at when it was opened.
-    looked_at: Option<u64>,
-    /// "Move now" was clicked.
-    pub now: bool,
+    /// The vault (its `uid`) that `phase` is about.
+    uid: Option<u64>,
+    /// How far the question of that vault is (ADDON-041).
+    pub(crate) phase: Phase,
+    /// The count for the question, running in the background (read only).
+    counting: Option<mpsc::Receiver<Result<Preview, String>>>,
+    /// The open question.
+    pub(crate) question: Option<Question>,
+    /// "Move now" was clicked, or Move in the question: both are the yes. It names the vault (its `uid`) that was open at the click, and a click that
+    /// meets another open vault is dropped, never taken as the yes for that one ([`ShaleApp::addons_move_now`]).
+    pub now: Option<u64>,
+    /// A journal of an interrupted move is in the vault's folder: set when the folder is looked at and when a run was collected (not looked for every
+    /// frame). The sources wait for it, and Move now goes on with it.
+    journal_left: bool,
+    /// The yes was given but the start was refused (another job holds the vault or the key): tried again on a later tick, with what `asked` says.
+    pending: Option<bool>,
     /// What the last run said, for Settings → Vault.
     pub last: Option<String>,
     /// The last run, or the one before it, left files that could not be moved (the list is kept in the device-local state).
@@ -44,13 +119,50 @@ pub struct MoveState {
 }
 
 impl MoveState {
-    /// Settings → Vault shows Move now while something is going on or there is something to say or to try again (ADDON-030).
+    /// Settings → Vault shows Move now while something is going on or there is something to say or to try again (ADDON-030), and while the
+    /// answer to the question is open, when its click is the yes (ADDON-041).
     pub fn shows_button(&self) -> bool {
-        self.running() || self.last.is_some() || self.left_over
+        self.running() || self.last.is_some() || self.left_over || self.answer_open() || self.journal_left || self.pending.is_some()
     }
 
     pub fn running(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// The question is being counted, is open or was answered with Not now.
+    pub(crate) fn answer_open(&self) -> bool {
+        matches!(self.phase, Phase::Counting | Phase::Asking | Phase::Declined)
+    }
+
+    /// The question is open.
+    pub(crate) fn asking(&self) -> bool {
+        self.phase == Phase::Asking
+    }
+
+    /// Not now: nothing changes; the question is not asked again in this session.
+    pub(crate) fn not_now(&mut self) {
+        if self.phase == Phase::Asking {
+            self.phase = Phase::Declined;
+        }
+    }
+
+    /// Where the question of the vault `uid` is.
+    fn phase_of(&self, uid: u64) -> Phase {
+        if self.uid == Some(uid) {
+            self.phase
+        } else {
+            Phase::Unlooked
+        }
+    }
+
+    /// Another vault, or none: the question starts again.
+    fn forget(&mut self) {
+        self.uid = None;
+        self.phase = Phase::Unlooked;
+        self.counting = None;
+        self.question = None;
+        self.journal_left = false;
+        self.pending = None;
     }
 }
 
@@ -60,13 +172,31 @@ fn paths_of(report: &Report) -> Vec<PathBuf> {
 }
 
 impl ShaleApp {
-    /// What the sources must not do now (ADDON-028): the vault was moved by a newer Shale than this one, or the move is running. None: the
-    /// sources may write.
+    /// What the sources must not do now (ADDON-028, ADDON-041): the vault was moved by a newer Shale than this one, the move is running, or the
+    /// move was not answered yet (not looked at, being counted, asked, or Not now). None: the sources may write. A window that never runs the move
+    /// (a test or screenshot run, `persist_config` off) does not wait for it.
     pub(crate) fn sources_blocked(&self) -> Option<String> {
         if migrate::needs_update(&self.vdata.settings) {
             return Some("This vault's source folders were moved by a newer Shale. Update Shale; until then nothing is written into the sources.".into());
         }
-        self.addons_move.running().then(|| "The source folders are being moved into the addons folder; try again when that is done.".to_string())
+        if self.addons_move.running() {
+            return Some("The source folders are being moved into the addons folder; try again when that is done.".to_string());
+        }
+        let uid = self.vault.as_ref().filter(|_| self.persist_config).map(|v| v.uid)?;
+        match self.addons_move.phase_of(uid) {
+            Phase::Open if self.addons_move.journal_left => {
+                Some("A move of this vault's source folders was interrupted and has not ended. Until it has (Move now in Settings → Vault goes on with it), nothing is written into the sources.".to_string())
+            }
+            Phase::Open if self.addons_move.pending.is_some() => Some("The move of this vault's source folders starts as soon as what else holds the vault has ended; until then nothing is written into the sources.".to_string()),
+            Phase::Open => None,
+            Phase::Unlooked | Phase::Counting => Some("Shale is looking at this vault's source folders before anything is written into them; try again in a moment.".to_string()),
+            Phase::Asking => {
+                Some("Shale asks before it moves this vault's source folders into the addons folder for the first time. Until you answer (Move now in Settings → Vault is a yes), nothing is written into the sources.".to_string())
+            }
+            Phase::Declined => Some(
+                "You chose Not now for moving this vault's source folders into the addons folder. Until you move them (Move now in Settings → Vault), nothing is written into the sources; Shale asks again at the next start.".to_string(),
+            ),
+        }
     }
 
     /// What the move needs of the settings of the open vault.
@@ -77,32 +207,170 @@ impl ShaleApp {
     }
 
     /// Every frame: collect a finished move, and when a vault has just been opened, look whether anything is to be moved (ADDON-029: at
-    /// every start), take up an interrupted run first (ADDON-023), or warn that a newer Shale moved the vault (ADDON-028).
+    /// every start), take up an interrupted run first (ADDON-023), or warn that a newer Shale moved the vault (ADDON-028). **Without a recorded
+    /// yes of this device nothing is moved, repaired or removed: the person is asked first (ADDON-041).**
     pub(crate) fn addons_move_tick(&mut self, ctx: &egui::Context) {
         if self.addons_move_collect(ctx) {
             return;
         }
-        let Some((root, uid)) = self.vault.as_ref().map(|v| (v.root.clone(), v.uid)) else { return };
-        let asked = std::mem::take(&mut self.addons_move.now);
-        if self.addons_move.looked_at == Some(uid) && !asked {
+        let Some((root, uid)) = self.vault.as_ref().map(|v| (v.root.clone(), v.uid)) else {
+            self.addons_move.forget();
+            return;
+        };
+        if self.addons_move.uid != Some(uid) {
+            self.addons_move.forget();
+            self.addons_move.uid = Some(uid);
+        }
+        self.addons_move_counted(ctx);
+        // a click that was made in another vault is none for this one
+        let asked = std::mem::take(&mut self.addons_move.now) == Some(uid);
+        // a start that was refused is tried again, without a second question; the sources wait until it ran
+        if !asked && self.addons_move.phase == Phase::Open {
+            if let Some(was_asked) = self.addons_move.pending.take() {
+                if !self.addons_move_start(was_asked) {
+                    self.addons_move.pending = Some(was_asked);
+                    ctx.request_repaint_after(std::time::Duration::from_millis(500));
+                }
+                return;
+            }
+        }
+        if self.addons_move.phase != Phase::Unlooked && !asked {
+            self.addons_move_show_question();
             return;
         }
         if !self.persist_config && !asked {
             return;
         }
-        self.addons_move.looked_at = Some(uid);
         self.addons_move.left_over = !migrate::retry::read(&root).is_empty();
+        self.addons_move.journal_left = journal::interrupted(&root);
         if migrate::needs_update(&self.vdata.settings) {
             if !self.addons_move.warned {
                 self.addons_move.warned = true;
                 self.toast("This vault's source folders were moved by a newer Shale. Update Shale: until then it writes nothing into the sources.");
             }
+            self.addons_move.phase = Phase::Open;
             return;
         }
         let Some(inputs) = self.addons_inputs() else { return };
+        if asked {
+            // Move now, or Move in the question: the click is the yes
+            self.addons_move_yes(&root, true);
+            return;
+        }
         let todo = self.vault.as_ref().is_some_and(|v| !migrate::plan::make(v, &inputs).is_empty());
-        if asked || todo || journal::interrupted(&root) {
-            self.addons_move_start(asked);
+        if !todo && !self.addons_move.journal_left {
+            self.addons_move.phase = Phase::Open;
+            return;
+        }
+        if consent::is_given(&self.cfg.addons_move_yes, &root) {
+            self.addons_move.phase = Phase::Open;
+            if !self.addons_move_start(false) {
+                self.addons_move.pending = Some(false);
+            }
+            return;
+        }
+        self.addons_move_ask(root, inputs, todo);
+    }
+
+    /// The person said yes for the vault at `root`: it is saved first, and only then does anything change. A yes that cannot be saved moves
+    /// nothing and is said (ADDON-041).
+    fn addons_move_yes(&mut self, root: &Path, asked: bool) {
+        if let Err(e) = self.addons_move_keep_yes(root) {
+            let line = format!("Nothing was moved: the answer could not be saved ({e}). The source folders stay as they are; try Move now again in Settings → Vault.");
+            self.addons_move.last = Some(line.clone());
+            self.toast(line);
+            if self.addons_move.phase == Phase::Unlooked {
+                self.addons_move.phase = Phase::Declined;
+            }
+            return;
+        }
+        self.addons_move.phase = Phase::Open;
+        self.addons_move.counting = None;
+        self.addons_move.question = None;
+        // (a start that waited is replaced by this one, so the move never runs twice for one yes)
+        self.addons_move.pending = if self.addons_move_start(asked) { None } else { Some(asked) };
+    }
+
+    /// "Move now" in Settings → Vault, or Move in the question: the yes of the person for the vault that is open now.
+    pub(crate) fn addons_move_now(&mut self) {
+        self.addons_move.now = self.vault.as_ref().map(|v| v.uid);
+    }
+
+    /// Record the yes of this device for the vault at `root` in the device settings and save them, before the first change of a move.
+    fn addons_move_keep_yes(&mut self, root: &Path) -> Result<(), String> {
+        if consent::is_given(&self.cfg.addons_move_yes, root) {
+            return Ok(());
+        }
+        let saves = self.keeps_config_file();
+        if saves && self.cfg.read_only {
+            return Err("the settings file of this computer cannot be written".into());
+        }
+        consent::give(&mut self.cfg.addons_move_yes, root);
+        if saves {
+            if let Err(e) = self.cfg.save() {
+                consent::withdraw(&mut self.cfg.addons_move_yes, root);
+                return Err(e);
+            }
+            self.settings_file_written();
+        }
+        Ok(())
+    }
+
+    /// Something is to be moved (`todo`) or a journal is there, and there is no yes: ask. The count runs in the background; a journal alone is
+    /// not read at all, the question only says that a move was interrupted.
+    fn addons_move_ask(&mut self, root: PathBuf, inputs: Inputs, todo: bool) {
+        self.addons_move.question = None;
+        if !todo {
+            let preview = Preview { interrupted: true, ..Preview::default() };
+            self.addons_move.question = Some(Question { root, preview: Ok(preview) });
+            self.addons_move.phase = Phase::Asking;
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let repaint = self.ctx.clone();
+        let job_root = root.clone();
+        let spawned = std::thread::Builder::new().name("addons-move-count".into()).spawn(move || {
+            let counted = crate::vault::Vault::open(&job_root).map(|v| preview::make(&v, &inputs)).map_err(|e| format!("the vault could not be read: {e}"));
+            let _ = tx.send(counted);
+            if let Some(c) = repaint {
+                c.request_repaint();
+            }
+        });
+        match spawned {
+            Ok(_) => {
+                self.addons_move.counting = Some(rx);
+                self.addons_move.phase = Phase::Counting;
+            }
+            Err(e) => {
+                self.addons_move.question = Some(Question { root, preview: Err(format!("the count could not be started: {e}")) });
+                self.addons_move.phase = Phase::Asking;
+            }
+        }
+    }
+
+    /// The count of the question came in: the question opens.
+    fn addons_move_counted(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.addons_move.counting else { return };
+        let preview = match rx.try_recv() {
+            Ok(p) => p,
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err("the count stopped unexpectedly".into()),
+        };
+        self.addons_move.counting = None;
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        if self.addons_move.phase == Phase::Counting {
+            self.addons_move.question = Some(Question { root, preview });
+            self.addons_move.phase = Phase::Asking;
+        }
+    }
+
+    /// The question is a dialog; it opens as soon as no other dialog is open, and not again after Not now.
+    fn addons_move_show_question(&mut self) {
+        if self.addons_move.phase == Phase::Asking && self.addons_move.question.is_some() && self.modal.is_none() {
+            self.modal = Some(super::Modal::AddonsMove);
         }
     }
 
@@ -112,6 +380,8 @@ impl ShaleApp {
             return false;
         }
         let Some(inputs) = self.addons_inputs() else { return false };
+        // (the key is taken before anything is written: a start that is refused changes nothing)
+        let Some(mut task) = self.busy.begin(ADDONS_MOVE, "Moving the source folders into the addons folder…") else { return false };
         // what is typed is saved first, and what could not be saved stays where it is
         self.flush_all();
         self.remember_open_files();
@@ -120,7 +390,6 @@ impl ShaleApp {
         let hist = if self.history_active() { self.history_job_data() } else { None };
         let tree = self.sync.tree.clone();
         let ctx = self.ctx.clone();
-        let Some(mut task) = self.busy.begin(ADDONS_MOVE, "Moving the source folders into the addons folder…") else { return false };
         let cancel = task.cancellable();
         let labeller = task.labeller();
         let job_root = root.clone();
@@ -173,6 +442,10 @@ impl ShaleApp {
         };
         let root = root.clone();
         self.addons_move.job = None;
+        // a run that failed keeps its journal: the sources wait for it (the file is looked at once here, not in every frame)
+        if self.vault.as_ref().is_some_and(|v| v.root == root) {
+            self.addons_move.journal_left = journal::interrupted(&root);
+        }
         match result {
             Ok(done) if self.vault.as_ref().map(|v| v.root.as_path()) == Some(root.as_path()) => self.addons_move_done(done),
             Ok(_) => {}
