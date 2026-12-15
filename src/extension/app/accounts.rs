@@ -221,7 +221,8 @@ impl AddonsApp {
     /// Notes the grant covers wait to be written or taken (a writer at work, whole notes waiting for the next frame): the window comes back soon
     /// (EXT-118).
     pub fn writing(&self) -> bool {
-        self.pending
+        // (while the source folders move the proposals wait, and that can last a whole session: no repaint is asked for them, #1389)
+        self.pending && !self.paused
     }
 
     /// Notes were written since the last call and nothing covered waits any more: the window asks for the background scan of the vault (EXT-118).

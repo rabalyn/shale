@@ -134,7 +134,9 @@ impl ShaleApp {
         }
         // a writer is at work: come back soon for what it has finished (EXT-118)
         if self.addons_app.writing() {
-            ctx.request_repaint_after(Duration::from_millis(50));
+            // (a held lock is a sync or a save: the window comes back less often until it is free)
+            let held = self.sync.tree.try_hold().is_none();
+            ctx.request_repaint_after(Duration::from_millis(if held { 500 } else { 50 }));
         }
     }
 
