@@ -400,6 +400,7 @@ fn ext_116_the_title_the_author_of_a_heading_and_a_file_not_downloaded_have_the_
 // spec: EXT-097, EXT-101
 #[test]
 fn ext_097_the_folder_of_the_downloads_is_always_a_new_one_and_what_another_run_left_is_not_touched() {
+    use super::files;
     let scratch = test_dir::TestDir::new("ext-097-scratch");
     // a Shale that was stopped left its folders, each with a first download
     for n in 0..20 {
