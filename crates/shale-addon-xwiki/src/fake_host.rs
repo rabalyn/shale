@@ -30,6 +30,8 @@ pub struct FakePage {
     pub content: String,
     pub author: String,
     pub attachments: BTreeMap<String, FakeAttachment>,
+    /// the versions the page had and who made them, oldest first (the history resource lists them)
+    pub history: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -41,6 +43,12 @@ pub struct FakeAttachment {
 impl FakePage {
     pub fn version(&self) -> String {
         format!("{}.{}", self.major, self.minor)
+    }
+
+    /// A new version of the page, made by `who`: the number goes up and the history has it.
+    pub fn bump(&mut self, who: &str) {
+        self.minor += 1;
+        self.history.push((self.version(), who.to_string()));
     }
 }
 
@@ -68,6 +76,10 @@ pub struct FakeXwiki {
     pub other_content: HashSet<String>,
     /// the ids of the wikis the server lists at `/rest/wikis`; requests below `/rest/wikis/xwiki` name the main one, as the server's own id (XWIKI-145)
     pub wikis: Vec<String>,
+    /// a colleague edits this page (a new version by `xwiki:XWiki.colleague`) just before the next upload of an attachment to it is taken
+    pub colleague_before_upload: Option<String>,
+    /// a colleague edits this page just after the next upload of an attachment to it was taken
+    pub colleague_after_upload: Option<String>,
 }
 
 impl Default for FakeXwiki {
@@ -84,6 +96,8 @@ impl Default for FakeXwiki {
             no_content: HashSet::new(),
             other_content: HashSet::new(),
             wikis: vec!["xwiki".into()],
+            colleague_before_upload: None,
+            colleague_after_upload: None,
         }
     }
 }
@@ -117,7 +131,10 @@ fn decode(segment: &str) -> String {
 impl FakeXwiki {
     /// A page that somebody else made or changed.
     pub fn put_page(&mut self, reference: &str, title: &str, content: &str, version: (u32, u32), author: &str) {
-        self.pages.insert(reference.to_string(), FakePage { major: version.0, minor: version.1, title: title.into(), content: content.into(), author: author.into(), attachments: BTreeMap::new() });
+        self.pages.insert(
+            reference.to_string(),
+            FakePage { major: version.0, minor: version.1, title: title.into(), content: content.into(), author: author.into(), attachments: BTreeMap::new(), history: vec![(format!("{}.{}", version.0, version.1), author.into())] },
+        );
     }
 
     fn page_xml(p: &FakePage) -> String {
@@ -222,7 +239,7 @@ impl FakeXwiki {
                 let (title, content) = (field("title"), field("content"));
                 let existed = self.pages.contains_key(reference);
                 let page = self.pages.entry(reference.to_string()).or_insert_with(|| FakePage { major: 1, minor: 0, ..FakePage::default() });
-                page.minor += 1;
+                page.bump("xwiki:XWiki.shale");
                 page.title = title;
                 page.content = content;
                 page.author = "xwiki:XWiki.shale".into();
@@ -235,13 +252,31 @@ impl FakeXwiki {
                     response(200, headers, &format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"))
                 }
             },
+            ("GET", [h]) if h.as_str() == "history" => match self.pages.get(reference) {
+                None => response(404, vec![], ""),
+                Some(p) => {
+                    let list: String = p.history.iter().rev().map(|(v, who)| format!("<historySummary><version>{v}</version><modifier>{who}</modifier></historySummary>")).collect();
+                    response(200, headers, &format!("<history xmlns=\"http://www.xwiki.org\">{list}</history>"))
+                }
+            },
             ("PUT", [a, name]) if a.as_str() == "attachments" => {
+                if self.colleague_before_upload.as_deref() == Some(reference) {
+                    self.colleague_before_upload = None;
+                    if let Some(p) = self.pages.get_mut(reference) {
+                        p.bump("xwiki:XWiki.colleague");
+                    }
+                }
+                let after = self.colleague_after_upload.as_deref() == Some(reference);
                 let Some(p) = self.pages.get_mut(reference) else { return response(404, vec![], "") };
                 let existed = p.attachments.contains_key(name.as_str());
                 let att = p.attachments.entry((*name).clone()).or_default();
                 att.minor += 1;
                 att.bytes = body.to_vec();
-                p.minor += 1;
+                p.bump("xwiki:XWiki.shale");
+                if after {
+                    p.bump("xwiki:XWiki.colleague");
+                    self.colleague_after_upload = None;
+                }
                 response(if existed { 202 } else { 201 }, headers, "")
             }
             ("DELETE", [a, name]) if a.as_str() == "attachments" => {
@@ -251,7 +286,7 @@ impl FakeXwiki {
                 let Some(p) = self.pages.get_mut(reference) else { return response(404, vec![], "") };
                 match p.attachments.remove(name.as_str()) {
                     Some(_) => {
-                        p.minor += 1;
+                        p.bump("xwiki:XWiki.shale");
                         response(204, headers, "")
                     }
                     None => response(404, headers, ""),

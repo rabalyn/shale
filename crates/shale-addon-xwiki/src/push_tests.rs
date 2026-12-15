@@ -1197,3 +1197,46 @@ fn xwiki_159_the_dry_run_lists_the_outside_notes_and_says_when_the_list_is_cut()
     let (r, _w) = xwiki_159_second_run("xwiki-moved-out-whole", true, |_| vec![("Wiki/Left.md".into(), String::new())], false);
     assert!(!lines(&r, LineLevel::Warn).iter().any(|t| t.contains("cut at")), "{:?}", r.lines);
 }
+
+/// The first push of a note with one picture, then the note with a second picture (an update of the text, which sends the new picture).
+fn pushed_then_changed(tag: &str) -> World {
+    let mut w = world(tag);
+    with_picture(&mut w, &["a.png"]);
+    w.go();
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w
+}
+
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_a_page_whose_new_versions_are_only_shales_own_uploads_is_not_refused_at_the_next_push() {
+    let mut w = pushed_then_changed("xwiki-003-own");
+    let r = w.go();
+    assert_eq!((count(&r, "refused"), count(&r, "attachments sent")), (0, 1), "{r:?}");
+    assert_eq!(w.state().pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version(), "the uploads explain the new version");
+    let again = w.go();
+    assert_eq!((again.outcome.clone(), count(&again, "refused")), (SinkOutcome::Done, 0), "{again:?}");
+}
+
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_an_edit_of_a_colleague_between_the_put_and_the_upload_is_refused_at_the_next_push() {
+    let mut w = pushed_then_changed("xwiki-003-before");
+    w.host.xwiki.colleague_before_upload = Some("Docs.Note".into());
+    let r = w.go();
+    assert!(r.lines.iter().any(|l| l.text.contains("do not explain")), "{:?}", r.lines);
+    assert_ne!(w.state().pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version(), "the old version stays");
+    let next = w.go();
+    assert_eq!(count(&next, "refused"), 1, "{next:?}");
+}
+
+// spec: XWIKI-003
+#[test]
+fn xwiki_003_an_edit_of_a_colleague_between_the_upload_and_the_read_is_refused_at_the_next_push() {
+    let mut w = pushed_then_changed("xwiki-003-after");
+    w.host.xwiki.colleague_after_upload = Some("Docs.Note".into());
+    w.go();
+    assert_ne!(w.state().pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version());
+    let next = w.go();
+    assert_eq!(count(&next, "refused"), 1, "{next:?}");
+}
