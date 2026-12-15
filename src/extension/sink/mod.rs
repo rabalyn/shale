@@ -22,6 +22,8 @@ mod describe_tests;
 #[cfg(all(test, unix))]
 mod net_tests;
 #[cfg(test)]
+mod review_tests;
+#[cfg(test)]
 mod run_tests;
 #[cfg(test)]
 pub(crate) mod testkit;

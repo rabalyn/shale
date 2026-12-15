@@ -38,7 +38,7 @@ pub(crate) fn text_doc(title: &str, text: &str) -> Doc {
 
 impl World {
     /// The params of a `sink/push` as the host sends them: the state of the last run is given back by its path.
-    fn params(&self, dry_run: bool, mode: SinkMode) -> SinkPush {
+    pub(crate) fn params(&self, dry_run: bool, mode: SinkMode) -> SinkPush {
         let state = self.output.join("state.json");
         SinkPush {
             run: RUN.into(),

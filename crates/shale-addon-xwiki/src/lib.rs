@@ -49,6 +49,8 @@ mod names_tests;
 #[cfg(test)]
 mod one_version_tests;
 #[cfg(test)]
+mod overwrite_tests;
+#[cfg(test)]
 mod plan_tests;
 #[cfg(test)]
 mod push_tests;
