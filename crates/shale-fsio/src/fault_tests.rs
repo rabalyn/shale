@@ -558,11 +558,10 @@ fn data_020_a_file_system_that_cannot_sync_does_not_fail_the_save_but_a_real_err
         assert_eq!(fs::read(&p).unwrap(), OLD);
         assert_eq!(names(&d), vec![TARGET]);
     }
-    assert!(is_unsupported(&io::Error::from_raw_os_error(
-        #[cfg(unix)]
-        libc::ENOSYS,
-        #[cfg(windows)]
-        50,
-    )));
+    #[cfg(unix)]
+    let not_supported = libc::ENOSYS;
+    #[cfg(not(unix))]
+    let not_supported = 50;
+    assert!(is_unsupported(&io::Error::from_raw_os_error(not_supported)));
     assert!(!is_unsupported(&io::Error::other("EIO")));
 }
