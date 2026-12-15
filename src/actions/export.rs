@@ -234,9 +234,9 @@ mod tests {
         assert!(err.contains("in the vault"), "{err}");
     }
 
-    // spec: CLI-040, DATA-016
+    // spec: CLI-042, DATA-016
     #[test]
-    fn cli_040_export_pdf_and_docx_refuse_a_file_that_is_there_unless_replace_is_given() {
+    fn cli_042_export_pdf_and_docx_refuse_a_file_that_is_there_unless_replace_is_given() {
         let d = vault("cli-export-replace");
         let world = || {
             let mut e = env(&d);

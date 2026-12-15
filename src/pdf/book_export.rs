@@ -703,7 +703,7 @@ pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typ
     export_folder_as(root, dir, file, web_images, typst, engine, true)
 }
 
-/// [`export_folder`] with `replace` saying whether a file that is there may be replaced; without it the write itself refuses (DATA-016, CLI-040).
+/// [`export_folder`] with `replace` saying whether a file that is there may be replaced; without it the write itself refuses (DATA-016, CLI-042).
 pub fn export_folder_as(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>, replace: bool) -> Result<Vec<String>, String> {
     let _flow = tracing::info_span!("flow.pdf_export_folder", peer = "cli").entered();
     if !root.is_dir() || !root.join(dir).is_dir() {
@@ -729,7 +729,7 @@ pub fn write_file(root: &Path, file: &Path, bytes: &[u8]) -> Result<(), String> 
 }
 
 /// [`write_file`] that replaces a file that is there only with `replace`; without it the write is one step that refuses (`create_new`), so a file made since the check is
-/// not replaced either (DATA-016, CLI-040).
+/// not replaced either (DATA-016, CLI-042).
 pub fn write_file_as(root: &Path, file: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
     if replace {
         return write_file(root, file, bytes);
@@ -786,9 +786,9 @@ mod tests {
         assert_eq!(plain.iter().find(|s| s.title == "x").unwrap().heads[0].label, "X");
     }
 
-    // spec: CLI-040, DATA-016
+    // spec: CLI-042, DATA-016
     #[test]
-    fn cli_040_the_write_of_an_export_without_replace_refuses_a_file_that_is_there_in_one_step() {
+    fn cli_042_the_write_of_an_export_without_replace_refuses_a_file_that_is_there_in_one_step() {
         let d = test_dir::TestDir::new("write-file-as");
         let file = d.join("out").join("a.pdf");
         write_file_as(&d, &file, b"one", false).unwrap();
