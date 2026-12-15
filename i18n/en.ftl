@@ -591,3 +591,36 @@ pdf-rest-not-shown-time =
         [one] { $shown } more page is not shown: drawing this PDF took too long. Open the PDF to see it.
        *[other] { $shown } more pages are not shown: drawing this PDF took too long. Open the PDF to see them.
     }
+
+# The question before the first move of the source folders into the addons folder (ADDON-041, #1389).
+addons-move-title = Move the source folders into the addons folder?
+addons-move-folder = The folder: { $path }
+addons-move-interrupted = A move of the source folders in this folder was interrupted: a journal of it is here. Shale has read, repaired and removed nothing of it so far. Moving takes it up again and finishes it.
+addons-move-top-folder = the top folder of the vault
+addons-move-group = { $notes } and { $files } move from { $from } to { $to }
+addons-move-notes =
+    { $count ->
+        [one] { $shown } note
+       *[other] { $shown } notes
+    }
+addons-move-files =
+    { $count ->
+        [one] { $shown } file
+       *[other] { $shown } files
+    }
+addons-move-left-files =
+    { $count ->
+        [one] { $shown } file that an earlier move could not move is tried again first.
+       *[other] { $shown } files that an earlier move could not move are tried again first.
+    }
+addons-move-rewrite =
+    { $count ->
+        [one] The links in { $shown } note are rewritten to follow what moves.
+       *[other] The links in { $shown } notes are rewritten to follow what moves.
+    }
+addons-move-count-failed = What would move could not be counted: { $why }
+addons-move-hint = Nothing in this folder has been changed. The move is one entry of the history and can be stopped; what is left is moved the next time. Until you answer, nothing is written into the source folders and the add-ons wait. Not now asks again the next time Shale starts.
+addons-move-yes = Move
+addons-move-yes-hover = Shale remembers your answer for this folder on this computer, then moves the notes and their files.
+addons-move-not-now = Not now
+addons-move-not-now-hover = Nothing changes. You can still use Move now in Settings → Vault.

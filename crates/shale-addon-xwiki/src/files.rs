@@ -12,13 +12,19 @@ pub const STATE_NAME: &str = "state.json";
 /// The name of the status file in the output folder (EXT-138).
 pub const STATUS_NAME: &str = "status.json";
 
-/// The state of the earlier runs (XWIKI-003): the file the host gave back, or none (`path` empty, the file unreadable or not valid: everything then counts
-/// as not made by this add-on, which is the safe side, nothing is overwritten).
-pub fn read_state(path: &str) -> State {
+/// The state of the earlier runs (XWIKI-003): the file the host gave back, or none (`path` empty or no file: the first push). A file that does not parse
+/// as a state or cannot be read stops the push with words and nothing is renamed: the helper writes nothing in the vault, the host sets a damaged state
+/// aside before the run (#1394).
+pub fn read_state(path: &str) -> Result<State, String> {
     if path.is_empty() {
-        return State::default();
+        return Ok(State::default());
     }
-    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(State::default()),
+        Err(e) => return Err(format!("the state of the last push, {path}, cannot be read ({e}): it is left as it is and nothing was pushed")),
+    };
+    serde_json::from_slice(&bytes).map_err(|e| format!("the state of the last push, {path}, is not a state ({e}): it is left as it is and nothing was pushed"))
 }
 
 /// A plain name of the input folder: no separator, no `..`, no leading dot.

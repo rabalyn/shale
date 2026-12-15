@@ -53,6 +53,13 @@ keyring (never to a file: without a keyring Shale tells you so and does not save
   new state, tag, owner, title, priority, a merge. A ticket that is as the note has it is not fetched again.
   A run that failed on a page or a ticket does not move on, so the next one repeats it: no
   half-finished run counts as done.
+- A note that Shale **accepted and could not write at once** (it waits for you to allow its folder, the file was
+  being changed all the time, or Shale was closed first) is not forgotten: Shale keeps a short list on this computer
+  (ticket numbers only, never a text), and the next run fetches those tickets again, also when nothing changed in
+  Zammad, until their notes are written. A ticket that is gone in Zammad leaves the list after a run that went
+  through without a failure. If the list is damaged, Shale keeps it beside itself (`.broken-<date>` in the
+  vault's `.shale/addon-ledger` folder, or Shale's own folder for a vault in a synced folder) and tells you;
+  if it cannot be read at all, Shale takes no Zammad note until you have fixed it.
 - It runs **by hand** (Sync now), **at start** and **every hour** by default (off, at start, 1, 3, 6 or 24 hours
   are the choices), as a **background task** with its own entry in the task indicator; two runs of one
   account never overlap.

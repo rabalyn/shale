@@ -13,6 +13,7 @@ use crate::busy::{Busy, Job, Key};
 use crate::chat::Waker;
 use crate::extension::app::page::name_of;
 use crate::extension::app::scheduler::{Done, Outcome};
+use crate::git::TreeLock;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use std::collections::{BTreeMap, BTreeSet};
@@ -123,9 +124,24 @@ pub struct Matching {
     due: BTreeSet<String>,
     /// the matchings that run, by add-on
     jobs: BTreeMap<String, Job<Report>>,
+    /// The window's lock on the vault's files (SYNC-013): a matching writes notes of the add-on, so it runs inside a hold of it (#1389, #1377).
+    tree: TreeLock,
+    /// The source folders are being moved, or Shale has not been told yet that it may move them (ADDON-020, ADDON-028): no matching starts, the due
+    /// ones wait in `due` and run when it is over (#1389).
+    paused: bool,
 }
 
 impl Matching {
+    /// Every frame: while `paused` no matching starts (a matching writes notes of the add-on); what is due waits and runs afterwards (#1389).
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// The window's lock on the vault's files, which a matching holds while it writes.
+    pub fn set_tree(&mut self, tree: TreeLock) {
+        self.tree = tree;
+    }
+
     /// The runs that ended (EXT-105): the contacts of the add-on of each one that ended **well** (`more` false, not cancelled, no error, not waiting for
     /// a yes) are matched when its writes are in; a run that was cancelled, failed or asks is not followed (EXT-115 a).
     pub fn runs_ended(&mut self, done: &[Done]) {
@@ -156,7 +172,7 @@ impl Matching {
             return tick;
         };
         if self.vault != Some(vault.uid) {
-            *self = Matching { vault: Some(vault.uid), jobs: std::mem::take(&mut self.jobs), due: std::mem::take(&mut self.due), ..Matching::default() };
+            *self = Matching { vault: Some(vault.uid), jobs: std::mem::take(&mut self.jobs), due: std::mem::take(&mut self.due), tree: self.tree.clone(), paused: self.paused, ..Matching::default() };
         }
         // an add-on that is no candidate (switched off, none of its families, another computer syncs it) is not matched
         self.due.retain(|a| candidates.iter().any(|c| c.addon == *a && c.here));
@@ -178,9 +194,23 @@ impl Matching {
             if !c.idle || !(follow || self.due.contains(&c.addon)) {
                 continue;
             }
-            let (root, books, families, w) = (vault.root.clone(), books.clone(), c.families.clone(), waker.clone());
+            // nothing is written while the move of the source folders is unanswered or runs; the wish is kept (#1389)
+            if self.paused {
+                self.due.insert(c.addon.clone());
+                continue;
+            }
+            let (root, books, families, w, tree) = (vault.root.clone(), books.clone(), c.families.clone(), waker.clone(), self.tree.clone());
             let label = format!("Matching the {} contacts with your address book…", name_of(&c.addon));
-            if let Some(job) = busy.spawn_quiet(MATCH.with(&c.addon), label, move || work(&root, &books, &families), move || w()) {
+            if let Some(job) = busy.spawn_quiet(
+                MATCH.with(&c.addon),
+                label,
+                move || {
+                    // (the matching writes notes: it waits for a sync or a save to end and holds the lock while it works)
+                    let _tree = tree.hold();
+                    work(&root, &books, &families)
+                },
+                move || w(),
+            ) {
                 self.due.remove(&c.addon);
                 self.jobs.insert(c.addon.clone(), job);
             }

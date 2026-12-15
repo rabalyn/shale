@@ -14,8 +14,10 @@
 //! looks at the cancel token between two notes and reports progress. The window decides when it runs,
 //! holds the syncs back, makes the commit and writes the marker ([`MOVE_VERSION`], ADDON-027).
 
+pub mod consent;
 pub mod journal;
 pub mod plan;
+pub mod preview;
 pub mod retry;
 
 use self::journal::Journal;
@@ -158,7 +160,11 @@ pub fn run(root: &Path, inputs: &Inputs, skip: &HashSet<PathBuf>, cancel: &Cance
     let mut vault = Vault::open(root).map_err(|e| format!("The vault could not be read: {e}"))?;
     let mut report = Report { resumed: !left.done.is_empty() || !left.copies.is_empty() || left.removed > 0, ..Default::default() };
     if !left.done.is_empty() || !left.copies.is_empty() {
-        repair_links(&mut vault, &left.done, &left.copies);
+        // a repair that failed stops the run and keeps the journal: the next start repairs again (#1389)
+        let failed = repair_links(&mut vault, &left.done, &left.copies);
+        if !failed.is_empty() {
+            return Err(format!("The repair of the interrupted move failed: {}. Nothing more was moved; the journal is kept and the next start repairs again.", failed.join("; ")));
+        }
     }
     // the links as they are before the first file moves; the one pass at the end rewrites them (ADDON-038)
     let snapshot = vault.link_snapshot();
@@ -273,8 +279,12 @@ fn finish(vault: &mut Vault, snapshot: LinkSnapshot, batch: Batch, report: &mut 
 /// links point at the copy and the bytes are the same, the original is removed here, as the run would have done. A file that was copied
 /// because another note embeds it has a `copy` line, not a `done` line: its original always stays and only the note it was copied for is
 /// pointed at the copy.
-fn repair_links(vault: &mut Vault, done: &[(PathBuf, PathBuf)], copies: &[(PathBuf, PathBuf, Option<PathBuf>)]) {
+pub(crate) fn repair_links(vault: &mut Vault, done: &[(PathBuf, PathBuf)], copies: &[(PathBuf, PathBuf, Option<PathBuf>)]) -> Vec<String> {
+    let mut failed = Vec::new();
     let all_followed = vault.repair_moved(done);
+    if !all_followed {
+        failed.push("a note with a link to a moved file could not be rewritten".to_string());
+    }
     let mut removed = false;
     for (from, to) in done {
         let (a, b) = (vault.root.join(from), vault.root.join(to));
@@ -288,13 +298,19 @@ fn repair_links(vault: &mut Vault, done: &[(PathBuf, PathBuf)], copies: &[(PathB
     // the moved note of a copy points at the copy (the retarget a crash skipped); a note that already does has no link left to change
     for (from, copy, note) in copies {
         if let Some(note) = note.as_ref().filter(|_| vault.root.join(copy).is_file()) {
-            let _ = retarget(vault, note, from, copy);
+            // (a note that is gone since is no failure: the vault would never get out of it)
+            if let Err(e) = retarget(vault, note, from, copy) {
+                if e.kind() != io::ErrorKind::NotFound {
+                    failed.push(format!("{}: {e}", note.display()));
+                }
+            }
         }
     }
     let red: Vec<PathBuf> = vault.notes.iter().filter(|(_, n)| n.resolved.iter().any(Option::is_none)).map(|(p, _)| p.clone()).collect();
     for rel in red {
         let _ = vault.auto_fix_links(&rel);
     }
+    failed
 }
 
 /// Take the empty folders below `folder` away, and `folder` itself when nothing is left in it. Only empty folders go; a folder

@@ -934,8 +934,7 @@ impl ShaleApp {
         // the palette is drawn by `palette_dialog` (which does nothing when no dialog is open); every other dialog is taken out here
         let Some(mut modal) = self.modal.take_if(|m| !matches!(m, Modal::Palette)) else { return self.palette_dialog(ui) };
         let mut keep = true;
-        let mut open_calendars = false;
-        let mut open_usage = false;
+        let (mut open_calendars, mut open_usage) = (false, false);
         let mut open_history = false;
         let mut open_guide = false;
         let mut open_restore = false;
@@ -1172,6 +1171,7 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            Modal::AddonsMove => keep = self.addons_move_dialog(&ctx),
             Modal::OutsideFiles { text } => {
                 // the keyboard belongs to the question, not to the note behind it
                 if let Some(id) = ctx.memory(|m| m.focused()) {
