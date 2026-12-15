@@ -351,6 +351,7 @@ fn sync_013_a_held_lock_means_no_note_is_written_and_it_is_written_when_the_lock
     propose.pump(&mut v, "addons");
     assert!(gate.entered(1, LIMIT), "the download runs without the lock");
     gate.release(1);
+    assert!(propose.wait_for_the_lock_or_a_note(LIMIT), "the writer waits for the lock that is held elsewhere");
     assert!(!dir.join("addons").exists(), "nothing is written while the lock is held");
     drop(held);
     let (out, _) = frames(&propose, &mut v);

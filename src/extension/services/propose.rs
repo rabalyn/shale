@@ -536,6 +536,12 @@ impl Propose {
         self.shared.wait_for_progress(limit);
     }
 
+    /// Waits until the writer stands at the vault's lock (`true`) or has finished a note without it (`false`); tests only.
+    #[cfg(test)]
+    pub fn wait_for_the_lock_or_a_note(&self, limit: Duration) -> bool {
+        self.shared.wait_for_the_lock_or_a_note(limit)
+    }
+
     /// The writer makes its indexes again for the next note, as after a pause (a test of EXT-118).
     #[cfg(test)]
     pub fn expire_indexes(&self) {

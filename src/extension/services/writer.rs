@@ -72,6 +72,9 @@ pub struct Shared {
     scans: AtomicUsize,
     /// Counts the demands that the indexes be made again (a test stands in for a pause of [`INDEX_KEEP`]).
     expired: AtomicU64,
+    /// How often the writer found the vault's lock taken.
+    #[cfg(test)]
+    lock_waits: AtomicUsize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -148,6 +151,27 @@ impl Shared {
     #[cfg(test)]
     pub fn scans(&self) -> usize {
         self.scans.load(Ordering::SeqCst)
+    }
+
+    /// The writer found the vault's lock taken (counted for the tests).
+    #[cfg(test)]
+    fn note_lock_wait(&self) {
+        let _q = lock(&self.q);
+        self.lock_waits.fetch_add(1, Ordering::SeqCst);
+        self.cv.notify_all();
+    }
+
+    /// Waits until the writer stands at the vault's lock (`true`) or has finished a note without it (`false`); it panics after `limit`.
+    #[cfg(test)]
+    pub fn wait_for_the_lock_or_a_note(&self, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        let mut q = lock(&self.q);
+        while self.lock_waits.load(Ordering::SeqCst) == 0 && q.done.is_empty() {
+            let left = end.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "the writer came neither to the lock nor to a note in {limit:?}");
+            q = self.cv.wait_timeout(q, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        q.done.is_empty()
     }
 
     /// Waits until the writer has finished a note, or has nothing to write; a test helper (DEV-041), not a sleep: it panics after `limit`.
@@ -311,6 +335,8 @@ fn hold_tree(shared: &Shared, tree: &TreeLock, epoch: u64) -> Result<TreeGuard, 
         if let Some(guard) = tree.try_hold() {
             return Ok(guard);
         }
+        #[cfg(test)]
+        shared.note_lock_wait();
         if lock(&shared.q).epoch != epoch {
             return Err("the vault was closed before the note was written: nothing was written".into());
         }
