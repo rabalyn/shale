@@ -224,7 +224,7 @@ fn front_is_first_version(text: &str) -> bool {
 }
 
 fn redact_legacy_blocks(text: &str, doc: &Doc, anchor: &str) -> Option<String> {
-    Some(splice_legacy(&without_line(text), doc, &[anchor.to_string()]))
+    Some(splice_legacy(&base_of(text), doc, &[anchor.to_string()]))
 }
 
 /// A message as the first version wrote it, for a note of that version (monthly): a header of its name, its time with the day and its user id, then the text,
@@ -236,29 +236,42 @@ pub fn legacy_block(m: &Msg) -> String {
     out
 }
 
+/// Where the message `anchor` is in a note of the first version: the start of its header line and the end of what is its own (up to the next header, outside the blocks of
+/// the person's). A line is a header when it starts a message (`transcript::starts_message`) and carries a block id; a line that only ends in one, in a block or not, is
+/// text. Blocks are found the way the parser finds them, so what a reader sees as a block is never cut (OWN-006).
+fn span_of(text: &str, anchor: &str) -> Option<(usize, usize)> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let plain: Vec<&str> = lines.iter().map(|l| l.trim_end_matches(['\n', '\r'])).collect();
+    let spans = crate::own::blocks::spans(&plain, &|l| anchor_of_line(l).is_some());
+    let inside = |i: usize| spans.iter().any(|s| s.0 <= i && i <= s.1);
+    let header = |i: usize| !inside(i) && anchor_of_line(plain[i]).is_some() && transcript::starts_message(plain[i]);
+    let first = (0..lines.len()).find(|&i| header(i) && anchor_of_line(plain[i]) == Some(anchor))?;
+    let last = (first + 1..lines.len()).find(|&i| header(i)).unwrap_or(lines.len());
+    let offset = |i: usize| lines[..i].iter().map(|l| l.len()).sum::<usize>();
+    Some((offset(first), offset(last)))
+}
+
+/// A note of the first version without its check line: a line of a newer Shale is taken out too, which [`splice_legacy`] writes last again.
+fn base_of(text: &str) -> String {
+    let (taken, judged) = crate::own::line::take_at(text, &|l| anchor_of_line(l).is_some());
+    match judged {
+        Some(at) => taken.text.split('\n').enumerate().filter(|(i, _)| *i != at).map(|(_, l)| l).collect::<Vec<_>>().join("\n"),
+        None => taken.text,
+    }
+}
+
 /// `base` (a note of the first version without its check line) with the messages `anchors` written again from `doc`, each where it is and nothing else of the note
-/// (the person's text, the other messages and their blocks stay as they are); the check line of `doc` last.
+/// (the person's text, the other messages and their blocks stay as they are); the check line of `doc` last, or the line of a newer Shale, whole.
 fn splice_legacy(base: &str, doc: &Doc, anchors: &[String]) -> String {
     let mut text = base.to_string();
     for a in anchors {
         let Some(m) = doc.msgs.iter().find(|m| &m.anchor == a) else { continue };
-        let mut at = 0;
-        let mut span: Option<(usize, usize)> = None;
-        for line in text.split_inclusive('\n') {
-            let l = line.trim_end_matches(['\n', '\r']);
-            match (span, anchor_of_line(l)) {
-                (None, Some(id)) if id == a => span = Some((at, text.len())),
-                (Some((s, _)), Some(_)) => {
-                    span = Some((s, at));
-                    break;
-                }
-                _ => {}
-            }
-            at += line.len();
-        }
-        let Some((s, e)) = span else { continue };
+        let Some((s, e)) = span_of(&text, a) else { continue };
         let end = s + text[s..e].trim_end().len();
         text = format!("{}{}{}", &text[..s], legacy_block(m), &text[end..]);
+    }
+    if let Some(line) = &doc.foreign {
+        return format!("{}\n\n{line}\n", text.trim_end_matches('\n'));
     }
     let entries: Vec<Entry> = doc.msgs.iter().filter_map(|m| doc.line.iter().find(|e| e.id == m.anchor).cloned()).collect();
     if entries.is_empty() {
@@ -266,10 +279,6 @@ fn splice_legacy(base: &str, doc: &Doc, anchors: &[String]) -> String {
     } else {
         crate::own::line::attach(&text, &entries)
     }
-}
-
-fn without_line(text: &str) -> String {
-    crate::own::line::take(text, &|l| anchor_of_line(l).is_some()).text
 }
 
 /// [`update`] for a note of the first version (monthly): it is written where the message is and nothing else of it changes, but it has the check line too from the first
@@ -288,7 +297,7 @@ pub fn replace_legacy(text: &str, new: &Msg) -> Option<(String, bool)> {
     if copy {
         after_copy(&mut doc);
     }
-    Some((splice_legacy(&without_line(text), &doc, std::slice::from_ref(&new.anchor)), copy))
+    Some((splice_legacy(&base_of(text), &doc, std::slice::from_ref(&new.anchor)), copy))
 }
 
 /// A deletion in a note of the first version: the same steps as [`delete`] on a note of today, written where the messages are. `forget` takes the preview of the deleted
@@ -312,7 +321,7 @@ pub fn redact_legacy(text: &str, id: &str, keep: bool, forget: &dyn Fn(&str) -> 
         return None;
     }
     // (a note of the first version that had no line keeps none until a change needs one: the entries of what is not known are not made up)
-    Some(splice_legacy(&without_line(text), &doc, &changed))
+    Some(splice_legacy(&base_of(text), &doc, &changed))
 }
 
 /// The anchors of the deleted messages of a note that have a block of the person's below them: the questions of OWN-016 that the note itself holds.
@@ -645,6 +654,155 @@ mod tests {
         // nothing that was shown: no change
         assert_eq!(drop_blocks(&done, "m-0000000000000002", &shown), None);
         assert_eq!(drop_blocks(&text, "m-00000000000000ff", &shown), None);
+    }
+
+    fn with_block_after_first(inner: &str) -> String {
+        first_version().replacen("first\n", &format!("first\n\n{OPEN}\n{inner}\n{CLOSE}\n"), 1)
+    }
+
+    // spec: OWN-006
+    #[test]
+    fn own_006_a_span_of_a_message_of_the_first_version_is_found_outside_the_blocks_and_nothing_is_cut() {
+        // a block of the person's that holds no block id: the other message is written where it is and the block stays as it was; the first message keeps its block
+        let n = with_block_after_first("my words before\nmy words after");
+        let (t, _) = replace_legacy(&n, &legacy_msg(2, "Ben", "second, new")).unwrap();
+        assert!(t.contains(&format!("{OPEN}\nmy words before\nmy words after\n{CLOSE}")), "{t}");
+        let (t, _) = replace_legacy(&n, &legacy_msg(1, "Ada", "first, new")).unwrap();
+        assert_eq!(t.matches("my words after").count(), 1, "{t}");
+        assert_eq!(transcript::parse(&t).msgs[0].blocks.len(), 1);
+        // a pair around a line that ends in a block id is no block (OWN-006: it would swallow a start): it is text of the message above, and it is not cut in half
+        let tricky = with_block_after_first("my words before\nsee ^m-0000000000000002\nmy words after");
+        let (t, _) = replace_legacy(&tricky, &legacy_msg(2, "Ben", "second, new")).unwrap();
+        assert!(t.starts_with(&tricky[..tricky.find("**Ben**").unwrap()]), "what is above the message is as it was: {t}");
+        assert_eq!(t.matches("second").count(), 1, "{t}");
+        let (t, copy) = replace_legacy(&tricky, &legacy_msg(1, "Ada", "first, new")).unwrap();
+        assert!(copy && t.matches(OPEN).count() == t.matches(CLOSE).count() && t.matches("**Ben** ·").count() == 1, "{t}");
+        // the same for a deletion and for the answer Delete
+        let done = redact_legacy(&tricky, "m-0000000000000002", true, &|_| None).unwrap();
+        assert!(done.contains("my words after") && done.matches("**Ben** ·").count() == 1, "{done}");
+    }
+
+    // spec: OWN-027
+    #[test]
+    fn own_027_the_line_of_a_newer_shale_survives_a_deletion_and_the_answer_delete_in_a_note_of_the_first_version() {
+        let line = "<!-- shale: check 2 sha256-64 m-0000000000000001=00000000000000aa m-0000000000000002=00000000000000bb -->";
+        let plain = format!("{}\n{line}\n", first_version());
+        assert!(transcript::parse(&plain).foreign.is_some());
+        // the last message is deleted
+        let t = redact_legacy(&plain, "m-0000000000000002", true, &|_| None).unwrap();
+        assert_eq!(t.trim_end().lines().last(), Some(line), "{t}");
+        assert!(t.contains("*Message deleted*") && t.contains("second") && t.matches("shale: check").count() == 1, "the whole message is the person's version and is in a block: {t}");
+        // the answer Delete of the block of the last message
+        let blocks = transcript::parse(&t).msgs[1].blocks.clone();
+        let done = drop_blocks(&t, "m-0000000000000002", &blocks).unwrap();
+        assert_eq!(done.trim_end().lines().last(), Some(line), "{done}");
+        assert!(!done.contains("second") && done.contains("*Message deleted*"), "{done}");
+        // an update of the last message of such a note changes nothing
+        assert_eq!(replace_legacy(&plain, &legacy_msg(2, "Ben", "second, new")), None);
+    }
+
+    // spec: OWN-024
+    mod monthly {
+        use super::*;
+
+        struct Rng(u64);
+
+        impl Rng {
+            fn below(&mut self, n: usize) -> usize {
+                let mut x = self.0;
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                self.0 = x;
+                (x.wrapping_mul(0x2545_F491_4F6C_DD1D) % n.max(1) as u64) as usize
+            }
+        }
+
+        const HEADS: [&str; 3] = ["**Ada** · 2026-11-20 14:05 · @ada:x ^m-0000000000000001", "**Ben** · 2026-11-21 08:00 · @ben:x ^m-0000000000000002", "**Cy** · 2026-11-22 09:00 · @cy:x ^m-0000000000000003"];
+
+        fn msg_of(k: usize, body: &str) -> Msg {
+            let (stamp, who) = [("2026-11-20 14:05", "Ada"), ("2026-11-21 08:00", "Ben"), ("2026-11-22 09:00", "Cy")][k];
+            Msg { anchor: format!("m-{:016x}", k + 1), stamp: stamp.into(), sec: 0, name: who.into(), user: format!("@{}:x", who.to_lowercase()), body: body.into(), blocks: vec![] }
+        }
+
+        fn run(seed: u64) {
+            let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let mut text = format!("---\ntype: chat-archive\nmonth: 2026-11\n---\n\n# Dev\n\nMy note.\n\n{}\n\none\n\n{}\n\ntwo\n\n{}\n\nthree\n", HEADS[0], HEADS[1], HEADS[2]);
+            let (mut words, mut copies, mut log): (Vec<String>, Vec<String>, Vec<String>) = (vec![], vec![], vec![]);
+            for step in 0..25 {
+                let word = format!("W{seed}x{step}z");
+                let k = rng.below(3);
+                let op = rng.below(7);
+                log.push(format!("{op}/{k}"));
+                let before = text.clone();
+                let head_at = before.find(HEADS[k]).unwrap_or(0);
+                match op {
+                    // text under a message, at the end of its text
+                    0 => {
+                        let next = HEADS.get(k + 1).and_then(|h| text.find(h)).unwrap_or(text.len());
+                        let end = text[..next].trim_end().len();
+                        text = format!("{}\n\n{word}{}", &text[..end], &text[end..]);
+                    }
+                    // a block of the person's below it: its lines may be a heading, a line of the shape of the check line, an id
+                    1 => {
+                        let inner = ["mine", "mine\n#### 09:12 · X", "mine\n<!-- shale: check 1 sha256-64 m-0000000000000009=00000000000000aa -->", "mine see ^m-0000000000000077"][rng.below(4)];
+                        let next = HEADS.get(k + 1).and_then(|h| text.find(h)).unwrap_or(text.len());
+                        let end = text[..next].trim_end().len();
+                        text = format!("{}\n\n{OPEN}\n{inner} {word}\n{CLOSE}{}", &text[..end], &text[end..]);
+                    }
+                    2 => text.push_str(&format!("{word}\n")),
+                    // the source gives the message again
+                    3 | 4 => {
+                        let Some((t, copy)) = replace_legacy(&text, &msg_of(k, &format!("src {step}"))) else { continue };
+                        assert!(t.starts_with(&before[..head_at]), "seed {seed}: above the message is as it was {log:?}\n{t}");
+                        for h in HEADS.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, h)| h) {
+                            assert!(t.contains(h), "seed {seed}: {h} gone {log:?}\n{t}");
+                        }
+                        if copy {
+                            copies.push(text.clone());
+                        }
+                        text = t;
+                        continue;
+                    }
+                    // the message is deleted
+                    5 => {
+                        let Some(t) = redact_legacy(&text, &format!("m-{:016x}", k + 1), true, &|_| None) else { continue };
+                        assert!(t.starts_with(&before[..head_at]), "seed {seed}: above the message is as it was {log:?}\n{t}");
+                        text = t;
+                        continue;
+                    }
+                    // the answer Delete
+                    _ => {
+                        let id = format!("m-{:016x}", k + 1);
+                        let doc = transcript::parse(&text);
+                        let Some(m) = doc.msgs.iter().find(|m| m.anchor == id).filter(|m| !m.blocks.is_empty()) else { continue };
+                        let shown = m.blocks.clone();
+                        let Some(t) = drop_blocks(&text, &id, &shown) else { continue };
+                        // the words of the blocks that were shown are gone on purpose
+                        words.retain(|w| !shown.iter().any(|b| b.contains(w.as_str())));
+                        assert!(t.starts_with(&before[..head_at]), "seed {seed}: above the message is as it was {log:?}\n{t}");
+                        text = t;
+                        continue;
+                    }
+                }
+                if text != before && text.contains(&word) {
+                    words.push(word);
+                }
+                for w in &words {
+                    assert!(text.matches(w.as_str()).count() <= 1, "seed {seed}: {w} twice {log:?}\n{text}");
+                    assert!(text.contains(w.as_str()) || copies.iter().any(|c| c.contains(w.as_str())), "seed {seed}: {w} lost {log:?}\n{text}");
+                }
+            }
+            for w in &words {
+                assert!(text.contains(w.as_str()) || copies.iter().any(|c| c.contains(w.as_str())), "seed {seed}: {w} is neither in the note nor in a copy {log:?}\n{text}");
+            }
+        }
+
+        #[test]
+        fn own_024_the_persons_words_are_never_lost_in_a_note_of_the_first_version() {
+            let seeds = std::env::var("OWN_SEEDS").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(400);
+            (1..=seeds).for_each(run);
+        }
     }
 
     // spec: OWN-024
