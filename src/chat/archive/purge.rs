@@ -134,7 +134,7 @@ fn scrub_trash(root: &Path, rel: &Path, event_id: &str, files: &mut Vec<String>,
     failure.map_or(Ok(()), Err)
 }
 
-/// The file `rel` below `base` (in the vault `root`) and the copies the trash numbered (`name (2).md`); none when a folder
+/// The file `rel` below `base` (in the vault `root`) and the copies the trash numbered (`name (2).md`) and its conflict copies (`name (conflict …).md`); none when a folder
 /// of the way is a link, and never a link as a file.
 fn variants(root: &Path, base: &Path, rel: &Path) -> Vec<PathBuf> {
     let (Some(parent), Some(name)) = (rel.parent(), rel.file_name().map(|n| n.to_string_lossy().into_owned())) else { return vec![] };
@@ -153,7 +153,10 @@ fn variants(root: &Path, base: &Path, rel: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter(|e| {
             let n = e.file_name().to_string_lossy().into_owned();
-            n == name || n.strip_prefix(&format!("{stem} (")).and_then(|r| r.strip_suffix(&format!("){ext}"))).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+            // the note, the copies the trash numbered, and the copies of the sync and of the rule of OWN-019 (`Name (conflict …).md`): a copy holds the text too
+            n == name
+                || n.strip_prefix(&format!("{stem} (")).and_then(|r| r.strip_suffix(&format!("){ext}"))).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()))
+                || crate::conflict::original_of(&n).is_some_and(|(_, base)| base == name)
         })
         .map(|e| e.path())
         .collect();
@@ -203,6 +206,20 @@ mod tests {
         let names: Vec<String> = variants(&d, &d.join("2026-11-28"), &Path::new("Chat").join("Day.md")).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
         assert_eq!(names, vec!["Day (2).md", "Day.md"]);
         assert!(variants(&d, &d.join("2026-11-28"), Path::new("Nowhere/Day.md")).is_empty());
+    }
+
+    // spec: OWN-016, OWN-019
+    #[test]
+    fn own_016_the_copies_of_a_note_in_the_trash_include_its_conflict_copies() {
+        let d = test_dir::TestDir::new("chat-purge-variants-conflict");
+        let dir = d.join("2026-11-28").join("Chat");
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["Day.md", "Day (conflict 2026-12-01 1015).md", "Day (conflict 2026-12-01 1015 2).md", "Day (sync-conflict).md", "Other (conflict 2026-12-01 1015).md", "Day (x).md"] {
+            std::fs::write(dir.join(n), "x").unwrap();
+        }
+        let mut names: Vec<String> = variants(&d, &d.join("2026-11-28"), &Path::new("Chat").join("Day.md")).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["Day (conflict 2026-12-01 1015 2).md", "Day (conflict 2026-12-01 1015).md", "Day.md"]);
     }
 
     // spec: SEC-032, SEC-047, SEC-079
