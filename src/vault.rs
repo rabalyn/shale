@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileKind {
     Note,
     Drawing,
@@ -31,7 +31,7 @@ impl FileKind {
 }
 
 /// A symbolic link inside the vault (on Windows also a junction): listed by the file tree, never followed (VAULT-008).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LinkEntry {
     /// Path of the link itself, relative to the vault root.
     pub rel: PathBuf,
@@ -476,6 +476,9 @@ pub struct Vault {
     pub uid: u64,
     /// Bumped whenever a scan is merged into the index; a scan that started before is stale (NET-013).
     rescan_epoch: u64,
+    /// The scan that was applied last: the epoch it left and the print of what it saw ([`Scan::print`]). The next scan finds nothing
+    /// new when the index is still at that epoch and the folder has the same print (PERF-024, #1364).
+    applied_print: Option<(u64, u64)>,
     /// Notes the last rename or move could not update: (path after the change, reason). Reset by
     /// every rename and move; the notes that were updated are the call's result (VAULT-016).
     pub failed_rewrites: Vec<(PathBuf, String)>,
@@ -962,6 +965,8 @@ pub struct ScanInput {
     root: PathBuf,
     uid: u64,
     epoch: u64,
+    /// The print of the last applied scan; none when the index changed in structure since
+    applied_print: Option<u64>,
     notes: KnownStamps,
     drawings: KnownStamps,
     formulas: KnownStamps,
@@ -1041,8 +1046,48 @@ pub struct Scan {
     bases: HashMap<PathBuf, ReadBase>,
     /// The types of properties the vault declares (EDIT-183), read from `.obsidian/types.json`
     prop_types: crate::properties::Declared,
+    /// What the folder looks like, as one number: see [`Scan::print_of`]
+    print: u64,
+    /// Whether the scan brings anything the index does not have: see [`Scan::is_news`]
+    news: bool,
     /// How long the walk, the stats and the reads took
     pub took: Duration,
+}
+
+impl Scan {
+    /// Whether there is anything to put into the index: a file that was read because its stamp changed, or a folder that looks
+    /// different from the last scan that was applied (a file or folder that came, went or has another time, a link, a declared
+    /// type), or an index that changed in structure since that scan. When not, [`Vault::apply_scan`] would change nothing.
+    pub fn is_news(&self) -> bool {
+        self.news
+    }
+
+    /// Everything of the folder that the index takes as it is, as one number. A note that cannot be read is in it with its
+    /// reason: it has no stamp, so every scan reads it again (DATA-008), and that alone is nothing new.
+    fn print_of(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let h = &mut DefaultHasher::new();
+        for f in &self.files {
+            (&f.rel, f.kind, f.created, f.modified).hash(h);
+        }
+        for f in &self.folders {
+            (f, self.folder_times.get(f)).hash(h);
+        }
+        self.links.hash(h);
+        self.prop_types.in_order().hash(h);
+        let mut unreadable: Vec<(&PathBuf, &String)> = self.notes.iter().filter_map(|(rel, n)| Some((rel, n.text.as_ref().err()?))).collect();
+        unreadable.sort();
+        unreadable.hash(h);
+        h.finish()
+    }
+
+    /// The scan with its print, compared with what was applied last.
+    fn compared_with(mut self, applied: Option<u64>) -> Scan {
+        self.print = self.print_of();
+        let read = !self.drawings.is_empty() || !self.formulas.is_empty() || !self.bases.is_empty() || self.notes.values().any(|n| n.known.is_some() || n.text.is_ok());
+        self.news = read || applied != Some(self.print);
+        self
+    }
 }
 
 impl ScanInput {
@@ -1119,7 +1164,8 @@ impl ScanInput {
             }
         }
         let prop_types = read_prop_types(&self.root);
-        Scan { uid: self.uid, epoch: self.epoch, files, folders, links, folder_times, notes, drawings, formulas, bases, prop_types, took: began.elapsed() }
+        let scan = Scan { uid: self.uid, epoch: self.epoch, files, folders, links, folder_times, notes, drawings, formulas, bases, prop_types, print: 0, news: true, took: began.elapsed() };
+        scan.compared_with(self.applied_print)
     }
 }
 
@@ -1207,6 +1253,7 @@ impl Vault {
             root: self.root.clone(),
             uid: self.uid,
             epoch: self.rescan_epoch,
+            applied_print: self.applied_print.filter(|(epoch, _)| *epoch == self.rescan_epoch).map(|(_, print)| print),
             notes: KnownStamps::new(self.notes.iter().map(|(r, n)| (r.as_path(), known_stamp(n)))),
             drawings: KnownStamps::new(self.drawings.iter().map(|(r, d)| (r.as_path(), d.mtime))),
             formulas: KnownStamps::new(self.formulas.iter().map(|(r, f)| (r.as_path(), f.mtime))),
@@ -1222,7 +1269,10 @@ impl Vault {
         if scan.uid != self.uid || scan.epoch != self.rescan_epoch {
             return None;
         }
-        Some(self.merge(scan))
+        let print = scan.print;
+        let changed = self.merge(scan);
+        self.applied_print = Some((self.rescan_epoch, print));
+        Some(changed)
     }
 
     fn merge(&mut self, mut scan: Scan) -> Vec<PathBuf> {
@@ -3818,6 +3868,40 @@ mod tests {
         let scan = v.scan_input().run();
         let mut other = Vault::open(&d).unwrap();
         assert!(other.apply_scan(scan).is_none(), "another vault of the same folder");
+    }
+
+    // spec: NET-013, PERF-024
+    #[test]
+    fn net_013_a_scan_says_whether_it_brings_anything_the_index_does_not_have() {
+        let d = temp_vault("scan-news");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        // apply a scan, and say what the next one brings
+        let apply = |v: &mut Vault| {
+            let scan = v.scan_input().run();
+            assert!(v.apply_scan(scan).is_some());
+        };
+        let news = |v: &Vault| v.scan_input().run().is_news();
+        apply(&mut v);
+        assert!(!news(&v), "nothing changed since the last scan");
+        // a note another program wrote, a file that is not read (a picture), a folder, and each of them gone again
+        fs::write(d.join("Tasks.md"), "outside, and of another length").unwrap();
+        assert!(news(&v), "a changed note");
+        apply(&mut v);
+        assert!(!news(&v));
+        fs::write(d.join("photo.png"), "x").unwrap();
+        assert!(news(&v), "a new file that the scan does not read");
+        apply(&mut v);
+        fs::create_dir(d.join("Empty folder")).unwrap();
+        assert!(news(&v), "a new folder");
+        apply(&mut v);
+        fs::remove_file(d.join("photo.png")).unwrap();
+        assert!(news(&v), "a file that went");
+        apply(&mut v);
+        assert!(!news(&v));
+        // the index moved on without a scan being applied: the folder may look as it did then, and the index does not
+        v.rescan();
+        assert!(news(&v), "the index changed since the print was taken");
     }
 
     // spec: NET-013

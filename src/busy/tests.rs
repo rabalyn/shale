@@ -458,6 +458,9 @@ fn job_022_a_task_that_waits_to_be_listed_is_running_at_once_and_listed_after_it
     assert_eq!(listed.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Reading the vault folder…"], "listed when its time has come");
     assert_eq!(busy.next_listing(started), Some(after), "the indicator wakes when the time has come");
     assert_eq!(busy.next_listing(started + after), None, "nothing waits any more");
+    task.wakes_when_listed();
+    assert_eq!(busy.next_listing(started), None, "its job wakes the window, the indicator asks for no frame");
+    assert_eq!(busy.list_at(started + after).len(), 1, "and it is listed as before");
     // an ordinary task has no wait
     let other = busy.begin(OTHER, "Working…").expect("begins");
     assert_eq!(busy.list_at(started + Duration::from_millis(1)).len(), 1, "an ordinary task is listed from its start");

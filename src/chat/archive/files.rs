@@ -163,6 +163,11 @@ impl Files {
         self.writing.is_none() && self.items.iter().any(|i| i.status == Status::Fetched)
     }
 
+    /// A write runs, or has ended and was not taken in yet.
+    pub fn is_writing(&self) -> bool {
+        self.writing.is_some()
+    }
+
     /// The next fetched file when no write runs, its bytes taken out (they are moved on, not copied).
     pub fn next_write(&mut self) -> Option<(Want, Vec<u8>)> {
         if self.writing.is_some() {

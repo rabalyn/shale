@@ -199,6 +199,15 @@ impl Declared {
         self.obsidian.get(&k).or_else(|| self.own.get(&k)).copied()
     }
 
+    /// The declarations in a fixed order (Obsidian's and Shale's own, each sorted by name), so that a hash of them compares two states.
+    pub fn in_order(&self) -> [Vec<(&str, PropType)>; 2] {
+        [&self.obsidian, &self.own].map(|m| {
+            let mut all: Vec<(&str, PropType)> = m.iter().map(|(k, t)| (k.as_str(), *t)).collect();
+            all.sort_by_key(|(k, _)| *k);
+            all
+        })
+    }
+
     /// Whether Obsidian's `types.json` types `key`: Shale does not change that type.
     pub fn by_obsidian(&self, key: &str) -> bool {
         self.obsidian.contains_key(&key.trim().to_lowercase())
