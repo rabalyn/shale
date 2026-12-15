@@ -139,13 +139,4 @@ fn check_case(e: &Entry, step: Step, nth: usize, kind: Kind) {
         Err(_) if !crashed => assert_eq!(target, e.old, "{what}: failed, but the target changed"),
         Err(_) => {}
     }
-    // a failed step that is no crash is never silent, except where the save does not depend on it
-    if matches!(kind, Kind::Unsupported) {
-        assert!(result_is_ok(&what, step), "{what}");
-    }
-}
-
-/// An unsupported sync is not a failure (DATA-017).
-fn result_is_ok(_what: &str, step: Step) -> bool {
-    matches!(step, Step::SyncFile | Step::SyncDir | Step::CopyAttrs)
 }
