@@ -3738,7 +3738,7 @@ mod tests {
         assert_eq!(v.notes[Path::new("Tasks.md")].links[0].target, "New");
     }
     /// A vault made of `(path, text)` files.
-    // spec: DATA-003, DATA-016
+    // spec: DATA-003, DATA-021
     #[test]
     fn data_003_a_program_that_saves_between_the_check_and_the_replace_loses_nothing() {
         use shale_fsio::fault::{self, Fault, Step};

@@ -93,7 +93,7 @@ pub fn write_atomic_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// A file that is marked read-only (Windows: the attribute; Linux and macOS: no write bit at all) is not replaced, on any system the same
-/// (DATA-019, #1398): a rename over it would drop the mark without a word on Linux and macOS and fail on Windows. The person has marked
+/// (DATA-024, #1398): a rename over it would drop the mark without a word on Linux and macOS and fail on Windows. The person has marked
 /// it so on purpose; the error says what to do, so the window can show it.
 fn refuse_read_only(path: &Path, existing: Option<&fs::Permissions>) -> io::Result<()> {
     match existing {
@@ -651,7 +651,7 @@ fn make_temp(target: &Path, perms: Perms) -> io::Result<(File, PathBuf)> {
 /// Give the new file `new` the extended attributes of the file at `old` (Linux, macOS): the tags and comments a file manager keeps, a
 /// quarantine mark, and on Linux the POSIX access lists, which live in attributes (`system.posix_acl_access`). Every attribute alone is
 /// best effort: one that cannot be read or set (a file system without them, a name only root may set) is skipped and the save goes on.
-/// Not copied, and said in the spec (DATA-018): the owner and group, the access lists of macOS and Windows, Windows' alternate data
+/// Not copied, and said in the spec (DATA-023): the owner and group, the access lists of macOS and Windows, Windows' alternate data
 /// streams, and the hard links of the old file, which keep the old text.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn copy_attributes(old: &Path, new: &File) {
@@ -722,7 +722,7 @@ fn copy_attributes(old: &Path, new: &File) {
     }
 }
 
-/// No extended attributes to carry over here (Windows keeps what `ReplaceFileW` keeps, where that is used; see DATA-018).
+/// No extended attributes to carry over here (Windows keeps what `ReplaceFileW` keeps, where that is used; see DATA-023).
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn copy_attributes(old: &Path, new: &File) {
     let _ = (old, new);
@@ -801,7 +801,7 @@ fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: 
     if durable {
         match hit!(SyncFile).and_then(|_| f.sync_all()) {
             Ok(()) => {}
-            // a file system that cannot sync a file: the save goes on, and the program can learn it (DATA-020)
+            // a file system that cannot sync a file: the save goes on, and the program can learn it (DATA-025)
             Err(e) if is_unsupported(&e) => FILE_SYNC_UNSUPPORTED.store(true, Ordering::Relaxed),
             // a real error (the disk, EIO, a full disk) fails the save
             Err(e) => return Err(named(target, e)),
@@ -815,7 +815,7 @@ static FILE_SYNC_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
 /// Set when a file system said it cannot sync a folder, or the sync of a folder failed.
 static DIR_SYNC_GAP: AtomicBool = AtomicBool::new(false);
 
-/// What this program could not promise since it started (DATA-020): the saves worked, but the file system gave no guarantee that they
+/// What this program could not promise since it started (DATA-025): the saves worked, but the file system gave no guarantee that they
 /// survive a power cut. The program tells the person once per vault.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Durability {
@@ -1273,7 +1273,7 @@ mod tests {
         let q = d.join("ro.md");
         fs::write(&q, "old").unwrap();
         fs::set_permissions(&q, fs::Permissions::from_mode(0o444)).unwrap();
-        // a read-only file is refused, whoever asks (DATA-019); the other modes are kept
+        // a read-only file is refused, whoever asks (DATA-024); the other modes are kept
         let e = write_atomic(&q, b"new").unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
         assert!(e.to_string().contains("read-only") && e.to_string().contains("ro.md"), "{e}");

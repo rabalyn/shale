@@ -1,4 +1,4 @@
-//! The fault table (#1398, DATA-016): every step of every entry point fails in every way, or stops as a crash would; afterwards the old
+//! The fault table (#1398, DATA-021): every step of every entry point fails in every way, or stops as a crash would; afterwards the old
 //! or the new content is whole, nothing else in the folder changed, and only a crash leaves a hidden temporary file behind.
 
 use super::fault::{self, Fault, Step};
@@ -94,9 +94,9 @@ fn steps_of(e: &Entry) -> Vec<Step> {
     seen
 }
 
-// spec: DATA-016, DATA-004
+// spec: DATA-021, DATA-004
 #[test]
-fn data_016_every_step_of_every_entry_point_fails_or_crashes_and_leaves_old_or_new_whole() {
+fn data_021_every_step_of_every_entry_point_fails_or_crashes_and_leaves_old_or_new_whole() {
     for e in entries() {
         let steps = steps_of(&e);
         // the steps that must be there: a missing hook is a step the table does not test
@@ -160,7 +160,7 @@ fn quiet_dir(tag: &str) -> test_dir::TestDir {
     test_dir::TestDir::new(&format!("fsio-fault-{tag}"))
 }
 
-// spec: DATA-013, DATA-016
+// spec: DATA-013, DATA-021
 #[test]
 fn data_013_the_fallback_takes_the_name_first_so_no_program_can_slip_in_and_be_replaced() {
     let d = quiet_dir("reserve-file");
@@ -184,7 +184,7 @@ fn data_013_the_fallback_takes_the_name_first_so_no_program_can_slip_in_and_be_r
     assert!(!from.exists());
 }
 
-// spec: DATA-013, DATA-016
+// spec: DATA-013, DATA-021
 #[test]
 fn data_013_a_file_that_replaces_the_reserved_name_is_kept_and_nothing_is_moved_over_it() {
     let d = quiet_dir("reserve-replaced");
@@ -206,7 +206,7 @@ fn data_013_a_file_that_replaces_the_reserved_name_is_kept_and_nothing_is_moved_
     assert_eq!(fs::read(&from).unwrap(), b"mine", "mine is still where it was");
 }
 
-// spec: DATA-013, DATA-016
+// spec: DATA-013, DATA-021
 #[cfg(unix)]
 #[test]
 fn data_013_a_folder_that_got_content_while_it_was_reserved_is_not_replaced() {
@@ -230,7 +230,7 @@ fn data_013_a_folder_that_got_content_while_it_was_reserved_is_not_replaced() {
     assert!(!from2.exists());
 }
 
-// spec: DATA-013, DATA-016
+// spec: DATA-013, DATA-021
 #[test]
 fn data_013_a_crash_after_the_name_was_taken_loses_nothing() {
     let d = quiet_dir("reserve-crash");
@@ -255,7 +255,7 @@ fn can_exchange(d: &Path) -> bool {
     ok
 }
 
-// spec: DATA-003, DATA-017, DATA-016
+// spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_that_is_changed_before_the_exchange_stays_and_the_new_text_is_not_written_over_it() {
     let d = quiet_dir("replace-race");
@@ -271,7 +271,7 @@ fn data_003_a_file_that_is_changed_before_the_exchange_stays_and_the_new_text_is
     assert_eq!(names(&d), vec![TARGET], "nothing of ours is left behind");
 }
 
-// spec: DATA-003, DATA-017, DATA-016
+// spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_the_plain_way_without_an_exchange_still_notices_a_change_it_can_see() {
     let d = quiet_dir("replace-noexchange");
@@ -289,7 +289,7 @@ fn data_003_the_plain_way_without_an_exchange_still_notices_a_change_it_can_see(
     assert_eq!(names(&d), vec![TARGET]);
 }
 
-// spec: DATA-003, DATA-017, DATA-016
+// spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
     let d = quiet_dir("replace-appears");
@@ -302,7 +302,7 @@ fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {
     assert_eq!(names(&d), vec![TARGET]);
 }
 
-// spec: DATA-003, DATA-017, DATA-016
+// spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_deleted_meanwhile_is_written_again() {
     let d = quiet_dir("replace-deleted");
@@ -316,7 +316,7 @@ fn data_003_a_file_deleted_meanwhile_is_written_again() {
     assert_eq!(names(&d), vec![TARGET]);
 }
 
-// spec: DATA-003, DATA-017, DATA-016
+// spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_crash_between_the_exchange_and_the_look_keeps_the_swapped_out_file_where_no_sweep_deletes_it() {
     let d = quiet_dir("replace-crash");
@@ -337,7 +337,7 @@ fn data_003_a_crash_between_the_exchange_and_the_look_keeps_the_swapped_out_file
     assert_eq!(fs::read(d.join(&kept[0])).unwrap(), OLD, "what was swapped out is whole");
 }
 
-// spec: DATA-003, DATA-017, DATA-016
+// spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_failure_to_look_at_the_swapped_out_file_puts_it_back() {
     let d = quiet_dir("replace-noverify");
@@ -360,7 +360,7 @@ fn names(d: &Path) -> Vec<String> {
     v
 }
 
-// spec: DATA-013, DATA-016
+// spec: DATA-013, DATA-021
 #[test]
 fn data_013_a_crash_between_the_two_renames_of_a_case_change_is_repaired_and_the_name_is_not_swept() {
     let d = quiet_dir("case-crash");
@@ -382,7 +382,7 @@ fn data_013_a_crash_between_the_two_renames_of_a_case_change_is_repaired_and_the
     assert_eq!(fs::read(&from).unwrap(), b"my plan");
 }
 
-// spec: DATA-013, DATA-016
+// spec: DATA-013, DATA-021
 #[test]
 fn data_013_a_case_change_that_fails_is_undone_at_once_and_a_taken_old_name_is_never_overwritten() {
     let d = quiet_dir("case-undo");
@@ -406,7 +406,7 @@ fn mode_of(p: &Path) -> u32 {
     fs::metadata(p).unwrap().permissions().mode() & 0o777
 }
 
-// spec: DATA-004, DATA-016
+// spec: DATA-004, DATA-021
 #[cfg(unix)]
 #[test]
 fn data_004_a_temporary_file_is_owner_only_until_it_is_complete_and_gets_the_usual_mode_then() {
@@ -426,7 +426,7 @@ fn data_004_a_temporary_file_is_owner_only_until_it_is_complete_and_gets_the_usu
     assert_eq!(mode_of(&tmp_path), usual, "complete: the mode a new file gets");
 }
 
-// spec: DATA-004, SEC-049, DATA-016
+// spec: DATA-004, SEC-049, DATA-021
 #[cfg(unix)]
 #[test]
 fn data_004_a_crash_before_the_mode_is_set_leaves_a_temporary_file_that_others_cannot_read_and_a_copy_is_private_as_its_source() {
@@ -473,10 +473,10 @@ fn get_xattr(p: &Path, name: &str) -> Option<Vec<u8>> {
     (n >= 0).then(|| buf[..n as usize].to_vec())
 }
 
-// spec: DATA-018, DATA-016
+// spec: DATA-023, DATA-021
 #[cfg(target_os = "linux")]
 #[test]
-fn data_018_the_extended_attributes_of_the_old_file_go_to_the_new_one_and_a_failure_to_copy_them_does_not_fail_the_save() {
+fn data_023_the_extended_attributes_of_the_old_file_go_to_the_new_one_and_a_failure_to_copy_them_does_not_fail_the_save() {
     let d = quiet_dir("xattr");
     let p = d.join(TARGET);
     fs::write(&p, OLD).unwrap();
@@ -498,9 +498,9 @@ fn data_018_the_extended_attributes_of_the_old_file_go_to_the_new_one_and_a_fail
     assert_eq!(get_xattr(&p, "user.shale.test").as_deref(), Some(&b"again"[..]));
 }
 
-// spec: DATA-019, DATA-016
+// spec: DATA-024, DATA-021
 #[test]
-fn data_019_a_read_only_file_is_refused_by_every_function_that_replaces_and_nothing_is_made() {
+fn data_024_a_read_only_file_is_refused_by_every_function_that_replaces_and_nothing_is_made() {
     let d = quiet_dir("readonly");
     let p = d.join(TARGET);
     fs::write(&p, OLD).unwrap();
@@ -534,9 +534,9 @@ fn data_019_a_read_only_file_is_refused_by_every_function_that_replaces_and_noth
     write_atomic(&p, NEW).unwrap();
 }
 
-// spec: DATA-020, DATA-016
+// spec: DATA-025, DATA-021
 #[test]
-fn data_020_a_file_system_that_cannot_sync_does_not_fail_the_save_but_a_real_error_does_and_the_program_can_learn_it() {
+fn data_025_a_file_system_that_cannot_sync_does_not_fail_the_save_but_a_real_error_does_and_the_program_can_learn_it() {
     let d = quiet_dir("sync");
     let p = d.join(TARGET);
     fs::write(&p, OLD).unwrap();
