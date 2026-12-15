@@ -104,10 +104,10 @@ impl HeadlessBrowser {
         if !done.status.success() {
             return Err(format!("curl failed at {}: {}", shown(url), String::from_utf8_lossy(&done.stderr).trim()));
         }
-        let head = std::fs::read_to_string(&head).map_err(|e| e.to_string())?;
+        let head = shale_fsio::read_to_string(&head).map_err(|e| e.to_string())?;
         let status = head.lines().find(|l| l.starts_with("HTTP/")).and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse().ok()).ok_or("an answer without a status")?;
         let location = head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_string()));
-        Ok(Page { status, location, body: String::from_utf8_lossy(&std::fs::read(&body).unwrap_or_default()).into_owned() })
+        Ok(Page { status, location, body: String::from_utf8_lossy(&shale_fsio::read(&body).unwrap_or_default()).into_owned() })
     }
 }
 

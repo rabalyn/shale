@@ -9,6 +9,7 @@
 use crate::confine::{self, unsafe_datasource};
 use crate::folder::{self, valid_main_name};
 use crate::log::{self, Problem};
+use crate::unpack::write_new;
 use crate::ENGINE;
 use shale_source_protocol::{
     Diagnostic, DiagnosticLevel, EngineAccepts, EngineCompile, EngineOutcome, EngineResult, LatexOptions, LOG_FILE, MAX_DIAGNOSTICS, MAX_DIAGNOSTIC_FILE, MAX_DIAGNOSTIC_TEXT, MAX_LATEX_RUNS, MAX_LOG_BYTES, OUT_FILE,
@@ -17,7 +18,7 @@ use shale_source_protocol::{Programs, Ran as Output, RanEnding};
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -118,7 +119,7 @@ impl Context<'_> {
     }
 
     fn read(&self, extension: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.work.join(format!("{}.{extension}", self.stem()))).ok()
+        shale_fsio::read(self.work.join(format!("{}.{extension}", self.stem()))).ok()
     }
 
     fn read_log(&self) -> String {
@@ -145,9 +146,9 @@ fn drop_missing_fonts(ctx: &Context, lines: &mut Vec<String>, log_text: &str) ->
         return None;
     }
     let path = ctx.work.join(ctx.main_tex);
-    let source = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+    let source = String::from_utf8_lossy(&shale_fsio::read(&path).ok()?).into_owned();
     let (text, warnings) = log::without_missing(&source, lines, &missing)?;
-    std::fs::write(&path, text.as_bytes()).ok()?;
+    shale_fsio::write_atomic(&path, text.as_bytes()).ok()?;
     // every retry takes out at least one line, so there are at most as many as the lines
     lines.retain(|l| text.contains(&format!("{l}\n")));
     Some(warnings)
@@ -345,7 +346,7 @@ fn compile_steps(req: &EngineCompile, deadline: Instant, cancel: &AtomicBool, pr
 
 /// The log of the compile (its tail, at most [`MAX_LOG_BYTES`]) as `main.log` in the output folder; whether there is one now.
 fn copy_log(ctx: &Context, out_dir: &Path) -> bool {
-    let Ok(mut file) = std::fs::File::open(ctx.work.join(format!("{}.log", ctx.stem()))) else { return false };
+    let Ok(mut file) = shale_fsio::open_read(ctx.work.join(format!("{}.log", ctx.stem()))) else { return false };
     let Ok(len) = file.metadata().map(|m| m.len()) else { return false };
     if len > MAX_LOG_BYTES && file.seek(SeekFrom::Start(len - MAX_LOG_BYTES)).is_err() {
         return false;
@@ -355,11 +356,6 @@ fn copy_log(ctx: &Context, out_dir: &Path) -> bool {
         return false;
     }
     write_new(&out_dir.join(LOG_FILE), &bytes).is_ok()
-}
-
-/// A file that is there already (a link planted in the folder, a leftover) is never written through.
-fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::OpenOptions::new().write(true).create_new(true).open(path).and_then(|mut f| f.write_all(bytes).and_then(|()| f.flush()))
 }
 
 /// A file name of a diagnostic: relative, with no drive and no `..`, and not too long.
@@ -427,11 +423,8 @@ fn finish(ctx: &Context, ran: &Ran, req: &EngineCompile, out_dir: &Path) -> Engi
     if ctx.cancelled() {
         return answer(EngineOutcome::Cancelled, None, ran, vec![text_diagnostic(DiagnosticLevel::Error, "the compile was cancelled")], log_files);
     }
-    let copied = std::fs::File::open(&pdf_path).and_then(|mut from| {
-        let mut to = std::fs::OpenOptions::new().write(true).create_new(true).open(out_dir.join(OUT_FILE))?;
-        std::io::copy(&mut from, &mut to)?;
-        to.flush()
-    });
+    // (a file that is there already, a link planted in the folder or a leftover, is never written through; the PDF appears whole or not at all)
+    let copied = shale_fsio::copy_new_scratch(&pdf_path, &out_dir.join(OUT_FILE));
     if let Err(e) = copied {
         return answer(EngineOutcome::Failed, None, ran, vec![text_diagnostic(DiagnosticLevel::Error, &format!("{OUT_FILE} could not be written ({e})"))], log_files);
     }

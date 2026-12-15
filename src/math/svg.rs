@@ -274,7 +274,7 @@ pub fn cached(abs: &Path) -> Option<Arc<FormulaSvg>> {
     }
     #[cfg(test)]
     let reads = map.get(abs).map_or(0, |e| e.reads) + 1;
-    let svg = (len <= MAX_BYTES as u64).then(|| std::fs::read(abs).ok()).flatten().and_then(|b| read(&b)).filter(|f| super::typeset(&f.tex, SIZE, false).is_ok()).map(Arc::new);
+    let svg = (len <= MAX_BYTES as u64).then(|| crate::fsutil::read(abs).ok()).flatten().and_then(|b| read(&b)).filter(|f| super::typeset(&f.tex, SIZE, false).is_ok()).map(Arc::new);
     if map.len() >= CACHE_LIMIT {
         map.clear();
     }

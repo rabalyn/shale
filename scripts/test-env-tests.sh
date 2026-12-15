@@ -227,6 +227,7 @@ suites_case "Zammad and XWiki together, in a fixed order" "zammad::env_tests xwi
 suites_case "mail, the Matrix client and Zammad together, in a fixed order" "mail_env matrix_env zammad::env_tests" src/addon_zammad/a.rs crates/shale-addon-matrix/src/b.rs src/mail/c.rs
 suites_case "the SMB storage checks" "smb_fuse_env" src/netshare_env_tests.rs
 suites_case "the atomic save code" "smb_fuse_env" src/fsutil.rs
+suites_case "the atomic save code, in the file crate the program and the add-ons share" "smb_fuse_env" crates/shale-fsio/src/lib.rs
 suites_case "the vault code" "smb_fuse_env" src/vault.rs
 suites_case "the UI test environment (ui_env, DEV-084)" "ui_env" tests/ui-env/ui-env.sh
 suites_case "the screenshot script (ui_env, DEV-087)" "ui_env" docs/screenshots/regen.sh

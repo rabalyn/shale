@@ -67,7 +67,7 @@ pub fn left_out_note(path: &str) -> String {
 /// The file `path` when it is at most `max` bytes, else an error (a file that grows while it is read is cut at the limit).
 fn read_capped(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = shale_fsio::open_read(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     file.take(max + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > max {

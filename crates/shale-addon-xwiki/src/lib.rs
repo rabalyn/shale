@@ -37,6 +37,8 @@ mod address_tests;
 #[cfg(test)]
 mod client_tests;
 #[cfg(test)]
+mod files_tests;
+#[cfg(test)]
 mod names_tests;
 #[cfg(test)]
 mod plan_tests;

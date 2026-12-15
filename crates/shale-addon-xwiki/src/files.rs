@@ -1,7 +1,8 @@
 //! The only module of the crate that touches a file (EXT-134, EXT-136, EXT-138; a guard in `tests/crate_rules.rs` reads the source): it **reads** the state
 //! file of the earlier runs and the copies the host made in the run's input folder (both read-only, by the paths the host gave), and **writes** the output
 //! folder of the run: `state.json`, `status.json`, and in the mode `files` the pages and their attachments (EXT-133). It never opens a vault file, and a
-//! name it is given for a copy is a plain name of the input folder.
+//! name it is given for a copy is a plain name of the input folder. Every read and write goes through the file crate `shale-fsio`, the one implementation
+//! the program uses too (DATA-004, DATA-010, #1366): a file of the output folder appears whole or not at all, and the export never replaces a file.
 
 use crate::push::State;
 use crate::status::Status;
@@ -19,7 +20,7 @@ pub fn read_state(path: &str) -> Result<State, String> {
     if path.is_empty() {
         return Ok(State::default());
     }
-    let bytes = match std::fs::read(path) {
+    let bytes = match shale_fsio::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(State::default()),
         Err(e) => return Err(format!("the state of the last push, {path}, cannot be read ({e}): it is left as it is and nothing was pushed")),
@@ -37,14 +38,12 @@ pub fn read_copy(input: &str, name: &str) -> Result<Vec<u8>, String> {
     if !plain(name) {
         return Err("the copy of the host has no plain name".into());
     }
-    std::fs::read(Path::new(input).join(name)).map_err(|e| format!("the copy of the host could not be read ({e})"))
+    shale_fsio::read(Path::new(input).join(name)).map_err(|e| format!("the copy of the host could not be read ({e})"))
 }
 
 /// `bytes` as the file `name` of the output folder, whole or not at all.
 fn write_output(output: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let dir = Path::new(output);
-    let temp = dir.join(format!("{name}.part"));
-    std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, dir.join(name))).map_err(|e| format!("{name} could not be written ({e})"))
+    shale_fsio::write_atomic(&Path::new(output).join(name), bytes).map_err(|e| format!("{name} could not be written ({e})"))
 }
 
 /// A page text that no message of the protocol can carry, written as a file of the output folder for the host to stream as the body of a request
@@ -91,11 +90,11 @@ pub fn page_dir(output: &str, spaces: &[String]) -> PathBuf {
 pub fn write_page(dir: &Path, title: &str, content: &str) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("a folder of the export could not be made ({e})"))?;
     let file = dir.join("WebHome.xwiki");
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&file).map_err(|e| format!("WebHome.xwiki could not be written ({e})"))?;
-    std::io::Write::write_all(&mut f, format!("{title}\n\n{content}").as_bytes()).map_err(|e| format!("WebHome.xwiki could not be written ({e})"))
+    shale_fsio::create_new(&file, format!("{title}\n\n{content}").as_bytes()).map_err(|e| format!("WebHome.xwiki could not be written ({e})"))
 }
 
-/// Copy the copy `name` of the input folder as the attachment `attachment` below `dir`; never over a file that is there.
+/// Copy the copy `name` of the input folder as the attachment `attachment` below `dir`; never over a file that is there, and the attachment is there whole
+/// or not at all: a copy that fails halfway (a full disk, a copy that cannot be read) leaves no file, not even a part of one (#1366).
 pub fn write_attachment(dir: &Path, input: &str, name: &str, attachment: &str) -> Result<(), String> {
     if !plain(name) {
         return Err("the copy of the host has no plain name".into());
@@ -104,5 +103,5 @@ pub fn write_attachment(dir: &Path, input: &str, name: &str, attachment: &str) -
     if dest.exists() {
         return Err(format!("{attachment} is there already: nothing is written over it"));
     }
-    std::fs::copy(Path::new(input).join(name), &dest).map(|_| ()).map_err(|e| format!("{attachment} could not be written ({e})"))
+    shale_fsio::copy_new(&Path::new(input).join(name), &dest).map_err(|e| format!("{attachment} could not be written ({e})"))
 }

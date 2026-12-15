@@ -17,7 +17,7 @@ base and shared, never another feature.
 
 ## Files, paths and the vault on disk
 
-- `fsutil` the one place that writes user data to disk (atomic writes, create-new, copy-new, no following of links); use it for every file you save, never `fs::write` or `File::create`.
+- `fsutil` the one place that writes user data to disk (atomic writes, create-new, copy-new, no following of links); use it for every file you save, never `fs::write` or `File::create`. The write, create, copy, rename and read functions are the crate `crates/shale-fsio`, which `fsutil` re-exports and the add-ons depend on, so there is one implementation (DATA-004, #1366); a place that must call `fs::write` and the like itself is a named exception of `fsutil/guard_tests.rs`, never an unmarked call.
 - `vault_path` a path inside the vault that has been checked (relative, no `..`, no root); turn every path a person types into a `VaultPath` before it reaches the disk.
 - `userdirs` the only place that asks for the user's folders (settings, data, cache, home, documents); use it instead of the `dirs` crate, so a test never touches the real folders.
 - `work_dir` a private temporary folder for one run of a program that works in files, removed when dropped; use it for a TeX compile or an unpacking.

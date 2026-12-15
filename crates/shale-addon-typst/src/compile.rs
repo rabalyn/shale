@@ -10,7 +10,6 @@ use crate::world::{FolderWorld, STOPPED};
 use crate::{fonts, ENGINE};
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{Diagnostic, DiagnosticLevel, EngineCompile, EngineOutcome, EngineResult, MAX_DIAGNOSTICS, MAX_DIAGNOSTIC_FILE, MAX_DIAGNOSTIC_TEXT, OUT_FILE};
-use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -157,8 +156,9 @@ fn run(world: &FolderWorld, req: &EngineCompile, out_dir: &Path, cancel: &Atomic
     if cancelled() {
         return ended(EngineOutcome::Cancelled, "the compile was cancelled");
     }
-    // a file that is there already (a link planted in the folder, a leftover) is never written through
-    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(out_dir.join(OUT_FILE)).and_then(|mut f| f.write_all(&pdf).and_then(|()| f.flush()));
+    // a file that is there already (a link planted in the folder, a leftover) is never written through, and the PDF appears whole or not at all
+    // (the file crate that the program uses too, #1366; the output folder is the run's own, so the file is not synced to disk)
+    let written = shale_fsio::create_new_scratch(&out_dir.join(OUT_FILE), &pdf);
     if let Err(e) = written {
         return EngineResult::failed(&clip(&format!("{OUT_FILE} could not be written ({e})"), MAX_DIAGNOSTIC_TEXT));
     }

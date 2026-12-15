@@ -175,8 +175,8 @@ pub fn restrict_to_owner(path: &Path, container: bool) -> io::Result<()> {
 
 /// Whether the access list of `path` is protected, and each of its entries as (SID, ACE flags):
 /// what the tests compare with the user and `SYSTEM`.
-#[cfg(test)]
-pub(super) fn entries(path: &Path) -> (bool, Vec<(String, u8)>) {
+#[cfg(any(test, feature = "testing"))]
+pub fn entries(path: &Path) -> (bool, Vec<(String, u8)>) {
     use windows_sys::Win32::Security::{AclSizeInformation, GetAce, GetAclInformation, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION};
     let name = wide(path);
     // SAFETY: valid pointers; the entries are read while the descriptor lives
@@ -204,8 +204,8 @@ pub(super) fn entries(path: &Path) -> (bool, Vec<(String, u8)>) {
 /// Check that `path` has the user and `SYSTEM` as its only entries; with `own` its list is
 /// protected (set by [`restrict_to_owner`]), else it is inherited from a folder that has one. Gives
 /// the ACE flags of the entries.
-#[cfg(test)]
-pub(super) fn assert_only_user_and_system(path: &Path, own: bool) -> Vec<u8> {
+#[cfg(any(test, feature = "testing"))]
+pub fn assert_only_user_and_system(path: &Path, own: bool) -> Vec<u8> {
     const INHERITED: u32 = windows_sys::Win32::Security::INHERITED_ACE;
     let (protected, list) = entries(path);
     assert_eq!(protected, own, "{}: protected access list", path.display());
@@ -219,8 +219,8 @@ pub(super) fn assert_only_user_and_system(path: &Path, own: bool) -> Vec<u8> {
 }
 
 /// A file or folder that [`restrict_to_owner`] was applied to.
-#[cfg(test)]
-pub(super) fn assert_owner_only(path: &Path) -> Vec<u8> {
+#[cfg(any(test, feature = "testing"))]
+pub fn assert_owner_only(path: &Path) -> Vec<u8> {
     assert_only_user_and_system(path, true)
 }
 
