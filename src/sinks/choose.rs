@@ -148,6 +148,10 @@ pub type MakeDoc<'a> = &'a dyn Fn(&Vault, &Path, &str, &DocInputs) -> (Vec<u8>, 
 pub struct Docs<'a> {
     pub make: Option<MakeDoc<'a>>,
     pub render_version: &'a str,
+    /// The notes whose text is not the file's: the notes a person ticked in the window before the push, **with the mark of the sink in their front matter**,
+    /// made in memory by the function that later writes the mark (XWIKI-182, EXT-323). Each is added to the chosen notes (when it lies in a home) and sent with
+    /// this text, so the review's hashes are those of the real push. Nothing is written.
+    pub overlay: Option<&'a std::collections::HashMap<std::path::PathBuf, String>>,
 }
 
 /// Works out the plan of sink `decl` for `vault` with its settings. Reads the vault and its files, never writes (SITE-059). `render` draws the
@@ -175,6 +179,12 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         chosen.chosen.retain(|r| homes::holds(homes, r));
         chosen.held_back.retain(|r| homes::holds(homes, r));
     }
+    if let Some(overlay) = docs.overlay {
+        let mut added: Vec<&std::path::PathBuf> = overlay.keys().filter(|rel| vault.notes.contains_key(*rel) && !chosen.chosen.contains(rel) && homes.as_ref().is_none_or(|h| homes::holds(h, rel))).collect();
+        added.sort();
+        chosen.chosen.extend(added.into_iter().cloned());
+    }
+    let text_of = |rel: &std::path::PathBuf, own: &str| -> String { docs.overlay.and_then(|o| o.get(rel)).cloned().unwrap_or_else(|| own.to_string()) };
     let mut built = Built { chosen: chosen.chosen.len(), held_back: chosen.held_back.len(), ..Built::default() };
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
     let blocks_form = decl.note_form == shale_source_protocol::NoteForm::Blocks;
@@ -197,15 +207,17 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         let key = rel_to_string(rel);
         let Some(note) = vault.notes.get(rel) else { continue };
         if notes {
-            let (renders, drawn) = renders_of(&note.text, &key, render, render_version, &mut built.warnings);
+            let text = text_of(rel, &note.text);
+            let (renders, drawn) = renders_of(&text, &key, render, render_version, &mut built.warnings);
             let title = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let entry = SinkEntry { key: key.clone(), kind: EntryKind::Note, size: 0, sha256: String::new(), title, block: None, source_sha256: None, format: None };
             match make_doc {
                 Some(make) => {
-                    let (json, warnings) = make(vault, rel, &note.text, &DocInputs { notes: &notes_all, files: &files_all, drawn: &drawn, page_keys: &decl.page_keys });
+                    let (json, warnings) = make(vault, rel, &text, &DocInputs { notes: &notes_all, files: &files_all, drawn: &drawn, page_keys: &decl.page_keys });
                     built.warnings.extend(warnings.into_iter().map(|w| format!("{key}: {w}")));
                     items.push(memory_entry(entry, json));
                 }
+                None if docs.overlay.is_some_and(|o| o.contains_key(rel)) => items.push(memory_entry(entry, text.into_bytes())),
                 None => match cache.hash(&vault.abs(rel)) {
                     Ok((size, sha256)) => items.push(PlanEntry { entry: SinkEntry { size, sha256, ..entry }, content: Content::File(vault.abs(rel)) }),
                     Err(why) => built.warnings.push(format!("{key} is not sent: {why}")),

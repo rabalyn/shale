@@ -14,7 +14,7 @@ fn plan(vault: &Vault, cache: &DocCache, version: &str) -> Vec<(String, String)>
     let mut sink = SinkSettings { enabled: true, ..SinkSettings::default() };
     sink.rules.all_notes = true;
     let make = cached_make(cache, version.to_string());
-    let built = choose::build_with(vault, &VaultSettings::default(), &sink, &decl, &|_: &str, _: &str| None, choose::Docs { make: Some(&make), render_version: version }, &mut HashCache::default()).unwrap();
+    let built = choose::build_with(vault, &VaultSettings::default(), &sink, &decl, &|_: &str, _: &str| None, choose::Docs { make: Some(&make), render_version: version, overlay: None }, &mut HashCache::default()).unwrap();
     built.plan.page(0).entries.into_iter().map(|e| (e.key, e.sha256)).collect()
 }
 

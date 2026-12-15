@@ -1,0 +1,86 @@
+//! XWIKI-180, XWIKI-182: the links the core finds for the window before a push, and the one function that marks a note.
+
+use super::links::{marked, Finder, Standing};
+use super::settings::SinkSettings;
+use crate::vault::Vault;
+use crate::vault_state::VaultSettings;
+use serde_json::json;
+use shale_source_protocol::SinkDecl;
+use test_dir::TestDir;
+
+fn decl() -> SinkDecl {
+    serde_json::from_value(json!({"id": "push", "name": "Test", "push_label": "Push", "reads": ["notes"], "note_property": "xwiki", "home_keys": "home",
+        "settings_schema": {"type": "object", "properties": {"home": {"type": "string"}}}}))
+    .unwrap()
+}
+
+fn sink(home: &str, f: impl FnOnce(&mut SinkSettings)) -> SinkSettings {
+    let mut s = SinkSettings { enabled: true, ..SinkSettings::default() };
+    s.values.insert("home".into(), json!(home));
+    f(&mut s);
+    s
+}
+
+fn vault_of(dir: &TestDir, files: &[(&str, &str)]) -> Vault {
+    for (name, text) in files {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    Vault::open(dir).unwrap()
+}
+
+// spec: XWIKI-180
+#[test]
+fn xwiki_180_linked_and_embedded_notes_are_sorted_into_published_unmarked_and_cannot_with_the_reason() {
+    let dir = TestDir::new("links-sorted");
+    let vault = vault_of(
+        &dir,
+        &[
+            ("Docs/A.md", "---\nxwiki: true\n---\n[[Docs/Open]] ![[Docs/Embed]] [[Docs/No]] [[Docs/Held]] [[Elsewhere/Out]] [[Docs/Mail]] [[Docs/A]] [[Docs/Open]] [[Docs/Excluded]]\n"),
+            ("Docs/Open.md", "---\nxwiki: true\n---\nO\n"),
+            ("Docs/Embed.md", "E\n"),
+            ("Docs/No.md", "---\nxwiki: false\n---\nN\n"),
+            ("Docs/Held.md", "H\n"),
+            ("Docs/Excluded.md", "X\n"),
+            ("Docs/Mail.md", "---\ntype: email\n---\nM\n"),
+            ("Elsewhere/Out.md", "Out\n"),
+        ],
+    );
+    let s = sink("Docs", |s| s.rules.exclude_notes = vec!["Docs/Excluded.md".into()]);
+    let finder = Finder::new(&vault, &VaultSettings::default(), &s, &decl()).unwrap();
+    let got: Vec<(String, Standing, bool)> = finder.links_of(&vault, "Docs/A.md").into_iter().map(|l| (l.key, l.standing, l.private)).collect();
+    let keys: Vec<&str> = got.iter().map(|g| g.0.as_str()).collect();
+    assert_eq!(keys, ["Docs/Open.md", "Docs/Embed.md", "Docs/No.md", "Docs/Held.md", "Elsewhere/Out.md", "Docs/Mail.md", "Docs/Excluded.md"], "each once, never the note itself");
+    assert_eq!(got[0].1, Standing::Published);
+    assert_eq!(got[1].1, Standing::Unmarked, "an embed counts like a link; no rule chooses it and nothing forbids it");
+    assert!(matches!(&got[2].1, Standing::Cannot(why) if why.contains("xwiki: false")));
+    assert_eq!(got[3].1, Standing::Unmarked);
+    assert!(matches!(&got[4].1, Standing::Cannot(why) if why.contains("outside every home folder")));
+    assert_eq!(got[5].1, Standing::Unmarked, "a private note can be marked");
+    assert!(got[5].2, "and is labelled private");
+    assert!(matches!(&got[6].1, Standing::Cannot(why) if why.contains("excluded")));
+    assert!(finder.links_of(&vault, "Nothing.md").is_empty());
+}
+
+// spec: XWIKI-180
+#[test]
+fn xwiki_180_a_sink_that_takes_every_note_or_has_no_property_has_no_finder() {
+    let dir = TestDir::new("links-none");
+    let vault = vault_of(&dir, &[("A.md", "a\n")]);
+    let all: SinkDecl = serde_json::from_value(json!({"id": "push", "name": "T", "push_label": "P", "choose": "all", "note_property": "xwiki"})).unwrap();
+    assert!(Finder::new(&vault, &VaultSettings::default(), &sink("", |_| {}), &all).is_none());
+    let none: SinkDecl = serde_json::from_value(json!({"id": "push", "name": "T", "push_label": "P"})).unwrap();
+    assert!(Finder::new(&vault, &VaultSettings::default(), &sink("", |_| {}), &none).is_none());
+}
+
+// spec: XWIKI-182
+#[test]
+fn xwiki_182_the_marked_text_is_what_the_property_function_makes_and_marking_twice_changes_nothing() {
+    let once = marked("# Title\n\nbody\n", "xwiki");
+    assert!(once.starts_with("---\nxwiki: true\n---\n"), "{once:?}");
+    assert!(once.ends_with("# Title\n\nbody\n"));
+    assert_eq!(marked(&once, "xwiki"), once);
+    let kept = marked("---\ntags: [a]\n---\ntext\n", "xwiki");
+    assert!(kept.contains("tags: [a]") && kept.contains("xwiki: true"));
+}

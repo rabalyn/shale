@@ -135,7 +135,7 @@ fn run_sink(addons: &AddonsApp, data_root: &std::path::Path, (addon, sink_id): (
     }
     let vault = Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
     (ctx.say)("Choosing the notes…");
-    let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&crate::sink_doc::make_json), render_version: &render_version() }, &mut HashCache::default()).map_err(Failure::failed)?;
+    let built = choose::build_with(&vault, &vault_settings, &mine, &decl, &render, choose::Docs { make: Some(&crate::sink_doc::make_json), render_version: &render_version(), overlay: None }, &mut HashCache::default()).map_err(Failure::failed)?;
     let (run_id, dirs) = run::RunDirs::new(data_root, addon, sink_id);
     let state = writeback::state_path(&root, addon, sink_id);
     let launcher = addons.sink_launcher(addon, helper, caps, vec![dirs.input(), state], vec![dirs.output()]).map_err(|e| Failure::failed(format!("the add-on cannot be started: {e}")))?;

@@ -166,7 +166,7 @@ fn ext_149_a_sink_with_blocks_gets_the_json_of_the_tree_as_the_copy_and_its_hash
         (format!("{{\"text\": {}}}", text.len()).into_bytes(), vec!["a warning".to_string()])
     };
     let blocks = decl(json!({"note_form": "blocks", "page_keys": ["toc"]}));
-    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Docs { make: Some(&make), render_version: "" }, &mut HashCache::default()).unwrap();
+    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Docs { make: Some(&make), render_version: "", overlay: None }, &mut HashCache::default()).unwrap();
     let entries = built.plan.page(0).entries;
     let note = entries.iter().find(|e| e.key == "A.md").unwrap();
     assert_eq!((note.size, note.sha256.as_str()), (12, crate::digest::sha256_hex(b"{\"text\": 24}").as_str()), "the size and the hash are those of the JSON");
@@ -175,7 +175,7 @@ fn ext_149_a_sink_with_blocks_gets_the_json_of_the_tree_as_the_copy_and_its_hash
     let (_, notes, files, keys) = &seen.borrow()[0];
     assert_eq!((notes.as_slice(), files.as_slice(), keys.as_slice()), (["A.md".to_string(), "B.md".to_string()].as_slice(), ["pic.png".to_string()].as_slice(), ["toc".to_string()].as_slice()));
     // a sink that wants Markdown gets the file, whatever the function
-    let plain = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, Docs { make: Some(&make), render_version: "" }, &mut HashCache::default()).unwrap();
+    let plain = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, Docs { make: Some(&make), render_version: "", overlay: None }, &mut HashCache::default()).unwrap();
     let a = plain.plan.page(0).entries.into_iter().find(|e| e.key == "A.md").unwrap();
     assert_eq!(a.sha256, crate::digest::sha256_hex(&std::fs::read(dir.join("A.md")).unwrap()));
 }
@@ -188,7 +188,7 @@ fn merm_025_the_hash_of_a_picture_is_of_the_renderer_version_and_the_source_not_
     let vault = Vault::open(dir.path()).unwrap();
     let render = |_: &str, _: &str| Some(("png", b"BYTES".to_vec()));
     let hash_with = |version: &str, render: super::choose::Render| {
-        let built = build_with(&vault, &VaultSettings::default(), &rules(|r| r.all_notes = true), &decl(json!({})), render, Docs { make: None, render_version: version }, &mut HashCache::default()).unwrap();
+        let built = build_with(&vault, &VaultSettings::default(), &rules(|r| r.all_notes = true), &decl(json!({})), render, Docs { make: None, render_version: version, overlay: None }, &mut HashCache::default()).unwrap();
         built.plan.page(0).entries.into_iter().find(|e| e.kind == EntryKind::Render).unwrap().source_sha256.unwrap()
     };
     let v1 = hash_with("mermaid-png v1", &render);
@@ -335,7 +335,7 @@ fn ext_156_a_blocks_sink_gets_the_hash_of_the_tree_and_each_tree_is_built_once()
     };
     let sink = with_values(rules(|r| r.all_notes = true), json!({ "home": "Team" }));
     let blocks = decl(json!({ "home_keys": "home", "note_property": "xwiki", "note_form": "blocks" }));
-    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Docs { make: Some(&make), render_version: "" }, &mut HashCache::default()).unwrap();
+    let built = build_with(&vault, &VaultSettings::default(), &sink, &blocks, &no_render, Docs { make: Some(&make), render_version: "", overlay: None }, &mut HashCache::default()).unwrap();
     let moved = std::path::Path::new("Other").join("Moved.md");
     assert_eq!(
         outside_of(&built),
@@ -364,4 +364,23 @@ fn ext_156_a_private_kind_note_is_named_only_when_the_rules_allow_that_kind() {
         json!({ "home": "Team" }),
     );
     assert_eq!(names(&allowed), ["Other/Mail.md", "Other/Plain.md"], "listed once the sink's rules take e-mails");
+}
+
+// spec: XWIKI-182, EXT-323
+#[test]
+fn xwiki_182_a_ticked_note_is_in_the_plan_with_its_mark_in_memory_and_the_file_is_not_touched() {
+    let dir = TestDir::new("sinks-choose-overlay");
+    let vault = vault_of(&dir, &[("A.md", "---\nxwiki: true\n---\n[[B]]\n"), ("B.md", "# B\n")]);
+    let sink = rules(|_| {});
+    let d = decl(json!({"note_property": "xwiki"}));
+    let before = std::fs::read(dir.join("B.md")).unwrap();
+    let plain = build(&vault, &VaultSettings::default(), &sink, &d, &no_render, &mut HashCache::default()).unwrap();
+    assert_eq!(keys(&plain).len(), 1, "B is not chosen: only A");
+    let overlay = std::collections::HashMap::from([(std::path::PathBuf::from("B.md"), super::links::marked("# B\n", "xwiki"))]);
+    let docs = Docs { make: None, render_version: "", overlay: Some(&overlay) };
+    let with = build_with(&vault, &VaultSettings::default(), &sink, &d, &no_render, docs, &mut HashCache::default()).unwrap();
+    assert_eq!(keys(&with).iter().map(|k| k.0.as_str()).collect::<Vec<_>>(), ["A.md", "B.md"]);
+    let b = with.plan.page(0).entries.into_iter().find(|e| e.key == "B.md").unwrap();
+    assert_eq!(b.sha256, crate::digest::sha256_hex(super::links::marked("# B\n", "xwiki").as_bytes()), "the hash is the one of the text with the mark");
+    assert_eq!(std::fs::read(dir.join("B.md")).unwrap(), before, "nothing is written");
 }

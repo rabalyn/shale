@@ -100,6 +100,11 @@ impl Plan {
         self.entries.iter().map(|e| e.entry.key.clone()).collect()
     }
 
+    /// The keys of the **note** entries of the plan (the notes a review may be asked about, EXT-322).
+    pub fn note_keys(&self) -> HashSet<String> {
+        self.entries.iter().filter(|e| e.entry.kind == EntryKind::Note).map(|e| e.entry.key.clone()).collect()
+    }
+
     /// The page of `sink/entries` that starts at `offset`: at most [`PLAN_PAGE`] entries; past the end it is empty.
     pub fn page(&self, offset: u64) -> SinkEntriesPage {
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self.entries.len());

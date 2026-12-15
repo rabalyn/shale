@@ -1,0 +1,113 @@
+//! The notes a note links to or embeds, sorted for the window before a push (XWIKI-180, #1414): **found by the core, from the vault's resolved links** (the list the
+//! plan's file entries and the tree's links come from), so the window and the pushed page agree. Each linked note is `Published` (the rules choose it), `Unmarked`
+//! (it can be marked) or `Cannot` (with the reason in words). Nothing here reads the add-on or the wiki, and nothing is written; [`marked`] is the one function that
+//! makes the text of a marked note, for the overlay of the plan ([`super::choose::Docs::overlay`]) and for the write of the mark (XWIKI-182).
+
+use super::homes;
+use super::settings::SinkSettings;
+use crate::publish_rules::{choice, files, rules};
+use crate::vault::{rel_to_string, Vault};
+use crate::vault_state::{PublishSettings, VaultSettings};
+use shale_source_protocol::{SinkChoose, SinkDecl};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// Where a linked note stands for the sink.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// The rules choose it: its page is in the plan, so a link to it is a link.
+    Published,
+    /// No rule chooses it and nothing forbids it: ticking marks it.
+    Unmarked,
+    /// It cannot be marked, with the reason in words.
+    Cannot(String),
+}
+
+/// A note a note links to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Linked {
+    pub key: String,
+    pub title: String,
+    pub standing: Standing,
+    /// An e-mail, an event, a saved post, a ticket, a person, a note of an add-on (SITE-056).
+    pub private: bool,
+}
+
+/// What the finder needs of the vault's rules and the sink's settings, owned so the window can keep it.
+#[derive(Clone)]
+pub struct Finder {
+    rules: PublishSettings,
+    vault_settings: VaultSettings,
+    property: String,
+    homes: Option<Vec<PathBuf>>,
+    chosen: HashSet<PathBuf>,
+}
+
+/// `text` with the sink's note property set `true`: **the one function** that makes a marked note's text, whether it is only the overlay of a plan or
+/// what is written (XWIKI-182).
+pub fn marked(text: &str, property: &str) -> String {
+    crate::note_props::set_property(text, property, "true")
+}
+
+impl Finder {
+    /// The finder of sink `decl` with its `sink` settings for `vault`; none when the sink does not choose with the publishing rules (it takes every note, so no
+    /// link is plain text because of a rule) or has no note property to mark with.
+    pub fn new(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl) -> Option<Finder> {
+        let property = decl.note_property.clone().filter(|_| decl.choose == SinkChoose::PublishRules)?;
+        let homes = decl.home_keys.as_deref().map(|keys| homes::homes_of(keys, &sink.values));
+        let mut chosen: HashSet<PathBuf> = choice::choice_by(vault, vault_settings, &sink.rules, &property).chosen.into_iter().collect();
+        if let Some(h) = &homes {
+            chosen.retain(|r| homes::holds(h, r));
+        }
+        Some(Finder { rules: sink.rules.clone(), vault_settings: vault_settings.clone(), property, homes, chosen })
+    }
+
+    /// The property that marks a note.
+    pub fn property(&self) -> &str {
+        &self.property
+    }
+
+    /// Whether the rules choose the note `key` (within the home folders).
+    pub fn chosen(&self, key: &str) -> bool {
+        self.chosen.contains(Path::new(key))
+    }
+
+    fn standing(&self, vault: &Vault, rel: &Path) -> (Standing, bool) {
+        let note = &vault.notes[rel];
+        let candidate = rules::Candidate { rel, text: &note.text, tags: &note.tags };
+        let private = rules::is_private(&self.vault_settings, &candidate);
+        if self.chosen.contains(rel) {
+            return (Standing::Published, private);
+        }
+        let property = &self.property;
+        let why = if note.unreadable.is_some() || !files::file_allowed(rel) {
+            Some("it is not a note that may leave the vault".to_string())
+        } else if rules::bool_property(&note.text, property) == Some(false) {
+            Some(format!("it says {property}: false"))
+        } else if let Some(rule) = rules::excluded_by(&self.rules, &candidate) {
+            Some(rule.to_string())
+        } else if self.homes.as_ref().is_some_and(|h| !homes::holds(h, rel)) {
+            Some("it lies outside every home folder".to_string())
+        } else {
+            None
+        };
+        (why.map_or(Standing::Unmarked, Standing::Cannot), private)
+    }
+
+    /// The notes the note `key` links to or embeds, directly, each once, in the order of the note, never itself (XWIKI-180). A key that is no note has none.
+    pub fn links_of(&self, vault: &Vault, key: &str) -> Vec<Linked> {
+        let rel = PathBuf::from(key);
+        let Some(note) = vault.notes.get(&rel) else { return Vec::new() };
+        let mut seen: HashSet<&PathBuf> = HashSet::new();
+        let mut out = Vec::new();
+        for target in note.resolved.iter().flatten() {
+            if *target == rel || !vault.notes.contains_key(target) || !seen.insert(target) {
+                continue;
+            }
+            let (standing, private) = self.standing(vault, target);
+            let title = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push(Linked { key: rel_to_string(target), title, standing, private });
+        }
+        out
+    }
+}

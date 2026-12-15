@@ -129,7 +129,7 @@ pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&
 fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
     let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let make = cached_make(cache, crate::actions::sink::render_version());
-    let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version() }, &mut HashCache::default())?;
+    let built = choose::build_with(&vault, vault_settings, &t.mine, &t.decl, &crate::actions::sink::render_probe, choose::Docs { make: Some(&make), render_version: &crate::actions::sink::render_version(), overlay: None }, &mut HashCache::default())?;
     let (status, dropped) = model::read(&writeback::status_path(root, &t.addon, &t.decl.id))?.unwrap_or_default();
     // the hash of each note of the plan as it would be sent now
     let mut current: HashMap<PathBuf, String> = HashMap::new();

@@ -97,7 +97,7 @@ pub(super) fn vault_name(vault: &Path) -> String {
 pub(super) fn host_for(addon: &str, services: Arc<dyn ServiceHandler>, net: Arc<NetService>) -> Config {
     let mut config = Config::new(addon, Arc::new(|| {}));
     // a big answer (a page of 1 MB) is kept by the host and read with `http/read` (EXT-110, EXT-134)
-    config.features = vec![feature::SINKS.to_string(), feature::HTTP_READ.to_string()];
+    config.features = vec![feature::SINKS.to_string(), feature::SINK_REVIEW.to_string(), feature::HTTP_READ.to_string()];
     config.services = Some(services);
     config.net = Some(net);
     config
@@ -108,7 +108,7 @@ fn bad(why: impl Into<String>) -> RpcError {
 }
 
 /// The routes of a run: the pages of the plan and the copies, for this run only (a request that names another run is refused).
-fn routes(run: &str, spool: &Arc<Mutex<Spool>>) -> Arc<dyn ServiceHandler> {
+pub(super) fn routes(run: &str, spool: &Arc<Mutex<Spool>>) -> Arc<dyn ServiceHandler> {
     let (entries_run, entries_spool) = (run.to_string(), Arc::clone(spool));
     let (open_run, open_spool) = (run.to_string(), Arc::clone(spool));
     Arc::new(
@@ -167,7 +167,7 @@ pub(super) fn started(host: &Host, cancel: &Cancel) -> Result<(), String> {
 
 /// Runs `request` (a `sink/push` or `sink/check`) and waits for its answer, passing the helper's progress on and sending `tasks/cancel`
 /// once when the person cancels. After the cancel the helper has `grace`; then the answer is none (the caller ends the helper).
-fn answer_of(host: &Host, pending: &Pending, key: &str, cancel: &Cancel, grace: Duration, progress: &dyn Fn(&TaskProgress)) -> (Option<Result<Value, RpcError>>, bool) {
+pub(super) fn answer_of(host: &Host, pending: &Pending, key: &str, cancel: &Cancel, grace: Duration, progress: &dyn Fn(&TaskProgress)) -> (Option<Result<Value, RpcError>>, bool) {
     let mut asked_to_stop: Option<Instant> = None;
     let hear = || {
         for incoming in host.drain() {
