@@ -14,7 +14,7 @@
 
 use super::ShaleApp;
 use crate::addons::migrate::preview::{self, Preview};
-use crate::addons::migrate::{self, consent, journal, Inputs, Report};
+use crate::addons::migrate::{self, consent, journal, open_links, Inputs, Report};
 use crate::busy::{self, Key};
 use crate::git;
 use crate::git::history::{self, Outcome, Reason, Request};
@@ -84,6 +84,9 @@ impl Question {
                 if p.rewritten > 0 {
                     crate::theme::paragraph(ui, tr_count("addons-move-rewrite", p.rewritten));
                 }
+                if p.open_links > 0 {
+                    crate::theme::paragraph(ui, tr_count("addons-move-open-links", p.open_links));
+                }
             }
         }
         crate::theme::hint(ui, tr("addons-move-hint"));
@@ -114,6 +117,11 @@ pub struct MoveState {
     pub last: Option<String>,
     /// The last run, or the one before it, left files that could not be moved (the list is kept in the device-local state).
     pub left_over: bool,
+    /// The notes whose links still name an old place, with the reason (the list in the device-local state, ADDON-042): shown in Settings → Vault.
+    /// They block neither the sources nor the sync.
+    pub open_links: Vec<open_links::Open>,
+    /// The toast for open links was shown in this session (a start that only tries them again says it once; the list stays in Settings).
+    warned_open: bool,
     /// The warning "update Shale" was shown for this vault.
     warned: bool,
 }
@@ -122,7 +130,7 @@ impl MoveState {
     /// Settings → Vault shows Move now while something is going on or there is something to say or to try again (ADDON-030), and while the
     /// answer to the question is open, when its click is the yes (ADDON-041).
     pub fn shows_button(&self) -> bool {
-        self.running() || self.last.is_some() || self.left_over || self.answer_open() || self.journal_left || self.pending.is_some()
+        self.running() || self.last.is_some() || self.left_over || !self.open_links.is_empty() || self.answer_open() || self.journal_left || self.pending.is_some()
     }
 
     pub fn running(&self) -> bool {
@@ -163,6 +171,8 @@ impl MoveState {
         self.question = None;
         self.journal_left = false;
         self.pending = None;
+        self.open_links.clear();
+        self.warned_open = false;
     }
 }
 
@@ -243,6 +253,8 @@ impl ShaleApp {
         }
         self.addons_move.left_over = !migrate::retry::read(&root).is_empty();
         self.addons_move.journal_left = journal::interrupted(&root);
+        let open = open_links::peek(&root);
+        self.addons_move.open_links = open.entries.clone();
         if migrate::needs_update(&self.vdata.settings) {
             if !self.addons_move.warned {
                 self.addons_move.warned = true;
@@ -258,11 +270,14 @@ impl ShaleApp {
             return;
         }
         let todo = self.vault.as_ref().is_some_and(|v| !migrate::plan::make(v, &inputs).is_empty());
-        if !todo && !self.addons_move.journal_left {
+        // open links alone are something to do: they are tried again (ADDON-042); a list that is damaged or unreadable is dealt with by a run, after the yes
+        let given = consent::is_given(&self.cfg.addons_move_yes, &root);
+        let open_left = !open.entries.is_empty();
+        if !todo && !self.addons_move.journal_left && !open_left && !(given && (open.damaged || open.unreadable.is_some())) {
             self.addons_move.phase = Phase::Open;
             return;
         }
-        if consent::is_given(&self.cfg.addons_move_yes, &root) {
+        if given {
             self.addons_move.phase = Phase::Open;
             if !self.addons_move_start(false) {
                 self.addons_move.pending = Some(false);
@@ -350,7 +365,7 @@ impl ShaleApp {
     fn addons_move_ask(&mut self, root: PathBuf, inputs: Inputs, todo: bool) {
         self.addons_move.question = None;
         if !todo {
-            let preview = Preview { interrupted: true, ..Preview::default() };
+            let preview = Preview { interrupted: self.addons_move.journal_left, open_links: self.addons_move.open_links.len(), ..Preview::default() };
             self.addons_move.question = Some(Question { root, preview: Ok(preview) });
             self.addons_move.phase = Phase::Asking;
             return;
@@ -517,11 +532,17 @@ impl ShaleApp {
         }
         self.save_config();
         self.addons_move.left_over = !report.retry.is_empty();
-        if report.is_idle() {
+        self.addons_move.open_links = report.open_links.clone();
+        // a start that only tried the open links again and left some says it once per session; the list in Settings → Vault stays
+        let only_open = report.notes == 0 && report.files == 0 && report.unmoved.is_empty() && !report.open_links.is_empty();
+        if only_open && self.addons_move.warned_open {
+            self.addons_move.last = Some(report.line());
+        } else if report.is_idle() {
             self.addons_move.last = Some("Nothing is outside the addons folder: there is nothing to move.".into());
         } else {
             let line = report.line();
             self.addons_move.last = Some(line.clone());
+            self.addons_move.warned_open |= only_open;
             self.toast(line);
         }
         if let Err(e) = snapshot {

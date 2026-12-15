@@ -2,14 +2,19 @@
 //! state ([`crate::device_local::local_dir`], so it is not part of the vault and never synced, ADR-0005) that says
 //! what the running move has done, so that the next start can resume it before any sync runs.
 //!
-//! One line per step, appended before the step has an effect that a crash could leave half done:
+//! One line per step, **appended and synced before the step has an effect** that a crash could leave half done (ADDON-043, #1401): a line that
+//! cannot be written means that the step is not taken.
 //!
 //! ```text
 //! tmp <vault path>          a copy is being written there; a crash leaves a partial file
-//! done <from> <to>          one note or file reached its new place (a file that crossed a mount: its copy is whole, the original may remain)
-//! copy <from> <to> <note>   a file another note embeds was copied for the moved `note` (an older line has no note); its original stays for good
+//! move <from> <to>          a rename of one note or file is about to be tried; what happened is read from the disk (below)
+//! done <from> <to>          one note or file reached its new place (a file that crossed a mount: its copy is about to take its name, the original may remain)
+//! copy <from> <to> <note>   a file another note embeds is being copied for the moved `note` (an older line has no note); its original stays for good
 //! ```
 //!
+//! A `move` line is read by what is on the disk when the journal is read: `to` there and `from` gone is a move that happened, its links are due;
+//! `from` still there and `to` not is a move that never happened; both there is nothing this journal can claim (a `to` that was there for another
+//! reason is never taken for it, and no original is removed because of it). The older lines (`done`, written after the step) are read as they were.
 //! A step of the move is either a rename that never replaces (atomic) or a copy that is checked
 //! before it takes its name, so the original is never removed before its copy is whole. What a
 //! crash can leave is a partial copy (`tmp`), which the next start removes, and a note whose links
@@ -77,12 +82,29 @@ impl Journal {
                     if let Some((from, to)) = pair.split_once('\t') {
                         left.done.push((PathBuf::from(from), PathBuf::from(to)));
                     }
+                } else if let Some(pair) = line.strip_prefix("move ") {
+                    // decided by the disk: `to` there and `from` gone is a move that happened; anything else is not one this journal can claim
+                    if let Some((from, to)) = pair.split_once('\t') {
+                        let (from, to) = (PathBuf::from(from), PathBuf::from(to));
+                        if root.join(&to).exists() && !root.join(&from).exists() && !left.done.contains(&(from.clone(), to.clone())) {
+                            left.done.push((from, to));
+                        }
+                    }
                 }
             }
         }
         // the old lines stay: a second crash before the repair is done finds them again, and the journal is removed only when the run ended (#1389)
         let file = crate::fsutil::open_private_log(&path, true)?;
         Ok((Journal { path, file: Some(file) }, left))
+    }
+
+    /// A journal whose lines cannot be written, as a full disk would leave it (a file opened for reading only): for the tests of ADDON-043.
+    #[cfg(test)]
+    pub fn unwritable(root: &Path) -> io::Result<Journal> {
+        let (opened, _) = Journal::open(root)?;
+        let path = opened.path.clone();
+        drop(opened);
+        Ok(Journal { file: Some(fs::File::open(&path)?), path })
     }
 
     fn line(&mut self, text: &str) -> io::Result<()> {
@@ -96,13 +118,19 @@ impl Journal {
         self.line(&format!("tmp {}", crate::vault::rel_to_string(rel)))
     }
 
-    /// `from` is at `to` now.
+    /// The rename of `from` to `to` is about to be tried (`to` is a free name): written and synced first; an error means that nothing may be moved.
+    pub fn moving(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.line(&format!("move {}\t{}", crate::vault::rel_to_string(from), crate::vault::rel_to_string(to)))
+    }
+
+    /// `from` is at `to` now, or (for a file that crosses a mount) its checked copy is about to take the name `to`: written before that, so a
+    /// crash finds the pair with both files there and removes the original once the links follow and the bytes are the same.
     pub fn done(&mut self, from: &Path, to: &Path) -> io::Result<()> {
         self.line(&format!("done {}\t{}", crate::vault::rel_to_string(from), crate::vault::rel_to_string(to)))
     }
 
-    /// `from` was copied to `to` for the moved `note` and stays where it is (another note embeds it): resume makes the links of `note` follow
-    /// the copy and removes nothing.
+    /// `from` is being copied to `to` for the moved `note` and stays where it is (another note embeds it): written before the copy takes its name;
+    /// resume makes the links of `note` follow the copy when it is there, and removes nothing.
     pub fn copied(&mut self, from: &Path, to: &Path, note: &Path) -> io::Result<()> {
         let rel = crate::vault::rel_to_string;
         self.line(&format!("copy {}\t{}\t{}", rel(from), rel(to), rel(note)))

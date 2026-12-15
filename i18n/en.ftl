@@ -618,6 +618,22 @@ addons-move-rewrite =
         [one] The links in { $shown } note are rewritten to follow what moves.
        *[other] The links in { $shown } notes are rewritten to follow what moves.
     }
+addons-move-open-links =
+    { $count ->
+        [one] { $shown } note has links that an earlier move could not rewrite; they are tried again.
+       *[other] { $shown } notes have links that an earlier move could not rewrite; they are tried again.
+    }
+addons-move-open-title =
+    { $count ->
+        [one] The links in { $shown } note could not be rewritten after the move. They are tried again at every start and with Move now; nothing else waits for them:
+       *[other] The links in { $shown } notes could not be rewritten after the move. They are tried again at every start and with Move now; nothing else waits for them:
+    }
+addons-move-open-item = { $note }: { $why }
+addons-move-open-more =
+    { $count ->
+        [one] and { $shown } more note
+       *[other] and { $shown } more notes
+    }
 addons-move-count-failed = What would move could not be counted: { $why }
 addons-move-hint = Nothing in this folder has been changed. The move is one entry of the history and can be stopped; what is left is moved the next time. Until you answer, nothing is written into the source folders and the add-ons wait. Not now asks again the next time Shale starts.
 addons-move-yes = Move

@@ -551,6 +551,24 @@ fn replace_link_targets(text: &str, pairs: &[(String, String)]) -> String {
     out
 }
 
+/// What [`Vault::repair_moved`] did.
+#[derive(Debug, Default)]
+pub struct Repair {
+    /// The notes whose links were rewritten.
+    pub rewritten: Vec<PathBuf>,
+    /// The notes that needed it and could not be rewritten.
+    pub failed: Vec<RepairFailure>,
+}
+
+/// A note that [`Vault::repair_moved`] could not rewrite (ADDON-042).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepairFailure {
+    pub note: PathBuf,
+    /// The moved paths its links named: (old, new).
+    pub pairs: Vec<(PathBuf, PathBuf)>,
+    pub why: String,
+}
+
 /// What a rename or move did to links elsewhere.
 #[derive(Debug, Default)]
 pub struct LinkUpdate {
@@ -852,6 +870,13 @@ type RewritePlan = (PathBuf, String, Vec<(LinkSpan, PathBuf)>);
 
 /// The links of a vault noted before a batch of moves ([`Vault::link_snapshot`], ADDON-038).
 pub struct LinkSnapshot(Vec<RewritePlan>);
+
+impl LinkSnapshot {
+    /// For each note or drawing of the snapshot: its path before the moves, and every path its links pointed at (ADDON-042).
+    pub fn targets(&self) -> Vec<(PathBuf, Vec<PathBuf>)> {
+        self.0.iter().map(|(src, _, links)| (src.clone(), links.iter().map(|(_, want)| want.clone()).collect())).collect()
+    }
+}
 
 /// Does a link target start with `./` or `../` (relative to the linking note)?
 fn is_relative_link(target: &str) -> bool {
@@ -2716,61 +2741,113 @@ impl Vault {
         done
     }
 
-    /// The keys of the old paths of `done` (from, to) whose file is at `to` now, as [`Vault::resolve`] looks a path up: a note is found with its `.md` and
-    /// without it (the index keeps the target of a link without it), and an exact file name wins over the short form of a note.
-    fn by_old_path<'a>(&self, done: &'a [(PathBuf, PathBuf)]) -> HashMap<String, &'a PathBuf> {
-        let mut out: HashMap<String, &PathBuf> = done.iter().filter(|(_, t)| self.abs(t).is_file()).map(|(f, t)| (name_key(&rel_to_string(f)), t)).collect();
-        let short: Vec<(String, &PathBuf)> = out.iter().filter_map(|(k, t)| Some((crate::drawing::excalidraw_md::strip_suffix_ci(k, ".md")?.to_string(), *t))).collect();
-        for (key, to) in short {
-            out.entry(key).or_insert(to);
-        }
-        out
-    }
-
     /// After an interrupted batch of moves (ADDON-038): rewrite the links that name a path of `done` (from, to) by that old path, so they
     /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
     /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
     /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name
-    /// (LINK-012) cannot do. Returns whether every note that needed it was rewritten.
-    pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> bool {
-        let by_old = self.by_old_path(done);
-        let old_of: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
-        let mut ok = true;
-        let paths: Vec<PathBuf> = self.notes.keys().cloned().collect();
+    /// (LINK-012) cannot do. A pair whose `to` is not a file is left alone (nothing is pointed at a file that is not there). Returns the notes that were
+    /// rewritten and those that needed it and could not be (ADDON-042).
+    pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> Repair {
+        self.repair_moved_scoped(done, &[], None)
+    }
+
+    /// [`Vault::repair_moved`] for one note or drawing (`only`) or, with `None`, every one. `was` tells where notes were before they moved, as (now, was), for the notes
+    /// whose own move is not in `done`: a link relative to the note's old folder is read from there. Drawings and canvases are repaired with the routines
+    /// the rewrite of a rename uses for them (VAULT-016, EDIT-190).
+    pub fn repair_moved_scoped(&mut self, done: &[(PathBuf, PathBuf)], was: &[(PathBuf, PathBuf)], only: Option<&Path>) -> Repair {
+        let by_old: HashMap<String, &PathBuf> = done.iter().map(|(f, t)| (name_key(&rel_to_string(f)), t)).filter(|(_, t)| self.abs(t).is_file()).collect();
+        let old_for_new: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
+        let old_of: HashMap<&Path, &Path> = old_for_new.iter().map(|(t, f)| (*t, *f)).chain(was.iter().map(|(now, was)| (now.as_path(), was.as_path()))).collect();
+        let mut out = Repair::default();
+        let paths: Vec<PathBuf> = match only {
+            Some(p) => vec![p.to_path_buf()],
+            None => self.notes.keys().chain(self.drawings.keys()).cloned().collect(),
+        };
         for rel in paths {
-            let Some(n) = self.notes.get(&rel) else { continue };
+            let is_drawing = !self.notes.contains_key(&rel) && self.drawings.contains_key(&rel);
+            let Some(n) = self.notes.get(&rel).map(|n| &**n).or_else(|| self.drawings.get(&rel)) else { continue };
             let old_dir = old_of.get(rel.as_path()).copied().unwrap_or(rel.as_path()).parent().unwrap_or(Path::new("")).to_path_buf();
             let text = n.text.clone();
-            let mut edits = Vec::new();
+            let mut edits: Vec<(std::ops::Range<usize>, String, PathBuf)> = Vec::new();
+            let mut pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
             for (l, r) in n.links.iter().zip(&n.resolved) {
-                let t = l.target.trim();
-                let want = match r {
-                    Some(r) => by_old.get(&name_key(&rel_to_string(r))).filter(|_| self.abs(r).is_file()).copied(),
-                    None if t.contains('/') && outside::spot(t).is_none() => {
-                        let cands = if is_relative_link(t) {
-                            vec![normalize_path(&old_dir, t)]
-                        } else {
-                            let top = t.trim_start_matches('/');
-                            let mut c = vec![normalize_path(Path::new(""), top)];
-                            if !t.starts_with('/') {
-                                c.push(normalize_path(&old_dir, top));
-                            }
-                            c
-                        };
-                        cands.into_iter().flatten().find_map(|c| by_old.get(&name_key(&c)).copied())
-                    }
-                    None => None,
-                };
-                if let Some(want) = want {
+                let lookup = |key: &str| by_old.get(key).copied();
+                if let Some(want) = self.old_named(r, &l.target, &old_dir, &lookup) {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &rel);
-                    edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &written)));
+                    edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &written), want.clone()));
+                    if let Some(old) = old_for_new.get(want.as_path()) {
+                        let pair = (old.to_path_buf(), want.clone());
+                        if !pairs.contains(&pair) {
+                            pairs.push(pair);
+                        }
+                    }
                 }
             }
-            if !edits.is_empty() && self.rewrite_note(&rel, &text, edits).is_err() {
-                ok = false;
+            if edits.is_empty() {
+                continue;
+            }
+            let result: io::Result<bool> = if is_drawing {
+                let ok = |r: &std::ops::Range<usize>| text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
+                let mut done_here = LinkUpdate::default();
+                let written = if crate::drawing::canvas::is_canvas_path(&rel) {
+                    let triples: Vec<(String, String, PathBuf)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, want)| (text[r].to_string(), new, want)).collect();
+                    self.rewrite_canvas(&rel, &triples, &mut done_here)
+                } else {
+                    let pairs: Vec<(String, String)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, _)| (text[r].to_string(), new)).collect();
+                    self.rewrite_drawing(&rel, &mut done_here, &|t: &str| replace_link_targets(t, &pairs))
+                };
+                written.map(|()| !done_here.changed.is_empty())
+            } else {
+                self.rewrite_note(&rel, &text, edits.into_iter().map(|(r, new, _)| (r, new)).collect())
+            };
+            match result {
+                Ok(true) => out.rewritten.push(rel),
+                Ok(false) => {}
+                Err(e) => out.failed.push(RepairFailure { note: rel, pairs, why: e.to_string() }),
             }
         }
-        ok
+        out
+    }
+
+    /// Whether the link `target` (resolved to `resolved`) of a note whose folder was `old_dir` names a path that `lookup` knows by its key (`name_key`): the
+    /// one test that the repair and [`Vault::names_old`] share. A link that resolves names the file it resolves to, and only that file; a red link names the path it
+    /// spells, with or without the `.md` of a note, from the vault's top or relative to the note's old folder.
+    fn old_named<V>(&self, resolved: &Option<PathBuf>, target: &str, old_dir: &Path, lookup: &dyn Fn(&str) -> Option<V>) -> Option<V> {
+        let t = target.trim();
+        match resolved {
+            Some(r) => lookup(&name_key(&rel_to_string(r))).filter(|_| self.abs(r).is_file()),
+            None if t.contains('/') && outside::spot(t).is_none() => {
+                let cands = if is_relative_link(t) {
+                    vec![normalize_path(old_dir, t)]
+                } else {
+                    let top = t.trim_start_matches('/');
+                    let mut c = vec![normalize_path(Path::new(""), top)];
+                    if !t.starts_with('/') {
+                        c.push(normalize_path(old_dir, top));
+                    }
+                    c
+                };
+                // the index keeps the target of a link to a note without its `.md` (#1406); an exact file name wins, as in `resolve`
+                cands.into_iter().flatten().find_map(|c| {
+                    let key = name_key(&c);
+                    lookup(&key).or_else(|| lookup(&format!("{key}.md")))
+                })
+            }
+            None => None,
+        }
+    }
+
+    /// Whether a link of the note or drawing `note` (whose path before it moved was `was`) still names `old`, read as the repair reads it (ADDON-042).
+    pub fn names_old(&self, note: &Path, was: &Path, old: &Path) -> bool {
+        let Some(n) = self.notes.get(note).map(|n| &**n).or_else(|| self.drawings.get(note)) else { return false };
+        let key = name_key(&rel_to_string(old));
+        let old_dir = was.parent().unwrap_or(Path::new(""));
+        n.links.iter().zip(&n.resolved).any(|(l, r)| self.old_named(r, &l.target, old_dir, &|k: &str| (k == key).then_some(())).is_some())
+    }
+
+    /// Whether `rel` is a note or a drawing of the index (something whose links are rewritten).
+    pub fn has_linker(&self, rel: &Path) -> bool {
+        self.notes.contains_key(rel) || self.drawings.contains_key(rel)
     }
 
     /// Steps 1 to 3 of the rewrite of VAULT-016, after the files moved and the index was scanned: `plan` says what every
