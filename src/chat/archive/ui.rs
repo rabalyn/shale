@@ -493,7 +493,7 @@ pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState
         .show(ctx, |ui| {
             ui.set_max_width(520.0);
             ui.label("This message was deleted. Your text below it may contain parts of it. Delete your text too?");
-            theme::hint(ui, "Delete takes your text out of the note and its copies. The earlier versions in the history of the note are not cleaned yet.");
+            theme::hint(ui, super::questions::WHAT_DELETE_DOES);
             for q in &st.questions {
                 ui.push_id((q.note.clone(), q.anchor.clone()), |ui| {
                     ui.separator();

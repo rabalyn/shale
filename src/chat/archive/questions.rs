@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// What the window says Delete does (OWN-016): the text below the message goes from the note, its copies and the earlier versions in the history; Keep leaves it for good.
+pub const WHAT_DELETE_DOES: &str =
+    "Delete: your text below this message is deleted, also from the earlier versions of the note in its history (the next purge of the history does it; a version that cannot be read for sure is left and reported). Keep: it stays for good.";
+
 /// What the person answered about one deleted message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reply {
@@ -412,6 +416,13 @@ mod tests {
         // (the good file is read as it is)
         std::fs::write(&file, &good).unwrap();
         assert!(read(&dir).unwrap()[0].deleted);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_the_question_says_that_delete_also_takes_the_text_out_of_the_earlier_versions() {
+        assert!(WHAT_DELETE_DOES.contains("deleted") && WHAT_DELETE_DOES.contains("earlier versions") && WHAT_DELETE_DOES.contains("history") && WHAT_DELETE_DOES.contains("Keep"));
+        assert!(!WHAT_DELETE_DOES.contains("not cleaned"));
     }
 
     // spec: OWN-016

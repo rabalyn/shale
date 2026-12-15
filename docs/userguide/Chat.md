@@ -429,7 +429,7 @@ back with the sync, not at your click.
   between `<!-- shale: mine -->` and `<!-- /shale: mine -->` below the *Message deleted* line, because Shale cannot tell your words from
   the sender's. A window asks (when you are not typing, and from **Settings → Matrix → Deleted messages → Show**): "This message was
   deleted. Your text below it may contain parts of it. Delete your text too?" with **Keep** or **Delete** for each message and **Later**; closing
-  the window is Later, never Delete. Keep is remembered and is not asked again by itself. Delete takes exactly the text that was shown out of the note, its undo
+  the window is Later, never Delete. Keep is remembered and is not asked again by itself. The window says what Delete does: your text below the message is deleted, also from the earlier versions of the note in its history. Delete takes exactly the text that was shown out of the note, its undo
   steps, its copies (`(conflict …)`) and the copies in `.trash/`; **the earlier versions of the note in the file history and the git history are cleaned of it by the next purge of the history** (the blocks below that message and its check value; versions with a damaged or newer check line are left as they are, and the report of the purge says that a message waits for your answer while it is open).
   Notes that were saved before this version have no record of what Shale wrote, so the first deletion in them asks too.
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
