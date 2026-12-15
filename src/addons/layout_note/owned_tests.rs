@@ -308,6 +308,64 @@ fn own_003_a_foreign_line_is_left_alone_and_the_note_is_planned_as_frozen() {
     assert!(p.frozen);
 }
 
+fn append(p: &LayoutProposal, old: &str) -> Merged {
+    merge(&zammad_layout(), p, Some(&parse(old)), &Resolved::default(), &Options { append: true, ..Options::default() })
+}
+// spec: OWN-009, OWN-010
+#[test]
+fn own_009_a_part_after_the_first_keeps_a_field_the_person_edited_when_the_source_changes_it_into_a_block() {
+    let a = go(&ticket("Printer", &[("11", "first")]), None).text;
+    let edited = a.replacen("state: open", "state: MINE", 1);
+    let mut p = ticket("Printer", &[("12", "second")]);
+    p.keys = vec![text("state", "closed")];
+    let m = append(&p, &edited);
+    assert!(m.text.contains("MINE") && m.blocks == 1 && m.text.contains("state: closed"), "the new value, the person's in a block: {}", m.text);
+}
+// spec: OWN-009, OWN-010
+#[test]
+fn own_009_a_part_after_the_first_keeps_a_field_the_person_edited_when_the_source_says_nothing_new() {
+    let a = go(&ticket("Printer", &[("11", "first")]), None).text;
+    let edited = a.replacen("state: open", "state: MINE", 1);
+    let m = append(&ticket("Printer", &[("12", "second")]), &edited);
+    assert!(m.text.contains("MINE"), "the person's value is lost though the source did not change");
+}
+// spec: OWN-009, OWN-010
+#[test]
+fn own_009_a_part_after_the_first_gives_the_field_its_value_in_the_line_so_a_later_update_makes_no_false_block() {
+    let a = go(&ticket("Printer", &[("11", "first")]), None).text;
+    let mut p = ticket("Printer", &[("12", "second")]);
+    p.keys = vec![text("state", "closed")];
+    let b = append(&p, &a).text;
+    let mut q = ticket("Printer", &[("11", "first"), ("12", "second")]);
+    q.keys.iter_mut().filter(|k| k.key == "state").for_each(|k| k.value = KeyValue::Text("merged".into()));
+    let c = go(&q, Some(&b));
+    assert_eq!((c.blocks, c.copy), (0, false), "nobody edited anything");
+}
+// spec: OWN-009, OWN-010
+#[test]
+fn own_010_a_block_of_a_field_is_kept_as_it_is_by_the_next_update() {
+    let a = go(&ticket("Printer", &[("11", "first")]), None).text.replacen("state: open", "state: MINE", 1);
+    let mut q = ticket("Printer", &[("11", "first")]);
+    q.keys.iter_mut().filter(|k| k.key == "state").for_each(|k| k.value = KeyValue::Text("closed".into()));
+    let b = go(&q, Some(&a));
+    assert_eq!(b.blocks, 1);
+    let c = go(&q, Some(&b.text));
+    assert_eq!((c.text.clone(), c.blocks), (b.text.clone(), 0));
+}
+
+// spec: OWN-009
+#[test]
+fn own_009_a_part_after_the_first_leaves_the_title_alone_and_the_next_full_update_finds_the_persons_title() {
+    let a = go(&ticket("Printer", &[("11", "first")]), None).text;
+    let edited = a.replacen("\n# Printer\n", "\n# MINE\n", 1);
+    let mut p = ticket("Printer", &[("12", "second")]);
+    p.title = String::new();
+    let m = append(&p, &edited);
+    assert!(m.text.contains("\n# MINE\n") && m.blocks == 0 && !m.copy, "{}", m.text);
+    let full = go(&ticket("Printer 2", &[("11", "first"), ("12", "second")]), Some(&m.text));
+    assert!(full.text.contains("\n# Printer 2\n") && full.blocks == 1 && full.text.contains("**MINE**"), "{}", full.text);
+}
+
 // spec: OWN-024
 mod random {
     use super::*;
@@ -363,9 +421,16 @@ mod random {
                 4 => text = text.replacen("\n# Printer\n", &format!("\n# Printer {word}\n"), 1),
                 5 => text = text.replacen("## My notes\n", &format!("## My notes\n{word}\n"), 1),
                 _ => {
-                    let p = proposal(&mut rng, &mut version, op == 8);
-                    let m = go(&p, Some(&text));
-                    let again = go(&p, Some(&m.text));
+                    let mut p = proposal(&mut rng, &mut version, op == 8);
+                    // a part after the first (EXT-096): it names no title and some keys, and the three ways run for them too
+                    let part = op == 7;
+                    if part {
+                        p.title = String::new();
+                        p.keys = vec![super::text("state", &format!("s{}", rng.below(3)))];
+                    }
+                    let run = |old: &str| merge(&zammad_layout(), &p, Existing::parse(&zammad_layout(), old).as_ref(), &Resolved::default(), &Options { append: part, ..Options::default() });
+                    let m = run(&text);
+                    let again = run(&m.text);
                     assert_eq!((again.text.as_str(), again.copy), (m.text.as_str(), false), "seed {seed}: a second run changes nothing {log:?}\n{}", m.text);
                     if m.copy {
                         copies.push(text.clone());

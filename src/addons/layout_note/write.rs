@@ -57,6 +57,8 @@ pub enum Change {
     Unchanged,
     /// The note has the frozen key: nothing is written (ZAM-048).
     Frozen,
+    /// The note's check line was written by a newer Shale: nothing is written, and the person is told once per run how many notes were left (OWN-003).
+    Foreign,
 }
 
 /// The result of one write.
@@ -221,7 +223,7 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
     let rel_of = |abs: &Path| abs.strip_prefix(root).map(Path::to_path_buf).map_err(|_| format!("{} is not in the vault", abs.display()));
     if p.plan.frozen {
         let path = rel_of(p.path.as_deref().unwrap_or(root))?;
-        return Ok(Attempt::Done(Written { path, change: Change::Frozen, conflicts: 0, files_skipped: 0, text: None }));
+        return Ok(Attempt::Done(Written { path, change: if p.plan.foreign { Change::Foreign } else { Change::Frozen }, conflicts: 0, files_skipped: 0, text: None }));
     }
     let target = Target { root, dir: &p.dir, rel_dir: &p.rel_dir, max_bytes: ctx.max_file_bytes };
     let done = match files::place(&target, proposal, &p.plan.fetch, got)? {

@@ -26,6 +26,8 @@ use shale_source_protocol::{KeyValue, LayoutKey, LayoutProposal, NoteLayout};
 pub struct Plan {
     /// The note has the frozen key: it is left as it is (ZAM-048).
     pub frozen: bool,
+    /// The note's check line is of a format this Shale does not know (a newer Shale wrote it): the note is left as it is and the person is told (OWN-003).
+    pub foreign: bool,
     /// The ids of the sections that are new or changed, in the proposal's order: only their files are fetched.
     pub fetch: Vec<String>,
 }
@@ -62,10 +64,11 @@ pub fn is_frozen(layout: &NoteLayout, existing: &Existing) -> bool {
 /// Which sections of the proposal are new or changed: the note holds a section with the same id and the same block and
 /// body (the heading and the links of the files do not count) as it is (ZAM-037).
 pub fn plan(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&Existing>, opts: &Options) -> Plan {
+    let foreign = existing.is_some_and(|e| e.state == State::Foreign);
     let frozen = opts.replace.is_none() && existing.is_some_and(|e| is_frozen(layout, e) || e.state == State::Foreign);
     let stored = owned::stored(layout, existing, opts.trust);
     let fetch = proposal.sections.iter().filter(|s| !holds_current(layout, proposal, existing, &stored, opts, s)).map(|s| s.id.clone()).collect();
-    Plan { frozen, fetch }
+    Plan { frozen, foreign, fetch }
 }
 
 /// The note keeps its section as it is (OWN-009): the source says nothing new, or the part is the same.
@@ -260,7 +263,7 @@ pub fn merge(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&E
     let mut front = front(layout, proposal, existing, sections.len(), opts);
     // the fields: a value the source did not change is the person's, a changed one is the source's and the person's goes into a block below the front matter (OWN-010)
     let mut front_blocks: Vec<String> = vec![];
-    if !opts.append && !replace {
+    if !replace {
         let named: Vec<&str> = proposal.keys.iter().chain(&proposal.late_keys).map(|k| k.key.as_str()).collect();
         let verdicts = owned::field_verdicts(layout, &front, existing, &stored, &named);
         let keep: Vec<(String, Vec<String>)> =

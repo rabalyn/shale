@@ -165,17 +165,24 @@ fn zam_035_the_counts_of_a_run_are_the_line_of_the_account_that_the_sync_of_toda
     assert_eq!(counts_line(&SyncCounts::default(), 0, 0), "0 new, 0 changed, 0 unchanged");
 }
 
-// spec: ZAM-035, EXT-105
+// spec: ZAM-035, EXT-105, OWN-003
 #[test]
 fn zam_035_the_last_result_of_an_account_says_what_the_run_counted_and_what_the_host_wrote() {
     let mut s = Scheduler::default();
     let k = ("x".to_string(), "a1".to_string());
     s.last.insert(k.clone(), (Outcome::Done, Some(SyncCounts { new: 1, ..SyncCounts::default() })));
     assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync finished. 1 new, 0 changed, 0 unchanged");
-    s.wrote("x", "a1", 2, 1);
+    s.wrote("x", "a1", 2, 1, 0);
     assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync finished. 1 new, 0 changed, 0 unchanged, 1 repeated logos left out, 2 conflict copies");
     s.last.insert(k.clone(), (Outcome::Failed("no network".into()), Some(SyncCounts { failed: 1, ..SyncCounts::default() })));
     assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync failed: no network. 0 new, 0 changed, 0 unchanged, 1 repeated logos left out, 2 conflict copies, 1 failed");
+    // notes that a newer Shale wrote are left as they are, and that is said once for the run with their number (OWN-003)
+    s.last.insert(k.clone(), (Outcome::Done, Some(SyncCounts { new: 1, ..SyncCounts::default() })));
+    s.wrote("x", "a1", 0, 0, 2);
+    s.wrote("x", "a1", 0, 0, 1);
+    let said = s.last_text("x", "a1").unwrap();
+    assert!(said.ends_with("3 notes were left as they are: a newer Shale wrote their check line. Update Shale.") && said.matches("Update Shale").count() == 1, "{said}");
+    s.written.clear();
     // a run that said nothing has the sentence only, and an account that never ran has none
     s.last.insert(k, (Outcome::Cancelled, None));
     assert_eq!(s.last_text("x", "a1").unwrap(), "The last sync was cancelled.");
