@@ -95,7 +95,7 @@ pub struct SyncState {
 }
 
 /// What taking the lock of the vault's files found.
-enum TreeHold {
+pub(super) enum TreeHold {
     Held(TreeGuard),
     /// A sync or a move still has it after the wait.
     Busy,
@@ -298,7 +298,7 @@ impl ShaleApp {
     }
 
     /// The lock of [`Self::hold_sync_tree`] and what to do about a move of the source folders that ended while it waited (#1372).
-    fn hold_or_follow(&mut self) -> TreeHold {
+    pub(super) fn hold_or_follow(&mut self) -> TreeHold {
         let Some(g) = self.sync.tree.hold_for(self.sync.tree_wait.unwrap_or(self.tree_wait)) else {
             if !std::mem::replace(&mut self.sync.tree_told, true) {
                 self.toast("The sync is still changing files in the vault, so nothing was saved yet. Your edits are kept and are saved when it is done".to_string());

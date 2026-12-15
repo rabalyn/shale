@@ -92,3 +92,50 @@ fn data_018_links_that_wait_for_the_tree_lock_go_into_a_buffer_and_are_saved_whe
     app.autosave();
     assert!(crate::fsutil::read_to_string(root.join("Index.md")).unwrap().contains("- [[Other]]\n"));
 }
+
+/// A move of `name` into the addons folder that has ended and that the window has not followed.
+fn move_ended(app: &mut ShaleApp, root: &Path, name: &str) -> crate::app::addons_move::MoveGates {
+    let to = PathBuf::from("addons").join(name);
+    let gates = app.addons_move_test_job(crate::addons::migrate::Report { moves: vec![(PathBuf::from(name), to.clone())], ..Default::default() });
+    gates.run_to_the_end(|| {
+        std::fs::create_dir_all(root.join("addons")).unwrap();
+        std::fs::rename(root.join(name), root.join(&to)).unwrap();
+    });
+    gates
+}
+
+// spec: DATA-018, ADDON-023
+#[test]
+fn data_018_links_to_a_note_that_a_followed_move_put_a_buffer_at_go_into_that_buffer_and_keep_its_text() {
+    let _cfg = crate::config::testing::TestConfig::new("capture-links-followed-buffer");
+    let root = test_dir::TestDir::new("capture-links-followed-buffer");
+    crate::fsutil::write_atomic(&root.join("N.md"), b"base\n").unwrap();
+    let mut app = app_on(&root);
+    app.open(Path::new("N.md"), false);
+    let doc = app.notes.get_mut(Path::new("N.md")).unwrap();
+    doc.text = "base\ntyped\n".to_string().into();
+    doc.dirty = true;
+    let _gates = move_ended(&mut app, &root, "N.md");
+    // the import names the note by the place it has after the move; there is no buffer there yet, the follow makes one by renaming the typed one
+    let new = Path::new("addons").join("N.md");
+    assert!(!app.notes.contains_key(&new));
+    app.add_links(&new, &[PathBuf::from("New.md")], &[], &[], &[], None);
+    let doc = app.notes.get(&new).expect("the buffer is at the new place");
+    assert!(doc.text.contains("typed\n") && doc.text.contains("- [[New]]\n"), "the typed text stays and the links are added: {}", doc.text);
+    assert!(doc.dirty);
+    assert!(!app.toasts.iter().any(|(t, _)| t.contains("NOT added")), "{:?}", app.toasts);
+}
+
+// spec: DATA-018, ADDON-023
+#[test]
+fn data_018_links_to_a_note_that_a_followed_move_took_away_say_that_they_were_not_added() {
+    let _cfg = crate::config::testing::TestConfig::new("capture-links-followed-gone");
+    let (root, mut app) = vault_with_a_closed_note("capture-links-followed-gone");
+    let _gates = move_ended(&mut app, &root, "Index.md");
+    app.add_links(Path::new("Index.md"), &[PathBuf::from("New.md")], &[], &[], &[], None);
+    let said = app.toasts.iter().map(|(t, _)| t.clone()).find(|t| t.contains("NOT added")).expect("the person is told");
+    assert!(said.contains("Index.md") && said.contains("do not import again"), "{said}");
+    assert!(!app.toasts.iter().any(|(t, _)| t.contains("try again")), "no general 'try again', which would import twice: {:?}", app.toasts);
+    assert!(!app.notes.contains_key(Path::new("Index.md")), "no buffer of a note that is not there");
+    assert_eq!(crate::fsutil::read_to_string(root.join("addons").join("Index.md")).unwrap(), "# Index\n", "the moved note is untouched");
+}
