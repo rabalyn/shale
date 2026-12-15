@@ -769,7 +769,7 @@ fn really_rewritten(repo: &Repo, reds: &[Redaction], before: Option<&str>, their
 /// A sync found the remote's `theirs`: if a device rewrote the history since this one last took it in (the marker
 /// [`MARKER`] names a rewrite this device has not applied), take the rewrite in. The text is scrubbed from the files
 /// first; if the histories diverged, the unsynced commits are rebased onto the rewritten branch (when that is not
-/// possible, the files are kept and committed on top, never dropped) and scrubbed; then the old objects are collected.
+/// possible, the history is only scrubbed and the sync's normal merge follows, #1378) and scrubbed; then the old objects are collected.
 /// `before` is the remote's commit before the fetch. True when a rewrite was taken in.
 pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>, theirs: &str) -> Result<bool, String> {
     let marker = repo.run(&os(&["show", &format!("{theirs}:{MARKER}")]))?;
@@ -808,24 +808,19 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
             Some(b) if repo.run(&os(&["merge-base", "--is-ancestor", b, "HEAD"]))?.ok => repo.ok(&os(&["rev-list", "--count", &format!("{b}..HEAD")]))?.text().parse::<usize>().unwrap_or(0),
             _ => usize::MAX,
         };
-        let mut rebased = false;
         if local_commits == 0 {
             repo.ok(&os(&["reset", "--hard", "--quiet", theirs]))?;
-            rebased = true;
         } else if let Some(b) = before.filter(|_| local_commits != usize::MAX) {
             let mut a = ident.clone();
             a.extend(os(&["rebase", "--quiet", "--onto", theirs, b]));
-            if repo.run(&a)?.ok {
-                rebased = true;
-            } else {
+            if !repo.run(&a)?.ok {
                 let _ = repo.run(&os(&["rebase", "--abort"]));
             }
         }
-        if !rebased {
-            // the files are what counts: HEAD goes to the rewritten branch and the files are committed on top
-            repo.ok(&os(&["reset", "--mixed", "--quiet", theirs]))?;
-            commit_all(&format!("Sync from {}: local changes after taking in the rewritten history", opts.host))?;
-        }
+        // #1378 (CHAT-449): with no common past (`before` is None) or commits that cannot be replayed, nothing is reset and
+        // nothing is committed on top of the remote's branch (that recorded every file of the others as deleted): the
+        // device's own history is only scrubbed of the text, here, so the merge that follows cannot bring it back, and
+        // the normal merge of the sync (conflict copies, no lost side) takes the rest in.
         rewrite(repo, &reds)?;
     }
     for e in &fresh {

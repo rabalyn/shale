@@ -1036,3 +1036,37 @@ fn cli_024_the_status_counts_what_a_sync_would_commit_push_and_fetch() {
     let s = crate::git::status::status(&env.git, &v).unwrap();
     assert_eq!((s.changed, s.ahead, s.behind), (0, Some(1), Some(0)));
 }
+
+// spec: SYNC-120
+#[test]
+fn a_merge_is_checked_for_deletions_of_files_the_person_never_had_here() {
+    let env = Env::new("foreign-deletions");
+    let v = env.folder("vault");
+    let commit = |why: &str| {
+        env.git(&v, &["add", "-A"]);
+        env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", why]);
+        env.git(&v, &["rev-parse", "HEAD"])
+    };
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "A.md", "a\n");
+    write(&v, "Gone.md", "was here, deleted by the person\n");
+    commit("ours 1");
+    fs::remove_file(v.join("Gone.md")).unwrap();
+    let ours = commit("ours 2");
+    // the remote's own line: it still has Gone.md and has a note this history never saw
+    env.git(&v, &["checkout", "-q", "--orphan", "other"]);
+    env.git(&v, &["rm", "-rfq", "."]);
+    write(&v, "A.md", "a\n");
+    write(&v, "Gone.md", "was here, deleted by the person\n");
+    write(&v, "Theirs.md", "written by another device\n");
+    let theirs = commit("theirs");
+    // a result that has neither (what `reset --mixed` + `add -A` made of it)
+    env.git(&v, &["checkout", "-q", "--orphan", "result"]);
+    env.git(&v, &["rm", "-rfq", "."]);
+    write(&v, "A.md", "a\n");
+    let new = commit("result");
+    // the line to undo: the `.filter(|p| !known.contains(p))` of `foreign_deletions` (every deletion then counts as the person's)
+    let foreign = crate::gitsync::cycle::foreign_deletions(&env.git, &v, &ours, &theirs, &new).unwrap();
+    assert_eq!(foreign, vec!["Theirs.md".to_string()], "Gone.md was deleted by the person, Theirs.md was never here");
+    assert!(crate::gitsync::cycle::foreign_deletions(&env.git, &v, &ours, &theirs, &theirs).unwrap().is_empty());
+}

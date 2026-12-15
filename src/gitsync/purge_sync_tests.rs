@@ -4,7 +4,7 @@
 
 use crate::git::history::{self, Reason, Request};
 use crate::git::purge::*;
-use crate::git::tests::{read, write, Env};
+use crate::git::tests::{assert_no_markers, read, write, Env};
 use crate::git::*;
 use std::ffi::OsStr;
 use std::fs;
@@ -222,6 +222,77 @@ fn a_device_whose_commit_cannot_be_replayed_keeps_its_files_and_loses_the_text()
     assert_eq!(read(&d.b, "Own.md"), "b's own note\n", "b's work is not lost");
     assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
     assert!(d.env.git(&d.b, &["status", "--porcelain"]).is_empty(), "nothing is left uncommitted");
+}
+
+// spec: CHAT-449, SYNC-120
+#[test]
+fn a_new_device_with_its_own_commit_joins_a_purged_remote_without_deleting_the_notes_of_the_others_or_bringing_the_text_back() {
+    let d = devices("purge-join");
+    let repo = a_repo(&d);
+    write(&d.a, "Shared.md", "shared by a\n");
+    d.env.sync(&d.a);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    write(&d.a, "After.md", "written by a after the purge\n");
+    d.env.sync(&d.a);
+    // c is new, has no common past with the remote and its own commit holds a copy of the deleted text
+    let c = d.env.vault("c", &d.remote);
+    write(&c, NOTE, &secret_note());
+    write(&c, PIC, "picture of a password");
+    write(&c, "C own.md", "c's own note\n");
+    d.env.sync(&c);
+    // the notes of the others are all still there, here and on the remote (the line to undo: the `reset --mixed` fallback of `purge::adopt`, which committed them as deleted)
+    let at_remote = files(&d.env, &d.remote, "main");
+    for f in [NOTE, "Shared.md", "After.md", "C own.md", ".shale/rewrites.json"] {
+        assert!(at_remote.contains(&f.to_string()), "{f} is on the remote: {at_remote:?}");
+    }
+    assert_eq!(read(&c, "Shared.md"), "shared by a\n");
+    assert_eq!(read(&c, "After.md"), "written by a after the purge\n");
+    assert_eq!(read(&c, "C own.md"), "c's own note\n");
+    assert_eq!(read(&d.a, "After.md"), "written by a after the purge\n");
+    // and the deleted text did not come back, in c's files, its history or the remote's
+    assert!(!read(&c, NOTE).contains("hunter2") && !c.join(PIC).exists() && !at_remote.contains(&PIC.to_string()));
+    assert!(!objects(&d.env, &c).contains("hunter2"), "c's own history was scrubbed before the merge");
+    gc(&d.env, &d.remote);
+    assert!(!objects(&d.env, &d.remote).contains("hunter2"));
+    assert_no_markers(&c);
+    assert!(d.env.git(&c, &["status", "--porcelain"]).is_empty());
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&c, &["rev-parse", "HEAD"]));
+}
+
+// spec: CHAT-449, SYNC-120
+#[test]
+fn a_device_whose_commit_cannot_be_replayed_merges_and_keeps_the_new_notes_and_the_edits_of_the_others() {
+    let d = devices("purge-adopt-merge");
+    let repo = a_repo(&d);
+    write(&d.a, "Shared.md", "shared by a\n");
+    d.env.sync(&d.a);
+    d.env.sync(&d.b);
+    // b edits the very message a deleted, in a commit of its own: replaying it onto the rewrite conflicts
+    write(&d.b, NOTE, &read(&d.b, NOTE).replace(SECRET, &format!("{SECRET} (b's edit)")));
+    write(&d.b, "Own.md", "b's own note\n");
+    d.env.git(&d.b, &["add", "-A"]);
+    d.env.git(&d.b, &["-c", "user.name=b", "-c", "user.email=b@x", "commit", "-q", "-m", "b edits the secret"]);
+    let Outcome::NeedsConsent(a) = run_ok(&repo, &d.env, &[red()], &Consent::No) else { panic!("asks") };
+    run_ok(&repo, &d.env, &[red()], &Consent::Given { tip: a.tip.unwrap() });
+    // a goes on after the purge: a new note and an edit of a note b has not changed
+    write(&d.a, "After.md", "a's new note\n");
+    write(&d.a, "Shared.md", "shared by a, edited\n");
+    d.env.sync(&d.a);
+    d.env.sync(&d.b);
+    // the line to undo: the `reset --mixed` fallback of `purge::adopt`, which reverted a's edit and deleted a's new note
+    assert_eq!(read(&d.b, "After.md"), "a's new note\n", "the others' new note is not deleted");
+    assert_eq!(read(&d.b, "Shared.md"), "shared by a, edited\n", "the others' edit is not reverted");
+    assert_eq!(read(&d.b, "Own.md"), "b's own note\n");
+    assert!(!objects(&d.env, &d.b).contains("hunter2") && !read(&d.b, NOTE).contains("hunter2"));
+    let at_remote = files(&d.env, &d.remote, "main");
+    assert!(["After.md", "Shared.md", "Own.md"].iter().all(|f| at_remote.contains(&f.to_string())), "{at_remote:?}");
+    assert_no_markers(&d.b);
+    assert!(d.env.git(&d.b, &["status", "--porcelain"]).is_empty());
+    assert_eq!(d.env.git(&d.remote, &["rev-parse", "main"]), d.env.git(&d.b, &["rev-parse", "HEAD"]));
+    d.env.sync(&d.a);
+    assert_eq!(read(&d.a, "Own.md"), "b's own note\n");
+    assert_eq!(read(&d.a, "After.md"), "a's new note\n");
 }
 
 // spec: CHAT-448, SYNC-084

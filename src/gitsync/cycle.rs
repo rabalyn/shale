@@ -273,6 +273,14 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
         }
     }
     let new = rev(git, vault, "HEAD")?.ok_or("HEAD vanished after merging")?;
+    if let (false, Some(l)) = (fast, local) {
+        // SYNC-120: a merge the sync made never deletes a file of the others that the person never had here
+        let foreign = foreign_deletions(git, vault, l, theirs, &new)?;
+        if !foreign.is_empty() {
+            git.ok(vault, args!["reset", "--keep", "--quiet", l])?;
+            return Err(format!("the merge would have deleted {} file(s) of the others that were never here (for example “{}”); it was undone and nothing was pushed", foreign.len(), foreign[0]));
+        }
+    }
     let changed = match local {
         Some(l) => git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, &new])?,
         None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", &new])?,
@@ -348,4 +356,19 @@ fn resolve(git: &Git, vault: &Path, opts: &Options, ident: &[String], report: &m
     let msg = opts.message(&format!("Sync from {}: merge, {n} conflict copy/copies", opts.host), history::Reason::Merge);
     commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
     Ok(())
+}
+
+/// The files `theirs` has and `new` (the merge of `ours` and `theirs`) lacks although the history of `ours` never had them:
+/// the person cannot have deleted what this device never held (SYNC-120, #1378).
+pub(super) fn foreign_deletions(git: &Git, vault: &Path, ours: &str, theirs: &str, new: &str) -> Result<Vec<String>, String> {
+    let names = |bytes: &[u8]| -> Vec<String> { bytes.split(|b| *b == 0).map(|s| String::from_utf8_lossy(s).trim_start_matches('\n').to_string()).filter(|s| !s.is_empty()).collect() };
+    let gone = names(&git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", "--diff-filter=D", theirs, new])?.stdout);
+    let mut known: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for chunk in gone.chunks(100) {
+        let mut a: Vec<OsString> = ["log", "-m", "--format=", "--name-only", "-z", "--no-renames", ours, "--"].iter().map(OsString::from).collect();
+        a.extend(chunk.iter().map(|p| OsString::from(format!(":(literal){p}"))));
+        let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
+        known.extend(names(&git.ok(vault, &a)?.stdout));
+    }
+    Ok(gone.into_iter().filter(|p| !known.contains(p)).collect())
 }
