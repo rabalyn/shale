@@ -691,6 +691,9 @@ fn before_the_purge(tag: &str) -> (Devices, history::Repo, Seen) {
     d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "tracked"]);
     write(&d.a, "Tracked.md", "tracked, changed for the stash\n");
     d.env.git(&d.a, &["-c", "user.name=a", "-c", "user.email=a@x", "stash", "push", "-q", "-m", "mine"]);
+    // a tag on a commit the rewrite does not touch (the first one): a ref that never moved, which `recover` must leave alone and not count as a skipped one
+    let root = d.env.git(&d.a, &["rev-list", "--max-parents=0", "HEAD"]);
+    d.env.git(&d.a, &["tag", "v0", &root]);
     write(&d.a, "Keep.md", "uncommitted bytes of the person\n");
     let seen = Seen { keep: read(&d.a, "Keep.md"), stashes: d.env.git(&d.a, &["stash", "list"]).lines().count(), refs: vec![] };
     let seen = Seen { refs: refs_of(&d), ..seen };

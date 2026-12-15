@@ -150,22 +150,36 @@ fn a_copy_of_an_ignored_file_that_cannot_be_written_stops_the_sync_before_the_me
 
 // spec: SYNC-128, SYNC-011
 #[test]
-fn a_conflict_copy_that_cannot_be_written_undoes_the_merge_and_the_next_run_finishes() {
-    let (env, remote, b, ours, _theirs) = diverge("fault-resolve", true);
-    // the writes of this sync, in order: the note of the merge (0), the remote's text at the path (1), the conflict copy (2)
-    let armed = fault::arm(Step::OpenTemp, 2, Fault::Error);
-    let e = env.try_sync(&b).unwrap_err();
-    assert!(fault::seen().iter().filter(|s| **s == Step::OpenTemp).count() >= 3, "{:?}", fault::seen());
+fn whichever_write_of_a_merge_with_a_conflict_fails_the_merge_is_undone_or_never_started_and_the_next_run_finishes() {
+    // the writes of one sync with a conflict, counted: the note of the merge, the remote's text at the path, the conflict copy, and what follows
+    let (env, _remote, b, _ours, _theirs) = diverge("fault-resolve-count", true);
+    let armed = fault::arm(Step::OpenTemp, usize::MAX, Fault::Error);
+    env.sync(&b);
+    let writes = fault::seen().iter().filter(|s| **s == Step::OpenTemp).count();
     drop(armed);
-    assert!(e.contains("the merge was undone"), "the error says what is true: {e}");
-    assert!(!merge_going(&b) && !note_exists(&b), "the merge is undone and its note is gone");
-    assert_eq!(head(&env, &b), ours);
-    assert_eq!(read(&b, "Note.md"), "one\ntwo by b\nthree\n", "the person's text is back in its file");
-    let r = env.sync(&b);
-    assert_eq!(read(&b, "Note.md"), "one\ntwo by a\nthree\n");
-    assert_eq!(read(&b, "Note (conflict 2026-11-14 1200).md"), "one\ntwo by b\nthree\n");
-    assert!(r.pushed);
-    assert_eq!(env.git(&remote, &["rev-parse", "main"]), head(&env, &b));
+    assert!(writes >= 3, "{writes} writes");
+    for skip in 0..writes {
+        let (env, remote, b, ours, _theirs) = diverge(&format!("fault-resolve-{skip}"), true);
+        let armed = fault::arm(Step::OpenTemp, skip, Fault::Error);
+        let e = env.try_sync(&b).unwrap_err();
+        drop(armed);
+        assert!(!e.is_empty(), "write {skip}: the error is shown");
+        assert!(!merge_going(&b), "write {skip}: no merge is left going: {e}");
+        if skip <= 2 {
+            // the note, the text at the path and the conflict copy: the merge is undone (or never started), the person's text is in its file
+            assert_eq!(head(&env, &b), ours, "write {skip}: the branch is where it was: {e}");
+            assert_eq!(read(&b, "Note.md"), "one\ntwo by b\nthree\n", "write {skip}: the person's text is in its file");
+            assert!(!note_exists(&b), "write {skip}: no note is left");
+            assert!(skip == 0 || e.contains("the merge was undone"), "write {skip}: the error says what is true: {e}");
+        }
+        // the next run, without the fault, finishes with nothing lost
+        let r = env.sync(&b);
+        assert_eq!(read(&b, "Note.md"), "one\ntwo by a\nthree\n", "write {skip}");
+        assert_eq!(read(&b, "Note (conflict 2026-11-14 1200).md"), "one\ntwo by b\nthree\n", "write {skip}");
+        assert!(r.pushed || env.git(&remote, &["rev-parse", "main"]) == head(&env, &b), "write {skip}: {r:?}");
+        assert_eq!(env.git(&remote, &["rev-parse", "main"]), head(&env, &b), "write {skip}");
+        assert_no_markers(&b);
+    }
 }
 
 // spec: SYNC-128, SYNC-121
