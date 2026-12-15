@@ -1388,16 +1388,26 @@ impl VaultData {
 
     /// Keep the settings as changed here, with what they were changed from, in `dir` (one file for each vault; the file of an earlier exit that was not taken over is
     /// never replaced: this one gets another name next to it). An error means nothing was kept.
-    pub fn rescue_settings(&self, dir: &Path) -> Result<PathBuf, String> {
-        let mut file = rescue_file(dir, &self.root);
-        if std::fs::symlink_metadata(&file).is_ok() && self.rescued.as_ref() != Some(&file) {
-            file = aside_name(&file, "newer");
-        }
+    pub fn rescue_settings(&mut self, dir: &Path) -> Result<PathBuf, String> {
+        // the file this vault's data already has (taken over, or kept before in this run) is replaced by the new state, which holds its changes too; a save that
+        // goes through removes it. A file of an earlier exit that was not taken over is not touched.
+        let file = match &self.rescued {
+            Some(own) => own.clone(),
+            None => {
+                let plain = rescue_file(dir, &self.root);
+                if std::fs::symlink_metadata(&plain).is_ok() {
+                    aside_name(&plain, "newer")
+                } else {
+                    plain
+                }
+            }
+        };
         let ours = serde_json::to_value(&self.settings).map_err(|e| format!("the settings could not be written down: {e}"))?;
         let doc = serde_json::json!({"vault": self.root.to_string_lossy(), "base": self.settings_base, "ours": ours});
         let bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
         crate::fsutil::ensure_private_dir(dir).map_err(|e| e.to_string())?;
         crate::fsutil::write_atomic_private(&file, &bytes).map_err(|e| e.to_string())?;
+        self.rescued = Some(file.clone());
         Ok(file)
     }
 
@@ -1406,6 +1416,21 @@ impl VaultData {
     /// is removed when they are saved. Only a file that is not there is silent: one that cannot be read or used is moved aside under another name (never over a file), and
     /// the message says where it is, so a later exit does not write over it.
     pub fn take_rescued(&mut self, dir: &Path) -> Option<String> {
+        let mut said = self.take_rescued_plain(dir);
+        // files kept under another name (a rescue that found the plain one there) are not merged: they are told, with where they are, until the person has dealt with them
+        let others = newer_files(&rescue_file(dir, &self.root));
+        if !others.is_empty() {
+            let list = others.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+            let more = format!("More settings kept at earlier exits were not merged: {list}.");
+            said = Some(match said {
+                Some(s) => format!("{s} {more}"),
+                None => more,
+            });
+        }
+        said
+    }
+
+    fn take_rescued_plain(&mut self, dir: &Path) -> Option<String> {
         let file = rescue_file(dir, &self.root);
         let bytes = match crate::fsutil::read(&file) {
             Ok(b) => b,
@@ -1530,6 +1555,15 @@ impl VaultData {
         self.settings_base = serde_json::to_value(&self.settings).unwrap_or(Value::Null);
         Ok(if wrote { SettingsSave::Written } else { SettingsSave::Unchanged })
     }
+}
+
+/// The files kept beside `file` under another name by a rescue that found `file` there (`<name>.newer-<date>`).
+fn newer_files(file: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name().map(|n| n.to_string_lossy().into_owned())) else { return vec![] };
+    let prefix = format!("{name}.newer-");
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&prefix)).map(|e| e.path()).collect();
+    out.sort();
+    out
 }
 
 /// A kept file of settings that cannot be used: moved next to itself under another name, never over a file. The words for the person.
@@ -2399,5 +2433,44 @@ mod tests {
         let made = d.rescue_settings(&dir).unwrap();
         assert_ne!(made, kept);
         assert_eq!(std::fs::read(&kept).unwrap(), b"{ still not used");
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_a_kept_file_is_removed_by_the_next_save_that_goes_through_and_a_repeated_rescue_replaces_its_own_file() {
+        let (root, mut d) = vault_with("rescue-remembered", r#"{"version": 1}"#);
+        let dir = tmp("rescue-remembered-dir");
+        let tree = crate::git::TreeLock::default();
+        d.tree = TreeHandle(Some(tree.clone()));
+        d.settings.bibliography = "mine.bib".into();
+        let held = tree.try_hold().unwrap();
+        let short = std::time::Duration::from_millis(20);
+        assert!(d.save_settings_final(&dir, short).is_err());
+        // the line that undoes the fix: do not remember the file in `rescue_settings`
+        // a second rescue of the same state (the vault is switched) leaves one file
+        d.settings.print_font = "A".into();
+        let again = d.rescue_settings(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 1, "one kept file: {again:?}");
+        drop(held);
+        // the normal save goes through: the kept file is gone, and a new load changes nothing
+        d.save_settings().unwrap();
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0);
+        let (mut next, _) = VaultData::load(&root);
+        assert!(next.take_rescued(&dir).is_none());
+        assert_eq!((next.settings.bibliography.as_str(), next.settings.print_font.as_str()), ("mine.bib", "A"));
+        assert!(!next.settings_dirty());
+    }
+
+    // spec: CFG-094
+    #[test]
+    fn cfg_094_a_file_kept_under_another_name_is_told_with_its_path_at_the_next_start() {
+        let (root, mut d) = vault_with("rescue-newer", r#"{"version": 1}"#);
+        let dir = tmp("rescue-newer-dir");
+        let plain = rescue_file(&dir, &root);
+        std::fs::create_dir_all(&*dir).unwrap();
+        let newer = aside_name(&plain, "newer");
+        crate::fsutil::write_atomic(&newer, b"{}").unwrap();
+        let said = d.take_rescued(&dir).expect("told");
+        assert!(said.contains(&newer.display().to_string()), "{said}");
     }
 }

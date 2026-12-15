@@ -321,6 +321,28 @@ fn cfg_094_the_settings_button_that_leaves_the_vault_keeps_a_changed_setting_whi
     assert!(app.vdata.settings_dirty());
 }
 
+// spec: CFG-094
+#[test]
+fn cfg_094_a_switch_while_a_sync_holds_the_lock_leaves_exactly_one_kept_file_of_the_settings() {
+    let _cfg = crate::config::testing::TestConfig::new("switch-settings");
+    let b = base("switch-settings");
+    let (a, c) = (b.join("a"), b.join("c"));
+    make_vault(&a, "a");
+    make_vault(&c, "c");
+    let mut app = app();
+    app.persist_config = true;
+    app.recovery.root = b.join("recovery");
+    app.tree_wait = std::time::Duration::from_millis(20);
+    app.open_vault(&a);
+    app.vdata.settings.bibliography = "mine.bib".into();
+    let held = app.sync.tree.try_hold().unwrap();
+    app.open_vault(&c);
+    assert_eq!(app.vault.as_ref().map(|v| v.root.clone()), Some(c), "the other vault is open");
+    let kept: Vec<_> = std::fs::read_dir(b.join("pending-settings")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(kept.len(), 1, "one kept file, not a second copy under another name: {kept:?}");
+    drop(held);
+}
+
 // spec: VAULT-036, DATA-009
 #[cfg(unix)]
 #[test]
