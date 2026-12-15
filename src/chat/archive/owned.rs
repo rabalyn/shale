@@ -201,6 +201,16 @@ fn blocks_below(lines: &[&str], anchor: &str, doc: &Doc, legacy: bool, blocks: &
     Some(cut)
 }
 
+/// How the registry of the core splits a chat note into parts (OWN-013): the ids of its line are block ids.
+pub fn parts_rule() -> crate::note_rules::Parts {
+    crate::note_rules::Parts { fits: |entries| !entries.is_empty() && entries.iter().all(|e| e.id.starts_with("m-")), is_start: is_part_start, parts }
+}
+
+/// What the registry of the core asks of the blocks below a deleted message for the purge of the history (OWN-016).
+pub fn blocks_rule() -> crate::note_rules::Blocks {
+    crate::note_rules::Blocks { values: block_values, held: held_values, redact: redact_history, unclear: history_unclear }
+}
+
 /// The text a message has when it is deleted, as it is hashed.
 fn tombstone(m: &Msg) -> String {
     hashed(&Msg { body: DELETED.into(), ..m.clone() })

@@ -3,14 +3,14 @@
 //! is not in the table below fails this test, so that it cannot lose the person's text unseen: classify it here, with the reason, when you add it.
 //!
 //! The classes: `person` (an action of the person in the window on a note they chose), `rule` (a writer that follows the rule of OWN-001), `host-rewrite` (a rewrite by the host
-//! that is no edit and goes through `own::rebase`, OWN-013, by `host_rewrite::rewritten`), `lane` (a writer of a later lane of #1396 that is not covered yet).
+//! that is no edit and goes through `own::rebase`, OWN-013, by `note_rules::rewritten`), `lane` (a writer of a later lane of #1396 that is not covered yet).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// (file, how many calls outside its test code, class, why)
 const CALLERS: [(&str, usize, &str, &str); 13] = [
-    ("src/addons/migrate.rs", 1, "host-rewrite", "the move of an add-on's folders rewrites the links of the notes that name them (ADDON-022): the check line is rebased by host_rewrite::rewritten (OWN-013)"),
+    ("src/addons/migrate.rs", 1, "host-rewrite", "the move of an add-on's folders rewrites the links of the notes that name them (ADDON-022): the check line is rebased by note_rules::rewritten (OWN-013)"),
     ("src/addons/retire.rs", 1, "rule", "the anonymising of a layout note (EXT-102): the parts are merged and the person's blocks are made anonymous too (OWN-016)"),
     ("src/app.rs", 1, "person", "the person's own change of a note that is not open in a tab (a property, a task), applied only when the disk is what the index showed"),
     ("src/app/boards.rs", 1, "person", "a card dragged on a board changes a property of its note"),

@@ -8,7 +8,7 @@
 //! whole once before the first change that would replace its text.
 
 use super::{Item, Source};
-use crate::extension::services::whole::{Foreign, Made};
+use crate::own::kinds::{Foreign, Made};
 use crate::own::blocks::{self, Rules};
 use crate::own::canon::{unix, uses_crlf, value, with_ends};
 use crate::own::line::{self, attach, State};
@@ -16,53 +16,13 @@ use crate::own::parts::{decide, needs_copy, settle, Current, Decision, Settle};
 use crate::vault::Vault;
 use std::path::PathBuf;
 
-/// The ids of the two parts.
-pub const FRONT: &str = "front";
-pub const BODY: &str = "body";
-
-/// The note has no anchor lines: the body is one part (a mail's own `# ` lines are text of it).
-pub fn is_start(_: &str) -> bool {
-    false
-}
+pub use crate::own::kinds::{import_is_start as is_start, import_parts as parts, BODY, FRONT};
+use crate::own::kinds::{body_text, front_text, read, IMPORTED_KEY};
 
 fn with_rules<R>(f: impl FnOnce(&Rules) -> R) -> R {
     let structure = |_: &str| false;
     let cut = |l: &str| l.to_string();
     f(&Rules { is_structure: &structure, cut_id: &cut })
-}
-
-/// A note read as `\n` text without its check line.
-struct Read<'a> {
-    /// the front matter lines with their `---`
-    front: Vec<&'a str>,
-    rest: Vec<&'a str>,
-    spans: Vec<(usize, usize)>,
-    /// index in `rest` of the title line (0 when there is none)
-    at: usize,
-}
-
-fn read(text: &str) -> Read<'_> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let n = crate::markdown::front_matter_lines(text).min(lines.len());
-    let (front, rest) = lines.split_at(n);
-    let spans = blocks::spans(rest, &is_start);
-    let at = crate::extension::services::whole::title_at(rest, &spans).unwrap_or(0);
-    Read { front: front.to_vec(), rest: rest.to_vec(), spans, at }
-}
-
-/// The front matter as it is hashed: without the day of the first import.
-fn front_text(front: &[&str]) -> String {
-    front.iter().filter(|l| !l.starts_with(&format!("{}:", crate::source_folders::IMPORTED_KEY))).copied().collect::<Vec<_>>().join("\n").trim().to_string()
-}
-
-fn body_text(r: &Read) -> String {
-    blocks::outside(&r.rest, &r.spans, r.at).join("\n").trim_end().to_string()
-}
-
-/// The parts of a note's text (the check line is not in it): `(id, hashed text)`.
-pub fn parts(text: &str) -> Vec<(String, String)> {
-    let r = read(text);
-    vec![(FRONT.to_string(), front_text(&r.front)), (BODY.to_string(), body_text(&r))]
 }
 
 /// The text of a new note: what the importer made, with the markers of the text of strangers made inert (OWN-005, OWN-007) and the check line last.
@@ -169,7 +129,7 @@ fn keys<'a>(lines: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
 /// The new front matter, with the day of the first import the note has and every key of the old one that the new one does not have (what the thread link, a sink or
 /// the person's own tool put there); a key the new one has keeps the new value.
 fn with_old(new: &[&str], old: &[&str]) -> Vec<String> {
-    let day_key = crate::source_folders::IMPORTED_KEY;
+    let day_key = IMPORTED_KEY;
     let (nk, ok) = (keys(new), keys(old));
     let mut out: Vec<String> = vec![];
     for line in new {
@@ -218,7 +178,7 @@ pub fn found(vault: &Vault, it: &Item) -> Option<PathBuf> {
 
 /// A host rewrite of a neighbour's `previous` or `next` link: the new text, and the note's line kept matching where it matched (OWN-013).
 pub fn set_link(text: &str, key: &str, link: &str) -> Option<String> {
-    crate::thread::set_property(text, key, link).map(|new| crate::host_rewrite::rewritten(text, &new))
+    crate::thread::set_property(text, key, link).map(|new| crate::note_rules::rewritten(text, &new))
 }
 
 /// Why the note `rel`, found for the item `it`, must not be written (before any file of the item is saved): it cannot be read, its line is of a newer Shale (OWN-027), or it
@@ -423,7 +383,7 @@ mod tests {
         let n = first(&one("first"));
         // the thread link of a neighbour: the front matter changes, the text does not
         let linked = crate::thread::set_property(&n, "next", "\"[[B]]\"").unwrap();
-        let fixed = crate::host_rewrite::rewritten(&n, &linked);
+        let fixed = crate::note_rules::rewritten(&n, &linked);
         assert_ne!(fixed, linked, "the value of the front matter follows it");
         assert_eq!(entries(&fixed)[1], entries(&n)[1], "the body is untouched");
         // the item again, with the link in it: no edit, nothing written
@@ -435,7 +395,7 @@ mod tests {
         let m = again(&fixed, &own).unwrap();
         assert!(m.text.contains("next: \"[[C]]\"\n") && !m.text.contains("[[B]]"), "{}", m.text);
         // and a property a sink gave the note is carried over the same way
-        let sink = crate::host_rewrite::rewritten(&first(&one("first")), &crate::thread::set_property(&first(&one("first")), "project", "X").unwrap());
+        let sink = crate::note_rules::rewritten(&first(&one("first")), &crate::thread::set_property(&first(&one("first")), "project", "X").unwrap());
         let m = again(&sink, &one("second")).unwrap();
         assert!(m.text.contains("project: X\n") && m.text.contains("second"), "{}", m.text);
         assert_eq!(again(&m.text, &one("second")).unwrap().text, m.text, "stable");
@@ -444,14 +404,14 @@ mod tests {
         // a body that was edited stays edited through a rewrite of its links
         let edited = n.replace("first\n", "first, mine [[Old]]\n");
         let rewritten = edited.replace("[[Old]]", "[[New]]");
-        let fixed = crate::host_rewrite::rewritten(&edited, &rewritten);
+        let fixed = crate::note_rules::rewritten(&edited, &rewritten);
         assert_eq!(entries(&fixed), entries(&n), "the value of what Shale wrote is not changed");
         let m = again(&fixed, &one("second")).unwrap();
         assert_eq!(m.blocks, 1, "still an edit: {}", m.text);
         // an untouched body whose link is rewritten stays untouched
         let linked_body = first(&one("see [[Old]]"));
         let moved = linked_body.replace("[[Old]]", "[[New]]");
-        let fixed = crate::host_rewrite::rewritten(&linked_body, &moved);
+        let fixed = crate::note_rules::rewritten(&linked_body, &moved);
         let m = again(&fixed, &one("see [[New]] and more")).unwrap();
         assert!(m.blocks == 0 && !m.copy && m.text.contains("and more"), "{}", m.text);
     }

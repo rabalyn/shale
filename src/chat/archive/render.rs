@@ -13,17 +13,7 @@ pub fn anchor(event_id: &str) -> String {
     format!("m-{:016x}", crate::digest::fnv(event_id))
 }
 
-/// The block id a line ends with, or is (the line starts at the left edge and is no quote). The id is
-/// returned with its `m-`.
-pub fn anchor_of_line(line: &str) -> Option<&str> {
-    if line.starts_with(char::is_whitespace) || line.starts_with('>') {
-        return None;
-    }
-    let text = line.trim_end();
-    let id = text.rsplit_once(" ^").map(|(_, id)| id).or_else(|| text.strip_prefix('^'))?;
-    let hex = id.strip_prefix("m-")?;
-    (hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(id)
-}
+pub use crate::own::canon::anchor_of_line;
 
 /// A text for one line of Markdown: no line break, and no character that starts emphasis, a link or
 /// a block id.

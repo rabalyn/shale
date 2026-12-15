@@ -118,7 +118,7 @@ fn after_create(root: &Path, _folder: &Path, file: &Path) -> io::Result<()> {
     let new = with_properties(rel, &text, &homes);
     if new != text {
         // the properties of a sink are a rewrite by the host, no edit of the front matter of an import or an add-on's note (OWN-013)
-        let new = crate::host_rewrite::rewritten(&text, &new);
+        let new = crate::note_rules::rewritten(&text, &new);
         fsutil::write_atomic_in(root, file, new.as_bytes())?;
     }
     Ok(())

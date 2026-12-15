@@ -719,7 +719,7 @@ fn retarget(vault: &mut Vault, note: &Path, old: &Path, new: &Path) -> io::Resul
             out.replace_range(range.clone(), new_text);
         }
         // a rewrite by the host is no edit of a part the rule of the person's own text keeps (OWN-013)
-        Some(crate::host_rewrite::rewritten(current, &out))
+        Some(crate::note_rules::rewritten(current, &out))
     })?;
     if stale.get() {
         // not followed, so it must be listed, not forgotten

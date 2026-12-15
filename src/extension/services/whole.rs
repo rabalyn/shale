@@ -17,7 +17,7 @@ use crate::own::line::{self, attach, State};
 use crate::own::parts::{decide, entries_of, needs_copy, settle, Current, Decision, Settle};
 
 /// The id of the one part.
-pub const PART: &str = "note";
+pub use crate::own::kinds::{title_at, WHOLE_PART as PART};
 
 /// What the add-on proposes of a note.
 pub struct Version<'a> {
@@ -35,23 +35,9 @@ impl Version<'_> {
     }
 }
 
-/// What a merge made.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Made {
-    pub text: String,
-    /// The note is to be copied whole before it is written (OWN-017, OWN-019).
-    pub copy: bool,
-    /// The person's versions written as blocks.
-    pub blocks: u32,
-}
+pub use crate::own::kinds::{Foreign, Made};
 
-/// The note's line is of a newer Shale: it is left as it is.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Foreign;
-
-fn is_start(l: &str) -> bool {
-    l.starts_with("# ")
-}
+use crate::own::kinds::whole_is_start as is_start;
 
 fn with_rules<R>(f: impl FnOnce(&Rules) -> R) -> R {
     let structure = |l: &str| l.starts_with("# ");
@@ -150,42 +136,6 @@ fn edit_front(lines: &[String], v: &Version) -> Option<Vec<String>> {
         out.push(lines[lines.len() - 1].clone());
         out
     })
-}
-
-/// The index of the title line: the first line of the rest of the note that starts with `# ` and is neither in a block of the person's nor in a fenced code block.
-pub(crate) fn title_at(lines: &[&str], spans: &[(usize, usize)]) -> Option<usize> {
-    let mut fence: Option<&str> = None;
-    for (i, l) in lines.iter().enumerate() {
-        if spans.iter().any(|s| s.0 <= i && i <= s.1) {
-            continue;
-        }
-        let t = l.trim_start();
-        match fence {
-            Some(f) if t.starts_with(f) => fence = None,
-            Some(_) => {}
-            None if t.starts_with("```") => fence = Some("```"),
-            None if t.starts_with("~~~") => fence = Some("~~~"),
-            None if l.starts_with("# ") => return Some(i),
-            None => {}
-        }
-    }
-    None
-}
-
-/// The parts of a whole note's text without its check line, as the rule hashes them: `(id, text)` (OWN-013).
-pub fn parts(text: &str) -> Vec<(String, String)> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let n = crate::markdown::front_matter_lines(text).min(lines.len());
-    let rest = &lines[n..];
-    let spans = blocks::spans(rest, &is_start);
-    let at = title_at(rest, &spans).unwrap_or(0);
-    let body = blocks::outside(rest, &spans, at).join("\n").trim_end().to_string();
-    vec![(PART.to_string(), body)]
-}
-
-/// Whether a line starts a part of a whole note (the title line).
-pub fn is_part_start(l: &str) -> bool {
-    is_start(l)
 }
 
 /// The note `old` brought up to date with the add-on's version `v`. A value in the check line always wins: `proven` (the host kept the hash of this very text when it wrote the
