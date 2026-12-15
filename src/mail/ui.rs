@@ -2800,11 +2800,14 @@ impl MailView {
         let r = self
             .vault
             .as_ref()
-            .map(|v| read_for_attachment(&v.root.join(rel)).and_then(|a| if note { compose::att_from_note_checked(a.name.trim_end_matches(".md"), &String::from_utf8_lossy(&a.data)) } else { Ok(a) }))
+            .map(|v| read_for_attachment(&v.root.join(rel)).and_then(|a| if note { compose::att_from_note_checked(a.name.trim_end_matches(".md"), &String::from_utf8_lossy(&a.data)) } else { Ok((a, None)) }))
             .unwrap_or_else(|| Err("No vault is open.".into()));
         let Some(c) = self.compose.as_mut() else { return false };
-        match r.and_then(|a| c.add_attachment(a)) {
-            Ok(()) => true,
+        match r.and_then(|(a, said)| c.add_attachment(a).map(|()| said)) {
+            Ok(said) => {
+                c.notes.extend(said);
+                true
+            }
             Err(e) => {
                 c.error = Some(e);
                 false
