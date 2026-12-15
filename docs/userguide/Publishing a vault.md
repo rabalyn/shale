@@ -485,6 +485,34 @@ as it is). With several home folders the button first shows a short list of them
 The same actions are in the note's **⋯** menu, and each can be given a key in Settings → Keybindings (`note.sink_check`,
 `note.sink_open`, `note.sink_cookie`; none has a key by default); **Publish this note** is in the menu too, and has no key yet. On the command line `shale push xwiki/push --only <note path>` does the same.
 
+## The window before publishing
+
+When you press **Publish this note**, or **Push to the XWiki**, Shale looks first at what the push would do, and opens a window **only when
+there is something for you to decide**. If there is nothing, the push goes on as before.
+
+- **Linked notes whose page is not up to date.** A note you publish links to published notes whose page is new, or older than the note.
+  Each is listed with its state, and can be published along: tick it. Nothing is ticked for you. "Show changes" shows what would change.
+- **Linked notes that are not published.** For each you choose: **tick it**, which writes `xwiki: true` into that note (an ordinary edit of
+  the note, which you can undo) and publishes it with this one, and the links it has in turn are listed too; or leave it, and **the link is
+  published as plain text, without a link**. The window says so in words, and **you confirm it** (the line "Publish 3 links as plain text").
+  A link you confirmed once for the same note and target is not asked again; it stays in the list, folded. A note that says `xwiki: false`, is
+  excluded by a rule or lies outside every home folder cannot be ticked; the window says why. Private notes (an e-mail, an event, a saved post,
+  a ticket) are marked as private. A note you do not tick is not looked at in the XWiki at all.
+- **Pages the XWiki refuses.** A page that was changed in the XWiki since Shale's last push, one Shale did not make, or one that was deleted
+  there is shown with who changed it and when, and with **the text in the XWiki now on the left and what Shale would write on the right**.
+  **Nothing is ticked.** Tick **Overwrite** only for a page you mean to replace: it is written only if it is **exactly as you saw it**; if
+  anybody changed it since, nothing is written and the window shows it again. The version you overwrite stays in the page's history in the
+  XWiki; the report names it so you can restore it there. A file a colleague replaced on the page is named and replaced with the page; a
+  file they added is never deleted. A page with a text too large to show can still be overwritten, and the window says that you do it
+  without seeing the changes.
+
+The button says what happens: **Publish 3 pages**, **Publish 3 pages, overwrite 1** (or **Overwrite 1 page** in the window the report opens
+with **Overwrite in the XWiki…**). **Cancel** (or Escape) writes nothing: no page, no mark, nothing remembered. If a note was edited, or a page changed, while
+the window was open, it is shown again instead of sent. A **push of everything** has no review before it (it would read every page twice); the
+window then only asks about plain-text links, and **Overwrite in the XWiki…** of the report looks at the refused pages. If the review cannot be
+made (no network, a refused login), the window says so: you can still publish, and no page is overwritten. There is no option and no setting that
+overwrites on the command line; `shale publish xwiki` prints the links that would be plain text as warnings and publishes what the rules choose.
+
 ## Signing in with a browser session
 
 If your XWiki sends you to a company sign-in page (single sign-on) you have no XWiki password, and the user name and password
