@@ -34,6 +34,8 @@ pub struct PurgeState {
     /// What the last run found, for the settings.
     pub(crate) status: Option<String>,
     looked: Option<Instant>,
+    /// The person was told that the queue was set aside as damaged.
+    damaged_told: bool,
 }
 
 impl PurgeState {
@@ -53,7 +55,8 @@ fn unclear_words(versions: &[(String, usize)]) -> String {
 /// remote has, and pushed with a lease on that.
 pub(crate) fn run_job(git: &Git, root: &Path, history_root: &Path, opts: &Options, tree: &TreeLock, confirmed: bool) -> Result<Outcome, String> {
     let Some(dir) = purge::existing_store(root) else { return Ok(Outcome::Clean) };
-    let reds = purge::pending(&dir);
+    // a queue that cannot be read is an error, not an empty queue
+    let reds = purge::pending_checked(&dir)?;
     if reds.is_empty() {
         return Ok(Outcome::Clean);
     }
@@ -91,7 +94,18 @@ impl ShaleApp {
         }
         self.sync.purge.looked = Some(Instant::now());
         let Some(dir) = purge::existing_store(&root) else { return };
-        let waiting = purge::pending(&dir).len();
+        // a queue that cannot be read is no empty queue: the purges it names may still be due, and nothing says that the history is clean
+        let queue = purge::pending_checked(&dir);
+        if let Err(e) = &queue {
+            self.sync.purge.status = Some(format!("{e}: the purges it names may still be due"));
+        } else if !self.sync.purge.damaged_told && !purge::damaged(&dir).is_empty() {
+            self.sync.purge.damaged_told = true;
+            let at = purge::damaged(&dir).first().map(|p| p.display().to_string()).unwrap_or_default();
+            let msg = format!("The queue of deleted messages was damaged and was set aside as {at}: the purges named in it may still be due");
+            self.sync.purge.status = Some(msg.clone());
+            self.toast(msg);
+        }
+        let waiting = queue.map(|q| q.len()).unwrap_or(0);
         self.sync.purge.waiting = waiting;
         let due = asked || crate::time::now() - purge::last_run(&dir) >= EVERY_SECS;
         if waiting == 0 || !due || self.sync.running() || self.sync.lfs_job_running() || self.history.busy() || self.git_version().is_none() {
@@ -174,8 +188,11 @@ impl ShaleApp {
     /// What the report says of the deleted messages whose question about the person's text below them is not answered: they wait for the answer, and the history is not
     /// said to be clean of them (OWN-016).
     fn waiting_for_answer(&self) -> Option<String> {
-        let n = self.vault.as_ref().and_then(|v| purge::existing_store(&v.root)).map(|d| crate::chat::archive::questions::waiting_count(&d)).unwrap_or(0);
-        (n > 0).then(|| format!("{n} deleted message(s) wait for your answer about your text below them: the history is not clean of it yet"))
+        let Some(dir) = self.vault.as_ref().and_then(|v| purge::existing_store(&v.root)) else { return None };
+        match crate::chat::archive::questions::waiting_count(&dir) {
+            None => Some("The record of the questions about deleted messages cannot be read: messages may wait for your answer, and the history is not known to be clean".into()),
+            Some(n) => (n > 0).then(|| format!("{n} deleted message(s) wait for your answer about your text below them: the history is not clean of it yet")),
+        }
     }
 
     /// The question before each rewrite of the synced history (CHAT-448): what is rewritten, where it is pushed, what

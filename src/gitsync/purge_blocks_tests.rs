@@ -123,11 +123,15 @@ fn chat_447_a_queue_that_cannot_be_read_is_never_written_over_and_a_damaged_one_
     // cannot be read (a folder where the file is): an error, nothing written
     std::fs::create_dir(&file).unwrap();
     assert!(queue_blocks(&dir, NOTE, TWO).is_err() && done(&dir, &[], 1).is_err());
+    assert!(pending_checked(&dir).is_err(), "an unreadable queue is not an empty one");
     assert!(file.is_dir());
     std::fs::remove_dir(&file).unwrap();
     // damaged: set aside with what it held, the queue starts new and holds the new purge
     std::fs::write(&file, b"{ \"redactions\": [ not json").unwrap();
+    assert!(pending_checked(&dir).is_err() && damaged(&dir).is_empty(), "damaged is no empty queue either");
     queue_blocks(&dir, NOTE, TWO).unwrap();
+    assert_eq!(damaged(&dir).len(), 1);
+    assert_eq!(pending_checked(&dir).unwrap(), vec![red()]);
     assert_eq!(std::fs::read(dir.join("pending.json.damaged-1")).unwrap(), b"{ \"redactions\": [ not json");
     assert_eq!(pending(&dir), vec![red()]);
 }

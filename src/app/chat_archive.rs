@@ -369,6 +369,11 @@ impl ShaleApp {
                 st.questions_damaged_told = true;
                 told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.damaged-… beside the purge queue; what you answered Keep is asked again.".to_string());
             }
+            // a Delete that was interrupted is finished first (the purge of the history must not be lost)
+            if records.iter().any(|r| r.deleting && !r.deleted) && questions::finish(&mut io, &dir, now).is_err() {
+                told.push("Taking your text out of the copies of a note was not finished; Shale tries again.".to_string());
+            }
+            let records = questions::read(&dir).unwrap_or(records);
             let all = questions::scan(&io, &records);
             let _ = questions::reconcile(&dir, &records, &all);
             st.questions_total = all.len();

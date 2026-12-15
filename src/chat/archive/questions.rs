@@ -5,6 +5,7 @@
 
 use super::index::looks_like_archive;
 use super::{owned, purge, transcript, NoteIo};
+use crate::own::canon::value;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,13 @@ pub struct Record {
     /// The person answered Delete: the blocks are gone from the note, and the earlier versions of the note in the history may still hold them. See [`queue_history_purge`].
     #[serde(default)]
     pub deleted: bool,
+    /// The person answered Delete and it is being done: **written before the note is changed**, so that a crash in between does not lose the purge of the history. The next scan
+    /// finishes it when the blocks are gone from the note, and asks again when they are still there.
+    #[serde(default)]
+    pub deleting: bool,
+    /// What Delete takes out, as check values of the blocks (never their text), so that the copies and the trash can be finished without the text.
+    #[serde(default)]
+    pub intent: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -87,7 +95,7 @@ pub fn record(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()>
     if all.iter().any(|r| r.note == key && r.anchor == anchor) {
         return Ok(());
     }
-    all.push(Record { note: key, anchor: anchor.to_string(), asked: now, kept: false, deleted: false });
+    all.push(Record { note: key, anchor: anchor.to_string(), asked: now, kept: false, deleted: false, deleting: false, intent: vec![] });
     write(dir, all)
 }
 
@@ -97,7 +105,7 @@ fn update(dir: &Path, note: &Path, anchor: &str, now: i64, f: impl Fn(&mut Recor
     match all.iter_mut().find(|r| r.note == key && r.anchor == anchor) {
         Some(r) => f(r),
         None => {
-            let mut r = Record { note: key, anchor: anchor.to_string(), asked: now, kept: false, deleted: false };
+            let mut r = Record { note: key, anchor: anchor.to_string(), asked: now, kept: false, deleted: false, deleting: false, intent: vec![] };
             f(&mut r);
             all.push(r);
         }
@@ -107,7 +115,11 @@ fn update(dir: &Path, note: &Path, anchor: &str, now: i64, f: impl Fn(&mut Recor
 
 /// The answer Keep: the person's text below the deleted message stays for good, and is not asked about again by itself.
 pub fn keep(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
-    update(dir, note, anchor, now, |r| r.kept = true)
+    update(dir, note, anchor, now, |r| {
+        r.kept = true;
+        r.deleting = false;
+        r.intent.clear();
+    })
 }
 
 /// **The one place where the removal of the blocks from the history is queued** (OWN-016). The record says that the blocks of this message were deleted from the note and that
@@ -116,12 +128,17 @@ pub fn keep(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
 pub fn queue_history_purge(dir: &Path, note: &Path, anchor: &str, now: i64) -> io::Result<()> {
     // the purge is queued first: a record that says `deleted` without it would say the history is to be cleaned and nothing would do it
     crate::git::purge::queue_blocks(dir, &crate::vault::rel_to_string(note), anchor)?;
-    update(dir, note, anchor, now, |r| r.deleted = true)
+    update(dir, note, anchor, now, |r| {
+        r.deleted = true;
+        r.deleting = false;
+        r.intent.clear();
+    })
 }
 
 /// How many deleted messages wait for the person's answer about their text below them on this device (the settings and the report of the purge say so).
-pub fn waiting_count(dir: &Path) -> usize {
-    read(dir).map(|rs| rs.iter().filter(|r| !r.kept && !r.deleted).count()).unwrap_or(0)
+/// `None` when the record cannot be read: that is not "nothing waits".
+pub fn waiting_count(dir: &Path) -> Option<usize> {
+    read(dir).ok().map(|rs| rs.iter().filter(|r| !r.kept && !r.deleted).count())
 }
 
 /// A question as the notes hold it now.
@@ -184,7 +201,7 @@ pub fn reconcile(dir: &Path, records: &[Record], asked: &[Question]) -> io::Resu
         } else if let Some(q) = asked.iter().find(|q| q.anchor == r.anchor) {
             r.note = crate::vault::rel_to_string(&q.note);
             out.push(r);
-        } else if r.deleted {
+        } else if r.deleted || r.deleting {
             out.push(r);
         }
     }
@@ -228,7 +245,14 @@ pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Re
     // the blocks are gone from the note already: an earlier Delete changed it and then failed for a copy or the trash; it is finished, not asked again
     let finishing = std::cell::Cell::new(false);
     let shown = q.blocks.clone();
-    let queued = read(dir)?.iter().any(|r| r.deleted && r.anchor == q.anchor && r.note == crate::vault::rel_to_string(&q.note));
+    let values: Vec<String> = shown.iter().map(|b| value(b)).collect();
+    let key = crate::vault::rel_to_string(&q.note);
+    let queued = read(dir)?.iter().any(|r| (r.deleted || r.deleting) && r.anchor == q.anchor && r.note == key);
+    // the intent is written before the note is changed: a crash after the note and before the queue cannot lose the purge of the history
+    update(dir, &q.note, &q.anchor, now, |r| {
+        r.deleting = true;
+        r.intent = values.clone();
+    })?;
     let changed = io.edit(&q.note, &|text| {
         let doc = transcript::parse(text);
         let Some(m) = doc.msgs.iter().find(|m| m.anchor == q.anchor) else {
@@ -245,27 +269,61 @@ pub fn delete(io: &mut dyn NoteIo, dir: &Path, q: &Question, now: i64) -> io::Re
         }
         owned::drop_blocks(text, &q.anchor, &shown)
     })?;
-    if stale.get() {
-        return Ok(Deleted::Changed);
+    if stale.get() || (!changed && !finishing.get()) {
+        // nothing was taken out: the intent is taken back (what was asked stays asked)
+        update(dir, &q.note, &q.anchor, now, |r| {
+            r.deleting = r.deleted;
+            r.intent.clear();
+        })?;
+        return Ok(if stale.get() { Deleted::Changed } else { Deleted::Nothing });
     }
-    if !changed && !finishing.get() {
-        return Ok(Deleted::Nothing);
-    }
-    io.forget_undo(&q.note);
+    finish_steps(io, dir, &q.note, &q.anchor, &values, now).map(|_| Deleted::Done)
+}
+
+/// What follows the change of the note itself: its undo steps, its conflict copies, the copies in the trash, and the queue of the purge of the history. The blocks are
+/// found by their check values, so it can be done again after a crash without any text. It does everything it can and returns the first failure.
+fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, values: &[String], now: i64) -> io::Result<()> {
+    io.forget_undo(note);
     let root = io.vault().root.clone();
-    let drop = |t: &str| owned::drop_blocks(t, &q.anchor, &shown);
+    let drop = |t: &str| {
+        let doc = transcript::parse(t);
+        let m = doc.msgs.iter().find(|m| m.anchor == anchor)?;
+        let shown: Vec<String> = m.blocks.iter().filter(|b| values.contains(&value(b))).cloned().collect();
+        owned::drop_blocks(t, anchor, &shown)
+    };
     let mut failure = None;
-    for copy in copies_of(&root, &q.note) {
+    for copy in copies_of(&root, note) {
         if let Err(e) = io.edit(&copy, &drop) {
             failure.get_or_insert(e);
         }
     }
     let (mut also, mut files) = (vec![], vec![]);
-    if let Err(e) = purge::scrub_trash_with(&root, &q.note, &drop, &mut files, &mut also) {
+    if let Err(e) = purge::scrub_trash_with(&root, note, &drop, &mut files, &mut also) {
         failure.get_or_insert(e);
     }
-    queue_history_purge(dir, &q.note, &q.anchor, now)?;
-    failure.map_or(Ok(Deleted::Done), Err)
+    // the queue is the last step, and only when the copies and the trash are done: a failure leaves the intent, and the next scan does it again
+    match failure {
+        None => queue_history_purge(dir, note, anchor, now),
+        Some(e) => Err(e),
+    }
+}
+
+/// A Delete that was interrupted (Shale stopped between the change of the note and the queue of the history): when the blocks are gone from the note it is finished (copies,
+/// trash, queue); when they are still there nothing is done and the question is asked again as before. Returns how many were finished.
+pub fn finish(io: &mut dyn NoteIo, dir: &Path, now: i64) -> io::Result<usize> {
+    let mut done = 0;
+    for r in read(dir)?.into_iter().filter(|r| r.deleting && !r.deleted) {
+        let note = PathBuf::from(&r.note);
+        let Some(text) = io.open_text(&note).map(String::from).or_else(|| io.vault().notes.get(&note).map(|n| n.text.clone())) else { continue };
+        let doc = transcript::parse(&text);
+        let Some(m) = doc.msgs.iter().find(|m| m.anchor == r.anchor) else { continue };
+        if m.body != super::render::DELETED || m.blocks.iter().any(|b| r.intent.contains(&value(b))) {
+            continue;
+        }
+        finish_steps(io, dir, &note, &r.anchor, &r.intent, now)?;
+        done += 1;
+    }
+    Ok(done)
 }
 
 #[cfg(test)]
@@ -343,6 +401,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         assert!(read(&dir).is_err() && record(&dir, Path::new("Chat/b.md"), "m-0000000000000002", 3).is_err());
+        assert_eq!(waiting_count(&dir), None, "unreadable is not \"nothing waits\"");
         assert!(file.is_dir());
         std::fs::remove_dir(&file).unwrap();
         // damaged: set aside first, with what it held, and the list starts new
@@ -369,6 +428,69 @@ mod tests {
         assert_eq!(queued.len(), 1, "once");
         assert_eq!((queued[0].blocks_of.as_deref(), queued[0].note.as_str()), (Some(id.as_str()), crate::vault::rel_to_string(&note).as_str()));
         assert_eq!(waiting_count(&dir), 0, "answered, so nothing waits");
+    }
+
+    /// The state of a Delete that stopped: the intent written, the note perhaps changed, the copy (a conflict copy of the note) as it is.
+    fn interrupted(tag: &str, note_changed: bool) -> (Vault, test_dir::TestDir, PathBuf, String, PathBuf, PathBuf) {
+        let (mut v, d, note, id) = asked(tag);
+        let dir = v.purge_store().unwrap();
+        let q = scanned(&v, &dir).remove(0);
+        let copy = note.with_file_name(format!("{} (conflict 2026-12-01 1015).md", note.file_stem().unwrap().to_string_lossy()));
+        std::fs::write(v.root.join(&copy), std::fs::read_to_string(v.root.join(&note)).unwrap()).unwrap();
+        v.rescan();
+        let values: Vec<String> = q.blocks.iter().map(|b| value(b)).collect();
+        update(&dir, &note, &id, 1, |r| {
+            r.deleting = true;
+            r.intent = values.clone();
+        })
+        .unwrap();
+        if note_changed {
+            v.edit_note(&note, |t| owned::drop_blocks(t, &id, &q.blocks)).unwrap();
+        }
+        v.rescan();
+        (v, d, note, id, copy, dir)
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_delete_that_stopped_after_the_note_was_changed_is_finished_and_the_history_is_queued() {
+        let (mut v, _d, note, id, copy, dir) = interrupted("chat-questions-crash", true);
+        let flagged = |dir: &Path| crate::git::purge::pending(dir).into_iter().filter(|r| r.blocks_of.is_some()).count();
+        assert_eq!(flagged(&dir), 0, "the crash left nothing queued");
+        // the records are kept by a scan (the question is gone from the note, the intent is not)
+        let (records, all) = (read(&dir).unwrap(), scanned(&v, &dir));
+        reconcile(&dir, &records, &all).unwrap();
+        assert!(read(&dir).unwrap()[0].deleting, "the intent stays until it is finished");
+        assert!(std::fs::read_to_string(v.root.join(&copy)).unwrap().contains("MY LINE"));
+        assert_eq!(finish(&mut v, &dir, 5).unwrap(), 1);
+        assert!(!std::fs::read_to_string(v.root.join(&copy)).unwrap().contains("MY LINE"), "the copy is done");
+        assert_eq!(flagged(&dir), 1);
+        let r = &read(&dir).unwrap()[0];
+        assert!(r.deleted && !r.deleting && r.intent.is_empty() && r.anchor == id && r.note == crate::vault::rel_to_string(&note));
+        assert_eq!(finish(&mut v, &dir, 6).unwrap(), 0, "a second time finds nothing");
+        assert_eq!(flagged(&dir), 1);
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_delete_that_stopped_before_the_note_was_changed_asks_again_and_one_that_stopped_after_the_copies_is_finished_by_the_queue() {
+        let (mut v, _d, note, _id, copy, dir) = interrupted("chat-questions-crash-early", false);
+        assert_eq!(finish(&mut v, &dir, 5).unwrap(), 0, "the blocks are still in the note: nothing is done");
+        assert_eq!(scanned(&v, &dir).len(), 1, "the question is asked again");
+        assert!(std::fs::read_to_string(v.root.join(&copy)).unwrap().contains("MY LINE"));
+        assert!(crate::git::purge::pending(&dir).iter().all(|r| r.blocks_of.is_none()));
+        // stopped after the note and the copies, before the queue
+        let q = scanned(&v, &dir).remove(0);
+        v.edit_note(&note, |t| owned::drop_blocks(t, &q.anchor, &q.blocks)).unwrap();
+        v.edit_note(&copy, |t| owned::drop_blocks(t, &q.anchor, &q.blocks)).unwrap();
+        v.rescan();
+        assert_eq!(finish(&mut v, &dir, 6).unwrap(), 1);
+        assert_eq!(crate::git::purge::pending(&dir).iter().filter(|r| r.blocks_of.is_some()).count(), 1);
+        // stopped after the queue, before the record said so: the queue is not made twice
+        update(&dir, &note, &q.anchor, 7, |r| r.deleted = false).unwrap();
+        update(&dir, &note, &q.anchor, 7, |r| r.deleting = true).unwrap();
+        assert_eq!(finish(&mut v, &dir, 8).unwrap(), 1);
+        assert_eq!(crate::git::purge::pending(&dir).iter().filter(|r| r.blocks_of.is_some()).count(), 1);
     }
 
     // spec: OWN-016

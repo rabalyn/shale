@@ -204,6 +204,21 @@ pub fn queue_blocks(dir: &Path, note: &str, anchor: &str) -> io::Result<()> {
     write_queue(dir, &q)
 }
 
+/// The queue as a reader that must not mistake it for empty needs it (#1407): `Err` with the reason when `pending.json` cannot be read or is damaged (what it names may still be
+/// due), an empty list only when there is no file.
+pub fn pending_checked(dir: &Path) -> Result<Vec<Redaction>, String> {
+    match crate::fsutil::read(dir.join("pending.json")) {
+        Ok(b) => serde_json::from_slice::<Queue>(&b).map(|q| q.redactions).map_err(|_| "the queue of deleted messages is damaged".to_string()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("the queue of deleted messages cannot be read: {e}")),
+    }
+}
+
+/// The files that hold queues that were damaged and set aside (the person is told, once).
+pub fn damaged(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("pending.json.damaged-"))).collect()
+}
+
 /// The deletions whose purge of the history is still to be done.
 pub fn pending(dir: &Path) -> Vec<Redaction> {
     read_queue(dir).redactions
