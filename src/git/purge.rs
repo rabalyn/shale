@@ -385,6 +385,9 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
     let blobs = read_blobs(repo, &wanted.into_iter().cloned().collect::<Vec<_>>())?;
     let mut fixed = HashMap::new();
     let mut unclear: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    // what the tips of the refs hold of the notes is the current state: a block the person put below a message **after** they answered Delete is in it, and it is not taken
+    // out (the blocks of a message are only taken out of the earlier versions)
+    let current: BTreeSet<(&String, &String)> = commits.iter().filter(|c| tips.contains(&c.sha)).flat_map(|c| c.notes.iter().map(|(p, b)| (p, b))).collect();
     for c in &commits {
         for (path, blob) in &c.notes {
             let key = fix_key(path, blob);
@@ -392,12 +395,13 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
                 continue;
             }
             let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
-            if t.notes[path].iter().filter_map(|r| r.blocks_of.as_deref()).any(|a| crate::chat::archive::owned::history_unclear(&text, a)) {
+            let is_current = current.contains(&(path, blob));
+            if !is_current && t.notes[path].iter().filter_map(|r| r.blocks_of.as_deref()).any(|a| crate::chat::archive::owned::history_unclear(&text, a)) {
                 unclear.entry(path.clone()).or_default().insert(blob.clone());
             }
             let mut now = text.clone();
             for r in &t.notes[path] {
-                if let Some(next) = redact_note(&now, r) {
+                if let Some(next) = redact_note(&now, r, is_current) {
                     now = next;
                 }
             }
@@ -411,14 +415,14 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
 
 /// What the deletion `r` makes of an earlier version of a note: the text of the message (its own deletion), and when the person answered Delete, the blocks below the message
 /// and its check value (`owned::redact_history`; a version that is not understood, with a foreign or damaged line, is left as it is).
-fn redact_note(text: &str, r: &Redaction) -> Option<String> {
+fn redact_note(text: &str, r: &Redaction, current: bool) -> Option<String> {
     let mut now = text.to_string();
     if !r.event_id.is_empty() {
         if let Some(next) = crate::note_rules::redact(&now, &r.event_id) {
             now = next;
         }
     }
-    if let Some(anchor) = &r.blocks_of {
+    if let Some(anchor) = r.blocks_of.as_ref().filter(|_| !current) {
         if let Some(next) = crate::chat::archive::owned::redact_history(&now, anchor) {
             now = next;
         }

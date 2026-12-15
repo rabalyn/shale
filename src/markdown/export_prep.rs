@@ -180,4 +180,27 @@ mod tests {
         prepare_for_export(plain);
         assert_eq!(take_left_out(), 0);
     }
+
+    // spec: OWN-020
+    #[test]
+    fn own_020_what_an_export_that_failed_or_a_preview_left_behind_never_reaches_the_next_export_and_a_refused_note_reads_as_nothing() {
+        let with = "# T\n\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n";
+        prepare_for_export(with);
+        // an export that ended in an error never took its count: the next one begins clean
+        begin();
+        prepare_for_export("# T\n\nplain\n");
+        assert_eq!(take_left_out(), 0);
+        assert!(take_refused().is_empty());
+        // a note whose marker has no partner: nothing of it is read, and the refusal names the line
+        begin();
+        let read = prepare_for_export("# T\n\n<!-- shale: mine -->\nSECRET\n");
+        assert!(!read.contains("SECRET"));
+        let refused = refused_as_error().unwrap_err();
+        assert!(refused.contains("line 3"), "{refused}");
+        assert_eq!(refused_as_error(), Ok(()), "taken once");
+        // a quiet reading counts nothing
+        begin();
+        quietly(|| prepare_for_export(with));
+        assert_eq!(take_left_out(), 0);
+    }
 }

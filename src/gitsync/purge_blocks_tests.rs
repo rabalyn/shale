@@ -160,3 +160,29 @@ fn own_016_a_version_whose_line_cannot_be_read_is_left_as_it_is_and_said_and_is_
     let assess = assess(&repo, &[red()]).unwrap();
     assert_eq!((assess.commits, assess.unclear.len()), (0, 1), "what a device that adopts the rewrite checks agrees: the unclear version is no commit to clean");
 }
+
+// spec: OWN-016
+#[test]
+fn own_016_a_block_the_person_writes_after_the_answer_stays_in_the_current_note_and_in_the_newest_commit_while_the_purge_runs() {
+    let env = Env::new("purge-blocks-after");
+    let vault = env.folder("vault");
+    let repo = history::locate(&env.git, &vault, &env.folder("data/history")).unwrap();
+    history::ensure(&repo).unwrap();
+    let snap = || history::snapshot(&repo, &env.opts("laptop"), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &TreeLock::default(), Duration::from_secs(5)).unwrap();
+    let [v0, v1, _] = versions();
+    // v0 plain, v1 with the person's block, then the answer Delete (the note without it), then a new block of the person's below the same message
+    let answered = crate::chat::archive::owned::drop_blocks(&v1, TWO, &[SECRET.to_string()]).unwrap();
+    let after = [msg(1, "hello", &[]), msg(2, "world", &["written after the answer"]), msg(3, "bye", &[NEIGHBOUR])];
+    let newest = text(&after, "");
+    for v in [&v0, &v1, &answered, &newest] {
+        write(&vault, NOTE, v);
+        snap();
+    }
+    let Outcome::Purged { .. } = run(&repo, &env.opts("laptop"), &TreeLock::default(), &[red()], &Consent::No).unwrap() else { panic!("purged") };
+    let all = all_objects(&repo);
+    assert!(!all.contains(SECRET), "the old version lost it");
+    let vs = history::versions(&repo, Path::new(NOTE), 10).unwrap();
+    let content = |i: usize| String::from_utf8(history::content_at(&repo, &vs[i].commit, Path::new(NOTE)).unwrap()).unwrap();
+    assert_eq!(content(0), newest, "the newest commit is byte for byte what the person wrote after the answer");
+    assert_eq!(read(&vault, NOTE), newest, "and so is the current note");
+}

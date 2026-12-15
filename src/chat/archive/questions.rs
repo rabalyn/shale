@@ -312,22 +312,65 @@ fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, valu
     }
 }
 
+/// The text of a note as the app has it now (an open buffer counts), if there is one.
+fn text_of(io: &dyn NoteIo, note: &Path) -> Option<String> {
+    io.open_text(note).map(String::from).or_else(|| io.vault().notes.get(note).map(|n| n.text.clone()))
+}
+
+/// The note that holds the deleted message `anchor` now, when the note of the record is not there any more or has no such message (the person renamed or moved it): found by the
+/// message's own block id. When two notes hold it, the one that is not a copy and comes first.
+fn moved_to(io: &dyn NoteIo, anchor: &str) -> Option<(PathBuf, String)> {
+    let mut paths: Vec<&PathBuf> = io.vault().notes.keys().filter(|p| crate::conflict::original_of(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).is_none()).collect();
+    paths.sort();
+    paths.into_iter().find_map(|p| {
+        let text = text_of(io, p)?;
+        (looks_like_archive(&text) && transcript::parse(&text).msgs.iter().any(|m| m.anchor == anchor)).then(|| (p.clone(), text))
+    })
+}
+
+/// The record of `note` and `anchor` now says `to` as its note (the note was moved or renamed).
+fn move_record(dir: &Path, note: &str, anchor: &str, to: &str) -> io::Result<()> {
+    let mut all = read(dir)?;
+    for r in all.iter_mut().filter(|r| r.note == note && r.anchor == anchor) {
+        r.note = to.to_string();
+    }
+    write(dir, all)
+}
+
 /// A Delete that was interrupted (Shale stopped between the change of the note and the queue of the history): when the blocks are gone from the note it is finished (copies,
-/// trash, queue); when they are still there nothing is done and the question is asked again as before. Returns how many were finished.
+/// trash, queue); when the message has a block, **any** block (the person wrote one since), it is not finished and the question is asked again as before. A note that was moved
+/// or renamed since is found by the message's block id, and one that is gone does not stop the rest: the queue is made all the same, the history is to be cleaned. One record that
+/// fails does not stop the others; the first failure is returned after all were tried. Returns how many were finished.
 pub fn finish(io: &mut dyn NoteIo, dir: &Path, now: i64) -> io::Result<usize> {
     let mut done = 0;
+    let mut failure: Option<io::Error> = None;
     for r in read(dir)?.into_iter().filter(|r| r.deleting && !r.deleted) {
-        let note = PathBuf::from(&r.note);
-        let Some(text) = io.open_text(&note).map(String::from).or_else(|| io.vault().notes.get(&note).map(|n| n.text.clone())) else { continue };
-        let doc = transcript::parse(&text);
-        let Some(m) = doc.msgs.iter().find(|m| m.anchor == r.anchor) else { continue };
-        if m.body != super::render::DELETED || m.blocks.iter().any(|b| r.intent.contains(&value(b))) {
-            continue;
+        let mut note = PathBuf::from(&r.note);
+        let mut text = text_of(io, &note).filter(|t| transcript::parse(t).msgs.iter().any(|m| m.anchor == r.anchor));
+        if text.is_none() {
+            if let Some((p, t)) = moved_to(io, &r.anchor) {
+                if let Err(e) = move_record(dir, &r.note, &r.anchor, &crate::vault::rel_to_string(&p)) {
+                    failure.get_or_insert(e);
+                    continue;
+                }
+                (note, text) = (p, Some(t));
+            }
         }
-        finish_steps(io, dir, &note, &r.anchor, &r.intent, now)?;
-        done += 1;
+        if let Some(t) = &text {
+            let doc = transcript::parse(t);
+            let m = doc.msgs.iter().find(|m| m.anchor == r.anchor);
+            if m.is_some_and(|m| m.body != super::render::DELETED || !m.blocks.is_empty()) {
+                continue;
+            }
+        }
+        match finish_steps(io, dir, &note, &r.anchor, &r.intent, now) {
+            Ok(()) => done += 1,
+            Err(e) => {
+                failure.get_or_insert(e);
+            }
+        }
     }
-    Ok(done)
+    failure.map_or(Ok(done), Err)
 }
 
 #[cfg(test)]
@@ -502,6 +545,117 @@ mod tests {
         update(&dir, &note, &q.anchor, 7, |r| r.deleting = true).unwrap();
         assert_eq!(finish(&mut v, &dir, 8).unwrap(), 1);
         assert_eq!(crate::git::purge::pending(&dir).iter().filter(|r| r.blocks_of.is_some()).count(), 1);
+    }
+
+    /// The vault as the archive's `NoteIo` that fails the `n`-th `edit` once (the note is the first, its copies follow), to see that a Delete that stops at any step is finished.
+    struct Flaky {
+        v: Vault,
+        fail_at: std::cell::Cell<Option<usize>>,
+        edits: std::cell::Cell<usize>,
+    }
+
+    impl NoteIo for Flaky {
+        fn vault(&self) -> &Vault {
+            &self.v
+        }
+        fn open_text(&self, rel: &Path) -> Option<&str> {
+            self.v.open_text(rel)
+        }
+        fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
+            self.v.create(rel, text)
+        }
+        fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
+            self.edits.set(self.edits.get() + 1);
+            if self.fail_at.get() == Some(self.edits.get()) {
+                self.fail_at.set(None);
+                return Err(io::Error::other("injected"));
+            }
+            self.v.edit(rel, f)
+        }
+        fn save_media(&mut self, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
+            self.v.save_media(dir, name, data)
+        }
+        fn forget_undo(&mut self, rel: &Path) {
+            self.v.forget_undo(rel)
+        }
+        fn forget_text(&mut self, texts: &[String]) {
+            self.v.forget_text(texts)
+        }
+        fn purge_store(&self) -> io::Result<PathBuf> {
+            self.v.purge_store()
+        }
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_delete_that_fails_at_any_step_is_finished_the_next_time_and_the_history_is_queued_once() {
+        let flagged = |dir: &Path| crate::git::purge::pending(dir).into_iter().filter(|r| r.blocks_of.is_some()).count();
+        // the step of the note itself, of the copy, and of the queue
+        for step in ["note", "copy", "queue"] {
+            let (v, _d, note, id) = asked(&format!("chat-questions-flaky-{step}"));
+            let dir = v.purge_store().unwrap();
+            let q = scanned(&v, &dir).remove(0);
+            let copy = note.with_file_name(format!("{} (conflict 2026-12-01 1015).md", note.file_stem().unwrap().to_string_lossy()));
+            std::fs::write(v.root.join(&copy), std::fs::read_to_string(v.root.join(&note)).unwrap()).unwrap();
+            let mut io = Flaky {
+                v,
+                fail_at: std::cell::Cell::new(match step {
+                    "note" => Some(1),
+                    "copy" => Some(2),
+                    _ => None,
+                }),
+                edits: Default::default(),
+            };
+            if step == "queue" {
+                std::fs::create_dir_all(dir.join("pending.json")).unwrap();
+            }
+            let first = delete(&mut io, &dir, &q, 1);
+            assert!(first.is_err(), "{step}: the failure is told");
+            assert_eq!(flagged(&dir), 0, "{step}: nothing is queued before every step is done");
+            if step == "queue" {
+                std::fs::remove_dir(dir.join("pending.json")).unwrap();
+            }
+            io.v.rescan();
+            if step == "note" {
+                // the note was not changed: the question is asked again, and answering again works
+                assert_eq!(scanned(&io.v, &dir).len(), 1);
+                assert_eq!(finish(&mut io, &dir, 2).unwrap(), 0);
+                assert_eq!(delete(&mut io, &dir, &q, 3).unwrap(), Deleted::Done);
+            } else {
+                assert_eq!(finish(&mut io, &dir, 2).unwrap(), 1, "{step}");
+            }
+            assert_eq!(flagged(&dir), 1, "{step}");
+            assert!(!std::fs::read_to_string(io.v.root.join(&copy)).unwrap().contains("MY LINE"), "{step}: the copy is clean");
+            assert!(!std::fs::read_to_string(io.v.root.join(&note)).unwrap().contains("MY LINE"), "{step}: the note is clean");
+            assert!(read(&dir).unwrap().iter().all(|r| r.anchor != id || (r.deleted && !r.deleting)), "{step}");
+        }
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_note_that_was_moved_or_deleted_after_the_crash_is_found_or_does_not_stop_the_purge_and_a_block_written_since_asks_again() {
+        let flagged = |dir: &Path| crate::git::purge::pending(dir).into_iter().filter(|r| r.blocks_of.is_some()).count();
+        // moved: found by the block id of the message, the record follows it
+        let (mut v, _d, note, id, _copy, dir) = interrupted("chat-questions-moved", true);
+        let moved = PathBuf::from("Chat").join("Moved away.md");
+        v.rename(&note, &moved, false).unwrap();
+        v.rescan();
+        assert_eq!(finish(&mut v, &dir, 5).unwrap(), 1);
+        assert_eq!(read(&dir).unwrap()[0].note, crate::vault::rel_to_string(&moved));
+        assert_eq!(flagged(&dir), 1);
+        // gone: the rest is done and the purge is queued all the same
+        let (mut v, _d, note, _id, _copy, dir) = interrupted("chat-questions-gone", true);
+        std::fs::remove_file(v.root.join(&note)).unwrap();
+        v.rescan();
+        assert_eq!(finish(&mut v, &dir, 5).unwrap(), 1);
+        assert_eq!(flagged(&dir), 1);
+        // a block that the person wrote since: it is not finished, it is asked again, and nothing of the history is queued
+        let (mut v, _d, note, id, _copy, dir) = interrupted("chat-questions-new-block", true);
+        v.edit_note(&note, |t| Some(t.replacen(&format!("^{id}"), &format!("^{id}\n\n{}\nNEW AFTER THE ANSWER\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE), 1))).unwrap();
+        v.rescan();
+        assert_eq!(finish(&mut v, &dir, 5).unwrap(), 0);
+        assert_eq!(flagged(&dir), 0);
+        assert!(std::fs::read_to_string(v.root.join(&note)).unwrap().contains("NEW AFTER THE ANSWER"));
     }
 
     // spec: OWN-016

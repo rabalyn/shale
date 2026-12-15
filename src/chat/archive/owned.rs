@@ -60,7 +60,20 @@ fn line_is_readable(text: &str) -> bool {
 
 /// Whether an earlier version holds the message `anchor` and cannot be cleaned of it for sure (a foreign, damaged or cut line): the purge counts and names such versions.
 pub fn history_unclear(text: &str, anchor: &str) -> bool {
-    text.contains(&format!("^{anchor}")) && !line_is_readable(text)
+    text.contains(&format!("^{anchor}")) && (!line_is_readable(text) || still_holds_blocks(&redact_history(text, anchor).unwrap_or_else(|| text.to_string()), anchor))
+}
+
+/// Whether the message `anchor` of `text` still has a block, or a marker-shaped line is left between its own line and the next message: what the purge does not understand is not
+/// said to be clean (OWN-016).
+fn still_holds_blocks(text: &str, anchor: &str) -> bool {
+    if transcript::parse(&crate::own::canon::unix(text)).msgs.iter().any(|m| m.anchor == anchor && !m.blocks.is_empty()) {
+        return true;
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let plain: Vec<&str> = lines.iter().map(|l| l.trim_end_matches('\r')).collect();
+    let Some(at) = plain.iter().position(|l| anchor_of_line(l) == Some(anchor)) else { return false };
+    let next = (at + 1..plain.len()).find(|&i| is_part_start(plain[i]) && !crate::own::blocks::is_marker_shaped(plain[i])).unwrap_or(plain.len());
+    plain[at + 1..next].iter().any(|l| crate::own::blocks::is_marker_shaped(l) && !crate::own::line::is_shaped(l))
 }
 
 /// The numbers of the lines to cut for the blocks below the message `anchor` of a note: the lines of each block (its two markers and what is between them) and one blank line
@@ -712,6 +725,20 @@ pub(crate) mod tests {
                 check_cut(&format!("seed {seed}"), &t, &a);
             }
         }
+    }
+
+    // spec: OWN-016
+    #[test]
+    fn own_016_a_version_in_which_a_block_stays_after_the_redaction_is_counted_as_one_that_could_not_be_cleaned() {
+        let (t, a) = sample_for_review();
+        assert!(!history_unclear(&t, &a), "an ordinary version is cleaned");
+        // text between the message and its block: the cut does not understand it, the block stays, and the version is said to be unclear
+        let odd = t.replacen(&format!("\n\n{OPEN}\nSECRET"), &format!("\n\nextra line of the person\n\n{OPEN}\nSECRET"), 1);
+        let cleaned = redact_history(&odd, &a);
+        assert!(cleaned.as_deref().is_none_or(|c| c.contains("SECRET")) == history_unclear(&odd, &a), "unclear exactly when the secret stays");
+        assert!(history_unclear(&odd, &a) || !redact_history(&odd, &a).unwrap_or_default().contains("SECRET"));
+        // a version without the message is no concern
+        assert!(!history_unclear(&t, "m-00000000000000ff"));
     }
 
     // spec: OWN-006, OWN-008

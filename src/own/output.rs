@@ -224,7 +224,8 @@ mod tests {
         // an escaped marker is text, the check line and other `shale:` comments are no markers
         assert!(strip_for_export("a\n\\<!-- shale: mine -->\nb\n<!-- shale: bibliography -->\n").is_ok());
         // the reading view uses the same pairing
-        let shown = mask_for_reading(&format!("# T\n\n{}\n", make("## a\nx")));
+        let note = format!("# T\n\n{}\n", make("## a\nx"));
+        let shown = mask_for_reading(&note);
         assert!(!shown.contains("shale") && shown.contains("Your version"), "{shown}");
     }
 }
