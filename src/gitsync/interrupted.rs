@@ -58,13 +58,13 @@ pub(super) fn end(git: &Git, vault: &Path) -> Result<(), String> {
 /// Undo a merge of the sync that was cut off, if there is one (see the module). The tree lock is taken here, only when there is something to undo.
 pub(super) fn recover(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Saved, String> {
     let path = note_path(git, vault)?;
-    let Ok(bytes) = std::fs::read(&path) else { return Ok(Saved::default()) };
+    let Ok(bytes) = crate::fsutil::read(&path) else { return Ok(Saved::default()) };
     let Ok(note) = serde_json::from_slice::<Note>(&bytes) else {
         end(git, vault)?;
         return Ok(Saved::default());
     };
     let merge_head = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "MERGE_HEAD"])?.text());
-    let going = std::fs::read_to_string(&merge_head).ok().map(|t| t.trim().to_string());
+    let going = crate::fsutil::read_to_string(&merge_head).ok().map(|t| t.trim().to_string());
     let head = rev(git, vault, "HEAD")?;
     let at_ours = head.as_deref() == Some(note.ours.as_str());
     if going.as_deref() == Some(note.theirs.as_str()) && at_ours {

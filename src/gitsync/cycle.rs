@@ -106,8 +106,8 @@ impl Report {
 pub struct SyncFailure {
     /// What went wrong, in git's words.
     pub error: String,
-    /// What was done until then.
-    pub report: Report,
+    /// What was done until then (boxed: an error is returned often and stays small).
+    pub report: Box<Report>,
 }
 
 impl From<&str> for SyncFailure {
@@ -118,7 +118,7 @@ impl From<&str> for SyncFailure {
 
 impl From<String> for SyncFailure {
     fn from(error: String) -> Self {
-        SyncFailure { error, report: Report::default() }
+        SyncFailure { error, report: Box::default() }
     }
 }
 
@@ -133,7 +133,7 @@ pub fn sync_report(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> 
     let mut report = Report::default();
     match cycle(git, vault, opts, tree, &mut report) {
         Ok(()) => Ok(report),
-        Err(error) => Err(SyncFailure { error, report }),
+        Err(error) => Err(SyncFailure { error, report: Box::new(report) }),
     }
 }
 

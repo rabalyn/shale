@@ -758,7 +758,7 @@ mod tests {
         let rep = gitsync::sync(&git, &b, &opts, &busy).unwrap();
         // the push after the merge failed: the report comes back with the error
         // (the line to undo: the `take_in` call in the error branch of `after_sync`)
-        app.after_sync(&b, Err(gitsync::SyncFailure { error: "git push: the remote said no".into(), report: rep }));
+        app.after_sync(&b, Err(gitsync::SyncFailure { error: "git push: the remote said no".into(), report: Box::new(rep) }));
         assert_eq!(app.notes[Path::new("Clean.md")].text, "remote clean\n", "the buffer follows the file the merge changed");
         assert!(matches!(&app.sync.last, Some((_, Err(e))) if e.contains("the remote said no")), "{:?}", app.sync.last);
         assert!(app.toasts.iter().any(|(t, _)| t.contains("1 file(s) updated from the remote")), "{:?}", app.toasts);

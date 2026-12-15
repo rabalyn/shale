@@ -962,7 +962,7 @@ fn write_json(path: &Path, note: &RebaseNote) -> Result<(), String> {
 /// started from and the rebase is aborted (both checked). Without a rebase in progress the note is simply stale. The tree lock is taken here.
 pub fn recover_rebase(repo: &Repo, stamp: &str, tree: &TreeLock) -> Result<super::incoming::Saved, String> {
     let path = rebase_note(repo)?;
-    let Ok(bytes) = std::fs::read(&path) else { return Ok(Default::default()) };
+    let Ok(bytes) = crate::fsutil::read(&path) else { return Ok(Default::default()) };
     let Ok(note) = serde_json::from_slice::<RebaseNote>(&bytes) else {
         let _ = std::fs::remove_file(&path);
         return Ok(Default::default());
@@ -976,7 +976,7 @@ pub fn recover_rebase(repo: &Repo, stamp: &str, tree: &TreeLock) -> Result<super
             continue;
         }
         going = true;
-        let read = |f: &str| std::fs::read_to_string(dir.join(f)).map(|t| t.trim().to_string()).unwrap_or_default();
+        let read = |f: &str| crate::fsutil::read_to_string(dir.join(f)).map(|t| t.trim().to_string()).unwrap_or_default();
         ours |= read("onto") == note.onto && read("orig-head") == note.orig;
     }
     if !going || !ours {
