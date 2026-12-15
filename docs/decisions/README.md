@@ -81,6 +81,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0073](0073-engine-contribution-point.md) | The engine contribution point: a compile service (the Typst writer stays in core, the compiler moves into an add-on that gets a prepared read-only folder, a hard kill at the time limit, no network), Typst out of `shale` before the next release (#1026, #1118) | Accepted |
 | [0076](0076-people-identities.md) | People and identities (accepted 2026-12-13): one person note per human, sources attach identities (`identities` key, source-owned keys, panels per source), matching by e-mail, E.164 phone and name (automatic only when unambiguous, else asked once and remembered), "Merge into..." with aliases, the identity record that CardDAV (#1237) and LDAP (#1255) deliver (#1253) | Accepted |
 | [0077](0077-addon-sdk-and-two-classes.md) | One SDK for every add-on (`shale-addon-sdk`, compiled into each helper, add-on side only), the protocol crate split into the wire contract and domain helpers, two classes of add-ons (first-class signed by the owner, third-party from a list with a warning and trust rules), the version soft until the extractions settle (#1269) | Accepted |
+| [0078](0078-latex-engine-addon.md) | The LaTeX compile and the LaTeX templates move into the engine add-on `shale-addon-latex` (accepted 2026-12-13): the writer stays in the host, Shale downloads and the helper parses, the sandbox is kept in process, not installed by default (confirmed by the owner 2026-12-14, with the rule that Shale never depends on the SDK), Typst's templates follow in #1310 (#1239) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.
@@ -148,4 +149,3 @@ basis for the specs and ADRs.
 - **The lead's first draft** said rename at least handled path links. The second reviewer showed
   that it matches them but rewrites them wrongly (it drops the folder and picks links by name).
   That changed VAULT-013 into a documented defect.
-| [0078](0078-latex-engine-addon.md) | The LaTeX compile and the LaTeX templates move into the engine add-on `shale-addon-latex` (accepted 2026-12-13): the writer stays in the host, Shale downloads and the helper parses, the sandbox is kept in process, not installed by default (confirmed by the owner 2026-12-14, with the rule that Shale never depends on the SDK), Typst's templates follow in #1310 (#1239) | Accepted |
