@@ -299,6 +299,16 @@ fn shelve(git: &Git, vault: &Path, stamp: &str, rel: &str, bytes: &[u8]) -> Resu
     }
 }
 
+/// The tree git's own merge of `ours` and `theirs` gives (what a merge without our person's hand would have written, conflict text with markers
+/// included), None when this git cannot say (`merge-tree --write-tree` needs git 2.40).
+fn merge_result_tree(git: &Git, vault: &Path, ours: &str, theirs: &str) -> Result<Option<String>, String> {
+    let o = git.run(vault, args!["merge-tree", "--write-tree", "--allow-unrelated-histories", "-X", "no-renames", ours, theirs])?;
+    // (exit 1 is a merge with conflicts: the tree is still the first line)
+    let first = o.text().lines().next().unwrap_or("").trim().to_string();
+    let hex = (first.len() == 40 || first.len() == 64) && first.bytes().all(|b| b.is_ascii_hexdigit());
+    Ok(hex.then_some(first))
+}
+
 /// Before the working tree of an unfinished merge or rebase is reset (SYNC-124): every file that differs from `HEAD` and whose text is
 /// none of the known ones (`HEAD`, the commits in `known`, and, for a merge of `merge_of` = (ours, theirs), what git's own merge gives) is
 /// something the person may have written, and so is a text the person **staged** that is none of those either (`git add` of their own resolution)
