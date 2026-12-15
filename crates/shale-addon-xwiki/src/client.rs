@@ -501,6 +501,18 @@ impl Client {
         }
     }
 
+    /// The versions the file `name` of the page has, as the server lists them (`GET …/attachments/{name}/history`, XML): only versions that exist, so a number can
+    /// be missing between two (measured: a save with a file takes it from 1.1 to 1.3). A file that is not there has none. (XWIKI-177)
+    pub fn attachment_history(&mut self, host: &mut dyn Host, page: &PageRef, name: &str) -> Result<Vec<String>, Error> {
+        let url = format!("{}/history", self.attachment_url(page, name));
+        let r = self.send(host, "GET", &url, &[("Accept", "application/xml")], &Body::None)?;
+        match r.status {
+            404 => Ok(Vec::new()),
+            200 => Ok(attachments_of(&r.text())?.into_iter().map(|a| a.version).collect()),
+            s => Err(err(Kind::Page, format!("{name}: the history of the file could not be read (status {s})"))),
+        }
+    }
+
     /// Each of `names` as the server has it (XWIKI-141, #1413): its version when the list has it; else the file itself is asked for, because the listing of
     /// a hidden page is empty although the files are there: 200 is [`Here::Unlisted`], 404 is [`Here::Gone`] (the only proof that it is missing), anything
     /// else is [`Here::Unclear`]. `known` is the list of the answer of [`Client::page_and_files`], which is trusted for the names it has (a name it lacks still

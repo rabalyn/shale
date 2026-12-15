@@ -57,7 +57,7 @@ enum Guard {
 
 impl Guard {
     /// The files of the page as they were right before the save (none for a page that was not there: an empty list), to tell afterwards which file got a version that
-    /// is not the direct successor of the one before (XWIKI-177).
+    /// has a version between the one before and the one now (XWIKI-177).
     fn before(&self) -> Option<Vec<RemoteAttachment>> {
         match self {
             Guard::New { .. } => Some(Vec::new()),
@@ -231,6 +231,13 @@ fn first_upload(host: &mut dyn Host, client: &mut Client, job: &Job, (file, sent
     if client.verify_attachment(host, page, &file.name, file.size, &file.content_sha256).is_ok() {
         now.attachments.insert(file.name.clone(), file.hash.clone());
         arrived.push(file.name.clone());
+    } else {
+        match client.files_of(host, page) {
+            Ok(list) => claim_after_failure(now, file, list.iter().find(|x| x.name == file.name).map(|x| x.version.as_str())),
+            Err(_) => {
+                now.attachments.insert(file.name.clone(), String::new());
+            }
+        }
     }
     out.warnings.push("this XWiki stores an uploaded file at once, as a version of its page, instead of keeping it until the page is saved: the files of this run are sent one by one, each as a version of its page".to_string());
     Ok(Some(Ended::AtOnce(a.version, arrived)))
@@ -335,7 +342,8 @@ fn conflict(host: &mut dyn Host, client: &mut Client, job: &Job, latest: Option<
 /// XWIKI-178: the answer is not a success (a `302` to the sign-in or the resubmit page, a 200 that is no JSON, a 4xx, a 5xx) or it was lost: the page is read. As it
 /// was: nothing was written, the page goes the old way (a text over the server's form limit comes back as the resubmit redirect with nothing written). Changed: what
 /// is there is read back like a success. The form is never sent again. **A save that the server finishes later is guarded by the version it carries** (also for a new
-/// page, which carries `previousVersion=0.1`): it would be refused as stale, so the old way that follows cannot be overwritten by it.
+/// page, which carries `previousVersion=0.1`): the server refuses it (409) or merges it (200 `mergedDocument`, when the texts do not clash), and it never replaces a newer
+/// text. The next push then sees the moved version and refuses the page, loudly; only when the title, the text and the files are exactly Shale's own is it taken over.
 fn unclear(host: &mut dyn Host, client: &mut Client, job: &Job, (why, before): (&str, Option<&[RemoteAttachment]>), now: &mut Stored, out: &mut Outcome) -> Result<Ended, Error> {
     let reference = job.seen.reference;
     let after = match client.page(host, &job.seen.page.page) {
@@ -363,7 +371,7 @@ fn unclear(host: &mut dyn Host, client: &mut Client, job: &Job, (why, before): (
 /// text Shale sent, **exactly one new version, made by Shale's user** (for a new page: exactly one in all), and each file with its content. Only then is
 /// the stored entry made, and only for the files that arrived. A file that did not arrive (a session lost between upload and save: the server saves the text without the file and answers 200) is
 /// not stored and is sent the old way, with a line. Anything else is a [`Ended::Failed`] that says where the versions are and stores nothing; when a colleague's
-/// version is there, it names the files Shale sent whose version is **not the direct successor** of the one `before` the save: the earlier content of such a file is
+/// version is there, it names the files Shale sent that have a version **between** the one `before` the save and the one now (their history, not a count): the earlier content of such a file is
 /// kept in the history of that file in the XWiki (measured), and the words say so.
 fn verify(host: &mut dyn Host, client: &mut Client, job: &Job, (expected, before): (Option<&str>, Option<&[RemoteAttachment]>), now: &mut Stored, out: &mut Outcome) -> Result<Ended, Error> {
     let (page, reference) = (&job.seen.page.page, job.seen.reference);
@@ -387,15 +395,7 @@ fn verify(host: &mut dyn Host, client: &mut Client, job: &Job, (expected, before
     };
     if !(named_right && same_text && one_version) {
         let what = if !same_text { "the page does not hold the title and text that Shale sent" } else { "the page has other versions than Shale's own save" };
-        let replaced = not_successors(&job.files, before, page_now.files.as_deref());
-        let files = if replaced.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "; of the files Shale sent, {} do not follow directly after the version seen before the save, so somebody replaced them at the same moment: their earlier content is kept in the history of each such file in the XWiki",
-                replaced.join(", ")
-            )
-        };
+        let files = earlier_content(host, client, job, before, page_now.files.as_deref())?;
         return Ok(Ended::Failed(format!("{what}, so it is not stored as Shale's: the page is at version {} and its versions are {}; the other text is found there{files}", page_now.version, versions_text(&history))));
     }
     let mut here: Vec<&Attached> = Vec::new();
@@ -403,7 +403,15 @@ fn verify(host: &mut dyn Host, client: &mut Client, job: &Job, (expected, before
     for a in job.files.iter().copied() {
         match client.verify_attachment(host, page, &a.name, a.size, &a.content_sha256) {
             Ok(()) => here.push(a),
-            Err(e) if e.kind == Kind::Page => missing.push(&a.name),
+            Err(e) if e.kind == Kind::Page => {
+                missing.push(&a.name);
+                match page_now.files.as_ref() {
+                    Some(list) => claim_after_failure(now, a, list.iter().find(|x| x.name == a.name).map(|x| x.version.as_str())),
+                    None => {
+                        now.attachments.insert(a.name.clone(), String::new());
+                    }
+                }
+            }
             Err(e) => return Err(e),
         }
     }
@@ -423,19 +431,61 @@ fn verify(host: &mut dyn Host, client: &mut Client, job: &Job, (expected, before
     Ok(Ended::Saved(names))
 }
 
-/// The files of `sent` whose version `after` the save is not the direct successor of their version `before` it (a new file: `1.1`), as `name (version 1.3 after 1.1)`.
-/// Empty when either list is not known.
-fn not_successors(sent: &[&Attached], before: Option<&[RemoteAttachment]>, after: Option<&[RemoteAttachment]>) -> Vec<String> {
-    let (Some(before), Some(after)) = (before, after) else { return Vec::new() };
-    let version = |list: &[RemoteAttachment], name: &str| list.iter().find(|a| a.name == name).map(|a| a.version.clone());
-    sent.iter()
-        .filter_map(|a| {
-            let (was, is) = (version(before, a.name.as_str()), version(after, a.name.as_str())?);
-            let next = match was.as_deref() {
-                None => Some("1.1".to_string()),
-                Some(w) => version_parts(w).map(|(major, minor)| format!("{major}.{}", minor + 1)),
-            };
-            (next.as_deref() != Some(is.as_str())).then(|| format!("{} (version {is} after {})", a.name, was.as_deref().unwrap_or("none")))
-        })
-        .collect()
+/// What the words of a failure say of the files (XWIKI-177). The numbers of the versions of a file are not a count (measured: Shale's own save of a file takes it from
+/// 1.1 to 1.3, and with a colleague's file in between 1.1, 1.2 (theirs), 1.4 (ours)), so each file Shale sent is asked for its history (`…/attachments/{name}/history`,
+/// which lists only versions that exist): a file is named only when it has a version **newer than the one seen before the save** (a new file: any) **and older
+/// than the one now**, and the version is said: their content is kept there, in the history of that file. If a history, or the versions before and after, cannot be
+/// read, the words only say that the history of the files may hold earlier content, and blame nobody. Empty when no file is concerned.
+fn earlier_content(host: &mut dyn Host, client: &mut Client, job: &Job, before: Option<&[RemoteAttachment]>, after: Option<&[RemoteAttachment]>) -> Result<String, Error> {
+    let version_of = |list: Option<&[RemoteAttachment]>, name: &str| list.and_then(|l| l.iter().find(|a| a.name == name)).map(|a| a.version.clone());
+    let mut named: Vec<String> = Vec::new();
+    for a in job.files.iter().copied() {
+        let (Some(_), Some(after)) = (before, after) else { return Ok(MAY_HOLD.to_string()) };
+        let Some(now) = version_of(Some(after), &a.name).and_then(|v| version_parts(&v)) else { continue };
+        // a file that the list before has not is a new one: any version older than the one now is somebody else's
+        let from = match version_of(before, &a.name) {
+            None => None,
+            Some(v) => match version_parts(&v) {
+                Some(p) => Some(p),
+                None => return Ok(MAY_HOLD.to_string()),
+            },
+        };
+        let history = match client.attachment_history(host, &job.seen.page.page, &a.name) {
+            Ok(h) => h,
+            Err(e) if e.kind == Kind::Page => return Ok(MAY_HOLD.to_string()),
+            Err(e) => return Err(e),
+        };
+        let between: Vec<String> = history.into_iter().filter(|v| version_parts(v).is_some_and(|p| p < now && from.is_none_or(|f| p > f))).collect();
+        if !between.is_empty() {
+            named.push(format!("{} (their content is in version {})", a.name, between.join(", ")));
+        }
+    }
+    Ok(if named.is_empty() {
+        String::new()
+    } else {
+        format!("; of the files Shale sent, {} had a version made by somebody else between the one seen before the save and the one now, so they replaced them at the same moment: their earlier content is kept in the history of each such file in the XWiki, in the version named", named.join(", "))
+    })
+}
+
+/// The words of a failure when the history of the files could not be told.
+const MAY_HOLD: &str = "; the history of the files Shale sent may hold earlier content of somebody else's (it could not be read to say which)";
+
+/// XWIKI-177: what the state says of a file that was sent with the save and did not check out. `current` is the version the server has of it now (none: it is not
+/// there). **Not there:** no longer claimed. **A version that is not the stored one** (the page's version is Shale's own, so the server took our upload and its content
+/// did not check out): the entry stays, with the hash `""`, which no file has, so that it is sent again, and with the version the server has now. **The stored version,
+/// and the stored hash is the one of the file now** (it was wanted because it was unreadable): the same hash `""`. **The stored version, and another hash** (a changed
+/// file whose upload did not arrive): the older copy on the server is still the one the state says, so the entry is kept as it is.
+fn claim_after_failure(now: &mut Stored, file: &Attached, current: Option<&str>) {
+    let name = &file.name;
+    let Some(current) = current else {
+        now.attachments.remove(name);
+        now.attachment_versions.remove(name);
+        return;
+    };
+    if now.attachment_versions.get(name).map(String::as_str) != Some(current) {
+        now.attachments.insert(name.clone(), String::new());
+        now.attachment_versions.insert(name.clone(), current.to_string());
+    } else if now.attachments.get(name) == Some(&file.hash) {
+        now.attachments.insert(name.clone(), String::new());
+    }
 }

@@ -42,6 +42,8 @@ pub struct FakePage {
 pub struct FakeAttachment {
     pub minor: u32,
     pub bytes: Vec<u8>,
+    /// the minor versions that do not exist: Shale's own save of a file that is there takes it two versions up (1.1 to 1.3, measured), and the one between is not kept
+    pub skipped: Vec<u32>,
 }
 
 impl FakePage {
@@ -93,6 +95,8 @@ pub struct FakeXwiki {
     pub colleague_after_upload: Option<String>,
     /// a colleague edits this page directly after the next put of the page, after the answer of that put was made
     pub colleague_after_put: Option<String>,
+    /// a request for the history of a single attachment is answered with this status instead of the versions
+    pub attachment_history_status: Option<u16>,
     /// a request for a single attachment (`…/attachments/{name}`) is answered with this status instead of the file or 404
     pub attachment_get_status: Option<u16>,
     /// the server knows the header `X-XWiki-Temporary-Attachment-Support`: an upload with it is kept until the page is saved; without it, or when this is false,
@@ -184,6 +188,7 @@ impl Default for FakeXwiki {
             colleague_after_upload: None,
             colleague_after_put: None,
             attachment_get_status: None,
+            attachment_history_status: None,
             temporary_support: true,
             temp: Vec::new(),
             parts: Vec::new(),
@@ -501,8 +506,15 @@ impl FakeXwiki {
         self.temp.retain(|(r, _, _)| r != reference);
         let page = self.pages.entry(reference.to_string()).or_insert_with(|| FakePage { major: 1, minor: 0, ..FakePage::default() });
         for (name, bytes) in kept {
+            // measured: a file that is there goes up by two versions with the save (1.1 to 1.3, and 1.1, 1.2 of a colleague, 1.4 with it), a new one is 1.1
+            let existed = page.attachments.contains_key(&name);
             let att = page.attachments.entry(name).or_default();
-            att.minor += 1;
+            if existed {
+                att.skipped.push(att.minor + 1);
+                att.minor += 2;
+            } else {
+                att.minor = 1;
+            }
             att.bytes = bytes;
         }
         page.bump("xwiki:XWiki.shale");
@@ -561,6 +573,15 @@ impl FakeXwiki {
                     // a hidden page lists none (#1413)
                     let shown = p.attachments.iter().filter(|_| !p.hidden);
                     let list: String = shown.map(|(n, a)| format!("<attachment><name>{n}</name><version>1.{}</version></attachment>", a.minor)).collect();
+                    response(200, headers, &format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"))
+                }
+            },
+            // the versions of a file that exist, newest first (measured: only those that exist are listed)
+            ("GET", [a, name, h]) if a.as_str() == "attachments" && h.as_str() == "history" => match (self.attachment_history_status, self.pages.get(reference).and_then(|p| p.attachments.get(name.as_str()))) {
+                (Some(status), _) => response(status, vec![], ""),
+                (None, None) => response(404, vec![], ""),
+                (None, Some(file)) => {
+                    let list: String = (1..=file.minor).rev().filter(|m| !file.skipped.contains(m)).map(|m| format!("<attachment><name>{name}</name><version>1.{m}</version></attachment>")).collect();
                     response(200, headers, &format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"))
                 }
             },

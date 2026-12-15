@@ -65,7 +65,7 @@ fn xwiki_172_a_new_page_with_a_picture_and_a_diagram_is_one_version_a_changed_pa
     assert_eq!(versions(&space, "Pics"), 1, "the page and its two files are one version");
     assert_eq!(downloaded(&space, "Pics", "a.png"), b"PNG-ONE");
     assert!(downloaded(&space, "Pics", "mermaid-1.png").starts_with(b"\x89PNG"));
-    // a colleague adds tags, a comment, the hidden mark, a parent and a file of his own; his version is taken in, as a person does who looked at it
+    // a colleague adds tags, a comment, the hidden mark, a parent and a file of their own; their version is taken in, as a person does who looked at it
     let path = rest_path(&space, "Pics");
     assert!(matches!(call(&account(USER), "PUT", &format!("{path}/tags"), "<tags xmlns=\"http://www.xwiki.org\"><tag name=\"red\"/><tag name=\"blue\"/></tags>").status, 200 | 202));
     assert_eq!(call(&account(USER), "POST", &format!("{path}/objects"), "<object xmlns=\"http://www.xwiki.org\"><className>XWiki.XWikiComments</className><property name=\"comment\"><value>hello</value></property></object>").status, 201);

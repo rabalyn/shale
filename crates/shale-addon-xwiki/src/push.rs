@@ -338,7 +338,7 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         let planned_before = out.attachments;
         // XWIKI-003: the version we know now (the put's answer, or the stored one) is the base: only versions above it can be Shale's own uploads
         let known_version = now.version.clone();
-        let Uploaded { sent: sent_old, puts, names: sent_names, failed: upload_failed, stored_one } = upload_attachments(host, client, r, (key, &reference, &page), &wanted, (&mut now, &*state), out)?;
+        let Uploaded { sent: sent_old, puts, names: sent_names, taken, failed: upload_failed, stored_one } = upload_attachments(host, client, r, (key, &reference, &page), &wanted, (&mut now, &*state), out)?;
         out.attachments += sent_old;
         let sent = sent_old + saved;
         // XWIKI-065: the text and the uploads came first; a page that had a failure deletes nothing
@@ -353,8 +353,9 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
         if matches!(decision, Decision::Same | Decision::TakeOver(_)) && sent == 0 {
             out.unchanged += 1;
         }
-        if sent_old > 0 || deleted > 0 || stored_one {
-            settle_version(host, client, &page.page, (&reference, &known_version, puts + deleted), &mut now, out);
+        if (sent_old > 0 || deleted > 0 || stored_one) && settle_version(host, client, &page.page, (&reference, &known_version, puts + deleted), &mut now, out) {
+            // the versions are Shale's own: so are the versions of the files whose upload the server took but whose content did not check out (XWIKI-177)
+            remember_attachment_versions(host, client, &page.page, &taken, &mut now);
         }
         // the version the server gave an attachment is the one that a later delete compares (XWIKI-064)
         remember_attachment_versions(host, client, &page.page, &sent_names, &mut now);
@@ -443,7 +444,7 @@ fn try_one_version<'a>(host: &mut dyn Host, client: &mut Client, r: &Run, seen: 
                 _ => {}
             }
             out.attachments += arrived.len();
-            forget_unarrived(wanted, &arrived, now);
+            forget_unarrived(wanted, &arrived);
             Tried::Saved(arrived.len())
         }
         Ended::Fallback(why) => {
@@ -455,7 +456,7 @@ fn try_one_version<'a>(host: &mut dyn Host, client: &mut Client, r: &Run, seen: 
         Ended::AtOnce(version, arrived) => {
             // the file the server stored at once is there, checked and counted; the others go the old way
             out.attachments += arrived.len();
-            forget_unarrived(wanted, &arrived, now);
+            forget_unarrived(wanted, &arrived);
             Tried::Legacy(Some(version))
         }
         Ended::Refused(why) => {
@@ -470,29 +471,40 @@ fn try_one_version<'a>(host: &mut dyn Host, client: &mut Client, r: &Run, seen: 
 }
 
 /// XWIKI-177: what is still to be sent the old way is every wanted file that did **not** arrive in this run (the names `arrived` were read back with their content),
-/// never by what the state says: a file that was wanted because it was missing, or unreadable, has the stored hash of the file it should be. What did not arrive is
-/// no longer claimed in the state either (its hash and version), so the state never says what was not checked.
-fn forget_unarrived(wanted: &mut Vec<Wanted>, arrived: &[String], now: &mut Stored) {
-    for w in wanted.iter().filter(|w| !arrived.contains(&w.file.name)) {
-        now.attachments.remove(&w.file.name);
-        now.attachment_versions.remove(&w.file.name);
-    }
+/// never by what the state says: a file that was wanted because it was missing, or unreadable, has the stored hash of the file it should be. What the state says
+/// of a file that did not arrive was settled where it was read back (`one_version::claim_after_failure`, [`claim_after_failed_upload`]).
+fn forget_unarrived(wanted: &mut Vec<Wanted>, arrived: &[String]) {
     wanted.retain(|w| !arrived.contains(&w.file.name));
+}
+
+/// XWIKI-177: what the state says of a file whose upload by the old way failed. The upload was **taken** by the server (its content did not check out) or an
+/// **unreadable** file was to be sent again: the entry stays, with the hash `""`, which no file has, so that the next push sends it again; its version is the old one
+/// until the page's history explains the new one as Shale's own ([`push_pages`] then notes it), so a colleague's replacement is still refused. A file that was
+/// **missing** is no longer claimed. A changed file whose upload was not taken keeps its entry: the older copy on the server is still the one the state says.
+fn claim_after_failed_upload(now: &mut Stored, w: &Wanted, taken: bool) {
+    let name = &w.file.name;
+    if taken || w.unreadable {
+        now.attachments.insert(name.clone(), String::new());
+    } else if w.missing {
+        now.attachments.remove(name);
+        now.attachment_versions.remove(name);
+    }
 }
 
 /// An attachment makes a new version of the page too: the stored version is the one the server has now, or the next run would take the add-on's own upload
 /// for an edit of somebody else... but only when the versions since `known` are all Shale's own (`ops` uploads and deletes): a colleague's edit made while
 /// the files went up is no upload of ours, and the old version stays, so the next push refuses the page as for any other edit (#1388).
-fn settle_version(host: &mut dyn Host, client: &mut Client, page: &PageRef, (reference, known, ops): (&str, &str, usize), now: &mut Stored, out: &mut Outcome) {
+fn settle_version(host: &mut dyn Host, client: &mut Client, page: &PageRef, (reference, known, ops): (&str, &str, usize), now: &mut Stored, out: &mut Outcome) -> bool {
     if let Ok(Some(remote)) = client.page(host, page) {
         let me = client.session_user().map(str::to_string);
         let history = client.history(host, page, ops + HISTORY_SLACK).ok();
         if explained_by_us(known, history.as_deref(), ops, me.as_deref()) {
             now.version = remote.version;
-        } else {
-            out.warnings.push(format!("{reference}: the page has versions that Shale's own uploads do not explain (or the history could not be read): the next push refuses it until its version is taken in"));
+            return true;
         }
+        out.warnings.push(format!("{reference}: the page has versions that Shale's own uploads do not explain (or the history could not be read): the next push refuses it until its version is taken in"));
     }
+    false
 }
 
 /// XWIKI-166: whether the attachments of the page on the server are exactly the ones Shale sent, each still in the version it got: no name more, none
@@ -564,6 +576,8 @@ struct Uploaded {
     /// how many uploads the server took, whether or not their content was checked well (each makes a version of the page)
     puts: usize,
     names: Vec<String>,
+    /// the files whose upload the server took but whose content did not check out
+    taken: Vec<String>,
     failed: bool,
     /// an upload was taken by the server (the page has a new version), whether or not its content was checked well
     stored_one: bool,
@@ -621,8 +635,9 @@ pub(crate) fn wanted_files<'a>(
 /// Sends the `wanted` attachments of `page`. A problem of one file is a line of the result and the next goes on; a login or server problem ends the run, and
 /// what was already pushed stays in the state.
 fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, reference, page): (&str, &str, &Page), wanted: &[Wanted], (now, state): (&mut Stored, &State), out: &mut Outcome) -> Result<Uploaded, Error> {
-    let mut up = Uploaded { sent: 0, puts: 0, names: Vec::new(), failed: false, stored_one: false };
-    for Wanted { file: a, missing, unreadable } in wanted {
+    let mut up = Uploaded { sent: 0, puts: 0, names: Vec::new(), taken: Vec::new(), failed: false, stored_one: false };
+    for w in wanted {
+        let Wanted { file: a, missing, unreadable } = w;
         if r.dry_run {
             if *missing {
                 out.warnings.push(format!("{reference}: the attachment {} is missing in the XWiki and would be sent", a.name));
@@ -633,11 +648,13 @@ fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, r
             out.attachments += 1;
             continue;
         }
+        let mut taken_now = false;
         let put = match open(host, r.run, &a.key, a.block) {
             Ok(copy) => client.put_attachment(host, &page.page, &a.name, &copy, a.size).and_then(|()| {
                 // the upload made a new version of the page even when its content did not arrive
                 up.stored_one = true;
                 up.puts += 1;
+                taken_now = true;
                 client.verify_attachment(host, &page.page, &a.name, a.size, &a.content_sha256)
             }),
             Err(why) => Err(Error { kind: Kind::Page, message: format!("{}: {why}", a.name) }),
@@ -650,9 +667,11 @@ fn upload_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (key, r
             }
             Err(e) if e.kind == Kind::Page || e.kind == Kind::Locked => {
                 up.failed = true;
-                // what did not arrive (a missing file, an unreadable one) is no longer claimed: the state never says what was not checked
-                now.attachments.remove(&a.name);
-                now.attachment_versions.remove(&a.name);
+                // the state never says what was not checked (XWIKI-177)
+                claim_after_failed_upload(now, w, taken_now);
+                if taken_now {
+                    up.taken.push(a.name.clone());
+                }
                 out.failed.push(problem(key, reference, e.message));
             }
             Err(e) => return Err(stopped(r, state, e)),

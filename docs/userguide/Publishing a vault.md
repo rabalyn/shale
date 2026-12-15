@@ -349,9 +349,9 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   keeps both changes (nothing is lost) and Shale tells you so, does not call the page its own, and refuses it at the next push until you have
   looked at it; a page that was made in the XWiki while Shale was sending it is reported with the versions where the other text is. A file a
   colleague replaced, or a file of the same name that Shale did not send, makes the page refused before anything is sent, and Shale looks at the files
-  once more right before the save. A new page is saved so that the XWiki refuses it if somebody made a page of that name in the meantime (nothing of his is overwritten).
+  once more right before the save. A new page is saved so that the XWiki refuses it if somebody made a page of that name in the meantime (nothing of theirs is overwritten).
   Only the moment of the save itself stays open: if a colleague replaces a file in that very moment, the report names the file and says that his earlier content
-  is kept in the history of that file in the XWiki. When one version is
+  is kept in the history of that file in the XWiki, in the version the report names. When one version is
   not possible (a server that stores an upload at once, a text over the server's form limit, a file near the 50 MB limit, an answer that is not
   clear) nothing is written and the page goes the old way (the text, then one version for each file), with a line in the result. The files a note
   no longer shows are still deleted afterwards, each as a version of its own.

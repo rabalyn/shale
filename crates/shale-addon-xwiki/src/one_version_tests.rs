@@ -342,8 +342,25 @@ fn xwiki_177_a_colleague_who_edits_right_after_the_save_makes_it_no_version_of_s
     w.host.xwiki.colleague_after_save = Some("Docs.Guide".into());
     let r = w.go();
     assert_eq!((count(&r, "failed"), count(&r, "changed")), (1, 0), "{r:?}");
-    assert!(lines(&r, LineLevel::Error).join("\n").contains("1.3 by"), "{:?}", r.lines);
+    let said = lines(&r, LineLevel::Error).join("\n");
+    assert!(said.contains("1.3 by"), "{said}");
+    // Shale's own save took pic.png from 1.1 to 1.3 (measured) and nobody replaced it: no file is named, and nobody is blamed for the files
+    assert!(!said.contains("pic.png") && !said.contains("their content") && !said.contains("may hold"), "{said}");
     assert_eq!(w.state().pages["Docs.Guide.WebHome"].version, "1.1");
+}
+
+// spec: XWIKI-177
+#[test]
+fn xwiki_177_when_the_history_of_a_file_cannot_be_read_the_words_only_say_that_it_may_hold_earlier_content() {
+    let mut w = pushed_guide("xwiki-1412-history-unread");
+    guide(&mut w, " More text.");
+    new_picture(&mut w, b"NEW");
+    w.host.xwiki.colleague_after_save = Some("Docs.Guide".into());
+    w.host.xwiki.attachment_history_status = Some(500);
+    let r = w.go();
+    let said = lines(&r, LineLevel::Error).join("\n");
+    assert_eq!(count(&r, "failed"), 1, "{r:?}");
+    assert!(said.contains("may hold earlier content") && !said.contains("pic.png"), "{said}");
 }
 
 // spec: XWIKI-175
@@ -493,7 +510,8 @@ fn xwiki_177_a_file_that_was_missing_and_does_not_arrive_with_the_save_is_sent_t
     let r = w.go();
     assert_eq!(count(&r, "failed"), 1, "{r:?}");
     let stored = w.state().pages["Docs.Guide.WebHome"].clone();
-    assert!(!stored.attachments.contains_key("pic.png") && !stored.attachment_versions.contains_key("pic.png"), "{stored:?}");
+    // it is there on the server (the upload was taken, its content did not check out): it stays ours and is sent again, so its hash is one no file has
+    assert_eq!(stored.attachments.get("pic.png").map(String::as_str), Some(""), "{stored:?}");
 }
 
 // spec: XWIKI-174, XWIKI-177
@@ -529,7 +547,7 @@ fn xwiki_172_a_file_that_is_replaced_between_the_start_and_the_save_without_a_ne
 
 // spec: XWIKI-177
 #[test]
-fn xwiki_177_when_a_colleague_replaced_a_file_in_the_moment_of_the_save_the_words_name_the_file_and_say_where_his_content_is() {
+fn xwiki_177_when_a_colleague_replaced_a_file_in_the_moment_of_the_save_the_words_name_the_file_and_the_version_that_holds_their_content() {
     let mut w = pushed_guide("xwiki-1412-file-moment");
     guide(&mut w, " More text.");
     new_picture(&mut w, b"NEW");
@@ -537,7 +555,8 @@ fn xwiki_177_when_a_colleague_replaced_a_file_in_the_moment_of_the_save_the_word
     let r = w.go();
     assert_eq!((count(&r, "failed"), count(&r, "changed")), (1, 0), "{r:?}");
     let said = lines(&r, LineLevel::Error).join("\n");
-    assert!(said.contains("pic.png (version 1.3 after 1.1)") && said.contains("history of each such file"), "{said}");
+    // measured: 1.1 (before), 1.2 (theirs), 1.4 (ours): the version that holds their content is named
+    assert!(said.contains("pic.png (their content is in version 1.2)") && said.contains("history of each such file"), "{said}");
     assert!(!said.contains("Manual.pdf"), "only the file that was replaced: {said}");
     assert_eq!(w.state().pages["Docs.Guide.WebHome"].version, "1.1", "not stored as Shale's");
 }
@@ -552,4 +571,95 @@ fn xwiki_175_a_failed_upload_never_says_the_address_with_the_form_token_in_it() 
     let all: Vec<String> = std::iter::once(r.summary.clone()).chain(r.lines.iter().map(|l| l.text.clone())).collect();
     assert!(all.iter().any(|t| t.contains("could not be sent")), "{all:?}");
     assert!(all.iter().all(|t| !t.contains("tok-1") && !t.contains("form_token") && !t.contains("/bin/get/")), "{all:?}");
+}
+
+/// A page pushed once with `guide`, whose picture then changes, in a run where the session is lost and the old way fails too (the server takes the upload and its
+/// content does not check out).
+fn failed_twice(tag: &str) -> World {
+    let mut w = pushed_guide(tag);
+    new_picture(&mut w, b"NEW");
+    w.host.xwiki.lose_session_before_save = true;
+    w.host.xwiki.no_content.insert("pic.png".into());
+    let r = w.go();
+    assert_eq!((count(&r, "failed"), count(&r, "refused")), (1, 0), "{r:?}");
+    let stored = w.state().pages["Docs.Guide.WebHome"].clone();
+    assert_eq!(stored.attachments.get("pic.png").map(String::as_str), Some(""), "it stays ours and is sent again: {stored:?}");
+    assert_eq!(stored.version, w.host.xwiki.pages["Docs.Guide"].version(), "the versions are Shale's own");
+    w
+}
+
+// spec: XWIKI-177
+#[test]
+fn xwiki_177_a_changed_file_that_did_not_arrive_keeps_its_claim_and_the_next_push_sends_it_and_is_not_refused() {
+    let mut w = failed_twice("xwiki-1412-claim-next");
+    w.host.xwiki.lose_session_before_save = false;
+    w.host.xwiki.no_content.clear();
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments sent"), count(&r, "refused"), count(&r, "failed")), (SinkOutcome::Done, 1, 0, 0), "{r:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"NEW");
+    assert_eq!(w.state().pages["Docs.Guide.WebHome"].attachments["pic.png"], hex(b"NEW"));
+    let quiet = w.go();
+    assert_eq!((count(&quiet, "unchanged"), count(&quiet, "refused")), (1, 0), "{quiet:?}");
+}
+
+// spec: XWIKI-177
+#[test]
+fn xwiki_177_a_file_that_a_colleague_replaces_between_the_two_pushes_is_not_overwritten_and_the_page_is_refused() {
+    let mut w = failed_twice("xwiki-1412-claim-colleague");
+    w.host.xwiki.lose_session_before_save = false;
+    w.host.xwiki.no_content.clear();
+    let page = w.host.xwiki.pages.get_mut("Docs.Guide").unwrap();
+    let theirs = page.attachments.get_mut("pic.png").unwrap();
+    theirs.minor += 1;
+    theirs.bytes = b"THEIRS".to_vec();
+    page.bump("xwiki:XWiki.ada");
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.Guide"].attachments["pic.png"].bytes, b"THEIRS", "their file was not overwritten");
+    // and without a new version of the page too
+    let mut w = failed_twice("xwiki-1412-claim-colleague-quiet");
+    w.host.xwiki.lose_session_before_save = false;
+    w.host.xwiki.no_content.clear();
+    w.host.xwiki.pages.get_mut("Docs.Guide").unwrap().attachments.get_mut("pic.png").unwrap().minor += 1;
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+    assert!(r.lines.iter().any(|l| l.text.contains("pic.png was replaced")), "{:?}", r.lines);
+}
+
+// spec: XWIKI-177
+#[test]
+fn xwiki_177_an_unreadable_file_stays_ours_and_is_sent_again_until_it_arrives() {
+    let mut w = pushed_guide("xwiki-1412-unreadable");
+    // the server holds pic.png with other bytes than were sent: the next push sees it as unreadable (the wiki written in another case, XWIKI-145)
+    let mut state = w.state();
+    state.wiki = "xWiki".into();
+    std::fs::write(w.output.join("state.json"), serde_json::to_vec(&state).unwrap()).unwrap();
+    w.settings["wiki"] = json!("xWiki");
+    w.host.xwiki.other_content.insert("pic.png".into());
+    for round in 0..2 {
+        let r = w.go();
+        assert_eq!((count(&r, "failed"), count(&r, "refused")), (1, 0), "round {round}: {r:?}");
+        let stored = w.state().pages["Docs.Guide.WebHome"].clone();
+        assert_eq!(stored.attachments.get("pic.png").map(String::as_str), Some(""), "round {round}: {stored:?}");
+        assert_eq!(stored.version, w.host.xwiki.pages["Docs.Guide"].version(), "round {round}");
+    }
+    w.host.xwiki.other_content.clear();
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments sent"), count(&r, "refused"), count(&r, "failed")), (SinkOutcome::Done, 1, 0, 0), "{r:?}");
+    assert_eq!(w.state().pages["Docs.Guide.WebHome"].attachments["pic.png"], hex(b"PNG-BYTES"));
+}
+
+// spec: XWIKI-178
+#[test]
+fn xwiki_178_a_save_that_the_server_finishes_later_moves_the_version_and_the_next_push_refuses_loudly() {
+    let mut w = pushed_guide("xwiki-1412-late");
+    // the late save is Shale's own: the text is the same, the file has a version of Shale's making (1.1 to 1.3), the page a new version
+    let page = w.host.xwiki.pages.get_mut("Docs.Guide").unwrap();
+    page.bump("xwiki:XWiki.shale");
+    let pic = page.attachments.get_mut("pic.png").unwrap();
+    pic.skipped.push(pic.minor + 1);
+    pic.minor += 2;
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "refused"), count(&r, "unchanged")), (SinkOutcome::Partly, 1, 0), "not silent: {r:?}");
+    assert!(r.lines.iter().any(|l| l.level == LineLevel::Error && l.text.contains("changed in the XWiki") && l.text.contains("pic.png was changed in the XWiki")), "{:?}", r.lines);
 }
