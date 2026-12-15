@@ -256,6 +256,18 @@ fn check_server_spellings(label: &str, root: &Path) {
     fsutil::create_new(&w.0.join("Foo/a.md"), b"plan").unwrap();
     fsutil::rename_noreplace(&w.0.join("Foo"), &w.0.join("foo")).unwrap();
     assert_server_holds(label, root, &w.0.join("foo"), vec![("a.md".to_string(), b"plan".to_vec())], "a folder renamed in its letter case keeps its note");
+    // a folder made with another spelling, by the standard library as the callers do: at the default write-back it is "made" (the server holds ONE
+    // folder), at write-back 0s the mkdir fails; either way a note made or moved into it is refused and the note in the existing folder is whole
+    fs::create_dir(w.0.join("Bar")).unwrap();
+    fsutil::create_new(&w.0.join("Bar/a.md"), b"the other note").unwrap();
+    let _ = fs::create_dir(w.0.join("bar"));
+    let e = fsutil::create_new(&w.0.join("bar/a.md"), b"mine").expect_err("a name in a folder with another spelling is taken");
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{label}: {e}");
+    let e = fsutil::write_atomic(&w.0.join("bar/b.md"), b"mine").expect_err("so is a write there");
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{label}: {e}");
+    let e = fsutil::rename_noreplace(&w.0.join("Bar/a.md"), &w.0.join("bar/a.md")).expect_err("so is a move there");
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{label}: {e}");
+    assert_server_holds(label, root, &w.0.join("Bar"), vec![("a.md".to_string(), b"the other note".to_vec())], "the note in the existing folder is whole");
 }
 
 /// DATA-013 (#1424): a move of an existing file or folder (a user rename, a case-only rename) leaves the whole text at the new name on the server and
@@ -301,6 +313,16 @@ fn check_server_moves(label: &str, root: &Path) {
     }
 }
 
+/// The cache mode of the rclone mount of the Samba stack (`SHALE_SMB_ENV_CACHE_MODE`, as `smb-env.sh fuse-mount` takes it; `writes` when unset).
+fn cache_mode() -> String {
+    std::env::var("SHALE_SMB_ENV_CACHE_MODE").unwrap_or_else(|_| "writes".to_string())
+}
+
+/// Whether the test may write into an existing file itself: not on the rclone mount with `minimal` or `off`.
+fn in_place_write_supported(label: &str) -> bool {
+    label != SMB_FUSE_LABEL || matches!(cache_mode().as_str(), "writes" | "full")
+}
+
 /// NET-002: a change made by another program, inside one timestamp tick, is seen by the next scan.
 fn check_outside_change(label: &str, root: &Path) {
     let w = Work::new(root, "outside");
@@ -309,14 +331,19 @@ fn check_outside_change(label: &str, root: &Path) {
     let Saved::Written(_) = vault.save_checked(rel, "aaaa\n", Stamp::of("")).unwrap() else { panic!() };
     assert!(vault.rescan().is_empty(), "{label}: nothing changed");
     // in place, the same length, right now: the modification time may be the same
-    let mut f = OpenOptions::new().write(true).open(w.0.join("N.md")).unwrap();
     let len = fs::metadata(w.0.join("N.md")).unwrap().len() as usize;
     let same_len = |c: &str| format!("{}\n", c.repeat(len - 1));
-    f.write_all(same_len("b").as_bytes()).unwrap();
-    f.sync_all().unwrap();
-    drop(f);
-    assert_eq!(vault.rescan(), [rel.to_path_buf()], "{label}: an in-place change of the same length is detected");
-    assert_eq!(vault.notes[rel].text, same_len("b"));
+    if in_place_write_supported(label) {
+        let mut f = OpenOptions::new().write(true).open(w.0.join("N.md")).unwrap();
+        f.write_all(same_len("b").as_bytes()).unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+        assert_eq!(vault.rescan(), [rel.to_path_buf()], "{label}: an in-place change of the same length is detected");
+        assert_eq!(vault.notes[rel].text, same_len("b"));
+    } else {
+        // not a check of the fixes: the test itself writes into an existing file at an offset, which an rclone mount without a write cache cannot do
+        eprintln!("SKIPPED [{label}]: the in-place change of the same length (the test writes into the file itself), because the mount's cache mode is {}: rclone's `minimal` and `off` cannot write into an existing file; every other check of this test runs", cache_mode());
+    }
     // another device's atomic replace: a new inode, the same length
     fsutil::write_atomic(&w.0.join("N.md"), same_len("c").as_bytes()).unwrap();
     assert_eq!(vault.rescan(), [rel.to_path_buf()], "{label}: an atomic replace of the same length is detected");

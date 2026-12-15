@@ -1047,6 +1047,56 @@ fn data_013_a_folder_that_only_changes_its_letter_case_goes_through_a_temporary_
     assert_eq!(fs::read(d.join("foo/a.md")).unwrap(), b"plan");
 }
 
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_folder_with_another_spelling_above_a_new_name_makes_the_name_a_name_that_is_taken() {
+    // `mkdir foo` next to `Foo` succeeded on the mount (the server holds ONE folder): here they are two folders, so what stays tells whether a new
+    // `foo/a.md` or a move into `foo` was refused (`Foo/a.md` whole, nothing made in `foo`) or taken as an own file
+    let d = quiet_dir("spelling-above");
+    fs::create_dir_all(d.join("Foo/sub")).unwrap();
+    fs::write(d.join("Foo/a.md"), b"the other note").unwrap();
+    fs::create_dir(d.join("foo")).unwrap();
+    let armed = fault::arm(Step::OpenTemp, 99, Fault::Error);
+    let refused = |what: &str, r: io::Result<()>| {
+        let e = r.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{what}: {e}");
+        assert!(e.to_string().contains("Foo"), "{what}: the error names the folder that is there: {e}");
+        assert_eq!(fs::read(d.join("Foo/a.md")).unwrap(), b"the other note", "{what}");
+        assert_eq!(names(&d.join("foo")), Vec::<String>::new(), "{what}: nothing was made in the new spelling");
+    };
+    // the break: delete the `folder_twin` block in `refuse_other_spelling` and in `case_twin_move`
+    direct_again();
+    refused("create_new", create_new(&d.join("foo/a.md"), b"mine"));
+    direct_again();
+    refused("create_new of another name", create_new(&d.join("foo/b.md"), b"mine"));
+    direct_again();
+    refused("write_atomic", write_atomic(&d.join("foo/a.md"), b"mine"));
+    direct_again();
+    refused("an empty text", write_atomic(&d.join("foo/a.md"), b""));
+    direct_again();
+    // a checked save of a file that is not there: "another program made it", a conflict, nothing written
+    assert_eq!(replace_if_unchanged_in(&d, &d.join("foo/a.md"), None, b"mine").unwrap(), Replaced::Changed { kept: None });
+    assert_eq!((fs::read(d.join("Foo/a.md")).unwrap(), names(&d.join("foo"))), (b"the other note".to_vec(), Vec::<String>::new()));
+    direct_again();
+    refused("a move into the folder", rename_noreplace(&d.join("Foo/a.md"), &d.join("foo/a.md")));
+    assert_eq!(fs::read(d.join("Foo/a.md")).unwrap(), b"the other note");
+    // a name deeper below, where the folder above both is the one that differs
+    direct_again();
+    refused("a name two folders down", create_new(&d.join("foo/sub/x.md"), b"mine"));
+    // a folder that is not made at all (the mkdir failed on the mount) is looked at the same way
+    fs::remove_dir(d.join("foo")).unwrap();
+    direct_again();
+    let e = create_new(&d.join("foo/a.md"), b"mine").unwrap_err();
+    drop(armed);
+    assert_eq!(e.kind(), io::ErrorKind::AlreadyExists, "{e}");
+    assert_eq!(fs::read(d.join("Foo/a.md")).unwrap(), b"the other note");
+    // the folder itself keeps its name and its notes where only its own letter case changes (see the folder test above), and a name in a folder with
+    // the same spelling is not looked at twice
+    create_new(&d.join("Foo/b.md"), b"in its own folder").unwrap();
+    assert_eq!(fs::read(d.join("Foo/b.md")).unwrap(), b"in its own folder");
+}
+
 // spec: DATA-003, DATA-022, DATA-021
 #[test]
 fn data_003_a_file_that_appears_where_none_was_is_not_replaced() {

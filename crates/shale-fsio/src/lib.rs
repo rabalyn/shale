@@ -630,6 +630,12 @@ fn rename_noreplace_fallback(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(unix)]
 fn other_spellings(path: &Path) -> io::Result<Vec<std::ffi::OsString>> {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return Ok(Vec::new()) };
+    spellings_in(dir, name)
+}
+
+/// The names in `dir` that are another spelling of `name`.
+#[cfg(unix)]
+fn spellings_in(dir: &Path, name: &std::ffi::OsStr) -> io::Result<Vec<std::ffi::OsString>> {
     let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
     let folded = name.to_string_lossy().to_lowercase();
     let mut out = Vec::new();
@@ -642,12 +648,39 @@ fn other_spellings(path: &Path) -> io::Result<Vec<std::ffi::OsString>> {
     Ok(out)
 }
 
+/// A folder above `path` that has another spelling in its own folder (`Foo` for `foo`), on the file system of `path` (it stops where the device
+/// changes: the root of the mount): the path of that other spelling. A server that ignores letter case holds ONE folder for both, so a new
+/// `foo/a.md` is written into `Foo/a.md`, and a mount that does not shows two folders (#1425). One listing for each folder above the name, up to
+/// the root of the mount. `Err` when a folder cannot be read.
+#[cfg(unix)]
+fn folder_twin(path: &Path) -> io::Result<Option<PathBuf>> {
+    let Some(parent) = path.parent() else { return Ok(None) };
+    // the device of the nearest folder that is there (the folder of a new name may not be made yet, the mkdir having failed on the mount)
+    let dev = parent.ancestors().map(|a| if a.as_os_str().is_empty() { Path::new(".") } else { a }).find_map(|a| fs::metadata(a).ok().map(|_| dir_key(a).1)).unwrap_or(0);
+    let mut cur = parent.to_path_buf();
+    while let (Some(up), Some(name)) = (cur.parent().map(Path::to_path_buf), cur.file_name().map(std::ffi::OsStr::to_os_string)) {
+        let listed = if up.as_os_str().is_empty() { PathBuf::from(".") } else { up.clone() };
+        if dir_key(&listed).1 != dev {
+            break;
+        }
+        if let Some(other) = spellings_in(&up, &name)?.first() {
+            return Ok(Some(up.join(other)));
+        }
+        cur = up;
+    }
+    Ok(None)
+}
+
 /// Where the folder has no rename that never replaces (an rclone mount over a Samba server): **another spelling of a new name is taken**. The
 /// server ignores letter case, so creating `plan.md` next to `Plan.md` is writing into the file `Plan.md`, and the mount shows two names and no
-/// conflict (measured: the other note was replaced or emptied in 20 of 20 saves, #1425). `AlreadyExists`, with the name that is there. The
+/// conflict (measured: the other note was replaced or emptied in 20 of 20 saves, #1425). `AlreadyExists`, with the name that is there, and the same
+/// for a folder above the name that has another spelling ([`folder_twin`]). The
 /// listing is the mount's own (rclone keeps a folder listing for `--dir-cache-time`): a name another device made a moment ago may not be in it.
 #[cfg(unix)]
 fn refuse_other_spelling(path: &Path) -> io::Result<()> {
+    if let Some(folder) = folder_twin(path)? {
+        return Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, format!("the folder “{}” is there, and this file system takes it for the folder this name is in", folder.display()))));
+    }
     match other_spellings(path)?.first() {
         Some(other) => Err(named(path, io::Error::new(io::ErrorKind::AlreadyExists, format!("“{}” is there, and this file system takes it for the same name", other.to_string_lossy())))),
         None => Ok(()),
@@ -660,6 +693,11 @@ fn refuse_other_spelling(path: &Path) -> io::Result<()> {
 /// file is a name that is taken (`AlreadyExists`). `None` when there is no other spelling.
 #[cfg(unix)]
 fn case_twin_move(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    match folder_twin(to) {
+        Ok(None) => {}
+        Ok(Some(folder)) => return Some(Err(named(to, io::Error::new(io::ErrorKind::AlreadyExists, format!("the folder “{}” is there, and this file system takes it for the folder this name is in", folder.display()))))),
+        Err(e) => return Some(Err(e)),
+    }
     let twins = match other_spellings(to) {
         Ok(t) if t.is_empty() => return None,
         Ok(t) => t,
