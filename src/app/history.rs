@@ -159,6 +159,9 @@ pub struct HistoryState {
     /// Tests: history runs in a window built without persistence.
     #[cfg(test)]
     pub(crate) on: bool,
+    /// Tests: each file whose first version was kept, and whether the tree lock was held by the caller at that moment (SYNC-013, EDIT-315).
+    #[cfg(test)]
+    pub(crate) kept_under_lock: Vec<(PathBuf, bool)>,
 }
 
 impl HistoryState {
@@ -759,6 +762,11 @@ impl ShaleApp {
     pub(crate) fn history_keep_original(&mut self, rel: &Path) {
         if !self.history_active() {
             return;
+        }
+        #[cfg(test)]
+        {
+            let held_by_the_caller = self.sync.tree.try_hold().is_none();
+            self.history.kept_under_lock.push((rel.to_path_buf(), held_by_the_caller));
         }
         let Some((git, root, hist, opts)) = self.history_job_data() else { return };
         let result = history::locate(&git, &root, &hist).and_then(|repo| history::snapshot_held(&repo, &opts, &Request::new(Reason::Save, vec![rel.to_path_buf()])));

@@ -73,7 +73,7 @@ impl TextTab {
 }
 
 /// What the status line or the bar above the text asked for.
-enum Act {
+pub(crate) enum Act {
     /// read the file in this set, and remember the choice for the file
     Reopen(Option<Charset>),
     SaveUtf8,
@@ -383,7 +383,7 @@ impl crate::app::ShaleApp {
     }
 
     /// Do what the status line or the bar asked for the text file `rel` (EDIT-315).
-    fn text_act(&mut self, rel: &Path, abs: &Path, act: Act) {
+    pub(crate) fn text_act(&mut self, rel: &Path, abs: &Path, act: Act) {
         match act {
             Act::Reopen(set) => {
                 self.remember_charset(rel, set);
@@ -396,7 +396,11 @@ impl crate::app::ShaleApp {
                 if let Some(doc) = tab.doc.as_mut() {
                     doc.use_utf8();
                 }
-                self.save_text(rel);
+                // written like the autosave writes: not while a sync has the files (SYNC-013); the buffer is dirty, so the autosave saves it when it is free
+                let tree = self.sync.tree.clone();
+                if let Some(_held) = tree.try_hold() {
+                    self.save_text(rel);
+                }
             }
             Act::Convert(end) => {
                 if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()) {

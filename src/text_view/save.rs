@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 impl ShaleApp {
     /// Save the buffer of the text file `rel` now: the bytes the person typed through the vault's safe write. A file changed by
     /// another program is a conflict as for a note: the buffer is saved as a copy and takes the other version; a failure keeps
-    /// the buffer dirty and is shown once. After a `.bib` the bibliography is read again (its modified time moved, JOB-039).
+    /// the buffer dirty and is shown once. After a `.bib` the bibliography is read again (its modified time moved, JOB-039). **The caller holds the tree
+    /// lock** (SYNC-013): the save writes the file and, the first time, a snapshot of the original is made under it (`history_keep_original`); the lock is
+    /// not re-entrant, so it is not taken here. `flush_all` and the autosave hold it; Save as UTF-8 takes it if it is free.
     pub fn save_text(&mut self, rel: &Path) {
         // the first write of a file: what is on disk now is its first version, kept before it is written over (EDIT-315, SYNC-034)
         if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()).filter(|d| d.dirty && !d.original_kept) {
