@@ -144,9 +144,7 @@ fn name_taken(dir: &Path, name: &str) -> bool {
 /// post), so a type that does not open at once gets the harmless suffix and the file is marked as downloaded
 /// (SEC-091). Returns the vault-relative path.
 pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> io::Result<PathBuf> {
-    let abs = root.join(dir);
-    crate::vault::write_path(root, &abs)?;
-    std::fs::create_dir_all(&abs)?;
+    let abs = files_folder(root, dir)?;
     let portable = portable_of(name);
     if replace {
         // (what is there and differs went to the trash before the item began, `keep_before_replacing`, #1376)
@@ -156,7 +154,7 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
     }
     for _ in 0..10_000 {
         // two names that differ in case are one file on Windows and macOS: they are numbered here on every system, so a vault gives the same names everywhere
-        let free = crate::vault_check::free_name(&portable, false, |n| name_taken(&abs, n));
+        let free = layout::free_name_with(&portable, false, |n| name_taken(&abs, n));
         match crate::fsutil::create_new(&abs.join(&free), data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => {
@@ -167,6 +165,19 @@ pub fn save(root: &Path, dir: &Path, name: &str, data: &[u8], replace: bool) -> 
         }
     }
     Err(io::Error::other("no free name for the file"))
+}
+
+/// The numbering of the vault for a name that is taken by a rule of the caller (`save_again`).
+pub(super) fn free_name_with(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    layout::free_name_with(name, false, taken)
+}
+
+/// The folder `dir` (vault-relative) of an item's files, made when needed: its path is checked first, never through a link (SEC-047).
+pub(super) fn files_folder(root: &Path, dir: &Path) -> io::Result<PathBuf> {
+    let abs = root.join(dir);
+    crate::vault::write_path(root, &abs)?;
+    std::fs::create_dir_all(&abs)?;
+    Ok(abs)
 }
 
 /// The name a file called `name` is saved under (ADDON-013, DATA-013).

@@ -325,6 +325,24 @@ pub fn merge(layout: &NoteLayout, proposal: &LayoutProposal, existing: Option<&E
     if replace {
         return Merged { text: ends(format!("---\n{front}{persons}---\n{body}")), copy: false, blocks: 0 };
     }
+    let done = Done { front: &front, persons: &persons, body: &body, stored: &stored, decisions: &decisions, written: &written, made };
+    finish(layout, existing, &done, &ends)
+}
+
+/// What [`merge`] has made of a note when only its check line and its legacy fingerprint are left to do.
+struct Done<'a> {
+    front: &'a str,
+    persons: &'a str,
+    body: &'a str,
+    stored: &'a [crate::own::line::Entry],
+    decisions: &'a [(String, Decision)],
+    written: &'a [String],
+    made: u32,
+}
+
+/// The finished note with its check line last and its legacy fingerprint (OWN-003, OWN-009, OWN-015, OWN-017).
+fn finish(layout: &NoteLayout, existing: Option<&Existing>, done: &Done, ends: &dyn Fn(String) -> String) -> Merged {
+    let Done { front, persons, body, stored, decisions, written, made } = *done;
     // the owned text of the finished note, without the blocks, for the legacy fingerprint (OWN-015)
     let draft = |hash: &str| match layout.hash() {
         Some(k) => format!("---\n{front}{k}: {hash}\n{persons}---\n{body}"),

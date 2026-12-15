@@ -359,11 +359,14 @@ mod tests {
         }
         sync_room(&mut v, &room(&entry, 0), &events).unwrap();
         let t = text(&v, &note);
-        assert!(t.contains("*Message deleted*") && !t.contains("Standup") && t.contains("changed"), "{t}");
-        // no copy of the note holds the deleted text, and the deletion was queued for the history like any other
+        // (the state of the message was unknown: its whole text is the person's version and stays in a block below the tombstone, OWN-016; outside a block it is gone)
+        let (outside, blocks) = crate::own::blocks::extract(&t, &super::owned::is_part_start);
+        assert!(t.contains("*Message deleted*") && !outside.contains("Standup") && t.contains("changed"), "{t}");
+        assert!(blocks.iter().any(|b| b.inner.contains("Standup")), "{t}");
+        // no copy of the note holds the deleted text outside a block, and the deletion was queued for the history like any other
         for f in std::fs::read_dir(v.root.join(&note).parent().unwrap()).unwrap().flatten() {
-            let body = std::fs::read_to_string(f.path()).unwrap_or_default();
-            assert!(!body.contains("Standup"), "{}: {body}", f.path().display());
+            let body = crate::fsutil::read_to_string(f.path()).unwrap_or_default();
+            assert!(!crate::own::blocks::extract(&body, &super::owned::is_part_start).0.contains("Standup"), "{}: {body}", f.path().display());
         }
         assert!(crate::git::purge::pending(&v.purge_store().unwrap()).iter().any(|r| r.event_id == events[0].event_id));
     }

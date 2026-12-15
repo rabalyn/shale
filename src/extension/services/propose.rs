@@ -837,7 +837,7 @@ mod tests {
         assert_eq!((change, conflicts, skipped), (Change::New, 0, 0));
         assert_eq!(rel(path), "addons/Zammad/2026/10/20264711 Printer.md");
         let text = std::fs::read_to_string(dir.join(path)).unwrap();
-        assert!(text.starts_with("---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: 4711\nnumber: \"20264711\"\n") && text.contains("zammad-hash: ") && text.ends_with("## My notes\n"), "{text}");
+        assert!(text.starts_with("---\ntype: zammad-ticket\nzammad-account: Work\nzammad-id: 4711\nnumber: \"20264711\"\n") && text.contains("zammad-hash: ") && crate::own::line::without_line(&text).ends_with("## My notes\n"), "{text}");
         drop(h);
     }
 
@@ -1145,7 +1145,7 @@ mod tests {
         assert!(
             contact.starts_with("---\ntype: zammad-contact\nzammad-account: Work\nzammad-user-id: 7\nname: Julia Agent\nemails: [julia@acme.example]\nzammad-updated-at: ")
                 && !contact.contains("zammad-hash")
-                && contact.ends_with("# Julia Agent\n\n## My notes\n"),
+                && crate::own::line::without_line(&contact).ends_with("# Julia Agent\n\n## My notes\n"),
             "{contact}"
         );
         // checked by the layout of its family: a contact's keys are no ticket's, and a ticket's no contact's

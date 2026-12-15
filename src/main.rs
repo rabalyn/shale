@@ -163,7 +163,6 @@ mod heading_levels;
 mod heading_levels_ui_tests;
 mod heading_list;
 mod history;
-mod host_rewrite;
 mod html_markdown;
 mod http_curl;
 mod http_redirect;

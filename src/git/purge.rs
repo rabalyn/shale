@@ -109,7 +109,7 @@ pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, Strin
                 for (i, r) in reds.iter().enumerate() {
                     // without the time of the answer there is no draft: only the values of the answers go
                     if let (Some(anchor), true, true) = (&r.blocks_of, r.answered > 0 && at <= r.answered, r.note_paths().any(|p| p == path)) {
-                        drafts.entry(i).or_default().extend(crate::chat::archive::owned::block_values(&text, anchor));
+                        drafts.entry(i).or_default().extend(crate::note_rules::block_values(&text, anchor));
                     }
                 }
             }
@@ -120,7 +120,7 @@ pub fn complete(repo: &Repo, reds: &[Redaction]) -> Result<Vec<Redaction>, Strin
         .map(|(i, r)| {
             let mut r = r.clone();
             if let Some(anchor) = r.blocks_of.clone() {
-                let held = crate::chat::archive::owned::held_values(&repo.vault, &r.note, &r.also, &anchor)?;
+                let held = crate::note_rules::held_values(&repo.vault, &r.note, &r.also, &anchor)?;
                 let mut all: BTreeSet<String> = drafts.remove(&i).unwrap_or_default().into_iter().filter(|v| !held.contains(v)).collect();
                 all.extend(r.blocks.iter().cloned());
                 r.blocks = all.into_iter().collect();
@@ -240,14 +240,14 @@ fn read_queue_to_write(dir: &Path) -> io::Result<Queue> {
         Ok(q) => Ok(q),
         Err(_) => {
             let aside = (1..).map(|n| dir.join(format!("pending.json.damaged-{n}"))).find(|p| std::fs::symlink_metadata(p).is_err()).expect("a free name");
-            std::fs::rename(&file, &aside)?;
+            crate::fsutil::rename_noreplace(&file, &aside)?;
             Ok(Queue::default())
         }
     }
 }
 
 fn write_queue(dir: &Path, q: &Queue) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    crate::fsutil::ensure_private_dir(dir)?;
     let bytes = serde_json::to_vec_pretty(q).map_err(io::Error::other)?;
     crate::fsutil::write_atomic(&dir.join("pending.json"), &bytes)
 }
@@ -486,7 +486,7 @@ fn scan(repo: &Repo, t: &Targets, tips: &[String]) -> Result<Scan, String> {
                 continue;
             }
             let Some(Ok(text)) = blobs.get(blob).map(|b| String::from_utf8(b.clone())) else { continue };
-            if t.notes[path].iter().filter(|r| r.blocks_of.is_some()).any(|r| crate::chat::archive::owned::history_unclear(&text, r.blocks_of.as_deref().unwrap_or_default(), &r.blocks)) {
+            if t.notes[path].iter().filter(|r| r.blocks_of.is_some()).any(|r| crate::note_rules::blocks_unclear(&text, r.blocks_of.as_deref().unwrap_or_default(), &r.blocks)) {
                 unclear.entry(path.clone()).or_default().insert(blob.clone());
             }
             let mut now = text.clone();
@@ -513,7 +513,7 @@ fn redact_note(text: &str, r: &Redaction) -> Option<String> {
         }
     }
     if let Some(anchor) = &r.blocks_of {
-        if let Some(next) = crate::chat::archive::owned::redact_history(&now, anchor, &r.blocks) {
+        if let Some(next) = crate::note_rules::redact_blocks(&now, anchor, &r.blocks) {
             now = next;
         }
     }

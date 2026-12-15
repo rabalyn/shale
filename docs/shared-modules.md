@@ -102,6 +102,7 @@ base and shared, never another feature.
 - `git` the core git service: runs the system `git` with argument lists (never a shell), confined, with file history, ignore rules, the personal-data guard, LFS, credentials, trust, install and the history purge; use it for any git call (the remote sync cycle is `gitsync`).
 - `instance` one Shale per user: a second start hands its folder or file to the running one over a user-only socket; use it for single-instance and the command line to the running app.
 - `opener` opens things with another program (browser, mail program, viewer) after checking them; the only place that starts `xdg-open`, `open` or `ShellExecuteW`.
+- `own` the rule for the person's own text in a note that Shale or an add-on keeps up to date (OWN-001 to OWN-028): the check line, the blocks, the three-way update of a part, the rebase after a rewrite by the host, the merge of two versions, the note kinds that the host reads (`kinds`) and the note for an export (`output`). Pure: text in, text out.
 - `autostart` adds or removes the entry that starts Shale at login (XDG, LaunchAgent, Windows); the system entry is the truth.
 - `console` attaches the Windows release build to the console of its parent, for command-line output.
 - `env_lock` the machine-wide lock of the podman test stacks; every ignored env test calls `hold` first.

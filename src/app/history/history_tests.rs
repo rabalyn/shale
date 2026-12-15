@@ -645,7 +645,8 @@ fn addon_012_a_re_import_keeps_the_text_it_replaces_in_the_history() {
     run(&mut t);
     // the note is the import's again, and the text it had is in the history
     let now = crate::fsutil::read_to_string(t.vault.join(&rel)).unwrap();
-    assert!(!now.contains("my own words"), "{now}");
+    // (the person's words stay in a block below the import's text, OWN-009; the text that was replaced is a version of the note too)
+    assert!(now.contains(&format!("{}\nmy own words\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE)), "{now}");
     let mut kept = false;
     for v in t.versions(&name) {
         t.app.history_view_version(&v);

@@ -499,7 +499,10 @@ mod tests {
         );
         let new = Msg { name: "Ada".into(), user: "@ada:x".into(), stamp: "2026-11-20 14:05".into(), body: "first, edited".into(), ..ma.clone() };
         let changed = replace_message(&old, &new).unwrap();
-        assert_eq!(changed, old.replace("first\n", "first, edited\n"), "only the message changed, in the first version's layout");
+        // (the note has its check line from the first change on, OWN-017: without it only the message changed, in the first version's layout)
+        let taken = crate::own::line::take(&changed, &|_| false);
+        assert!(matches!(taken.state, crate::own::line::State::Entries(_)), "{changed}");
+        assert_eq!(taken.text.trim_end(), old.replace("first\n", "first, edited\n").trim_end(), "only the message changed, in the first version's layout");
         assert!(!is_daily(&old));
         // the state of its messages is unknown: the note is copied whole before a text that differs is written, and not when it is the same (OWN-017)
         let (done, copy) = replace_message_owned(&old, &new).unwrap();

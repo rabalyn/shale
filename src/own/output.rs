@@ -6,7 +6,7 @@ use super::line::{is_cut, is_shaped, unglue};
 /// to the check line; **blocks are not paired by it** (see [`pairs`]).
 pub fn export_start(l: &str) -> bool {
     let h = l.trim_start_matches('#');
-    (l.starts_with('#') && l.len() - h.len() <= 6 && h.starts_with(' ')) || crate::chat::archive::render::anchor_of_line(l).is_some()
+    (l.starts_with('#') && l.len() - h.len() <= 6 && h.starts_with(' ')) || super::canon::anchor_of_line(l).is_some()
 }
 
 /// What is after `<!--` of a marker-shaped line, case and spaces ignored: `mine -->`, `/mine -->`. None when the line is no marker of a block (the check line, another

@@ -84,6 +84,11 @@ pub fn free_name(dir: &Path, name: &str, is_dir: bool) -> String {
     crate::vault_check::free_name(name, is_dir, |n| dir.join(n).exists())
 }
 
+/// [`free_name`] for a name taken by another rule than "the file exists" (a name used in this run, a name that differs only in case): the one numbering of the vault.
+pub fn free_name_with(name: &str, is_dir: bool, taken: impl Fn(&str) -> bool) -> String {
+    crate::vault_check::free_name(name, is_dir, taken)
+}
+
 /// The longest path Windows takes without the `\\?\` prefix, its terminating NUL included.
 pub const WINDOWS_PATH_LIMIT: usize = 260;
 

@@ -130,7 +130,9 @@ my edit
     assert_eq!(notes, vec![moved.clone()]);
     assert_eq!(touched, vec![moved.clone()], "the caller reloads an open buffer of it");
     let text = std::fs::read_to_string(v.abs(&moved)).unwrap();
-    assert!(text.starts_with("---\ntype: email\n") && !text.contains("my edit"), "{text}");
+    // (what the person wrote stays in a block below the import's text, OWN-009, OWN-028 / ADR-0080: the import does not overwrite it)
+    let block = format!("{}\nmy edit\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE);
+    assert!(text.starts_with("---\ntype: email\n") && text.contains(&block) && !text.replacen(&block, "", 1).contains("my edit"), "{text}");
     let all = files_below(&v.root.join("addons/Mail"));
     assert_eq!(all.iter().filter(|f| f.ends_with(".md")).count(), 1, "no second note: {all:?}");
     // the files of the first import were replaced, not numbered
@@ -169,7 +171,10 @@ fn data_017_a_re_import_keeps_the_edited_note_and_attachment_in_the_trash_before
     // the line that undoes the fix: remove the `keep_replaced_note` call of `import` and the copy of `addon::save`
     assert_eq!(std::fs::read_to_string(v.abs(&day.join(&note))).unwrap(), edited, "the edited note is in the trash");
     assert_eq!(std::fs::read(v.abs(&day.join(&attachment))).unwrap(), b"annotated by the person", "the annotated file is in the trash");
-    assert!(!std::fs::read_to_string(v.abs(&note)).unwrap().contains("my edit"), "and the import replaced them");
+    // (the import's text is the note's, and the person's line stays below it in a block, OWN-009 / ADR-0080: the copy in the trash is a second safeguard)
+    let now = std::fs::read_to_string(v.abs(&note)).unwrap();
+    let block = format!("{}\nmy edit\n{}", crate::own::blocks::OPEN, crate::own::blocks::CLOSE);
+    assert!(now.contains(&block) && !now.replacen(&block, "", 1).contains("my edit"), "and the import replaced them: {now}");
     assert_ne!(std::fs::read(v.abs(&attachment)).unwrap(), b"annotated by the person");
     // an import that writes the same files again keeps no second copy of them: nothing of them was edited since
     let copies = |v: &Vault| files_below(&v.root.join(crate::vault::TRASH_DIR)).into_iter().filter(|f| f.ends_with("Grundriß EG.pdf")).count();

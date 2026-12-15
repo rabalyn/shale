@@ -67,7 +67,7 @@ fn file(dir: &Path) -> PathBuf {
 }
 
 /// What is remembered. A file that is not there is nothing remembered; one that cannot be read is an **error**, and nothing is written over it; one that is damaged is set
-/// aside as `questions.json.damaged-N` first (what it held may be a `deleted` that the history is still to be cleaned of), and the list starts new ([`damaged`] says so).
+/// aside as `questions.json.broken-…` first (what it held may be a `deleted` that the history is still to be cleaned of), and the list starts new ([`damaged`] says so).
 pub fn read(dir: &Path) -> io::Result<Vec<Record>> {
     let bytes = match crate::fsutil::read(file(dir)) {
         Ok(b) => b,
@@ -77,8 +77,8 @@ pub fn read(dir: &Path) -> io::Result<Vec<Record>> {
     match serde_json::from_slice::<File>(&bytes) {
         Ok(f) => Ok(f.records),
         Err(_) => {
-            let aside = (1..).map(|n| dir.join(format!("questions.json.damaged-{n}"))).find(|p| !p.exists()).expect("a free name");
-            std::fs::rename(file(dir), aside)?;
+            // (kept beside itself under a name that is free, with what it held)
+            crate::fsutil::set_aside(&file(dir))?;
             Ok(vec![])
         }
     }
@@ -86,11 +86,12 @@ pub fn read(dir: &Path) -> io::Result<Vec<Record>> {
 
 /// The files that hold what was set aside because it was damaged: the person is told, once.
 pub fn damaged(dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("questions.json.damaged-"))).collect()
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("questions.json.broken-"))).collect()
 }
 
 fn write(dir: &Path, records: Vec<Record>) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    // (the device-local folder of the purge queue, outside the vault)
+    crate::fsutil::ensure_private_dir(dir)?;
     let bytes = serde_json::to_vec_pretty(&File { records }).map_err(io::Error::other)?;
     crate::fsutil::write_atomic(&file(dir), &bytes)
 }
@@ -175,6 +176,11 @@ fn archive_notes(io: &dyn NoteIo) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// Whether the note is a conflict copy of another note: a record is never moved to a copy (the note that was moved is found by the block id among the notes that are no copies).
+fn is_copy(note: &Path) -> bool {
+    note.file_name().is_some_and(|n| crate::conflict::original_of(&n.to_string_lossy()).is_some())
+}
+
 /// The note that a conflict copy is a copy of (the same folder, the name the copy was made from), when it is one.
 fn original_of(copy: &Path) -> Option<PathBuf> {
     let name = copy.file_name()?.to_string_lossy().into_owned();
@@ -207,7 +213,7 @@ pub fn reconcile(dir: &Path, records: &[Record], asked: &[Question]) -> io::Resu
         let mut r = r.clone();
         if asked.iter().any(|q| q.anchor == r.anchor && crate::vault::rel_to_string(&q.note) == r.note) {
             out.push(r);
-        } else if let Some(q) = asked.iter().find(|q| q.anchor == r.anchor) {
+        } else if let Some(q) = asked.iter().find(|q| q.anchor == r.anchor && !is_copy(&q.note)) {
             r.note = crate::vault::rel_to_string(&q.note);
             out.push(r);
         } else if r.deleted || r.deleting {
@@ -632,7 +638,9 @@ mod tests {
                 edits: Default::default(),
             };
             if step == "queue" {
-                std::fs::create_dir_all(dir.join("pending.json")).unwrap();
+                // (the queue of the deletion of the message itself is there already: a folder takes its place, so that the queue cannot be written)
+                std::fs::remove_file(dir.join("pending.json")).unwrap();
+                std::fs::create_dir(dir.join("pending.json")).unwrap();
             }
             let first = delete(&mut io, &dir, &q, 1);
             assert!(first.is_err(), "{step}: the failure is told");

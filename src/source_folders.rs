@@ -125,7 +125,7 @@ pub fn unlinked_folders(vdata: &VaultData, config: &Config) -> Vec<std::path::Pa
 
 /// The front-matter key that marks a note made by the Import dialog from a mail or an event (IMP-076);
 /// its value is the day of the import.
-pub const IMPORTED_KEY: &str = "imported";
+pub const IMPORTED_KEY: &str = crate::own::kinds::IMPORTED_KEY;
 
 /// Whether a note's text is an imported note, that is source data like the notes of a source folder
 /// (NAV-076): it has the property [`IMPORTED_KEY`] with a value. Older notes get no special handling

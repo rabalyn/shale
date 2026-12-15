@@ -259,6 +259,29 @@ pub fn merge_lines(base: &str, ours: &str, theirs: &str) -> Option<String> {
     Some(render(&merge_entries(&read(base)?, &read(ours)?, &read(theirs)?)))
 }
 
+/// For the tests of the notes that an add-on writes: the text without its check line and the blank line it stands behind, as the note was before it had a line.
+#[cfg(test)]
+pub fn without_line(text: &str) -> String {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if let Some(i) = lines.iter().rposition(|l| is_shaped(l)) {
+        lines.remove(i);
+        if i > 0 && lines[i - 1].is_empty() {
+            lines.remove(i - 1);
+        }
+    }
+    lines.join("\n")
+}
+
+/// For the tests: what a person typing at the end of a note (above its check line, as the window shows it) leaves: `add` follows the text and the line stays last.
+#[cfg(test)]
+pub fn typed_at_end(text: &str, add: &str) -> String {
+    let taken = take(text, &|l| l.starts_with("## "));
+    match taken.state {
+        State::Entries(e) => attach(&format!("{}\n{add}", taken.text.trim_end()), &e),
+        _ => format!("{text}{add}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
