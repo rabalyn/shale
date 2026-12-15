@@ -92,6 +92,16 @@ pub fn write_atomic_follow(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_atomic_with(path, Perms::Normal, true, |f| f.write_all(bytes))
 }
 
+/// A file that is marked read-only (Windows: the attribute; Linux and macOS: no write bit at all) is not replaced, on any system the same
+/// (DATA-019, #1398): a rename over it would drop the mark without a word on Linux and macOS and fail on Windows. The person has marked
+/// it so on purpose; the error says what to do, so the window can show it.
+fn refuse_read_only(path: &Path, existing: Option<&fs::Permissions>) -> io::Result<()> {
+    match existing {
+        Some(p) if p.readonly() => Err(named(path, io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only; Shale does not replace it. Remove the read-only mark first, or save under another name"))),
+        _ => Ok(()),
+    }
+}
+
 /// An error naming `path` when it is a link (a symbolic link, on Windows also a junction).
 fn refuse_link_at(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
@@ -843,6 +853,7 @@ fn write_atomic_with(path: &Path, perms: Perms, follow_link: bool, fill: impl Fn
         Ok(m) => Some(m.permissions()),
         Err(_) => None,
     };
+    refuse_read_only(path, existing.as_ref())?;
     let (mut guard, tmp) = write_temp(&target, perms, existing.as_ref(), existing.as_ref().map(|_| target.as_path()), true, fill)?;
     rename_replace(&tmp, &target).map_err(|e| named(path, e))?;
     guard.disarm();
@@ -901,6 +912,7 @@ pub fn replace_if_unchanged_in(root: &Path, path: &Path, expected: Option<&[u8]>
         Ok(m) => Some(m.permissions()),
         Err(_) => None,
     };
+    refuse_read_only(path, existing.as_ref())?;
     let (mut guard, tmp) = write_temp(path, Perms::Normal, existing.as_ref(), existing.as_ref().map(|_| path), true, |f| f.write_all(bytes))?;
     let dir = path.parent().unwrap_or(Path::new(""));
     let Some(want) = expected else {
@@ -1208,9 +1220,17 @@ mod tests {
         let q = d.join("ro.md");
         fs::write(&q, "old").unwrap();
         fs::set_permissions(&q, fs::Permissions::from_mode(0o444)).unwrap();
-        write_atomic(&q, b"new").unwrap();
+        // a read-only file is refused, whoever asks (DATA-019); the other modes are kept
+        let e = write_atomic(&q, b"new").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+        assert!(e.to_string().contains("read-only") && e.to_string().contains("ro.md"), "{e}");
         assert_eq!(fs::metadata(&q).unwrap().permissions().mode() & 0o777, 0o444);
-        assert_eq!(fs::read(&q).unwrap(), b"new");
+        assert_eq!(fs::read(&q).unwrap(), b"old");
+        let w = d.join("rw.md");
+        fs::write(&w, "old").unwrap();
+        fs::set_permissions(&w, fs::Permissions::from_mode(0o640)).unwrap();
+        write_atomic(&w, b"new").unwrap();
+        assert_eq!(fs::metadata(&w).unwrap().permissions().mode() & 0o777, 0o640);
         // a new file: like fs::write (0666 minus the umask), so never executable
         let n = d.join("new.md");
         write_atomic(&n, b"x").unwrap();

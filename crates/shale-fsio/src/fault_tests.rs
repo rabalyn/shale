@@ -494,3 +494,39 @@ fn data_018_the_extended_attributes_of_the_old_file_go_to_the_new_one_and_a_fail
     assert_eq!(replace_if_unchanged_in(&d, &p, Some(OLD), NEW).unwrap(), Replaced::Done);
     assert_eq!(get_xattr(&p, "user.shale.test").as_deref(), Some(&b"again"[..]));
 }
+
+// spec: DATA-019, DATA-016
+#[test]
+fn data_019_a_read_only_file_is_refused_by_every_function_that_replaces_and_nothing_is_made() {
+    let d = quiet_dir("readonly");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let mut perms = fs::metadata(&p).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&p, perms).unwrap();
+    for (what, r) in [
+        ("write_atomic", write_atomic(&p, NEW)),
+        ("write_atomic_follow", write_atomic_follow(&p, NEW)),
+        ("write_atomic_in", write_atomic_in(&d, &p, NEW)),
+        ("replace_if_unchanged_in", replace_if_unchanged_in(&d, &p, Some(OLD), NEW).map(|_| ())),
+    ] {
+        let e = r.unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{what}: {e}");
+        assert!(e.to_string().contains("read-only"), "{what}: {e}");
+    }
+    assert_eq!(fs::read(&p).unwrap(), OLD);
+    assert_eq!(names(&d), vec![TARGET]);
+    // the person removes the mark: the save works
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    #[cfg(not(unix))]
+    {
+        let mut perms = fs::metadata(&p).unwrap().permissions();
+        perms.set_readonly(false);
+        fs::set_permissions(&p, perms).unwrap();
+    }
+    write_atomic(&p, NEW).unwrap();
+}
