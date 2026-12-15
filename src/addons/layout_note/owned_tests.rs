@@ -135,6 +135,24 @@ fn own_010_an_edited_field_keeps_the_persons_value_in_a_yaml_block_below_the_fro
     assert_eq!((again.text.as_str(), again.blocks), (m.text.as_str(), 0));
 }
 
+// spec: OWN-010
+#[test]
+fn own_010_a_key_the_source_names_with_nothing_to_say_keeps_the_persons_value_in_a_block() {
+    let first = go(&ticket("Printer", &[("11", "a")]), None).text;
+    let mut p = ticket("Printer", &[("11", "a")]);
+    p.keys.iter_mut().find(|k| k.key == "state").unwrap().value = KeyValue::Text(String::new());
+    let has_state = |t: &str| t.split("\n---\n").next().unwrap_or("").lines().any(|l| l.starts_with("state:"));
+    // a value that Shale wrote is left out as before
+    let plain = go(&p, Some(&first));
+    assert!(!has_state(&plain.text) && plain.blocks == 0 && !plain.copy, "{}", plain.text);
+    // one that the person edited is theirs: it goes into a block below the front matter
+    let edited = first.replace("\nstate: open\n", "\nstate: MINE\n");
+    let m = go(&p, Some(&edited));
+    assert!(!has_state(&m.text) && m.blocks == 1 && m.text.contains("```yaml\nstate: MINE\n```"), "{}", m.text);
+    // and a second run adds none
+    assert_eq!(go(&p, Some(&m.text)).blocks, 0);
+}
+
 // spec: OWN-009, OWN-011
 #[test]
 fn own_011_a_block_stays_below_its_section_when_a_section_is_added_and_the_title_has_its_own_block() {

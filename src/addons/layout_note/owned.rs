@@ -160,14 +160,38 @@ pub fn field_verdicts(layout: &NoteLayout, front: &str, e: Option<&Existing>, st
         };
         out.push((key, d, block));
     }
+    // a key the proposal names with nothing to say is left out of the note (ZAM-050): that is an update of the field too, to nothing; what the person made of it is
+    // theirs and goes into a block, and a value that Shale wrote is dropped as before
+    for key in named {
+        let (key, lines) = (key.to_string(), Vec::<String>::new());
+        if out.iter().any(|o| o.0 == key) || front_entries(front).iter().any(|f| f.0 == key) || !is_field(layout, &key) {
+            continue;
+        }
+        let Some(en) = e.front.iter().find(|x| x.key == key) else { continue };
+        let (new, cur_text) = (field_text(layout, &key, &lines), field_text(layout, &key, &en.lines));
+        let shown = en.lines.join("\n");
+        let there: Vec<String> = e.head_blocks.iter().filter_map(|b| field_block(b)).filter(|(k, _)| *k == key).map(|(_, v)| v).collect();
+        let cur = Current { body: &cur_text, shown: Some(&shown), heading: None, odd_heading: false };
+        let d = with_rules(layout, |rules| decide(get(stored, &field_part(&key)), &cur, &new, &there, rules));
+        let block = match &d {
+            Decision::Replace { block: Some(b), .. } => Some(format!("```yaml\n{b}\n```")),
+            _ => None,
+        };
+        out.push((key, d, block));
+    }
     out
 }
 
 /// `front` with the lines of these keys as the note has them.
 pub fn keep_lines(front: &str, keep: &[(String, Vec<String>)]) -> String {
     let mut out = String::new();
-    for (key, lines) in front_entries(front) {
-        let lines = keep.iter().find(|k| k.0 == key).map_or(&lines, |k| &k.1);
+    let present = front_entries(front);
+    for (key, lines) in &present {
+        let lines = keep.iter().find(|k| &k.0 == key).map_or(lines, |k| &k.1);
+        lines.iter().for_each(|l| out.push_str(&format!("{l}\n")));
+    }
+    // a key that the update left out and that stays (the source says nothing new about it): its lines come back at the end of the owned keys
+    for (_, lines) in keep.iter().filter(|k| !present.iter().any(|p| p.0 == k.0)) {
         lines.iter().for_each(|l| out.push_str(&format!("{l}\n")));
     }
     out
