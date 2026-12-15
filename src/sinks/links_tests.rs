@@ -101,3 +101,27 @@ fn xwiki_185_the_command_line_lists_the_links_that_would_be_plain_text_and_asks_
     assert_eq!(finder.plain_text_warnings(&vault, &both).len(), 1);
     assert_eq!(finder.chosen_keys(), ["Docs/A.md", "Docs/Open.md"]);
 }
+
+// spec: XWIKI-182
+#[test]
+fn xwiki_182_a_note_is_marked_only_when_the_made_text_is_the_note_plus_the_mark_and_in_no_other_case() {
+    use super::links::mark_check;
+    let ok = |t: &str| mark_check(t, "xwiki").unwrap_or_else(|e| panic!("{t:?}: {e}"));
+    assert!(ok("# A\n").starts_with("---\nxwiki: true\n---\n") && ok("# A\n").ends_with("# A\n"));
+    assert!(ok("---\ntags: [a]\n---\ntext\n").contains("tags: [a]"));
+    assert_eq!(ok("---\nxwiki: true\n---\nt\n"), "---\nxwiki: true\n---\nt\n", "marked already: no change");
+    assert!(ok("---\nxwiki: false\n---\nt\n").contains("xwiki: true"), "false is a value that can be changed by a person who ticks it (the finder says such a note cannot be ticked)");
+    for (text, why) in [
+        ("\u{feff}# A\n", "byte-order"),
+        ("---\nxwiki: true\n# never closed\n", "not closed"),
+        ("---\nxwiki: true\nxwiki: false\n---\nt\n", "twice"),
+        ("---\nXWiki: false\n---\nt\n", "not written as"),
+        ("---\nxwiki: maybe\n---\nt\n", "not written as"),
+        ("---\nxwiki:\n  - a\n---\nt\n", "not written as"),
+    ] {
+        let e = mark_check(text, "xwiki").expect_err(text);
+        assert!(e.contains(why), "{text:?}: {e}");
+    }
+    let crlf = mark_check("# A\r\nline\r\n", "xwiki");
+    assert!(crlf.as_ref().map_or_else(|e| e.contains("line ends"), |m| m.matches('\n').count() == m.matches("\r\n").count()), "{crlf:?}: a CRLF note is marked with CRLF or not at all");
+}

@@ -250,6 +250,17 @@ impl Window {
         true
     }
 
+    /// The page with the texts that were left out of the answer, asked for alone (EXT-320): it replaces the shown page only when it is the same page (same version, date and
+    /// hashes of both texts), and then it can be ticked; `false` when it is not, and the caller shows the page anew.
+    pub fn loaded(&mut self, page: ReviewPage) -> bool {
+        let Some(shown) = self.answer.as_mut().and_then(|a| a.pages.get_mut(&page.key)) else { return false };
+        let same = shown.remote == page.remote && shown.remote_text.sha256 == page.remote_text.sha256 && shown.new_text.sha256 == page.new_text.sha256 && shown.state == page.state;
+        if same {
+            *shown = page;
+        }
+        same
+    }
+
     /// Ticks or unticks a linked note that the window lists: a published or an unmarked one, never one that cannot be marked, at most [`MAX_TICKED`].
     pub fn tick(&mut self, key: &str, on: bool, src: &dyn LinkSource) -> Result<(), String> {
         if !on {

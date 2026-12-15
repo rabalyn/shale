@@ -164,20 +164,20 @@ fn files_of(host: &mut dyn Host, client: &mut Client, page: &Page, remote: Optio
             }
             Some(Here::Listed(v)) => {
                 let unchanged_ours = ours && stored.is_some_and(|s| s.attachment_versions.get(&a.name) == Some(v));
-                to_send |= !hash_same;
-                if unchanged_ours {
+                if unchanged_ours && hash_same {
                     continue;
                 }
                 to_send = true;
-                (FileChange::Replaced, v.clone())
+                (if unchanged_ours { FileChange::Changed } else { FileChange::Replaced }, v.clone())
             }
             Some(Here::Unlisted) => {
-                to_send |= !hash_same;
-                if ours {
+                if ours && hash_same {
+                    // there, and what was sent: nothing is sent; nothing to say
                     continue;
                 }
                 to_send = true;
-                (FileChange::Replaced, "present".to_string())
+                // the version is not told (a hidden page): whether somebody replaced it cannot be known
+                (if ours { FileChange::Unknown } else { FileChange::Replaced }, "present".to_string())
             }
         };
         files.push(ReviewFile { name: a.name.clone(), change, server, sent_sha256: a.content_sha256.clone() });

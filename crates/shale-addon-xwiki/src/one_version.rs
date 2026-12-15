@@ -163,10 +163,10 @@ fn colleagues_files(host: &mut dyn Host, client: &mut Client, job: &Job, files: 
     Ok(Check::Clear)
 }
 
-/// XWIKI-183: for a confirmed overwrite every file to send is compared with what the window showed. A file that is not there is fine when none was shown for it;
-/// one that is there must be the one that was shown (its version, or `present` for a file whose version a hidden page does not tell), or be Shale's own file in
-/// the version the state says (it is then no colleague's). The hash of what would be sent must be the shown one too. Anything else is a refusal: the page is
-/// `stale` and nothing is written. A file that could not be asked for never passes.
+/// XWIKI-183: for a confirmed overwrite **every file to send must have been shown**, and be as shown now: its version on the server (`present` for a file whose version a
+/// hidden page does not tell, which was shown as `unknown`), and the hash of what would be sent. A file that was not shown, one shown without the hash of what it sends, one that
+/// is not as shown and one that could not be asked for is a refusal: the page is `stale` and nothing is written. A file that does not need to be sent (Shale's own, unchanged on
+/// both sides) is not in the list and is not looked at.
 fn files_as_shown(host: &mut dyn Host, client: &mut Client, job: &Job, files: Option<&[RemoteAttachment]>, o: &SinkOverwrite) -> Result<Check, Error> {
     let names: Vec<&str> = job.files.iter().map(|a| a.name.as_str()).collect();
     let there = match client.attachments_named(host, &job.seen.page.page, files, &names) {
@@ -174,24 +174,20 @@ fn files_as_shown(host: &mut dyn Host, client: &mut Client, job: &Job, files: Op
         Err(e) if e.kind == Kind::Page => return Ok(Check::Refuse(format!("the files of the page could not be asked for ({})", e.message))),
         Err(e) => return Err(e),
     };
-    let stored = job.seen.stored.filter(|_| !job.create);
-    for (name, here) in there {
-        let shown = o.files.iter().find(|f| f.name == name);
-        let file = job.files.iter().find(|a| a.name == name);
-        if let (Some(f), Some(a)) = (shown, file) {
-            if !f.sent_sha256.is_empty() && f.sent_sha256 != a.content_sha256 {
-                return Ok(Check::Refuse(format!("the file {name} changed here since the window was drawn")));
-            }
-        }
-        let now = match &here {
+    for a in &job.files {
+        let name = &a.name;
+        let Some((_, here)) = there.iter().find(|(n, _)| n == name) else { return Ok(Check::Refuse(format!("the file {name} could not be asked for"))) };
+        let now = match here {
             Here::Gone => String::new(),
             Here::Listed(v) => v.clone(),
             Here::Unlisted => "present".to_string(),
             Here::Unclear(why) => return Ok(Check::Refuse(format!("the file {name} could not be asked for ({why})"))),
         };
-        let as_shown = shown.map(|f| f.server.as_str()) == Some(now.as_str()) || (shown.is_none() && now.is_empty());
-        let ours_unchanged = stored.is_some_and(|s| s.attachments.contains_key(&name) && (matches!(here, Here::Unlisted) || s.attachment_versions.get(&name) == Some(&now)));
-        if !(as_shown || ours_unchanged || (shown.is_some_and(|f| f.server.is_empty()) && now.is_empty())) {
+        let Some(shown) = o.files.iter().find(|f| f.name == *name) else { return Ok(Check::Refuse(format!("the file {name} was not shown in the window"))) };
+        if shown.sent_sha256.is_empty() || shown.sent_sha256 != a.content_sha256 {
+            return Ok(Check::Refuse(format!("the file {name} is not the one the window showed (its content here changed)")));
+        }
+        if shown.server != now {
             return Ok(Check::Refuse(format!("the file {name} is not as the window showed it (it is {})", if now.is_empty() { "gone".to_string() } else { format!("version {now}") })));
         }
     }

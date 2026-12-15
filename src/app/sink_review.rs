@@ -77,6 +77,10 @@ pub(crate) struct ReviewUi {
     diff: Option<DiffView>,
     memory: PathBuf,
     held: BTreeSet<(String, String)>,
+    /// the vault and the settings of the sink the window was made for: every step compares them with what is now (XWIKI-184), else the window closes and writes nothing
+    world: (PathBuf, String),
+    /// the page whose texts are being asked for alone (they were left out of the answer to keep it small, EXT-320)
+    loading: Option<String>,
 }
 
 /// What the person did in a frame.
@@ -85,6 +89,7 @@ enum Act {
     Overwrite(String, bool),
     Confirm(bool),
     Diff(String),
+    Load(String),
     Press,
     Cancel,
 }
@@ -101,6 +106,10 @@ impl ShaleApp {
             return self.start_sink_push(addon, sink, false, only, None);
         }
         let Ok((decl, _, _)) = self.addons_app.sink_target(addon, sink) else { return self.start_sink_push(addon, sink, false, only, None) };
+        // what is typed and not saved is written first, as a push does (XWIKI-184): the review and the comparison are made from the files
+        if let Err(why) = self.save_open_notes() {
+            return self.toast(why);
+        }
         let mine = settings::read(&self.vdata.settings, addon, sink);
         let Some(vault) = self.vault.as_ref() else { return };
         let Some(finder) = Finder::new(vault, &self.vdata.settings, &mine, &decl).map(Arc::new) else { return self.start_sink_push(addon, sink, false, only, None) };
@@ -111,7 +120,8 @@ impl ShaleApp {
         let held = confirmed::load(&memory);
         let offered = host_review::offered(&decl) && !full;
         let window = Window::new(Mode::BeforePush, roots, offered, held.clone());
-        self.sink_marks.review = Some(Box::new(ReviewUi { addon: addon.to_string(), decl, window, finder: Some(finder), full, stage: Stage::Asking, task: None, go: None, problem: None, diff: None, memory, held }));
+        let Some(world) = self.world_of(addon, sink) else { return };
+        self.sink_marks.review = Some(Box::new(ReviewUi { addon: addon.to_string(), decl, window, finder: Some(finder), full, stage: Stage::Asking, task: None, go: None, problem: None, diff: None, memory, held, world, loading: None }));
     }
 
     /// The window of a report's "Overwrite in the XWiki…" (XWIKI-179): only the pages the push refused, `keys`.
@@ -124,8 +134,26 @@ impl ShaleApp {
             return;
         }
         let window = Window::new(Mode::OverwriteOnly, keys, true, BTreeSet::new());
-        self.sink_marks.review =
-            Some(Box::new(ReviewUi { addon: addon.to_string(), decl, window, finder: None, full: false, stage: Stage::Asking, task: None, go: None, problem: None, diff: None, memory: PathBuf::new(), held: BTreeSet::new() }));
+        let Some(world) = self.world_of(addon, sink) else { return };
+        if let Err(why) = self.save_open_notes() {
+            return self.toast(why);
+        }
+        self.sink_marks.review = Some(Box::new(ReviewUi {
+            addon: addon.to_string(),
+            decl,
+            window,
+            finder: None,
+            full: false,
+            stage: Stage::Asking,
+            task: None,
+            go: None,
+            problem: None,
+            diff: None,
+            memory: PathBuf::new(),
+            held: BTreeSet::new(),
+            world,
+            loading: None,
+        }));
     }
 
     /// Every frame: the review, its answer, the window, the comparison and the start of the push.
@@ -143,11 +171,13 @@ impl ShaleApp {
             self.sink_marks.review = Some(ui);
             return;
         }
-        if stale.is_empty() {
+        if stale.is_empty() || self.world_of(&ui.addon, &ui.decl.id).as_ref() != Some(&ui.world) {
             return;
         }
-        let (mine, Some(vault)) = (settings::read(&self.vdata.settings, &ui.addon, &ui.decl.id), self.vault.as_ref()) else { return };
-        ui.finder = Finder::new(vault, &self.vdata.settings, &mine, &ui.decl).map(Arc::new);
+        if ui.window.mode() == Mode::BeforePush {
+            let (mine, Some(vault)) = (settings::read(&self.vdata.settings, &ui.addon, &ui.decl.id), self.vault.as_ref()) else { return };
+            ui.finder = Finder::new(vault, &self.vdata.settings, &mine, &ui.decl).map(Arc::new);
+        }
         ui.window.changed(stale);
         ui.stage = Stage::Shown;
         self.sink_marks.review = Some(ui);
@@ -156,6 +186,11 @@ impl ShaleApp {
     fn review_frame(&mut self, ctx: &egui::Context, ui: &mut ReviewUi) -> bool {
         if ui.stage == Stage::Pushing {
             return true;
+        }
+        if self.world_of(&ui.addon, &ui.decl.id).as_ref() != Some(&ui.world) {
+            // another vault, or the sink's address, home folder or rules changed since the window was made: what was confirmed was for another target (XWIKI-184)
+            self.toast("The vault or the settings of the sink changed while the window before publishing was open: nothing was written or sent".to_string());
+            return false;
         }
         let polled = poll(ui);
         let step = {
@@ -168,6 +203,16 @@ impl ShaleApp {
             Step::Keep => true,
             Step::Close => false,
             Step::Spawn(keys, mark, review) => {
+                if let Err(why) = self.save_open_notes() {
+                    ui.problem = Some(why.clone());
+                    if review {
+                        ui.window.review_failed(why);
+                    } else {
+                        ui.stage = Stage::Shown;
+                        ui.go = None;
+                    }
+                    return true;
+                }
                 self.spawn(ui, keys, mark, review);
                 ctx.request_repaint();
                 true
@@ -203,7 +248,7 @@ impl ShaleApp {
         let asked = keys.clone();
         let job = self.busy.spawn_cancellable(
             REVIEW.with(&key_of(&addon, &decl.id)),
-            "Looking at what the XWiki has…",
+            format!("Looking at what {} has…", decl.name),
             move |cancel| {
                 let vault = Vault::open(&root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
                 let property = decl.note_property.clone().unwrap_or_default();
@@ -239,48 +284,93 @@ impl ShaleApp {
         }
     }
 
-    /// Marks the ticked notes through the edit path, remembers the confirmed links and starts the push. `false` when the window is done (the push runs or a mark failed).
+    /// Marks the ticked notes through the edit path and starts the push with what was confirmed. `false` when the window is done (the push runs); `true` when it stays
+    /// (a note could not be written, the window says which, with the marks made so far named). The confirmed links are remembered only once the push has started.
     fn launch(&mut self, ui: &mut ReviewUi, go: Go) -> bool {
         let property = ui.decl.note_property.clone().unwrap_or_default();
-        if let Err(why) = self.mark_notes(&go.mark, &property) {
-            self.toast(format!("Nothing was sent: {why}"));
-            return false;
+        if let Err(why) = self.save_open_notes().and_then(|()| self.mark_notes(&go.mark, &property)) {
+            ui.problem = Some(format!("Nothing was sent: {why}"));
+            ui.window.changed(&[]);
+            ui.stage = Stage::Shown;
+            ui.go = None;
+            if let (Some(vault), Some(old)) = (self.vault.as_ref(), ui.finder.as_ref()) {
+                let mine = settings::read(&self.vdata.settings, &ui.addon, &ui.decl.id);
+                ui.finder = Finder::new(vault, &self.vdata.settings, &mine, &ui.decl).map(Arc::new).or_else(|| Some(old.clone()));
+            }
+            return true;
         }
-        if !ui.memory.as_os_str().is_empty() && !go.remember.is_empty() {
+        let mut only = if ui.full { None } else { Some(go.only.clone()) };
+        if let Some(only) = &mut only {
+            // the pages to overwrite are pushed whether or not they are among the notes that go (the window of a report has none that go)
+            only.extend(go.overwrite.iter().map(|o| o.key.clone()).filter(|k| !go.only.contains(k)));
+        }
+        let confirmation = Confirmed { overwrite: go.overwrite.clone(), expect: go.hashes.clone() };
+        self.start_sink_push(&ui.addon.clone(), &ui.decl.id.clone(), false, only, Some(confirmation));
+        let started = self.addons_app.sinks.pushing(&key_of(&ui.addon, &ui.decl.id)).is_some();
+        if started && !ui.memory.as_os_str().is_empty() && !go.remember.is_empty() {
             let still: BTreeSet<(String, String)> = go.plain_now.iter().cloned().collect();
             let kept = confirmed::after(&ui.held, &still, &go.remember);
             if let Err(e) = confirmed::save(&ui.memory, &kept) {
                 self.toast(format!("The confirmed links could not be remembered: {e}"));
             }
         }
-        let only = if ui.full { None } else { Some(go.only.clone()) };
-        let confirmation = Confirmed { overwrite: go.overwrite, expect: go.hashes };
-        self.start_sink_push(&ui.addon.clone(), &ui.decl.id.clone(), false, only, Some(confirmation));
-        let started = self.addons_app.sinks.pushing(&key_of(&ui.addon, &ui.decl.id)).is_some();
         ui.stage = Stage::Pushing;
         started
     }
 
-    /// Marks the notes `keys` one after the other (XWIKI-182): the first that cannot be marked **stops everything**, before anything is sent, and the words name it and say how many
-    /// marks before it stay (ordinary edits that can be undone).
+    /// The vault and the sink's settings as they are now, to compare with what a window was made for; none when there is no vault or the sink is gone.
+    fn world_of(&self, addon: &str, sink: &str) -> Option<(PathBuf, String)> {
+        let root = self.vault.as_ref()?.root.clone();
+        self.addons_app.sink_target(addon, sink).ok()?;
+        Some((root, serde_json::to_string(&settings::read(&self.vdata.settings, addon, sink)).ok()?))
+    }
+
+    /// Writes what is typed and not saved yet, and the settings, as a push does before it reads the vault (XWIKI-184); an error names the notes that could not be written.
+    pub(crate) fn save_open_notes(&mut self) -> Result<(), String> {
+        self.flush_all();
+        self.vdata.save()?;
+        let unsaved: Vec<String> = self.notes.iter().filter(|(_, d)| d.dirty).map(|(p, _)| p.display().to_string()).collect();
+        if unsaved.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("{} could not be saved, so nothing was sent", unsaved.join(", ")))
+        }
+    }
+
+    /// Marks the notes `keys` (XWIKI-182). **Every note is checked first**: the text it would have is the note plus the mark and nothing else ([`links::mark_check`]); one that
+    /// cannot be marked stops everything before the first write. Then they are written one after the other, each read back from its file; the first that fails stops, and the words name
+    /// it and the notes marked so far (ordinary edits that can be undone).
     pub(crate) fn mark_notes(&mut self, keys: &[String], property: &str) -> Result<(), String> {
-        for (i, key) in keys.iter().enumerate() {
-            self.mark_note(&PathBuf::from(key), property).map_err(|why| format!("{key} could not be marked ({why}); the {i} mark(s) before it stay, they are edits you can undo"))?;
+        for key in keys {
+            let text = self.note_text_now(std::path::Path::new(key)).ok_or_else(|| format!("{key} is not there"))?;
+            links::mark_check(&text, property).map_err(|why| format!("{key} could not be marked ({why}): nothing was marked"))?;
+        }
+        let mut done: Vec<&str> = Vec::new();
+        for key in keys {
+            self.mark_note(&PathBuf::from(key), property)
+                .map_err(|why| format!("{key} could not be marked ({why}); marked before it, and kept as edits you can undo: {}", if done.is_empty() { "none".to_string() } else { done.join(", ") }))?;
+            done.push(key);
         }
         Ok(())
+    }
+
+    /// The text of the note as the window knows it now: its buffer, or the vault's copy.
+    fn note_text_now(&self, rel: &std::path::Path) -> Option<String> {
+        match self.notes.get(rel) {
+            Some(doc) => Some(doc.text.to_string()),
+            None => self.vault.as_ref().and_then(|v| v.notes.get(rel)).filter(|n| n.unreadable.is_none()).map(|n| n.text.clone()),
+        }
     }
 
     /// The sink's property `true` in the front matter of the note `rel`, through the edit path (an open buffer, the tree lock, an undo step, the history, the
     /// one write function of `shale-fsio`), and **read back from the file** (XWIKI-182). An error says why.
     pub(crate) fn mark_note(&mut self, rel: &std::path::Path, property: &str) -> Result<(), String> {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return Err("no vault".into()) };
-        let expected = match self.notes.get(rel) {
-            Some(doc) => doc.text.to_string(),
-            None => self.vault.as_ref().and_then(|v| v.notes.get(rel)).map(|n| n.text.clone()).ok_or("the note is not there")?,
-        };
-        let name = property.to_string();
-        self.edit_note_text(rel, &expected, move |t| Some(links::marked(t, &name)));
-        let on_disk = crate::fsutil::read_to_string(root.join(rel)).map_err(|e| e.to_string())?;
+        let expected = self.note_text_now(rel).ok_or("the note is not there or cannot be read")?;
+        let made = links::mark_check(&expected, property)?;
+        self.edit_note_text(rel, &expected, move |_| Some(made));
+        // read back through the vault's own decoder, so a note in another encoding is read as it was written
+        let (on_disk, _) = crate::vault::read_note_file(&root.join(rel)).map_err(|e| e.to_string())?;
         if crate::publish_rules::rules::bool_property(&on_disk, property) == Some(true) {
             Ok(())
         } else {
@@ -332,6 +422,15 @@ fn arrived(ui: &mut ReviewUi, (keys, done): (Vec<String>, Result<Done, String>),
         }
         return;
     }
+    if let Some(key) = ui.loading.take() {
+        // the texts of one page that were left out of the answer: they replace the page only when it is the page that was shown (XWIKI-183)
+        let page = done.ok().and_then(|d| d.reviewed).filter(Reviewed::done).and_then(|r| r.pages.into_iter().find(|p| p.key == key));
+        match page {
+            Some(p) if ui.window.loaded(p) => ui.diff = diff_of(&ui.window, &key),
+            _ => ui.window.changed(&[key]),
+        }
+        return;
+    }
     match done {
         Ok(d) => {
             ui.window.review_arrived(&d.keys, d.reviewed.unwrap_or_else(|| Reviewed::failed("no review")), d.hashes, src);
@@ -378,6 +477,11 @@ fn decide(ctx: &egui::Context, ui: &mut ReviewUi, src: &dyn LinkSource, polled: 
             Act::Tick(key, on) => ui.problem = ui.window.tick(&key, on, src).err(),
             Act::Overwrite(key, on) => ui.problem = ui.window.tick_overwrite(&key, on, src).err(),
             Act::Confirm(on) => ui.window.confirm_plain(on),
+            Act::Load(key) if ui.task.is_none() => {
+                ui.loading = Some(key.clone());
+                return Step::Spawn(vec![key], ui.window.to_mark(src), true);
+            }
+            Act::Load(_) => {}
             Act::Diff(key) => ui.diff = if ui.diff.as_ref().is_some_and(|d| d.key == key) { None } else { diff_of(&ui.window, &key) },
             Act::Press => {
                 let Some(go) = ui.window.go(src) else { continue };
@@ -426,8 +530,8 @@ fn draw(ctx: &egui::Context, st: &ReviewUi, src: &dyn LinkSource) -> Vec<Act> {
     let mut acts: Vec<Act> = Vec::new();
     let button = st.window.button(src);
     let title = match st.window.mode() {
-        Mode::BeforePush => "Before publishing",
-        Mode::OverwriteOnly => "Overwrite pages in the XWiki",
+        Mode::BeforePush => "Before publishing".to_string(),
+        Mode::OverwriteOnly => format!("Overwrite pages in {}", st.decl.name),
     };
     let r = crate::dialog::Dialog::new("sink-review", title).width(760.0).show_with_footer(
         ctx,
@@ -459,7 +563,7 @@ fn body(ui: &mut Ui, st: &ReviewUi, src: &dyn LinkSource, acts: &mut Vec<Act>) {
         if let Some(why) = st.window.failure() {
             theme::problem(ui, format!("The review could not be made: {}. You can still publish; no page is overwritten.", shown_line(why)));
         } else if st.window.pending(src) {
-            theme::hint(ui, "Checking what the XWiki has…");
+            theme::hint(ui, format!("Checking what {} has…", st.decl.name));
         }
         if st.window.mode() == Mode::BeforePush {
             theme::hint(ui, format!("Publishes: {}", st.window.going(src).join(", ")));
@@ -538,7 +642,7 @@ fn refused_section(ui: &mut Ui, st: &ReviewUi, keys: &[String], src: &dyn LinkSo
         return;
     }
     ui.separator();
-    ui.strong("Pages the XWiki refuses");
+    ui.strong(format!("Pages {} refuses", st.decl.name));
     for key in keys {
         let Some(p) = st.window.page(key) else { continue };
         let tickable = p.overwrite().is_some() && !st.window.pending(src);
@@ -562,18 +666,25 @@ fn page_details(ui: &mut Ui, st: &ReviewUi, p: &ReviewPage, acts: &mut Vec<Act>)
         theme::hint(ui, shown_line(&r.why));
     }
     if let Some(r) = &p.remote {
-        theme::hint(ui, format!("In the XWiki: version {}, by {}, {}; {} bytes. Shale would write {} bytes.", shown_line(&r.version), shown_line(&r.author), shown_line(&r.modified), p.remote_text.bytes, p.new_text.bytes));
+        theme::hint(ui, format!("On {}: version {}, by {}, {}; {} bytes. Shale would write {} bytes.", st.decl.name, shown_line(&r.version), shown_line(&r.author), shown_line(&r.modified), p.remote_text.bytes, p.new_text.bytes));
     }
-    if p.remote_text.too_large || p.new_text.too_large || p.remote_text.text_omitted || p.new_text.text_omitted {
+    if p.remote_text.too_large || p.new_text.too_large {
         theme::problem(ui, "too large to show: you overwrite it without seeing the changes");
+    } else if p.remote_text.text_omitted || p.new_text.text_omitted {
+        theme::hint(ui, "The texts were left out of the answer to keep it small. Load them to see the changes; the page can be ticked after that.");
+        if ui.small_button("Load the texts").clicked() {
+            acts.push(Act::Load(p.key.clone()));
+        }
     } else if p.remote_text.text.is_some() && ui.small_button("Show changes").clicked() {
         acts.push(Act::Diff(p.key.clone()));
     }
     for f in &p.files {
         let what = match f.change {
-            FileChange::Replaced => "was replaced by somebody in the XWiki and is overwritten with this page",
-            FileChange::Added => "was added by somebody in the XWiki and stays",
-            FileChange::Missing => "is gone from the XWiki and is sent again",
+            FileChange::Replaced => "was replaced by somebody there and is overwritten with this page",
+            FileChange::Added => "was added by somebody there and stays",
+            FileChange::Missing => "is gone from there and is sent again",
+            FileChange::Changed => "changed here since it was sent and is sent again",
+            FileChange::Unknown => "is there, and whether somebody replaced it cannot be told; it is sent again with this page",
             _ => "is new",
         };
         theme::hint(ui, format!("File {} {what}.", shown_line(&f.name)));
@@ -591,6 +702,6 @@ fn diff_area(ui: &mut Ui, st: &ReviewUi, key: &str) {
     if d.shortened {
         theme::hint(ui, "shown shortened: a long line was cut");
     }
-    theme::hint(ui, "Left: the page in the XWiki now. Right: what Shale would write.");
+    theme::hint(ui, "Left: the page there now. Right: what Shale would write.");
     ui.allocate_ui(egui::vec2(ui.available_width(), 260.0), |ui| source_view(ui, &d.rows, None));
 }

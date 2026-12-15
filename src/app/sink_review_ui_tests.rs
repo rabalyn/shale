@@ -93,8 +93,8 @@ fn xwiki_179_a_link_that_would_be_plain_text_opens_the_window_and_the_failed_rev
 fn xwiki_179_cancel_and_escape_leave_the_vault_the_results_and_the_push_as_they_were() {
     for how in ["Cancel", "Escape"] {
         let (_d, mut app, mut hl, root) = window(&format!("sink-review-{how}"));
-        let before = files(&root);
         opened(&mut app, &mut hl);
+        let before = files(&root);
         if how == "Cancel" {
             click(&mut app, &mut hl, "Cancel");
         } else {
@@ -122,10 +122,57 @@ fn xwiki_182_a_mark_that_cannot_be_written_stops_at_that_note_names_it_and_leave
     std::fs::write(root.join("Wiki/B.md"), "# B\n\nsomebody else wrote this\n").unwrap();
     let keys: Vec<String> = ["Wiki/A.md", "Wiki/B.md", "Wiki/C.md"].iter().map(|k| k.to_string()).collect();
     let why = app.mark_notes(&keys, "xwiki").unwrap_err();
-    assert!(why.contains("Wiki/B.md") && why.contains("1 mark(s) before it stay"), "{why}");
+    assert!(why.contains("Wiki/B.md") && why.contains("marked before it") && why.contains("Wiki/A.md"), "{why}");
     let read = |n: &str| std::fs::read_to_string(root.join(format!("Wiki/{n}.md"))).unwrap();
     assert!(read("A").contains("xwiki: true"), "the mark before it is an edit that stays");
     assert_eq!(read("B"), "# B\n\nsomebody else wrote this\n", "the note that changed is as it was written by the other");
     assert_eq!(read("C"), "# C\n", "the one after it was not touched");
     assert!(app.addons_app.sinks.pushing("xwiki/push").is_none());
+}
+
+// spec: XWIKI-182, XWIKI-189
+#[test]
+fn xwiki_182_every_note_is_checked_before_the_first_is_written_so_one_that_cannot_be_marked_marks_none() {
+    let (_d, mut app, mut hl, root) = window("sink-review-precheck");
+    std::fs::write(root.join("Wiki/A.md"), "# A\n").unwrap();
+    std::fs::write(root.join("Wiki/B.md"), "---\nxwiki: maybe\n---\n# B\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    hl.frames(&mut app, 4);
+    let keys = vec!["Wiki/A.md".to_string(), "Wiki/B.md".to_string()];
+    let why = app.mark_notes(&keys, "xwiki").unwrap_err();
+    assert!(why.contains("Wiki/B.md") && why.contains("nothing was marked"), "{why}");
+    assert_eq!(std::fs::read_to_string(root.join("Wiki/A.md")).unwrap(), "# A\n", "A is not marked either");
+}
+
+// spec: XWIKI-184, XWIKI-189
+#[test]
+fn xwiki_184_a_window_for_another_vault_or_other_settings_of_the_sink_is_closed_and_writes_nothing() {
+    let (_d, mut app, mut hl, root) = window("sink-review-world");
+    opened(&mut app, &mut hl);
+    let before = files(&root);
+    // the sink's address changes while the window is open: what was confirmed was for another wiki
+    let mut mine = crate::sinks::settings::read(&app.vdata.settings, "xwiki", "push");
+    mine.values.insert("url".into(), serde_json::json!("http://127.0.0.1:2"));
+    crate::sinks::settings::write(&mut app.vdata.settings, "xwiki", "push", &mine);
+    hl.frames(&mut app, 3);
+    assert!(app.sink_marks.review.is_none(), "the window is gone");
+    assert!(app.addons_app.sinks.pushing("xwiki/push").is_none() && app.addons_app.sinks.last.is_empty());
+    assert_eq!(files(&root), before, "not a note was written");
+}
+
+// spec: XWIKI-184, XWIKI-189
+#[test]
+fn xwiki_184_typed_and_not_saved_text_is_written_before_the_review_so_the_push_does_not_find_it_changed() {
+    let (_d, mut app, mut hl, root) = window("sink-review-unsaved");
+    app.open(Path::new("Wiki/Edited.md"), false);
+    hl.settle(&mut app);
+    app.notes.get_mut(Path::new("Wiki/Edited.md")).expect("open").text = "# Edited\n\nsee [[Outside]], typed now\n".into();
+    app.notes.get_mut(Path::new("Wiki/Edited.md")).unwrap().dirty = true;
+    click(&mut app, &mut hl, "Publish this note");
+    poll_until("the window before publishing", || {
+        hl.frame(&mut app, vec![]);
+        painted(&hl, "Before publishing")
+    });
+    assert!(std::fs::read_to_string(root.join("Wiki/Edited.md")).unwrap().contains("typed now"), "written before the review was made from the files");
+    assert!(!app.notes.get(Path::new("Wiki/Edited.md")).unwrap().dirty);
 }

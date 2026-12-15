@@ -65,6 +65,10 @@ open_enum! {
         Missing = "missing",
         /// A file the push would send for the first time.
         New = "new",
+        /// A file of the sink's own whose local content changed since it was sent, the target's copy being the one that was sent: the push would replace it.
+        Changed = "changed",
+        /// A file the target lists no version for (a hidden page): it cannot be told whether somebody replaced it. A file is overwritten only when it was shown like this.
+        Unknown = "unknown",
     }
 }
 
@@ -290,11 +294,12 @@ pub type Hasher<'a> = &'a dyn Fn(&[u8]) -> String;
 
 impl ReviewPage {
     /// The confirmation of an overwrite of this page, made **only from what the add-on showed** (EXT-321, EXT-322 5); none when the page cannot be
-    /// ticked: it is not `refused`, its kind or state is one this version does not know, it has more file changes than are named, a page that exists
+    /// ticked: it is not `refused`, a text was left out of the answer and not loaded yet (`text_omitted`), its kind or state is one this version does not know, it has more file changes than are named, a page that exists
     /// has no version, date or hash of its text (D), or the text to write has no hash.
     pub fn overwrite(&self) -> Option<SinkOverwrite> {
         let kind = self.refusal.as_ref().map(|r| &r.kind)?;
-        if self.state != ReviewState::Refused || self.files_over || !hex64(&self.new_text.sha256) {
+        let loaded = |t: &ReviewText| !t.text_omitted;
+        if self.state != ReviewState::Refused || self.files_over || !hex64(&self.new_text.sha256) || !loaded(&self.remote_text) || !loaded(&self.new_text) {
             return None;
         }
         let (version, modified, remote_sha256) = match (kind, &self.remote) {

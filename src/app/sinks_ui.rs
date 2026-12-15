@@ -322,7 +322,7 @@ impl ShaleApp {
                         && !failed.is_empty()
                         && pushing.is_none()
                         && crate::extension::sink::review::offered(decl)
-                        && ui.button("Overwrite in the XWiki…").on_hover_text("Shows the pages the push refused, with what would change; nothing is ticked").clicked()
+                        && ui.button(format!("Overwrite in {}…", decl.name)).on_hover_text("Shows the pages the push refused, with what would change; nothing is ticked").clicked()
                     {
                         overwrite = Some(failed);
                     }

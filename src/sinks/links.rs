@@ -49,6 +49,39 @@ pub fn marked(text: &str, property: &str) -> String {
     crate::note_props::set_property(text, property, "true")
 }
 
+/// The text of the marked note, **checked before anything is written** (XWIKI-182): the property is `true` in it, the rest of the note is byte for byte what it was, and the
+/// note is of a shape the mark can be made in without guessing. A note that starts with a byte-order mark, has a front matter that is not closed, has the property twice or in
+/// another case or with a value that is not true or false (a list, say), or whose line ends the mark would change, is **not marked**, with the reason in words.
+pub fn mark_check(text: &str, property: &str) -> Result<String, String> {
+    if text.starts_with('\u{feff}') {
+        return Err("the note starts with a byte-order mark".into());
+    }
+    if text.starts_with("---") && crate::markdown::front_matter_lines(text) == 0 {
+        return Err("its front matter is not closed".into());
+    }
+    let own: Vec<String> = crate::markdown::front_matter_values(text).into_iter().map(|(k, _)| k).filter(|k| k.eq_ignore_ascii_case(property)).collect();
+    if own.len() > 1 {
+        return Err(format!("it has {property} twice in its front matter"));
+    }
+    if let Some(k) = own.first() {
+        if k != property || rules::bool_property(text, property).is_none() {
+            return Err(format!("its {k} is not written as {property}: true or false"));
+        }
+    }
+    let made = marked(text, property);
+    if rules::bool_property(&made, property) != Some(true) {
+        return Err("the mark would not read as true".into());
+    }
+    if crate::note_props::remove_property(&made, property) != crate::note_props::remove_property(text, property) {
+        return Err("marking would change more of the note than the mark".into());
+    }
+    let crlf = text.contains("\r\n");
+    if crlf != made.contains("\r\n") || (crlf && made.matches('\n').count() != made.matches("\r\n").count()) {
+        return Err("marking would change the line ends of the note".into());
+    }
+    Ok(made)
+}
+
 impl Finder {
     /// The finder of sink `decl` with its `sink` settings for `vault`; none when the sink does not choose with the publishing rules (it takes every note, so no
     /// link is plain text because of a rule) or has no note property to mark with.
