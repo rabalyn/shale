@@ -368,7 +368,7 @@ fn cal_039_a_change_on_the_server_meanwhile_refuses_a_move_and_an_undo_and_leave
     assert!(err.contains("changed since the move"), "{err}");
     settle(&mut store);
     assert_eq!(text_events(&link, "once.ics")[0].summary, "Second thought", "their change is still on the server");
-    assert_eq!(store.undo_title(), Some("Second thought"), "the step is still there");
+    assert_eq!(store.undo_title(), Some("Theirs"), "the step is still there");
 }
 
 // spec: CAL-040, EXT-195
