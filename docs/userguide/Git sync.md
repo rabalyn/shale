@@ -144,7 +144,20 @@ On Windows git is not confined yet.
   purge of deleted chat messages from the synced history, which is off until you turn it on and
   asks before every run (see [[Chat]], *Deleted messages*).
 - Edits you type while a sync runs are never overwritten: your text is saved as a conflict copy
-  next to the new version.
+  next to the new version. The same holds for a text that another program, or another computer
+  on a shared folder, writes into a note while the sync merges it.
+- A file of the folders git ignores (an add-on folder, an address book) that a sync would replace
+  with the others' file of the same name is kept as a conflict copy next to it first.
+- A note that two computers rename differently stays whole under both names. When a merge
+  would delete a note that was never on your computer, Shale undoes the merge and pushes nothing.
+- If Shale is closed or crashes in the middle of a merge, the next sync undoes it, keeps what you
+  wrote since as conflict copies and goes on. Git's own text with markers from that merge is kept
+  in the `.git` folder (`shale-recovered`), never among your notes.
+- A sync takes a lock in the vault's `.git` folder, so two computers that sync one vault on a
+  network folder wait for each other. A folder that cannot hold a lock is said in the sync's line
+  in Settings → Sync: then do not sync the vault from two computers at the same time.
+- The sync tells you what it did even when it fails after the merge (files that came in, conflict
+  copies), and when an undo it tried did not work.
 
 # Media with Git LFS
 
