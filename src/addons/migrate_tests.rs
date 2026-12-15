@@ -708,6 +708,54 @@ fn addon_043_a_journal_in_the_old_format_and_one_in_the_new_are_both_read() {
     assert_eq!(left.copies.len(), 1);
 }
 
+// spec: ADDON-043
+#[test]
+fn addon_043_the_files_of_a_note_that_moved_before_a_stop_are_taken_along_by_the_next_run_and_none_is_copied_twice() {
+    let d = old_vault("addons-move-stop-before-files");
+    let from = "Archiv/webclipper/2026-09-01 Page.md";
+    let item = {
+        let vault = Vault::open(&d).unwrap();
+        migrate::plan::make(&vault, &inputs()).items.into_iter().find(|i| i.from == Path::new(from)).unwrap()
+    };
+    let (to, files) = ("addons/webclipper/2026/09/2026-09-01 Page.md", "addons/webclipper/data/2026/09/2026-09-01 Page files");
+    let (mut j, _) = journal::Journal::open(&d).unwrap();
+    // the record alone claims nothing: the note has not moved yet
+    j.moving_note(Path::new(from), Path::new(to), Path::new(files), &item.files).unwrap();
+    drop(j);
+    assert!(journal::Journal::open(&d).unwrap().1.files.is_empty());
+    // the note moved, then everything stopped: h1.png (its own) and h2.png (Home embeds it too) are where they were
+    put(&d, to, CLIP);
+    fs::remove_file(d.join(from)).unwrap();
+    assert_eq!(journal::Journal::open(&d).unwrap().1.files.len(), 2);
+    let r = go(&d, &inputs());
+    assert!(r.resumed && r.complete, "{r:?}");
+    assert_eq!((read(&d, &format!("{files}/h1.png")), read(&d, &format!("{files}/h2.png"))), ("h1".into(), "h2".into()));
+    assert!(!there(&d, "z_media/2026/09/h1.png") && there(&d, "z_media/2026/09/h2.png"), "the file of its own moved, the shared one was copied");
+    assert_eq!(read(&d, to), CLIP.replace("z_media/2026/09", files));
+    // a stop after the copy took its name: the next run does not make a second one
+    let (mut j, _) = journal::Journal::open(&d).unwrap();
+    j.moving_note(Path::new(from), Path::new(to), Path::new(files), &item.files).unwrap();
+    j.copied(Path::new("z_media/2026/09/h2.png"), &Path::new(files).join("h2.png"), Path::new(to)).unwrap();
+    drop(j);
+    let before = bytes_of(&d.join("addons"));
+    go(&d, &inputs());
+    assert_eq!(bytes_of(&d.join("addons")), before);
+}
+
+// spec: ADDON-043
+#[test]
+fn addon_043_a_line_that_was_cut_off_does_not_swallow_the_next_record() {
+    let d = test_dir::TestDir::new("addons-move-journal-cut-off");
+    put(&d, "addons/B.md", "b");
+    let path = crate::device_local::local_dir(&d).join(journal::FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "move A.md\taddo").unwrap();
+    let (mut j, _) = journal::Journal::open(&d).unwrap();
+    j.moving(Path::new("B.md"), Path::new("addons/B.md")).unwrap();
+    drop(j);
+    assert_eq!(journal::Journal::open(&d).unwrap().1.done, [(PathBuf::from("B.md"), PathBuf::from("addons/B.md"))]);
+}
+
 // spec: ADDON-043, ADDON-023
 #[test]
 fn addon_043_the_pairs_that_really_moved_are_read_from_the_disk_and_nothing_is_changed() {
