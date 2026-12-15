@@ -1,6 +1,7 @@
 //! Drag and drop into the app (e-mails, calendar events, files, text) and the Import dialog.
 
-use super::{Action, Modal, ShaleApp};
+use super::sync::TreeHold;
+use super::{Action, Modal, NoteDoc, ShaleApp};
 use crate::file_picker::Request;
 use crate::import::dialog::{ImportAction, ImportDialog};
 use crate::import::{self, Item};
@@ -509,21 +510,51 @@ impl ShaleApp {
             t.push_str(&lines);
             t
         };
-        if let Some(doc) = self.notes.get_mut(note) {
+        let append = |doc: &mut NoteDoc| {
             doc.text = join(&doc.text).into();
             doc.dirty = true;
             doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+        };
+        if let Some(doc) = self.notes.get_mut(note) {
+            append(doc);
             return;
         }
-        let own = if tree.is_some() { None } else { self.hold_sync_tree() };
-        if tree.is_none() && own.is_none() {
-            return;
-        }
+        let _own = if tree.is_some() {
+            None
+        } else {
+            match self.hold_or_follow() {
+                TreeHold::Held(g) => Some(g),
+                // the lock was not free in time (a sync), or a move of the source folders had ended and was followed, which renames buffers: the links
+                // are not dropped. A buffer that is at the note now gets them; else a new one is made from the index; both are saved by the
+                // autosave as soon as the lock is free and flushed at the exit (SYNC-013, DATA-018)
+                TreeHold::Busy | TreeHold::Followed => {
+                    if let Some(doc) = self.notes.get_mut(note) {
+                        append(doc);
+                        return;
+                    }
+                    let from_index = self.vault.as_ref().and_then(|v| v.notes.get(note)).filter(|n| n.unreadable.is_none()).map(|n| n.text.clone());
+                    match from_index {
+                        Some(text) => {
+                            let mut doc = NoteDoc::loaded(text, None);
+                            append(&mut doc);
+                            self.notes.insert(note.to_path_buf(), doc);
+                        }
+                        None => self.links_not_added(note, "the note is not in the vault at this place any more, or it could not be read"),
+                    }
+                    return;
+                }
+            }
+        };
         let Some(v) = &mut self.vault else { return };
         // the file as it is now; one that can't be read is left alone
         if let Err(e) = v.edit_note(note, |old| Some(join(old))) {
-            self.toast(format!("Could not add the links: {e}"));
+            self.links_not_added(note, &e.to_string());
         }
+    }
+
+    /// Say that the links were not put into `note`. The imported files are in the vault, so the person must not import again.
+    fn links_not_added(&mut self, note: &Path, why: &str) {
+        self.toast(format!("The links were NOT added to “{}” ({why}). The imported notes and files are in the vault: add the links by hand, and do not import again", rel_to_string(note)));
     }
 
     /// Take drops (files from the window system, data from Wayland, events dragged out of the
