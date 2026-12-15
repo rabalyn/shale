@@ -6,6 +6,7 @@
 //! side panel `side`, and every other view that is open.
 
 use super::colours::Mode;
+use super::search::Term;
 use super::tags::{self, TagForce};
 use super::{DateBy, GraphView, Layout};
 use crate::vault_state::{GraphFilter, VaultSettings};
@@ -117,11 +118,20 @@ pub struct Look {
     /// the tags the force-directed layout pulls together, with their strengths (LINK-059): part of the layout, so Pull and Push copy it
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tag_forces: Vec<TagForce>,
+    /// the search term with its kind and depth (LINK-077): saved with the view and its versions, not copied by Pull and Push
+    #[serde(skip_serializing_if = "Term::is_default")]
+    pub search: Term,
 }
 
 impl Look {
     pub fn new(layout: Layout, filter: GraphFilter, follow: bool) -> Look {
-        Look { layout: layout.name().to_string(), filter, follow, colours: Mode::Off.name().to_string(), rings_by: String::new(), tag_forces: vec![] }
+        Look { layout: layout.name().to_string(), filter, follow, colours: Mode::Off.name().to_string(), rings_by: String::new(), tag_forces: vec![], search: Term::default() }
+    }
+
+    /// The look with this search term (LINK-077).
+    pub fn with_search(mut self, term: Term) -> Look {
+        self.search = term;
+        self
     }
 
     /// The look with these tag forces.
@@ -156,7 +166,7 @@ impl Look {
     /// The look of a file that is read: a layout this version knows, a filter inside its ranges (LINK-046).
     fn checked(self) -> Look {
         let (layout, colours, rings_by) = (self.layout().name().to_string(), self.colours().name().to_string(), self.dates().name().to_string());
-        Look { layout, filter: own_part(&self.filter.clamped()), follow: self.follow, colours, rings_by, tag_forces: tags::clean(self.tag_forces) }
+        Look { layout, filter: own_part(&self.filter.clamped()), follow: self.follow, colours, rings_by, tag_forces: tags::clean(self.tag_forces), search: self.search.clean() }
     }
 }
 

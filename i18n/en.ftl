@@ -316,6 +316,35 @@ graph-sign-filter-focus-off = filter: { $focus }, { $off } off
 graph-sign-older-hidden = +{ $hidden } older hidden
 graph-sign-hidden = +{ $hidden } hidden
 
+# graph: the search field, its kinds, and what the graph says while a term is set (LINK-077 to LINK-084)
+graph-search-hint = Search the graph…
+graph-search-tip = Show only the notes that match. The query language of the search works here. / or Ctrl+F jumps to this field
+graph-search-clear = Clear the search
+graph-search-kind-notes = Notes
+graph-search-kind-tip = Search only { $kind }{ $letter }
+graph-search-kind-prefix-tip = The prefix in the text chooses the kind
+graph-search-depth = Depth
+graph-search-depth-tip = How many links away from a hit notes are shown. 0 shows only the hits
+graph-search-addon-off = add-on off
+graph-search-searching = Searching…
+graph-search-partial = partial
+graph-search-partial-tip = The search stopped early. Narrow the query
+graph-search-none = No notes match
+graph-search-hidden =
+    { $count ->
+        [one] { $shown } hit hidden by the filters
+       *[other] { $shown } hits hidden by the filters
+    }
+graph-search-refused = { $source } is not in the graph
+graph-search-several = Choose one kind of notes
+graph-count-hits =
+    { $count ->
+        [one] { $shown } hit
+       *[other] { $shown } hits
+    }
+graph-count-hits-limited = showing { $shown } of { $total } hits
+graph-count-near = { $shown } nearby
+
 # graph: the filter popup and its submenu (LINK-034 to LINK-036, LINK-048, LINK-049, LINK-053)
 graph-filter = Filter
 graph-filter-off = Filter ({ $off } off)
@@ -453,6 +482,13 @@ graph-back-tags-on = Tags on
 graph-back-tag-scope = Choice of tags
 graph-back-focus = Focus on { $month } { $year }
 graph-back-filter-change = Filter change
+graph-back-search = Search “{ $term }”
+graph-back-search-clear = Clear the search
+graph-back-search-change = Search change
+
+# search: the button that shows the search in a graph view (NAV-082)
+search-show-in-graph = Graph
+search-show-in-graph-tip = Show this search in a graph view
 graph-view-save-failed = Could not save the graph view “{ $name }”: { $why }
 graph-view-forget-failed = Could not delete the saved graph view: { $why }
 

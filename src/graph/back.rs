@@ -1,6 +1,7 @@
 //! Back and Forward for the filter of a graph view (LINK-054, LINK-055; the Tags switch is a step too, LINK-058): the steps a view remembers, what they are called, and the
 //! buttons and menu entries that walk them.
 
+use super::search::Term;
 use super::{left_out, GraphClick};
 use crate::i18n::{tr, tr_args, tr_count};
 use crate::vault_state::GraphFilter;
@@ -16,6 +17,8 @@ pub enum Change {
     Filter { before: GraphFilter, after: GraphFilter },
     /// these notes were left out (`out`), or brought back (not `out`)
     LeftOut { keys: Vec<String>, out: bool },
+    /// the search term, with its kind and depth, before and after (LINK-077)
+    Search { before: Term, after: Term },
 }
 
 impl Change {
@@ -35,6 +38,7 @@ impl Change {
     pub fn what(&self) -> String {
         match self {
             Change::Filter { before, after } => filter_what(before, after),
+            Change::Search { before, after } => search_what(before, after),
             Change::LeftOut { keys, out } => match (keys.as_slice(), *out) {
                 ([key], true) => tr_args("graph-back-leave-out", &[("name", &left_out::label(key))]),
                 ([key], false) => tr_args("graph-back-bring-back", &[("name", &left_out::label(key))]),
@@ -42,6 +46,15 @@ impl Change {
                 (keys, false) => tr_count("graph-back-bring-back-n", keys.len()),
             },
         }
+    }
+}
+
+/// What a change of the term did: “Search “plan””, “Clear the search”, or “Search change” when only its kind or depth changed.
+fn search_what(before: &Term, after: &Term) -> String {
+    match (before.text == after.text, after.typed()) {
+        (true, _) => tr("graph-back-search-change"),
+        (false, true) => tr_args("graph-back-search", &[("term", after.text.trim())]),
+        (false, false) => tr("graph-back-search-clear"),
     }
 }
 

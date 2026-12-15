@@ -712,6 +712,8 @@ pub enum Action {
     OpenVaultSettings,
     /// Settings on the Graph tab, from the three dots of a graph (LINK-053)
     OpenGraphSettings,
+    /// "Show in graph" of the sidebar search: this term, with its kind, goes to a graph view (NAV-082)
+    ShowInGraph(crate::graph::search::Term),
     /// an open action of a source (a day of the calendar, a mail, a post, a room, ...): a registry entry and what it needs (EXT-047, `open_sources`)
     OpenSource(crate::open_sources::OpenRequest),
     CloseTab(usize),
@@ -4098,6 +4100,7 @@ impl ShaleApp {
                 Action::ShowViewInNewTab(v) => self.show_view(v, true),
                 Action::OpenVaultSettings => self.open_settings(SettingsTab::Vault),
                 Action::OpenGraphSettings => self.open_graph_settings_here(),
+                Action::ShowInGraph(term) => self.show_in_graph(term),
                 Action::OpenSource(req) => self.run_open_source(req),
                 Action::CloseTab(i) => self.close_tab(i),
                 Action::SplitTabRight { pane, tab } => {
@@ -4827,6 +4830,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
 pub fn graph_click(app_actions: &mut Vec<Action>, c: GraphClick) {
     match c {
         GraphClick::Open(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
+        GraphClick::OpenAt { rel, line, col } => app_actions.push(Action::GotoMatch { rel, line, col }),
         GraphClick::Create(name) => app_actions.push(Action::OpenLink { target: name, heading: None, at: None, from: None, new_tab: false }),
         // the list of the notes left out is the window's own, the layout, the filter and the rest are the view's: `graph_event`
         GraphClick::LeaveOut(_)
