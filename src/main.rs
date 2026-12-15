@@ -155,6 +155,7 @@ mod git;
 mod gitsync;
 mod grant;
 mod graph;
+mod host_rewrite;
 mod graph_tree;
 mod heading_levels;
 #[cfg(test)]

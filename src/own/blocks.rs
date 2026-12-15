@@ -73,6 +73,25 @@ pub struct Found {
     pub inner: String,
 }
 
+/// The lines from `from` on that are outside the blocks `spans`. A block that stood between two blank lines leaves one of them, so that taking a block out of a part (or
+/// the person putting one in) does not change the part's text.
+pub fn outside<'a>(lines: &[&'a str], spans: &[(usize, usize)], from: usize) -> Vec<&'a str> {
+    let mut out: Vec<&'a str> = vec![];
+    let mut after_block = false;
+    for (i, l) in lines.iter().enumerate().skip(from) {
+        if spans.iter().any(|s| s.0 <= i && i <= s.1) {
+            after_block = true;
+            continue;
+        }
+        let skip = after_block && l.trim().is_empty() && out.last().is_none_or(|p| p.trim().is_empty());
+        after_block = false;
+        if !skip {
+            out.push(l);
+        }
+    }
+    out
+}
+
 /// The text without its blocks (the markers and what is between them), and the blocks. Every reader of parts reads this text (OWN-008).
 pub fn extract(text: &str, is_start: &dyn Fn(&str) -> bool) -> (String, Vec<Found>) {
     let lines: Vec<&str> = text.split('\n').collect();
@@ -221,5 +240,14 @@ mod tests {
         assert_eq!(bold("## 3. Max, 2026-10-14"), "**3. Max, 2026-10-14**");
         assert_eq!(bold("#### 09:12 · Ben Weber"), "**09:12 · Ben Weber**");
         assert!(has(&["a  \n\nb".to_string()], "\na\n\nb\n") && !has(&["a".to_string()], "b"));
+    }
+
+    // spec: OWN-008
+    #[test]
+    fn own_008_a_block_between_two_blank_lines_leaves_one_of_them() {
+        let lines = ["a", "", OPEN, "x", CLOSE, "", "b", OPEN, "y", CLOSE, "", "c"];
+        let spans = spans(&lines, &|_| false);
+        assert_eq!(outside(&lines, &spans, 0), vec!["a", "", "b", "", "c"]);
+        assert_eq!(outside(&lines, &spans, 1), vec!["", "b", "", "c"]);
     }
 }

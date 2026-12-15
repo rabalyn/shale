@@ -18,7 +18,6 @@ pub mod line;
 #[cfg(test)]
 pub mod output;
 pub mod parts;
-#[cfg(test)]
 pub mod rebase;
 
 #[cfg(test)]

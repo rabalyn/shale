@@ -3,14 +3,14 @@
 //! is not in the table below fails this test, so that it cannot lose the person's text unseen: classify it here, with the reason, when you add it.
 //!
 //! The classes: `person` (an action of the person in the window on a note they chose), `rule` (a writer that follows the rule of OWN-001), `host-rewrite` (a rewrite by the host
-//! that is no edit and has to go through `own::rebase`, OWN-013: **not built yet**), `lane` (a writer of a later lane of #1396 that is not covered yet).
+//! that is no edit and goes through `own::rebase`, OWN-013, by `host_rewrite::rewritten`), `lane` (a writer of a later lane of #1396 that is not covered yet).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// (file, how many calls outside its test code, class, why)
-const CALLERS: [(&str, usize, &str, &str); 12] = [
-    ("src/addons/migrate.rs", 1, "host-rewrite", "the move of an add-on's folders rewrites the links of the notes that name them (ADDON-022); needs own::rebase"),
+const CALLERS: [(&str, usize, &str, &str); 13] = [
+    ("src/addons/migrate.rs", 1, "host-rewrite", "the move of an add-on's folders rewrites the links of the notes that name them (ADDON-022): the check line is rebased by host_rewrite::rewritten (OWN-013)"),
     ("src/addons/retire.rs", 1, "rule", "the anonymising of a layout note (EXT-102): the parts are merged and the person's blocks are made anonymous too (OWN-016)"),
     ("src/app.rs", 1, "person", "the person's own change of a note that is not open in a tab (a property, a task), applied only when the disk is what the index showed"),
     ("src/app/boards.rs", 1, "person", "a card dragged on a board changes a property of its note"),
@@ -21,7 +21,8 @@ const CALLERS: [(&str, usize, &str, &str); 12] = [
     ("src/app/person_note.rs", 1, "person", "a note the person moved into an address book becomes a person note (PPL-024)"),
     ("src/chat/archive/mod.rs", 1, "rule", "the vault as the archive's NoteIo in the tests"),
     ("src/extension/services/whole_write.rs", 1, "rule", "the whole-note proposals of add-ons (EXT-057): the text is merged by `whole::merge`, the three ways of OWN-009, the copy first (OWN-017)"),
-    ("src/import.rs", 3, "lane", "a mail, event, post or clip imported again (ADDON-012) and the thread links of a mail: lane 5 of #1396 and the host rewrites (OWN-013)"),
+    ("src/import.rs", 2, "host-rewrite", "the thread links of a mail or a post (IMP-070, IMP-074) set a property of a neighbour: own_text::set_link rebases its check line (OWN-013)"),
+    ("src/import/own_text.rs", 1, "rule", "a mail, an event or a post imported again (ADDON-012): the note is brought up to date by own_text::again, the three ways of OWN-009, the copy first (OWN-017)"),
 ];
 
 /// The same for `Vault::write_note`, the save of a note the person edits in the window (`write_atomic_in` is the one function that all of these and many files that are no notes

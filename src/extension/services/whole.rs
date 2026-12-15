@@ -155,7 +155,7 @@ fn edit_front(lines: &[String], v: &Version) -> Option<Vec<String>> {
 }
 
 /// The index of the title line: the first line of the rest of the note that starts with `# ` and is neither in a block of the person's nor in a fenced code block.
-fn title_at(lines: &[&str], spans: &[(usize, usize)]) -> Option<usize> {
+pub(crate) fn title_at(lines: &[&str], spans: &[(usize, usize)]) -> Option<usize> {
     let mut fence: Option<&str> = None;
     for (i, l) in lines.iter().enumerate() {
         if spans.iter().any(|s| s.0 <= i && i <= s.1) {
@@ -172,6 +172,22 @@ fn title_at(lines: &[&str], spans: &[(usize, usize)]) -> Option<usize> {
         }
     }
     None
+}
+
+/// The parts of a whole note's text without its check line, as the rule hashes them: `(id, text)` (OWN-013).
+pub fn parts(text: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let n = crate::markdown::front_matter_lines(text).min(lines.len());
+    let rest = &lines[n..];
+    let spans = blocks::spans(rest, &is_start);
+    let at = title_at(rest, &spans).unwrap_or(0);
+    let body = blocks::outside(rest, &spans, at).join("\n").trim_end().to_string();
+    vec![(PART.to_string(), body)]
+}
+
+/// Whether a line starts a part of a whole note (the title line).
+pub fn is_part_start(l: &str) -> bool {
+    is_start(l)
 }
 
 /// The note `old` brought up to date with the add-on's version `v`. A value in the check line always wins: `proven` (the host kept the hash of this very text when it wrote the
@@ -192,7 +208,7 @@ pub fn merge(old: &str, v: &Version, proven: bool) -> Result<Made, Foreign> {
     let at = title_at(rest, &spans).unwrap_or(0);
     // the part: from the title line to the end, without the blocks that are in it; what is above it (blocks too) is the person's and stays as it is
     let held: Vec<String> = spans.iter().filter(|s| s.0 >= at).map(|s| rest[s.0 + 1..s.1].join("\n")).collect();
-    let body_lines: Vec<&str> = (at..rest.len()).filter(|i| !spans.iter().any(|s| s.0 <= *i && *i <= s.1)).map(|i| rest[i]).collect();
+    let body_lines: Vec<&str> = blocks::outside(rest, &spans, at);
     let body = body_lines.join("\n").trim_end().to_string();
     let stored = match (&taken.state, proven) {
         (State::Entries(e), _) => e.iter().find(|e| e.id == PART).map(|e| e.value.clone()),

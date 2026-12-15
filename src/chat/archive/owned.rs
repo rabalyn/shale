@@ -22,6 +22,16 @@ pub fn hashed(m: &Msg) -> String {
 }
 
 /// The text a message has when it is deleted, as it is hashed.
+/// The parts of a chat note's text without its check line, as the rule hashes them: `(block id, text)` (OWN-013).
+pub fn parts(text: &str) -> Vec<(String, String)> {
+    transcript::parse(text).msgs.iter().map(|m| (m.anchor.clone(), hashed(m))).collect()
+}
+
+/// Whether a line starts a part of a chat note (a heading or a message).
+pub fn is_part_start(l: &str) -> bool {
+    transcript::is_structure(l) || anchor_of_line(l).is_some()
+}
+
 fn tombstone(m: &Msg) -> String {
     hashed(&Msg { body: DELETED.into(), ..m.clone() })
 }

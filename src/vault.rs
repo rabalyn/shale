@@ -2548,6 +2548,8 @@ impl Vault {
         if fsutil::read_to_string(&abs)? != old {
             return Err(io::Error::other("it was changed by another program meanwhile"));
         }
+        // a rewrite by the host is no edit of a part that an add-on, an import or the chat archive keeps a check value for (OWN-013)
+        let new = &crate::host_rewrite::rewritten(old, new);
         fsutil::write_atomic_in(&self.root, &abs, new.as_bytes())?;
         self.index_written(rel, new);
         Ok(())
