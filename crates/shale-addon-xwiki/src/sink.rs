@@ -55,12 +55,11 @@ pub fn push(host: &mut dyn Host, p: &SinkPush) -> SinkResult {
         return export::run(host, &run);
     }
     let mut client = Client::new(&p.sink, &cfg).with_output(&p.output);
-    let (previous, damaged): (State, Option<String>) = match files::read_state(&p.state) {
-        Ok(read) => read,
+    let previous: State = match files::read_state(&p.state) {
+        Ok(state) => state,
         Err(why) => return failed(SinkOutcome::Failed, why),
     };
-    let (mut out, error) = push::run(host, &mut client, &run, previous);
-    out.warnings.extend(damaged);
+    let (out, error) = push::run(host, &mut client, &run, previous);
     // EXT-151: a note outside the home folder is said only when it was chosen
     let mut outside: Vec<String> = lay.outside.iter().filter(|k| only.as_ref().is_none_or(|o| o.contains(*k))).cloned().collect();
     // XWIKI-159, EXT-156: the notes the host says are outside every home (not narrowed by `only`), after the ones of the plan

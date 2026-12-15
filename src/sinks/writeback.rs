@@ -20,6 +20,31 @@ pub fn state_path(vault: &Path, addon: &str, sink: &str) -> PathBuf {
     vault.join(".shale").join("sinks").join(addon).join(format!("{sink}.json"))
 }
 
+/// Looks at the state file before a run hands it to the helper (the helper writes nothing in the vault, #1394): a file that is not there is none, a
+/// file that is a JSON object is used, a file that is not is kept beside it as `<name>.broken-<date>` and said (`Ok(Some(line))`), and a file that cannot be
+/// read, is over the limit or cannot be set aside is left alone and the push does not start (`Err`).
+pub fn settle_state(path: &Path) -> Result<Option<String>, String> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("the state of the last push, {}, cannot be read ({e}): it is left as it is and nothing was pushed", path.display())),
+    };
+    let unusable = |why: String| format!("the state of the last push, {}, {why}: it is left as it is and nothing was pushed", path.display());
+    if !meta.is_file() || meta.len() > MAX_STATE {
+        return Err(unusable("is not a plain file of a usable size".into()));
+    }
+    let bytes = crate::fsutil::read(path).map_err(|e| unusable(format!("cannot be read ({e})")))?;
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(v) if v.is_object() => Ok(None),
+        other => {
+            let why = other.err().map_or_else(|| "it is not a JSON object".to_string(), |e| e.to_string());
+            let kept = crate::vault_state::broken_name(path);
+            crate::fsutil::rename_noreplace(path, &kept).map_err(|e| unusable(format!("is damaged ({why}) and could not be set aside ({e})")))?;
+            Ok(Some(format!("the state of the last push was damaged ({why}): it is kept as {}. Pages that exist in the wiki are refused until their version is taken in", kept.display())))
+        }
+    }
+}
+
 /// The status of a sink, per vault, beside its state: `.shale/sinks/<addon-id>/<id>.status.json` (EXT-138).
 pub fn status_path(vault: &Path, addon: &str, sink: &str) -> PathBuf {
     vault.join(".shale").join("sinks").join(addon).join(format!("{sink}.status.json"))

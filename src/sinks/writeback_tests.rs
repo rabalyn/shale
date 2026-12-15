@@ -206,3 +206,23 @@ fn ext_151_an_only_status_replaces_the_chosen_keys_and_keeps_the_marks_of_the_ot
     assert_eq!(state_of("B.md").as_deref(), Some("Refused"));
     assert_eq!(state_of("Gone.md").as_deref(), Some("Orphan"), "a ghost row stays");
 }
+
+// spec: EXT-138
+#[test]
+fn ext_138_the_host_sets_a_damaged_state_aside_before_the_run_and_leaves_an_unreadable_one_alone() {
+    let d = test_dir::TestDir::new("ext-138-settle");
+    let path = state_path(&d, "xwiki", "push");
+    assert_eq!(super::writeback::settle_state(&path), Ok(None), "no file: the first push");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, br#"{"pages": {}}"#).unwrap();
+    assert_eq!(super::writeback::settle_state(&path), Ok(None));
+    assert!(path.is_file());
+    std::fs::write(&path, b"[1, 2]").unwrap();
+    let said = super::writeback::settle_state(&path).unwrap().expect("said");
+    assert!(said.contains(".broken-") && !path.exists(), "{said}");
+    let kept = std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().find(|e| e.file_name().to_string_lossy().contains(".broken-")).unwrap();
+    assert_eq!(std::fs::read(kept.path()).unwrap(), b"[1, 2]");
+    // a folder where the file should be: left alone, the push does not start
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(super::writeback::settle_state(&path).unwrap_err().contains("nothing was pushed") && path.is_dir());
+}
