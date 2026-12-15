@@ -89,7 +89,8 @@ impl Zammad {
         // a host that did not negotiate the families and the retirement gets no contact notes (ZAM-062, EXT-111)
         let contacts = conn.has(feature::VAULT_FAMILIES) && conn.has(feature::VAULT_RETIRE);
         let mut host = conn.session(Some(shale_source_protocol::sync_task_key(&account)));
-        let state_path = state::path_for_run(&self.data_dir, &account, &vault);
+        // (an old state file that is damaged or cannot be read stops the run with words, #1394)
+        let state_path = state::path_for_run(&self.data_dir, &account, &vault).map_err(internal)?;
         let done = sync::run(&mut host, &Run { account: &account, settings: &settings, state_path: &state_path, zone: &zone, confirmed: req.confirmed, manual: req.manual, now: now(), contacts });
         if let Some(count) = done.ask {
             return result(&SyncResult { more: false, needs_confirm: Some(NeedsConfirm { count, what: Some("tickets".into()) }), counts: None });

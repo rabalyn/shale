@@ -205,14 +205,27 @@ fn old_path_of(dir: &Path, account: &str, vault: &str) -> PathBuf {
 }
 
 /// The state file to use for a run: `path_of`, filled from a file of the first format of this account and vault when there is
-/// no file yet (the old one stays; it goes with the account, [`is_state_of`]).
-pub fn path_for_run(dir: &Path, account: &str, vault: &str) -> PathBuf {
+/// no file yet (the old one stays; it goes with the account, [`is_state_of`]). The old file is looked at first (#1394): one that cannot be
+/// read or does not parse is **not** taken for an empty state and nothing is written; the error says so and the old file is left as it is. A new
+/// file that cannot be looked at (a permission error is not "not there") stops the run in the same way.
+pub fn path_for_run(dir: &Path, account: &str, vault: &str) -> Result<PathBuf, String> {
     let new = path_of(dir, account, vault);
     let old = old_path_of(dir, account, vault);
-    if !new.exists() && old.is_file() {
-        let _ = save(&new, &load::<AccountState>(&old), "the sync state", true);
+    // (`exists()` is false on an error such as a refused permission: only "not found" means there is no file)
+    match std::fs::symlink_metadata(&new) {
+        Ok(_) => return Ok(new),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{} cannot be looked at ({e}): it is left as it is and nothing was changed", new.display())),
     }
-    new
+    match std::fs::metadata(&old) {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(new),
+        Err(e) => return Err(format!("{} cannot be looked at ({e}): it is left as it is and nothing was changed", old.display())),
+    }
+    let bytes = std::fs::read(&old).map_err(|e| format!("{} cannot be read ({e}): it is left as it is and nothing was changed", old.display()))?;
+    let state: AccountState = serde_json::from_slice(&bytes).map_err(|e| format!("{} is damaged ({e}): it is left as it is and nothing was changed; restore it or move it away, then run again", old.display()))?;
+    save(&new, &state, "the sync state", true)?;
+    Ok(new)
 }
 
 /// Whether `file_name` is a state file of exactly this account, in any vault: `<account part>-<10 hex digits>.json`

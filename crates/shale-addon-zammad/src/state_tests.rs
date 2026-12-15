@@ -74,13 +74,43 @@ fn zam_010_a_state_file_of_the_first_format_is_still_read_and_removed_with_exact
     let mut s = AccountState::default();
     s.queries.insert("all".into(), QueryState { seeded: true, last_id: 0, last_ok: 5, ..QueryState::default() });
     s.save(&old).unwrap();
-    let path = path_for_run(dir.path(), "Work", "9f2c4a1b07");
+    let path = path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap();
     assert_eq!(path, path_of(dir.path(), "Work", "9f2c4a1b07"));
     assert!(AccountState::load(&path).queries == s.queries, "read from the old file and kept under the new name");
-    assert_eq!(path_for_run(dir.path(), "Work", "9f2c4a1b07"), path, "a second run uses the new file");
+    assert_eq!(path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap(), path, "a second run uses the new file");
     assert!(is_state_of("Work-9f2c4a1b07.json", "Work") && !is_state_of("Work-9f2c4a1b07.json", "Wor"));
     assert!(is_state_of("Work-9f2c4a1b07.retired.json", "Work"));
     assert!(!is_state_of("Work-x-0123456789.json", "Work") && !is_state_of("Work-0123456789.json.bak", "Work") && !is_state_of("accounts.json", "accounts"));
+}
+
+// spec: ZAM-010, #1394
+#[test]
+fn zam_010_an_old_state_file_that_is_damaged_or_cannot_be_read_stops_the_run_and_nothing_is_written_or_moved() {
+    let dir = test_dir::TestDir::new("zammad-state-old-damaged");
+    let new = path_of(dir.path(), "Work", "9f2c4a1b07");
+    let old = dir.path().join("Work-9f2c4a1b07.json");
+    // a damaged old file: it is not taken for an empty state, the new file is not made, the old one is as it was
+    std::fs::write(&old, b"{ not json").unwrap();
+    let why = path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap_err();
+    assert!(why.contains("damaged") && why.contains("left as it is"), "{why}");
+    assert!(std::fs::symlink_metadata(&new).is_err(), "nothing was written");
+    assert_eq!(std::fs::read(&old).unwrap(), b"{ not json".to_vec(), "the old file is left as it is");
+    // the same again: it stops again, it is not set aside by the second run
+    assert!(path_for_run(dir.path(), "Work", "9f2c4a1b07").is_err());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing was renamed or made: the old file is the only one");
+    // an old file that cannot be read (a folder where it should be: reading it fails and it is not a missing file)
+    std::fs::remove_file(&old).unwrap();
+    std::fs::create_dir_all(&old).unwrap();
+    let why = path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap_err();
+    assert!(why.contains("cannot be read") && why.contains("left as it is"), "{why}");
+    assert!(old.is_dir() && std::fs::symlink_metadata(&new).is_err());
+    // no old file and no new one: the new name, nothing written; a new file that is there is used without looking at the old one
+    std::fs::remove_dir_all(&old).unwrap();
+    assert_eq!(path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap(), new);
+    assert!(std::fs::symlink_metadata(&new).is_err());
+    std::fs::write(&old, b"{ not json").unwrap();
+    AccountState::default().save(&new).unwrap();
+    assert_eq!(path_for_run(dir.path(), "Work", "9f2c4a1b07").unwrap(), new, "a new file is used, a damaged old one does not matter");
 }
 
 // spec: ZAM-010, EXT-104
