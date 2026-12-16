@@ -401,7 +401,8 @@ fn own_020_a_note_with_a_version_of_the_person_goes_to_a_sink_without_it_in_both
     let entries = built.plan.page(0).entries;
     let key_list: Vec<&str> = entries.iter().map(|e| e.key.as_str()).collect();
     assert!(!key_list.contains(&"C.md"), "{key_list:?}");
-    assert!(built.warnings.iter().any(|w| w.contains("C.md is not sent") && w.contains("line 3")), "{:?}", built.warnings);
+    assert!(built.plan.left_out.iter().any(|l| l.key == "C.md" && l.reason.contains("line 3")), "{:?}", built.plan.left_out);
+    assert!(built.warnings.iter().all(|w| !w.contains("C.md is not sent")), "said once, in the plan's list of what is left out: {:?}", built.warnings);
     let sha = |key: &str| entries.iter().find(|e| e.key == key).unwrap().sha256.clone();
     assert_eq!(sha("A.md"), crate::digest::sha256_hex(b"# A\n\ntext\n"));
     assert_eq!(sha("D.md"), crate::digest::sha256_hex(b"# D\n"));
@@ -475,8 +476,12 @@ fn xwiki_190_a_note_with_a_comment_that_never_closes_is_not_sent_in_either_form_
     for (form, docs) in [("markdown", Docs::default()), ("blocks", docs())] {
         let built = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({"note_form": form})), &no_render, docs, &mut HashCache::default()).unwrap();
         assert_eq!(note_keys(&built), ["B.md"], "{form}");
-        assert!(built.warnings.iter().any(|w| w.contains("A.md is not sent") && w.contains("line 5") && w.contains("%%")), "{form}: {:?}", built.warnings);
-        assert!(built.warnings.iter().all(|w| !w.contains("SECRET")), "{:?}", built.warnings);
+        assert!(built.plan.left_out.iter().any(|l| l.key == "A.md" && l.reason.contains("line 5") && l.reason.contains("%%")), "{form}: {:?}", built.plan.left_out);
+        assert!(built.warnings.iter().all(|w| !w.contains("SECRET")) && built.plan.left_out.iter().all(|l| !l.reason.contains("SECRET")), "{:?}", built.warnings);
+        // a push of only this note says why, not that it is no note of the push
+        let why = built.plan.check_only(&["A.md".to_string()]).unwrap_err();
+        assert!(why.starts_with("only: A.md is not sent: ") && why.contains("line 5"), "{form}: {why}");
+        assert!(built.plan.check_only(&["Nowhere.md".to_string()]).unwrap_err().contains("is not a note of this push"));
     }
 }
 

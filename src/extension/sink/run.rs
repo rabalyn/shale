@@ -140,7 +140,7 @@ fn routes(run: &str, spool: &Arc<Mutex<Spool>>) -> Arc<dyn ServiceHandler> {
 pub struct Report {
     pub result: SinkResult,
     pub cancelled: bool,
-    /// The plan entries left out as too big (EXT-134), one line each, also in `result.lines`.
+    /// The plan entries left out (too big, EXT-134, or a note the gate refuses, EXT-159), one line each, also in `result.lines`.
     pub left_out: usize,
 }
 

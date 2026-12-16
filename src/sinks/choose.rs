@@ -3,7 +3,7 @@
 //! sink wins, XWIKI-001); a file only when a chosen note embeds or links it and it may leave the vault (SITE-003 to SITE-005, SITE-096); a
 //! diagram is drawn by the host and offered as a `render` entry beside its note.
 
-use super::plan::{memory_entry, Content, HashCache, Plan, PlanEntry};
+use super::plan::{memory_entry, Content, HashCache, LeftOut, Plan, PlanEntry};
 use super::settings::SinkSettings;
 use super::{homes, outside};
 use crate::publish_rules::{choice, files, rules};
@@ -196,6 +196,7 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
     let files_all = if make_doc.is_some() && file_kind { files_shown(vault, &chosen.chosen) } else { HashSet::new() };
     let mut items: Vec<PlanEntry> = Vec::new();
+    let mut refused: Vec<LeftOut> = Vec::new();
     let mut files_seen: HashSet<&Path> = HashSet::new();
     for rel in &chosen.chosen {
         let key = rel_to_string(rel);
@@ -205,8 +206,9 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
             // partner, or a comment that never closes, is not sent in any form; the diagrams are drawn from this text, so a diagram in a comment is none
             let gated = match super::stripped::gate(&note.text) {
                 Ok(g) => g,
-                Err(why) => {
-                    built.warnings.push(format!("{key} is not sent: {why}"));
+                Err(reason) => {
+                    // in the plan's list of what is left out, so that a push of only this note says why, and the result says it once
+                    refused.push(LeftOut { key, reason });
                     continue;
                 }
             };
@@ -257,6 +259,7 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         }
     }
     built.plan = Plan::build(items, &decl.limits)?;
+    built.plan.left_out.extend(refused);
     // the notes with the sink's property that left the homes, by key and hash (EXT-156)
     if let (Some(homes), Some(property), true) = (&homes, decl.note_property.as_deref(), notes) {
         let ctx = outside::Ctx { vault, decl, render, render_version, make_doc, rules: &rules, vault_settings, notes: &notes_all, files: &files_all };
