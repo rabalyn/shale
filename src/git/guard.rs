@@ -8,7 +8,8 @@
 //! the remote with the next push; the sync holds it back (it does not commit it) or, when it is committed already,
 //! does not push, and lists it. The person chooses **exclude** (an ignore rule, SYNC-088) or **push anyway (I
 //! checked)**; the second is remembered for this version of the file (its git blob id) in `.shale/push-checked.json`,
-//! so a change of the file asks again.
+//! so a change of the file asks again. The check of the committed files that the push would send leaves out a file that the remote's tip already holds with the same content at
+//! the same path (#1476, [`unpushed`]); anything else stays.
 
 use super::names;
 use super::*;
@@ -270,6 +271,13 @@ pub fn staged(git: &Git, vault: &Path) -> Result<Vec<Changed>, String> {
 /// Every version of a file that the commits the remote does not have add or change (`log --raw` over `base..HEAD`, all
 /// of the history when the remote has no branch). A file that a later commit deleted or changed is listed with the
 /// version that is pushed, because the push sends every commit, not only the last tree.
+///
+/// **What the remote's tip already has is left out (#1476):** when `base` is given, a version whose path and blob id are exactly an entry (a blob, no submodule) of the tip's tree is not listed,
+/// because the push sends the remote nothing it does not hold (a bad merge of an older device deleted a private note, the sync brought it back as it was, and the person approved
+/// it long ago). Only the same object at the same path is left out: the same text at another path, another text at the same path and a version that is not the tip's stay listed, and
+/// every version of the commits is judged by itself (private text in one commit and the tip's text again in the next: the first stays). The paths are compared as bytes (SYNC-140), never as shown.
+/// The third field (new) is worked out from the full list before anything is left out. When the tip's tree cannot be read or parsed nothing is left out and no error is given: the
+/// list is then the one of before, so the check is never weaker than it was.
 pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<Changed>, String> {
     let range = base.map_or_else(|| "HEAD".to_string(), |b| format!("{b}..HEAD"));
     let o = git.ok(vault, args!["log", "--no-merges", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", range])?;
@@ -281,6 +289,12 @@ pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<Chang
     }
     v.sort();
     v.dedup();
+    // (#1476) what the tip holds as it is does not go to the remote; a tree that cannot be read leaves the list whole (the check stays as strict as before)
+    if let Some(tip) = base.filter(|_| !v.is_empty()) {
+        if let Ok(at_tip) = super::incoming::tree_entries(git, vault, tip) {
+            v.retain(|(p, blob, _)| !at_tip.get(p).is_some_and(|(mode, oid)| mode != "160000" && oid == blob));
+        }
+    }
     Ok(v)
 }
 
