@@ -9,7 +9,7 @@ impl ShaleApp {
     pub(crate) fn open_headings(&mut self) {
         let Some(View::Note(rel)) = self.tabbar.tabs.get(self.tabbar.active).map(|t| t.view.clone()) else { return };
         if self.notes.contains_key(&rel) {
-            self.modal = Some(Modal::Headings { rel, query: String::new(), sel: 0 });
+            self.open_modal(Modal::Headings { rel, query: String::new(), sel: 0 });
         }
     }
 
