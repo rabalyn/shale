@@ -158,7 +158,7 @@ mod tests {
             w.fetch_add(1, Ordering::SeqCst);
         }));
         inbox.push(notice("a"));
-        inbox.push(Inbound::Rooms(ChatRooms { account: "b".into(), reset: true, rooms: vec![] }));
+        inbox.push(Inbound::Rooms(ChatRooms { account: "b".into(), reset: true, rooms: vec![], part: None }));
         inbox.push(notice("a"));
         assert_eq!(woken.load(Ordering::SeqCst), 3, "one wake for each");
         let a = inbox.take("a");
