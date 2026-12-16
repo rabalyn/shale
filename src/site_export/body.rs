@@ -2,9 +2,13 @@
 //! into the Markdown Hugo builds. Links are resolved by the rules of the editor (`Vault::resolve`),
 //! a link to a note that is not published becomes its shown text, pictures are written with their
 //! width, the files a page names are collected for copying, and what would trip Hugo up (a lone
-//! `$`, a `{{<` that Hugo reads as a shortcode, a page-break div) is made safe.
+//! `$`, a `{{<` that Hugo reads as a shortcode, a page-break div) is made safe. Raw HTML needs two more things (SITE-103, SITE-104):
+//! a tag that is never closed is written as text (`html_raw`), and a link or picture in an HTML block, where Goldmark reads no
+//! Markdown, is written as HTML by the theme's shortcode (`html_form`).
 
 use super::anchor::{self, Anchor};
+use super::html_form::{form_at, img_attrs, Form, Html, Late, Piece};
+use super::html_raw::{self, Raw};
 use super::slug::{encode_url, Layout};
 use super::svg;
 use crate::drawing::{self, ElementLink, Scene};
@@ -49,6 +53,10 @@ pub struct State {
     anchors: HashMap<PathBuf, Vec<Anchor>>,
     /// the language of the page converted (the words of a callout without a title, SITE-086)
     pub lang: crate::thesis::Lang,
+    /// how many lines of the note as it is stored come before the text that is converted (its front matter), and the note as it is stored, when the
+    /// lines of that text may be those of the note (no note was written into it, no line added); `None` when they are not, so no warning names a
+    /// line. A line is named only when the stored note has the tag on it (SITE-103).
+    pub source: Option<(usize, String)>,
 }
 
 /// Where a vault file is copied to, below `static/`, and its URL (SITE-036 says `stable path`).
@@ -268,19 +276,21 @@ fn page_text(l: &LinkSpan, title: &str, by_alias: bool) -> String {
 
 /// An embed for the theme's render hook (SITE-034, SITE-035, SITE-037): the title tells it how the
 /// file is shown (`player=audio|video|pdf`, `drawing=WxH`) and how wide (`width=N`), separated by `;`.
-fn embed(alt: &str, url: &str, parts: &[String]) -> String {
+pub(super) fn embed(alt: &str, url: &str, parts: &[String]) -> String {
+    // (a line break in the alt text of a diagram is a character reference, so no line of it can start a block)
+    let alt = alt.replace('\n', "&#10;");
     if parts.is_empty() {
-        format!("![{}]({url})", escape(alt))
+        format!("![{}]({url})", escape(&alt))
     } else {
-        format!("![{}]({url} \"shale:{}\")", escape(alt), parts.join(";"))
+        format!("![{}]({url} \"shale:{}\")", escape(&alt), parts.join(";"))
     }
 }
 
-/// The Markdown that stands for one link.
-fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> String {
+/// What stands for one link: the piece is written as Markdown in a paragraph and as HTML in an HTML block (SITE-104).
+fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> Piece {
     let (alt, width) = if l.embed { embed_parts(l) } else { (String::new(), None) };
     // the label of a `[text](…)` link is Markdown already; an alias of a wiki link is text
-    let label = |s: &str| if l.markdown_style { s.to_string() } else { escape(s) };
+    let markdown = l.markdown_style;
     match resolve_target(env, st, from, l) {
         Target::Page { note, url } => {
             let anchors = st.anchors.entry(note.clone()).or_insert_with(|| anchor::anchors(&crate::markdown::export_prep::note_text_quiet(env.vault, &note)));
@@ -292,7 +302,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             }
             st.links += 1;
             let text = if l.embed && !alt.is_empty() { alt } else { page_text(l, &title, env.vault.is_alias_link(&l.target)) };
-            format!("[{}]({dest})", label(&text))
+            Piece::Link { dest, text, markdown }
         }
         Target::File { url, kind: Some(kind), .. } if l.embed => {
             let player = match kind {
@@ -307,17 +317,17 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             let height = ask.height.filter(|_| kind == Kind::Pdf || (kind != Kind::Audio && width.is_some())).map(|h| h as u32);
             let page = ask.page.filter(|_| kind == Kind::Pdf);
             let parts: Vec<String> = player.map(|p| format!("player={p}")).into_iter().chain(width.map(|w| format!("width={w}"))).chain(height.map(|h| format!("height={h}"))).chain(page.map(|p| format!("page={p}"))).collect();
-            embed(&alt, &url, &parts)
+            Piece::Embed { alt, url, parts }
         }
         Target::Formula { url, svg } => {
             // the picture of the formula, its alt text the TeX; in a line it sits on the baseline (the descent), alone it is a block (SITE-084)
             let em = |v: f32| format!("{v:.4}").trim_end_matches('0').trim_end_matches('.').to_string();
-            let parts = [format!("formula={}x{}", em(svg.descent), em(svg.height.max(svg.descent))), format!("place={}", if in_line { "inline" } else { "block" })];
-            embed(&if alt.is_empty() { svg.tex.clone() } else { alt }, &url, &parts)
+            let parts = vec![format!("formula={}x{}", em(svg.descent), em(svg.height.max(svg.descent))), format!("place={}", if in_line { "inline" } else { "block" })];
+            Piece::Embed { alt: if alt.is_empty() { svg.tex.clone() } else { alt }, url, parts }
         }
         Target::Drawing { url, size: (w, h) } => {
             let parts: Vec<String> = [format!("drawing={w}x{h}")].into_iter().chain(width.map(|w| format!("width={w}"))).collect();
-            embed(&alt, &url, &parts)
+            Piece::Embed { alt, url, parts }
         }
         Target::File { url, name, .. } => {
             st.links += 1;
@@ -330,15 +340,15 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             } else {
                 l.alias.clone().unwrap_or(name)
             };
-            format!("[{}]({url})", label(&text))
+            Piece::Link { dest: url, text, markdown }
         }
         Target::Missing { name } => {
             st.plain += 1;
-            format!("*(media not available: {})*", escape(&name))
+            Piece::Missing { name }
         }
         Target::Plain => {
             st.plain += 1;
-            let shown = if l.embed {
+            let text = if l.embed {
                 if alt.is_empty() {
                     l.target.clone()
                 } else {
@@ -347,7 +357,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             } else {
                 l.display()
             };
-            label(&shown)
+            Piece::Text { text, markdown }
         }
     }
 }
@@ -373,8 +383,9 @@ fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
 }
 
 /// `$` outside code, math and links that Hugo would take for the start of math (SITE-028): only
-/// what Shale reads as math (EDIT-046) is math, so `costs $5 and $10` gets `\$`.
-fn dollar_edits(body: &str, keep: &[Range<usize>], edits: &mut Vec<(Range<usize>, String)>) {
+/// what Shale reads as math (EDIT-046) is math, so `costs $5 and $10` gets `\$`. Not in raw HTML (an HTML block, a tag, the text
+/// of a `<script>`): Goldmark reads no math there, so a backslash would show (SITE-104).
+fn dollar_edits(body: &str, keep: &[Range<usize>], raw: &Raw, edits: &mut Vec<(Range<usize>, String)>) {
     let fenced = markdown::fenced_code_lines(body);
     for (li, (off, line)) in markdown::lines_with_offsets(body).into_iter().enumerate() {
         if fenced.get(li).copied().unwrap_or(false) || !line.contains('$') {
@@ -384,7 +395,7 @@ fn dollar_edits(body: &str, keep: &[Range<usize>], edits: &mut Vec<(Range<usize>
         for (i, _) in line.match_indices('$') {
             let at = off + i;
             let escaped = i > 0 && line.as_bytes()[i - 1] == b'\\';
-            if !escaped && !code.iter().chain(keep).any(|r| r.contains(&at)) {
+            if !escaped && !code.iter().chain(keep).any(|r| r.contains(&at)) && !raw.is_raw(at) {
                 edits.push((at..at + 1, "\\$".into()));
             }
         }
@@ -393,7 +404,7 @@ fn dollar_edits(body: &str, keep: &[Range<usize>], edits: &mut Vec<(Range<usize>
 
 /// Hugo reads `{{< … >}}` and `{{% … %}}` in a page as a shortcode, and fails the build on one it does
 /// not know: written as Hugo's own escape, `{{</* … */>}}`, a note shows the text as it wrote it.
-fn neutralize_shortcodes(text: &str) -> String {
+pub(super) fn neutralize_shortcodes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = ["{{<", "{{%"].iter().filter_map(|o| rest.find(o)).min() {
@@ -420,11 +431,10 @@ fn neutralize_shortcodes(text: &str) -> String {
 
 /// The `mermaid` blocks of `body` that Shale can draw, as edits (MERM-014): the block becomes an image of its SVG file
 /// (written below `media/diagrams/`) with the code as its alt text, so the page needs no script. A block that cannot be
-/// drawn stays the code block and the summary says why. The ranges of the blocks that are drawn are given back, so no other
-/// edit touches them.
-fn diagram_edits(st: &mut State, from: &Path, lines: &[(usize, &str)], edits: &mut Vec<(Range<usize>, String)>) -> Vec<Range<usize>> {
+/// drawn stays the code block and the summary says why. What stands in its place is a marker of `late`: the picture is written
+/// when it is known whether the place is an HTML block (SITE-104), and no other edit touches it.
+fn diagram_edits(st: &mut State, from: &Path, lines: &[(usize, &str)], edits: &mut Vec<(Range<usize>, String)>, late: &mut Late) {
     let texts: Vec<&str> = lines.iter().map(|l| l.1).collect();
-    let mut drawn = Vec::new();
     for fence in crate::syntax::fences(&texts).into_iter().filter(|f| f.lang == "mermaid" && f.closed) {
         let code: Vec<&str> = texts[fence.open + 1..fence.end - 1].to_vec();
         let text = code.join("\n");
@@ -438,33 +448,46 @@ fn diagram_edits(st: &mut State, from: &Path, lines: &[(usize, &str)], edits: &m
         let name = crate::mermaid::export::file_name(&text);
         let size = (list.width.ceil().max(1.0) as u32, list.height.ceil().max(1.0) as u32);
         st.diagrams.entry(name.clone()).or_insert_with(|| (crate::mermaid::svg::write(&list), size));
-        // the alt text is the code, a line break written as a character reference so no line of it can start a block
-        let alt = code.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim_end()).collect::<Vec<_>>().join("&#10;");
+        // the alt text is the code (a line break is a character reference in Markdown, so no line of it can start a block)
+        let alt = code.iter().filter(|l| !l.trim().is_empty()).map(|l| l.trim_end()).collect::<Vec<_>>().join("\n");
         let range = lines[fence.open].0..lines[fence.end - 1].0 + lines[fence.end - 1].1.len();
         let url = format!("/{}", encode_url(&diagram_path(&name)));
-        edits.push((range.clone(), embed(&alt, &url, &[format!("diagram={}x{}", size.0, size.1)])));
-        drawn.push(range);
+        edits.push((range, late.embed(Piece::Embed { alt, url, parts: vec![format!("diagram={}x{}", size.0, size.1)] })));
     }
-    drawn
 }
 
-/// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter).
-pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
-    let expanded = super::callout::expand(body, st.lang);
-    let body = expanded.as_str();
-    let math = markdown::find_math(body);
+/// Apply `edits` to `text`: they do not overlap; two that start at the same place are applied so that the one with the longer range comes second.
+fn apply(text: &str, edits: &mut [(Range<usize>, String)]) -> String {
+    edits.sort_by_key(|e| (e.0.start, e.0.end));
+    let mut out = text.to_string();
+    for (range, with) in edits.iter().rev() {
+        out.replace_range(range.clone(), with);
+    }
+    out
+}
+
+/// Where a place of the text after `edits` (sorted, as [`apply`] leaves them) was in the text before: `None` inside what an edit wrote.
+fn before_edits(edits: &[(Range<usize>, String)], now: usize) -> Option<usize> {
+    let mut delta: isize = 0;
+    for (range, with) in edits {
+        let start = (range.start as isize + delta) as usize;
+        if now < start {
+            break;
+        }
+        if now < start + with.len() {
+            return None;
+        }
+        delta += with.len() as isize - range.len() as isize;
+    }
+    Some((now as isize - delta) as usize)
+}
+
+/// The first edits of a text, the ones that change its lines (a page break, the blank lines around an aligned block, a diagram): the
+/// text they make, which is what Goldmark reads, up to the links.
+fn structure(st: &mut State, from: &Path, body: &str, late: &mut Late) -> (String, Vec<(Range<usize>, String)>) {
     let lines = markdown::lines_with_offsets(body);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-    let mut keep: Vec<Range<usize>> = math.iter().map(|m| m.range.clone()).collect();
-    keep.extend(diagram_edits(st, from, &lines, &mut edits));
-    for l in markdown::find_links(body) {
-        if math.iter().any(|m| overlaps(&m.range, &l.range)) {
-            continue;
-        }
-        let in_line = crate::reader::embed_is_in_a_line(body, &l.range);
-        edits.push((l.range.clone(), render_link(env, st, from, &l, in_line)));
-        keep.push(l.range);
-    }
+    diagram_edits(st, from, &lines, &mut edits, late);
     // a page break leaves no trace (SITE-031)
     for i in markdown::page_break_lines(body) {
         edits.push((lines[i].0..lines[i].0 + lines[i].1.len(), String::new()));
@@ -474,11 +497,86 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
         edits.push((lines[b.open].0 + lines[b.open].1.len()..lines[b.open].0 + lines[b.open].1.len(), "\n".into()));
         edits.push((lines[b.close].0..lines[b.close].0, "\n".into()));
     }
-    dollar_edits(body, &keep, &mut edits);
-    edits.sort_by_key(|e| std::cmp::Reverse((e.0.start, e.0.end)));
-    let mut out = body.to_string();
-    for (range, text) in edits {
-        out.replace_range(range, &text);
+    let text = apply(body, &mut edits);
+    (text, edits)
+}
+
+/// The openers that were written as text (SITE-103), said in `st.warnings`: the note, the tag by its name and, when the line is known, its line. Never
+/// a word of the note. At most five are named; the rest are counted.
+fn warn_unclosed(st: &mut State, from: &Path, found: &html_raw::Fixed, line_of: &dyn Fn(&html_raw::Problem) -> Option<usize>) {
+    let (comments, others): (Vec<&html_raw::Problem>, Vec<&html_raw::Problem>) = found.problems.iter().partition(|p| p.tag == "<!--");
+    say_openers(st, from, &others, line_of);
+    // (an opener `<!--` that is never closed is said by `export_prep::notices` too, once the branch claude/unclosed-comments-1461 is merged: delete this line then)
+    say_openers(st, from, &comments, line_of);
+}
+
+fn say_openers(st: &mut State, from: &Path, found: &[&html_raw::Problem], line_of: &dyn Fn(&html_raw::Problem) -> Option<usize>) {
+    let note = crate::vault::rel_to_string(from);
+    for p in found.iter().take(5) {
+        let at = line_of(p).map_or(String::new(), |n| format!(" in line {n}"));
+        st.warnings.push(format!("{note}: {}{at} is never closed and would hide the text below it; it is published as text, not as a tag", p.tag));
     }
-    neutralize_shortcodes(&out)
+    if found.len() > 5 {
+        st.warnings.push(format!("{note}: {} more tags that are never closed are published as text", found.len() - 5));
+    }
+}
+
+/// The links of `body` as edits: a link in a paragraph is Markdown, one in an HTML block is HTML, one in a tag or in the text of a
+/// `<script>` is left as it is (SITE-104). The ranges of the links are given back, so no `$` of them is changed.
+fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, math: &[Range<usize>], late: &mut Late) -> (Vec<(Range<usize>, String)>, Vec<Range<usize>>) {
+    let (mut edits, mut kept) = (Vec::new(), Vec::new());
+    for l in markdown::find_links(body) {
+        if math.iter().any(|m| overlaps(m, &l.range)) {
+            continue;
+        }
+        let tag = body[l.range.clone()].starts_with('<').then(|| &body[l.range.clone()]);
+        let form = form_at(raw, l.range.start, tag.is_some());
+        if form != Form::Leave {
+            let in_line = crate::reader::embed_is_in_a_line(body, &l.range);
+            let piece = render_link(env, st, from, &l, in_line);
+            let written = if form == Form::Html {
+                match piece.html(tag.map(img_attrs).as_ref()) {
+                    Html::Text(text) => text,
+                    Html::Short(code) => late.done(code),
+                }
+            } else {
+                piece.markdown()
+            };
+            edits.push((l.range.clone(), written));
+        }
+        kept.push(l.range);
+    }
+    (edits, kept)
+}
+
+/// The Markdown Hugo builds for the text `body` of the note `from` (without its front matter). Goldmark reads no Markdown in an HTML
+/// block and a browser reads the rest of a page as the content of a tag it never sees closed (SITE-103, SITE-104), so: the lines
+/// are settled first (callouts, page breaks, aligned blocks, diagrams); then every opener that is never closed is written as text; then
+/// the HTML blocks of that text are found, and a link or picture in one is written as HTML (the shortcode `shale-html` of the theme),
+/// elsewhere as Markdown.
+pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
+    let expanded = super::callout::expand(body, st.lang);
+    let mut late = Late::new(&expanded);
+    let (text, settled) = structure(st, from, &expanded, &mut late);
+    let spans = |t: &str| -> Vec<Range<usize>> { markdown::find_math(t).iter().map(|m| m.range.clone()).collect() };
+    let fixed = html_raw::fix_unclosed(&text, &spans(&text));
+    // (the lines of the note are known when no callout and no note was written into the text, not inside a text that an edit wrote, and when
+    // the stored note has the tag on that line)
+    let known = (expanded == body).then(|| st.source.clone()).flatten();
+    let line_of = |p: &html_raw::Problem| {
+        let (base, stored) = known.as_ref()?;
+        let old = before_edits(&settled, p.at)?.min(body.len());
+        let n = base + body[..old].matches('\n').count() + 1;
+        let needle = p.tag.trim_end_matches('>').to_ascii_lowercase();
+        stored.lines().nth(n - 1).filter(|line| line.to_ascii_lowercase().contains(&needle)).map(|_| n)
+    };
+    warn_unclosed(st, from, &fixed, &line_of);
+    let text = fixed.text;
+    let math = spans(&text);
+    let raw = html_raw::analyse(&text, &math);
+    late.resolve(&text, &|at| raw.block_at(at).is_some());
+    let (mut edits, mut keep) = link_edits(env, st, from, &text, &raw, &math, &mut late);
+    keep.extend(math);
+    dollar_edits(&text, &keep, &raw, &mut edits);
+    late.assemble(&apply(&text, &mut edits))
 }

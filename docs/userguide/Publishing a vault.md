@@ -81,6 +81,19 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   language, and math (`$x^2$`, `$$…$$`, a `math` block) are shown; math is typeset when the site is built, so the
   browser runs no script for it. A formula SVG (see [[Editor#A formula as an SVG file]]) is copied as a picture and set
   on the baseline of its line, or as a centred block when it stands alone on its line. Page-break lines are left out, and a `<div align="center">` block stays aligned.
+- **HTML in a note** stays HTML on the page. A browser reads no Markdown inside an HTML block (a line that starts with a tag
+  such as `<div>`, `<p align="center">` or `<picture>`), so the export writes links and pictures there as HTML too: `[[Note]]`
+  and `[text](Note.md)` become links, `![[sea.png]]` and `<img src="sea.png">` become pictures at the address of the site (also
+  when the site lives below a path), and the text of a link is the text as you typed it. An `<img>` keeps its alt text, title,
+  width, height, class, alignment and a simple `style`; its other attributes (`onerror` and the like, `srcset`) are left out, as
+  they always were. Nothing is changed inside a tag, a `<script>`, `<style>` or `<textarea>`, or in a `<pre>` (a link there stays as
+  you typed it). `<source srcset>` and `<a href="Note.md">` are raw HTML and stay as written, so their addresses are relative to
+  the page, not to the vault.
+- **A tag that is never closed** (`<script>`, `<style>`, `<textarea>`, `<title>`, `<svg>`, `<video>`, `<!--`, a `<div class="…` with no
+  `>`, and the like) would take the rest of the page for its content in a browser, so the words below it would be gone. The export
+  writes such a tag as text, so you see the characters and the rest of the page is the page, and the summary of the export names the
+  note, the tag and the line (the line as it is stored in the note, when the export can tell it). Close the tag, or take it out, to
+  have the HTML you meant.
 - A picture keeps its width and its alias (`![[sea.png|Sea at dusk|300]]`). An embedded sound, video or PDF
   (`![[song.mp3]]`, `![[clip.mp4|480]]`, `![[paper.pdf]]`) is shown with a player in the page (the PDF as a link that downloads
   it, opening at its page when you name one); the width works for sounds and videos. A picture or a video with a width and a height (`![[sea.png|300x200]]`) is shown exactly that size, and a PDF with `#page=3` opens at that page and with `#height=400` is that high, as in the editor. A plain link

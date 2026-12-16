@@ -15,6 +15,8 @@ pub(crate) mod body;
 pub(crate) mod callout;
 pub(crate) mod cli;
 pub(crate) mod front;
+pub(crate) mod html_form;
+pub(crate) mod html_raw;
 pub(crate) mod job;
 pub(crate) mod personal;
 pub(crate) mod personal_ui;
@@ -37,11 +39,21 @@ mod drawing_tests;
 #[cfg(test)]
 mod export_tests;
 #[cfg(test)]
+mod html_export_tests;
+#[cfg(test)]
+mod html_form_tests;
+#[cfg(test)]
+mod html_raw_tests;
+#[cfg(test)]
+mod hugo_html_tests;
+#[cfg(test)]
 mod hugo_phase2_tests;
 #[cfg(test)]
 mod hugo_sitemap_tests;
 #[cfg(test)]
 mod hugo_tests;
+#[cfg(test)]
+mod page_view_tests;
 #[cfg(test)]
 mod svg_check_tests;
 #[cfg(test)]
