@@ -297,6 +297,12 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   `Infrastructure/Infra/My note.md` lands below that target, and **Dry run** lists the pages before **Push to the XWiki** sends them. Names with a dot, colon, slash and the like cannot be
   a page name and are refused by the push and the check, with the number of the part; an address with a user name or password in it, or with `http://`
   for another computer, is refused and not repeated. You can also type the names yourself in **Target**, with `/` between them.
+- **Videos and sounds**: a video you **embed** (`![[clip.mp4]]`, an `mp4`, `m4v`, `webm`, `ogv` or `mov` file; a width after the bar,
+  `![[clip.mp4|480]]`, is the width of the player) is a **player** on the XWiki page, with its controls, and the file is attached to the page.
+  The page names the download address of the file without the wiki's host name, so it works for whoever opens the page. A video that is only
+  **linked** (`[[clip.mp4]]`), a file of another kind (`mkv`, `avi`) and every **sound** are **links** to the attachment; sounds have no
+  player yet. A page you move or rename in the XWiki keeps the old address in its player until the next push writes the new one, and in a
+  wiki other than the main one a video is a link. A file link that has no text of its own is labelled with the file name (`talk.pdf`), not its folder in the vault.
 - **The office's five templates**: while **Push notes of this vault to an XWiki** is ticked, **New note from template** has a
   group **XWiki** with **Enzyklopädie**, **Besprechungsprotokoll**, **Artikel**, **Einfache Seite** and **Technische Dokumentation**:
   the templates of the office's wiki, as Markdown notes that the XWiki add-on brings. Each notes its page layout in the property
