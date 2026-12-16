@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 mod cut;
 
 /// (file, how many calls outside its test code, the path out)
-const READERS: [(&str, usize, &str); 14] = [
+const READERS: [(&str, usize, &str); 15] = [
+    ("src/chat/composer/private.rs", 1, "a typed chat message: it counts the person's own versions in it and refuses the message or takes them out before it is sent, with the comments (CHAT-570)"),
     ("src/docx_export.rs", 1, "Word (DOCX)"),
     ("src/mail/disk_note.rs", 1, "the copy of a note from disk that is attached to a mail when the person chooses it (MAIL-253): the same function, then the comments out, and the copy is offered only when it is checked to hold none of them"),
     ("src/pdf/book_export.rs", 1, "PDF book, built-in"),
