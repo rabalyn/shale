@@ -1023,58 +1023,79 @@ fn data_013_a_move_that_only_changes_the_letter_case_goes_through_a_temporary_na
     assert!(at_the_second_write.iter().any(|n| n.starts_with(CASE_PREFIX)) && at_the_second_write.iter().any(|n| n == "PLAN.md"), "{at_the_second_write:?}");
 }
 
-// spec: DATA-013, DATA-021
+/// A folder `f` with two recent notes and one of the probe files of this crate, and the answer of a file system with no rename that never replaces.
 #[cfg(unix)]
-#[test]
-fn data_013_a_name_the_listing_still_shows_after_the_file_was_removed_does_not_stop_the_move_of_its_folder() {
-    // rclone keeps a folder listing for a moment: a probe file that was made and removed is still listed, and reading it says "not found"
-    let d = quiet_dir("folder-vanished");
+fn folder_with_probe(tag: &str) -> (test_dir::TestDir, fault::Armed) {
+    let d = quiet_dir(tag);
     fs::create_dir_all(d.join("f/sub")).unwrap();
-    for n in ["f/a.md", "f/b.md", "f/sub/c.md"] {
-        fs::write(d.join(n), b"recent").unwrap();
-    }
+    fs::write(d.join("f/a.md"), b"recent").unwrap();
+    fs::write(d.join("f/sub/b.md"), b"recent").unwrap();
+    fs::write(d.join(format!("f/{TMP_PREFIX}probe-1-1-a")), b"x").unwrap();
     let armed = fault::arm(Step::NoReplace, 0, Fault::Unsupported);
-    // the file is removed after the listing and before the read: every read finds the first file gone (the break: turn the `Err(e) if gone(&e) => continue` of
-    // the open in `settle_folder` into an error)
-    let dir = d.path().to_path_buf();
-    fault::also(
-        Step::SettleRead,
-        0,
-        Fault::Run(Box::new(move || {
-            for n in ["f/a.md", "f/b.md", "f/sub/c.md"] {
-                let _ = fs::remove_file(dir.join(n));
-            }
-        })),
-    );
-    rename_noreplace(&d.join("f"), &d.join("g")).unwrap();
-    drop(armed);
-    assert_eq!(names(&d), vec!["g"]);
+    (d, armed)
 }
 
 // spec: DATA-013, DATA-021
 #[cfg(unix)]
 #[test]
-fn data_013_a_new_file_that_is_not_visible_for_a_moment_is_waited_for_and_not_reported_as_not_made() {
-    let d = quiet_dir("not-visible");
-    let (p, hidden) = (d.join("n.md"), d.join("hidden"));
-    // the name is not there at the first look of the read-back and is there at the second (a mount whose listing is behind)
-    // (the break: delete the `reread_until_visible` call in `finish_file`; the save then reports "not found" for a file that is there)
-    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
-    let (a, b) = (p.clone(), hidden.clone());
-    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || fs::rename(&a, &b).unwrap())));
-    let (a, b) = (p.clone(), hidden.clone());
-    fault::also(Step::ReadBack, 1, Fault::Run(Box::new(move || fs::rename(&b, &a).unwrap())));
-    create_new(&p, b"the new note").unwrap();
+fn data_013_a_probe_file_of_the_crate_that_the_listing_shows_and_is_gone_is_skipped_when_a_folder_is_moved() {
+    let (d, armed) = folder_with_probe("folder-probe-gone");
+    // the probe file is removed after the listing and before it is read (rclone keeps a listing for a moment); the notes are there
+    // (the break: delete the `is_probe_name(path)` arm of `listed`; the move then waits and fails on the probe name)
+    let probe = d.join(format!("f/{TMP_PREFIX}probe-1-1-a"));
+    fault::also(Step::SettleRead, 0, Fault::Run(Box::new(move || fs::remove_file(&probe).unwrap())));
+    rename_noreplace(&d.join("f"), &d.join("g")).unwrap();
     drop(armed);
-    assert_eq!(fs::read(&p).unwrap(), b"the new note");
-    assert_eq!(names(&d), vec!["n.md"]);
-    // a name that never shows up is an error after the bounded wait, and the error says "not found" for that file
-    let armed = fault::arm(Step::ProbeNoReplace, 0, Fault::Unsupported);
-    let (a, b) = (d.join("m.md"), d.join("hidden2"));
-    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || fs::rename(&a, &b).unwrap())));
-    let e = create_new(&d.join("m.md"), b"x").unwrap_err();
+    assert_eq!(names(&d), vec!["g"]);
+    assert_eq!(fs::read(d.join("g/a.md")).unwrap(), b"recent");
+}
+
+/// A folder `f` with ONE recent note `a.md` and an empty folder below it, and the answer of a file system with no rename that never replaces.
+#[cfg(unix)]
+fn folder_with_one_note(tag: &str) -> (test_dir::TestDir, fault::Armed) {
+    let d = quiet_dir(tag);
+    fs::create_dir_all(d.join("f/sub")).unwrap();
+    fs::write(d.join("f/a.md"), b"recent").unwrap();
+    let armed = fault::arm(Step::NoReplace, 0, Fault::Unsupported);
+    (d, armed)
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_note_that_the_listing_shows_and_that_is_not_found_refuses_the_move_and_changes_nothing() {
+    let (d, armed) = folder_with_one_note("folder-note-gone");
+    // a note that cannot be read after the wait (it was deleted by another device, or the mount is far behind): the move is refused, naming it
+    // (the break: make the arm `Err(e) if e.kind() == NotFound` of `listed` skip like the probe name; the folder is then renamed under the note)
+    let a = d.join("f/a.md");
+    fault::also(Step::SettleRead, 0, Fault::Run(Box::new(move || fs::remove_file(&a).unwrap())));
+    let e = rename_noreplace(&d.join("f"), &d.join("g")).unwrap_err();
     drop(armed);
     assert_eq!(e.kind(), io::ErrorKind::NotFound, "{e}");
+    assert!(e.to_string().contains("a.md") && e.to_string().contains("try again in a moment"), "{e}");
+    // nothing was changed: the folder is where it was, and there is no target and no placeholder
+    assert_eq!(names(&d), vec!["f"]);
+    assert!(d.join("f/sub").is_dir());
+}
+
+// spec: DATA-013, DATA-021
+#[cfg(unix)]
+#[test]
+fn data_013_a_note_that_is_not_visible_at_the_first_look_and_is_at_the_second_is_read_and_the_folder_moves_with_it() {
+    let (d, armed) = folder_with_one_note("folder-note-late");
+    // not found at the first look, there at the second (a mount that catches up): it is waited for, then read, and the folder moves
+    // (the break: let `listed` fail at the first "not found", without the wait: delete the `waited.used`/`sleep` lines)
+    let (a, hidden) = (d.join("f/a.md"), d.join("hidden.md"));
+    let (a1, h1) = (a.clone(), hidden.clone());
+    fault::also(Step::SettleRead, 0, Fault::Run(Box::new(move || fs::rename(&a1, &h1).unwrap())));
+    let (a2, h2) = (a.clone(), hidden.clone());
+    fault::also(Step::SettleWait, 0, Fault::Run(Box::new(move || fs::rename(&h2, &a2).unwrap())));
+    rename_noreplace(&d.join("f"), &d.join("g")).unwrap();
+    let steps = fault::seen();
+    drop(armed);
+    assert!(steps.contains(&Step::SettleWait), "the note was waited for: {steps:?}");
+    assert_eq!(names(&d), vec!["g"]);
+    assert_eq!(fs::read(d.join("g/a.md")).unwrap(), b"recent");
 }
 
 // spec: DATA-013, DATA-021

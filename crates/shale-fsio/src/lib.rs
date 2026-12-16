@@ -725,50 +725,84 @@ const SETTLE_DEPTH: usize = 200;
 /// link (`O_NOFOLLOW`), folder after folder with a bounded depth, before the folder is renamed on a file system with no rename that never
 /// replaces (#1424): rclone uploads a closed file in the background, and a folder renamed while a file in it is still being uploaded is split
 /// or fails; the first read of a file waits for its upload. A file or folder that cannot be read fails the move **before anything was changed**.
+///
+/// "Not found" for a name that the listing shows is NOT taken as "gone" (#1425): rclone keeps a folder listing for `--dir-cache-time`, and a note
+/// that was written a moment ago can answer "not found" while the mount is behind, its upload not settled; skipping it would rename the folder under
+/// it. It is waited for, for the bounded time of [`empty_wait`] **for the whole folder**, and read as soon as it shows. If it still is not there the
+/// move fails, naming it, and can be tried again in a moment. Only Shale's own probe files ([`is_probe_name`]), which are made and removed within
+/// milliseconds and hold nothing, are skipped when they are not found.
 #[cfg(unix)]
 fn settle_folder(dir: &Path, depth: usize) -> io::Result<()> {
+    let (tries, pause) = empty_wait();
+    settle_in(dir, depth, &mut Waited { used: 0, tries, pause })
+}
+
+/// What the wait for names that are not found may still use, for the whole folder.
+#[cfg(unix)]
+struct Waited {
+    used: u32,
+    tries: u32,
+    pause: std::time::Duration,
+}
+
+/// The name of a probe file of this crate ([`make_probe_file`]): `.shale-tmp-probe-…` or `.shale-tmp-umask-…`.
+#[cfg(unix)]
+fn is_probe_name(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("{TMP_PREFIX}probe-")) || n.starts_with(&format!("{TMP_PREFIX}umask-")))
+}
+
+/// Run `step` for the listed `path` until it does not answer "not found": `None` when the path is a probe name that is gone (skipped), an error naming
+/// the path when the shared wait is used up.
+#[cfg(unix)]
+fn listed<T>(path: &Path, waited: &mut Waited, mut step: impl FnMut() -> io::Result<T>) -> io::Result<Option<T>> {
+    loop {
+        match step() {
+            Ok(v) => return Ok(Some(v)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if is_probe_name(path) {
+                    return Ok(None);
+                }
+                if waited.used >= waited.tries {
+                    return Err(named(path, io::Error::new(io::ErrorKind::NotFound, "it is listed but cannot be read (the mount may be behind or the file was removed); nothing was moved, try again in a moment")));
+                }
+                waited.used += 1;
+                hit!(SettleWait).map_err(|e| named(path, e))?;
+                std::thread::sleep(waited.pause);
+            }
+            Err(e) => return Err(named(path, e)),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn settle_in(dir: &Path, depth: usize, waited: &mut Waited) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     if depth > SETTLE_DEPTH {
         return Err(named(dir, io::Error::other("the folder is too deep to be looked at before it is moved")));
     }
     let recent = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 3600);
-    // A name the listing still shows after the file was removed (rclone keeps a folder listing for `--dir-cache-time`) is gone, not unreadable: it is
-    // skipped, and so is a folder below that vanished. Anything else that cannot be read fails the move before it starts.
-    let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
     for entry in fs::read_dir(dir).map_err(|e| named(dir, e))? {
         let entry = entry.map_err(|e| named(dir, e))?;
         let path = entry.path();
-        let kind = match entry.file_type() {
-            Ok(k) => k,
-            Err(e) if gone(&e) => continue,
-            Err(e) => return Err(named(dir, e)),
-        };
+        let Some(kind) = listed(&path, waited, || entry.file_type())? else { continue };
         if kind.is_dir() {
-            match settle_folder(&path, depth + 1) {
-                Err(e) if gone(&e) => {}
-                r => r?,
+            // a folder below that cannot be listed (not found) is waited for like a file
+            if listed(&path, waited, || fs::read_dir(&path).map(|_| ()))?.is_some() {
+                settle_in(&path, depth + 1, waited)?;
             }
         } else if kind.is_file() {
-            let modified = match entry.metadata().and_then(|m| m.modified()) {
-                Ok(t) => t,
-                Err(e) if gone(&e) => continue,
-                Err(e) => return Err(named(&path, e)),
-            };
+            let Some(modified) = listed(&path, waited, || entry.metadata().and_then(|m| m.modified()))? else { continue };
             if modified < recent {
                 continue;
             }
-            hit!(SettleRead).map_err(|e| named(&path, e))?;
-            let mut f = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path) {
-                Ok(f) => f,
-                Err(e) if gone(&e) => continue,
-                Err(e) => return Err(named(&path, e)),
+            let Some(mut f) = listed(&path, waited, || {
+                hit!(SettleRead)?;
+                OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path)
+            })?
+            else {
+                continue;
             };
-            match io::copy(&mut f, &mut io::sink()) {
-                Err(e) if gone(&e) => {}
-                r => {
-                    r.map_err(|e| named(&path, e))?;
-                }
-            }
+            listed(&path, waited, || io::copy(&mut f, &mut io::sink()))?;
         }
     }
     Ok(())
