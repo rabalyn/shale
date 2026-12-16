@@ -104,6 +104,16 @@ impl DrawingDoc {
         Cow::Owned(scene)
     }
 
+    /// Put what was typed into the open box into the scene, as closing the box does. An undo calls it first: the state it leaves behind for a
+    /// redo then has the text.
+    pub(super) fn put_typed_text_in_scene(&mut self) {
+        let closed = match self.scene_as_closed() {
+            Cow::Owned(scene) => scene,
+            Cow::Borrowed(_) => return,
+        };
+        self.scene = closed;
+    }
+
     /// A test types into the open box: the text is `text` and the frame has seen it.
     #[cfg(test)]
     pub(crate) fn type_in_box_for_test(&mut self, text: &str) {

@@ -843,6 +843,7 @@ impl DrawingDoc {
     }
 
     pub fn undo(&mut self) {
+        self.put_typed_text_in_scene(); // so that a redo brings it back
         if self.history.undo(&mut self.scene.elements) {
             self.drop_box();
             self.selection.clear();

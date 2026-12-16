@@ -707,6 +707,9 @@ fn data_031_undo_takes_the_open_box_back_and_no_box_points_at_an_element_that_is
     assert!(d.editing_text.is_none() && d.text_buf.is_empty(), "the undo took the whole box back");
     assert!(d.dirty, "so the file follows");
     assert_eq!(written(&d, "s2").0.as_deref(), Some("Idea"));
+    d.redo();
+    assert_eq!(written(&d, "s2").0.as_deref(), Some("Idea more"), "a redo brings the typed text back, though the box was never closed");
+    d.undo();
     // a new text, undone: the element is gone and so is the box
     d.start_text(Pos2::new(300.0, 300.0), None);
     h.settle(&mut d);
