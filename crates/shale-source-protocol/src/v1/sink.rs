@@ -753,7 +753,7 @@ impl SinkResult {
             c.label = plain(&c.label, MAX_COUNT_LABEL);
         }
         self.summary = plain(&self.summary, MAX_LINE);
-        self.stale = cut_stale(std::mem::take(&mut self.stale)).iter().map(|k| plain(k, MAX_LINE)).filter(|k| !k.is_empty()).collect();
+        self.stale = cut_stale(std::mem::take(&mut self.stale));
         for l in &mut self.lines {
             l.text = plain(&l.text, MAX_LINE);
             l.entry = l.entry.take().map(|e| plain(&e, MAX_LINE)).filter(|e| !e.is_empty());

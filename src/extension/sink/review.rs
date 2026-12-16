@@ -3,7 +3,7 @@
 //! a push, takes nothing back (no state, no status) and removes its folders. The answer is untrusted (`remote_text`): it is passed through
 //! [`shale_source_protocol::SinkReviewed::checked`] with the real SHA-256 before anything is drawn, and a page it names that was not asked for is dropped.
 
-use super::run::{answer_of, host_for, routes, started, vault_name, RunDirs, CANCEL_GRACE};
+use super::run::{answer_of, host_for, routes, started, too_long_words, vault_name, Asked, RunDirs, CANCEL_GRACE};
 use crate::busy::Cancel;
 use crate::extension::host::Host;
 use crate::extension::launch::Launcher;
@@ -13,6 +13,7 @@ use crate::sinks::plan::Plan;
 use crate::sinks::spool::Spool;
 use crate::sinks::writeback;
 use serde_json::{json, Map, Value};
+use shale_source_protocol::framing::MESSAGE_TOO_LONG;
 use shale_source_protocol::{push_task_key, ReviewPage, SinkDecl, SinkOutcome, SinkPush, SinkReview, SinkReviewed, MAX_COPIED_BYTES, SINK_REVIEW};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -141,6 +142,8 @@ fn run(launcher: Box<dyn Launcher>, job: Review, cancel: &Cancel, (input, output
     let pending = host.request(SINK_REVIEW, json!(params));
     let answer = match answer_of(&host, &pending, &key, cancel, CANCEL_GRACE, &|_| {}) {
         (Some(Ok(v)), _) => v,
+        // EXT-201: the host could not send `sink/review` at all, which is no fault of the add-on
+        (Some(Err(e)), _) if e.code == MESSAGE_TOO_LONG => return Reviewed::failed(too_long_words(&e, Asked::Review)),
         (Some(Err(e)), _) => return Reviewed::failed(format!("the add-on stopped the review: {}", e.message)),
         (None, _) => return Reviewed::failed("cancelled"),
     };

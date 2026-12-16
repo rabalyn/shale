@@ -1,5 +1,5 @@
 use super::*;
-use crate::v1::{feature, SinkDecl, SinkResult};
+use crate::v1::{feature, SinkDecl, SinkResult, MAX_RESULT_BYTES};
 use serde_json::json;
 use std::collections::HashSet;
 
@@ -9,11 +9,11 @@ fn fake(bytes: &[u8]) -> String {
 }
 
 fn text(t: &str) -> ReviewText {
-    ReviewText { sha256: fake(t.as_bytes()), bytes: t.len() as u64, text: Some(t.to_string()), too_large: false }
+    ReviewText { sha256: fake(t.as_bytes()), bytes: t.len() as u64, text: Some(t.to_string()), ..ReviewText::default() }
 }
 
 fn page(key: &str, state: ReviewState) -> ReviewPage {
-    ReviewPage { key: key.into(), reference: "Main.Docs.A".into(), state, refusal: None, remote: None, remote_text: ReviewText::default(), new_text: text("new"), files: Vec::new() }
+    ReviewPage { key: key.into(), reference: "Main.Docs.A".into(), state, refusal: None, remote: None, remote_text: ReviewText::default(), new_text: text("new"), files: Vec::new(), files_over: false }
 }
 
 fn set(keys: &[&str]) -> HashSet<String> {
@@ -267,4 +267,143 @@ fn ext_320_a_page_with_a_text_too_large_to_show_has_no_overwrite_and_a_text_of_e
     let too_large = |t: &str| ReviewText { sha256: fake(t.as_bytes()), bytes: (MAX_REVIEW_TEXT + 1) as u64, text: None, too_large: true, ..ReviewText::default() };
     assert!(refused(too_large("old"), text("new")).overwrite().is_none(), "the text on the server is too large");
     assert!(refused(text("old"), too_large("new")).overwrite().is_none(), "the text to write is too large");
+}
+
+fn json_bytes<T: Serialize>(v: &T) -> usize {
+    serde_json::to_vec(v).unwrap().len()
+}
+
+fn with_texts(key: &str, remote: &str, new: &str) -> ReviewPage {
+    let mut p = page(key, ReviewState::Changed);
+    p.remote_text = text(remote);
+    p.new_text = text(new);
+    p
+}
+
+// spec: EXT-320
+#[test]
+fn ext_320_a_text_is_measured_as_json_with_its_escapes_not_as_raw_bytes() {
+    // `"`, a line feed and a control character: 1 + 1 + 2 + 1 + 2 + 6 + 1 bytes
+    assert_eq!(review_text_json_len("a\"b\n\u{1}"), 14);
+    // the break: measure `text.len()` in `review_text_json_len` and this is 6
+    let quotes = "\"".repeat(200_000);
+    assert!(quotes.len() <= MAX_REVIEW_TEXT && !review_text_fits(&quotes), "raw within the limit, as JSON 400 KB: too large");
+    let controls = "\u{1}".repeat(60_000);
+    assert!(controls.len() <= MAX_REVIEW_TEXT && !review_text_fits(&controls), "six bytes each: 360 KB");
+    assert!(review_text_fits(&"\"".repeat(163_839)), "exactly 320 KiB as JSON fits");
+    assert!(!review_text_fits(&"\"".repeat(163_840)), "two bytes more does not");
+    assert!(review_text_fits(&"x".repeat(MAX_REVIEW_TEXT)) && !review_text_fits(&"x".repeat(MAX_REVIEW_TEXT + 1)), "the raw limit stays");
+    // the host takes a page whose text does not fit as broken, so a text is never carried that the add-on would have called too large
+    let mut p = page("a.md", ReviewState::Changed);
+    p.new_text = text(&quotes);
+    let keys = set(&["a.md"]);
+    assert!(reviewed(vec![p]).checked(&keys, &keys, &fake).pages.is_empty());
+}
+
+// spec: EXT-320
+#[test]
+fn ext_320_the_budget_of_an_answer_counts_the_texts_as_json() {
+    // four texts of 100 000 `"`: 100 KB raw each (400 KB in all, under the budget as raw bytes), 200 KB each as JSON (800 KB, over it)
+    let q = "\"".repeat(100_000);
+    let names: Vec<String> = (0..4).map(|i| format!("n{i}.md")).collect();
+    let pages: Vec<ReviewPage> = names.iter().map(|k| with_texts(k, "", &q)).collect();
+    let all: HashSet<String> = names.iter().cloned().collect();
+    // the break: add `x.len()` instead of the JSON length to the budget in `checked` and the fourth page keeps its text
+    let c = reviewed(pages).checked(&all, &all, &fake);
+    let omitted: Vec<bool> = c.pages.iter().map(|p| p.new_text.text_omitted).collect();
+    assert_eq!(omitted, [false, false, false, true]);
+}
+
+// spec: EXT-320, EXT-203
+#[test]
+fn ext_320_many_big_pages_fit_one_line_the_later_ones_say_text_omitted_and_nothing_else_changes() {
+    let big = "a".repeat(200 * 1024);
+    let pages: Vec<ReviewPage> = (0..20).map(|i| with_texts(&format!("n{i}.md"), &big, &big)).collect();
+    let before = reviewed(pages);
+    assert!(json_bytes(&before) > MAX_RESULT_BYTES);
+    let f = before.clone().fitted();
+    assert!(json_bytes(&f) <= MAX_RESULT_BYTES, "{}", json_bytes(&f));
+    assert_eq!(f.pages.len(), 20, "no page is dropped");
+    assert!(f.summary.is_empty());
+    // the break: take `Cut::Texts` out of the steps in `fitted` and the answer stays too big and pages are left off
+    assert!(f.pages[0].new_text.text.is_some() && f.pages[0].remote_text.text.is_some(), "the first page keeps its texts");
+    let last = &f.pages[19];
+    assert!(last.new_text.text.is_none() && last.new_text.text_omitted && last.remote_text.text_omitted);
+    for (a, b) in before.pages.iter().zip(&f.pages) {
+        assert_eq!((&a.new_text.sha256, a.new_text.bytes, &a.key), (&b.new_text.sha256, b.new_text.bytes, &b.key), "hash and size stay");
+        assert!(b.new_text.text.is_some() != b.new_text.text_omitted);
+    }
+    assert_eq!(f.clone().fitted(), f, "doing it again changes nothing");
+}
+
+// spec: EXT-320
+#[test]
+fn ext_320_one_page_alone_with_two_texts_at_the_limit_keeps_both_even_with_the_most_files() {
+    let at_the_limit = "\"".repeat(163_839);
+    assert_eq!(review_text_json_len(&at_the_limit) * 2, MAX_REVIEW_ANSWER_TEXT);
+    let plain = reviewed(vec![with_texts("a.md", &at_the_limit, &at_the_limit)]);
+    assert!(json_bytes(&plain) <= MAX_RESULT_BYTES);
+    assert_eq!(plain.clone().fitted(), plain, "it fits as it is");
+    // fifty files with long names: the files go first, so the texts stay and the page cannot be overwritten
+    let mut heavy = plain.clone();
+    heavy.pages[0].files = (0..MAX_REVIEW_FILES).map(|i| ReviewFile { name: format!("{i}{}", "n".repeat(3000)), change: FileChange::Added, server: String::new(), sent_sha256: String::new() }).collect();
+    assert!(json_bytes(&heavy) > MAX_RESULT_BYTES);
+    let f = heavy.fitted();
+    // the break: take `Cut::Files` out of the steps in `fitted` and the texts of the only page are set aside, "Load the texts" would never end
+    assert!(f.pages[0].new_text.text.is_some() && f.pages[0].remote_text.text.is_some());
+    assert!(f.pages[0].files.is_empty() && f.pages[0].files_over && f.pages[0].overwrite().is_none());
+    assert!(json_bytes(&f) <= MAX_RESULT_BYTES);
+}
+
+// spec: EXT-320
+#[test]
+fn ext_320_pages_that_cannot_fit_even_bare_are_left_off_the_end_and_the_summary_says_how_many() {
+    let pages: Vec<ReviewPage> = (0..MAX_REVIEW_PAGES).map(|i| ReviewPage { new_text: ReviewText::default(), ..page(&format!("{i:03}{}", "k".repeat(4000)), ReviewState::Changed) }).collect();
+    let before = reviewed(pages);
+    assert!(json_bytes(&before) > MAX_RESULT_BYTES);
+    let f = before.clone().fitted();
+    assert!(json_bytes(&f) <= MAX_RESULT_BYTES);
+    let kept = f.pages.len();
+    assert!(kept > 0 && kept < MAX_REVIEW_PAGES);
+    // the break: take the `summary` note out of `fitted` and pages vanish without a word
+    assert!(f.summary.starts_with(&format!("{} of {MAX_REVIEW_PAGES} pages are left out", MAX_REVIEW_PAGES - kept)), "{}", f.summary);
+    assert_eq!(f.pages, before.pages[..kept], "the first pages, unchanged");
+    assert_eq!(f.clone().fitted(), f);
+}
+
+// spec: EXT-320, EXT-322
+#[test]
+fn ext_320_fitted_cuts_the_one_line_texts_and_never_touches_a_hash_a_version_or_a_date() {
+    let long = "é".repeat(300);
+    let mut p = page("a.md", ReviewState::Refused);
+    p.reference = long.clone();
+    p.refusal = Some(Refusal { kind: RefusalKind::RemoteChanged, why: long.clone() });
+    p.remote = Some(ReviewRemote { version: "3.2".into(), author: long.clone(), modified: "2026-12-14T09:00:00.000Z".into() });
+    p.remote_text = text("old");
+    let mut a = reviewed(vec![p.clone()]);
+    a.summary = long.clone();
+    let f = a.fitted();
+    let q = &f.pages[0];
+    // the break: take the `reference` line out of `fitted` and it stays 300 characters
+    assert_eq!((f.summary.chars().count(), q.reference.chars().count()), (MAX_REVIEW_LINE, MAX_REVIEW_LINE));
+    assert_eq!((q.refusal.as_ref().unwrap().why.chars().count(), q.remote.as_ref().unwrap().author.chars().count()), (MAX_REVIEW_LINE, MAX_REVIEW_LINE));
+    assert_eq!((&q.remote.as_ref().unwrap().version, &q.remote.as_ref().unwrap().modified), (&"3.2".to_string(), &"2026-12-14T09:00:00.000Z".to_string()));
+    assert_eq!((&q.remote_text, &q.new_text), (&p.remote_text, &p.new_text));
+}
+
+// spec: EXT-321, EXT-203
+#[test]
+fn ext_321_the_stale_keys_are_bounded_by_their_json_bytes_whole_keys_only_and_a_long_key_is_dropped_not_cut() {
+    // the worst case: 200 keys of 500 four-byte characters are 400 KB without a bound
+    let key = |i: usize| format!("{i:03}{}", "😀".repeat(497));
+    let r = SinkResult { outcome: SinkOutcome::Partly, counts: Vec::new(), summary: String::new(), lines: Vec::new(), stale: (0..MAX_STALE).map(key).collect() };
+    let c = r.cleaned();
+    // the break: take the `MAX_STALE_BYTES` test out of `cut_stale` and all 200 are kept
+    assert!(c.stale.len() < MAX_STALE && !c.stale.is_empty());
+    assert!(json_bytes(&c.stale) <= MAX_STALE_BYTES && json_bytes(&c) <= MAX_RESULT_BYTES);
+    assert!(c.stale.iter().enumerate().all(|(i, k)| *k == key(i)), "whole keys, in order");
+    assert_eq!(c.clone().cleaned(), c, "cleaning it again changes nothing");
+    // a key over the limit names nothing when it is cut: it is dropped
+    let r = SinkResult { outcome: SinkOutcome::Partly, counts: Vec::new(), summary: String::new(), lines: Vec::new(), stale: vec!["a".repeat(crate::v1::MAX_LINE + 1), "ok.md".into(), "b".repeat(crate::v1::MAX_LINE)] };
+    assert_eq!(r.cleaned().stale, ["ok.md".to_string(), "b".repeat(crate::v1::MAX_LINE)]);
 }

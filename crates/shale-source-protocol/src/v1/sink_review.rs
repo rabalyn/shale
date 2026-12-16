@@ -5,7 +5,7 @@
 //!
 //! Every text of an answer is the add-on's (`remote_text`): [`SinkReviewed::checked`] bounds and checks it, [`visible`] is how the host draws it (nothing is hidden).
 
-use crate::v1::{SinkOutcome, SinkPush};
+use crate::v1::{SinkOutcome, SinkPush, MAX_RESULT_BYTES};
 use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ID};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,10 +13,15 @@ use std::collections::HashSet;
 
 /// The most pages (notes) one review asks about and answers for (EXT-320, XWIKI-180).
 pub const MAX_REVIEW_PAGES: usize = 200;
-/// The most bytes of one text a review carries; a longer text is not sent, the page says `too_large` (EXT-320).
+/// The most bytes of one text a review carries (raw, before it is written as JSON); a longer text is not sent, the page says `too_large` (EXT-320).
 pub const MAX_REVIEW_TEXT: usize = 256 * 1024;
-/// The most bytes of text one answer carries in all (EXT-320, G): pages after that come with their hashes and `text_omitted`.
-pub const MAX_REVIEW_ANSWER_TEXT: usize = 8 << 20;
+/// The most bytes of one text as JSON (with its quotes and escapes, [`review_text_json_len`]): a text over it is `too_large` too, although its raw size is within
+/// [`MAX_REVIEW_TEXT`]. Two of them are [`MAX_REVIEW_ANSWER_TEXT`], so the two texts of one page always fit one answer (EXT-320, EXT-203).
+pub const MAX_REVIEW_TEXT_JSON: usize = 320 * 1024;
+/// The most bytes of text one answer carries in all, each text counted as JSON (EXT-320, G): pages after that come with their hashes and `text_omitted`. It is twice
+/// [`MAX_REVIEW_TEXT_JSON`], so a review of one page alone always carries both its texts; texts and the rest of the answer (at most [`MAX_RESULT_BYTES`], 768 KiB) leave
+/// 128 KiB for everything else, which [`SinkReviewed::fitted`] keeps (a line is one JSON message of at most 1 MiB, EXT-201).
+pub const MAX_REVIEW_ANSWER_TEXT: usize = 2 * MAX_REVIEW_TEXT_JSON;
 /// The most file changes named for one page; a page with more cannot be overwritten in the window (EXT-320, EXT-321).
 pub const MAX_REVIEW_FILES: usize = 50;
 /// The most pages a push may be told to overwrite (EXT-321).
@@ -284,7 +289,7 @@ impl ReviewText {
     /// Whether this text may be drawn: its hash is well formed (or there is no text at all), and a text that is there fits and hashes to it.
     fn plausible(&self, hash: Hasher) -> bool {
         let no_text = self.sha256.is_empty() && self.text.is_none() && !self.too_large && !self.text_omitted && self.bytes == 0;
-        let fits = self.text.as_ref().is_none_or(|t| t.len() <= MAX_REVIEW_TEXT && hash(t.as_bytes()) == self.sha256);
+        let fits = self.text.as_ref().is_none_or(|t| review_text_fits(t) && hash(t.as_bytes()) == self.sha256);
         (no_text || hex64(&self.sha256)) && fits
     }
 }
@@ -294,7 +299,7 @@ pub type Hasher<'a> = &'a dyn Fn(&[u8]) -> String;
 
 impl ReviewPage {
     /// The confirmation of an overwrite of this page, made **only from what the add-on showed** (EXT-321, EXT-322 5); none when the page cannot be
-    /// ticked: it is not `refused`, a text is too large to show (`too_large`, over [`MAX_REVIEW_TEXT`] bytes: the person would overwrite what they cannot see) or was left out of the answer and not loaded yet (`text_omitted`), its kind or state is one this version does not know, it has more file changes than are named, a page that exists
+    /// ticked: it is not `refused`, a text is too large to show (`too_large`, over [`MAX_REVIEW_TEXT`] bytes or [`MAX_REVIEW_TEXT_JSON`] as JSON: the person would overwrite what they cannot see) or was left out of the answer and not loaded yet (`text_omitted`), its kind or state is one this version does not know, it has more file changes than are named, a page that exists
     /// has no version, date or hash of its text (D), or the text to write has no hash.
     pub fn overwrite(&self) -> Option<SinkOverwrite> {
         let kind = self.refusal.as_ref().map(|r| &r.kind)?;
@@ -318,7 +323,7 @@ impl SinkReviewed {
     /// gives does not hash to its hash; when a refused page that exists (`remote_changed`, `not_ours`) has no `remote` or no hash of its text (D); or when
     /// its `version` or `modified` is not a plain value that could be handed back as it is (E: such a value is never repaired). Nothing else is changed:
     /// the texts are drawn by [`visible`], which hides nothing. A page over [`MAX_REVIEW_PAGES`] is not read; a page with more than [`MAX_REVIEW_FILES`]
-    /// files keeps the first ones and says `files_over`; texts beyond [`MAX_REVIEW_ANSWER_TEXT`] bytes in all are set aside (`text_omitted`, G).
+    /// files keeps the first ones and says `files_over`; texts beyond [`MAX_REVIEW_ANSWER_TEXT`] bytes as JSON in all are set aside (`text_omitted`, G).
     /// A page with a state or refusal kind this version does not know is kept and cannot be ticked ([`ReviewPage::overwrite`]).
     pub fn checked(self, asked: &HashSet<String>, plan_notes: &HashSet<String>, hash: Hasher) -> CheckedReview {
         let mut out = CheckedReview { summary: self.summary, ..CheckedReview::default() };
@@ -351,11 +356,12 @@ impl SinkReviewed {
             }
             for t in [&mut page.remote_text, &mut page.new_text] {
                 if let Some(x) = &t.text {
-                    if budget + x.len() > MAX_REVIEW_ANSWER_TEXT {
+                    let cost = review_text_json_len(x);
+                    if budget.saturating_add(cost) > MAX_REVIEW_ANSWER_TEXT {
                         t.text = None;
                         t.text_omitted = true;
                     } else {
-                        budget += x.len();
+                        budget += cost;
                     }
                 }
             }
@@ -371,6 +377,96 @@ impl SinkReviewed {
             out.dropped.push(format!("{opaque} page(s) of the review had a version or date that could not be handed back as it is, and were dropped"));
         }
         out
+    }
+}
+
+/// The worst case of a summary of an answer as JSON: [`MAX_REVIEW_LINE`] characters that are control characters, six bytes each.
+const SUMMARY_ROOM: usize = MAX_REVIEW_LINE * 6;
+
+fn cut_chars(s: &mut String, most: usize) {
+    if let Some((at, _)) = s.char_indices().nth(most) {
+        s.truncate(at);
+    }
+}
+
+impl SinkReviewed {
+    /// The answer as the add-on sends it (EXT-320, EXT-203): the whole of it is at most [`MAX_RESULT_BYTES`] bytes as JSON, so it is one line. Pure, and doing it again
+    /// changes nothing. First the one-line texts (the summary, `reference`, `why`, `author`) are cut at [`MAX_REVIEW_LINE`] characters. If the answer is still too big,
+    /// from the last page to the second the texts are set aside (`text_omitted`, the hash stays); then, from the last page to the first, `files` are dropped and `files_over`
+    /// is set (such a page cannot be overwritten, the safe side); then the texts of the first page; and only then pages are left off the end, which the `summary` says with their number. `sha256`, `version` and
+    /// `modified` are never changed, and each page is measured once for each step (no page is serialised again and again).
+    pub fn fitted(mut self) -> SinkReviewed {
+        cut_chars(&mut self.summary, MAX_REVIEW_LINE);
+        for page in &mut self.pages {
+            cut_chars(&mut page.reference, MAX_REVIEW_LINE);
+            if let Some(r) = &mut page.refusal {
+                cut_chars(&mut r.why, MAX_REVIEW_LINE);
+            }
+            if let Some(r) = &mut page.remote {
+                cut_chars(&mut r.author, MAX_REVIEW_LINE);
+            }
+        }
+        let bare = SinkReviewed { outcome: self.outcome.clone(), summary: String::new(), pages: Vec::new() };
+        let envelope = json_len(&bare).saturating_add(SUMMARY_ROOM);
+        let mut sizes: Vec<usize> = self.pages.iter().map(|p| json_len(p).saturating_add(1)).collect();
+        let mut total = sizes.iter().fold(envelope, |sum, n| sum.saturating_add(*n));
+        // the texts of the first page last: a review of one page alone then keeps its texts, and its files go first
+        for (step, first) in [(Cut::Texts, 1), (Cut::Files, 0), (Cut::Texts, 0)] {
+            for (page, size) in self.pages.iter_mut().zip(sizes.iter_mut()).skip(first).rev() {
+                if total <= MAX_RESULT_BYTES {
+                    break;
+                }
+                if step.cut(page) {
+                    let now = json_len(page).saturating_add(1);
+                    total = total.saturating_sub(*size).saturating_add(now);
+                    *size = now;
+                }
+            }
+        }
+        let before = self.pages.len();
+        while total > MAX_RESULT_BYTES {
+            let Some(size) = sizes.pop() else { break };
+            self.pages.pop();
+            total = total.saturating_sub(size);
+        }
+        let left = before - self.pages.len();
+        if left > 0 {
+            let note = format!("{left} of {before} pages are left out: the answer would not fit in one line.");
+            self.summary = if self.summary.is_empty() { note } else { format!("{note} {}", self.summary) };
+            cut_chars(&mut self.summary, MAX_REVIEW_LINE);
+        }
+        self
+    }
+}
+
+/// What [`SinkReviewed::fitted`] takes out of a page, in the order it tries.
+#[derive(Clone, Copy)]
+enum Cut {
+    Texts,
+    Files,
+}
+
+impl Cut {
+    /// Takes it out of `page`; false when there was nothing to take.
+    fn cut(self, page: &mut ReviewPage) -> bool {
+        match self {
+            Cut::Texts => {
+                let mut any = false;
+                for t in [&mut page.remote_text, &mut page.new_text] {
+                    if t.text.take().is_some() {
+                        t.text_omitted = true;
+                        any = true;
+                    }
+                }
+                any
+            }
+            Cut::Files => {
+                let any = !page.files.is_empty();
+                page.files.clear();
+                page.files_over |= any;
+                any
+            }
+        }
     }
 }
 
@@ -431,10 +527,46 @@ pub fn check_overwrite(overwrite: &[SinkOverwrite], only: Option<&[String]>) -> 
     Ok(())
 }
 
-/// The keys of a result's `stale` list, cut at [`MAX_STALE`] (EXT-321).
-pub fn cut_stale(mut stale: Vec<String>) -> Vec<String> {
-    stale.truncate(MAX_STALE);
-    stale
+/// The most bytes of the `stale` keys of a result as JSON (EXT-321, EXT-203): 200 keys of 500 four-byte characters would be 400 KB of the 768 KiB a result may have.
+pub const MAX_STALE_BYTES: usize = 128 * 1024;
+
+/// The keys of a result's `stale` list as the host shows them (EXT-321): control characters made plain, a key that is empty or longer than [`MAX_LINE`] characters
+/// dropped (a cut key names nothing), at most [`MAX_STALE`] keys and [`MAX_STALE_BYTES`] bytes of JSON in all. A key that does not fit is left out whole, and the next
+/// one that fits is kept. Doing it again changes nothing.
+pub fn cut_stale(stale: Vec<String>) -> Vec<String> {
+    // the brackets and a comma less than there are keys: with each key and its comma the sum is the JSON of the list
+    let (mut kept, mut bytes) = (Vec::new(), 1usize);
+    for key in stale {
+        let flat: String = key.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let flat = flat.trim();
+        let cost = json_len(&flat).saturating_add(1);
+        if flat.is_empty() || flat.chars().count() > crate::v1::MAX_LINE || bytes.saturating_add(cost) > MAX_STALE_BYTES {
+            continue;
+        }
+        bytes += cost;
+        kept.push(flat.to_string());
+        if kept.len() >= MAX_STALE {
+            break;
+        }
+    }
+    kept
+}
+
+/// The bytes of a value as JSON (measured, not estimated).
+fn json_len<T: Serialize + ?Sized>(value: &T) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// The bytes of a text of a review as JSON, with its quotes and escapes (`"` and a backslash are two bytes, a control character two or six): what it takes in the one line of
+/// the answer (EXT-320).
+pub fn review_text_json_len(text: &str) -> usize {
+    json_len(text)
+}
+
+/// Whether a text of a review is carried: at most [`MAX_REVIEW_TEXT`] bytes raw **and** at most [`MAX_REVIEW_TEXT_JSON`] bytes as JSON (EXT-320). The add-on makes a text
+/// `too_large` when this is false, its tick in the window is refused for the same reason, and the host drops a page that carries a text this refuses.
+pub fn review_text_fits(text: &str) -> bool {
+    text.len() <= MAX_REVIEW_TEXT && review_text_json_len(text) <= MAX_REVIEW_TEXT_JSON
 }
 
 #[cfg(test)]

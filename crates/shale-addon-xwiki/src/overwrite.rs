@@ -10,7 +10,7 @@ use crate::plan::Page;
 use crate::push::{problem, text_hash, wanted_files, who, Decision, Outcome, Run, Seen, State, Stored};
 use crate::review::{sha, view};
 use shale_addon_sdk::host::Host;
-use shale_source_protocol::{SinkOverwrite, MAX_REVIEW_TEXT};
+use shale_source_protocol::{review_text_fits, SinkOverwrite, MAX_REVIEW_TEXT};
 
 /// Why the page as it is now is not the page that was shown, or none when it is the same (XWIKI-183). `remote` is what the server has now.
 fn differs(remote: Option<&Remote>, page: &Page, o: &SinkOverwrite) -> Option<String> {
@@ -30,8 +30,8 @@ fn differs(remote: Option<&Remote>, page: &Page, o: &SinkOverwrite) -> Option<St
     }
     // a text the window cannot show is not overwritten from it (XWIKI-183): the review gives no tick for it, and a confirmation made by hand is refused here too
     let new_view = view(&page.title, &page.content);
-    let remote_len = remote.and_then(|r| Some(view(r.title.as_ref()?, r.content.as_ref()?).len()));
-    if new_view.len() > MAX_REVIEW_TEXT || remote_len.is_some_and(|n| n > MAX_REVIEW_TEXT) {
+    let remote_view = remote.and_then(|r| Some(view(r.title.as_ref()?, r.content.as_ref()?)));
+    if !review_text_fits(&new_view) || remote_view.as_deref().is_some_and(|v| !review_text_fits(v)) {
         return Some(format!("a text over {} KB is too large to be shown, so it is not overwritten from the window", MAX_REVIEW_TEXT / 1024));
     }
     (sha(&new_view) != o.new_sha256).then(|| "what Shale would write is not the text that was shown (the note or one it links to changed)".to_string())

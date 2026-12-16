@@ -348,3 +348,22 @@ fn xwiki_183_a_text_over_the_limit_is_not_overwritten_even_by_a_confirmation_mad
     assert_eq!((r.stale.clone(), saves_sent(&w)), (vec!["Guide.md".to_string()], 0), "{r:?}");
     assert!(r.lines.iter().any(|l| l.text.contains("too large to be shown")), "{:?}", r.lines);
 }
+
+// spec: XWIKI-183, EXT-320
+#[test]
+fn xwiki_183_a_text_that_is_small_raw_but_too_large_as_json_is_too_large_in_the_review_and_in_the_tick_alike() {
+    use shale_source_protocol::MAX_REVIEW_TEXT;
+    // 200 000 quotation marks: well under the raw limit, 400 KB once each is written as `\"`
+    let mut w = refused("xwiki-overwrite-json-limit");
+    w.host.entries.clear();
+    w.host.note("Guide.md", &text_doc("Guide", &"\"".repeat(200_000)));
+    let p = page_of(&reviewed(&mut w, &["Guide.md"]), "Guide.md");
+    assert!(p.new_text.bytes as usize <= MAX_REVIEW_TEXT, "the premise: raw it is within the limit ({})", p.new_text.bytes);
+    // the break: take the JSON test out of `review_text_fits` (protocol crate) and the page is not too large, and a tick is offered
+    assert!(p.new_text.too_large && p.new_text.text.is_none() && p.overwrite().is_none());
+    // a confirmation made by hand is refused by the same test as the review's
+    let by_hand = SinkOverwrite { key: "Guide.md".into(), version: p.remote.clone().unwrap().version, modified: p.remote.unwrap().modified, remote_sha256: p.remote_text.sha256, new_sha256: p.new_text.sha256, files: vec![] };
+    let r = overwrite(&mut w, "Guide.md", vec![by_hand]);
+    assert_eq!((r.stale.clone(), saves_sent(&w)), (vec!["Guide.md".to_string()], 0), "{r:?}");
+    assert!(r.lines.iter().any(|l| l.text.contains("too large to be shown")), "{:?}", r.lines);
+}

@@ -226,7 +226,7 @@ fn ask_push(host: &Host, params: &SinkPush, (key, cancel, grace): (&str, &Cancel
             Err(e) => (failed(format!("the add-on's result is not one: {e}"), SinkOutcome::Failed), cancelled, Some(format!("its result is not one: {e}"))),
         },
         // EXT-201: the host could not send `sink/push` at all, which is no fault of the add-on
-        (Some(Err(e)), cancelled) if e.code == MESSAGE_TOO_LONG => (failed(too_long_words(&e), SinkOutcome::Failed), cancelled, None),
+        (Some(Err(e)), cancelled) if e.code == MESSAGE_TOO_LONG => (failed(too_long_words(&e, Asked::Push), SinkOutcome::Failed), cancelled, None),
         (Some(Err(e)), cancelled) => (failed(format!("the add-on stopped the push: {}", e.message), SinkOutcome::Failed), cancelled, Some(e.message)),
         (None, _) => (failed("Cancelled: the add-on did not answer in time and was ended", SinkOutcome::Partly), true, None),
     }
@@ -256,10 +256,20 @@ pub(super) fn say_no_result(result: &mut SinkResult, why: &str, taken: &writebac
     }
 }
 
-/// What the person reads when the line of `sink/push` was too long (EXT-201): the size is in the error's `data`.
-fn too_long_words(e: &RpcError) -> String {
+/// What the host asked the helper when its line was too long (EXT-201): the words of the failure differ, a push sent nothing, a review asked nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Asked {
+    Push,
+    Review,
+}
+
+/// What the person reads when the line of `sink/push` or `sink/review` was too long (EXT-201): the size is in the error's `data`.
+pub(super) fn too_long_words(e: &RpcError, asked: Asked) -> String {
     let bytes = e.data.as_ref().and_then(|d| d["bytes"].as_u64()).map_or_else(String::new, |n| format!("{n} bytes, "));
-    format!("Nothing was sent: what Shale has to tell the add-on about this push is too long ({bytes}at most {MAX_LINE}). Shorten the settings of the sink or narrow the notes it sends, then push again.")
+    match asked {
+        Asked::Push => format!("Nothing was sent: what Shale has to tell the add-on about this push is too long ({bytes}at most {MAX_LINE}). Shorten the settings of the sink or narrow the notes it sends, then push again."),
+        Asked::Review => format!("The review was not asked: what Shale has to tell the add-on about this review is too long ({bytes}at most {MAX_LINE}). Shorten the settings of the sink or choose fewer notes, then open the review again."),
+    }
 }
 
 /// The distinct files of the held-back list that a push writes the notes of (EXT-200): all of them for a full push, those of the chosen notes for a push of only some

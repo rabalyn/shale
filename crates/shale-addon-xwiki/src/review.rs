@@ -3,7 +3,7 @@
 //! ([`crate::push::decide`]); **it writes nothing, to the XWiki or to a file**, and it never stores a text.
 //!
 //! The text shown for a page is [`view`]: its title on the first line, an empty line, then the text. Its SHA-256 is the hash both sides compare (a change of the
-//! title alone is a change). A text over [`MAX_REVIEW_TEXT`] is not carried (`too_large`), and one answer carries at most [`MAX_REVIEW_ANSWER_TEXT`] bytes of text.
+//! title alone is a change). A text that is not [`review_text_fits`] is not carried (`too_large`), and one answer carries at most [`MAX_REVIEW_ANSWER_TEXT`] bytes of text as JSON; the whole answer is [`SinkReviewed::fitted`] to one line (EXT-320, EXT-203).
 
 use crate::client::{Client, Error, Here, Kind, Remote};
 use crate::config::Config;
@@ -14,7 +14,8 @@ use crate::sink::read_plan;
 use sha2::{Digest, Sha256};
 use shale_addon_sdk::host::Host;
 use shale_source_protocol::{
-    push_task_key, FileChange, Refusal, RefusalKind, ReviewFile, ReviewPage, ReviewRemote, ReviewState, ReviewText, SinkOutcome, SinkReview, SinkReviewed, MAX_REVIEW_ANSWER_TEXT, MAX_REVIEW_FILES, MAX_REVIEW_PAGES, MAX_REVIEW_TEXT,
+    push_task_key, review_text_fits, review_text_json_len, FileChange, Refusal, RefusalKind, ReviewFile, ReviewPage, ReviewRemote, ReviewState, ReviewText, SinkOutcome, SinkReview, SinkReviewed, MAX_REVIEW_ANSWER_TEXT, MAX_REVIEW_FILES,
+    MAX_REVIEW_PAGES,
 };
 use std::collections::HashSet;
 
@@ -29,12 +30,13 @@ pub(crate) fn view(title: &str, content: &str) -> String {
 }
 
 fn text_of(shown: &str, budget: &mut usize) -> ReviewText {
-    let big = shown.len() > MAX_REVIEW_TEXT;
-    let room = *budget + shown.len() <= MAX_REVIEW_ANSWER_TEXT;
-    if !big && room {
-        *budget += shown.len();
+    let big = !review_text_fits(shown);
+    let cost = if big { 0 } else { review_text_json_len(shown) };
+    let room = !big && budget.saturating_add(cost) <= MAX_REVIEW_ANSWER_TEXT;
+    if room {
+        *budget += cost;
     }
-    ReviewText { sha256: sha(shown), bytes: shown.len() as u64, text: (!big && room).then(|| shown.to_string()), too_large: big, text_omitted: !big && !room }
+    ReviewText { sha256: sha(shown), bytes: shown.len() as u64, text: room.then(|| shown.to_string()), too_large: big, text_omitted: !big && !room }
 }
 
 fn failed(outcome: SinkOutcome, why: impl Into<String>) -> SinkReviewed {
@@ -82,7 +84,8 @@ pub fn review(host: &mut dyn Host, p: &SinkReview) -> SinkReviewed {
             Err(e) => return failed(if matches!(e.kind, Kind::Login | Kind::Session) { SinkOutcome::Auth } else { SinkOutcome::Failed }, e.message),
         }
     }
-    SinkReviewed { outcome: SinkOutcome::Done, summary: String::new(), pages }
+    // the answer is one line of the protocol: what does not fit is set aside with its hash, never cut (EXT-320, EXT-203)
+    SinkReviewed { outcome: SinkOutcome::Done, summary: String::new(), pages }.fitted()
 }
 
 /// The review of one page; `None` when the note cannot be made into a page or the page cannot be read (the window says nothing of it, the push will).
