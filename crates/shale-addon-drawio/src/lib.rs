@@ -17,18 +17,28 @@
 pub mod compress;
 pub mod container;
 pub mod error;
+pub mod label;
 pub mod limits;
+pub mod model;
 pub mod png;
+pub mod style;
 pub mod xml;
 
 pub use container::Kind;
 pub use error::Error;
 pub use limits::Limits;
+pub use model::Diagram;
 
 #[cfg(test)]
 mod compress_tests;
 #[cfg(test)]
 mod container_tests;
+#[cfg(test)]
+mod label_tests;
+#[cfg(test)]
+mod model_tests;
+#[cfg(test)]
+mod style_tests;
 #[cfg(test)]
 mod testkit;
 #[cfg(test)]
