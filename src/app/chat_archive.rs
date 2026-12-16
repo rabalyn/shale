@@ -500,7 +500,7 @@ impl ShaleApp {
         if self.chat.archive.open_retry.as_ref().is_some_and(|(r, at)| *r == root && at.elapsed() < EVERY) {
             return;
         }
-        let kept = crate::git::purge::existing_store(&root).and_then(|dir| crate::chat::archive::open::count(&dir));
+        let kept = crate::git::purge::existing_store(&root).and_then(|dir| crate::git::purge::open::count(&dir));
         if kept == Some(0) || (kept.is_none() && crate::git::purge::existing_store(&root).is_none()) {
             self.chat.archive.open_retry = Some((root, Instant::now()));
             return;

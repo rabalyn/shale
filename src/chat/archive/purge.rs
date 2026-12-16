@@ -105,7 +105,7 @@ pub fn note_not_cleaned_for(io: &dyn NoteIo, rel: &Path, event_id: &str, e: &io:
     let mut left = Left::default();
     leave(&mut left, rel, why_left(&io.vault().root, rel, e, panicked || io.vault().read_failed(rel)));
     report(io, &left.remains)
-        .and_then(|()| io.purge_store().and_then(|dir| super::open::add(&dir, rel, event_id, crate::time::now())))
+        .and_then(|()| io.purge_store().and_then(|dir| purge::open::add(&dir, rel, event_id, crate::time::now()).map(|_| ())))
         .map_err(|re| io::Error::other(format!("{}: {e}; it could not be kept in the report of the purge either ({re})", crate::vault::rel_to_string(rel))))
 }
 
@@ -191,7 +191,7 @@ pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body:
         errors.push(format!("the deletion could not be queued for the history ({e})"));
     }
     // the notes of the vault that were left are tried again later (CHAT-578)
-    let opened = io.purge_store().and_then(|dir| left.open.iter().try_for_each(|n| super::open::add(&dir, n, event_id, crate::time::now())));
+    let opened = io.purge_store().and_then(|dir| left.open.iter().try_for_each(|n| purge::open::add(&dir, n, event_id, crate::time::now()).map(|_| ())));
     if let Err(e) = opened {
         errors.push(format!("the notes that were left could not be put in the list of the open deletions ({e})"));
     }

@@ -230,7 +230,7 @@ impl ShaleApp {
         let queue = purge::pending_checked(&dir);
         if let Err(e) = &queue {
             self.sync.purge.status = Some(format!("{e}: the purges it names may still be due"));
-        } else if !self.sync.purge.damaged_told && !crate::chat::archive::open::damaged(&dir).is_empty() {
+        } else if !self.sync.purge.damaged_told && !crate::git::purge::open::damaged(&dir).is_empty() {
             self.sync.purge.damaged_told = true;
             let msg = "The list of deleted messages that wait for a note was damaged and was set aside (open-deletions.json.broken-N next to the queue of the purge): some may no longer be tried again, and the history is not known to be clean of them".to_string();
             self.sync.purge.status = Some(msg.clone());
@@ -418,7 +418,7 @@ impl ShaleApp {
             Some(n) => (n > 0).then(|| format!("{n} deleted message(s) wait for your answer about your text below them: the history is not clean of it yet")),
         };
         // deletions whose note could not be changed yet are not clean either, and nothing says so otherwise (CHAT-578)
-        let open = match crate::chat::archive::open::count(&dir) {
+        let open = match crate::git::purge::open::count(&dir) {
             None => Some("The list of the deleted messages that wait for a note cannot be read: the history is not known to be clean".to_string()),
             Some(n) => (n > 0).then(|| format!("{n} deleted message(s) wait for a note that could not be changed yet: the history is not clean of them (Shale tries again when it starts, and hourly)")),
         };
@@ -876,7 +876,7 @@ mod tests {
         }
         let dir = purge::store_dir(&root).unwrap();
         let entry = Remain { note: "Wide.md".into(), versions: 1, reason: purge::Reason::FileUndecodable };
-        assert_eq!(crate::chat::archive::open::read(&dir).unwrap().len(), 1, "the note waits to be tried again");
+        assert_eq!(crate::git::purge::open::read(&dir).unwrap().len(), 1, "the note waits to be tried again");
         assert_eq!(purge::read_report(&dir).unwrap().remains, vec![entry.clone()], "the same note and reason once");
         assert_eq!(purge::pending(&dir).len(), 1, "the deletion is queued");
         // the run of the queue: the history is purged, the entry stays, and the status does not say that it is clean

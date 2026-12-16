@@ -293,3 +293,15 @@ fn chat_577_a_copy_in_shale_or_git_and_a_link_are_no_note_and_a_folder_that_cann
     fs::write(&file, b"x").unwrap();
     assert!(held(&file, NOTE, &[], TWO).is_err());
 }
+
+// spec: CHAT-577, DATA-034
+#[test]
+fn chat_577_a_panic_of_the_parsing_of_a_note_that_holds_the_message_is_an_error_that_names_it_and_nothing_is_cut() {
+    // the break: in `owned::values_in` leave out `vault::guarded` (the panic ends the run) or take the panic for "no block here" (`Ok(false)`: the drafts of the blocks it holds go)
+    let env = Env::new("held-panic");
+    let (vault, repo) = vault_with(&env, &[with_blocks(&[SECRET])]);
+    write(&vault, "Other/Marked.md", &format!("{}\n^{TWO}\n", crate::vault::PANIC_MARKER));
+    let err = held(&vault, NOTE, &[], TWO).unwrap_err();
+    assert!(err.contains("Marked.md"), "{err}");
+    assert!(complete(&repo, &[red()]).unwrap_err().contains("Marked.md"), "the run stops and names it");
+}

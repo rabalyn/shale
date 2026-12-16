@@ -10,6 +10,7 @@ use super::save::tests::{consenting, demo_events, vault};
 use super::NoteIo;
 use crate::chat::fake::DEV;
 use crate::chat::{Content, EventItem, Message, MsgKind};
+use crate::git::purge::open as list;
 use crate::git::purge::{pending, read_report, Reason, Remain};
 use crate::vault::Vault;
 use std::path::{Path, PathBuf};
@@ -112,7 +113,7 @@ fn chat_578_a_utf16_note_with_the_block_id_is_named_and_stays_byte_for_byte_and_
     assert!(report.lines().iter().all(|l| !l.contains(&id) && !l.contains("Back from lunch")), "no text and no id: {:?}", report.lines());
     let queued = pending(&store(&v));
     assert!(queued[0].also.is_empty(), "a note that was left is not queued: {queued:?}");
-    let open: Vec<String> = open::read(&store(&v)).unwrap().into_iter().map(|e| e.note).collect();
+    let open: Vec<String> = list::read(&store(&v)).unwrap().into_iter().map(|e| e.note).collect();
     assert_eq!(open, vec!["Wide BE.md".to_string(), "Wide LE.md".to_string()], "the two notes wait to be tried again");
 }
 
@@ -294,7 +295,7 @@ fn chat_578_a_deletion_that_failed_once_through_the_room_sync_leaves_the_old_not
     assert!(err.written.is_empty() && err.ran, "the room was looked at: {err:?}");
     assert_eq!(read(&io.v, &crate::vault::rel_to_string(&note)), before, "the note is as it was: not a byte of it was written");
     assert!(pending(&store(&io.v)).is_empty(), "nothing is queued while the note holds the text");
-    assert_eq!(open::read(&store(&io.v)).unwrap().len(), 1, "the deletion waits to be tried again");
+    assert_eq!(list::read(&store(&io.v)).unwrap().len(), 1, "the deletion waits to be tried again");
     assert_eq!(read_report(&store(&io.v)).unwrap().remains.len(), 1);
     // the next news of the room (or the retry) makes the whole deletion: the block, and the queue entry
     sync_room(&mut io, &room, &deleted).unwrap();
@@ -327,7 +328,7 @@ fn chat_578_an_event_of_another_kind_for_a_note_that_is_not_clean_is_not_written
     assert_eq!(read(&io.v, &crate::vault::rel_to_string(&note)), before, "the edit was not written into the note that is not clean");
     // the retry cleans the note, the deletion is queued, and the edit comes with its own delivery
     open::retry(&mut io).unwrap();
-    assert!(open::read(&store(&io.v)).unwrap().is_empty() && pending(&store(&io.v)).len() == 1);
+    assert!(list::read(&store(&io.v)).unwrap().is_empty() && pending(&store(&io.v)).len() == 1);
     apply(&mut io, &entry, &[edited]).unwrap();
     let after = String::from_utf8(read(&io.v, &crate::vault::rel_to_string(&note))).unwrap();
     assert!(after.contains("Edited text") && after.contains("*Message deleted*"), "{after}");
@@ -342,45 +343,45 @@ fn chat_578_a_note_that_was_saved_as_utf8_again_or_moved_is_cleaned_by_the_retry
     write(&v, &rel, &utf16(&text, true));
     assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::NotClean);
     let dir = store(&v);
-    let entries = open::read(&dir).unwrap();
+    let entries = list::read(&dir).unwrap();
     assert_eq!((entries.len(), entries[0].note.as_str(), entries[0].event_id.as_str()), (1, rel.as_str(), event.event_id.as_str()));
     let on_disk = std::fs::read_to_string(dir.join("open-deletions.json")).unwrap();
     assert!(!on_disk.contains("Back from lunch"), "no text in the list: {on_disk}");
     // still unreadable: the entry stays, the report has no second line, and nothing is queued
     let lines = read_report(&dir).unwrap().lines();
     open::retry(&mut v).unwrap();
-    assert_eq!(open::read(&dir).unwrap().len(), 1);
+    assert_eq!(list::read(&dir).unwrap().len(), 1);
     assert_eq!(read_report(&dir).unwrap().lines(), lines);
     assert!(pending(&dir).is_empty());
     // the note was saved as UTF-8 again, in another place: found by the block id, cleaned, queued, and the entry goes
     std::fs::remove_file(v.root.join(&rel)).unwrap();
     write(&v, "Moved/Day.md", text.as_bytes());
     open::retry(&mut v).unwrap();
-    assert!(open::read(&dir).unwrap().is_empty());
+    assert!(list::read(&dir).unwrap().is_empty());
     let queued = pending(&dir);
     assert_eq!((queued.len(), queued[0].note.as_str()), (1, "Moved/Day.md"));
     let now = String::from_utf8(read(&v, "Moved/Day.md")).unwrap();
     assert!(now.contains("*Message deleted*") && !now.contains("Back from lunch"), "{now}");
     // a deletion that nothing holds any more is dropped
-    open::add(&dir, Path::new("Gone.md"), "$nobody:x", 1).unwrap();
+    list::add(&dir, Path::new("Gone.md"), "$nobody:x", 1).unwrap();
     open::retry(&mut v).unwrap();
-    assert!(open::read(&dir).unwrap().is_empty());
+    assert!(list::read(&dir).unwrap().is_empty());
 }
 
 // spec: CHAT-578
 #[test]
 fn chat_578_the_list_of_open_deletions_is_read_like_the_questions_an_unreadable_file_is_an_error_and_a_damaged_one_is_set_aside() {
-    // the break: in `open::read` return an empty list for a file that cannot be read, or write over a damaged one without `set_aside`
+    // the break: in `list::read` return an empty list for a file that cannot be read, or write over a damaged one without `set_aside`
     let d = test_dir::TestDir::new("left-open-file");
-    assert_eq!(open::count(&d), Some(0));
-    open::add(&d, Path::new("A.md"), "$e:x", 5).unwrap();
-    open::add(&d, Path::new("A.md"), "$e:x", 9).unwrap();
-    assert_eq!(open::read(&d).unwrap(), vec![open::Entry { note: "A.md".into(), event_id: "$e:x".into(), time: 5 }], "once, the first time stays");
+    assert_eq!(list::count(&d), Some(0));
+    list::add(&d, Path::new("A.md"), "$e:x", 5).unwrap();
+    list::add(&d, Path::new("A.md"), "$e:x", 9).unwrap();
+    assert_eq!(list::read(&d).unwrap(), vec![list::Entry { note: "A.md".into(), event_id: "$e:x".into(), time: 5 }], "once, the first time stays");
     std::fs::write(d.join("open-deletions.json"), b"{ not json").unwrap();
-    assert_eq!(open::read(&d).unwrap(), vec![]);
-    assert_eq!(open::damaged(&d).len(), 1, "what was damaged is kept");
+    assert_eq!(list::read(&d).unwrap(), vec![]);
+    assert_eq!(list::damaged(&d).len(), 1, "what was damaged is kept");
     std::fs::create_dir(d.join("open-deletions.json")).unwrap();
-    assert!(open::read(&d).is_err() && open::add(&d, Path::new("B.md"), "$f:x", 1).is_err() && open::count(&d).is_none(), "a file that cannot be read is an error, nothing is written over it");
+    assert!(list::read(&d).is_err() && list::add(&d, Path::new("B.md"), "$f:x", 1).is_err() && list::count(&d).is_none(), "a file that cannot be read is an error, nothing is written over it");
 }
 
 /// The vault of the test again, as it is on the disk now: a note that was written as UTF-16 is one that cannot be read.
@@ -395,16 +396,16 @@ fn chat_578_the_retry_keeps_an_entry_while_a_note_that_cannot_be_read_may_hold_t
     let (mut v, _d, note, _text, event) = archived("left-retry-unknown");
     assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::Changed);
     let dir = store(&v);
-    assert!(open::read(&dir).unwrap().is_empty());
+    assert!(list::read(&dir).unwrap().is_empty());
     // an entry of the list, and a note that cannot be read and may hold the message
-    open::add(&dir, &note, &event.event_id, 1).unwrap();
+    list::add(&dir, &note, &event.event_id, 1).unwrap();
     write(&v, "Wide.md", &utf16(&format!("a copy ^{}\n", anchor(&event.event_id)), true));
     open::retry(&mut v).unwrap();
-    assert_eq!(open::read(&dir).unwrap().len(), 1, "it is not known that nothing holds the message");
+    assert_eq!(list::read(&dir).unwrap().len(), 1, "it is not known that nothing holds the message");
     // the note is gone: nothing holds it, what follows the change is done once more and the entry goes
     std::fs::remove_file(v.root.join("Wide.md")).unwrap();
     open::retry(&mut v).unwrap();
-    assert!(open::read(&dir).unwrap().is_empty());
+    assert!(list::read(&dir).unwrap().is_empty());
     assert_eq!(pending(&dir).len(), 1);
 }
 
@@ -424,7 +425,7 @@ fn chat_578_a_message_that_moved_to_another_note_is_cleaned_there_and_the_old_no
     let moved = String::from_utf8(read(&v, "Moved/Copy.md")).unwrap();
     assert!(moved.contains("*Message deleted*") && !moved.contains("Back from lunch"), "{moved}");
     assert_eq!(read(&v, &rel), b"just a note\n", "the old note is as it was");
-    assert!(open::read(&dir).unwrap().is_empty());
+    assert!(list::read(&dir).unwrap().is_empty());
     assert!(pending(&dir).iter().any(|r| r.note == "Moved/Copy.md"));
 }
 
@@ -435,12 +436,12 @@ fn chat_578_a_retry_over_a_block_that_reads_deleted_ends_and_queues_the_history_
     let (mut v, _d, note, _text, event) = archived("left-retry-deleted");
     assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::Changed);
     let dir = store(&v);
-    open::add(&dir, &note, &event.event_id, 1).unwrap();
+    list::add(&dir, &note, &event.event_id, 1).unwrap();
     open::retry(&mut v).unwrap();
-    assert!(open::read(&dir).unwrap().is_empty(), "nothing holds the message undeleted");
+    assert!(list::read(&dir).unwrap().is_empty(), "nothing holds the message undeleted");
     assert_eq!(pending(&dir).len(), 1, "the deletion is queued once");
     open::retry(&mut v).unwrap();
-    assert!(open::read(&dir).unwrap().is_empty() && pending(&dir).len() == 1);
+    assert!(list::read(&dir).unwrap().is_empty() && pending(&dir).len() == 1);
 }
 
 // spec: CHAT-578
@@ -454,11 +455,11 @@ fn chat_578_a_queue_that_failed_after_the_note_was_changed_is_made_by_the_retry(
     assert!(redact_block(&mut v, &note, &event.event_id).is_err(), "the queue could not be written");
     let now = String::from_utf8(read(&v, &crate::vault::rel_to_string(&note))).unwrap();
     assert!(now.contains("*Message deleted*"), "the note was changed");
-    assert_eq!(open::read(&dir).unwrap().len(), 1, "the deletion stays in the list");
+    assert_eq!(list::read(&dir).unwrap().len(), 1, "the deletion stays in the list");
     assert!(pending(&dir).is_empty());
     std::fs::remove_dir(dir.join("pending.json")).unwrap();
     open::retry(&mut v).unwrap();
-    assert!(open::read(&dir).unwrap().is_empty());
+    assert!(list::read(&dir).unwrap().is_empty());
     assert_eq!(pending(&dir).len(), 1, "the retry queued it");
 }
 
@@ -473,7 +474,7 @@ fn chat_578_two_deletions_in_one_note_that_cannot_be_read_give_two_entries_and_o
     let events = [gone(&first), gone(&second)];
     let refs: Vec<&EventItem> = events.iter().collect();
     assert_eq!(delete_first(&mut v, &note, &refs).unwrap(), Standing::NotClean);
-    let mut ids: Vec<String> = open::read(&store(&v)).unwrap().into_iter().map(|e| e.event_id).collect();
+    let mut ids: Vec<String> = list::read(&store(&v)).unwrap().into_iter().map(|e| e.event_id).collect();
     ids.sort();
     let mut want = vec![first.event_id.clone(), second.event_id.clone()];
     want.sort();
@@ -501,7 +502,7 @@ fn chat_578_a_touched_event_whose_note_is_utf16_is_asked_for_and_named_and_the_c
     // the answer: the note is named, not changed
     assert!(apply(&mut v, &entry, &[gone(&event)]).unwrap().is_empty());
     assert_eq!(read(&v, &crate::vault::rel_to_string(&note)), utf16(&text, true));
-    assert_eq!(open::read(&store(&v)).unwrap().len(), 1);
+    assert_eq!(list::read(&store(&v)).unwrap().len(), 1);
     assert_eq!(read_report(&store(&v)).unwrap().remains.len(), 1);
 }
 
@@ -557,7 +558,7 @@ fn chat_578_a_note_that_shales_own_reading_failed_on_is_not_written_named_kept_i
     assert_eq!(delete_first(&mut v, &note, &[&gone(&event)]).unwrap(), Standing::NotClean);
     assert_eq!(read(&v, &rel), bad.as_bytes(), "byte for byte");
     assert_eq!(read_report(&dir).unwrap().remains, vec![remain(&rel, Reason::ReadFailed)]);
-    assert_eq!(open::read(&dir).unwrap().len(), 1);
+    assert_eq!(list::read(&dir).unwrap().len(), 1);
     assert!(pending(&dir).is_empty(), "nothing is queued while the note holds the text");
     // the same through `redact_block`: the writer of the vault refuses it
     assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::NotClean);
@@ -567,7 +568,7 @@ fn chat_578_a_note_that_shales_own_reading_failed_on_is_not_written_named_kept_i
     open::retry(&mut v).unwrap();
     let now = String::from_utf8(read(&v, &rel)).unwrap();
     assert!(now.contains("*Message deleted*") && !now.contains("Back from lunch"), "{now}");
-    assert!(open::read(&dir).unwrap().is_empty());
+    assert!(list::read(&dir).unwrap().is_empty());
     assert_eq!(pending(&dir).len(), 1);
 }
 
@@ -582,13 +583,13 @@ fn chat_578_a_marker_from_another_device_does_not_write_a_note_that_the_reading_
     let v = reopened(&v);
     let red = crate::git::purge::Redaction { note: rel.clone(), event_id: event.event_id.clone(), ..Default::default() };
     let mut remains = vec![];
-    crate::git::purge::scrub_tree_report(&v.root, std::slice::from_ref(&red), &mut remains, &v.failed_texts()).unwrap();
+    crate::git::purge::scrub_tree_report(&v.root, std::slice::from_ref(&red), &mut remains, &mut vec![], &v.failed_texts()).unwrap();
     assert_eq!(read(&v, &rel), bad.as_bytes(), "the file is as it was");
     assert_eq!(remains, vec![remain(&rel, Reason::ReadFailed)]);
     // a text that reads again is cleaned as any note
     write(&v, &rel, text.as_bytes());
     let mut remains = vec![];
-    crate::git::purge::scrub_tree_report(&v.root, std::slice::from_ref(&red), &mut remains, &v.failed_texts()).unwrap();
+    crate::git::purge::scrub_tree_report(&v.root, std::slice::from_ref(&red), &mut remains, &mut vec![], &v.failed_texts()).unwrap();
     assert!(remains.is_empty());
     assert!(!String::from_utf8(read(&v, &rel)).unwrap().contains("Back from lunch"));
 }
@@ -620,5 +621,45 @@ fn chat_578_a_touched_event_whose_note_the_reading_failed_on_is_asked_for_and_na
     assert!(plan.iter().any(|(_, c)| matches!(c, crate::chat::ChatCommand::ArchiveRefresh { events, .. } if events.contains(&event.event_id))), "{plan:?}");
     assert!(apply(&mut v, &entry, &[gone(&event)]).unwrap().is_empty());
     assert_eq!(read_report(&store(&v)).unwrap().remains, vec![remain(&crate::vault::rel_to_string(&note), Reason::ReadFailed)]);
-    assert_eq!(open::read(&store(&v)).unwrap().len(), 1);
+    assert_eq!(list::read(&store(&v)).unwrap().len(), 1);
+}
+
+// spec: CHAT-578
+#[test]
+fn chat_578_a_deletion_told_again_makes_good_what_a_crash_left_and_a_new_entry_with_nothing_to_change_goes_without_it() {
+    // the break: in `follow::redact_block` run `after_deletion` only when the note was changed (`if changed`), so that an entry that waited for its queue is dropped without it
+    let (mut v, _d, note, _text, event) = archived("left-told-again");
+    let dir = store(&v);
+    assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::Changed);
+    // a crash between the change of the note and the queue: the note reads deleted, the entry waits, nothing is queued
+    std::fs::remove_file(dir.join("pending.json")).unwrap();
+    list::add(&dir, &note, &event.event_id, 1).unwrap();
+    // the server tells the deletion again before the retry: nothing to change in the note, and the entry was there: the history is queued
+    assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::Unchanged);
+    assert_eq!(pending(&dir).len(), 1, "the work of the entry was done");
+    assert!(list::read(&dir).unwrap().is_empty());
+    // the same again, with no entry and nothing to change: it does nothing twice
+    std::fs::remove_file(dir.join("pending.json")).unwrap();
+    assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::Unchanged);
+    assert!(pending(&dir).is_empty() && list::read(&dir).unwrap().is_empty());
+}
+
+// spec: CHAT-578, OWN-016
+#[test]
+fn chat_578_a_note_that_only_quotes_the_message_is_followed_by_its_steps_and_the_retry_queues_its_history() {
+    // the break: in `follow::redact_block` run `after_deletion` only `if let (true, Some(old)) = (changed, before)`: a note with no block of the message (a quote, a value in the check line) queues nothing
+    let (mut v, _d, note, _text, event) = archived("left-quote-only");
+    let id = anchor(&event.event_id);
+    write(&v, "Quote.md", &utf16(&format!("a quote ^{id}\n"), true));
+    assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::Changed);
+    let dir = store(&v);
+    assert_eq!(list::read(&dir).unwrap().iter().map(|e| e.note.as_str()).collect::<Vec<_>>(), ["Quote.md"], "the quote that cannot be read waits");
+    // it was saved as UTF-8 later: a note with the quote of the message and no block of it
+    let head = "---\ntype: chat-archive\nnetwork: matrix\naccount: \"@ada:demo.test\"\nroom: \"Development\"\nroom-id: \"!dev:demo.test\"\ndate: 2026-11-21\n---\n\n# Dev\n\n#### 09:12 · ada:x\n\n*@ada:x*\n\n";
+    write(&v, "Quote.md", format!("{head}> ↩ **Carla**: [[X#^{id}|secret preview]]\n\nthanks ^m-0000000000000009\n").as_bytes());
+    open::retry(&mut v).unwrap();
+    let now = String::from_utf8(read(&v, "Quote.md")).unwrap();
+    assert!(!now.contains("secret preview") && now.contains("|message]]"), "{now}");
+    assert!(pending(&dir).iter().any(|r| r.note == "Quote.md"), "its history is queued: {:?}", pending(&dir));
+    assert!(list::read(&dir).unwrap().is_empty());
 }

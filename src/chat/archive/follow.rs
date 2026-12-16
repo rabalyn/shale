@@ -443,10 +443,10 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
     let before = purge::block_of(io, rel, event_id);
     // **the deletion is kept in the list of the open deletions before the note is changed** and leaves it only when everything that follows was done (CHAT-578): a crash or a queue that
     // cannot be written after the change cannot leave a note that reads "Message deleted" and a history that nobody is to clean. When it cannot be kept, the note is not changed.
-    let kept = io.purge_store().and_then(|d| super::open::add(&d, rel, event_id, crate::time::now()));
-    if let Err(e) = kept {
-        return Err(io::Error::other(format!("{}: the deletion could not be kept in the list of the open deletions ({e}); the note was not changed", crate::vault::rel_to_string(rel))));
-    }
+    let fresh = match io.purge_store().and_then(|d| crate::git::purge::open::add(&d, rel, event_id, crate::time::now())) {
+        Ok(fresh) => fresh,
+        Err(e) => return Err(io::Error::other(format!("{}: the deletion could not be kept in the list of the open deletions ({e}); the note was not changed", crate::vault::rel_to_string(rel)))),
+    };
     // what the person wrote under the message may stay as a block, and then they are asked (OWN-016): the question is written down first, so that a crash between this and the
     // change of the note cannot lose it; a record whose note shows no block is dropped later
     if before.is_some() {
@@ -462,11 +462,14 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
         Ok(changed) => changed,
         Err(e) => return not_clean(io, rel, event_id, &e, false),
     };
-    if let (true, Some(old)) = (changed, before) {
-        purge::after_deletion(io, rel, event_id, &old)?;
+    // **whenever the note was changed** what follows is done, also for a note that only quotes the message or only has its value in the check line (it has no block of it: the old body is empty);
+    // an entry that was there before and a note that needs no change are what a crash left after the change of the note: what follows is done now, without the old text. Only a new entry
+    // with nothing to change goes without it (the same deletion told again changes nothing twice)
+    if changed || !fresh {
+        purge::after_deletion(io, rel, event_id, before.as_deref().unwrap_or(""))?;
     }
     // everything was done: the deletion leaves the list (one that stays is only tried again, which does nothing twice)
-    let _ = io.purge_store().and_then(|d| super::open::remove_for(&d, rel, event_id));
+    let _ = io.purge_store().and_then(|d| crate::git::purge::open::remove_for(&d, rel, event_id));
     Ok(if changed { Redacted::Changed } else { Redacted::Unchanged })
 }
 

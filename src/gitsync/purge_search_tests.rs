@@ -7,7 +7,7 @@ use super::purge_sync_tests::objects;
 use crate::git::names;
 use crate::git::purge::*;
 use crate::git::tests::{read, write, Env};
-use crate::git::TreeLock;
+use crate::git::{Options, TreeLock};
 use std::fs;
 
 /// The front matter lines of the note of the room that the deletion is in.
@@ -315,7 +315,7 @@ fn chat_578_the_scrub_of_the_working_tree_names_a_utf16_note_with_the_id_and_lea
         bytes.extend(text.encode_utf16().flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() }));
         fs::write(d.join(rel), &bytes).unwrap();
         let mut remains = vec![];
-        scrub_tree_report(&d, &[Redaction { note: rel.into(), event_id: EVENT.into(), ..Default::default() }], &mut remains, &Default::default()).unwrap();
+        scrub_tree_report(&d, &[Redaction { note: rel.into(), event_id: EVENT.into(), ..Default::default() }], &mut remains, &mut vec![], &Default::default()).unwrap();
         assert_eq!(remains, vec![remain(rel, 1, Reason::Undecodable)]);
         assert_eq!(fs::read(d.join(rel)).unwrap(), bytes, "byte for byte");
     }
@@ -744,4 +744,73 @@ fn chat_449_a_device_that_takes_a_rewrite_in_cleans_its_staged_ref_by_the_local_
     staged_is_clean(&lab, &staged);
     let parents = lab.env.git(&lab.vault, &["rev-list", "--parents", "-n", "1", "refs/shale/staged/1"]);
     assert!(!parents.contains(&theirs) && !parents.contains(&rewritten), "the staged commit is not moved onto the commits of the remote: {parents}");
+}
+
+/// Two devices: this one has the note of the deletion in a state that Shale's own reading fails on (the test marker), and takes in a rewrite of another one. The lab, the commit of the
+/// remote with the marker on top, the text of the live note, and the guard of the window's vault that knows the texts that failed.
+fn retry_scene(tag: &str) -> (Lab, String, String, crate::vault::FailedTexts) {
+    let now = now_name();
+    let lab = Lab::new(tag);
+    lab.put(&now, head());
+    lab.commit("one");
+    let first = lab.env.git(&lab.vault, &["rev-parse", "HEAD"]);
+    let failing = format!("{}\n{}\n", secret_note(), crate::vault::PANIC_MARKER);
+    lab.put(&now, &failing);
+    lab.commit("two");
+    let back = lab.env.git(&lab.vault, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let tree = lab.env.git(&lab.vault, &["rev-parse", &format!("{first}^{{tree}}")]);
+    let rewritten = lab.env.git(&lab.vault, &["-c", "user.name=t", "-c", "user.email=t@x", "commit-tree", &tree, "-m", "rewritten"]);
+    lab.env.git(&lab.vault, &["checkout", "-q", "-b", "theirs", &rewritten]);
+    let theirs = marker_on_top(&lab, &[red(&now)]);
+    lab.env.git(&lab.vault, &["checkout", "-q", &back]);
+    let v = crate::vault::Vault::open(&lab.vault).unwrap();
+    assert!(v.read_failed(&path(&now)), "the reading of the vault failed on the live note");
+    let failed = v.failed_texts();
+    (lab, theirs, failing, failed)
+}
+
+// spec: CHAT-578, CHAT-449, DATA-034
+#[test]
+fn chat_578_a_marker_that_could_not_clean_a_live_note_keeps_it_in_the_list_and_the_retry_cleans_it_when_it_reads_again_with_no_event_of_the_server() {
+    // the break: in `purge::adopt` leave out the writing of `retry` into the list of the open deletions (nothing retries the note, and the marker is recorded all the same)
+    use crate::chat::archive::NoteIo;
+    let now = now_name();
+    let (lab, theirs, failing, failed) = retry_scene("ps-adopt-retry");
+    let opts = Options { failed, ..lab.env.opts("laptop") };
+    let mut adopted = Adopted::default();
+    assert!(adopt(&lab.repo, &opts, &TreeLock::default(), None, &theirs, &mut adopted).unwrap());
+    let live = lab.vault.join(path(&now));
+    assert_eq!(fs::read(&live).unwrap(), failing.as_bytes(), "the live note is as it was");
+    assert!(adopted.remains.iter().any(|r| r.reason == Reason::ReadFailed), "{:?}", adopted.remains);
+    assert!(lab.env.git(&lab.vault, &["config", "--get-all", "shale.rewriteApplied"]).contains("cafe0001"), "the marker is recorded as taken in");
+    let store = store_dir(&lab.vault).unwrap();
+    let entries = open::read(&store).unwrap();
+    assert_eq!(entries.iter().map(|e| (e.note.clone(), e.event_id.clone())).collect::<Vec<_>>(), vec![(names::key(&path(&now)), EVENT.to_string())], "the note waits, for the event of the redaction");
+    // the note reads again (the marker text is gone); no event comes from the server: the retry of the list cleans it and queues the history
+    fs::write(&live, secret_note()).unwrap();
+    let mut window = crate::vault::Vault::open(&lab.vault).unwrap();
+    // (the vault of a test has a store of its own: the list that the window reads is the one written above)
+    let own = NoteIo::purge_store(&window).unwrap();
+    for e in &entries {
+        open::add(&own, &names::path_of_key(&e.note).unwrap(), &e.event_id, e.time).unwrap();
+    }
+    crate::chat::archive::open::retry(&mut window).unwrap();
+    assert_ne!(fs::read(&live).unwrap(), secret_note().as_bytes(), "the note was changed");
+    assert!(open::read(&own).unwrap().is_empty(), "the entry went");
+    assert!(pending(&own).iter().any(|r| r.event_id == EVENT), "the history is queued");
+}
+
+// spec: CHAT-578, CHAT-449
+#[test]
+fn chat_578_when_the_list_of_the_open_deletions_cannot_be_written_adopt_ends_with_an_error_and_the_marker_is_not_recorded() {
+    // the break: in `purge::adopt` write the list after the `APPLIED` config, or ignore the error of `open::add`
+    let (lab, theirs, _failing, failed) = retry_scene("ps-adopt-retry-list");
+    let store = store_dir(&lab.vault).unwrap();
+    // a folder where the file of the list is: it cannot be read, so nothing is written over it
+    fs::create_dir_all(store.join("open-deletions.json")).unwrap();
+    let opts = Options { failed, ..lab.env.opts("laptop") };
+    let mut adopted = Adopted::default();
+    let err = adopt(&lab.repo, &opts, &TreeLock::default(), None, &theirs, &mut adopted).unwrap_err();
+    assert!(err.contains("open deletions"), "{err}");
+    assert!(!lab.env.git(&lab.vault, &["config", "--get-all", "shale.rewriteApplied"]).contains("cafe0001"), "the marker is not recorded as taken in");
 }

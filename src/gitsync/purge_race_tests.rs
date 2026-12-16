@@ -128,7 +128,7 @@ fn chat_449_a_note_that_cannot_be_read_is_an_error_and_one_that_is_not_utf8_is_l
     let bytes: Vec<u8> = [&b"\xff\xfe"[..], secret_note().as_bytes()].concat();
     fs::write(d.join(NOTE), &bytes).unwrap();
     let mut remains = vec![];
-    crate::git::purge::scrub_tree_report(&d, &[red()], &mut remains, &Default::default()).unwrap();
+    crate::git::purge::scrub_tree_report(&d, &[red()], &mut remains, &mut vec![], &Default::default()).unwrap();
     assert_eq!(fs::read(d.join(NOTE)).unwrap(), bytes);
     assert_eq!(remains.iter().map(|r| (r.versions, r.reason)).collect::<Vec<_>>(), vec![(1, crate::git::purge::Reason::Undecodable)]);
 }

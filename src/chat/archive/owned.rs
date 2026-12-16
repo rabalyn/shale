@@ -139,10 +139,11 @@ fn values_in(path: &Path, anchor: &str, held: &mut std::collections::BTreeSet<St
         return Ok(false);
     }
     let (text, _form) = crate::vault::decode_note(bytes).map_err(|why| format!("{} cannot be read as text ({why}) and may hold the message; nothing was changed", path.display()))?;
-    if !transcript::parse(&crate::own::canon::unix(&text)).msgs.iter().any(|m| m.anchor == anchor) {
-        return Ok(false);
-    }
-    held.extend(block_values(&text, anchor));
+    // the parsing runs under the catch of #1506 (DATA-034): a panic is an error that names the note, like a note that cannot be decoded; nothing is cut then
+    let values = crate::vault::guarded(&text, || transcript::parse(&crate::own::canon::unix(&text)).msgs.iter().any(|m| m.anchor == anchor).then(|| block_values(&text, anchor)))
+        .map_err(|_| format!("{} could not be read because of an error in Shale and may hold the message; nothing was changed", path.display()))?;
+    let Some(values) = values else { return Ok(false) };
+    held.extend(values);
     Ok(true)
 }
 
