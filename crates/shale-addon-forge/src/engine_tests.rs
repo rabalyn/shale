@@ -217,3 +217,68 @@ fn frg_132_only_the_followed_repositories_are_counted_and_a_count_that_fails_is_
     r.engine.repos(&r.net, repos_page()).unwrap();
     assert_eq!(r.engine.exec().pending(), 6, "after a while it is");
 }
+
+fn run_body(status: &str, conclusion: Option<&str>) -> String {
+    serde_json::json!({"id": 77, "name": "ci", "head_branch": "main", "event": "push", "status": status, "conclusion": conclusion, "run_started_at": "2026-12-14T10:00:00Z", "updated_at": "2026-12-14T10:01:00Z"}).to_string()
+}
+
+// spec: FRG-232, FRG-231
+#[test]
+fn frg_232_a_run_that_is_going_on_is_asked_again_after_8_seconds_and_one_that_ended_after_a_minute() {
+    let r = rig();
+    let run_path = format!("/repos/{REPO}/actions/runs/77");
+    // not recorded: a single run is built from the documented field names
+    r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("in_progress", None)));
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "77".into() };
+    let first = r.engine.run(&r.net, p.clone()).unwrap();
+    first.validate().unwrap();
+    assert_eq!((first.run.status, first.stale), (ForgeCiState::Running, false));
+    let asked = r.fake.count();
+    // 7 s later it is still fresh: no request; 2 s more and it is stale, served at once with a refresh queued
+    r.clock.advance(std::time::Duration::from_secs(7));
+    assert!(!r.engine.run(&r.net, p.clone()).unwrap().stale);
+    assert_eq!(r.fake.count(), asked, "fresh: nothing was asked");
+    r.clock.advance(std::time::Duration::from_secs(2));
+    assert!(r.engine.run(&r.net, p.clone()).unwrap().stale);
+    assert_eq!(r.engine.exec().pending(), 1);
+    // the run ended meanwhile: the refresh stores it for a minute
+    r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("completed", Some("success"))));
+    assert_eq!(r.engine.exec().run_pending(), 1);
+    let after_refresh = r.fake.count();
+    assert!(after_refresh > asked);
+    r.clock.advance(std::time::Duration::from_secs(59));
+    let kept = r.engine.run(&r.net, p.clone()).unwrap();
+    assert_eq!((kept.run.status, kept.stale), (ForgeCiState::Success, false));
+    assert_eq!(r.fake.count(), after_refresh, "an ended run is not asked again within the minute");
+    // started again on the forge: after the minute it is served stale, and the refresh finds it running
+    r.fake.server(|s| s.overrides.insert(run_path.clone(), run_body("in_progress", None)));
+    r.clock.advance(std::time::Duration::from_secs(2));
+    assert!(r.engine.run(&r.net, p.clone()).unwrap().stale, "after the minute it is stale");
+    assert_eq!(r.engine.exec().run_pending(), 1);
+    assert_eq!(r.engine.run(&r.net, p).unwrap().run.status, ForgeCiState::Running);
+}
+
+// spec: FRG-232
+#[test]
+fn frg_232_the_runs_of_a_repository_are_fresh_for_8_seconds_while_one_is_going_on_and_for_a_minute_when_none_is() {
+    let r = rig();
+    let p = shale_source_protocol::ForgeRunsParams { account: ACCOUNT.into(), repo: REPO.into(), branch: None, page: 1 };
+    let target = format!("/repos/{REPO}/actions/runs?per_page=30&page=1");
+    let list = |status: &str| serde_json::json!({"workflow_runs": [{"id": 1, "name": "ci", "head_branch": "main", "event": "push", "status": status, "conclusion": null}]}).to_string();
+    r.fake.server(|s| s.overrides.insert(target.clone(), list("in_progress")));
+    assert!(!r.engine.runs(&r.net, p.clone()).unwrap().stale);
+    let asked = r.fake.count();
+    r.clock.advance(std::time::Duration::from_secs(9));
+    assert!(r.engine.runs(&r.net, p.clone()).unwrap().stale, "going on: 8 s");
+    assert_eq!(r.engine.exec().pending(), 1);
+    // the refresh finds every run ended (here: queued runs gone, a completed one): a minute
+    r.fake.server(|s| s.overrides.insert(target.clone(), list("completed")));
+    r.engine.exec().run_pending();
+    assert!(r.fake.count() > asked);
+    let now = r.fake.count();
+    r.clock.advance(std::time::Duration::from_secs(50));
+    assert!(!r.engine.runs(&r.net, p.clone()).unwrap().stale);
+    assert_eq!(r.fake.count(), now);
+    r.clock.advance(std::time::Duration::from_secs(11));
+    assert!(r.engine.runs(&r.net, p).unwrap().stale, "ended: 60 s");
+}

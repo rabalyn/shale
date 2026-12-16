@@ -226,7 +226,7 @@ impl FollowState {
             if self.pending.insert(key.clone()) {
                 self.updating = Some(key.clone());
                 self.asked.insert(id);
-                return Some(ForgeCommand::Follow { key, update: true });
+                return Some(ForgeCommand::Follow { key, update: true, vault: None });
             }
         }
         None
@@ -255,15 +255,16 @@ impl FollowState {
         if !self.vault_open || !self.pending.insert(key.clone()) {
             return None;
         }
-        Some(ForgeCommand::Follow { key: key.clone(), update: false })
+        Some(ForgeCommand::Follow { key: key.clone(), update: false, vault: self.root.clone() })
     }
 
     /// The answer of the source. For a click: the words to tell the person, the name of the note that was made or why it was not (nothing was written to the forge). For an update:
     /// no words at all, and no mark "on its way" (the note is there); a failure goes to the log without title or text and is tried again at the next run. An answer for a request
-    /// that is not on its way (the vault changed in between) is ignored.
+    /// that is not on its way (the vault changed in between) sets no mark; that a click of the old vault made no note is still told (EXT-324).
     pub fn finished(&mut self, key: &ItemKey, update: bool, result: &Result<String, String>) -> Option<String> {
+        let failed = |why: &String| Some(crate::i18n::tr_args("forge-follow-failed", &[("why", why.as_str())]));
         if !self.pending.remove(key) {
-            return None;
+            return result.as_ref().err().filter(|_| !update).and_then(failed);
         }
         if self.updating.as_ref() == Some(key) {
             self.updating = None;
@@ -280,7 +281,7 @@ impl FollowState {
                 self.handed.insert(key.clone(), id.clone());
                 Some(crate::i18n::tr_args("forge-follow-done", &[("name", id.as_str())]))
             }
-            (false, Err(why)) => Some(crate::i18n::tr_args("forge-follow-failed", &[("why", why.as_str())])),
+            (false, Err(why)) => failed(why),
         }
     }
 

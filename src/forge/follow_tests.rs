@@ -22,7 +22,7 @@ fn frg_203_a_click_and_only_a_click_asks_for_the_note_once_and_the_button_says_w
     assert_eq!(f.look(&issue, false, true), Look::Follow { kept_up_to_date: true });
     assert_eq!(f.look(&issue, false, false), Look::Follow { kept_up_to_date: false }, "a repository that is not in the list: the hover text says the note is not kept up to date");
     assert!(!f.is_pending(&issue), "looking asks nothing");
-    assert_eq!(f.click(&issue), Some(ForgeCommand::Follow { key: issue.clone(), update: false }), "a click makes a request, and never an update");
+    assert_eq!(f.click(&issue), Some(ForgeCommand::Follow { key: issue.clone(), update: false, vault: None }), "a click makes a request, and never an update");
     assert_eq!((f.click(&issue), f.look(&issue, false, true), f.is_pending(&issue)), (None, Look::Busy, true), "a double click is one request");
     let words = f.finished(&issue, false, &Ok("o/n#1062".into())).expect("a click tells the person");
     assert!(words.contains("o/n#1062"), "{words}");
@@ -33,7 +33,7 @@ fn frg_203_a_click_and_only_a_click_asks_for_the_note_once_and_the_button_says_w
     let words = f.finished(&other, false, &Err("The forge answered with status 500.".into())).expect("a click tells the person");
     assert!(words.contains("status 500") && words.contains("Nothing was written to the forge"), "{words}");
     assert_eq!(f.look(&other, false, true), Look::Follow { kept_up_to_date: true });
-    assert_eq!(f.click(&other), Some(ForgeCommand::Follow { key: other.clone(), update: false }), "and may be pressed again");
+    assert_eq!(f.click(&other), Some(ForgeCommand::Follow { key: other.clone(), update: false, vault: None }), "and may be pressed again");
 }
 
 // spec: FRG-203
@@ -109,7 +109,7 @@ fn frg_203_a_note_that_is_older_than_the_index_is_asked_for_once_and_one_after_t
     // newer in the index: !3 (a merge request is a pull request), #1, and #5 and #6 whose time is missing or cannot be read (they count as old); the same time (#2, o/m#1) and an
     // item the index does not have (#4) ask nothing
     assert_eq!(f.queued(), 4);
-    let Some(ForgeCommand::Follow { key: first, update }) = f.next_update() else { panic!("the first update") };
+    let Some(ForgeCommand::Follow { key: first, update, .. }) = f.next_update() else { panic!("the first update") };
     assert!(update && first.r.kind == ItemKind::Pull && first.id == "3" && first.r.repo == "o/n", "{first:?}");
     // one after the other: nothing more while the first is on its way
     assert!(f.next_update().is_none() && f.is_pending(&first));
@@ -119,7 +119,7 @@ fn frg_203_a_note_that_is_older_than_the_index_is_asked_for_once_and_one_after_t
     // an update shows no message
     assert_eq!(f.finished(&first, true, &Ok("o/n!3".into())), None);
     let mut asked = vec![];
-    while let Some(ForgeCommand::Follow { key, update }) = f.next_update() {
+    while let Some(ForgeCommand::Follow { key, update, .. }) = f.next_update() {
         assert!(update);
         asked.push(format!("{}#{}", key.r.repo, key.id));
         assert_eq!(f.finished(&key, true, &Ok(String::new())), None);
@@ -134,7 +134,7 @@ fn frg_203_a_failed_update_is_tried_again_at_the_next_comparison_and_never_at_on
     let mut f = open_with(&[("a1", "o/n#1", Some(OLD))]);
     let index = index_of(&[("o/n#1", ItemKind::Issue, NEW)]);
     f.compare(&index);
-    let Some(ForgeCommand::Follow { key, update: true }) = f.next_update() else { panic!("an update") };
+    let Some(ForgeCommand::Follow { key, update: true, .. }) = f.next_update() else { panic!("an update") };
     assert_eq!(f.finished(&key, true, &Err("The forge answered with status 500.".into())), None, "no message: it goes to the log");
     assert!(!f.is_pending(&key));
     for _ in 0..50 {
@@ -187,7 +187,8 @@ fn frg_203_another_vault_drops_what_belonged_to_the_old_one_and_a_late_answer_is
     f.click(&click);
     f.finished(&click, false, &Ok("o/n#9".into()));
     assert_eq!(f.look(&click, false, true), Look::Handed);
-    f.click(&issue);
+    let asked = f.click(&issue);
+    assert!(matches!(asked, Some(ForgeCommand::Follow { vault: Some(root), .. }) if root == v1.root), "a click says which vault it was made in (EXT-324)");
     // the vault is another one: the marks, the requests, the queue and the notes go
     f.vault_seen(Some(&v2));
     assert!(f.vault_open, "the window's flag is the window's");
@@ -195,6 +196,9 @@ fn frg_203_another_vault_drops_what_belonged_to_the_old_one_and_a_late_answer_is
     assert_eq!(f.look(&click, false, true), Look::Follow { kept_up_to_date: true }, "no mark of the old vault");
     assert_eq!(f.look(&issue, false, true), Look::Follow { kept_up_to_date: true }, "no note of the old vault");
     assert_eq!(f.finished(&issue, false, &Ok("o/n#1".into())), None, "the late answer is ignored: no words, no mark");
+    let words = f.finished(&issue, false, &Err("another vault was opened".into())).expect("a note that was not made is told also after the vault changed");
+    assert!(words.contains("another vault was opened"), "{words}");
+    assert_eq!(f.finished(&issue, true, &Err("no".into())), None, "an update says nothing");
     assert_eq!(f.finished(&key(ItemKind::Issue, "1"), true, &Ok(String::new())), None);
     assert_eq!(f.look(&issue, false, true), Look::Follow { kept_up_to_date: true });
     assert!(f.next_update().is_none());

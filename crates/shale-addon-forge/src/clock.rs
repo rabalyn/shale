@@ -117,6 +117,12 @@ pub fn parse_rfc3339(text: &str) -> Option<u64> {
     u64::try_from(secs).ok().map(|s| s * 1000)
 }
 
+/// The whole seconds from `from` to `to` (RFC 3339 both), or none when either is no time or `to` lies before `from`: how long a run took when its forge gives only the two times.
+pub fn seconds_between(from: &str, to: &str) -> Option<u64> {
+    let (a, b) = (parse_rfc3339(from)?, parse_rfc3339(to)?);
+    b.checked_sub(a).map(|ms| ms / 1000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +152,15 @@ mod tests {
         for bad in ["", "yesterday", "2023-11-14", "2023-13-14T22:13:20Z", "2023-11-14T25:13:20Z", "2023-11-14T22:13:20", "2023-11-14T22:13:20+0100", "2023-11-14T22:13:20.Z", "1969-12-31T23:59:59Z", "20x3-11-14T22:13:20Z"] {
             assert_eq!(parse_rfc3339(bad), None, "{bad:?}");
         }
+    }
+
+    // spec: FRG-231
+    #[test]
+    fn frg_231_the_seconds_between_two_times_are_whole_and_none_for_a_bad_or_reversed_pair() {
+        assert_eq!(seconds_between("2026-12-14T15:40:22Z", "2026-12-14T15:40:31Z"), Some(9));
+        assert_eq!(seconds_between("2026-12-14T15:40:22.900Z", "2026-12-14T16:40:22Z"), Some(3600));
+        assert_eq!(seconds_between("2026-12-14T15:40:31Z", "2026-12-14T15:40:22Z"), None);
+        assert_eq!(seconds_between("", "2026-12-14T15:40:22Z"), None);
+        assert_eq!(seconds_between("2026-12-14T15:40:22Z", "later"), None);
     }
 }

@@ -5,7 +5,7 @@
 use crate::parse::text;
 use crate::sanitize;
 use serde_json::Value;
-use shale_source_protocol::{ForgeCiState, ForgeKind, ForgeRepo, ForgeRun, MAX_FORGE_LINE, MAX_FORGE_TITLE};
+use shale_source_protocol::{ForgeCiState, ForgeJob, ForgeKind, ForgeRepo, ForgeRun, MAX_FORGE_LINE, MAX_FORGE_TITLE};
 
 /// A pull request listed by the issues endpoint keeps what makes it merged or a draft in a `pull_request` object; the pulls endpoint has it at the top. The shared mapping
 /// reads the top, so the two meet there.
@@ -94,17 +94,38 @@ pub fn run(v: &Value) -> Result<ForgeRun, String> {
     let title = ["title", "display_title", "workflow_id", "path"].iter().map(|k| text(v, k)).find(|t| !t.is_empty()).unwrap_or("");
     let event = ["event", "trigger_event"].iter().map(|k| text(v, k)).find(|t| !t.is_empty()).unwrap_or("");
     let started = ["started", "started_at", "created"].iter().map(|k| real_time(text(v, k))).find(|t| !t.is_empty()).unwrap_or_default();
+    let ended = ["stopped", "completed_at"].iter().map(|k| real_time(text(v, k))).find(|t| !t.is_empty()).unwrap_or_default();
+    let status = ci_of_status(text(v, "status"), text(v, "conclusion"));
+    let sha = ["commit_sha", "head_sha"].iter().map(|k| sanitize::sha(text(v, k))).find(|t| !t.is_empty()).unwrap_or_default();
     Ok(ForgeRun {
         id,
         name: sanitize::line(title, MAX_FORGE_TITLE),
         branch: run_branch(v),
         event: sanitize::line(event, MAX_FORGE_LINE),
-        status: ci_of_status(text(v, "status"), text(v, "conclusion")),
+        status,
+        duration_s: crate::github::map::ran_for(status, &started, &ended),
         started,
-        duration_s: None,
         jobs: vec![],
         url: sanitize::url(text(v, "html_url")),
+        sha,
     })
+}
+
+/// One job of a run: Gitea words it as GitHub does (`status` and, once completed, `conclusion`), Forgejo 17 in one `status`; its page is `html_url`, a path on the forge or a whole
+/// address ([`status_url`]).
+pub fn job(origin: &str, v: &Value) -> Option<ForgeJob> {
+    let name = sanitize::line(text(v, "name"), MAX_FORGE_TITLE);
+    (!name.is_empty()).then(|| ForgeJob { name, ci: ci_of_status(text(v, "status"), text(v, "conclusion")), url: status_url(origin, text(v, "html_url")) })
+}
+
+/// The jobs of a run from the answer of the jobs address: Gitea 1.27 holds them in `jobs`, Forgejo 17 answers an array. Only the latest attempt of a job counts.
+pub fn jobs(origin: &str, answer: &Value) -> Vec<ForgeJob> {
+    let list: &[Value] = match answer {
+        Value::Array(a) => a,
+        other => other.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]),
+    };
+    let attempt = |v: &Value| v.get("run_attempt").or_else(|| v.get("attempt")).and_then(Value::as_u64).unwrap_or(1);
+    crate::github::map::latest_attempts(list, |v| sanitize::line(text(v, "name"), MAX_FORGE_TITLE), attempt, |v| job(origin, v))
 }
 
 /// The address of a status: Gitea and Forgejo name the job's page by its path on the forge (`/owner/repo/actions/runs/1/jobs/0`), which is made whole with the forge's

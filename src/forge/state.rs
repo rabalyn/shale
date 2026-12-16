@@ -5,12 +5,14 @@
 //! twice; what arrived stays and is shown while a refresh is on its way (stale while revalidate, FRG-134). Every one-line field of what comes in is cleaned at the
 //! door ([`text::line`]), so no view has to remember to.
 
+use super::ci::{CiBook, DetailRow, Due, Polls, Row, ShaKey, MAX_CHECKS};
 use super::composer::{Applied, Composer};
 use super::text;
 use super::*;
 use eframe::egui;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The most lists and details the window keeps (a source cannot fill the memory).
 const MAX_KEPT: usize = 300;
@@ -115,6 +117,15 @@ pub struct ForgeState {
     pub details: HashMap<ItemKey, DetailData>,
     /// The state of the latest run of a repository, by account and repository (the red marker of the sidebar).
     pub ci: HashMap<(String, String), Ci>,
+    /// What is known of the CI of commits: the checks of the pull requests and commits shown, the states the runs give them (FRG-230, FRG-235).
+    pub book: CiBook,
+    /// The clocks of the requests that are polled while they are going on (FRG-232), and the requests the views drew in this frame that are going on: they are sent again when due.
+    polls: Polls,
+    targets: Vec<ForgeCommand>,
+    /// The rows of pull requests and commits drawn in this frame.
+    drawn_rows: Vec<Row>,
+    /// How long until the next poll is due, as the last tick found it: the window wakes then and not before.
+    pub wake_in: Option<Duration>,
     /// The requests in flight, by their text (a request is not made twice).
     asked: HashSet<String>,
     /// Why a request failed, by its text; a new answer or a refresh clears it.
@@ -174,6 +185,7 @@ fn clean_item(item: &mut Item) {
     item.title = text::line(&item.title);
     item.author = text::line(&item.author);
     item.head = text::line(&item.head);
+    item.sha = text::line(&item.sha).chars().take(64).collect();
     item.assignees = item.assignees.iter().map(|a| text::line(a)).collect();
     for l in &mut item.labels {
         l.name = text::line(&l.name);
@@ -199,6 +211,11 @@ impl ForgeState {
             lists: HashMap::new(),
             details: HashMap::new(),
             ci: HashMap::new(),
+            book: CiBook::default(),
+            polls: Polls::default(),
+            targets: Vec::new(),
+            drawn_rows: Vec::new(),
+            wake_in: None,
             asked: HashSet::new(),
             failed: HashMap::new(),
             ui: HashMap::new(),
@@ -232,6 +249,12 @@ impl ForgeState {
         self.source = Some(source);
         self.asked.clear();
         self.last_view.clear();
+        // (what was on its way to the old source is not answered any more: nothing waits for it, and what is polled is asked of the new one)
+        self.book = CiBook::default();
+        self.ci.clear();
+        self.polls = Polls::default();
+        self.targets.clear();
+        self.drawn_rows.clear();
     }
 
     /// The window's context: the waker of the sources repaints it.
@@ -274,7 +297,7 @@ impl ForgeState {
                 self.composer.on_looked(send, Lookup::Failed(why));
             }
             // nothing was written to the vault or to the forge: the button is free again and says why
-            ForgeCommand::Follow { key, update } => {
+            ForgeCommand::Follow { key, update, .. } => {
                 if let Some(words) = self.follow.finished(&key, update, &Err(why)) {
                     self.messages.push(words);
                 }
@@ -334,6 +357,7 @@ impl ForgeState {
             self.lists.retain(|k, _| k.r.account != *id);
             self.details.retain(|k, _| k.r.account != *id);
             self.ci.retain(|k, _| k.0 != *id);
+            self.book.forget_account(id);
             self.ui.retain(|r, _| r.account != *id);
             self.posted.retain(|k, _| k.r.account != *id);
         }
@@ -391,6 +415,84 @@ impl ForgeState {
         }
     }
 
+    /// The state of the newest commit of a followed repository, once, for the sidebar's marker: asked for the runs only when the index does not have that commit (FRG-233).
+    pub fn want_head_ci(&mut self, account: &str, repo: &str) {
+        self.want_head_ci_in(super::index::current().as_deref(), account, repo);
+    }
+
+    /// [`ForgeState::want_head_ci`] with the snapshot of the index given.
+    pub fn want_head_ci_in(&mut self, snapshot: Option<&super::index::Snapshot>, account: &str, repo: &str) {
+        if snapshot.and_then(|s| s.head_ci(account, repo)).is_none() {
+            self.want_runs(account, repo);
+        }
+    }
+
+    /// The person pressed Refresh on a list of pull requests or commits: the CI of its rows is asked for again, from the page of runs first (FRG-235).
+    pub fn refresh_rows(&mut self, r: &ForgeRef) {
+        if !matches!(r.kind, ItemKind::Pull | ItemKind::Commit) {
+            return;
+        }
+        self.book.refresh(&r.account, &r.repo, r.kind);
+        let cmd = ForgeCommand::Runs { account: r.account.clone(), repo: r.repo.clone() };
+        self.failed.remove(&req_id(&cmd));
+        self.asked.remove(&req_id(&cmd));
+        self.ask(cmd);
+    }
+
+    /// A row of a list of pull requests or commits is drawn: its state, from the checks or the page of runs or the list's own answer, and none when it is not known. Rows whose
+    /// state is not known are asked for one at a time ([`ForgeState::tick`]); a row that is going on is polled (FRG-232, FRG-235).
+    pub fn row_ci(&mut self, r: &ForgeRef, item: &Item) -> Option<Ci> {
+        let Some(sha) = super::ci::row_sha(r.kind, item) else { return (item.ci != Ci::None).then_some(item.ci) };
+        let key = ShaKey::new(&r.account, &r.repo, sha);
+        let listed = (item.ci != Ci::None).then_some(item.ci);
+        self.drawn_rows.push(Row { key: key.clone(), kind: r.kind, listed: listed.is_some_and(|ci| !super::ci::is_live(ci)) });
+        // (what is drawn is on screen for the source: the commit's checks and the repository's runs are kept fresh while the row is)
+        for k in [key.item_key(), ForgeRef::new(&r.account, &r.repo, ItemKind::Run).list_key()] {
+            if !self.visible.contains(&k) {
+                self.visible.push(k);
+            }
+        }
+        let state = self.book.state(&key).or(listed);
+        if state.is_some_and(super::ci::is_live) {
+            let cmd = if self.book.from_runs(&key) { ForgeCommand::Runs { account: r.account.clone(), repo: r.repo.clone() } } else { key.command() };
+            self.targets.push(cmd);
+        }
+        state
+    }
+
+    /// The detail of a pull request or a commit is drawn: its checks are asked for once (FRG-236). What the checks area shows is [`ForgeState::checks_row`].
+    pub fn want_checks(&mut self, key: &ShaKey) {
+        if self.book.wants(key) {
+            self.book.started(key.clone(), None);
+            let cmd = key.command();
+            self.asked.insert(req_id(&cmd));
+            self.send(cmd);
+        }
+    }
+
+    /// The checks area of a detail, and (when the checks are going on) the request that asks for them again when it is due.
+    pub fn checks_row(&mut self, key: &ShaKey) -> DetailRow {
+        self.note_visible(key.item_key());
+        if self.book.known(key).is_some_and(|k| super::ci::is_live(k.state)) {
+            self.targets.push(key.command());
+        }
+        self.book.detail_row(key)
+    }
+
+    /// Try again after the checks of a commit could not be read.
+    pub fn retry_checks(&mut self, key: &ShaKey) {
+        let id = req_id(&key.command());
+        self.book.retry(key);
+        self.polls.retry(&id);
+        self.failed.remove(&id);
+        self.asked.remove(&id);
+    }
+
+    /// A view drew something that is going on (a run, a list of runs): `cmd` asks for it again, and it is sent when it is due (FRG-232).
+    pub fn note_poll(&mut self, cmd: ForgeCommand) {
+        self.targets.push(cmd);
+    }
+
     /// Asks again for a list (the refresh button); what is held stays on screen until the answer comes.
     pub fn refresh_list(&mut self, key: &ListKey) {
         let cmd = ForgeCommand::List(key.clone());
@@ -433,9 +535,14 @@ impl ForgeState {
         self.visible.push(key);
     }
 
-    /// The latest CI state of a repository, once the sidebar asked for it.
+    /// The CI state of the newest commit of a repository: the index's, else the latest run's once the sidebar asked for it (FRG-233).
     pub fn ci_of(&self, account: &str, repo: &str) -> Ci {
-        self.ci.get(&(account.to_string(), repo.to_string())).copied().unwrap_or_default()
+        self.ci_in(super::index::current().as_deref(), account, repo)
+    }
+
+    /// [`ForgeState::ci_of`] with the snapshot of the index given.
+    pub fn ci_in(&self, snapshot: Option<&super::index::Snapshot>, account: &str, repo: &str) -> Ci {
+        snapshot.and_then(|s| s.head_ci(account, repo)).unwrap_or_else(|| self.ci.get(&(account.to_string(), repo.to_string())).copied().unwrap_or_default())
     }
 
     /// Every frame, before the views are drawn: takes what the source delivered, and tells it the keys on screen when they changed since it last heard (FRG-130,
@@ -447,6 +554,8 @@ impl ForgeState {
             self.apply(u);
         }
         self.composer.tick(crate::scheduler::now(), self.now);
+        self.ask_rows();
+        self.wake_in = self.poll_due(crate::scheduler::now());
         let problems = self.composer.store.take_problems();
         self.messages.extend(problems);
         let visible = std::mem::take(&mut self.visible);
@@ -457,7 +566,47 @@ impl ForgeState {
         any
     }
 
+    /// The rows drawn since the last tick that have no state are asked for their checks, one request at a time (FRG-235).
+    fn ask_rows(&mut self) {
+        let rows = std::mem::take(&mut self.drawn_rows);
+        if let Some(key) = self.book.pick(&rows) {
+            let cmd = key.command();
+            self.asked.insert(req_id(&cmd));
+            self.send(cmd);
+        }
+    }
+
+    /// The requests the views drew in the last frame that are going on, and are due again: sent now, one in flight for each, never after three failures in a row. What is not drawn
+    /// was not noted, so nothing is sent for it. Returns how long until the next one is due, so that the window wakes then and not every frame (FRG-232).
+    fn poll_due(&mut self, now: std::time::Instant) -> Option<Duration> {
+        let mut wake: Option<Duration> = None;
+        let mut seen = HashSet::new();
+        for cmd in std::mem::take(&mut self.targets) {
+            let id = req_id(&cmd);
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            match self.polls.due(&id, now) {
+                Due::Never => {}
+                Due::In(left) => wake = Some(wake.map_or(left, |w| w.min(left))),
+                Due::Now if self.asked.contains(&id) => {}
+                Due::Now => {
+                    // (a failure that is being asked again by itself is not shown while it is)
+                    self.failed.remove(&id);
+                    self.polls.sent(&id);
+                    self.asked.insert(id);
+                    if let ForgeCommand::Checks { account, repo, sha } = &cmd {
+                        self.book.started(ShaKey::new(account, repo, sha), None);
+                    }
+                    self.send(cmd);
+                }
+            }
+        }
+        wake
+    }
+
     fn apply(&mut self, update: ForgeUpdate) {
+        let now = crate::scheduler::now();
         match update {
             ForgeUpdate::Running(on) => self.running = on,
             ForgeUpdate::Repos { account, mut repos } => {
@@ -476,6 +625,7 @@ impl ForgeState {
                 let id = req_id(&ForgeCommand::List(key.clone()));
                 self.asked.remove(&id);
                 self.failed.remove(&id);
+                self.polls.answered(&id, now);
                 items.iter_mut().for_each(clean_item);
                 put_capped(&mut self.lists, key, ListData { items, next_page, total, stale, fetched }, MAX_KEPT);
             }
@@ -484,6 +634,7 @@ impl ForgeState {
                 let id = req_id(&ForgeCommand::Item(key.clone()));
                 self.asked.remove(&id);
                 self.failed.remove(&id);
+                self.polls.answered(&id, now);
                 clean_item(&mut detail.item);
                 detail.milestone = text::line(&detail.milestone);
                 detail.checks.iter_mut().for_each(|c| c.name = text::line(&c.name));
@@ -504,10 +655,27 @@ impl ForgeState {
                     d.more_asked = false;
                 }
             }
-            ForgeUpdate::Runs { account, repo, items } => {
-                self.asked.remove(&req_id(&ForgeCommand::Runs { account: account.clone(), repo: repo.clone() }));
+            ForgeUpdate::Runs { account, repo, mut items } => {
+                let id = req_id(&ForgeCommand::Runs { account: account.clone(), repo: repo.clone() });
+                self.asked.remove(&id);
+                self.failed.remove(&id);
+                self.polls.answered(&id, now);
+                items.iter_mut().for_each(clean_item);
+                self.book.set_runs(&account, &repo, &items);
                 let state = items.first().map_or(Ci::None, |i| i.ci);
                 self.ci.insert((account, repo), state);
+            }
+            ForgeUpdate::Checks { account, repo, sha, state, mut checks } => {
+                let key = ShaKey::new(&account, &repo, &sha);
+                let id = req_id(&key.command());
+                self.asked.remove(&id);
+                self.failed.remove(&id);
+                self.polls.answered(&id, now);
+                checks.truncate(MAX_CHECKS);
+                for c in &mut checks {
+                    c.name = text::line(&c.name);
+                }
+                self.book.arrived(&key, state, checks);
             }
             ForgeUpdate::Changed { account, keys } => self.changed(&account, &keys),
             ForgeUpdate::Failed { what, why } => self.fail(what, text::line(&why)),
@@ -598,6 +766,15 @@ impl ForgeState {
             }
         }
         let covered = |own: &str, is_list: bool| keys.iter().any(|k| affects(k, own, is_list));
+        // the checks of commits are asked for again by the views that show them; the page of runs of a repository that was changed is asked for again here (FRG-232)
+        self.book.changed(account, |own| covered(own, false));
+        let repos: Vec<String> = self.ci.keys().filter(|k| k.0 == account && covered(&ForgeRef::new(account, &k.1, ItemKind::Run).list_key(), true)).map(|k| k.1.clone()).collect();
+        for repo in repos {
+            let cmd = ForgeCommand::Runs { account: account.into(), repo };
+            self.failed.remove(&req_id(&cmd));
+            self.asked.remove(&req_id(&cmd));
+            self.ask(cmd);
+        }
         let lists: Vec<ListKey> = self.lists.keys().filter(|k| k.r.account == account && covered(&k.r.list_key(), true)).cloned().collect();
         for k in lists {
             if self.ui.get(&k.r).is_some_and(|u| u.filter == k.filter && u.page() == k.page) {
@@ -624,7 +801,13 @@ impl ForgeState {
             Failed::Runs { account, repo } => {
                 // (a repository whose runs cannot be read has no marker: it is not asked again and again)
                 self.ci.entry((account.clone(), repo.clone())).or_default();
+                self.book.runs_failed(&account, &repo);
                 ForgeCommand::Runs { account, repo }
+            }
+            Failed::Checks { account, repo, sha } => {
+                let key = ShaKey::new(&account, &repo, &sha);
+                self.book.failed(&key);
+                key.command()
             }
             Failed::Comments(key) => {
                 if let Some(d) = self.details.get_mut(&key) {
@@ -636,6 +819,7 @@ impl ForgeState {
         };
         let id = req_id(&cmd);
         self.asked.remove(&id);
+        self.polls.failed(&id, crate::scheduler::now());
         self.failed.insert(id.clone(), why);
         if let ForgeCommand::Repos { account, .. } = &cmd {
             if self.repos_dirty.contains(account) {

@@ -15,11 +15,15 @@
 //!   the outcomes. `drafts`: the file of unsent texts. `secret`: the warning for text that looks like a token.
 //! - `index`: the typed, immutable snapshot of the index of the add-on (FRG-212); `search`: `g:` offline and the state machine of the server search (FRG-202); `completion`: the
 //!   rows of `[[g ` and the Markdown link a pick writes (FRG-204); `chip`: the chips of forge addresses in notes (FRG-206).
+//! - `ci`: what the window knows of CI by commit, the rows that are asked for their checks one at a time, and the 10 s clock of what is going on (FRG-230, FRG-232, FRG-235, FRG-236).
 //! - `fake`: the made-up source.
 
 pub mod chip;
 #[cfg(test)]
 mod chip_tests;
+pub mod ci;
+#[cfg(test)]
+mod ci_tests;
 pub mod completion;
 #[cfg(test)]
 mod completion_tests;
@@ -62,6 +66,7 @@ mod text_tests;
 pub mod view;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// The id of the forge add-on.
 pub const ADDON: &str = "forge";
@@ -187,7 +192,7 @@ pub struct Label {
 }
 
 /// One row of a list: an issue, a pull request, a commit or a CI run.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Item {
     /// The number of an issue or a pull request, the sha of a commit, the id of a run.
     pub id: String,
@@ -203,6 +208,10 @@ pub struct Item {
     pub url: String,
     /// The branch a pull request comes from, or the branch a run was on.
     pub head: String,
+    /// The commit of the row whose CI is asked for (FRG-230): a pull request's head, a run's commit; empty when the forge gave none (a commit is its own `id`).
+    pub sha: String,
+    /// How long a run took, in seconds: none while it is going on or when the forge does not say.
+    pub duration_s: Option<u64>,
 }
 
 /// One CI check or job with the address of its run.
@@ -338,6 +347,12 @@ pub enum ForgeCommand {
         account: String,
         repo: String,
     },
+    /// The checks of a commit (a pull request's head, a commit of a list): its CI state and one entry for each check (FRG-236).
+    Checks {
+        account: String,
+        repo: String,
+        sha: String,
+    },
     /// The keys on screen (EXT-304): what the helper prefetches and keeps fresh. Empty: nothing is shown.
     View {
         visible: Vec<String>,
@@ -361,6 +376,8 @@ pub enum ForgeCommand {
     Follow {
         key: ItemKey,
         update: bool,
+        /// The folder of the vault the click was made in: the note goes there or nowhere (EXT-324). None for an update.
+        vault: Option<PathBuf>,
     },
 }
 
@@ -397,6 +414,14 @@ pub enum ForgeUpdate {
         account: String,
         repo: String,
         items: Vec<Item>,
+    },
+    /// The checks of a commit and its state as a whole.
+    Checks {
+        account: String,
+        repo: String,
+        sha: String,
+        state: Ci,
+        checks: Vec<Check>,
     },
     /// The helper refreshed what it holds under these keys: what is shown of them is asked for again.
     Changed {
@@ -547,6 +572,7 @@ pub enum Failed {
     Item(ItemKey),
     Comments(ItemKey),
     Runs { account: String, repo: String },
+    Checks { account: String, repo: String, sha: String },
 }
 
 /// A connection to the forge accounts. Both methods return at once (FRG-130): the window calls them on its drawing thread. The real source hands the command to

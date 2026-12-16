@@ -17,7 +17,7 @@ use crate::write::{refused, result_of};
 use serde_json::json;
 use shale_source_protocol::{
     forge_key, ForgeActLookupAnswer, ForgeActResult, ForgeAction, ForgeChanged, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemAnswer, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams,
-    ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
+    ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, FORGE_CHANGED,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -218,6 +218,7 @@ impl Engine {
             Req::Detail(p) => got(backend.detail(&cx, p, etag)?, |d| (Payload::Detail(Box::new(d)), vec![])),
             Req::Comments(p) => got(backend.comments(&cx, p, etag)?, |c| (Payload::Comments(c), vec![])),
             Req::Runs(p) => got(backend.runs(&cx, p, etag)?, |r| (Payload::Runs(r), vec![])),
+            Req::Run(p) => got(backend.run(&cx, p, etag)?, |r| (Payload::Run(r), vec![])),
             Req::Statuses(p) => got(backend.statuses(&cx, p, etag)?, |s| (Payload::Statuses(s), vec![])),
             Req::Search(p) => got(backend.search(&cx, p, etag)?, |l| (Payload::Search(l.answer), l.details)),
             Req::Counts(p) => Some(Got { payload: Payload::Counts(backend.counts(&cx, &p.repo)?), etag: None, seeds: vec![] }),
@@ -242,7 +243,8 @@ impl Engine {
             cache.put_since(&key, entry, seen);
         }
         let payload = got.payload.clone();
-        cache.put_since(&req.key(), Entry::new(got.payload, got.etag, now, req.ttl_ms(), req.public_key()), seen);
+        let ttl = req.ttl_for(&got.payload);
+        cache.put_since(&req.key(), Entry::new(got.payload, got.etag, now, ttl, req.public_key()), seen);
         (Served { payload, stale: false, fetched_ms: now }, current)
     }
 
@@ -404,6 +406,12 @@ impl Engine {
     pub fn runs(self: &Arc<Self>, net: &Arc<dyn Net>, p: ForgeRunsParams) -> Result<ForgeRunsAnswer, ForgeError> {
         let served = self.serve(net, &Req::Runs(p))?;
         Engine::stamped(served, |p| if let Payload::Runs(a) = p { Some(a) } else { None }, |a, stale, at| (a.stale, a.fetched_at) = (stale, at))
+    }
+
+    /// One run with its jobs (#1337): its time to live is the run's own ([`Req::ttl_for`]), so a run that is going on is asked again after 8 s.
+    pub fn run(self: &Arc<Self>, net: &Arc<dyn Net>, p: ForgeRunParams) -> Result<ForgeRunAnswer, ForgeError> {
+        let served = self.serve(net, &Req::Run(p))?;
+        Engine::stamped(served, |p| if let Payload::Run(a) = p { Some(a) } else { None }, |a, stale, at| (a.stale, a.fetched_at) = (stale, at))
     }
 
     pub fn statuses(self: &Arc<Self>, net: &Arc<dyn Net>, p: ForgeStatusesParams) -> Result<ForgeStatusesAnswer, ForgeError> {

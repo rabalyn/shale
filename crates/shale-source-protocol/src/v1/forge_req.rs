@@ -19,6 +19,8 @@ pub const FORGE_ITEM: &str = "forge/item";
 pub const FORGE_COMMENTS: &str = "forge/comments";
 /// Host to add-on: CI runs ([`ForgeRunsParams`], answered with [`ForgeRunsAnswer`]).
 pub const FORGE_RUNS: &str = "forge/runs";
+/// Host to add-on: one CI run with its jobs ([`ForgeRunParams`], answered with [`ForgeRunAnswer`]; #1337).
+pub const FORGE_RUN: &str = "forge/run";
 /// Host to add-on: the CI statuses of a commit ([`ForgeStatusesParams`], answered with [`ForgeStatusesAnswer`]).
 pub const FORGE_STATUSES: &str = "forge/statuses";
 /// Host to add-on: a search on the forge's server ([`ForgeSearchParams`], answered with [`ForgeListAnswer`]).
@@ -34,7 +36,7 @@ pub const FORGE_ACT_LOOKUP: &str = "forge/act_lookup";
 pub const FORGE_CHANGED: &str = "forge/changed";
 
 /// The requests of the forge, host to add-on. Their own list: [`methods::ALL`](super::methods::ALL) is frozen. `forge/changed` is a notification and is not in it.
-pub const FORGE_METHODS: [&str; 10] = [FORGE_REPOS, FORGE_LIST, FORGE_ITEM, FORGE_COMMENTS, FORGE_RUNS, FORGE_STATUSES, FORGE_SEARCH, FORGE_VIEW, FORGE_ACT, FORGE_ACT_LOOKUP];
+pub const FORGE_METHODS: [&str; 11] = [FORGE_REPOS, FORGE_LIST, FORGE_ITEM, FORGE_COMMENTS, FORGE_RUNS, FORGE_RUN, FORGE_STATUSES, FORGE_SEARCH, FORGE_VIEW, FORGE_ACT, FORGE_ACT_LOOKUP];
 
 /// The most keys of one `forge/view` or one `forge/changed`.
 pub const MAX_FORGE_KEYS: usize = 1000;
@@ -247,6 +249,24 @@ pub struct ForgeRunsAnswer {
     pub runs: Vec<ForgeRun>,
     #[serde(default)]
     pub next_page: Option<u32>,
+    #[serde(default)]
+    pub stale: bool,
+    #[serde(default)]
+    pub fetched_at: String,
+}
+
+/// The params of `forge/run`: one run of a repository by its id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeRunParams {
+    pub account: String,
+    pub repo: String,
+    pub id: String,
+}
+
+/// The answer of `forge/run`: the run with its jobs (the latest attempt of each).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeRunAnswer {
+    pub run: ForgeRun,
     #[serde(default)]
     pub stale: bool,
     #[serde(default)]
@@ -609,6 +629,21 @@ impl Validate for ForgeRunsAnswer {
     fn validate(&self) -> Result<(), ValidationError> {
         check_list("forge.runs", &self.runs, ForgeRun::check)?;
         check_forge_time("forge.runs.fetched_at", &self.fetched_at)
+    }
+}
+
+impl Validate for ForgeRunParams {
+    fn validate(&self) -> Result<(), ValidationError> {
+        check_id("forge.run.account", &self.account)?;
+        check_forge_repo("forge.run.repo", &self.repo)?;
+        check_id("forge.run.id", &self.id)
+    }
+}
+
+impl Validate for ForgeRunAnswer {
+    fn validate(&self) -> Result<(), ValidationError> {
+        self.run.check()?;
+        check_forge_time("forge.run.fetched_at", &self.fetched_at)
     }
 }
 

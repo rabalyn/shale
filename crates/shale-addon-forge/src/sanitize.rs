@@ -35,6 +35,16 @@ pub fn url(text: &str) -> String {
     }
 }
 
+/// A commit id: 7 to 64 hex digits (lower case), else empty. A forge's own text is never put into an address or a key unless it is this.
+pub fn sha(text: &str) -> String {
+    let t = text.trim();
+    if (7..=64).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        t.to_ascii_lowercase()
+    } else {
+        String::new()
+    }
+}
+
 /// A label colour: six hex digits, else empty.
 pub fn colour(text: &str) -> String {
     let t = text.trim().trim_start_matches('#');

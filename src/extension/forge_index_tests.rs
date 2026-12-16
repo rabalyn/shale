@@ -31,6 +31,7 @@ fn forge_item(id: &str, kind: ForgeItemKind, title: &str, url: &str) -> ForgeIte
         draft: false,
         head: None,
         base: None,
+        head_sha: None,
     }
 }
 

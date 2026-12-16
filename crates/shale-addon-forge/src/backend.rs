@@ -14,8 +14,8 @@ use crate::net::Net;
 use crate::write::{Fail, Wrote};
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer, ForgeRunsParams,
-    ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer,
+    ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 use std::sync::Arc;
 
@@ -64,6 +64,9 @@ pub trait Backend: Send + Sync {
     fn detail(&self, cx: &Cx, params: &ForgeItemParams, etag: Option<&str>) -> Result<Fetch<ForgeItemDetail>, ForgeError>;
     fn comments(&self, cx: &Cx, params: &ForgeCommentsParams, etag: Option<&str>) -> Result<Fetch<ForgeCommentsAnswer>, ForgeError>;
     fn runs(&self, cx: &Cx, params: &ForgeRunsParams, etag: Option<&str>) -> Result<Fetch<ForgeRunsAnswer>, ForgeError>;
+    /// One run with its jobs, the latest attempt of each (#1337, FRG-231): the run, then the jobs of it. A forge that has no jobs to give (a 403 or a 404 of the jobs address) gives the run
+    /// without them, and never an error of the view.
+    fn run(&self, cx: &Cx, params: &ForgeRunParams, etag: Option<&str>) -> Result<Fetch<ForgeRunAnswer>, ForgeError>;
     fn statuses(&self, cx: &Cx, params: &ForgeStatusesParams, etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError>;
     fn search(&self, cx: &Cx, params: &ForgeSearchParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError>;
     /// The open issues and pull requests of one repository the list of repositories did not give (#1417): GitHub and GitLab do not count pull requests in their

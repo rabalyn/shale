@@ -17,8 +17,8 @@ use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
+    ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 use std::collections::HashMap;
 
@@ -174,24 +174,6 @@ impl Gitlab {
         })
     }
 
-    /// A pipeline with its jobs (the detail of a run).
-    fn run_detail(&self, cx: &Cx, p: &ForgeItemParams, etag: Option<&str>) -> Result<Fetch<ForgeItemDetail>, ForgeError> {
-        let repo = project(&p.repo);
-        let id = number_id(&p.id)?;
-        let reply = cx.get(&format!("/projects/{repo}/pipelines/{id}"), etag)?;
-        if reply.not_modified() {
-            return Ok(Fetch::NotModified);
-        }
-        let run = map::run(&reply.json()?).map_err(ForgeError::Parse)?;
-        let jobs = match cx.get(&format!("/projects/{repo}/pipelines/{id}/jobs?per_page=100"), None) {
-            Ok(r) => array(&r)?.iter().filter_map(map::job).take(shale_source_protocol::MAX_FORGE_JOBS).collect::<Vec<_>>(),
-            Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => vec![],
-            Err(e) => return Err(e),
-        };
-        let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
-        Ok(Fetch::Fresh { value: map::run_detail(ctx, &run, &jobs), etag: reply.etag() })
-    }
-
     /// The project of a search result, by its id (one request for each project of a page).
     fn project_path(&self, cx: &Cx, id: u64, known: &mut HashMap<u64, Option<String>>) -> Result<Option<String>, ForgeError> {
         if let Some(path) = known.get(&id) {
@@ -281,7 +263,7 @@ impl Backend for Gitlab {
                 (format!("/projects/{repo}/{seg}/{}", number_id(&p.id)?), Some(seg))
             }
             ForgeItemKind::Commit => (format!("/projects/{repo}/repository/commits/{}?stats=true", sha_id(&p.id)?), None),
-            ForgeItemKind::Run => return self.run_detail(cx, p, etag),
+            ForgeItemKind::Run => return Err(ForgeError::NotBuilt("Opening a single CI run is asked with its own request, forge/run.".into())),
             ForgeItemKind::Unknown => return Err(ForgeError::Setup("an item of a kind this add-on does not know".into())),
         };
         let reply = cx.get(&target, etag)?;
@@ -337,6 +319,20 @@ impl Backend for Gitlab {
             let runs = list.iter().filter_map(|r| map::run(r).ok()).collect();
             Ok(ForgeRunsAnswer { runs, next_page: next_of(&reply, p.page, 30, list.len()), stale: false, fetched_at: String::new() })
         })
+    }
+
+    /// One pipeline, then its jobs (`/pipelines/{id}/jobs`; GitLab leaves the retried attempts of a job out, so these are the latest). A token that may not read the jobs gives the
+    /// pipeline without them. It is asked without an `ETag`: its jobs move while the pipeline itself still says it is running.
+    fn run(&self, cx: &Cx, p: &ForgeRunParams, _etag: Option<&str>) -> Result<Fetch<ForgeRunAnswer>, ForgeError> {
+        let repo = project(&p.repo);
+        let id = number_id(&p.id)?;
+        let mut run = map::run(&cx.get(&format!("/projects/{repo}/pipelines/{id}"), None)?.json()?).map_err(ForgeError::Parse)?;
+        match cx.get(&format!("/projects/{repo}/pipelines/{id}/jobs?per_page=100"), None) {
+            Ok(reply) => run.jobs = array(&reply)?.iter().filter_map(map::job).take(shale_source_protocol::MAX_FORGE_JOBS).collect(),
+            Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
+            Err(e) => return Err(e),
+        }
+        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, stale: false, fetched_at: String::new() }, etag: None })
     }
 
     fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {

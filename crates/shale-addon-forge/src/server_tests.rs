@@ -238,3 +238,25 @@ fn ext_252_the_forge_helper_conforms_to_the_protocol() {
     };
     assert_conforms(&subject);
 }
+
+// spec: EXT-320, FRG-231
+#[test]
+fn ext_320_forge_run_answers_one_run_with_its_jobs_and_a_bad_id_is_an_error_in_words() {
+    let mut w = wire();
+    w.open();
+    // not recorded: a single run and its jobs are built from the documented field names
+    let run = json!({"id": 77, "name": "ci", "head_branch": "main", "head_sha": "abcdef0123456789", "event": "push", "status": "in_progress", "run_started_at": "2026-12-14T10:00:00Z"});
+    let jobs = json!({"jobs": [{"name": "build", "status": "in_progress", "html_url": "https://github.com/labowner/forge-lab/actions/runs/77/job/1"}]});
+    w.fake.server(|s| {
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/77"), run.to_string());
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/77/jobs"), jobs.to_string());
+    });
+    let answer: shale_source_protocol::ForgeRunAnswer = serde_json::from_value(w.call("forge/run", json!({"account": "gh", "repo": REPO, "id": "77"})).unwrap()).unwrap();
+    answer.validate().unwrap();
+    assert_eq!((answer.run.sha.as_str(), answer.run.jobs.len(), answer.stale), ("abcdef0123456789", 1, false));
+    let bad = w.call("forge/run", json!({"account": "gh", "repo": REPO, "id": "7/../x"})).unwrap_err();
+    assert!(!bad.message.is_empty(), "{bad:?}");
+    let missing = w.call("forge/run", json!({"account": "gh", "repo": REPO})).unwrap_err();
+    assert_eq!(missing.code, INVALID_PARAMS);
+    w.finish();
+}

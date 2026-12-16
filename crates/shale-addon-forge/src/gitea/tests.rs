@@ -583,3 +583,77 @@ fn frg_166_the_hostile_items_pass_through_whole_and_inert_on_every_forge() {
     assert_eq!(page.details[0].body_markdown, "body");
     assert!(validator(&[json!({"updated_at": "yesterday"})], 30).is_none(), "a time that is none gives no validator");
 }
+
+fn run_of(b: &Bench, id: &str) -> shale_source_protocol::ForgeRun {
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: id.into() };
+    match Gitea.run(&b.cx(), &p, None).unwrap() {
+        Fetch::Fresh { value, .. } => {
+            value.validate().unwrap();
+            value.run
+        }
+        Fetch::NotModified => panic!("a 304 without an ETag"),
+    }
+}
+
+// spec: FRG-231, FRG-169
+#[test]
+fn frg_231_forgejo_17_and_gitea_give_the_jobs_of_a_run_by_their_own_words_and_the_latest_attempt_counts() {
+    // not recorded: a single run and its jobs are built from the documented field names (Forgejo 17 answers an array of ActionRunJob with `attempt` and no `conclusion`,
+    // Gitea 1.27 an object with `jobs` and `run_attempt`, `status` and `conclusion`)
+    let b = bench(Flavour::Forgejo17);
+    let run = json!({"id": 11, "title": "ci run", "workflow_id": "ci.yml", "commit_sha": HEAD_SHA, "event": "push", "prettyref": "main", "status": "success",
+        "started": "2026-12-14T10:00:00Z", "stopped": "2026-12-14T10:02:00Z", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/11")});
+    let jobs = json!([
+        {"id": 1, "run_id": 11, "name": "build", "status": "failure", "attempt": 1, "html_url": "/labowner/forge-lab/actions/runs/11/jobs/0"},
+        {"id": 3, "run_id": 11, "name": "build", "status": "success", "attempt": 2, "html_url": "/labowner/forge-lab/actions/runs/11/jobs/1"},
+        {"id": 2, "run_id": 11, "name": "test", "status": "running", "attempt": 1, "html_url": "//evil.example/x"}
+    ]);
+    b.fake.server(|s| {
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/11"), run.to_string());
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/11/jobs"), jobs.to_string());
+    });
+    let r = run_of(&b, "11");
+    assert_eq!((r.status, r.duration_s, r.sha.as_str(), r.branch.as_str()), (ForgeCiState::Success, Some(120), HEAD_SHA, "main"));
+    let seen: Vec<(&str, ForgeCiState, &str)> = r.jobs.iter().map(|j| (j.name.as_str(), j.ci, j.url.as_str())).collect();
+    assert_eq!(seen, [("build", ForgeCiState::Success, format!("{SITE}/labowner/forge-lab/actions/runs/11/jobs/1").as_str()), ("test", ForgeCiState::Running, "")]);
+    assert_eq!(b.fake.requests(), [format!("GET /repos/{REPO}/actions/runs/11"), format!("GET /repos/{REPO}/actions/runs/11/jobs")]);
+    // Gitea 1.27
+    let g = bench(Flavour::Gitea127);
+    let run = json!({"id": 11, "display_title": "ci run", "head_sha": HEAD_SHA, "path": "ci.yml@refs/heads/main", "event": "push", "status": "completed", "conclusion": "failure",
+        "started_at": "2026-12-14T10:00:00Z", "completed_at": "2026-12-14T10:00:45Z", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/11")});
+    let jobs = json!({"total_count": 2, "jobs": [
+        {"name": "build", "status": "completed", "conclusion": "success", "run_attempt": 1, "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/11/jobs/0")},
+        {"name": "test", "status": "completed", "conclusion": "failure", "run_attempt": 1}
+    ]});
+    g.fake.server(|s| {
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/11"), run.to_string());
+        s.overrides.insert(format!("/repos/{REPO}/actions/runs/11/jobs"), jobs.to_string());
+    });
+    let r = run_of(&g, "11");
+    assert_eq!((r.status, r.duration_s, r.jobs.iter().map(|j| (j.name.as_str(), j.ci)).collect::<Vec<_>>()), (ForgeCiState::Failure, Some(45), vec![("build", ForgeCiState::Success), ("test", ForgeCiState::Failure)]));
+}
+
+// spec: FRG-231, FRG-021
+#[test]
+fn frg_231_forgejo_15_has_no_jobs_address_so_the_jobs_are_the_statuses_of_the_commit_and_a_run_without_a_sha_has_none() {
+    let b = bench(Flavour::Forgejo15);
+    let run = json!({"id": 11, "title": "ci run", "workflow_id": "ci.yml", "commit_sha": HEAD_SHA, "event": "push", "prettyref": "main", "status": "running",
+        "started": "2026-12-14T10:00:00Z", "stopped": "1970-01-01T00:00:00Z", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/11")});
+    b.fake.server(|s| s.overrides.insert(format!("/repos/{REPO}/actions/runs/11"), run.to_string()));
+    let r = run_of(&b, "11");
+    assert_eq!((r.status, r.duration_s), (ForgeCiState::Running, None), "a run that is going on has no duration");
+    assert!(!r.jobs.is_empty() && r.jobs.len() <= shale_source_protocol::MAX_FORGE_JOBS, "the recorded statuses of the commit stand for the jobs");
+    assert!(r.jobs.iter().all(|j| !j.name.is_empty()));
+    let requests = b.fake.requests();
+    assert!(requests[1].ends_with("/actions/runs/11/jobs") && requests[2].contains(&format!("/commits/{HEAD_SHA}/status")), "{requests:?}");
+    // no sha: no jobs, and a 404 of the jobs address is never an error of the view
+    let bare = bench(Flavour::Forgejo15);
+    let run = json!({"id": 12, "title": "no sha", "event": "push", "status": "waiting", "html_url": format!("{SITE}/labowner/forge-lab/actions/runs/12")});
+    bare.fake.server(|s| s.overrides.insert(format!("/repos/{REPO}/actions/runs/12"), run.to_string()));
+    assert!(run_of(&bare, "12").jobs.is_empty());
+    // a malformed id is refused before a request
+    let before = bare.fake.count();
+    let p = shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "1/../2".into() };
+    assert!(matches!(Gitea.run(&bare.cx(), &p, None), Err(ForgeError::Setup(_))));
+    assert_eq!(bare.fake.count(), before);
+}

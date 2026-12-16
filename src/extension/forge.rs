@@ -1,6 +1,6 @@
 //! The seam between the window's forge views and the forge add-on (FRG-130, EXT-300 to EXT-304, ADR-0081; the Matrix pattern of ADR-0072): [`ProtocolForgeSource`]
 //! is the [`ForgeSource`] of the window, which turns its [`ForgeCommand`]s into the requests of the protocol feature `forge` (`forge/repos`, `forge/list`,
-//! `forge/item`, `forge/comments`, `forge/runs`, `forge/view`) and maps the answers onto the plain types of `src/forge/`. **Neither ever waits**: a command
+//! `forge/item`, `forge/comments`, `forge/runs`, `forge/run`, `forge/statuses`, `forge/view`) and maps the answers onto the plain types of `src/forge/`. **Neither ever waits**: a command
 //! becomes a request whose answer is looked at, with no wait, at the next `poll`; a helper that is not running yet is started by the link and the request waits
 //! in its queue; one that stopped makes the requests in flight failures with words. The notification `forge/changed` waits in [`push_changed`] until the next
 //! `poll`, which hands it to the views as [`ForgeUpdate::Changed`] (they ask again for what they show, EXT-304).
@@ -10,6 +10,7 @@
 use super::chat::link::{link_for, AddonLink};
 use super::chat::ChatLink;
 use super::host::{Pending, Status};
+use super::services::clicks::{Clicks, Ticket};
 use crate::forge::{self, ActOutcome, Ci, Comment, Detail, Done, Failed, ForgeCommand, ForgeSource, ForgeUpdate, Item, ItemKey, ItemKind, ItemState, Label, ListKey, Lookup, Reaction, Repo, StateFilter, Waker, ADDON, PER_PAGE};
 use crate::i18n::{tr, tr_args};
 use serde::de::DeserializeOwned;
@@ -18,18 +19,17 @@ use shale_source_protocol::framing::RpcError;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
     feature, ForgeActAnswer, ForgeActLookupAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeAction, ForgeChanged, ForgeCiState, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemAnswer, ForgeItemKind,
-    ForgeItemParams, ForgeItemState, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReaction, ForgeReposAnswer, ForgeReposParams, ForgeRun, ForgeRunsAnswer, ForgeRunsParams, ForgeStateFilter, ForgeTarget,
-    ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUNS, FORGE_VIEW,
+    ForgeItemParams, ForgeItemState, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeOpenState, ForgeReaction, ForgeReposAnswer, ForgeReposParams, ForgeRun, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams,
+    ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams, ForgeTarget, ForgeViewParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW,
 };
 use shale_source_protocol::{methods, AccountRecord, InvokeParams};
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 /// The most `forge/changed` notifications that wait for the window; more are dropped (the views ask again anyway).
 const MAX_CHANGED: usize = 1000;
-/// The most runs of a repository the source keeps to answer the detail of one.
-const MAX_RUNS_KEPT: usize = 400;
 
 /// What the source needs of its add-on: requests, how it is doing, and the accounts the window made. The real one is the add-on's link (the one of the Matrix
 /// add-on, over the same host machinery); a test has its own.
@@ -88,6 +88,16 @@ pub fn features(id: &str) -> Vec<&'static str> {
     }
 }
 
+fn clicks_cell() -> &'static Arc<Clicks> {
+    static CLICKS: OnceLock<Arc<Clicks>> = OnceLock::new();
+    CLICKS.get_or_init(Default::default)
+}
+
+/// The clicks of Follow that are on their way, for the services of add-on `id`: only the forge add-on's notes come from a click (FRG-203, EXT-324).
+pub fn clicks_for(id: &str) -> Option<Arc<Clicks>> {
+    (id == ADDON).then(|| Arc::clone(clicks_cell()))
+}
+
 /// Where the `forge/changed` notifications wait for the source of the window.
 pub type Inbox = Arc<Mutex<Vec<ForgeChanged>>>;
 
@@ -112,7 +122,7 @@ fn put(inbox: &Inbox, c: ForgeChanged) {
 pub fn start(wake: Waker) -> Box<dyn ForgeSource> {
     let link = link_for(ADDON);
     link.set_waker(wake);
-    Box::new(ProtocolForgeSource::new(link, Arc::clone(changed_inbox()), Arc::clone(records_cell())))
+    Box::new(ProtocolForgeSource::new(link, Arc::clone(changed_inbox()), Arc::clone(records_cell())).with_clicks(Arc::clone(clicks_cell())))
 }
 
 /// The accounts the window shows are told to the link: the add-on is started for them and the host takes its messages about them.
@@ -134,6 +144,12 @@ enum What {
         account: String,
         repo: String,
     },
+    /// The checks of a commit (FRG-236).
+    Checks {
+        account: String,
+        repo: String,
+        sha: String,
+    },
     /// A write (FRG-183): press number `send`. `generation` is the start of the helper it was sent to when that was running, none when the request waited for the helper to start.
     Act {
         send: u64,
@@ -147,6 +163,8 @@ enum What {
     Follow {
         key: ItemKey,
         update: bool,
+        /// The click and its vault, while the request is on its way (EXT-324); none for an update.
+        ticket: Option<Ticket>,
     },
     /// The keys on screen: the answer is of no use.
     Quiet,
@@ -161,6 +179,7 @@ impl What {
             What::Item(k) => Some(format!("item|{k:?}")),
             What::Comments(k, page) => Some(format!("comments|{k:?}|{page}")),
             What::Runs { account, repo } => Some(format!("runs|{account}|{repo}")),
+            What::Checks { account, repo, sha } => Some(format!("checks|{account}|{repo}|{sha}")),
             What::Act { .. } | What::Lookup { .. } | What::Follow { .. } | What::Quiet => None,
         }
     }
@@ -181,8 +200,6 @@ pub struct ProtocolForgeSource {
     link: Arc<dyn ForgeLink>,
     flights: Vec<Flight>,
     out: Vec<ForgeUpdate>,
-    /// The runs that arrived, to answer the detail of one: a run has no request of its own.
-    runs: HashMap<(String, String, String), ForgeRun>,
     /// Whether the last status the views were told was "running".
     told: Option<bool>,
     inbox: Inbox,
@@ -195,6 +212,8 @@ pub struct ProtocolForgeSource {
     seq: u64,
     newest: HashMap<String, u64>,
     used: HashMap<String, u64>,
+    /// The clicks of Follow on their way, which the services of the add-on look at when a note is proposed (EXT-324).
+    clicks: Arc<Clicks>,
 }
 
 fn kind_out(kind: ItemKind) -> ForgeItemKind {
@@ -260,6 +279,8 @@ pub(super) fn item_in(i: &ForgeItem) -> Item {
         ci: ci_in(i.ci),
         url: i.url.clone(),
         head: i.head.clone().unwrap_or_default(),
+        sha: i.head_sha.clone().unwrap_or_default(),
+        duration_s: None,
     }
 }
 
@@ -277,7 +298,15 @@ fn run_item(r: &ForgeRun) -> Item {
         ci: ci_in(r.status),
         url: r.url.clone(),
         head: r.branch.clone(),
+        sha: r.sha.clone(),
+        duration_s: r.duration_s,
     }
+}
+
+/// The detail of a run: the run as a row, its start, and its jobs as the checks (FRG-231). The jobs' names are one-line text the window cleans again when it takes them in.
+fn run_detail_in(r: &ForgeRun) -> Detail {
+    let checks = r.jobs.iter().map(|j| forge::Check { name: j.name.clone(), ci: ci_in(j.ci), url: j.url.clone() }).collect();
+    Detail { item: run_item(r), body: String::new(), body_truncated: false, created: forge::parse_time(&r.started).unwrap_or(0), milestone: String::new(), message: String::new(), checks, reactions: Vec::new() }
 }
 
 fn comment_in(c: &shale_source_protocol::ForgeComment) -> Comment {
@@ -367,7 +396,13 @@ fn unreadable() -> String {
 
 impl ProtocolForgeSource {
     pub fn new(link: Arc<dyn ForgeLink>, inbox: Inbox, records: Records) -> ProtocolForgeSource {
-        ProtocolForgeSource { link, flights: Vec::new(), out: Vec::new(), runs: HashMap::new(), told: None, inbox, records, sent_records: HashMap::new(), generation: 0, seq: 0, newest: HashMap::new(), used: HashMap::new() }
+        ProtocolForgeSource { link, flights: Vec::new(), out: Vec::new(), told: None, inbox, records, sent_records: HashMap::new(), generation: 0, seq: 0, newest: HashMap::new(), used: HashMap::new(), clicks: Arc::default() }
+    }
+
+    /// The source with the clicks that the services of the add-on look at.
+    pub fn with_clicks(mut self, clicks: Arc<Clicks>) -> ProtocolForgeSource {
+        self.clicks = clicks;
+        self
     }
 
     /// Tells the helper the settings of `account` when it does not have these (the first time, after a change, after it started again): an `invoke` with the action
@@ -426,6 +461,7 @@ impl ProtocolForgeSource {
             What::Item(k) => Failed::Item(k),
             What::Comments(k, _) => Failed::Comments(k),
             What::Runs { account, repo } => Failed::Runs { account, repo },
+            What::Checks { account, repo, sha } => Failed::Checks { account, repo, sha },
             // a write that cannot be made is not known to be unsent (FRG-183): it is never "refused" here
             What::Act { send, .. } => {
                 self.out.push(ForgeUpdate::Acted { send, outcome: ActOutcome::Unsure(why) });
@@ -436,7 +472,7 @@ impl ProtocolForgeSource {
                 return;
             }
             // nothing was written to the forge, and a note is made only by the host's merge after the helper's proposal: the words say it did not work
-            What::Follow { key, update } => {
+            What::Follow { key, update, .. } => {
                 self.out.push(ForgeUpdate::Followed { key, update, result: Err(why) });
                 return;
             }
@@ -448,7 +484,7 @@ impl ProtocolForgeSource {
     /// Does what the window asked: one request, or an answer from what the source holds.
     fn handle(&mut self, cmd: ForgeCommand) {
         let account = match &cmd {
-            ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } => Some(account.clone()),
+            ForgeCommand::Repos { account, .. } | ForgeCommand::Runs { account, .. } | ForgeCommand::Checks { account, .. } => Some(account.clone()),
             ForgeCommand::List(k) => Some(k.r.account.clone()),
             ForgeCommand::Item(k) | ForgeCommand::Comments { key: k, .. } => Some(k.r.account.clone()),
             ForgeCommand::Act { account, .. } | ForgeCommand::ActLookup { account, .. } => Some(account.clone()),
@@ -461,14 +497,19 @@ impl ProtocolForgeSource {
         match cmd {
             ForgeCommand::Repos { account, page } => self.send(FORGE_REPOS, &ForgeReposParams { account: account.clone(), page }, What::Repos(account)),
             ForgeCommand::List(key) if key.r.kind == ItemKind::Run => {
-                let p = ForgeRunsParams { account: key.r.account.clone(), repo: key.r.repo.clone(), branch: None, page: key.page };
+                // (the filter box of a list of runs names a branch: Enter asks for the runs of it, FRG-231)
+                let branch = Some(key.filter.query.trim().to_string()).filter(|b| !b.is_empty());
+                let p = ForgeRunsParams { account: key.r.account.clone(), repo: key.r.repo.clone(), branch, page: key.page };
                 self.send(FORGE_RUNS, &p, What::List(key));
             }
             ForgeCommand::List(key) => {
                 let p = ForgeListParams { account: key.r.account.clone(), repo: key.r.repo.clone(), kind: kind_out(key.r.kind), filter: filter_out(&key.filter), page: key.page, per_page: PER_PAGE };
                 self.send(FORGE_LIST, &p, What::List(key));
             }
-            ForgeCommand::Item(key) if key.r.kind == ItemKind::Run => self.run_detail(key),
+            ForgeCommand::Item(key) if key.r.kind == ItemKind::Run => {
+                let p = ForgeRunParams { account: key.r.account.clone(), repo: key.r.repo.clone(), id: key.id.clone() };
+                self.send(FORGE_RUN, &p, What::Item(key));
+            }
             ForgeCommand::Item(key) => {
                 let p = ForgeItemParams { account: key.r.account.clone(), repo: key.r.repo.clone(), kind: kind_out(key.r.kind), id: key.id.clone() };
                 self.send(FORGE_ITEM, &p, What::Item(key));
@@ -481,23 +522,31 @@ impl ProtocolForgeSource {
                 let p = ForgeRunsParams { account: account.clone(), repo: repo.clone(), branch: None, page: 1 };
                 self.send(FORGE_RUNS, &p, What::Runs { account, repo });
             }
+            ForgeCommand::Checks { account, repo, sha } => {
+                let p = ForgeStatusesParams { account: account.clone(), repo: repo.clone(), sha: sha.clone() };
+                self.send(FORGE_STATUSES, &p, What::Checks { account, repo, sha });
+            }
             ForgeCommand::View { visible } => self.send(FORGE_VIEW, &ForgeViewParams { visible }, What::Quiet),
             ForgeCommand::Act { send, account, act } => self.act(send, account, &act),
             ForgeCommand::ActLookup { send, account, act, since } => self.lookup(send, account, &act, since),
-            ForgeCommand::Follow { key, update } => self.follow(key, update),
+            ForgeCommand::Follow { key, update, vault } => self.follow(key, update, vault.as_deref()),
         }
     }
 
     /// The note of an item: the helper's `invoke` action `follow` reads the item and proposes the note (FRG-203); the host's layout merge writes it. The params name the
-    /// item and say whether this is an update, which never makes a note.
-    fn follow(&mut self, key: ItemKey, update: bool) {
+    /// item and say whether this is an update, which never makes a note. A click is remembered with its `vault` before the request leaves, until it ends: the note is taken only there
+    /// (EXT-324).
+    fn follow(&mut self, key: ItemKey, update: bool, vault: Option<&Path>) {
+        let ticket = vault.filter(|_| !update).map(|root| self.clicks.begin(&key.r.account, &key.r.repo, &key.id, root));
         let params = InvokeParams { account: key.r.account.clone(), action: "follow".to_string(), items: vec![], params: serde_json::json!({"repo": key.r.repo, "kind": kind_out(key.r.kind), "id": key.id, "update": update}), record: None };
-        self.send(methods::INVOKE, &params, What::Follow { key, update });
+        self.send(methods::INVOKE, &params, What::Follow { key, update, ticket });
     }
 
-    /// The answer of the helper to a Follow: the name the note carries, or why it was not made.
-    fn follow_done(&mut self, key: ItemKey, update: bool, result: Result<Value, RpcError>) {
+    /// The answer of the helper to a Follow: the name the note carries, or why it was not made. That another vault was open by then is the host's to say, whatever the helper answered.
+    fn follow_done(&mut self, key: ItemKey, update: bool, ticket: Option<Ticket>, result: Result<Value, RpcError>) {
+        let elsewhere = ticket.is_some_and(|t| t.turned_away());
         let result = match result {
+            _ if elsewhere => Err(tr("forge-follow-other-vault")),
             Err(e) => Err(failure(&e)),
             Ok(value) => match value.get("forge_id").and_then(Value::as_str) {
                 Some(id) => Ok(id.to_string()),
@@ -543,20 +592,6 @@ impl ProtocolForgeSource {
         }
     }
 
-    /// The detail of a run is the run as it came in a list: its jobs are the checks.
-    fn run_detail(&mut self, key: ItemKey) {
-        let held = self.runs.get(&(key.r.account.clone(), key.r.repo.clone(), key.id.clone())).cloned();
-        match held {
-            Some(run) => {
-                let item = run_item(&run);
-                let checks = run.jobs.iter().map(|j| forge::Check { name: j.name.clone(), ci: ci_in(j.ci), url: j.url.clone() }).collect();
-                let detail = Detail { item, body: String::new(), body_truncated: false, created: forge::parse_time(&run.started).unwrap_or(0), milestone: String::new(), message: String::new(), checks, reactions: Vec::new() };
-                self.out.push(ForgeUpdate::Item { key, detail: Box::new(detail), comments: Vec::new(), next_page: None, stale: false, fetched: 0 });
-            }
-            None => self.out.push(ForgeUpdate::Failed { what: Failed::Item(key), why: "That run is not in the list any more. Refresh the list.".into() }),
-        }
-    }
-
     /// Tells the views when the helper cannot run (a crash loop, a refusal); a stopped one starts with the next request.
     fn watch(&mut self) {
         let running = !matches!(self.link.status(), Status::CrashLoop | Status::Refused(_));
@@ -581,7 +616,7 @@ impl ProtocolForgeSource {
         match what {
             What::Act { send, generation } => self.act_done(send, generation, result),
             What::Lookup { send } => self.lookup_done(send, result),
-            What::Follow { key, update } => self.follow_done(key, update, result),
+            What::Follow { key, update, ticket } => self.follow_done(key, update, ticket, result),
             what => {
                 if let Some(id) = what.ident() {
                     if self.used.get(&id).is_some_and(|u| seq < *u) || self.newest.get(&id).is_some_and(|n| seq < *n) {
@@ -640,6 +675,14 @@ impl ProtocolForgeSource {
                 stale: a.stale,
                 fetched: forge::parse_time(&a.fetched_at).unwrap_or(0),
             }),
+            What::Item(key) if key.r.kind == ItemKind::Run => answer_of::<ForgeRunAnswer>(value).map(|a| ForgeUpdate::Item {
+                key: key.clone(),
+                detail: Box::new(run_detail_in(&a.run)),
+                comments: Vec::new(),
+                next_page: None,
+                stale: a.stale,
+                fetched: forge::parse_time(&a.fetched_at).unwrap_or(0),
+            }),
             What::Item(key) => answer_of::<ForgeItemAnswer>(value).map(|a| ForgeUpdate::Item {
                 key: key.clone(),
                 detail: Box::new(detail_in(&a)),
@@ -649,9 +692,13 @@ impl ProtocolForgeSource {
                 fetched: forge::parse_time(&a.fetched_at).unwrap_or(0),
             }),
             What::Comments(key, _) => answer_of::<ForgeCommentsAnswer>(value).map(|a| ForgeUpdate::Comments { key: key.clone(), comments: a.comments.iter().map(comment_in).collect(), next_page: a.next_page }),
-            What::Runs { account, repo } => answer_of::<ForgeRunsAnswer>(value).map(|a| {
-                self.keep_runs(account, repo, &a.runs);
-                ForgeUpdate::Runs { account: account.clone(), repo: repo.clone(), items: a.runs.iter().map(run_item).collect() }
+            What::Runs { account, repo } => answer_of::<ForgeRunsAnswer>(value).map(|a| ForgeUpdate::Runs { account: account.clone(), repo: repo.clone(), items: a.runs.iter().map(run_item).collect() }),
+            What::Checks { account, repo, sha } => answer_of::<ForgeStatusesAnswer>(value).map(|a| ForgeUpdate::Checks {
+                account: account.clone(),
+                repo: repo.clone(),
+                sha: sha.clone(),
+                state: ci_in(a.state),
+                checks: a.statuses.iter().map(|s| forge::Check { name: s.context.clone(), ci: ci_in(s.ci), url: s.url.clone() }).collect(),
             }),
             What::Act { .. } | What::Lookup { .. } | What::Follow { .. } | What::Quiet => return,
         };
@@ -662,19 +709,9 @@ impl ProtocolForgeSource {
     }
 
     fn runs_list(&mut self, key: &ListKey, a: ForgeRunsAnswer) -> ForgeUpdate {
-        self.keep_runs(&key.r.account, &key.r.repo, &a.runs);
         let items: Vec<Item> = a.runs.iter().map(run_item).collect();
         let total = Some(items.len() as u64);
         ForgeUpdate::List { key: key.clone(), items, next_page: a.next_page, total, stale: a.stale, fetched: forge::parse_time(&a.fetched_at).unwrap_or(0) }
-    }
-
-    fn keep_runs(&mut self, account: &str, repo: &str, runs: &[ForgeRun]) {
-        for r in runs {
-            if self.runs.len() >= MAX_RUNS_KEPT {
-                self.runs.clear();
-            }
-            self.runs.insert((account.to_string(), repo.to_string(), r.id.clone()), r.clone());
-        }
     }
 }
 

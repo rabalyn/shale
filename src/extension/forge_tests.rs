@@ -6,7 +6,7 @@ use super::*;
 use crate::extension::check::{check, Checked, Incoming};
 use serde_json::json;
 use shale_source_protocol::framing::Message;
-use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_RUNS, FORGE_VIEW};
+use shale_source_protocol::{FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_CHANGED, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_RUN, FORGE_RUNS, FORGE_STATUSES, FORGE_VIEW};
 use std::collections::HashSet;
 
 fn rig() -> (Arc<RecordingLink>, ProtocolForgeSource) {
@@ -114,11 +114,16 @@ fn runs_answer() -> Value {
     }], "next_page": null, "fetched_at": "2026-12-10T10:00:00Z"})
 }
 
-// spec: FRG-137
+// spec: FRG-137, FRG-231
 #[test]
-fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_the_run_with_its_jobs() {
+fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_asked_with_forge_run_and_its_jobs_are_the_checks() {
     let (link, mut source) = rig();
     link.answer(FORGE_RUNS, runs_answer());
+    link.answer(
+        FORGE_RUN,
+        json!({"run": {"id": "9001", "name": "build", "branch": "main", "event": "push", "status": "failure", "started": "2026-12-10T09:00:00Z", "duration_s": 95, "sha": "abcdef0123",
+            "url": "https://x.test/runs/1", "jobs": [{"name": "compile", "ci": "success", "url": "https://x.test/j/1"}, {"name": "test", "ci": "failure"}]}, "stale": true, "fetched_at": "2026-12-10T10:00:00Z"}),
+    );
     source.command(ForgeCommand::List(ListKey { r: repo(ItemKind::Run), filter: forge::Filter::default(), page: 1 }));
     source.command(ForgeCommand::Runs { account: "a1".into(), repo: "o/n".into() });
     assert_eq!(link.sent(FORGE_RUNS).len(), 2);
@@ -127,14 +132,60 @@ fn frg_137_runs_are_listed_by_forge_runs_and_the_detail_of_a_run_is_the_run_with
     let ForgeUpdate::List { items, .. } = &got[0] else { panic!("{got:?}") };
     assert_eq!((items[0].id.as_str(), items[0].title.as_str(), items[0].ci, items[0].author.as_str(), items[0].head.as_str()), ("9001", "build", Ci::Failed, "push", "main"), "the event stands where the author does");
     assert!(matches!(&got[1], ForgeUpdate::Runs { items, .. } if items.len() == 1));
-    // the detail of a run needs no request: the run came in the list
+    // the detail of a run is asked for with its own request: the run, then its jobs
     source.command(ForgeCommand::Item(ItemKey { r: repo(ItemKind::Run), id: "9001".into() }));
-    assert!(link.sent(FORGE_ITEM).is_empty());
+    assert_eq!(link.sent(FORGE_RUN), [json!({"account": "a1", "repo": "o/n", "id": "9001"})]);
+    assert!(link.sent(FORGE_ITEM).is_empty(), "a run is not an item of forge/item");
     let got = polled(&mut source);
-    let ForgeUpdate::Item { detail, .. } = &got[0] else { panic!("{got:?}") };
+    let ForgeUpdate::Item { detail, stale, comments, .. } = &got[0] else { panic!("{got:?}") };
     assert_eq!(detail.checks.iter().map(|c| (c.name.as_str(), c.ci)).collect::<Vec<_>>(), [("compile", Ci::Passed), ("test", Ci::Failed)]);
+    assert_eq!((detail.item.id.as_str(), detail.item.ci, detail.item.duration_s, detail.item.sha.as_str(), *stale, comments.len()), ("9001", Ci::Failed, Some(95), "abcdef0123", true, 0));
+    // a run the forge does not have is a failure in words, and an unreadable answer a generic one
+    link.fail_with(FORGE_RUN, "The forge does not have this.");
     source.command(ForgeCommand::Item(ItemKey { r: repo(ItemKind::Run), id: "1".into() }));
-    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Item(_), .. }), "a run that is not held is a failure in words");
+    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Item(_), why } if why.contains("does not have")));
+}
+
+// spec: FRG-231
+#[test]
+fn frg_231_the_branch_typed_in_the_filter_box_of_a_list_of_runs_is_the_branch_asked_for() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_RUNS, runs_answer());
+    let filter = forge::Filter { query: "  feature/x ".into(), ..Default::default() };
+    source.command(ForgeCommand::List(ListKey { r: repo(ItemKind::Run), filter, page: 2 }));
+    assert_eq!(link.sent(FORGE_RUNS), [json!({"account": "a1", "repo": "o/n", "branch": "feature/x", "page": 2})]);
+}
+
+// spec: FRG-230
+#[test]
+fn frg_230_checks_are_asked_with_forge_statuses_and_come_back_as_a_state_with_a_check_each_and_a_pull_request_has_the_sha_of_its_head() {
+    let (link, mut source) = rig();
+    link.answer(FORGE_STATUSES, json!({"state": "failure", "statuses": [{"context": "lint", "ci": "failure", "url": "https://x.test/1"}, {"context": "build", "ci": "success"}], "fetched_at": "2026-12-10T10:00:00Z"}));
+    source.command(ForgeCommand::Checks { account: "a1".into(), repo: "o/n".into(), sha: "abcdef0".into() });
+    assert_eq!(link.sent(FORGE_STATUSES), [json!({"account": "a1", "repo": "o/n", "sha": "abcdef0"})]);
+    let got = polled(&mut source);
+    let [ForgeUpdate::Checks { account, repo, sha, state, checks }] = got.as_slice() else { panic!("{got:?}") };
+    assert_eq!((account.as_str(), repo.as_str(), sha.as_str(), *state), ("a1", "o/n", "abcdef0", Ci::Failed));
+    assert_eq!(checks.iter().map(|c| (c.name.as_str(), c.ci, c.url.as_str())).collect::<Vec<_>>(), [("lint", Ci::Failed, "https://x.test/1"), ("build", Ci::Passed, "")]);
+    // a failure is a failure of these checks, in words
+    link.fail_with(FORGE_STATUSES, "The forge does not have this.");
+    source.command(ForgeCommand::Checks { account: "a1".into(), repo: "o/n".into(), sha: "abcdef1".into() });
+    assert!(matches!(&polled(&mut source)[0], ForgeUpdate::Failed { what: Failed::Checks { sha, .. }, .. } if sha == "abcdef1"));
+    // a pull request carries the sha of its head, a run the sha of its commit
+    let mut pull = item_json("7");
+    pull["kind"] = json!("pull");
+    pull["head_sha"] = json!("0123456789abcdef");
+    link.answer(FORGE_LIST, json!({"items": [pull], "fetched_at": "2026-12-10T10:00:00Z"}));
+    source.command(ForgeCommand::List(list_key(1)));
+    let got = polled(&mut source);
+    let ForgeUpdate::List { items, .. } = &got[0] else { panic!("{got:?}") };
+    assert_eq!(items[0].sha, "0123456789abcdef");
+    assert_eq!(items[0].duration_s, None);
+    link.answer(FORGE_RUNS, json!({"runs": [{"id": "1", "name": "ci", "sha": "fedcba9876", "duration_s": 12}]}));
+    source.command(ForgeCommand::Runs { account: "a1".into(), repo: "o/n".into() });
+    let got = polled(&mut source);
+    let ForgeUpdate::Runs { items, .. } = &got[0] else { panic!("{got:?}") };
+    assert_eq!((items[0].sha.as_str(), items[0].duration_s), ("fedcba9876", Some(12)));
 }
 
 // spec: FRG-130
@@ -489,4 +540,62 @@ fn frg_192_the_failure_of_an_older_request_and_an_older_item_do_not_replace_what
     link.complete(3, Ok(detail(vec![])));
     link.complete(2, Ok(detail(vec![])));
     assert_eq!(polled(&mut source).len(), 2, "two different items, two answers");
+}
+
+// spec: EXT-324, FRG-203
+#[test]
+fn ext_324_a_click_of_follow_never_makes_its_note_in_a_vault_that_was_opened_before_the_forge_answered() {
+    use crate::extension::app::services::Services;
+    use crate::extension::net::NetService;
+    use crate::extension::services::propose::Grant;
+    use crate::extension::services::spool::Spool;
+    use crate::extension::services::ServiceHandler;
+    use crate::vault::Vault;
+    use shale_source_protocol::framing::{Id, Request};
+
+    let manifest: shale_source_protocol::Manifest = toml::from_str(include_str!("../../crates/shale-addon-forge/manifest.toml")).expect("the manifest of the forge add-on reads");
+    let (work, a, b) = (test_dir::TestDir::new("follow-spool"), test_dir::TestDir::new("follow-vault-a"), test_dir::TestDir::new("follow-vault-b"));
+    let services = Services::new(ADDON, Some(&manifest), Arc::new(NetService::new()), Arc::new(Spool::new(&work.join("spool")).unwrap()));
+    let link = Arc::new(RecordingLink::default());
+    let clicks = Arc::new(Clicks::default());
+    let mut source = ProtocolForgeSource::new(link.clone(), Arc::default(), Arc::default()).with_clicks(Arc::clone(&clicks));
+    services.set_clicks(clicks);
+    let (mut vault_a, mut vault_b) = (Vault::open(&a).unwrap(), Vault::open(&b).unwrap());
+    // both vaults let the add-on write: only the host's memory of the click keeps the note out of the second one
+    let grant = || Grant { folders: vec!["addons".into()] };
+    let key = |id: &str| ItemKey { r: repo(ItemKind::Issue), id: id.into() };
+    // what the helper sends when the forge has answered
+    let proposes = |id: &str| {
+        let text = |key: &str, value: &str| json!({"key": key, "value": {"type": "text", "value": value}});
+        let keys = json!([text("forge-account", "a1"), text("forge-id", &format!("o/n#{id}")), text("forge-title", "A title")]);
+        let section = json!({"id": "description", "heading": "Description", "block": ["id: description"], "body": {"kind": "markdown", "text": "Text"}});
+        let params = json!({"account": "a1", "id": format!("o/n#{id}"), "layout": {"keys": keys, "title": "A title", "sections": [section], "name": format!("n {id} A title"), "month": "2026-12"}});
+        let request = Request { id: Id::Number(1), method: methods::VAULT_PROPOSE.into(), params };
+        services.handle(&request, &HashSet::from(["a1".to_string()]), &[feature::VAULT_LAYOUT.to_string()])
+    };
+
+    // the click is made in the first vault, the second one is opened, then the note is ready
+    services.bind(Some(&a), "addons");
+    source.command(ForgeCommand::Follow { key: key("1"), update: false, vault: Some(vault_a.root.clone()) });
+    services.bind(Some(&b), "addons");
+    let refused = proposes("1").expect_err("the click was made in another vault");
+    link.complete(0, Err(refused));
+    let got = polled(&mut source);
+    assert!(matches!(got.as_slice(), [ForgeUpdate::Followed { update: false, result: Err(why), .. }] if *why == tr("forge-follow-other-vault")), "the person is told why: {got:?}");
+    assert!(services.apply(&mut vault_b, grant()).is_empty(), "no note in the vault of nobody's click");
+    assert!(!b.join("addons").exists(), "no file of it");
+
+    // the same click in the vault that is open makes the note there
+    source.command(ForgeCommand::Follow { key: key("1"), update: false, vault: Some(vault_b.root.clone()) });
+    proposes("1").expect("the click was made in this vault");
+    link.complete(1, Ok(json!({"forge_id": "o/n#1"})));
+    let got = polled(&mut source);
+    assert!(matches!(got.as_slice(), [ForgeUpdate::Followed { result: Ok(id), .. }] if id == "o/n#1"), "{got:?}");
+    assert_eq!(services.apply(&mut vault_b, grant()).len(), 1, "one note");
+    assert!(b.join("addons").exists());
+
+    // back in the first vault: the request of the click is over, and nothing is made without one
+    services.bind(Some(&a), "addons");
+    assert!(proposes("1").is_err(), "nobody asks for it any more");
+    assert!(services.apply(&mut vault_a, grant()).is_empty() && !a.join("addons").exists());
 }
