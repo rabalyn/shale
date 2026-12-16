@@ -1455,6 +1455,13 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   ![An outbox mail that was not sent](userguide/z_media/screenshots/outbox-failed.webp)
   ![An outbox mail that may have been sent](userguide/z_media/screenshots/outbox-unsure.webp)
 
+- **Drafts and mails that cannot be read** (#1516): a line above the Drafts and Outbox lists, in the warning colour, says
+  how many cannot be read, where their files (or the folder that cannot be read) are, and for the Outbox that
+  the mail may have been sent already (look in Sent first). It is there also when the list is otherwise empty, the
+  counts beside Drafts and Outbox include them, and it goes at the next refresh when the files are readable or gone. Nothing in it
+  deletes, moves, repairs or sends. An account that is not in the settings with only such entries is shown under
+  "Not in the settings", and removing an account counts them in its question.
+
 - **An account that is not in the settings** (edited out, damaged, rolled back, synced) keeps its drafts and
   outbox on disk. They are shown below the accounts as **Not in the settings: …** with the same Drafts and
   Outbox. A queued mail of that account is never sent by itself, whatever the time away: it is marked as not
