@@ -28,7 +28,8 @@ needs it, the address of the calendars. In the Calendars… dialog, **Add a CalD
 Settings → Add-ons (what you changed in the dialog is kept first, as with **Done**); when it is saved, open Calendars… again, choose
 the account, press **Find calendars** and tick the calendars to add. A calendar of an account has an **Account** button that opens
 the account's page: its address, user name and password are changed there once for all of its calendars, and the calendars are
-loaded again. Local calendars have no Account button.
+loaded again. Local calendars have no Account button. The form of the account has a button **Check the account**: it asks the server for its
+calendars with the login chosen in the form, also before the account is saved, and says how many it found or what is wrong (it tells you when no login is chosen).
 
 If you used CalDAV calendars before the add-on, they moved by themselves at the first start: each kept its name, colour, place and
 sync interval, and its events, reminders and saved views work as before. One that could not move yet (the keyring refused the
@@ -54,8 +55,10 @@ The add-on sends your password only to the server of the login. If that server s
   the **bottom edge** of an event in the week or day view to change its length (never under 15 minutes). A box shows where it
   will go; **Esc** while dragging cancels. For a repeating event Shale asks **Only this date** or **All repeats** (CAL-007).
   The change is saved to the calendar like an edit, also on a CalDAV server; if someone changed the event there
-  meanwhile, Shale tells you and changes nothing. An event of a read-only calendar does not move, and says why.
-  **Ctrl+Z** with the pointer over the calendar, or the **↶** button in the header, undoes the last moves.
+  meanwhile, Shale tells you and changes nothing; the same holds for a calendar file that another program or a sync changed since Shale
+  loaded it, for a move into a calendar that already has an event with the same ID and for a file with more events than Shale reads
+  (100,000): Shale refuses and the file stays as it is. An event of a read-only calendar does not move, and says why.
+  **Ctrl+Z** with the pointer over the calendar, or the **↶** button in the header, undoes the last moves. An undo is refused, and changes nothing, when someone else changed the event after your move.
   An event that lasts several days has an edge at the **top** of its first block too: drag it to change when the event starts,
   and the bottom edge of its last block to a later or earlier day. The Calendar pane of the sidebar moves events the same
   way: drag an event of its agenda onto a day of its small month (Ctrl+Z over the pane undoes it). The calendar has its own

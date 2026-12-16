@@ -11,6 +11,7 @@ use crate::palette::{self, Answer, Step};
 use crate::pdf::tex::catalogue::Package;
 use crate::templates::{self as tpl, Context, Flow, Mode, Newer, Pick, Stamp, Target, Template};
 use crate::theme;
+use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
 use shale_source_protocol::validate::Validate;
 use std::path::{Path, PathBuf};
@@ -141,7 +142,9 @@ pub(crate) fn newer_banner(ui: &mut Ui, n: &Newer) -> Option<Action> {
 
 /// The text on the clipboard, empty when it holds none (TPL-005).
 fn clipboard_text() -> String {
-    arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
+    // a NUL on the clipboard becomes U+FFFD: the text goes into a note (#1487)
+    let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+    crate::vault::replace_nul(&text).into_owned()
 }
 
 /// The source and the key of the palette flow that asks the questions of a template (PAL-010, TPL-004); it is no line of the list.
@@ -325,7 +328,7 @@ impl ShaleApp {
 
     /// The note of a template (TPL-008): in the folder it was chosen in, else the template's own `folder`, else the top of the vault;
     /// named as a new note is, with a number when the name is taken; the cursor where `{{cursor}}` was.
-    fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
+    pub(in crate::app) fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
         let folder = if folder.as_os_str().is_empty() { t.folder.as_deref().map(PathBuf::from).unwrap_or_default() } else { folder.to_path_buf() };
         // the one place a template makes a note: `note_create::create_path` with the text (PAL-024), so no after-create hook runs on it
         let Some(rel) = self.create_note_as(&folder, &made.file_name, false, Some(&made.text), !t.own_filename) else { return };
@@ -362,10 +365,15 @@ impl ShaleApp {
         let Some(_tree) = self.hold_sync_tree() else { return };
         self.flush_dirty();
         let rel = tpl::copy_rel(id);
+        // typing that could not be saved must not go away with the buffer (#1372, DATA-009): the copy stays where it is
+        if let Some(bad) = self.first_dirty_buffer(&rel).map(|k| rel_to_string(&k)) {
+            self.toast(format!("“{bad}” has changes that could not be saved, so the original is not restored over it"));
+            return;
+        }
         match source.restore(&root, id) {
             Ok(in_trash) => {
                 self.trashed.push(in_trash);
-                self.notes.retain(|k, _| *k != rel);
+                self.drop_buffers_below(&rel);
                 for t in self.all_tabs_mut() {
                     if t.view.path() == Some(rel.as_path()) {
                         t.view = t.back.pop().unwrap_or(View::Empty);
@@ -385,7 +393,7 @@ impl ShaleApp {
     /// The key of the shipped template that the note `rel` is the copy of: for "Restore original template" in the file list's menu of a note (TPL-023).
     pub(crate) fn template_copy_key(&self, rel: &Path) -> Option<String> {
         tpl::id_of(rel)?;
-        let text = crate::fsutil::read_to_string(self.vault.as_ref()?.abs(rel)).ok()?;
+        let (text, _) = crate::vault::read_note_file(&self.vault.as_ref()?.abs(rel)).ok()?;
         tpl::copy_of(&tpl::shipped(), rel, &text).map(|(key, _)| key)
     }
 

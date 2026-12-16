@@ -100,7 +100,7 @@ Turn mails, events and files into notes. Back to [[Start here]].
 
   ![[import-outside.webp]]
 
-- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. Your own edits in the note are lost with the replacement, so leave it unticked when you changed the note.
+- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. What the note or a file held before, when it differs from what the import writes, is first copied to the trash (`.trash/<date>/…` in the vault); when that copy cannot be made, that note or file is not replaced and the import says why. Your own edits are still gone from the note, so leave it unticked when you changed the note.
 - After an import of two or more items the window **Import summary** lists what was made: each new
   note with a line about it (an e-mail: sender and date; an event: time and place; other notes: their
   first line) and an **Open** button, the files saved in the media folder, and anything that went
@@ -243,6 +243,12 @@ when it is whole; if pandoc fails, nothing is written and the dialog shows pando
 takes more than two minutes or needs more than 2 GB of memory, which is where it is stopped). The note is exported as
 the window has it, typing you have not saved yet included.
 
+Export to Word needs pandoc 3.0 or newer (January 2023); with an older one it stops and says so, and nothing is written. The pandoc that some Linux distributions ship is older (Debian 12 and Ubuntu 22.04 have a 2.x): install a current one from <https://pandoc.org/installing.html>. The Word *import* is not affected by this.
+
+A picture is found the same way whether you write `![[name.png]]` or `![](name.png)`: by its name anywhere in the vault, or by its path from the note's folder or the vault's top folder; only pictures of the vault go into the file. One that is not in the file (not found, outside the vault, or an `![[…]]` of a folder whose name holds `#`, `|`, `[` or `]`) is named in the message after the export.
+
+A picture written as an HTML tag, `<img src="x.png" alt="text" width="300">`, goes to Word the same way, as wide as its `width` says (as `![[x.png|300]]` is), with its alt text; the text below it stays. The same goes for a note's HTML blocks (`<p align="center">…</p>`, `<center>`, `<div>`, `<table>`, `<h2>`, lists): their words, pictures and links are in the file, with the alignment (a blank line ends an HTML block, so an alignment that a block does not close, as in `<center>` over several paragraphs, is named in the message after the export); a table is lines of text, and `<script>`, `<style>` and comments stay out. A frame, video or object loads nothing (a web address in it is a link); anything that could not be kept is named in the message after the export. A tag with a web address becomes a link to the address (nothing is downloaded for it), and a tag that spreads over several lines is not read as a picture (write it on one line); both, and a picture that is not in the file, are named in the message after the export.
+
 A formula SVG in the note (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) goes to Word as the math of the TeX in the file, `$…$` in a line and `$$…$$` alone on its line, so it becomes an equation that Word can edit, not a picture.
 
 A note that was imported from a Word file, with its original kept, has the box **Use the original Word file as the template**
@@ -271,8 +277,7 @@ as in the other exports ("Abbildung 3: …" in Word's caption styles, above or b
 say; an equation ends in its number in brackets), a labelled heading has its number in front of its title, and the references
 `@fig:x`, `@tbl:x`, `@eq:x` and `@sec:x` are written as "Abbildung 3" or "Figure 3" in the language of the note. The numbers
 are text, not Word fields, so Word does not update them. A key the bibliography lacks, a reference to a label nobody has and
-a label used twice are named in the toast after the export, and they stay as written. The citations need pandoc 2.11 or
-newer (the export says so when it is older); no other program is needed.
+a label used twice are named in the toast after the export, and they stay as written. The citations need no other program than pandoc.
 
 What the import already lost cannot come back: the cells that were merged in a table (they come back as empty cells),
 the numbers of figures and tables (Word fields), tab stops, the line spacing of single paragraphs, small caps, and the page

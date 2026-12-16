@@ -285,7 +285,7 @@ impl DrawingDoc {
             }
         };
         self.text_buf = self.scene.elements.iter().find(|e| e.id == id).and_then(|e| e.text.clone()).unwrap_or_default();
-        self.editing_text = Some(id);
+        self.open_box(id);
         self.selection = vec![shape_id.to_string()];
     }
 
@@ -293,7 +293,7 @@ impl DrawingDoc {
 
     /// The anchor of a shape near `p` that a connection end would snap to.
     pub(super) fn find_snap(&self, p: Pos2, exclude: Option<&str>) -> Option<(String, [f32; 2], Pos2)> {
-        let reach = 22.0 / self.zoom;
+        let reach = 22.0 / self.camera.zoom;
         let mut best: Option<(String, [f32; 2], Pos2, f32, bool)> = None;
         for e in self.scene.live().filter(|e| is_bindable(e)) {
             if Some(e.id.as_str()) == exclude {
@@ -505,12 +505,12 @@ impl DrawingDoc {
     pub(super) fn arrange_bar(&mut self, ui: &mut Ui, canvas: Rect, dark: bool) {
         let w = 430.0;
         let r = Rect::from_min_size(Pos2::new(canvas.max.x - w - 10.0, canvas.max.y - 54.0), Vec2::new(w, 46.0));
-        Self::blocker(ui, r, "arrange-block");
+        blocker(ui, r, "arrange-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
         let mut act: Option<u8> = None;
         let scope = if self.scene.live().filter(|e| is_bindable(e) && self.selection.contains(&e.id)).count() >= 2 { "the selected shapes" } else { "all shapes" };
         let mut rects: Vec<(String, Rect)> = Vec::new();
-        Self::panel_frame(dark).show(&mut child, |ui| {
+        panel_frame(dark).show(&mut child, |ui| {
             ui.horizontal(|ui| {
                 let b = ui.button("Auto arrange");
                 rects.push(("arrange".into(), b.rect));
@@ -596,7 +596,7 @@ impl DrawingDoc {
         // panel's own buttons (egui gives a click to the widget added last), so it uses the
         // panel's size from the previous frame.
         if let Some(prev) = self.props_rect {
-            Self::blocker(ui, prev, "props-block");
+            blocker(ui, prev, "props-block");
         }
         let rects: std::cell::RefCell<Vec<(String, Rect)>> = Default::default();
         let rec = |key: String, resp: egui::Response| -> egui::Response {
@@ -604,7 +604,7 @@ impl DrawingDoc {
             resp
         };
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
-        let inner = Self::panel_frame(dark).show(&mut child, |ui| {
+        let inner = panel_frame(dark).show(&mut child, |ui| {
             ui.set_width(220.0);
             egui::ScrollArea::vertical().max_height(r.height() - 16.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
@@ -1212,7 +1212,7 @@ mod tests {
         assert_eq!(d.layout_msg.as_deref(), Some("Nothing to arrange: add at least two shapes"));
         d.spread_shapes(1.25);
         assert_eq!(d.layout_msg.as_deref(), Some("Select at least two shapes"));
-        assert!(positions(&d) == before && d.undo.is_empty() && !d.dirty, "nothing moved, nothing to undo");
+        assert!(positions(&d) == before && !d.history.can_undo() && !d.dirty, "nothing moved, nothing to undo");
         // two shapes at the least distance they may have: pulling them together is refused
         let mut d = DrawingDoc::new(PathBuf::from("t.excalidraw"), "");
         for x in [0.0, 116.5] {
@@ -1224,7 +1224,7 @@ mod tests {
         let before = positions(&d);
         d.spread_shapes(0.8);
         assert_eq!(d.layout_msg.as_deref(), Some("Shapes are as close as they can be without overlapping"));
-        assert!(positions(&d) == before && d.undo.is_empty() && !d.dirty, "nothing moved, nothing to undo");
+        assert!(positions(&d) == before && !d.history.can_undo() && !d.dirty, "nothing moved, nothing to undo");
     }
 
     // spec: DRAW-003

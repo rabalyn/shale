@@ -178,7 +178,7 @@ pub fn of_vault(vault: &Vault) -> Arc<Views> {
 /// The note at `rel` looks like a contact note (`type: person`), so that the views are made for it and for no other note.
 pub fn is_contact(text: &str) -> bool {
     let h = head(text);
-    h.starts_with("---") && markdown::front_matter_values(h).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| t.trim() == "person"))
+    crate::note_types::type_value(h).as_deref() == Some("person")
 }
 
 #[cfg(test)]

@@ -181,6 +181,8 @@ fn skipped_names_and_untracked_kinds_are_never_snapshotted() {
         ".shale/undo/ab.json",
         ".shale/state.json",
         ".shale/media-hashes.json",
+        "sub/.shale-swap-1-2-3-0000000000000000-Note.md",
+        ".shale-case-1-2-3-Plan.md",
     ] {
         assert!(skipped(Path::new(name)), "{name} is skipped");
         assert!(!tracked(Path::new(name)), "{name} is not tracked");

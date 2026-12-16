@@ -342,8 +342,12 @@ impl NetService {
         }
         let me = Arc::clone(self);
         let reply = out.clone();
+        let answer_id = id.clone();
         let spawned = std::thread::Builder::new().name("extension-net".into()).spawn(move || {
-            me.handle(&request, &reply);
+            // (a panic still answers the add-on, and the request is no longer counted as running, CRASH-012)
+            if crate::jobs::catch_job(crate::job_failure::Job::AddonNetwork, || me.handle(&request, &reply)).is_err() {
+                let _ = reply.send(Message::err(answer_id, failed("the request stopped because of an error in Shale")));
+            }
             me.active.fetch_sub(1, Ordering::SeqCst);
         });
         if let Err(e) = spawned {
@@ -440,7 +444,9 @@ impl NetService {
         self.budget.spend(sent + reply.body.len() as u64).map_err(failed)?;
         let passed = lock(&self.passed).get(&p.account).cloned().unwrap_or_default();
         for (name, value) in std::mem::take(&mut reply.x_headers) {
-            if passed.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
+            // `Link` (paging, RFC 8288) holds no secret and is capped by the client: every add-on gets it, like `ETag` (EXT-305); so do the rate-limit
+            // counters `X-RateLimit-*`, which are numbers about the account's quota (FRG-113)
+            if name.eq_ignore_ascii_case("link") || name.get(..12).is_some_and(|p| p.eq_ignore_ascii_case("x-ratelimit-")) || passed.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
                 reply.headers.push((name, value));
             }
         }

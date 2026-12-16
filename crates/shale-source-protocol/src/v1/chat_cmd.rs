@@ -172,6 +172,12 @@ pub enum ChatCmd {
 pub struct ChatCommandParams {
     pub account: String,
     pub command: ChatCmd,
+    /// The number of the host's connection that gives this command (EXT-165, #1532): a new number each time the host opens the account at the add-on
+    /// (`account/open`), also after the add-on started again; a number is used once in a run (EXT-308). An add-on that knows the field returns it **unchanged** on the notice that tells what became of
+    /// this command (queued, not sent, file queued, file not sent, edit not sent), so the host can tell the notice of an older connection from its own.
+    /// It travels with the command and is never kept as state of the account. Absent: the host does not name its connection (the settings do not).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<u64>,
 }
 
 fn room_id(field: &str, id: &str) -> Result<(), ValidationError> {
@@ -352,6 +358,11 @@ pub enum ChatNotice {
 pub struct ChatNotification {
     pub account: String,
     pub notice: ChatNotice,
+    /// On the notices that tell the outcome of a command (`queued`, `not_sent`, `not_sent_in`, `file_queued`, `file_not_sent`, `edit_not_sent`): the
+    /// [`ChatCommandParams::connection`] of that command, unchanged (EXT-165, #1532). Every other notice carries none, and so does the outcome of a command
+    /// that came without one. The host takes a notice of another number, or without one when its account had an earlier connection, as late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<u64>,
 }
 
 fn check_ids(field: &str, ids: &[String], max: usize) -> Result<(), ValidationError> {

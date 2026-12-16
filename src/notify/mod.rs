@@ -59,6 +59,12 @@ use std::time::Duration;
 pub use store::{default_path, Recent};
 pub use system::{SystemMode, SystemNote};
 
+/// One notification of urgency critical for the end of the program, when the window could not open (BUILD-080).
+#[cfg(target_os = "linux")]
+pub(crate) fn post_critical(summary: &str, body: &str) -> Result<(), String> {
+    system_linux::post_critical(summary, body)
+}
+
 /// How long a key blocks the same item again, and how long an entry of the list is kept (NOTIF-003, NOTIF-022).
 pub const KEEP_SECS: i64 = 30 * 86_400;
 /// The most entries of the list (NOTIF-022).
@@ -685,7 +691,8 @@ impl ShaleApp {
         self.notify_clicks(ctx);
         self.tasks_notify_tick();
         self.feeds_notify_tick();
-        if let Some(sleep) = self.calendar_notify_check(self.notify.now()) {
+        // (the longest sleep means that no reminder is near: the safety frame looks again, asking for it here would be a cause in every frame, #1364)
+        if let Some(sleep) = self.calendar_notify_check(self.notify.now()).filter(|s| s.as_secs() < calendar::LOOK_AGAIN_SECS as u64) {
             ctx.request_repaint_after(sleep);
         }
         self.mail_notify_tick();

@@ -20,6 +20,8 @@ pub(crate) struct World {
     pub(crate) settings: serde_json::Value,
     /// the name of the vault's folder the host tells (EXT-134)
     pub(crate) vault_name: String,
+    /// the files the host says it holds back, per note (EXT-200, XWIKI-191)
+    pub(crate) held: Vec<shale_source_protocol::SinkHeld>,
 }
 
 pub(crate) fn world(tag: &str) -> World {
@@ -29,7 +31,7 @@ pub(crate) fn world(tag: &str) -> World {
     std::fs::create_dir_all(&output).unwrap();
     let mut host = FakeHost::new(input.clone());
     host.output = Some(output.clone());
-    World { _dir: dir, host, input, output, vault_name: "Office".into(), settings: json!({"url": SERVER, "wiki": "", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}}) }
+    World { _dir: dir, host, input, output, vault_name: "Office".into(), held: Vec::new(), settings: json!({"url": SERVER, "wiki": "", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}}) }
 }
 
 pub(crate) fn text_doc(title: &str, text: &str) -> Doc {
@@ -55,6 +57,7 @@ impl World {
             outside: Vec::new(),
             outside_truncated: false,
             overwrite: Vec::new(),
+            held_back: self.held.clone(),
         }
     }
 
@@ -623,6 +626,22 @@ fn xwiki_041_the_mode_files_writes_the_pages_and_their_attachments_into_the_outp
     assert_eq!(std::fs::read_dir(&d.output).unwrap().count(), 0);
 }
 
+// spec: EXT-203, EXT-133
+#[test]
+fn ext_203_the_answer_of_sink_push_is_cleaned_before_the_helper_gives_it_so_a_long_export_list_fits() {
+    let mut w = world("xwiki-push-fits");
+    for i in 0..2100 {
+        w.host.note(&format!("N{i}.md"), &text_doc("T", "t"));
+    }
+    let p = w.params(true, SinkMode::Files);
+    // the break: give `sink::push` the result of `export::run` and `result::of` without `.cleaned()`: the list then has 2100 lines
+    let r = push(&mut w.host, &p);
+    assert_eq!(r.lines.len(), shale_source_protocol::MAX_LINES);
+    assert_eq!(r.lines[0].text, "101 more lines are not shown: 101 others");
+    assert!(r.summary.starts_with("2100 page(s)"), "{}", r.summary);
+    assert_eq!(count(&r, "pages"), 2100);
+}
+
 // spec: XWIKI-049, EXT-135
 #[test]
 fn xwiki_049_with_a_cookie_login_the_writes_carry_the_form_token_and_the_helper_never_sets_a_login_header_itself() {
@@ -667,7 +686,7 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
         let entries = crate::sink::read_plan(&mut w.host, &p.run).unwrap();
         let by = Entries::of(&entries);
         let lay = layout(&cfg, &Entries::note_keys(&entries));
-        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None, outside: &[], overwrite: &[] };
+        let run = Run { run: &p.run, input: &p.input, output: &p.output, dry_run: false, cfg: &cfg, entries: &by, layout: &lay, task: "xwiki/push-push", now: 1, only: None, outside: &[], overwrite: &[], held: &[] };
         let mut client = Client::new("push", &cfg);
         push::run(&mut w.host, &mut client, &run, State::default())
     };
@@ -696,13 +715,13 @@ fn xwiki_003_the_state_is_written_every_50_pages_and_at_the_end_also_after_a_can
 #[test]
 fn xwiki_013_a_page_of_1_mb_is_sent_as_a_file_of_the_output_folder_and_its_answer_is_read_in_chunks_through_the_host() {
     let mut w = world("xwiki-push-big-page");
-    let big = "x".repeat(crate::client::MAX_PAGE - 1);
+    let big = "x".repeat(crate::client::MAX_PAGE);
     w.host.note("Big.md", &text_doc("Big", &big));
     let first = w.go();
     assert_eq!((first.outcome.clone(), count(&first, "created")), (SinkOutcome::Done, 1), "{first:?}");
     let put = w.host.requests.iter().find(|r| r.method == "PUT").unwrap();
     assert!(put.body.is_none() && put.from_input.is_none() && put.from_output.as_deref().is_some_and(|n| n.starts_with("body-") && n.ends_with(".xml")), "the page went as a file of the output folder: {put:?}");
-    assert_eq!(w.host.xwiki.pages["Docs.Big"].content.len(), crate::client::MAX_PAGE, "the whole text and its line end arrived");
+    assert_eq!(w.host.xwiki.pages["Docs.Big"].content.len(), crate::client::MAX_PAGE, "the whole text arrived, with no line end at its end (XWIKI-165)");
     // the next push reads the page back: an answer over one line, kept by the host and read in chunks
     let reads = w.host.reads;
     let again = w.go();
@@ -798,7 +817,8 @@ fn xwiki_143_a_failed_check_stores_no_hash_so_the_next_push_sends_it_again() {
         // after the save (the file is not there) and once more after the old way's upload of it; no further try
         assert_eq!(downloads(&w), 2, "one download after the save and one after the old way's upload");
         let kept = w.state();
-        assert!(!kept.pages["Docs.Note.WebHome"].attachments.contains_key("a.png"), "no hash is stored for a file that did not arrive");
+        // (XWIKI-177: the server took the upload, so the file stays ours with the hash "" that no file has: no hash of the file is stored, and it is sent again)
+        assert!(kept.pages["Docs.Note.WebHome"].attachments.get("a.png").is_none_or(String::is_empty), "no hash is stored for a file that did not arrive");
         assert_eq!(kept.pages["Docs.Note.WebHome"].version, w.host.xwiki.pages["Docs.Note"].version(), "the version the upload made is the stored one: no refusal next time");
         // the server is right again: the next push sends it again and it is checked well
         w.host.xwiki.no_content.clear();
@@ -1641,4 +1661,95 @@ fn xwiki_064_the_version_of_a_file_of_a_hidden_page_is_stored_from_the_answer_an
             assert_eq!(stored, Some(format!("1.{}", w.host.xwiki.pages["Docs.Note"].attachments["a.png"].minor)), "the version of the answer that lists the files of a hidden page");
         }
     }
+}
+
+/// What 0.9.0 sent for a note with a comment: the comment as text of the page (a `%%` one over two lines, an HTML one over two lines).
+fn commented_doc(title: &str) -> Doc {
+    let text = |t: &str| I::Text { text: t.into() };
+    let content = vec![text("keep %%SECRET"), I::SoftBreak, text("SECRET%% mid <!-- SECRET"), I::SoftBreak, text("SECRET --> end")];
+    Doc { title: Some(title.into()), blocks: vec![B::Paragraph { content }], ..Doc::default() }
+}
+
+fn said_before(r: &SinkResult) -> Vec<String> {
+    lines(r, LineLevel::Warn).into_iter().filter(|l| l.contains("private comment")).collect()
+}
+
+// spec: XWIKI-190
+#[test]
+fn xwiki_190_a_page_that_holds_a_comment_sent_before_is_updated_and_the_line_names_the_note_never_the_text() {
+    let mut w = world("xwiki-push-comment-before");
+    w.host.note("Guide.md", &text_doc("Guide", "same"));
+    w.host.note("Clean.md", &commented_doc("Clean"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    assert!(w.host.xwiki.pages["Docs.Clean"].content.contains("%%SECRET") && w.host.xwiki.pages["Docs.Clean"].content.contains("<!~-~- SECRET"), "{}", w.host.xwiki.pages["Docs.Clean"].content);
+    // after the fix the same notes give these trees: the comments are gone, so the text of the page changed although the note did not
+    w.host.entries.clear();
+    w.host.note("Guide.md", &text_doc("Guide", "same"));
+    w.host.note("Clean.md", &text_doc("Clean", "keep mid end"));
+    let dry = w.dry();
+    let before = said_before(&dry);
+    assert_eq!(before.len(), 1, "{:?}", dry.lines);
+    assert!(before[0].starts_with("Clean.md: a private comment was sent before: this push would take it off the page") && before[0].contains("history"), "{}", before[0]);
+    let real = w.go();
+    assert_eq!((count(&real, "changed"), count(&real, "unchanged")), (1, 1), "an unchanged note is an update when its page text changed: {real:?}");
+    let said = said_before(&real);
+    assert_eq!(said.len(), 1, "{:?}", real.lines);
+    assert!(said[0].starts_with("Clean.md: a private comment was sent before: this push takes it off the page") && said[0].contains("keeps it in the history"), "{}", said[0]);
+    assert_eq!(w.host.xwiki.pages["Docs.Clean"].content, "keep mid end");
+    for r in [&dry, &real] {
+        assert!(r.lines.iter().all(|l| !l.text.contains("SECRET")) && !r.summary.contains("SECRET"), "{r:?}");
+    }
+    // the page no longer shows a comment: the next push says nothing
+    assert!(said_before(&w.go()).is_empty());
+}
+
+// spec: XWIKI-190
+#[test]
+fn xwiki_190_a_refused_page_says_its_text_looks_like_a_comment_that_an_earlier_push_may_have_sent() {
+    let mut w = world("xwiki-push-comment-refused");
+    w.host.note("A.md", &commented_doc("A"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().minor += 1;
+    w.host.xwiki.pages.get_mut("Docs.A").unwrap().author = "xwiki:XWiki.ada".into();
+    w.host.entries.clear();
+    w.host.note("A.md", &text_doc("A", "keep mid end"));
+    let r = w.go();
+    assert_eq!(count(&r, "refused"), 1, "{r:?}");
+    let said = said_before(&r);
+    assert_eq!(said.len(), 1, "{:?}", r.lines);
+    assert!(said[0].starts_with("A.md: ") && said[0].contains("looks like a private comment") && said[0].contains("if an earlier push sent it") && !said[0].contains("SECRET"), "{}", said[0]);
+}
+
+// spec: XWIKI-190
+#[test]
+fn xwiki_190_a_percent_sign_in_code_and_a_clean_page_say_nothing() {
+    let mut w = world("xwiki-push-comment-none");
+    let code = Doc { title: Some("Code".into()), blocks: vec![B::Code { language: String::new(), text: "a %% b %% c\n<!-- d -->".into() }, B::Paragraph { content: vec![I::Code { text: "%%x%% <!-- y -->".into() }] }], ..Doc::default() };
+    w.host.note("Code.md", &code);
+    w.host.note("Clean.md", &text_doc("Clean", "plain"));
+    assert!(said_before(&w.go()).is_empty());
+    w.host.entries.clear();
+    w.host.note("Code.md", &Doc { title: Some("Code".into()), blocks: vec![B::Paragraph { content: vec![I::Text { text: "now text".into() }] }], ..Doc::default() });
+    w.host.note("Clean.md", &text_doc("Clean", "plain changed"));
+    let r = w.go();
+    assert_eq!(count(&r, "changed"), 2, "{r:?}");
+    assert!(said_before(&r).is_empty(), "{:?}", r.lines);
+}
+
+// spec: XWIKI-190
+#[test]
+fn xwiki_190_a_comment_only_in_the_title_of_a_page_is_told_and_the_page_is_updated() {
+    let mut w = world("xwiki-push-comment-title");
+    w.host.note("T.md", &text_doc("Head %%SECRET%% and <!-- SECRET -->", "same body"));
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    assert!(w.host.xwiki.pages["Docs.T"].title.contains("%%SECRET%%"), "{}", w.host.xwiki.pages["Docs.T"].title);
+    w.host.entries.clear();
+    w.host.note("T.md", &text_doc("Head and", "same body"));
+    let r = w.go();
+    assert_eq!(count(&r, "changed"), 1, "{r:?}");
+    let said = said_before(&r);
+    assert_eq!(said.len(), 1, "{:?}", r.lines);
+    assert!(said[0].starts_with("T.md: a private comment was sent before: this push takes it off the page"), "{}", said[0]);
+    assert!(r.lines.iter().all(|l| !l.text.contains("SECRET")), "{r:?}");
+    assert_eq!(w.host.xwiki.pages["Docs.T"].title, "Head and");
 }

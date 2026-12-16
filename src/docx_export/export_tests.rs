@@ -1185,6 +1185,7 @@ fn word(md: &str, toc: bool) -> Option<Made> {
         warnings: vec![],
         web_images: false,
         web_warnings: Default::default(),
+        refused: None,
         note: String::new(),
     };
     let bytes = export_valid(&job);
@@ -1400,6 +1401,7 @@ fn pandocs_table_of_contents_is_followed_by_a_page_break_by_default_and_not_when
             warnings: vec![],
             web_images: false,
             web_warnings: Default::default(),
+            refused: None,
             note: String::new(),
         };
         let bytes = export_valid(&job);
@@ -1551,7 +1553,21 @@ fn docx_023_only_pictures_of_the_vault_and_the_ones_shale_wrote_reach_the_word_f
         outside.display(),
         crate::media::testdata::file_address(&outside)
     );
-    let job = Job { pandoc, root: vault_dir.clone(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default(), note: String::new() };
+    let job = Job {
+        pandoc,
+        root: vault_dir.clone(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
     let bytes = export_valid(&job);
     let media: Vec<String> = Package::read(&bytes).unwrap().names().filter(|n| n.starts_with("word/media/")).map(String::from).collect();
     assert_eq!(media.len(), 1, "only the picture of the vault: {media:?}");
@@ -1575,7 +1591,21 @@ fn sec_095_a_link_of_the_word_file_goes_to_a_web_mail_or_phone_address_or_a_plac
     let Some(pandoc) = real_pandoc() else { return };
     let dir = temp_dir("links");
     let text = "[w](https://example.org/a) [m](mailto:a@example.org) [t](tel:+4912345) [h](#head) [f](file:///etc/passwd) [u](<\\\\host\\share>) [j](JavaScript:alert(1)) [r](other.txt)\n\n# Head\n".to_string();
-    let job = Job { pandoc, root: dir.to_path_buf(), text, look: PrintLook::default(), original: None, toc: false, timeout: TIMEOUT, thesis: None, warnings: vec![], web_images: false, web_warnings: Default::default(), note: String::new() };
+    let job = Job {
+        pandoc,
+        root: dir.to_path_buf(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
     let bytes = export_valid(&job);
     let rels = part(&bytes, "word/_rels/document.xml.rels");
     for kept in ["https://example.org/a", "mailto:a@example.org", "tel:+4912345"] {
@@ -1586,6 +1616,38 @@ fn sec_095_a_link_of_the_word_file_goes_to_a_web_mail_or_phone_address_or_a_plac
     }
     let words = text_of(&part(&bytes, "word/document.xml"));
     assert!(words.contains("f u j r"), "a link of another scheme is its words: {words}");
+}
+
+// spec: DOCX-029
+#[test]
+fn docx_029_a_link_in_angle_brackets_to_a_file_is_a_word_not_its_address_and_the_other_links_are_as_before() {
+    // (taking the line of `vet_link` that tests whether the words are the address out of the filter prints `file:///home/anna/x.md` in the Word file)
+    assert!(FILTER.contains("(link to a file)"), "the filter has the word");
+    let Some(pandoc) = real_pandoc() else { return };
+    let dir = temp_dir("filelink");
+    let text = "Link <file:///home/anna/x.md> and [words](file:///home/anna/y.md) and [file:///home/anna/z.md](file:///home/anna/z.md) and <https://example.org/a> and <a@example.org>\n".to_string();
+    let job = Job {
+        pandoc,
+        root: dir.to_path_buf(),
+        text,
+        look: PrintLook::default(),
+        original: None,
+        toc: false,
+        timeout: TIMEOUT,
+        thesis: None,
+        warnings: vec![],
+        web_images: false,
+        web_warnings: Default::default(),
+        refused: None,
+        note: String::new(),
+    };
+    let bytes = export_valid(&job);
+    let document = part(&bytes, "word/document.xml");
+    let words = text_of(&document);
+    assert!(!document.contains("anna") && !part(&bytes, "word/_rels/document.xml.rels").contains("anna"), "{words}");
+    assert!(words.contains("Link (link to a file) and words and (link to a file) and"), "{words}");
+    assert!(words.contains("https://example.org/a") && words.contains("a@example.org"), "a web and a mail link keep their words: {words}");
+    assert!(part(&bytes, "word/_rels/document.xml.rels").contains("https://example.org/a"), "and stay links");
 }
 
 // ---------------------------------------------------------------- DOCX-008: a note without an original
@@ -1648,6 +1710,7 @@ fn job_with(pandoc: PathBuf, root: &Path, text: &str) -> Job {
         warnings: vec![],
         web_images: false,
         web_warnings: Default::default(),
+        refused: None,
         note: String::new(),
     }
 }
@@ -2100,6 +2163,48 @@ fn docx_020_a_comment_is_not_in_the_text_pandoc_reads_but_a_percent_sign_in_code
     assert_eq!(sent.matches('\n').count(), text.matches('\n').count(), "every line stays where it was");
 }
 
+// spec: EDIT-317
+#[test]
+fn edit_317_the_word_export_says_the_text_held_back_as_a_comment() {
+    let dir = temp_dir("e317");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), "# N\n\n%%a%% PRIVATEMID %% c\n", None, false, true);
+    let said: Vec<&String> = job.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", job.warnings);
+    assert!(said[0].starts_with("“N.md”, line 3") && said[0].contains("left out as a comment") && !said[0].contains("PRIVATE"), "{said:?}");
+    assert!(!job.text.contains("PRIVATEMID"), "the text held back is not in the text pandoc reads: {}", job.text);
+}
+
+// spec: EDIT-172
+#[test]
+fn edit_172_the_word_export_keeps_the_list_marker_it_writes_and_a_persons_comment_with_the_same_word_is_gone() {
+    let kept = super::list_markers_kept("<!-- list: lower-alpha -->\n1. a\n\n<!-- -->\n\n<!-- shale is slow, TOMWORDS -->\n");
+    assert!(kept.starts_with("<!-- shale-list lower-alpha -->\n1. a\n\n<!-- shale-list -->\n"), "{kept}");
+    let dir = temp_dir("e172");
+    std::fs::write(dir.join("N.md"), "x").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let sent = Job::new(PathBuf::from("pandoc"), &vault, Path::new("N.md"), "<!-- list: lower-alpha -->\n1. a\n\n<!-- shale is slow, TOMWORDS -->\n\n<!-- shale-table cols=1 -->\ntext\n", None, false, true).text;
+    assert!(sent.contains("<!-- shale-list lower-alpha -->") && !sent.contains("TOMWORDS") && !sent.contains("shale is slow"), "{sent}");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_word_export_and_the_list_markers_of_every_note_stay() {
+    use crate::block_cuts_tests::cross_note::*;
+    let dir = temp_dir("e316");
+    for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO), ("L.md", "<!-- list: upper-roman -->\n1. embedded item\n")] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let vault = Vault::open(&dir).unwrap();
+    let sent = |rel: &str, text: &str| Job::new(PathBuf::from("pandoc"), &vault, Path::new(rel), text, None, false, true).text;
+    let (one, two) = (sent("H1.md", HOST_ONE), sent("H2.md", HOST_TWO));
+    check("the Word export", &|w| one.contains(w), &|w| two.contains(w));
+    // the comment line of a list is kept in the text of each note: the host's and the embedded note's
+    let both = sent("H3.md", "<!-- list: lower-alpha -->\n1. host item\n\n![[L]]\n");
+    assert!(both.contains("<!-- shale-list lower-alpha -->") && both.contains("<!-- shale-list upper-roman -->"), "{both}");
+}
+
 // spec: DOCX-022, EDIT-177
 #[test]
 fn docx_022_align_and_tag_are_written_for_pandoc_as_aligned_and_a_label() {
@@ -2126,4 +2231,25 @@ fn sec_038_a_style_id_of_the_original_is_written_escaped_into_the_merged_styles(
     let doc = roxmltree::Document::parse(&merged).unwrap_or_else(|e| panic!("the merged styles are well formed: {e}\n{merged}"));
     let based: Vec<&str> = doc.descendants().filter(|n| n.tag_name().name() == "basedOn").filter_map(|n| n.attribute((W, "val"))).collect();
     assert_eq!(based, ["Kopf\"><x"], "{merged}");
+}
+
+// spec: OWN-020
+#[test]
+fn own_020_the_text_pandoc_reads_has_no_version_of_the_person_not_even_through_an_embedding_note_and_a_marker_without_a_partner_ends_the_export() {
+    let dir = temp_dir("own020");
+    std::fs::write(dir.join("A.md"), "# A\n\ntext of a\n\n<!-- shale: mine -->\n## h\nSECRET\n<!-- /shale: mine -->\n").unwrap();
+    std::fs::write(dir.join("B.md"), "# B\n\n![[A#h]]\n\n![[A]]\n").unwrap();
+    std::fs::write(dir.join("C.md"), "# C\n\n<!-- shale: mine -->\nSECRET\n").unwrap();
+    let vault = crate::vault::Vault::open(&dir).unwrap();
+    let job = Job::new(PathBuf::from("pandoc"), &vault, Path::new("B.md"), &vault.notes[Path::new("B.md")].text, None, false, false);
+    assert!(!job.text.contains("SECRET") && job.text.contains("text of a"), "{}", job.text);
+    assert!(job.warnings.iter().any(|w| w.contains("1 of your versions was not exported")), "{:?}", job.warnings);
+    assert!(job.refused.is_none());
+    // a failed export does not leave its count to the next one
+    let bad = Job::new(PathBuf::from("pandoc"), &vault, Path::new("C.md"), &vault.notes[Path::new("C.md")].text, None, false, false);
+    assert!(bad.refused.as_deref().is_some_and(|w| w.contains("line 3")), "{:?}", bad.refused);
+    assert!(!bad.text.contains("SECRET"));
+    assert!(export(&bad, &AtomicBool::new(false)).is_err());
+    let again = Job::new(PathBuf::from("pandoc"), &vault, Path::new("B.md"), &vault.notes[Path::new("B.md")].text, None, false, false);
+    assert_eq!(again.warnings.iter().filter(|w| w.contains("of your versions")).count(), 1, "{:?}", again.warnings);
 }

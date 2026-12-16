@@ -112,17 +112,25 @@ impl SinkMarks {
 /// what it may name: the notes and files of the plan, the page keys, the diagrams that were drawn and the version of the drawing (MERM-025). The marks of the file
 /// list and a push use the same cache, so a plan builds only the trees of the notes that changed since the one before.
 pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&Vault, &Path, &str, &choose::DocInputs) -> (Vec<u8>, Vec<String>) + '_ {
-    let common = std::cell::OnceCell::new();
+    // what the notes, files and held-back files of the plan hash to, worked out once for the plan and again when their counts change: a plan made again
+    // without a note that was too big (ADDON-044) moves files from `files` to `held`, never the other way, so a changed set has other counts
+    let common: std::cell::RefCell<Option<((usize, usize, usize), String)>> = std::cell::RefCell::new(None);
     move |vault: &Vault, rel: &Path, text: &str, inputs: &choose::DocInputs| {
-        let common = *common.get_or_init(|| {
-            let (mut notes, mut files): (Vec<&str>, Vec<&str>) = (inputs.notes.iter().map(String::as_str).collect(), inputs.files.iter().map(String::as_str).collect());
+        let counts = (inputs.notes.len(), inputs.files.len(), inputs.held.len());
+        let known = common.borrow().as_ref().filter(|(c, _)| *c == counts).map(|(_, f)| f.clone());
+        let common = known.unwrap_or_else(|| {
+            let (mut notes, mut files, mut held): (Vec<&str>, Vec<&str>, Vec<&str>) = (inputs.notes.iter().map(String::as_str).collect(), inputs.files.iter().map(String::as_str).collect(), inputs.held.iter().map(String::as_str).collect());
             notes.sort_unstable();
             files.sort_unstable();
-            fingerprint(notes.into_iter().chain(["\u{1}"]).chain(files).chain(["\u{1}"]).chain(inputs.page_keys.iter().map(String::as_str)).chain(["\u{1}", render_version.as_str()]))
+            held.sort_unstable();
+            // the files held back are in the key too (ADDON-044): a file that a private note links makes a link in a tree its words only
+            let made = fingerprint(notes.into_iter().chain(["\u{1}"]).chain(files).chain(["\u{1}"]).chain(held).chain(["\u{1}"]).chain(inputs.page_keys.iter().map(String::as_str)).chain(["\u{1}", render_version.as_str()])).to_string();
+            *common.borrow_mut() = Some((counts, made.clone()));
+            made
         });
         let mut drawn: Vec<u32> = inputs.drawn.iter().copied().collect();
         drawn.sort_unstable();
-        let fp = fingerprint([common.to_string().as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str()]);
+        let fp = fingerprint([common.as_str(), drawn.iter().map(u32::to_string).collect::<Vec<_>>().join(",").as_str()]);
         cache.get(&crate::vault::rel_to_string(rel), &vault.abs(rel), fp, || crate::sink_doc::make_json(vault, rel, text, inputs))
     }
 }

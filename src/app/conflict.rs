@@ -155,7 +155,7 @@ impl ShaleApp {
             let old = match self.notes.get(&original) {
                 Some(d) if d.unreadable.is_some() => None,
                 Some(d) => Some(d.text.clone()),
-                None => self.vault.as_ref().and_then(|v| crate::fsutil::read_to_string(v.abs(&original)).ok()),
+                None => self.vault.as_ref().and_then(|v| crate::vault::read_note_file(&v.abs(&original)).ok()).map(|(text, _)| text),
             };
             let kept = old.and_then(|old| self.vault.as_ref()?.trash_text(&original, "before the copy replaced it", &old).ok());
             if kept.is_none() {
@@ -171,12 +171,13 @@ impl ShaleApp {
                 doc.text = (text.clone()).into();
                 self.undo.of(&original).checkpoint(&doc.text);
                 doc.dirty = true;
-                doc.last_edit = std::time::Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 self.save_note(&original);
                 self.notes.get(&original).is_some_and(|d| !d.dirty)
             } else {
                 let Some(v) = self.vault.as_mut() else { return };
-                let base = crate::fsutil::read(v.abs(&original)).map(|b| Stamp::of_bytes(&b)).unwrap_or_default();
+                // the stamp of a note is over its text, which has no byte order mark (#1479)
+                let base = crate::vault::read_note_file(&v.abs(&original)).map(|(text, _)| Stamp::of(&text)).unwrap_or_default();
                 match v.save_checked(&original, &text, base) {
                     Ok(Saved::Written(_)) => true,
                     Ok(Saved::Conflict { .. }) => false,

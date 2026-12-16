@@ -30,6 +30,7 @@ impl ShaleApp {
             return Err("Choose where to save the Word file".into());
         }
         let pandoc = d.pandoc.clone().ok_or(crate::import::docx::MISSING)?;
+        self.refuse_unreadable(&d.rel)?;
         let v = self.vault.as_ref().ok_or("No vault is open")?;
         let original = d.original.as_deref().filter(|_| d.use_original);
         let mut job = crate::docx_export::Job::new(pandoc, v, &d.rel, &self.note_text(&d.rel), original, d.toc, d.toc_break);
@@ -69,16 +70,48 @@ impl ShaleApp {
                 }
                 keep = false;
             }
-            Some(Err(e)) => d.error = Some(e),
+            Some(Err(e)) => {
+                // a failed export does not leave the answer "replace" behind (DATA-016)
+                self.export_replace = None;
+                d.error = Some(e);
+            }
             None => {}
         }
         match result {
-            DialogResult::Export => d.error = self.start_docx_export(d, ctx).err(),
+            // a file that is there is not replaced without asking: the first press says so, the second replaces it (DATA-016)
+            DialogResult::Export => d.error = self.confirm_replace(&d.rel, &d.path).and_then(|()| self.start_docx_export(d, ctx)).err(),
             // Cancel stops the export that is running, and a second one closes the dialog
-            DialogResult::Cancel if d.working() => d.cancel(),
+            DialogResult::Cancel if d.working() => {
+                self.export_replace = None;
+                d.cancel();
+            }
             DialogResult::Cancel => keep = false,
             DialogResult::Open => {}
         }
+        if !keep || close_asked {
+            self.export_replace = None;
+        }
         keep && !close_asked
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: DOCX-002, DATA-008, #1488
+    #[test]
+    fn docx_002_the_word_export_of_a_note_that_cannot_be_read_is_an_error_that_names_it_and_starts_nothing() {
+        let d = test_dir::TestDir::new("docx-unreadable");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        std::fs::write(d.join("Bad.md"), crate::markdown::export_unreadable_tests::DAMAGED).unwrap();
+        let mut app = ShaleApp::build(crate::app::Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+        let why = app.vault.as_ref().unwrap().notes[Path::new("Bad.md")].unreadable.clone().unwrap();
+        let out = d.join("exports").join("Bad.docx");
+        let mut dialog = DocxDialog::new(PathBuf::from("Bad.md"), "Bad".into(), out.clone(), Some(PathBuf::from("pandoc")), None, false, false).with_busy(&app.busy);
+        // (removing `refuse_unreadable` in `start_docx_export` makes an empty Word file)
+        let e = app.start_docx_export(&mut dialog, &egui::Context::default()).unwrap_err();
+        assert!(e.contains("“Bad.md”") && e.contains(&why), "{e}");
+        assert!(!dialog.working() && !out.exists());
     }
 }

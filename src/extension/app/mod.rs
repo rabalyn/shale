@@ -11,6 +11,7 @@
 //! * [`grant`]: the write grant of an add-on in a vault, as the page shows it (EXT-033); [`consent`]: the first-write question that stores it (EXT-020).
 //! * [`accounts`] (methods of [`AddonsApp`]), [`scheduler`] and [`device`]: the accounts of the add-ons, the form of one, and the
 //!   host's scheduler that runs their syncs on the one computer that syncs the vault (EXT-104, EXT-105, #1020).
+//! * [`queue`] and `queue_run`: what waits for an add-on to be free, because an add-on does one run at a time (EXT-412).
 //! * [`services`]: the services a started add-on is served (`vault/propose`, `vault/list`, `vault/retire`, `vault/state`, the files of a
 //!   proposal through the spool), bound to the open vault; [`target`]: what a run says about the vault and the account.
 //! * [`links`]: the links the manifests (and the index) ask the host to draw at its places, read, checked and ordered (EXT-238 to EXT-242).
@@ -32,6 +33,8 @@ mod launchers;
 pub mod links;
 pub(crate) mod matching;
 pub mod page;
+pub mod queue;
+mod queue_run;
 pub mod requires;
 pub mod runs;
 pub mod scheduler;
@@ -46,6 +49,8 @@ pub mod settings;
 
 #[cfg(test)]
 mod accounts_tests;
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]
@@ -232,6 +237,8 @@ pub struct AddonsApp {
     login_form: Option<super::accounts::login_form::LoginForm>,
     /// The syncs of the accounts (EXT-105).
     scheduler: Scheduler,
+    /// The syncs and retentions that wait for their add-on to be free, one at a time per add-on (EXT-412).
+    queue: queue::Waiting,
     /// The matching of the contacts of the address-book families with the own address books (EXT-115).
     matching: crate::contacts::service::Matching,
     /// The computers that sync the add-ons of the open vault, with the vault's folder (EXT-105).
@@ -297,6 +304,7 @@ impl AddonsApp {
             runs: Arc::default(),
             login_form: None,
             scheduler: Scheduler::default(),
+            queue: queue::Waiting::default(),
             matching: crate::contacts::service::Matching::default(),
             devices: None,
             vault: None,
@@ -512,7 +520,8 @@ impl AddonsApp {
         if is_chat {
             services.set_chat(super::chat::services::ChatServices::new(id));
         }
-        config.features = super::accounts::FEATURES.iter().copied().chain(services.features()).chain(chat).map(str::to_string).collect();
+        config.features =
+            super::accounts::FEATURES.iter().copied().chain(super::accounts::family_features(manifest.as_ref()).iter().copied()).chain(services.features()).chain(chat).chain(super::forge::features(id)).map(str::to_string).collect();
         config.net = Some(Arc::clone(&net));
         config.services = Some(Arc::clone(&services) as Arc<dyn ServiceHandler>);
         let host = Host::new(config, launcher).map_err(|e| format!("{name} could not be started: {e}"))?;

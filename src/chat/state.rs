@@ -19,6 +19,8 @@ use std::time::Duration;
 const NOT_STARTED: &str = "The Matrix client is not started in this window";
 
 pub mod files;
+mod undelivered;
+pub mod waiting;
 
 /// The note under the accounts of Settings when the Matrix add-on cannot be used, with the button that opens the add-on's page (EXT-186, EXT-187).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +59,10 @@ fn arrivals(diffs: &[TimelineDiff]) -> impl Iterator<Item = &EventItem> {
     })
 }
 
+/// What a refusal that came late from an earlier connection says when its text is not given back (#1532): the window holds no such message as given to it, so the text is
+/// in its box already or waits in the list of messages that wait (CHAT-575).
+const LATE_REFUSAL: &str = "An earlier message was not sent. Its text is in its box or in the list of messages that wait.";
+
 /// One signed-in account at run time.
 pub struct AccountRt {
     pub entry: ChatAccountEntry,
@@ -77,6 +83,10 @@ pub struct AccountRt {
     /// the account's client is being built again because `chat_exclude_insecure_devices` changed (CHAT-516), since this time of
     /// the window's clock: a task of the busy registry until the client says it is done (CHAT-529)
     pub rebuilding: Option<f64>,
+    /// the messages and files given to this account's source that it has not yet said are in its stored send queue (CHAT-509): what a close waits for. It goes with the account
+    /// (`sync_accounts`) and starts at 0 with a new source (`attach`), because the confirmation of a source that is gone never comes (#1518). Only a notice of this very
+    /// connection lowers it: one of an earlier connection arrives as `ChatUpdate::Earlier` and never does (#1532)
+    pub(crate) in_flight: usize,
 }
 
 impl AccountRt {
@@ -150,8 +160,12 @@ pub struct ChatState {
     pub(crate) typing_drawn: bool,
     /// read receipts (CHAT-517)
     pub(crate) receipts: super::receipts::Receipts,
-    /// messages given to a source that has not yet said they are in its stored send queue (CHAT-509)
-    pub(crate) in_flight: usize,
+    /// the messages that could not leave when the session ended, kept in a plain owner-only file (CHAT-565)
+    pub(crate) undelivered: super::undelivered::Undelivered,
+    /// messages that wait for their account, and the question of an act that would delete something (CHAT-575)
+    pub waiting: waiting::Waiting,
+    /// the moment (of `scheduler::now`) by which the window has to be gone after "Send now" was answered: the one time budget of the leaving (CHAT-509)
+    pub(crate) leave_by: Option<std::time::Instant>,
     /// the question that closing the window asks while messages are held (CHAT-509)
     pub(crate) quit: super::composer::hold::Quit,
     /// whether a room of the chat was drawn in the last frame (else no receipt is due, CHAT-517)
@@ -188,6 +202,15 @@ pub struct ChatState {
     arrivals: Vec<Arrival>,
 }
 
+/// The strip of the message `id` that an answer was for: from the timeline when it is loaded there, else without its text.
+fn answered_message(timeline: Option<&TimelineState>, id: String) -> super::composer::reply::ReplyOf {
+    let found = timeline.into_iter().flat_map(|t| t.items.iter()).find_map(|i| match i {
+        TimelineItem::Event(e) if e.event_id == id => super::composer::reply::reply_to(e),
+        _ => None,
+    });
+    found.unwrap_or(super::composer::reply::ReplyOf { event: id, sender: "a message".into(), preview: String::new() })
+}
+
 impl ChatState {
     /// The window's context is not known yet: `set_ctx` gives it, and the sources' waker repaints it.
     pub fn new() -> ChatState {
@@ -218,7 +241,9 @@ impl ChatState {
             typing: Default::default(),
             typing_drawn: false,
             receipts: Default::default(),
-            in_flight: 0,
+            undelivered: super::undelivered::Undelivered::none(),
+            waiting: Default::default(),
+            leave_by: None,
             quit: Default::default(),
             receipt_drawn: false,
             identity_ask: None,
@@ -244,6 +269,10 @@ impl ChatState {
     /// never touch the accounts of the person who runs them).
     pub fn with_real(mut self, real: bool) -> ChatState {
         self.real = real;
+        // only the Shale that holds the lock of the single instance reads, writes or removes the file (a second one would restore the same messages)
+        if super::undelivered::keeps(real, crate::instance::is_owner()) {
+            self.undelivered = super::undelivered::Undelivered::system();
+        }
         self
     }
 
@@ -325,17 +354,19 @@ impl ChatState {
 
     /// Make the runtimes match the settings: a new entry gets its source, a removed one is dropped
     /// with its source (the fake source's thread ends), and the order is the settings' (CHAT-104).
+    /// An account that is not in the list any more loses nothing it holds (CHAT-575): the list also shrinks when the settings file is edited, damaged, rolled back
+    /// or synced. Only the person's own removal deletes (`account_removed`).
     pub fn sync_accounts(&mut self, entries: &[ChatAccountEntry]) {
-        for gone in self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)) {
-            self.media.forget_account(&gone.entry.id);
-            self.composer.forget_account(&gone.entry.id);
-            self.receipts.forget_account(&gone.entry.id);
-            self.files.forget_account(&gone.entry.id);
-            // a sign-out or the removal of an account discards its held messages, and says so (CHAT-509)
-            let n = self.hold.discard_account(&gone.entry.id);
-            if n > 0 {
-                self.messages.push(format!("{n} held {} for {} {} discarded.", if n == 1 { "message" } else { "messages" }, gone.entry.user_id, if n == 1 { "was" } else { "were" }));
-            }
+        let gone: Vec<String> = self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)).map(|a| a.entry.id.clone()).collect();
+        for id in &gone {
+            self.media.forget_account(id);
+            self.receipts.forget_account(id);
+            self.drop_out(id);
+            self.files.forget_account(id);
+        }
+        // (the question about an account that is not listed any more is over: nothing is deleted)
+        if self.waiting.removal.as_ref().is_some_and(|r| !entries.iter().any(|e| e.id == r.account)) {
+            self.waiting.removal = None;
         }
         self.accounts.retain(|a| entries.iter().any(|e| e.id == a.entry.id));
         for e in entries {
@@ -348,6 +379,9 @@ impl ChatState {
             }
         }
         self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
+        // (the same Matrix user signed in again under a new id: the text typed in the old boxes moves along)
+        self.follow_users();
+        self.flush_undelivered();
     }
 
     /// Send what is typed in the box of a room (CHAT-502, CHAT-501): the window asks for it when the person presses the
@@ -357,8 +391,7 @@ impl ChatState {
         let b = b.into();
         let chat = &b.chat;
         // the box's own gate (CHAT-502, CHAT-514, CHAT-536): a box that is off sends nothing
-        let gate = |a: &AccountRt, r: &RoomSummary| (r.encryption, super::composer::box_availability(a, r, b.thread.as_deref()));
-        let Some((encryption, off)) = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| gate(a, r))) else { return false };
+        let Some((encryption, off)) = super::composer::box_gate(self, &b) else { return false };
         if let super::composer::Availability::Off(why) = off {
             self.messages.push(why);
             return false;
@@ -380,9 +413,17 @@ impl ChatState {
     /// handed over is **not lost**: it goes back to the box with the reason.
     pub fn tick_hold(&mut self) {
         for held in self.hold.due(self.clock) {
-            if let Err(why) = self.hand_over(&held) {
-                self.put_back_held(&held);
-                self.messages.push(format!("{why} Your message is back in the box."));
+            match self.hand_over(&held) {
+                Ok(()) => {
+                    let who = self.who(&held.chat);
+                    self.undelivered.handed(&held, who);
+                }
+                Err(why) => {
+                    let who = self.who(&held.chat);
+                    self.undelivered.not_handed(&held, who);
+                    self.put_back_held(&held);
+                    self.messages.push(format!("{why} Your message is back in the box."));
+                }
             }
         }
         // (the same tick of the frame: the deletions that were asked for, CHAT-534)
@@ -404,13 +445,13 @@ impl ChatState {
         }
         let (room, message) = (held.chat.room.clone(), held.message.clone());
         let timeline = held.boxref().timeline();
+        a.in_flight += 1;
         a.send(match (&held.edit, &held.reply, &held.thread) {
             (Some(of), ..) => ChatCommand::Edit { timeline, item: of.event.clone(), message },
             (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
             (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
             (None, None, None) => ChatCommand::Send { room, message },
         });
-        self.in_flight += 1;
         Ok(())
     }
 
@@ -434,6 +475,9 @@ impl ChatState {
         use super::composer::hold::{Quit, LEAVE_AFTER};
         match answer {
             QuitAnswer::SendNow => {
+                // the file first: a forced end can come at any moment after the messages are handed over (CHAT-565)
+                self.keep_undelivered();
+                self.leave_by.get_or_insert_with(|| crate::scheduler::now() + Duration::from_secs_f64(LEAVE_AFTER));
                 self.hold.send_all_now();
                 self.tick_hold();
                 self.quit = Quit::Leaving(self.clock + LEAVE_AFTER);
@@ -447,10 +491,21 @@ impl ChatState {
         }
     }
 
+    /// How many messages and files the sources of the listed accounts have been given and have not yet confirmed (CHAT-509). An account that is gone takes its part away
+    /// (its confirmation never comes, #1518); one that is listed keeps it, whatever its state.
+    pub(crate) fn in_flight(&self) -> usize {
+        self.accounts.iter().map(|a| a.in_flight).sum()
+    }
+
+    /// Every held message and every file has been given to the client and the client has put it in its stored send queue: what the end of a session waits for (DATA-038).
+    pub fn all_handed_over(&self) -> bool {
+        self.hold.is_empty() && self.in_flight() == 0 && self.files.unqueued() == 0
+    }
+
     /// The window that is leaving (after Send now or Discard) may close now: every message that was handed over is in the
     /// stored send queue, or the fallback time is up (CHAT-509).
     pub fn may_close(&self) -> bool {
-        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if (self.in_flight == 0 && self.files.unqueued() == 0) || self.clock >= at)
+        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if (self.in_flight() == 0 && self.files.unqueued() == 0) || self.clock >= at)
     }
 
     /// Undo of a held message (CHAT-509): its text is back in the box where it was; nothing has left the device.
@@ -649,20 +704,36 @@ impl ChatState {
 
     /// Start an account with this source (or the reason it has none).
     pub fn attach(&mut self, entry: ChatAccountEntry, source: Result<Box<dyn ChatSource>, String>) {
+        // (a message that the old source did not confirm will not be confirmed by this one, CHAT-565)
+        self.undelivered.source_replaced(&entry.id);
         self.accounts.retain(|a| a.entry.id != entry.id);
         let (source, problem) = match source {
             Ok(s) => (Some(s), None),
             Err(e) => (None, Some(e)),
         };
         let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
-        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new(), favourite_saving: HashMap::new(), rebuilding: None });
+        self.accounts.push(AccountRt {
+            entry,
+            source,
+            problem,
+            info,
+            trust: Default::default(),
+            rooms: RoomList::default(),
+            timelines: HashMap::new(),
+            notify_saving: HashMap::new(),
+            favourite_saving: HashMap::new(),
+            rebuilding: None,
+            in_flight: 0,
+        });
     }
 
     /// Collect what the sources delivered and apply it. True when anything came.
     pub fn poll(&mut self) -> bool {
         let mut any = false;
         let focused = self.window_focused;
-        for a in &mut self.accounts {
+        // what became of the messages, edits and files given to a source, by the place of its account: handled after the loop (`outcome`)
+        let mut outcomes: Vec<(usize, ChatUpdate)> = Vec::new();
+        for (n, a) in self.accounts.iter_mut().enumerate() {
             let Some(src) = a.source.as_mut() else { continue };
             for u in src.poll() {
                 any = true;
@@ -720,58 +791,118 @@ impl ChatState {
                     ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
                     ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
-                    // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
-                    ChatUpdate::Queued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
-                    // a file the source was given: in its stored send queue, or why not (CHAT-528, CHAT-529)
-                    ChatUpdate::FileQueued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
-                    ChatUpdate::FileNotSent { room, name, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
-                        self.files.not_sent(&a.entry.id, &room, &name);
-                        self.messages.push(format!("{}: {name} was not sent: {why}", a.entry.user_id));
-                    }
+                    // what became of a message, an edit or a file given to the source (CHAT-509, CHAT-510, CHAT-528, CHAT-533), and of an earlier connection's (#1532): after the loop
+                    u @ (ChatUpdate::Queued { .. }
+                    | ChatUpdate::NotSent { .. }
+                    | ChatUpdate::NotSentIn { .. }
+                    | ChatUpdate::FileQueued { .. }
+                    | ChatUpdate::FileNotSent { .. }
+                    | ChatUpdate::EditNotSent { .. }
+                    | ChatUpdate::Earlier(_)
+                    | ChatUpdate::ConnectionOver { .. }) => outcomes.push((n, u)),
                     ChatUpdate::UploadLimit(limit) => {
                         self.files.limits.insert(a.entry.id.clone(), limit);
-                    }
-                    // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
-                    ChatUpdate::EditNotSent { timeline, item, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
-                        // (back in the box it came from: the room's, or the thread's panel, #871)
-                        let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room }, thread: timeline.thread };
-                        self.composer.put_back_edit(&b, super::composer::edit::EditOf { event: item, original: String::new() }, &message.body);
-                        self.messages.push(format!("{}: {why} Your edit is back in the box.", a.entry.user_id));
                     }
                     // a deletion that was refused: the message stays, in words (CHAT-534)
                     ChatUpdate::DeleteFailed { item, why, .. } => {
                         self.composer.deleting.remove(&item);
                         self.messages.push(format!("{}: {why}", a.entry.user_id));
                     }
-                    // a reply or a message of a thread's box that the send queue could not take: back in its box, with its strip
-                    ChatUpdate::NotSentIn { timeline, reply, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
-                        let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room.clone() }, thread: timeline.thread.clone() };
-                        let known = reply.map(|id| {
-                            let found = a.timelines.get(&timeline).into_iter().flat_map(|t| t.items.iter()).find_map(|i| match i {
-                                TimelineItem::Event(e) if e.event_id == id => super::composer::reply::reply_to(e),
-                                _ => None,
-                            });
-                            found.unwrap_or(super::composer::reply::ReplyOf { event: id, sender: "a message".into(), preview: String::new() })
-                        });
-                        match known {
-                            Some(of) => self.composer.put_back_reply(&b, of, &message.body),
-                            None => self.composer.put_back(&b, &message.body),
-                        }
-                        self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
-                    }
-                    ChatUpdate::NotSent { room, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
-                        self.composer.put_back(&ChatRef { account: a.entry.id.clone(), room }, &message.body);
-                        self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
-                    }
                 }
             }
         }
-        self.resolve_jumps();
+        for (n, u) in outcomes {
+            self.outcome(n, u);
+        }
+        self.after_updates();
         any
+    }
+
+    /// What follows the updates of the clients: the jumps that can be done now, and the messages that could not leave: what a client confirmed or refused goes
+    /// to their file, and the file of the last run goes back to its boxes (CHAT-565).
+    fn after_updates(&mut self) {
+        self.resolve_jumps();
+        self.flush_undelivered();
+        self.restore_undelivered();
+    }
+
+    /// What became of a message, an edit or a file given to the source of the account at place `n` (CHAT-509, CHAT-510, CHAT-528, CHAT-533): the notice of **this** connection
+    /// confirms it (the count of the close and the file of the kept messages, CHAT-565) or returns its text to its box with the reason. A notice of an **earlier** connection
+    /// ([`ChatUpdate::Earlier`], #1532) confirms nothing and never touches the count or an entry of this one: a late refusal returns its text only when the window still holds
+    /// that message as given to an earlier connection (`Undelivered::refused_earlier`); with none the text is already in its box or waits (CHAT-575), and only the reason is shown.
+    /// Nothing else is ever wrapped in `Earlier`; if it were, it is ignored. `ChatUpdate::ConnectionOver` freezes the entries as a swap does and keeps the count of what the source still holds.
+    fn outcome(&mut self, n: usize, u: ChatUpdate) {
+        if let ChatUpdate::ConnectionOver { held_messages, held_files } = u {
+            // the connection is over (#1532): what was handed over to it is in doubt, as when the source is replaced; what the source still holds is waited for
+            let a = &mut self.accounts[n];
+            a.in_flight = a.in_flight.min(held_messages + held_files);
+            self.undelivered.connection_over(&a.entry.id, held_messages);
+            return;
+        }
+        let (earlier, u) = match u {
+            ChatUpdate::Earlier(inner) => (true, *inner),
+            u => (false, u),
+        };
+        let a = &mut self.accounts[n];
+        let (account, user) = (a.entry.id.clone(), a.entry.user_id.clone());
+        if !earlier && matches!(u, ChatUpdate::Queued { .. } | ChatUpdate::FileQueued { .. } | ChatUpdate::FileNotSent { .. } | ChatUpdate::EditNotSent { .. } | ChatUpdate::NotSentIn { .. } | ChatUpdate::NotSent { .. }) {
+            a.in_flight = a.in_flight.saturating_sub(1);
+        }
+        // whether the text of a refusal goes back to its box: always for this connection's, for an earlier one only with a frozen entry (#1532)
+        let back = |undelivered: &mut super::undelivered::Undelivered, room: &str, body: &str| {
+            if earlier {
+                undelivered.refused_earlier(&account, room, body)
+            } else {
+                undelivered.refused(&account, room, body);
+                true
+            }
+        };
+        match u {
+            ChatUpdate::Queued { room } if !earlier => self.undelivered.queued(&account, &room),
+            ChatUpdate::FileNotSent { room, name, why } => {
+                // (an earlier connection's refusal of a file says so and nothing else: it could hit the upload of this one that has the same name)
+                if !earlier {
+                    self.files.not_sent(&account, &room, &name);
+                }
+                self.messages.push(format!("{user}: {name} was not sent: {why}"));
+            }
+            // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
+            ChatUpdate::EditNotSent { timeline, item, message, why } => {
+                if back(&mut self.undelivered, &timeline.room, &message.body) {
+                    // (back in the box it came from: the room's, or the thread's panel, #871)
+                    let b = super::composer::BoxRef { chat: ChatRef { account, room: timeline.room }, thread: timeline.thread };
+                    self.composer.put_back_edit(&b, super::composer::edit::EditOf { event: item, original: String::new() }, &message.body);
+                    self.messages.push(format!("{user}: {why} Your edit is back in the box."));
+                } else {
+                    self.messages.push(format!("{user}: {why} {LATE_REFUSAL}"));
+                }
+            }
+            // a reply or a message of a thread's box that the send queue could not take: back in its box, with its strip
+            ChatUpdate::NotSentIn { timeline, reply, message, why } => {
+                if back(&mut self.undelivered, &timeline.room, &message.body) {
+                    let b = super::composer::BoxRef { chat: ChatRef { account, room: timeline.room.clone() }, thread: timeline.thread.clone() };
+                    let known = reply.map(|id| answered_message(self.accounts[n].timelines.get(&timeline), id));
+                    match known {
+                        Some(of) => self.composer.put_back_reply(&b, of, &message.body),
+                        None => self.composer.put_back(&b, &message.body),
+                    }
+                    self.messages.push(format!("{user}: {why} Your message is back in the box."));
+                } else {
+                    self.messages.push(format!("{user}: {why} {LATE_REFUSAL}"));
+                }
+            }
+            // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
+            ChatUpdate::NotSent { room, message, why } => {
+                if back(&mut self.undelivered, &room, &message.body) {
+                    self.composer.put_back(&ChatRef { account, room }, &message.body);
+                    self.messages.push(format!("{user}: {why} Your message is back in the box."));
+                } else {
+                    self.messages.push(format!("{user}: {why} {LATE_REFUSAL}"));
+                }
+            }
+            // a confirmation (a file's, a message's) only counted above; an earlier connection's confirms nothing; anything else is not an outcome
+            _ => {}
+        }
     }
 
     /// The messages that should notify (CHAT-172) since the last call.
@@ -927,23 +1058,25 @@ impl ChatState {
     }
 
     /// Copy the files whose picker has answered. Called every frame.
-    pub fn take_saves(&mut self, ctx: &egui::Context) {
+    pub fn take_saves(&mut self, ctx: &egui::Context, vault_root: Option<&std::path::Path>) {
         let keys: Vec<String> = self.saves.keys().cloned().collect();
         for k in keys {
             if let Some(dest) = crate::file_picker::take(ctx, &k).and_then(|p| p.paths.into_iter().next()) {
-                self.complete_save(&k, &dest);
+                self.complete_save(&k, &dest, vault_root);
             }
         }
     }
 
     /// Write the file where the person chose: the one place decrypted content reaches a disk, by their own choice. Nothing goes to the server.
     /// The file the person picked may be one that exists: it is replaced in one step (DATA-004, CHAT-402), so a write that fails halfway
-    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. A link at the place is an error and is
-    /// never written through (the place may be inside a vault, SEC-047); a file that exists keeps its permissions, a new one gets the usual
-    /// default (not owner-only: the person chose where it goes and may share it).
-    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path) {
+    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. The write is the one of an export of a note
+    /// (`vault::write_export`, SEC-047): inside the open vault (`vault_root`) no link on the way is followed, one is an error and nothing is
+    /// written behind it; outside it the place is the person's own and a link they keep at the file itself (a dotfile manager, a synced folder)
+    /// is followed and stays a link. A file that exists keeps its permissions, a new one gets the usual default (not owner-only: the person
+    /// chose where it goes and may share it).
+    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path, vault_root: Option<&std::path::Path>) {
         let Some(bytes) = self.saves.remove(key) else { return };
-        self.messages.push(match crate::fsutil::write_atomic(dest, bytes.as_slice()) {
+        self.messages.push(match crate::vault::write_export(vault_root.unwrap_or(std::path::Path::new("")), dest, bytes.as_slice()) {
             Ok(_) => format!("Saved {}", dest.display()),
             Err(e) => format!("Could not save {}: {e}", dest.display()),
         });
@@ -1184,16 +1317,18 @@ mod tests {
         st.start_save(&ctx, &id, &att, bytes);
         let k = st.saves.keys().next().unwrap().clone();
         let dest = dir.join("saved.pdf");
-        st.complete_save(&k, &dest);
+        st.complete_save(&k, &dest, None);
         assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-bytes");
         assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
-        st.complete_save(&k, &dest);
+        st.complete_save(&k, &dest, None);
         assert_eq!(st.messages.len(), 1, "an answer counts once");
         // a place that cannot be written says so
         st.start_save(&ctx, &id, &att, Arc::new(vec![1]));
-        st.complete_save(&k, &dir.join("no-such-folder").join("x.pdf"));
+        // (a folder that is not there is made, as for an export; a place below a file cannot be)
+        std::fs::write(dir.join("a-file"), b"x").unwrap();
+        st.complete_save(&k, &dir.join("a-file").join("x.pdf"), None);
         assert!(st.messages[1].starts_with("Could not save "), "{:?}", st.messages);
-        st.take_saves(&ctx);
+        st.take_saves(&ctx, None);
     }
 
     /// The names in a folder, sorted.
@@ -1201,6 +1336,41 @@ mod tests {
         let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         v.sort();
         v
+    }
+
+    // spec: CHAT-402, DATA-004
+    #[cfg(unix)]
+    #[test]
+    fn chat_402_a_link_at_the_place_the_person_chose_is_followed_and_stays_a_link() {
+        let dir = test_dir::TestDir::new("chat-state-save-link");
+        let (mut st, _s) = state_with("ada");
+        let real = dir.join("real.txt");
+        std::fs::write(&real, b"old").unwrap();
+        let link = dir.join("chosen.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &link, None);
+        assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
+        assert_eq!(std::fs::read(&real).unwrap(), b"new", "the file behind the link is written");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "and the link stays");
+    }
+
+    // spec: CHAT-402, SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn chat_402_a_link_inside_the_open_vault_is_refused_and_nothing_is_written_behind_it() {
+        let dir = test_dir::TestDir::new("chat-state-save-vault-link");
+        let (mut st, _s) = state_with("ada");
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"old").unwrap();
+        let vault = dir.join("vault");
+        std::fs::create_dir(&vault).unwrap();
+        let link = vault.join("chosen.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &link, Some(&vault));
+        assert!(st.messages[0].starts_with("Could not save "), "{:?}", st.messages);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"old");
     }
 
     // spec: CHAT-402, DATA-004
@@ -1214,7 +1384,7 @@ mod tests {
         let save = |st: &mut ChatState, dest: &std::path::Path, bytes: &[u8]| {
             st.start_save(&ctx, &id, &att, Arc::new(bytes.to_vec()));
             let k = st.saves.keys().next().unwrap().clone();
-            st.complete_save(&k, dest);
+            st.complete_save(&k, dest, None);
             st.messages.last().cloned().unwrap_or_default()
         };
         // a file that is there is replaced, whole, and nothing else is left in the folder

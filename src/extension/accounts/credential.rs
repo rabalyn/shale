@@ -48,6 +48,11 @@ type TokenSource = Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sy
 struct RunSecret(Mutex<Option<Zeroizing<String>>>);
 
 impl RunSecret {
+    /// A run whose secret is `secret` from the start: the one the person typed in the form (EXT-390), never read from the keyring.
+    fn preset(secret: Zeroizing<String>) -> RunSecret {
+        RunSecret(Mutex::new(Some(secret)))
+    }
+
     /// The secret: the one this run has read already, else the one the keyring has now (and kept for the rest of the run).
     fn get(&self, addon: &str, account: &str, field: &str) -> Result<Zeroizing<String>, String> {
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -78,13 +83,23 @@ pub fn redirect_key(addon: &str, account: &str) -> String {
     format!("{}{addon}/{account}", crate::connector_hosts::EXTENSION_KEY_PREFIX)
 }
 
+/// The address of the account's own server (FRG-112): the account's address, or `https://` and the host that the manifest's `own_hosts` maps the host of
+/// the address to (the forge `github.com` is served by `api.github.com`), when the address is that host at port 443.
+fn own_address(decl: &CredentialDecl, base: &str) -> String {
+    let mapped = crate::http_curl::Origin::parse(base).ok().filter(|o| o.port == 443).and_then(|o| decl.own_hosts.iter().find(|(from, _)| from.eq_ignore_ascii_case(&o.host)).map(|(_, to)| to.clone()));
+    match mapped {
+        Some(host) => format!("https://{host}"),
+        None => base.to_string(),
+    }
+}
+
 /// The grant of an account: its own server (the host and port of its address), the hosts of the manifest's credential and the
 /// hosts the person approved for it when a redirect asked (the question extends this list, SEC-066); none of them gets a
 /// login (EXT-042).
 pub fn grant(addon: &str, decl: &CredentialDecl, account: &Account) -> Result<Grant, String> {
     let name = if account.name.trim().is_empty() { account.id.as_str() } else { account.name.trim() };
     let key = redirect_key(addon, &account.id);
-    let mut grant = Grant::new().named(name).keyed(&key).own_url(&account.base()).map_err(|e| format!("the address of the account: {e}"))?;
+    let mut grant = Grant::new().named(name).keyed(&key).own_url(&own_address(decl, &account.base())).map_err(|e| format!("the address of the account: {e}"))?;
     for host in &decl.hosts {
         grant = grant.extra(host, &[443]);
     }
@@ -134,8 +149,9 @@ pub fn builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Opt
 
 /// The service's maker of the connection for one run of the add-on's request chain (a sync, an action; `RunCall`): as [`builder`], but the account's secret is
 /// read from the keyring once, by the run's first request, and kept in memory for the rest of the run (EXT-094). It goes with the maker, so
-/// when the run ends and its service is dropped the secret is zeroed; a secret typed again during a run is used from the next run on.
-pub fn run_builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<Login>) -> Builder {
-    let (addon, decl, account, run) = (addon.to_string(), decl.clone(), account.clone(), Arc::new(RunSecret::default()));
+/// when the run ends and its service is dropped the secret is zeroed; a secret typed again during a run is used from the next run on. With a `typed` secret
+/// (a call of the account form, EXT-390) the run uses it for the account's address and never asks the keyring.
+pub fn run_builder(addon: &str, decl: &CredentialDecl, account: &Account, login: Option<Login>, typed: Option<Zeroizing<String>>) -> Builder {
+    let (addon, decl, account, run) = (addon.to_string(), decl.clone(), account.clone(), Arc::new(typed.map_or_else(RunSecret::default, RunSecret::preset)));
     Arc::new(move || net_account_for(&addon, &decl, &account, login.as_ref(), Some(&run)))
 }

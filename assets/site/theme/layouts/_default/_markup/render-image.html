@@ -1,48 +1,5 @@
-{{- /* The embeds of a note (SITE-033 to SITE-037). The exporter's title says how the file is shown: `shale:` and `;`-separated `width=N`, `height=N`, `page=N` (a PDF, SITE-087), `player=audio|video|pdf`, `drawing=WxH`, `diagram=WxH` (a Mermaid diagram as an SVG picture, MERM-014), `formula=<descent>x<height>` in em with `place=inline|block` (a formula SVG, SITE-084). */ -}}
-{{- $d := .Destination -}}{{- if and (strings.HasPrefix $d "/") (not (strings.HasPrefix $d "//")) }}{{ $d = relURL (strings.TrimPrefix "/" $d) }}{{ end -}}
-{{- $title := .Title -}}{{- $w := 0 -}}{{- $h := 0 -}}{{- $page := 0 -}}{{- $player := "" -}}{{- $drawing := "" -}}{{- $diagram := "" -}}{{- $formula := "" -}}{{- $place := "" -}}
-{{- if strings.HasPrefix $title "shale:" }}
-{{- range split (strings.TrimPrefix "shale:" $title) ";" }}
-{{- $kv := split . "=" }}
-{{- if eq (len $kv) 2 }}
-{{- if eq (index $kv 0) "width" }}{{ $w = int (index $kv 1) }}{{ end }}
-{{- if eq (index $kv 0) "height" }}{{ $h = int (index $kv 1) }}{{ end }}
-{{- if eq (index $kv 0) "page" }}{{ $page = int (index $kv 1) }}{{ end }}
-{{- if eq (index $kv 0) "player" }}{{ $player = index $kv 1 }}{{ end }}
-{{- if eq (index $kv 0) "drawing" }}{{ $drawing = index $kv 1 }}{{ end }}
-{{- if eq (index $kv 0) "diagram" }}{{ $diagram = index $kv 1 }}{{ end }}
-{{- if eq (index $kv 0) "formula" }}{{ $formula = index $kv 1 }}{{ end }}
-{{- if eq (index $kv 0) "place" }}{{ $place = index $kv 1 }}{{ end }}
-{{- end }}
-{{- end }}
-{{- $title = "" }}
-{{- end -}}
-{{- /* a picture comes from this site, from a web address or from a data address of a picture; any other scheme is its alt text alone (SITE-047) */ -}}
-{{- $allowed := or (findRE `(?i)^(https?):` .Destination) (findRE `(?i)^data:image/(png|jpe?g|gif|webp|avif|bmp)[;,]` .Destination) (findRE `^[^:/?#\x00-\x20]*([/?#]|$)` .Destination) -}}
-{{- if not $allowed }}{{ .PlainText }}{{ else -}}
-{{- $label := .PlainText -}}{{- if not $label }}{{ $label = path.Base (urls.Parse .Destination).Path }}{{ end -}}
-{{- if eq $player "audio" -}}
-<audio class="player" controls preload="none" src="{{ $d | safeURL }}"{{ with $w }} style="width: {{ . }}px"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></audio>
-{{- else if eq $player "video" -}}
-<video class="player" controls preload="metadata" src="{{ $d | safeURL }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $h }} height="{{ . }}"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></video>
-{{- else if eq $player "pdf" -}}
-<a class="player pdf" href="{{ $d | safeURL }}{{ with $page }}#page={{ . }}{{ end }}" download>{{ $label }}</a>
-{{- else if $formula -}}
-{{- $f := split $formula "x" -}}
-{{- /* the alt text is the TeX: the exporter escaped its backslashes and Markdown characters, which goldmark hands on as written */ -}}
-{{- $alt := .PlainText | replaceRE "\\\\([\\\\`*_\\[\\]<$~|])" "$1" -}}
-<img class="formula{{ if eq $place "block" }} block{{ end }}" src="{{ $d | safeURL }}" alt="{{ $alt }}" style="{{ if ne $place "block" }}{{ printf "vertical-align: -%.4fem; " (float (index $f 0)) | safeCSS }}{{ end }}{{ printf "height: %.4fem" (float (index $f 1)) | safeCSS }}" loading="lazy">
-{{- else if $diagram -}}
-{{- $size := split $diagram "x" -}}
-{{- /* the alt text is the diagram's code: the exporter escaped its Markdown characters, which goldmark hands on as written */ -}}
-{{- $alt := .PlainText | replaceRE "\\\\([\\\\`*_\\[\\]<$~|])" "$1" -}}
-<img class="diagram" src="{{ $d | safeURL }}" alt="{{ $alt }}" width="{{ int (index $size 0) }}" height="{{ int (index $size 1) }}" loading="lazy">
-{{- else if $drawing -}}
-{{- $size := split $drawing "x" -}}{{- $dw := int (index $size 0) -}}{{- $dh := int (index $size 1) -}}
-{{- $shown := $w | default $dw -}}
-<img class="drawing" src="{{ $d | safeURL }}" alt="{{ .PlainText }}" width="{{ $shown }}" height="{{ div (mul $shown $dh) (cond (gt $dw 0) $dw 1) }}" loading="lazy">
-{{- else -}}
-<img src="{{ $d | safeURL }}" alt="{{ .PlainText }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $h }} height="{{ . }}"{{ end }}{{ with $title }} title="{{ . }}"{{ end }} loading="lazy">
-{{- end -}}
-{{- end -}}
+{{- /* the one place that writes an embed is the partial `shale-embed.html` (SITE-104), which the shortcode `shale-html` uses for a picture in an HTML block too. The exporter's title says how the file is shown: `shale:` and the `;`-separated parts of the partial */ -}}
+{{- $title := .Title -}}{{- $parts := "" -}}
+{{- if strings.HasPrefix $title "shale:" }}{{ $parts = strings.TrimPrefix "shale:" $title }}{{ $title = "" }}{{ end -}}
+{{- partial "shale-embed.html" (dict "dest" .Destination "title" $title "parts" $parts "alt" .PlainText "markdown" true) -}}
 {{- /* no space after the embed */ -}}

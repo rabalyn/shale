@@ -40,6 +40,8 @@ roxmltree = "0.20"
 
 [dev-dependencies]
 shale-addon-sdk = { path = "../shale-addon-sdk", features = ["testing"] }
+# the fault hook of the file crate: a copy that fails or stops half way (XWIKI-041, DATA-021)
+shale-fsio = { path = "../shale-fsio", features = ["fault-injection"] }
 # unique temporary folders for the tests (DEV-052); `toml` reads the manifest and the Cargo.toml files in the guards
 test-dir = { path = "../test-dir" }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }

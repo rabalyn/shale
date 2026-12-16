@@ -12,7 +12,8 @@
 //! The add-ons Shale ships register from inside the binary, under the addon id `shale` ([`builtin`]).
 
 use crate::registry::{Key, Registry};
-use std::sync::OnceLock;
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock, RwLock};
 
 /// The text rules of one add-on's notes.
 #[derive(Clone, Copy)]
@@ -22,6 +23,37 @@ pub struct NoteRules {
     /// The text with the item `item_id` taken out: its block, and what quotes it. None when nothing
     /// changes. Pure: the purge applies it to every earlier version of the note.
     pub redact: fn(&str, &str) -> Option<String>,
+    /// How the note is split into the parts that the person's own text keeps a check value for (OWN-013): None for a note that has none.
+    pub parts: Option<Parts>,
+    /// What the history half of OWN-016 needs of the blocks of the person's below a deleted message: None for a note that has none.
+    pub blocks: Option<Blocks>,
+}
+
+/// The parts of a note of an add-on whose check line names them (OWN-013).
+#[derive(Clone, Copy)]
+pub struct Parts {
+    /// Do these ids of a check line belong to this kind of note?
+    pub fits: fn(&[crate::own::line::Entry]) -> bool,
+    /// Does the line start a part?
+    pub is_start: fn(&str) -> bool,
+    /// The parts of the text without its check line: `(id, hashed text)`.
+    pub parts: fn(&str) -> Vec<(String, String)>,
+}
+
+/// What `Blocks::held` is: the note on disk, its conflict copies and the copies named, what they hold below a message.
+pub type Held = fn(&std::path::Path, &str, &[String], &str) -> Result<std::collections::BTreeSet<String>, String>;
+
+/// The blocks of the person's below a deleted message, for the purge of the history (OWN-016): all pure but `held`, which reads the vault.
+#[derive(Clone, Copy)]
+pub struct Blocks {
+    /// The check values of the blocks below the message `anchor` of a text.
+    pub values: fn(&str, &str) -> Vec<String>,
+    /// The values the note on disk, its conflict copies and the copies named hold below the message now; an error when something cannot be read.
+    pub held: Held,
+    /// A version of a note without the blocks whose values are in the list, or None when none goes.
+    pub redact: fn(&str, &str, &[String]) -> Option<String>,
+    /// Whether a version holds the message and cannot be cleaned of the listed blocks for sure.
+    pub unclear: fn(&str, &str, &[String]) -> bool,
 }
 
 /// The built-in rules, registered from inside the binary.
@@ -57,6 +89,115 @@ fn redact_with(rules: &Registry<NoteRules>, text: &str, item_id: &str) -> Option
     (now != text).then_some(now)
 }
 
+/// The check values of the blocks below the message `anchor` of a text, by every registered rule that has blocks.
+pub fn block_values(text: &str, anchor: &str) -> Vec<String> {
+    registry().iter().filter_map(|(_, r)| r.blocks).flat_map(|b| (b.values)(text, anchor)).collect()
+}
+
+/// The values that the note on disk and its copies hold below the message now (OWN-016); an error when a note, a copy or a folder cannot be read.
+pub fn held_values(root: &std::path::Path, rel: &str, also: &[String], anchor: &str) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut all = std::collections::BTreeSet::new();
+    for b in registry().iter().filter_map(|(_, r)| r.blocks) {
+        all.extend((b.held)(root, rel, also, anchor)?);
+    }
+    Ok(all)
+}
+
+/// A version of a note without the blocks of the list below the message `anchor`; None when no rule cut anything.
+pub fn redact_blocks(text: &str, anchor: &str, blocks: &[String]) -> Option<String> {
+    let mut now = text.to_string();
+    for b in registry().iter().filter_map(|(_, r)| r.blocks) {
+        if let Some(next) = (b.redact)(&now, anchor, blocks) {
+            now = next;
+        }
+    }
+    (now != text).then_some(now)
+}
+
+/// Whether a version holds the message and cannot be cleaned of the blocks of the list for sure.
+pub fn blocks_unclear(text: &str, anchor: &str, blocks: &[String]) -> bool {
+    registry().iter().filter_map(|(_, r)| r.blocks).any(|b| (b.unclear)(text, anchor, blocks))
+}
+
+/// How a note of one layout is brought up to date after a rewrite by the host (OWN-013, #1409): the text before and after the rewrite in, the text the rewrite should have
+/// made out; None when the note is not one of this layout, or is not understood, or needs nothing. A layout note cannot be split into parts without its layout, which an
+/// add-on declares in its manifest, so the code of the add-ons fills a registry and the core asks it without naming or depending on an add-on.
+pub type LayoutRewrite = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
+
+fn layouts() -> &'static RwLock<BTreeMap<String, Vec<LayoutRewrite>>> {
+    static LAYOUTS: OnceLock<RwLock<BTreeMap<String, Vec<LayoutRewrite>>>> = OnceLock::new();
+    LAYOUTS.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
+/// The layouts of the add-on `id` replace the ones it had (an add-on that declares none removes its entry). A poisoned lock is read through: the registry holds only
+/// closures and has no state that a panic could leave half done. A stopped add-on is not removed: its layout is still the right one for the notes it wrote.
+pub fn register_layouts(id: &str, rewrites: Vec<LayoutRewrite>) {
+    let mut all = layouts().write().unwrap_or_else(|e| e.into_inner());
+    if rewrites.is_empty() {
+        all.remove(id);
+    } else {
+        all.insert(id.to_string(), rewrites);
+    }
+}
+
+/// `new`, the text of the note `old` after a rewrite by the host (a link pointed at another file, the property of a neighbour in a thread, the properties of a sink), with the
+/// check line rebased onto it (OWN-013, `own::rebase`): the rewrite neither turns an untouched part into an edited one (which would later cost a block or a copy) nor hides a real
+/// edit. The kind of the note is told by the ids in its line: `note` a whole-note proposal, `front` and `body` an import (both read by `own::kinds`), the ids of a chat message by
+/// the rule of the chat archive. For a note of **another kind, or with no line** the layouts that add-ons registered ([`register_layouts`]) are asked: when all that answer
+/// give the same text, that is the text; when none answers, or two differ, the rewrite is returned as the host made it (doubt is the person's, never a guess).
+pub fn rewritten(old: &str, new: &str) -> String {
+    if new.contains("shale: check") {
+        if let Some(done) = rebased_by_kind(old, new) {
+            return done;
+        }
+    }
+    by_layout(old, new)
+}
+
+/// The note of a kind the core knows: Some(text) when the kind is told (the text is `new` itself when nothing needs to change), None for any other kind or line.
+fn rebased_by_kind(old: &str, new: &str) -> Option<String> {
+    use crate::own::canon::{unix, uses_crlf, with_ends};
+    use crate::own::line::{self, attach, State};
+    let (o, n) = (unix(old), unix(new));
+    let State::Entries(entries) = line::take(&n, &|_| false).state else { return None };
+    let ids = |f: &dyn Fn(&str) -> bool| !entries.is_empty() && entries.iter().all(|e| f(&e.id));
+    let built_in =
+        [Parts { fits: |_| false, is_start: crate::own::kinds::whole_is_start, parts: crate::own::kinds::whole_parts }, Parts { fits: |_| false, is_start: crate::own::kinds::import_is_start, parts: crate::own::kinds::import_parts }];
+    let kind = if ids(&|i| i == crate::own::kinds::WHOLE_PART) {
+        Some(built_in[0])
+    } else if ids(&|i| i == crate::own::kinds::FRONT || i == crate::own::kinds::BODY) {
+        Some(built_in[1])
+    } else {
+        registry().iter().filter_map(|(_, r)| r.parts).find(|p| (p.fits)(&entries))
+    };
+    let Parts { is_start, parts, .. } = kind?;
+    let (to, tn) = (line::take(&o, &is_start), line::take(&n, &is_start));
+    // the rewrite left the line alone: if it is not the same line, something else is going on and the note stays as it is
+    let (State::Entries(before), State::Entries(after)) = (&to.state, &tn.state) else { return Some(new.to_string()) };
+    if before != after {
+        return Some(new.to_string());
+    }
+    let rebased = crate::own::rebase::rebase(after, &parts(&to.text), &parts(&tn.text));
+    if rebased == *after {
+        return Some(new.to_string());
+    }
+    Some(with_ends(&attach(&tn.text, &rebased), uses_crlf(new)))
+}
+
+/// The answer of the registered layouts (OWN-013, #1409): the one text they agree on, or `new` as it was made.
+fn by_layout(old: &str, new: &str) -> String {
+    // (the functions are taken out of the lock before they run: a layout may take its time, and none may find the registry locked)
+    let asked: Vec<LayoutRewrite> = layouts().read().unwrap_or_else(|e| e.into_inner()).values().flatten().cloned().collect();
+    if asked.is_empty() {
+        return new.to_string();
+    }
+    let answers: Vec<String> = asked.iter().filter_map(|f| f(old, new)).collect();
+    match answers.split_first() {
+        Some((first, rest)) if rest.iter().all(|a| a == first) => first.clone(),
+        _ => new.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -83,10 +224,66 @@ mod tests {
         assert!(is_note(archive), "the chat rule knows its notes");
         assert!(!is_note("# a plain note\n"), "and no other");
         let mut rules = Registry::new();
-        rules.register(key("one"), NoteRules { is_note: |t| t.starts_with("one"), redact: upper }).unwrap();
-        rules.register(key("two"), NoteRules { is_note: |t| t.starts_with("two"), redact: |t, id| t.contains("x").then(|| t.replace('x', id)) }).unwrap();
+        rules.register(key("one"), NoteRules { is_note: |t| t.starts_with("one"), redact: upper, parts: None, blocks: None }).unwrap();
+        rules.register(key("two"), NoteRules { is_note: |t| t.starts_with("two"), redact: |t, id| t.contains("x").then(|| t.replace('x', id)), parts: None, blocks: None }).unwrap();
         // the rules run in the order they were registered, each on the text the one before it left: "one" makes "AB x", and "two" takes that x out
         assert_eq!(redact_with(&rules, "ab x", "ab").as_deref(), Some("AB ab"));
         assert_eq!(redact_with(&rules, "nothing here", "zz"), None, "no rule changed it");
+    }
+
+    use crate::own::canon::value;
+    use crate::own::line::Entry;
+
+    fn whole(link: &str) -> String {
+        let body = format!("# T\n\nsee [[{link}]]");
+        crate::own::line::attach(&format!("---\nsource: \"x\"\n---\n{body}\n"), &[Entry::new("note", value(&body))])
+    }
+
+    // spec: OWN-013
+    #[test]
+    fn own_013_a_rewritten_link_moves_the_value_of_an_untouched_part_and_not_that_of_an_edited_one() {
+        let (old, new) = (whole("Old"), whole("Old").replace("[[Old]]", "[[New]]"));
+        let fixed = rewritten(&old, &new);
+        assert_eq!(fixed, whole("New"), "the value follows the text");
+        // an edited part: the value stays what Shale wrote, so it is still an edit
+        let edited = old.replace("see", "my words, see");
+        let after = rewritten(&edited, &edited.replace("[[Old]]", "[[New]]"));
+        assert_eq!(after.lines().last(), old.lines().last(), "{after}");
+    }
+
+    // spec: OWN-013
+    #[test]
+    fn own_013_a_note_without_a_line_a_foreign_line_and_a_kind_that_is_not_known_come_back_as_the_rewrite_made_them() {
+        let (old, new) = ("a [[Old]]\n", "a [[New]]\n");
+        assert_eq!(rewritten(old, new), new);
+        let other = "x\n<!-- shale: check 1 sha256-64 f:title=0000000000000000 -->\n";
+        assert_eq!(rewritten(other, &other.replace('x', "y")), other.replace('x', "y"));
+        let foreign = whole("Old").replace("check 1", "check 2");
+        assert_eq!(rewritten(&foreign, &foreign.replace("Old", "New")), foreign.replace("Old", "New"));
+    }
+
+    // spec: OWN-013
+    #[test]
+    fn own_013_a_note_of_no_kind_the_core_knows_is_asked_of_the_registered_layouts_and_they_must_agree() {
+        let marker = "own013-registry-marker";
+        let say = |answer: &'static str| -> LayoutRewrite { Arc::new(move |_old: &str, new: &str| new.contains(marker).then(|| format!("{answer} {marker}"))) };
+        let silent: LayoutRewrite = Arc::new(|_: &str, _: &str| None);
+        let (old, new) = (format!("a [[Old]] {marker}\n"), format!("a [[New]] {marker}\n"));
+        assert_eq!(rewritten(&old, &new), new, "nothing registered: the rewrite as the host made it");
+        register_layouts("own013-test-one", vec![say("fixed")]);
+        assert_eq!(rewritten(&old, &new), format!("fixed {marker}"));
+        // another add-on that gives the same text, and a layout of it that says nothing: they agree
+        register_layouts("own013-test-two", vec![say("fixed"), silent.clone()]);
+        assert_eq!(rewritten(&old, &new), format!("fixed {marker}"));
+        // two texts: the rewrite as made, never a guess; registering again replaces what the add-on had
+        register_layouts("own013-test-two", vec![say("other")]);
+        assert_eq!(rewritten(&old, &new), new);
+        register_layouts("own013-test-two", vec![silent]);
+        assert_eq!(rewritten(&old, &new), format!("fixed {marker}"));
+        // an add-on with no layout is taken out; a note of another text is asked and no one answers
+        register_layouts("own013-test-two", vec![]);
+        register_layouts("own013-test-one", vec![]);
+        assert_eq!(rewritten(&old, &new), new);
+        assert_eq!(rewritten("a [[Old]]\n", "a [[New]]\n"), "a [[New]]\n");
     }
 }

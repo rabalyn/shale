@@ -95,7 +95,7 @@ fn xwiki_030_headings_text_and_the_title() {
     assert_eq!(o.text, "== Sub ==\n\nText **bold** and //it// and //it// --gone-- {{{x}}}.\n\n=== Deep ===\n\n----\n\nEnd");
     // the property wins, and a first heading that says the same is dropped
     let o = xw("---\ntitle: My Title\n---\n# My title\n\nText\n");
-    assert_eq!((o.title.as_deref(), o.text.as_str()), (Some("My Title"), "Text\n"));
+    assert_eq!((o.title.as_deref(), o.text.as_str()), (Some("My Title"), "Text"));
     // a first heading that is not the title stays
     assert_eq!(text("---\ntitle: Other\n---\n# Head\n\nText\n"), "= Head =\n\nText");
     // a note with no title at all

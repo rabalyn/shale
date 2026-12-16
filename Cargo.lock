@@ -7231,6 +7231,7 @@ dependencies = [
  "jiff-tzdb",
  "lettre",
  "libc",
+ "log",
  "mermaid-rs-renderer",
  "miniz_oxide 0.8.9",
  "notify",
@@ -7285,6 +7286,7 @@ dependencies = [
  "wayland-server",
  "windows-sys 0.61.2",
  "winit",
+ "xkbcommon-dl",
  "zbus",
  "zeroize",
 ]
@@ -7318,6 +7320,19 @@ dependencies = [
  "test-dir",
  "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
+]
+
+[[package]]
+name = "shale-addon-forge"
+version = "0.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "shale-addon-sdk",
+ "shale-source-protocol",
+ "test-dir",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]

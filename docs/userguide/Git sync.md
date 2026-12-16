@@ -94,7 +94,12 @@ reads which files it leaves alone.
 - **Before a push Shale looks through what would go.** Notes, text files (up to 4 MB) and every file name are checked for
   e-mail addresses, phone numbers, IBANs, postal addresses and the full names and addresses of the people in your address
   books; a file with such a finding waits until you choose **exclude** or **push anyway (I checked)** (remembered until the
-  file changes). It does not look into pictures or PDFs and does not find everything.
+  file changes). It reads a file the way the vault does (a note or text file in Windows-1252 or another single-byte encoding is read
+  with its umlauts too). A file it cannot read as text (for example UTF-16, or a note with damaged text) is not looked into: it
+  waits too, and the list says so; **exclude** it, convert it to UTF-8, or push it anyway after you looked at it. It does not look
+  into pictures or PDFs and does not find everything. While a note in one of your private folders cannot be read, Shale cannot
+  tell which files it links: a picture or file that is new in this push and that no readable note links waits too, and the list
+  names that note. Make the note readable (convert it to UTF-8), **exclude** the file, or push it anyway after you looked at it.
 - **Shale's rules for personal data are on from the start.** When you turn sync on, Shale adds a block to the
   `.gitignore` (between `# shale-ignore-begin` and `# shale-ignore-end`) for the folders that hold other people's data:
   your address books (every folder in Settings → Vault → Address books, [[Tags and people]]) and **one rule for the addons folder**
@@ -119,7 +124,8 @@ reads which files it leaves alone.
   does not remove the file from the history. The part lists the files that are **tracked and ignored**; **Stop tracking
   these files…** runs `git rm --cached` for them: they stay in your vault, the next sync removes them from the
   repository's current files, and **what was pushed before stays in the remote's history**. Another computer that
-  syncs removes its copy of those files from its vault.
+  syncs removes its copy of those files from its vault. Shale then asks git what it tracks: when git still tracks some of the
+  files, Shale says how many and the first name, as an error, instead of saying that all of them stopped.
 - **A public repository.** Shale cannot tell from an address whether a repository is public. On a service that hosts public
   repositories (GitHub, GitLab, Codeberg, …) it warns more strongly: check the repository's visibility before you sync personal data.
 
@@ -144,7 +150,28 @@ On Windows git is not confined yet.
   purge of deleted chat messages from the synced history, which is off until you turn it on and
   asks before every run (see [[Chat]], *Deleted messages*).
 - Edits you type while a sync runs are never overwritten: your text is saved as a conflict copy
-  next to the new version.
+  next to the new version. The same holds for a text that another program, or another computer
+  on a shared folder, writes into a note while the sync merges it.
+- A file of the folders git ignores (an add-on folder, an address book) that a sync would replace
+  with the others' file of the same name is kept as a conflict copy next to it first.
+- A note that two computers rename differently stays whole under both names. When a merge
+  would delete a note that was never on your computer, Shale undoes the merge and pushes nothing.
+- If Shale is closed or crashes in the middle of a merge, the next sync undoes it, keeps what you
+  wrote since as conflict copies and goes on. Git's own text with markers from that merge is kept
+  in the `.git` folder (`shale-recovered`), never among your notes.
+- Two notes whose names differ only in upper and lower case (`Note.md` and `note.md`), or in the form of an accent, are two
+  notes on Linux but one file on Windows and macOS. A computer that cannot hold both **stops the sync** and says, for example, that
+  “this disk takes the names “Note.md” and “note.md” as one name, so only one of the two notes could be kept here”. Nothing on that
+  computer was changed, your other changes are in its last commit (an edit of this one file is not committed: it stays only in the file on that computer, as it is), and both notes are safe on the computers that can hold both. Rename
+  one of the two there, so that the names differ in more than case or accent form, or, if only one of them is on this computer, rename
+  it here; then sync again. If the repository holds such a pair already, Shale never commits the one file under either name, so nothing
+  is deleted for the others. Once another computer has renamed one of the two, your next sync takes that in; the text of the one file is
+  kept as a conflict copy first when it was not what the repository holds.
+- A sync takes a lock in the vault's `.git` folder, so two computers that sync one vault on a
+  network folder wait for each other. A folder that cannot hold a lock is said in the sync's line
+  in Settings → Sync: then do not sync the vault from two computers at the same time.
+- The sync tells you what it did even when it fails after the merge (files that came in, conflict
+  copies), and when an undo it tried did not work.
 
 # Media with Git LFS
 

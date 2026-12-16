@@ -258,3 +258,5 @@ the Markdown preview is on or the note you are in is in the [[Reading view]], ra
 **Raw markdown** or **Rendered**.
 
 #userguide #search
+
+The search finds the text of your own versions in add-on notes (their tags, tasks and links count) and never the hidden check line at the end of such a note; a find in a note never selects it, and the word count does not count it.

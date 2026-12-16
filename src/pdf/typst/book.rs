@@ -83,7 +83,7 @@ impl Walk<'_> {
             (Some(r), _) => format!("![[{}]]", r.to_string_lossy()),
             // the embedded notes, the images from the web and the comments are read as every export reads them (LINK-019, EDIT-186, EDIT-154)
             (None, Some((r, text))) => {
-                let embedded = markdown::export_embeds::expand(self.vault, r, text);
+                let embedded = markdown::export_embeds::expand(self.vault, r, text, crate::markdown::export_scope::Scope::All);
                 let web = crate::web_images::for_export(&embedded, self.web_images, None);
                 self.web_files.extend(web.files);
                 for w in web.warnings {
@@ -91,7 +91,12 @@ impl Walk<'_> {
                         self.warnings.push(w);
                     }
                 }
-                labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+                let prepared = markdown::export_prep::prepare_for_export(&web.text);
+                // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+                let text = labels::strip_heading_classes(&markdown::export_prep::raw_html_out(&prepared, &r.to_string_lossy(), text)).0;
+                self.warnings.extend(markdown::export_prep::notices(&r.to_string_lossy()));
+                self.warnings.extend(markdown::export_prep::take_footnote_notices());
+                text
             }
             (None, None) => String::new(),
         };
@@ -159,11 +164,11 @@ fn bibliography(vault: &Vault, plan: &Plan, secs: &[Section], tops: &[Option<Pat
     let mut texts = Vec::new();
     for seg in 0..=tops.len() {
         let top = if seg == 0 { plan.note.as_deref() } else { tops[seg - 1].as_deref() };
-        let top = top.and_then(|n| vault.notes.get(n).map(|note| (n, note.text.as_str())));
+        let top = top.map(|n| (n, markdown::export_prep::note_text_quiet(vault, n)));
         if !secs.iter().any(|s| s.seg == seg && s.text.contains('@')) {
             continue;
         }
-        let (bib, messages) = crate::bibliography::load::load_bib_in(vault, top, &opts.thesis.default_bibliography, true, seg);
+        let (bib, messages) = crate::bibliography::load::load_bib_in(vault, top.as_ref().map(|(n, t)| (*n, &**t)), &opts.thesis.default_bibliography, true, seg);
         warnings.extend(messages);
         for (_, bytes) in bib.iter().flat_map(|b| b.files()) {
             if seen.contains(bytes) {
@@ -195,6 +200,7 @@ pub(super) struct Written {
 /// The folder `dir` of the vault as a PDF made by Typst with the template `opts.typst` names (`thesis` or `pub`): the same book as
 /// the LaTeX export (TYP-005). `progress` counts the notes written and can stop it.
 pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
+    markdown::export_prep::begin();
     let Written { source, files, mut warnings, font_files } = write_book(vault, dir, opts, progress)?;
     // a template of the catalogue needs its packages installed (TYP-011)
     let store = packages::default_store();
@@ -224,6 +230,8 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     walk.walk(&plan.items, 0);
     let (mut secs, tops, mut warnings, web_files) = (walk.out, walk.books, walk.warnings, walk.web_files);
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    warnings.extend(plan.unreadable_warnings(vault));
     if let Some(p) = progress {
         p.total.store(secs.len(), Ordering::SeqCst);
     }
@@ -246,9 +254,9 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     // the front matter of the exported book before the first chapter has roman page numbers, its appendix is lettered
     let has_front = secs.iter().any(|s| s.seg == 0 && s.part == Part::Front);
-    let top_text = plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| n.text.as_str()).unwrap_or_default();
-    let lang = Lang::property(top_text).unwrap_or_default();
-    let mut fm = markdown::front_matter_values(top_text);
+    let top_text = plan.note.as_deref().map(|n| markdown::export_prep::note_text_quiet(vault, n)).unwrap_or_default();
+    let lang = Lang::property(&top_text).unwrap_or_default();
+    let mut fm = markdown::front_matter_values(&top_text);
     for (key, value) in [("author", &plan.author), ("date", &plan.date)] {
         if let (false, Some(v)) = (fm.iter().any(|(k, _)| k == key), value) {
             fm.push((key.to_string(), vec![v.clone()]));
@@ -290,7 +298,12 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
         let level = level_of(s.rank);
         w.ns = if s.seg > 0 { format!("b{}-", s.seg) } else { String::new() };
         w.image_prefix = format!("s{n}/");
-        w.notes = blocks::footnote_texts(&s.text);
+        // a footnote in a footnote is written into the outer one (EDIT-318)
+        let nested = markdown::footnote_nest::nested_texts(&s.text);
+        for m in markdown::footnote_nest::warnings(&s.rel.as_deref().map(crate::vault::rel_to_string).unwrap_or_default(), &nested.left) {
+            w.warn(m);
+        }
+        w.notes = nested.texts;
         w.base = level;
         if let Some(b) = &mut w.book_links {
             b.from = s.rel.clone();
@@ -383,10 +396,10 @@ pub(super) fn write_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progre
     }
     warnings.append(&mut w.out.warnings);
     // one font for the whole book: the top folder note's (or the dialog's fields), else the vault's; a chapter's own is a warning (BOOK-022, TYP-008)
-    let note_of = |rel: &Path| vault.notes.get(rel).map(|n| n.text.as_str()).unwrap_or_default();
+    let note_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel).into_owned();
     let top_rel = plan.note.as_deref().or(plan.intro.as_deref());
-    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top_rel).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(note_of(rel)))).collect();
-    let top_values = opts.font_note.clone().unwrap_or_else(|| top_rel.map(|rel| Values::of_note(note_of(rel))).unwrap_or_default());
+    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top_rel).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(&note_of(rel)))).collect();
+    let top_values = opts.font_note.clone().unwrap_or_else(|| top_rel.map(|rel| Values::of_note(&note_of(rel))).unwrap_or_default());
     let chosen = fonts::choose(&vault.root, top_values, Some(chapters), opts.fonts.as_deref());
     warnings.extend(chosen.warnings.iter().cloned());
     let source = fonts::insert_rules(&format!("{head}\n{body}"), &chosen.rules(!template.source.is_empty()));

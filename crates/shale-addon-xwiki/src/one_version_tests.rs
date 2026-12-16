@@ -21,6 +21,11 @@ fn field(w: &World, n: usize, key: &str) -> Vec<String> {
     w.host.xwiki.saves[n].iter().filter(|(k, _)| k == key).map(|(_, v)| v.clone()).collect()
 }
 
+/// Whether the state has an entry for the page: a run that stored nothing leaves no state file at all.
+fn stored_page(w: &World, key: &str) -> bool {
+    w.output.join("state.json").is_file() && w.state().pages.contains_key(key)
+}
+
 /// `guide`'s picture with other bytes, as the plan has them.
 pub(crate) fn new_picture(w: &mut World, bytes: &[u8]) {
     w.host.contents.insert(("img/pic.png".into(), None), bytes.to_vec());
@@ -318,7 +323,7 @@ fn xwiki_176_a_page_that_was_made_meanwhile_is_refused_by_the_guarded_create_and
     assert!(lines(&r, LineLevel::Error).join("\n").contains("made in the XWiki while Shale was sending it"), "{:?}", r.lines);
     let page = &w.host.xwiki.pages["Docs.Note"];
     assert_eq!((page.content.as_str(), page.history.len(), page.attachments.len()), ("their text", 1, 0), "the other page is as it was: nothing was written");
-    assert!(!w.state().pages.contains_key("Docs.Note.WebHome"), "not stored as Shale's");
+    assert!(!stored_page(&w, "Docs.Note.WebHome"), "not stored as Shale's");
     let next = w.go();
     assert_eq!(count(&next, "refused"), 1, "the next push refuses it: it is there and Shale did not make it: {next:?}");
     // the server that overwrites (a save of the version 1.1 over a page that is there, as measured) is still read back and reported with where the other text is
@@ -330,7 +335,7 @@ fn xwiki_176_a_page_that_was_made_meanwhile_is_refused_by_the_guarded_create_and
     assert_eq!((count(&r, "failed"), count(&r, "created")), (1, 0), "{r:?}");
     let said = lines(&r, LineLevel::Error).join("\n");
     assert!(said.contains("1.2 by shale, 1.1 by ada") && said.contains("other versions than Shale's own save"), "{said}");
-    assert!(!w.state().pages.contains_key("Docs.Note.WebHome"));
+    assert!(!stored_page(&w, "Docs.Note.WebHome"));
 }
 
 // spec: XWIKI-177

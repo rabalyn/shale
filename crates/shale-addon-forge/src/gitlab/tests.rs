@@ -1,0 +1,413 @@
+// spec: FRG-170
+//! The tests of the GitLab backend (FRG-170 to FRG-176, FRG-008, FRG-015, FRG-005): the mapping of the recorded answers, the paths of the projects, the paging, the ETags, CI,
+//! the notes, the hostile items and a GitLab below a path. They run on the pretend GitLab with the recorded fixtures; nothing touches a real forge.
+
+use super::fake_server::{FakeGitlab, HEAD_SHA, HOST, REPO};
+use super::*;
+use crate::account::AccountConfig;
+use crate::client::Client;
+use crate::clock::ManualClock;
+use crate::net::Net;
+use crate::testkit::{record, START_MS};
+use serde_json::json;
+use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
+use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{ForgeCiState, ForgeItemState, HttpRequest, HttpResponse};
+use std::sync::Arc;
+
+const ACCOUNT: &str = "gl";
+
+/// A client, the pretend forge and the account: what a backend call needs.
+struct Bench {
+    client: Client,
+    fake: Arc<FakeGitlab>,
+    account: AccountConfig,
+}
+
+fn bench_below(prefix: &str) -> Bench {
+    let account = AccountConfig::from_record(ACCOUNT, &record(&format!("{HOST}{prefix}"), "gitlab")).expect("a GitLab account");
+    Bench { client: Client::new(Arc::new(ManualClock::new(START_MS))), fake: Arc::new(FakeGitlab::new(prefix)), account }
+}
+
+fn bench() -> Bench {
+    bench_below("")
+}
+
+fn list_params(repo: &str, kind: ForgeItemKind, page: u32) -> ForgeListParams {
+    ForgeListParams { account: ACCOUNT.into(), repo: repo.into(), kind, filter: ForgeListFilter::default(), page, per_page: 30 }
+}
+
+fn item_params(kind: ForgeItemKind, id: &str) -> ForgeItemParams {
+    ForgeItemParams { account: ACCOUNT.into(), repo: REPO.into(), kind, id: id.into() }
+}
+
+fn fresh<T>(f: Fetch<T>) -> T {
+    match f {
+        Fetch::Fresh { value, .. } => value,
+        Fetch::NotModified => panic!("a 304 without an ETag"),
+    }
+}
+
+impl Bench {
+    fn cx(&self) -> Cx<'_> {
+        Cx { net: &*self.fake, client: &self.client, account: &self.account }
+    }
+
+    fn list(&self, kind: ForgeItemKind, page: u32) -> Listed {
+        fresh(Gitlab.list(&self.cx(), &list_params(REPO, kind, page), None).unwrap())
+    }
+
+    fn detail(&self, kind: ForgeItemKind, id: &str) -> ForgeItemDetail {
+        fresh(Gitlab.detail(&self.cx(), &item_params(kind, id), None).unwrap())
+    }
+
+    fn comments(&self, kind: ForgeItemKind, id: &str, page: u32) -> ForgeCommentsAnswer {
+        let p = ForgeCommentsParams { account: ACCOUNT.into(), repo: REPO.into(), kind, id: id.into(), page };
+        fresh(Gitlab.comments(&self.cx(), &p, None).unwrap())
+    }
+}
+
+#[test]
+fn frg_170_the_issues_of_a_page_have_labels_colours_author_counts_and_their_bodies_and_the_requests_are_plain_gets() {
+    let b = bench();
+    let page = b.list(ForgeItemKind::Issue, 1);
+    page.answer.validate().unwrap();
+    let ids: Vec<&str> = page.answer.items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!((page.answer.items.len(), &ids[..3]), (30, ["149", "148", "146"].as_slice()), "the iid is the number, never the id of the database");
+    let second = &page.answer.items[1];
+    assert_eq!((second.kind, second.state, second.title.as_str(), second.updated.as_str()), (ForgeItemKind::Issue, ForgeItemState::Open, "Issue 148: Search index helper commit link sandbox tree", "2026-12-14T15:55:05.185Z"));
+    assert_eq!(second.labels.iter().map(|l| (l.name.as_str(), l.colour.as_str())).collect::<Vec<_>>(), [("bug", "d73a4a"), ("docs", "0075ca"), ("question", "d876e3")]);
+    assert_eq!(second.author.as_ref().map(|a| (a.login.as_str(), a.display_name.as_str())), Some(("labowner", "Lab Owner")));
+    assert!(second.url.starts_with("https://gitlab.example/labowner/forge-lab/-/") && second.head.is_none() && !second.draft);
+    assert_eq!(page.details.len(), 30, "every item's description came with the page");
+    page.details[0].check().unwrap();
+    // the closed ones come from state=closed
+    let mut closed = list_params(REPO, ForgeItemKind::Issue, 1);
+    closed.filter.state = ForgeStateFilter::Closed;
+    let closed = fresh(Gitlab.list(&b.cx(), &closed, None).unwrap());
+    assert!(closed.answer.items.iter().all(|i| i.state == ForgeItemState::Closed) && closed.answer.items[0].id == "150");
+    // the details of one issue with its award emoji, and the commits
+    let one = b.detail(ForgeItemKind::Issue, "20");
+    assert_eq!((one.item.id.as_str(), one.item.comment_count, one.created.as_str()), ("20", 35, "2026-12-14T15:54:47.811Z"));
+    one.check().unwrap();
+    let commits = b.list(ForgeItemKind::Commit, 1);
+    commits.answer.validate().unwrap();
+    assert_eq!((commits.answer.items.len(), commits.answer.items[0].title.as_str(), commits.answer.items[0].author.as_ref().map(|a| a.login.as_str())), (30, "Change 60: adjust src.txt for measurement", Some("Lab Author")));
+    let head = b.detail(ForgeItemKind::Commit, HEAD_SHA);
+    head.check().unwrap();
+    let info = head.commit.as_ref().unwrap();
+    assert_eq!((info.additions, info.deletions, head.body_markdown.as_str(), head.item.ci), (1, 0, "Body of commit 60. Refs #61\n", ForgeCiState::Running));
+    // what GitLab was asked: new first, 30 a page, with the label colours, below the project by its path
+    assert_eq!(b.fake.requests()[0], "GET /projects/labowner%2Fforge-lab/issues?state=opened&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true");
+    assert!(b.fake.methods().iter().all(|m| m == "GET"), "FRG-008: a read session sends nothing but GET");
+}
+
+#[test]
+fn frg_170_merge_requests_are_pulls_with_their_branches_and_merged_draft_closed_and_locked_are_states_of_their_own() {
+    let b = bench();
+    let pulls = b.list(ForgeItemKind::Pull, 1);
+    pulls.answer.validate().unwrap();
+    assert_eq!(pulls.answer.items.len(), 5);
+    let first = &pulls.answer.items[0];
+    assert_eq!((first.id.as_str(), first.kind, first.head.as_deref(), first.base.as_deref(), first.state), ("5", ForgeItemKind::Pull, Some("feature-5"), Some("main"), ForgeItemState::Open));
+    assert!(first.url.ends_with("/-/merge_requests/5") && pulls.answer.next_page.is_none());
+    assert_eq!(b.fake.requests(), ["GET /projects/labowner%2Fforge-lab/merge_requests?state=opened&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true"]);
+    let detail = b.detail(ForgeItemKind::Pull, "5");
+    detail.check().unwrap();
+    assert!(!detail.merged && detail.item.head.as_deref() == Some("feature-5"));
+    let body = json!([
+        {"iid": 1, "title": "m", "state": "merged", "merged_at": "2026-12-14T10:00:00Z", "source_branch": "a", "target_branch": "main"},
+        {"iid": 2, "title": "c", "state": "closed", "merged_at": null, "source_branch": "b", "target_branch": "main"},
+        {"iid": 3, "title": "d", "state": "opened", "draft": true, "source_branch": "c", "target_branch": "main"},
+        {"iid": 4, "title": "w", "state": "opened", "work_in_progress": true, "source_branch": "c", "target_branch": "main"},
+        {"iid": 5, "title": "l", "state": "locked", "source_branch": "d", "target_branch": "main"},
+        {"title": "no number"}
+    ]);
+    b.fake.answer("/projects/labowner%2Fforge-lab/merge_requests", &body.to_string());
+    let states = b.list(ForgeItemKind::Pull, 1);
+    states.answer.validate().unwrap();
+    let got: Vec<(ForgeItemState, bool)> = states.answer.items.iter().map(|i| (i.state, i.draft)).collect();
+    assert_eq!(got, [(ForgeItemState::Merged, false), (ForgeItemState::Closed, false), (ForgeItemState::Draft, true), (ForgeItemState::Draft, true), (ForgeItemState::Closed, false), (ForgeItemState::Unknown, false)]);
+    assert_eq!(states.answer.items[5].title, "(unreadable item)", "a merge request without a number is a row of its own and the page goes on (FRG-015)");
+    assert!(states.details[0].merged);
+}
+
+// spec: FRG-178
+#[test]
+fn frg_170_repos_search_the_account_check_and_a_write_that_is_not_built_yet() {
+    let b = bench();
+    let repos = fresh(Gitlab.repos(&b.cx(), &ForgeReposParams { account: ACCOUNT.into(), page: 1 }, None).unwrap());
+    assert_eq!((repos.repos.len(), repos.repos[0].full_name.as_str(), repos.repos[0].private, repos.repos[0].open_issues, repos.next_page), (1, REPO, true, 100, None));
+    assert_eq!(b.fake.requests(), ["GET /projects?membership=true&per_page=30&page=1&order_by=last_activity_at&sort=desc"]);
+    // a search names the project of each result by its path, found by the project's id (once for each project)
+    let search = |kind| fresh(Gitlab.search(&b.cx(), &ForgeSearchParams { account: ACCOUNT.into(), query: "token\u{7}".into(), kind, page: 1 }, None).unwrap());
+    let issues = search(Some(ForgeItemKind::Issue));
+    issues.answer.validate().unwrap();
+    assert!(issues.answer.items.len() == 30 && issues.answer.items.iter().all(|i| i.repo == REPO && i.kind == ForgeItemKind::Issue));
+    assert_eq!(b.fake.requests()[1..], ["GET /search?scope=issues&search=token&per_page=30&page=1", "GET /projects/1"], "the control character is gone and the project was asked once");
+    let both = search(None);
+    assert!(both.answer.items.iter().any(|i| i.kind == ForgeItemKind::Pull) && both.answer.items.iter().any(|i| i.kind == ForgeItemKind::Issue));
+    let commits = Gitlab.search(&b.cx(), &ForgeSearchParams { account: ACCOUNT.into(), query: "x".into(), kind: Some(ForgeItemKind::Commit), page: 1 }, None);
+    assert!(matches!(commits, Err(ForgeError::Setup(_))), "only issues and merge requests are searched");
+    let checked = Gitlab.check(&b.cx()).unwrap();
+    assert_eq!((checked.login.as_str(), checked.name.as_str()), ("labowner", "Lab Owner"));
+    assert!(checked.lines[0].contains("Lab Owner (labowner)") && checked.lines[1].contains("19.6.3") && checked.lines[1].contains("version 4") && checked.lines[2].contains("only reads"));
+    b.fake.answer("/version", "{\"version\": \"15.0.1\"}");
+    assert!(Gitlab.check(&b.cx()).unwrap().lines[1].contains("may differ"));
+    let act = Gitlab.act(&b.cx(), &ForgeAction::Comment { repo: REPO.into(), kind: ForgeItemKind::Issue, number: 1, body: "x".into() });
+    assert!(matches!(act, Err(ForgeError::NotBuilt(_))));
+}
+
+#[test]
+fn frg_171_a_project_is_addressed_by_its_whole_path_in_one_encoded_part_and_the_id_is_never_the_name() {
+    let b = bench();
+    // nested groups: the slashes of the path are %2F, one path part
+    let nested = list_params("group/sub/project", ForgeItemKind::Issue, 1);
+    assert!(matches!(Gitlab.list(&b.cx(), &nested, None), Err(ForgeError::NotFound(_))), "the pretend GitLab has no such project");
+    assert!(b.fake.requests()[0].starts_with("GET /projects/group%2Fsub%2Fproject/issues?"), "{:?}", b.fake.requests());
+    assert_eq!(project("a.b_c~d-e/f"), "a.b_c~d-e%2Ff");
+    assert_eq!(project("g/s/p"), "g%2Fs%2Fp");
+    // what the views get is the path, not the number of the database
+    let page = b.list(ForgeItemKind::Issue, 1);
+    assert!(page.answer.items.iter().all(|i| i.repo == REPO && i.account == ACCOUNT));
+    assert!(page.details.iter().all(|d| d.item.repo == REPO));
+    // a followed project is asked by its path, and a project that is gone is left out
+    let mut followed = AccountConfig::from_record(ACCOUNT, &record(HOST, "gitlab")).unwrap();
+    followed.repos = vec![REPO.into(), "gone/project".into()];
+    let cx = Cx { net: &*b.fake, client: &b.client, account: &followed };
+    let repos = fresh(Gitlab.repos(&cx, &ForgeReposParams { account: ACCOUNT.into(), page: 1 }, None).unwrap());
+    assert_eq!(repos.repos.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), [REPO]);
+    assert!(b.fake.requests().ends_with(&["GET /projects/labowner%2Fforge-lab".to_string(), "GET /projects/gone%2Fproject".to_string()]));
+    // an item is named by digits and a commit by hex: nothing else reaches a path
+    for bad in ["", "1/2", "../x", "12345678901234", "1?x"] {
+        assert!(matches!(Gitlab.detail(&b.cx(), &item_params(ForgeItemKind::Issue, bad), None), Err(ForgeError::Setup(_))), "{bad:?}");
+    }
+    assert!(matches!(Gitlab.detail(&b.cx(), &item_params(ForgeItemKind::Commit, "zz/../"), None), Err(ForgeError::Setup(_))));
+}
+
+#[test]
+fn frg_172_a_list_sends_per_page_follows_x_next_page_and_reports_x_total() {
+    let b = bench();
+    let mut seen = Vec::new();
+    for page in 1..=4 {
+        let listed = b.list(ForgeItemKind::Issue, page);
+        seen.push((listed.answer.items.len(), listed.answer.next_page, listed.answer.total));
+    }
+    assert_eq!(seen, [(30, Some(2), Some(100)), (30, Some(3), Some(100)), (30, Some(4), Some(100)), (10, None, Some(100))], "the next page is X-Next-Page, empty on the last page");
+    assert!(b.fake.requests().iter().enumerate().all(|(i, r)| r.contains("per_page=30") && r.contains(&format!("page={}", i + 1))));
+    // a page of the index asks for 100
+    let mut index = list_params(REPO, ForgeItemKind::Issue, 1);
+    index.per_page = 100;
+    fresh(Gitlab.list(&b.cx(), &index, None).unwrap());
+    assert!(b.fake.requests()[4].contains("per_page=100"));
+    // without X-Next-Page the Link and then the short page say it
+    b.fake.answer("/projects/labowner%2Fforge-lab/repository/commits", &serde_json::to_string(&vec![json!({"id": "abcd1234"}); 30]).unwrap());
+    let full = b.list(ForgeItemKind::Commit, 1);
+    assert_eq!((full.answer.next_page, full.answer.total), (Some(2), None), "a full page and no header: there may be more");
+    b.fake.answer("/projects/labowner%2Fforge-lab/repository/commits", "[{\"id\": \"abcd1234\"}]");
+    assert_eq!(b.list(ForgeItemKind::Commit, 1).answer.next_page, None);
+    // the comments are paged the same way: 35 notes are two pages
+    let first = b.comments(ForgeItemKind::Issue, "20", 1);
+    let last = b.comments(ForgeItemKind::Issue, "20", 2);
+    assert_eq!((first.comments.len(), first.next_page, last.comments.len(), last.next_page), (30, Some(2), 5, None));
+}
+
+// spec: FRG-178
+#[test]
+fn frg_178_the_list_filters_go_to_gitlabs_own_parameters_and_a_merge_request_list_sends_no_review_filter() {
+    let b = bench();
+    let mut issues = list_params(REPO, ForgeItemKind::Issue, 1);
+    issues.filter = ForgeListFilter { state: ForgeStateFilter::Closed, mine: true, assigned: true, review_requested: false, labels: vec!["bug".into(), "a b".into()], query: "tok\u{7}en ".into() };
+    let _ = Gitlab.list(&b.cx(), &issues, None);
+    let mut pulls = list_params(REPO, ForgeItemKind::Pull, 1);
+    pulls.filter = ForgeListFilter { state: ForgeStateFilter::All, assigned: true, review_requested: true, ..ForgeListFilter::default() };
+    let _ = Gitlab.list(&b.cx(), &pulls, None);
+    let sent = b.fake.requests();
+    assert_eq!(
+        sent[0], "GET /projects/labowner%2Fforge-lab/issues?state=closed&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true&labels=bug%2Ca%20b&search=token&scope=created_by_me",
+        "the person's own items win over the assigned ones: GitLab has one scope"
+    );
+    assert_eq!(sent[1], "GET /projects/labowner%2Fforge-lab/merge_requests?state=all&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true&scope=assigned_to_me", "no review filter is sent");
+}
+
+#[test]
+fn frg_173_a_refresh_sends_the_etag_and_a_304_keeps_the_entry_while_changed_data_has_a_new_one() {
+    let b = bench();
+    let p = list_params(REPO, ForgeItemKind::Issue, 1);
+    let Fetch::Fresh { etag, .. } = Gitlab.list(&b.cx(), &p, None).unwrap() else { panic!("fresh") };
+    let etag = etag.expect("GitLab sends an ETag");
+    assert!(etag.starts_with("W/\""), "a weak one: {etag}");
+    assert_eq!(Gitlab.list(&b.cx(), &p, Some(&etag)).unwrap(), Fetch::NotModified);
+    let sent = b.fake.headers();
+    assert!(!sent[0].iter().any(|(n, _)| n.eq_ignore_ascii_case("if-none-match")), "the first ask has no validator");
+    assert!(sent[1].iter().any(|(n, v)| n == "If-None-Match" && *v == etag), "the second sends the ETag it has");
+    assert_eq!(b.fake.total(), 2, "one request each, the 304 is no extra work");
+    // every kind of read takes it: an item, its notes, the runs and the statuses
+    let one = Gitlab.detail(&b.cx(), &item_params(ForgeItemKind::Issue, "3"), None).unwrap();
+    let Fetch::Fresh { etag: Some(e3), .. } = one else { panic!("fresh with an ETag") };
+    assert_eq!(Gitlab.detail(&b.cx(), &item_params(ForgeItemKind::Issue, "3"), Some(&e3)).unwrap(), Fetch::NotModified);
+    let st = ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into() };
+    let Fetch::Fresh { etag: Some(es), .. } = Gitlab.statuses(&b.cx(), &st, None).unwrap() else { panic!("fresh with an ETag") };
+    assert_eq!(Gitlab.statuses(&b.cx(), &st, Some(&es)).unwrap(), Fetch::NotModified);
+    // changed data: the ETag no longer matches and the new answer comes with its own
+    b.fake.answer("/projects/labowner%2Fforge-lab/issues", "[]");
+    let Fetch::Fresh { value, etag: new } = Gitlab.list(&b.cx(), &p, Some(&etag)).unwrap() else { panic!("changed data is not a 304") };
+    assert!(value.answer.items.is_empty() && new.is_some_and(|n| n != etag));
+}
+
+#[test]
+fn frg_174_ci_is_the_statuses_of_a_commit_and_the_pipelines_and_a_posted_status_shows_as_a_pipeline() {
+    let b = bench();
+    let st = fresh(Gitlab.statuses(&b.cx(), &ForgeStatusesParams { account: ACCOUNT.into(), repo: REPO.into(), sha: HEAD_SHA.into() }, None).unwrap());
+    st.validate().unwrap();
+    assert_eq!(st.statuses.iter().map(|s| (s.context.as_str(), s.ci, s.description.as_str())).collect::<Vec<_>>(), [("lab/build", ForgeCiState::Running, "build 0"), ("lab/lint", ForgeCiState::Success, "lint")]);
+    assert_eq!(st.state, ForgeCiState::Pending, "one is still running");
+    assert_eq!(b.fake.requests(), [format!("GET /projects/labowner%2Fforge-lab/repository/commits/{HEAD_SHA}/statuses?per_page=100")]);
+    let runs = fresh(Gitlab.runs(&b.cx(), &ForgeRunsParams { account: ACCOUNT.into(), repo: REPO.into(), branch: Some("feature-1".into()), page: 1 }, None).unwrap());
+    runs.validate().unwrap();
+    assert_eq!(runs.runs.len(), 20);
+    let (newest, failed) = (&runs.runs[0], runs.runs.iter().find(|r| r.id == "18").unwrap());
+    assert_eq!((newest.id.as_str(), newest.name.as_str(), newest.branch.as_str(), newest.event.as_str(), newest.status), ("20", "Pipeline #20", "feature-1", "external", ForgeCiState::Success));
+    assert_eq!(failed.status, ForgeCiState::Failure);
+    assert!(newest.url.ends_with("/-/pipelines/20") && newest.started == "2026-12-14T15:55:08.784Z");
+    assert!(b.fake.requests()[1].starts_with("GET /projects/labowner%2Fforge-lab/pipelines?per_page=30&page=1&order_by=updated_at&sort=desc&ref=feature-1"));
+    // the list view of the runs, and the pipeline of the posted statuses with its jobs
+    let rows = b.list(ForgeItemKind::Run, 1);
+    rows.answer.validate().unwrap();
+    assert_eq!((rows.answer.items.len(), rows.answer.items[0].ci, rows.answer.items[0].base.as_deref()), (20, ForgeCiState::Success, Some("feature-1")));
+    b.fake
+        .answer("/projects/labowner%2Fforge-lab/pipelines/1/jobs", &json!([{"name": "build", "status": "success", "web_url": "https://gitlab.example/labowner/forge-lab/-/jobs/7"}, {"name": "test\u{202e}", "status": "failed"}]).to_string());
+    let pipeline = b.detail(ForgeItemKind::Run, "1");
+    pipeline.check().unwrap();
+    assert_eq!((pipeline.item.kind, pipeline.item.ci, pipeline.item.id.as_str()), (ForgeItemKind::Run, ForgeCiState::Running, "1"));
+    assert_eq!(pipeline.body_markdown, "- build (passed)\n- test (failed)");
+    // a project without CI has no runs, not an error (FRG-021)
+    b.fake.fail("/pipelines", 403);
+    let none = fresh(Gitlab.runs(&b.cx(), &ForgeRunsParams { account: ACCOUNT.into(), repo: REPO.into(), branch: None, page: 1 }, None).unwrap());
+    assert!(none.runs.is_empty());
+    // the state of a commit as a whole
+    assert_eq!(map::combined(&[]), ForgeCiState::None);
+    assert_eq!(map::ci_of_status("canceled"), ForgeCiState::Cancelled);
+    assert_eq!(map::ci_of_status("manual"), ForgeCiState::Pending);
+    assert_eq!(map::ci_of_status("surprise"), ForgeCiState::Unknown);
+}
+
+// spec: FRG-177
+#[test]
+fn frg_175_notes_gitlab_wrote_itself_are_no_comments_and_the_people_s_comments_keep_their_order_and_places() {
+    let b = bench();
+    let first = b.comments(ForgeItemKind::Issue, "20", 1);
+    first.comments.iter().for_each(|c| c.check().unwrap());
+    assert_eq!((first.comments[0].id.as_str(), first.comments[0].author.as_ref().map(|a| a.login.as_str()), first.comments[0].created.as_str()), ("59", Some("labowner"), "2026-12-14T15:54:47.886Z"));
+    assert_eq!(first.comments[0].url, "https://gitlab.example/labowner/forge-lab/-/issues/20#note_59");
+    assert_eq!(b.fake.requests()[0], "GET /projects/labowner%2Fforge-lab/issues/20/notes?per_page=30&page=1&sort=asc&order_by=created_at");
+    let notes = json!([
+        {"id": 1, "body": "closed", "system": true, "created_at": "2026-12-14T10:00:00Z", "author": {"username": "a"}},
+        {"id": 2, "body": "my words", "system": false, "created_at": "2026-12-14T10:01:00Z", "author": {"username": "a"}},
+        {"id": 3, "body": "changed the description", "system": true},
+        {"body": "a note without an id"},
+        {"id": 5, "body": "after", "created_at": "2026-12-14T10:05:00Z"}
+    ]);
+    b.fake.answer("/projects/labowner%2Fforge-lab/merge_requests/5/notes", &notes.to_string());
+    let mr = b.comments(ForgeItemKind::Pull, "5", 1);
+    assert_eq!(mr.comments.iter().map(|c| (c.id.as_str(), c.body_markdown.as_str())).collect::<Vec<_>>(), [("2", "my words"), ("5", "after")]);
+    assert!(mr.comments[0].url.ends_with("/-/merge_requests/5#note_2"));
+    assert_eq!(mr.next_page, None, "the system notes still count for the short page");
+    // the count of an item is GitLab's own `user_notes_count`, which leaves the system notes out as well
+    assert_eq!(b.detail(ForgeItemKind::Issue, "20").item.comment_count, 35);
+    // the reactions of an issue are its award emoji, counted per kind
+    let awards = json!([{"name": "thumbsup"}, {"name": "thumbsup"}, {"name": "tada"}, {"name": "rocket"}, {"name": "smile"}, {"name": "unicorn\u{202e}"}]);
+    b.fake.answer("/projects/labowner%2Fforge-lab/issues/20/award_emoji", &awards.to_string());
+    let reactions = b.detail(ForgeItemKind::Issue, "20").reactions;
+    assert_eq!(reactions.iter().map(|r| (r.content.as_str(), r.count)).collect::<Vec<_>>(), [("+1", 2), ("hooray", 1), ("rocket", 1), ("laugh", 1), ("unicorn", 1)]);
+    b.fake.fail("/award_emoji", 404);
+    assert!(b.detail(ForgeItemKind::Issue, "20").reactions.is_empty(), "an issue without a readable list of emoji has no reactions, and is still opened");
+    // comments of a commit have no id: the page and the place name them
+    b.fake.answer(&format!("/projects/labowner%2Fforge-lab/repository/commits/{HEAD_SHA}/comments"), &json!([{"note": "looks fine", "author": {"username": "a"}, "created_at": "2026-12-14T10:00:00Z"}]).to_string());
+    let on_commit = b.comments(ForgeItemKind::Commit, HEAD_SHA, 1);
+    assert_eq!((on_commit.comments[0].id.as_str(), on_commit.comments[0].body_markdown.as_str()), ("c1-0", "looks fine"));
+}
+
+#[test]
+fn frg_176_a_gitlab_below_a_path_is_asked_below_that_path_and_a_certificate_that_is_not_trusted_is_said_in_words() {
+    let b = bench_below("/gitlab");
+    assert_eq!(b.account.api, "https://gitlab.example/gitlab/api/v4");
+    let page = b.list(ForgeItemKind::Issue, 1);
+    assert_eq!(page.answer.items.len(), 30);
+    let notes = b.comments(ForgeItemKind::Issue, "20", 1);
+    assert_eq!(notes.comments[0].url, "https://gitlab.example/gitlab/labowner/forge-lab/-/issues/20#note_59", "the links of the pages are below the path too");
+    assert!(b.fake.requests().iter().all(|r| r.starts_with("GET /projects/")), "{:?}", b.fake.requests());
+    // a host that is not the account's own is not reached
+    let other = Bench { fake: Arc::new(FakeGitlab::new("")), ..bench_below("/gitlab") };
+    assert!(matches!(Gitlab.list(&other.cx(), &list_params(REPO, ForgeItemKind::Issue, 1), None), Err(ForgeError::Network(_))));
+    // the system's trust store decides: the host says why in its words, and the add-on shows them and does not try again
+    struct Untrusted(std::sync::atomic::AtomicUsize);
+    impl Net for Untrusted {
+        fn http(&self, _: &HttpRequest) -> Result<HttpResponse, RpcError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(RpcError::new(INTERNAL_ERROR, "could not reach the server: the certificate is not trusted"))
+        }
+        fn notify(&self, _: &str, _: serde_json::Value) {}
+        fn wait(&self, _: std::time::Duration) {}
+    }
+    let net = Untrusted(Default::default());
+    let cx = Cx { net: &net, client: &b.client, account: &b.account };
+    let e = Gitlab.list(&cx, &list_params(REPO, ForgeItemKind::Issue, 1), None).unwrap_err();
+    assert!(matches!(&e, ForgeError::Network(m) if m.contains("certificate")), "{e}");
+    assert_eq!(net.0.load(std::sync::atomic::Ordering::SeqCst), 1, "a certificate error is final");
+}
+
+// spec: FRG-179
+#[test]
+fn frg_110_the_hostile_items_of_the_lab_project_pass_through_whole_and_inert_with_their_one_line_fields_cleaned() {
+    let b = bench();
+    let last = b.list(ForgeItemKind::Issue, 4);
+    last.answer.validate().unwrap();
+    let bidi = last.answer.items.iter().find(|i| i.id == "5").unwrap();
+    assert_eq!(bidi.title, "Hostile: bidi exe.txt and zerowidth", "the bidi override and the zero-width character are gone");
+    let vault = last.answer.items.iter().find(|i| i.id == "4").unwrap();
+    assert!(vault.title.contains("[[secret note]]") && vault.title.contains("![[embed.png]]"), "the host's neutralise handles the text, the helper keeps it");
+    let script = b.detail(ForgeItemKind::Issue, "3");
+    assert_eq!(script.item.title, "Hostile: raw HTML <script>alert(1)</script>");
+    assert!(script.body_markdown.contains("<script>alert(1)</script>") && script.body_markdown.contains("<details>"), "raw HTML is passed as text for the host to show as text");
+    let huge = b.detail(ForgeItemKind::Issue, "6");
+    huge.check().unwrap();
+    assert!(huge.body_markdown.len() > 60_000 && !huge.body_truncated, "the 60 KB body passes whole");
+    // hostile words in the people, the labels, the branches and the notes of a page are cleaned too
+    let hostile = json!([{"iid": 9, "title": "t\u{7}\u{202e}x", "state": "opened", "labels": ["l\u{200b}\u{202e}ab", {"name": "o", "color": "red\u{7}"}], "assignees": [{"username": "u\u{202e}v", "avatar_url": "javascript:alert(1)"}],
+        "author": {"username": "x\u{7}y", "name": "Evil\u{202e}"}, "web_url": "file:///etc/passwd", "updated_at": "yesterday", "source_branch": "b\u{202e}c", "target_branch": "main"}]);
+    b.fake.answer("/projects/labowner%2Fforge-lab/merge_requests", &hostile.to_string());
+    let page = b.list(ForgeItemKind::Pull, 1);
+    page.answer.validate().unwrap();
+    let it = &page.answer.items[0];
+    assert_eq!((it.title.as_str(), it.labels[0].name.as_str(), it.labels[1].colour.as_str(), it.head.as_deref()), ("tx", "lab", "", Some("bc")));
+    assert_eq!((it.author.as_ref().map(|a| a.login.as_str()), it.assignees[0].login.as_str(), it.assignees[0].avatar_url.as_str(), it.url.as_str(), it.updated.as_str()), (Some("xy"), "uv", "", "", ""));
+}
+
+// spec: FRG-179
+#[test]
+fn frg_011_a_throttled_gitlab_is_asked_again_after_its_retry_after_and_never_waited_for_in_real_time() {
+    let b = bench();
+    b.fake.throttle(2);
+    let page = b.list(ForgeItemKind::Issue, 1);
+    assert_eq!(page.answer.items.len(), 30);
+    assert_eq!(b.fake.total(), 3, "two refusals and the answer");
+    assert_eq!(b.fake.waits().len(), 2, "the waits were recorded, not slept");
+}
+
+// spec: FRG-179
+#[test]
+fn frg_005_no_request_of_a_read_session_carries_a_login_and_the_session_holds_no_token_shaped_text() {
+    let b = bench();
+    b.list(ForgeItemKind::Issue, 1);
+    b.list(ForgeItemKind::Pull, 1);
+    b.list(ForgeItemKind::Commit, 1);
+    b.list(ForgeItemKind::Run, 1);
+    b.detail(ForgeItemKind::Issue, "20");
+    b.comments(ForgeItemKind::Issue, "20", 1);
+    Gitlab.check(&b.cx()).unwrap();
+    let sent = b.fake.headers();
+    assert!(sent.len() >= 9 && sent.iter().flatten().all(|(n, _)| !["authorization", "private-token", "cookie", "job-token", "deploy-token"].contains(&n.to_ascii_lowercase().as_str())), "the host adds the login, the add-on has none");
+    let everything = format!("{:?} {:?} {:?}", b.fake.requests(), sent, b.account);
+    assert!(!everything.contains("glpat-") && !everything.contains("Bearer") && !everything.contains("127.0.0.1"), "{everything:.200}");
+}

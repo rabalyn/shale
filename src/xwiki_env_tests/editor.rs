@@ -4,7 +4,7 @@
 //! render, and the next push finds every page unchanged. The browser step needs `tests/ext-env/ext-env.sh setup` once; without it the test fails and says so.
 
 use super::{account, call, Rig, ADMIN, PORT, USER};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const SPACE: &str = "ShaleEnvEditor";
 /// the second made-up account of `xwiki-env.sh`
@@ -38,9 +38,9 @@ fn browse(pages: &[String]) -> Vec<serde_json::Value> {
         "users": [{"name": COLLEAGUE.0, "password": COLLEAGUE.1}, {"name": USER.0, "password": USER.1}],
         "pages": pages,
     });
-    let status = Command::new("sh").arg(&script).arg("status").stdin(Stdio::null()).output().expect("sh runs");
+    let status = crate::program::unconfined(&script, crate::program::Why::TestOnly).arg("status").stdin(Stdio::null()).output().expect("the browser script runs");
     assert!(status.status.success(), "the browser check is not set up: {}\nrun tests/ext-env/ext-env.sh setup once (it pulls the pinned Playwright image and installs playwright-core)", String::from_utf8_lossy(&status.stderr));
-    let mut child = Command::new("sh").arg(&script).arg("check").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().expect("the browser check starts");
+    let mut child = crate::program::unconfined(&script, crate::program::Why::TestOnly).arg("check").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn().expect("the browser check starts");
     std::io::Write::write_all(child.stdin.as_mut().unwrap(), spec.to_string().as_bytes()).unwrap();
     drop(child.stdin.take());
     let out = child.wait_with_output().expect("the browser check ends");

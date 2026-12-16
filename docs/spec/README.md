@@ -33,6 +33,9 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [dms.md](dms.md) | Paperless-ngx documents: the seam shaped like the Source Protocol, the test stack, the client, settings, `[[d` completion, download into the vault, upload, recognising links (Proposed, all SHOULD BE) | DMS |
 | [mail.md](mail.md) | Local mail store, IMAP account and sync, flags and moves, sending, signing and encrypting | MAIL |
 | [i18n.md](i18n.md) | Interface languages: English source and German, message keys and key lints, one file per language and drop-in files as untrusted text, per-key fallback, the Language setting, dates, numbers and plurals, the command palette as proof area (SHOULD BE, #1216) | LANG |
+| [own-text.md](own-text.md) | The person's own text in notes that add-ons, imports and the chat archive write: check values per part, the person's version in `<!-- shale: mine -->` blocks, the check line, deletion, migration (all SHOULD BE, #1396) | OWN |
+| [forges.md](forges.md) | Forge accounts as an add-on: GitHub, Gitea, Forgejo and GitLab through REST via the host, accounts and write permission, hostile content, supported versions, cache and prefetch, the views, writes, index and links, CI, the test stack, the code view (all SHOULD BE, #1327) | FRG |
+| [crashes.md](crashes.md) | A crash of the window: the panic hook and the report, where reports are kept, the crash window with its buttons, the repeat rule and the start without tabs; the end without a panic and the jobs in the background are planned (#1451) | CRASH |
 | [open-points.md](open-points.md) | Undecided questions (open work: GitHub issues) | OPEN |
 
 ## Rules for editing

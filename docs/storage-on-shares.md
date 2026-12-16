@@ -182,7 +182,7 @@ conflicts. Consequences (*documented* behaviour of git and of the clients, and t
   seems to be running"), or a stale one is created by a restored copy.
 - Packs and loose objects are written read-only and renamed; Dropbox/OneDrive may hold them open while uploading
   (sharing violation on Windows), and a delete-and-recreate by `git gc` shows up as conflicts.
-- `core.fsmonitor`, file modes and `core.ignorecase` differ between the machines sharing the folder.
+- `core.fsmonitor`, file modes and `core.ignorecase` differ between the machines sharing the folder. (Shale itself no longer trusts the repository's `core.ignorecase`: every git call it makes says what the disk of the vault does, found by looking up `.git` as `.GIT`, SYNC-142, and a sync stops before two names that this disk takes as one could meet in one file, SYNC-143.)
 
 I did **not** corrupt a repository on purpose in a test: the Syncthing pair could do it
 (`git init` in the shared folder, commit on both sides while paused, resume) but the outcome would be a
@@ -212,9 +212,10 @@ reads and hide another client's change), `--vfs-write-back 0s`, `--dir-cache-tim
 | Check | Observation |
 |---|---|
 | Atomic save (NET-001) | 40 saves leave no temp file; `.shale-tmp-*` is not listed. Passes. |
+| Atomic save on the server (NET-001, #1421) | The note and the hidden files are read **in the server's container** (`podman exec shale-smb-env`), not through the mount: after 40 checked saves the server holds the note with the last text and nothing else. Before #1421 a checked save here renamed a file twice in a row (`renameat2` with `RENAME_EXCHANGE` and with `RENAME_NOREPLACE` both answer `EINVAL`, `link` `EPERM`, so the fallback made an empty placeholder first), and rclone left a hidden `.shale-swap-*` file per save, or uploaded an empty file or an older version, while the mount still showed the last text. A checked save now asks the folder once whether it can exchange, writes the temporary file, reads it back and renames it **once**; a new file is made in place (#1423). The same check runs for 40 plain atomic writes and for 40 new files, and an env test that cannot reach the container engine fails. |
 | Outside change (NET-002, NET-003) | An in-place change of the same length and an atomic replace of the same length are both found by the next scan, and a save over a change by "another device" is a conflict copy. Modification time is finer than a second (millisecond parts seen); file time minus the local clock: about -0.001 s (same host). |
 | Lock (NET-004) | A second `flock` by the same process is refused, and so is one from another process. This is the kernel's local lock emulation for a FUSE file system that implements no `flock`: rclone takes **no lock on the server**, so another client of the share would not be excluded. The test expects exclusion here for that reason (`storage_checks(…, true)`); the kernel client's check only reports (`false`). |
-| Names (NET-005) | Letter case is **kept** (`Plan.md` and `plan.md` are two files), and NFC and NFD spellings of `Café.md` are the same file (the second create fails with `AlreadyExists`, one note in the vault). A case-only rename works. |
+| Names (NET-005) | Letter case is **kept** on the mount (`Plan.md` and `plan.md` are two names) but **ignored by the Samba server** (one file; Shale refuses the second spelling, #1425), and NFC and NFD spellings of `Café.md` are the same file (the second create fails with `AlreadyExists`, one note in the vault). A case-only rename works. |
 | Detection (SYNC-059) | `detect_real` reports the mount as a network folder, file system `fuse.rclone`. |
 
 **Differences from the kernel CIFS client that matter for Shale:**
@@ -228,6 +229,51 @@ reads and hide another client's change), `--vfs-write-back 0s`, `--dir-cache-tim
 - **Unicode.** NFC and NFD names are one file here (rclone's SMB backend or the server folds them); not yet observed with the kernel client. Shale handles both (NET-005, NET-014).
 - **Caches.** rclone's directory cache (1 s) and the FUSE attribute timeout (1 s) stand in for the kernel client's attribute cache (`actimeo`, 1 s by default); other
   clients' changes show up after about a second, inside Shale's 3 s rescan.
+
+### A vault on an rclone mount: which options are safe (#1421, #1423, #1424)
+
+**A replace of the same length is seen late.** With rclone's default write-back (5 s) the mount keeps the OLD modification time of a note that another program replaced through a temporary file (the usual way of saving), until its upload is done: 13 of 40 replaces showed the old time at once and the right one after about the write-back time (5 s; with a write-back of 1 s after 1.2 s; with 0s never). The size and the inode (rclone makes it from the path) do not tell a replace of the same length either, so Shale's scan finds such a change when the time is right and not before, up to the write-back time and a second late. It is not forgotten meanwhile: the next scan finds it. The bytes are right at once: a read gives the new text, so a save that is based on the old text becomes a conflict copy (the other text stays, ours is in the copy), measured 60 of 60 and in the test.
+
+**Two devices on one share.** Whatever Shale does, rclone shows a folder from a listing it keeps for `--dir-cache-time` (5 minutes unless you set it): a note that the other device made within that time is not in the listing, cannot be seen by any look, and **can be overwritten** by a note of the same name made on this device (also by another spelling of it). Keep `--dir-cache-time` short (a few seconds) when two devices use a vault, as the test stack does (1 s).
+
+
+In plain words. rclone (`rclone mount`) shows a share as a folder, and sends a file to the server **in the background, after the program has
+closed it**. Shale saves a note by writing a temporary file and renaming it. If that rename comes before rclone has sent the file, rclone can send
+it under the old name, send it empty, or not send it at all, **while the folder on your computer keeps showing the right text** until the share is
+mounted again. The text is then only in a hidden `.shale-tmp-…` file, which Shale deletes after a day. Measured with rclone 1.76.1 and 1.70.3 against
+a real Samba server, judging the server's own folder after the upload time and after a clean unmount:
+
+| rclone option | Shale up to 0.9.0 | with these fixes |
+|---|---|---|
+| `--vfs-cache-mode writes` or `full`, **default `--vfs-write-back` (5 s)** or 1 s or more | **safe** (saves, new files, renames, folder moves whole) | safe |
+| `--vfs-write-back 0s` (what our test stack uses) | **not safe**: hidden `.shale-swap-…` files, notes empty or older on the server, renamed notes empty | saves, new files, renames of notes and folder moves safe (a folder is read before it is moved) |
+| `--vfs-cache-mode minimal` or `off` (**`off` is what rclone uses when the option is missing**: `rclone mount --help` says "`--vfs-cache-mode CacheMode  Cache mode off\|minimal\|writes\|full (default off)`", so a plain `rclone mount` without the option is in this row) | **not safe**: a checked save leaves the older text, new files are missing | saves, new files, renames of notes and folder moves safe |
+| a slow link (`--bwlimit`) | as above | safe: the read before the rename waits for the upload |
+
+Two more cases were found with `--vfs-write-back 0s` and are fixed: **replacing a note by an empty text** (the read-back of nothing does not wait for the upload, so the OLD text stayed on the server while the mount showed an empty note, 40 of 40 notes; an empty new file was lost in 8 of 40) is now done in place, with no temporary file, and the small probe files Shale makes once per folder to ask the file system what it can do are no longer left behind with `--vfs-cache-mode minimal` or `off` (`off` is rclone's own default).
+
+**Clearing a note and deleting or moving it a moment later** (with `--vfs-cache-mode minimal` or `off`, which is rclone's default): a note that is emptied is written in place, and the mount can show the OLD text for 1 to 5 ms afterwards (measured with 40 notes each: at 0 ms every read still showed it, at 1 ms 25 to 36 of 40, from 5 ms on none; the server itself was empty within tens of milliseconds every time, and a save that followed at once always arrived: 40 of 40). Shale therefore reports an emptied note as saved only when a read through the mount shows it empty (up to 2 s of waiting, 5 ms apart; an error that names the note when it does not, the edit stays unsaved and is tried again), so the next look at the folder never takes the old text for a change of another program. With that wait, a delete or move right afterwards left no empty file under the old name (0 of 40) and failed with an error once in 40 (nothing lost, try again); without it 37 to 38 of 40 failed and 20 to 24 of 40 left an empty file. The old text never came back in any run, and creating an empty note shows empty at once.
+
+**The test stack** takes `SHALE_SMB_ENV_CACHE_MODE` (`writes` by default, also `full`, `minimal`, `off`) and `SHALE_SMB_ENV_WRITE_BACK` for `tests/smb-env/smb-env.sh fuse-mount`: `smb_fuse_env` runs in each; only the check in which the test itself writes into an existing file is skipped with `minimal` and `off` (it says so), the checks of the server's own folder run in every mode.
+
+What changed for you: **a note is read back before it is put in place, a new note is made where it stays, and renaming or moving a note is done by
+copying it** (the copy is compared with the original byte by byte, and the original is removed only then). **Cost: on such a mount, renaming or
+moving a note copies it.** A 50 MB file took 0.1 to 0.2 s here (a local share on the same machine); over a slow link a move takes as long as sending the
+file. On a normal disk or a kernel network mount a move is still one rename.
+
+What to do: **leave `--vfs-write-back` at rclone's default (5 s) or set it to 1 s or more, and use `--vfs-cache-mode writes` or `full`**; that was
+safe before these fixes and stays the safest setting. Moving a folder on such a mount first reads the recently changed files in it (up to a day
+old), so it takes as long as reading them; without that read, 20 folders written just before the move failed or blocked with `--vfs-write-back 0s`.
+Whether a notice in Shale is wanted is a proposal only: the detection of SYNC-059 already knows `fuse.rclone` and could say "check
+`--vfs-write-back`" (the mount's options are not in the mount table, so Shale could not tell which setting is used).
+
+**Letter case.** A Samba server ignores letter case: `Plan.md` and `plan.md` are one file there. An rclone mount shows two names. Shale now treats another spelling of a name as taken: it will not create `plan.md` next to `Plan.md` (it says the file is there), and it renames `Plan.md` to `PLAN.md` in two steps through a hidden name, so the note exists whole under one name at every moment. Before this fix both could replace or empty the other note, or lose the renamed one. What stays: Shale looks in the listing the mount gives, and rclone keeps that listing for `--dir-cache-time` (5 minutes unless you set it): a note that another device made a minute ago may not be in it, and then a note with the same name, or another spelling of it, is written over it. The same look goes up through every folder above a new name, up to the root of the mount, so a note made in `foo` next to a folder `Foo` is refused too; it costs one listing of the folder for each level (a note three folders deep: four listings). Names that differ only in the Unicode form (`é` as one character or as `e` and an accent) are folded by the server: Shale gets an error for the second one and nothing is lost.
+
+**A folder move can be refused for a moment.** Before a folder is moved, Shale reads the notes in it that changed in the last day, so that none is still being sent while the folder is renamed. A note that the listing shows but that cannot be read (the mount is behind, or another device really deleted it) is waited for, up to 2 s for the whole folder; if it is still not there the move is refused with a message that names the note and says to try again in a moment, and nothing is changed. For a file that another device really deleted, this refusal can last for `--dir-cache-time` (5 minutes unless you set it); keep it short. A refused move costs a second try; a skipped note could cost the note.
+
+Which other file systems refuse both `RENAME_NOREPLACE` and a hard link: **unknown**. Only rclone's FUSE mount was measured; a kernel CIFS mount takes
+`RENAME_NOREPLACE` (by the kernel's source, not measured here), and gvfs and sshfs were not tried. Shale asks each folder once and does not depend on
+the name of the file system.
 
 ## Kernel mounts, to run by hand
 

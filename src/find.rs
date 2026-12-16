@@ -94,12 +94,18 @@ pub fn find_all(text: &str, query: &Query) -> Result<Found, FindError> {
     }
     let re = compile(query)?;
     let (hay, base) = scope(text, query);
+    // the check line of a note is never selected (OWN-021)
+    let check = crate::own::output::check_ranges(text);
     let mut at = 0;
     while at <= hay.len() {
         let Some(m) = re.find_at(hay, at) else { break };
         let (s, e) = (base + m.start(), base + m.end());
         let step = hay[m.start()..].chars().next().map_or(1, char::len_utf8);
         if m.is_empty() {
+            at = m.start() + step;
+            continue;
+        }
+        if check.iter().any(|r| r.start < e && s < r.end) {
             at = m.start() + step;
             continue;
         }
@@ -267,6 +273,17 @@ mod tests {
 
     fn rx(needle: &str) -> Query {
         Query { regex: true, ..q(needle) }
+    }
+
+    // spec: OWN-021
+    #[test]
+    fn own_021_a_find_never_selects_the_check_line_and_finds_the_text_of_a_block() {
+        let note = "shale in the text\n\n<!-- shale: mine -->\nshale in my version\n<!-- /shale: mine -->\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n";
+        let found = ranges(note, &q("shale"));
+        assert!(found.iter().all(|r| !note[r.clone()].is_empty()) && !found.iter().any(|r| r.start >= note.rfind("<!-- shale: check").unwrap()), "{found:?}");
+        assert!(found.iter().any(|r| note[..r.start].ends_with("my version\n") || note[r.clone()] == *"shale" && note[r.end..].starts_with(" in my version")), "the text of a block is found");
+        assert_eq!(ranges("plain 0123456789abcdef", &q("0123456789abcdef")).len(), 1);
+        assert_eq!(ranges(note, &q("0123456789abcdef")), Vec::<Range<usize>>::new(), "the value is no text");
     }
 
     // spec: EDIT-133

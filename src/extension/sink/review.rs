@@ -122,6 +122,8 @@ fn run(launcher: Box<dyn Launcher>, job: Review, cancel: &Cancel, (input, output
             outside,
             outside_truncated,
             overwrite: Vec::new(),
+            // (a review writes and deletes nothing, so the files held back are not told, EXT-200)
+            held_back: Vec::new(),
         },
         job.only.clone(),
     );

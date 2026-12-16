@@ -102,6 +102,16 @@ jobs:
       - name: Build
         run: cargo build --profile dist --locked
 
+      # BUILD-078: the program and the helpers need only the shared libraries of the allow list (#1422, #1318); a new one fails here, before it is packed
+      - name: Check the linked libraries
+        run: |
+          set -- target/dist/shale
+          for helper in target/dist/shale-source-*; do
+            case $helper in *.toml | *.d | *.sets) continue ;; esac
+            [ -f "$helper" ] && set -- "$@" "$helper"
+          done
+          sh scripts/check-linked-libs.sh "$@"
+
       # Hugo and Pagefind build the guide's website (BUILD-050): the same pinned, checksum-checked releases as in CI
       - name: Hugo and Pagefind
         run: |
@@ -224,6 +234,8 @@ jobs:
           test -s dist/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-xwiki
           test -s dist/Shale.app/Contents/MacOS/shale-source-xwiki.toml
+          test -x dist/Shale.app/Contents/MacOS/shale-source-forge
+          test -s dist/Shale.app/Contents/MacOS/shale-source-forge.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-typst
           test -s dist/Shale.app/Contents/MacOS/shale-source-typst.toml
           test -x dist/Shale.app/Contents/MacOS/shale-source-matrix
@@ -257,6 +269,8 @@ jobs:
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-dokuwiki.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-xwiki.toml"
+          test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-forge"
+          test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-forge.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst"
           test -s "$MOUNT/Shale.app/Contents/MacOS/shale-source-typst.toml"
           test -x "$MOUNT/Shale.app/Contents/MacOS/shale-source-matrix"

@@ -95,7 +95,8 @@ fn ext_155_many_frames_read_no_add_on_file_and_a_switch_or_a_change_of_the_insta
     hl.frames(&mut app, 20);
     let after_change = counts.now();
     assert_eq!(after_change.0 - after_start.0, 1, "the list is read once after the change");
-    assert_eq!(after_change.1 - after_start.1, app.addons_app.installed().len(), "each manifest is read once after the change");
+    // each installed add-on's manifest once, and the forge add-on's once more: the window asks for it by its id for the records of the forge accounts (FRG-114), installed or not, and `Cached` keeps the answer (EXT-155)
+    assert_eq!(after_change.1 - after_start.1, app.addons_app.installed().len() + 1, "each manifest, and the forge manifest, is read once after the change");
     hl.frames(&mut app, 20);
     assert_eq!(counts.now(), after_change, "and nothing more in the frames after it");
 }
@@ -137,7 +138,7 @@ fn link_067_the_note_types_of_the_add_ons_are_read_from_what_is_kept_and_only_a_
     hl.frames(&mut app, 10);
     assert_eq!(crate::settings::graph::REGISTRY_BUILDS.with(std::cell::Cell::get), builds + 6, "one registry for the change of the installed set");
     let after_change = counts.now();
-    assert_eq!(after_change.1 - after_start.1, app.addons_app.installed().len(), "each manifest is read once");
+    assert_eq!(after_change.1 - after_start.1, app.addons_app.installed().len() + 1, "each manifest, and the forge manifest (FRG-114), is read once");
     hl.frames(&mut app, 10);
     assert_eq!(counts.now(), after_change, "and nothing in the frames after it");
 }

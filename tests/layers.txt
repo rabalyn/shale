@@ -51,10 +51,13 @@ connector_hosts base
 connlog base
 console base
 contacts feature
+crash shell
+crash_report base
 cursor_style shared
 data_usage feature
 device_local base
 diag shared
+diagram_canvas shared
 dialog shared
 digest base
 dms feature
@@ -83,6 +86,7 @@ fold shared
 fold_ui shared
 font_list shared
 fonts shared
+forge feature
 format shared
 format_bar shared
 formula_builder shared
@@ -108,12 +112,14 @@ import feature
 importers shell
 insert_assist shared
 instance base
+job_failure base
 jobs base
 key_badges shared
 key_overlay shared
 keymap_view feature
 keys shared
 keys_ui shell
+kept_file base
 known_vaults shared
 latex_engine shell
 layout shell
@@ -140,10 +146,12 @@ note_create shared
 note_props shared
 note_rules shared
 note_types shared
+notice_stack shared
 notify feature
 oauth_loopback base
 open_sources shell
 opener base
+own base
 outline_follow shared
 overlay shared
 palette shared
@@ -172,6 +180,7 @@ recovery shared
 registry shared
 release_notes feature
 remote_text base
+run_mark base
 sandbox base
 scheduler shared
 script shell
@@ -184,6 +193,7 @@ search_render shared
 search_sources shared
 secret base
 secrets base
+session_end base
 settings shell
 settings_file shell
 sidebar shell
@@ -235,6 +245,7 @@ view_sources shell
 vim shared
 virtual_list shared
 web_images shared
+window_error shell
 work_dir base
 xml_limits base
 
@@ -326,6 +337,7 @@ extension -> chat
 extension -> connect
 extension -> contacts
 extension -> data_usage
+extension -> forge
 extension -> import
 extension -> notify
 extension -> open_sources
@@ -355,7 +367,6 @@ git -> update
 gitsync -> actions
 gitsync -> addons
 gitsync -> app
-gitsync -> drawing
 graph -> graph_tree
 heading_levels -> app
 history -> app

@@ -41,7 +41,9 @@ Matrix is an add-on ([[Add-ons]]): a helper program that Shale starts when you s
   server and removes the account from this computer; if the server cannot be reached nothing is
   removed, and the message points to **Forget locally**, which removes the account here only (the
   device stays on the server, where you can end it in the account service). An account whose session
-  the server ended shows why and **Sign in again**.
+  the server ended shows why and **Sign in again**, which keeps the messages you had not sent yet and puts them back into their boxes once you are signed in again. When
+  **Sign out**, **Forget locally** or **Remove** would delete messages that were not sent yet (held ones, ones that did not leave, text you typed in a box, files that were not
+  handed over), Shale first asks **Delete unsent messages?** and says how many; **Cancel** (or Esc) changes nothing. While the sign-out runs, the boxes of that account are off and keep their text; if the sign-out fails they work again.
 - **Add demo account** (under Advanced, or on its own, next to the note above, while the Matrix add-on is not installed or is switched off) adds a
   made-up account with made-up rooms that talks to no server. **Remove** takes it off.
 
@@ -151,7 +153,7 @@ told so; set them up in another Matrix client. A QR code is not offered, the pic
 
 Pictures load when they come into view. A file shows its name and size; **Download** fetches it
 (decrypted), then **Save to…** copies it to a place you choose. Files of 25 MB or more say "Large
-file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale) until you save one. Formatted messages keep bold, italic, code and code blocks.
+file" first. Decrypted files stay in memory (a bounded cache; nothing decrypted is written to disk by Shale, except the file of a message that could not be delivered, see below) until you save one. Formatted messages keep bold, italic, code and code blocks.
 
 Try it without an account: `shale --screenshot out.png --view chat` shows made-up rooms.
 
@@ -173,8 +175,12 @@ that you know who can read it.
 - What only Shale knows is **not passed on as if it rendered**: a callout (`> [!note] Title`) becomes a quote with its
   title in bold, `[[a note]]` is its name (or its alias), never its path or content (but a link to exactly one file of your vault
   attaches that file, see **Files as attachments** below), an embed `![[note]]` is just the
-  name (the note or picture is not inlined; an embed of one file of your vault attaches it like a link), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
+  name (the note or picture is not inlined; an embed of one file of your vault attaches it like a link), comments (`%%comments%%` and `<!-- comments -->`, also over several lines) and your own versions are dropped (a quiet line under the buttons says how many stay in the box), and `$math$`, `==highlights==` and `#tags` stay the
   text you typed.
+- **When Shale cannot tell what is private, nothing is sent.** A `%%` or a `<!--` that has no clear partner (`50 %% x` on one line
+  and `%%a private note%%` on the next, an unclosed `<!--`, a comment inside a comment) could pair the wrong marks, so Send is off,
+  the send key does nothing, no file dialog opens, the text stays where it is, and a line under the buttons names the line. Close the
+  comment, or write the sign in code (`%%`), and it can go. Code, in backticks or a fenced block, keeps its signs.
 - **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
   every keystroke; a text over 20,000 characters says "Preview off for long text". Switch the default off with
   **Settings → Matrix → Sending → Show a preview below the box**.
@@ -214,8 +220,25 @@ that you know who can read it.
   with **Undo** (the text comes back into the box and nothing has left your computer) and **Send now**. Messages leave
   in the order you wrote them, also when you change room, tab or view meanwhile (the line then names the room). When you
   close the window with messages waiting, Shale asks "N messages are waiting to be sent: Send now, Discard, Cancel"; signing
-  out or removing the account discards them and says so. A message that cannot be handed over when its time is up
+  out or removing the account asks first (see Accounts above); an account that only disappears from the settings keeps them (see below). A message that cannot be handed over when its time is up
   (the account is not connected, or the room is not encrypted any more) is not lost: it goes back into the box with the reason.
+- **A message that could not leave when Shale closed**: when Shale ends (a shutdown, a logout, an error, or a close after
+  **Send now**), messages that were waiting are sent at once. If the chat program does not confirm that it stored a message
+  in time, Shale keeps it in a file in its data folder and puts it back into its box at the next start, with a notice that
+  names the room. It is **never sent by itself**. If the notice says it **may have been sent**, look in the room first.
+  Files that went with it are not kept: add them again. Only messages you sent are kept, never what you merely typed.
+  **The file is not encrypted.** A message that could not be delivered lies readable on this computer until it is
+  delivered or you delete it, also one for an encrypted room, and whoever can read your files or your backups can read it.
+  Only your own account can open the file by the system's rules, and it is deleted as soon as no message is left in it.
+  Removing an account, signing out of it or forgetting it (after the question **Delete unsent messages?**) deletes that account's messages from it; removing the last account deletes the file unless messages of another account that only dropped out of the settings are in it. A settings file that is edited, damaged, rolled back or replaced, or an empty list of accounts, deletes nothing. A damaged file that was set aside (its name has `.broken-` and a date) also holds readable messages: it is removed only when you remove the last account, and Shale names it when you sign out of one of several. If the file is damaged you are told and it
+  is kept aside; a file of a newer Shale is left as it is.
+- **Messages that wait for their account** (an account that is missing from the settings): when an account disappears from the settings while messages were held or not
+  confirmed, Shale does not drop them and does not send them through another account. It writes them to the same file at once (so the file now holds the Matrix user ID
+  and the room's name too, readable like the rest), says "2 messages for @you:example.org were not sent…" and shows a line **"2 messages wait for an account that is not in the
+  settings."** with **Show…** at the top of the chat view, in the chat pane of the sidebar and in Settings → Matrix. The window **Messages that wait for their account** lists each
+  one with its user, its room, the text and **Copy** and **Delete…**. When the account is there again, under the same id or when you sign in again as the same Matrix user, the
+  messages go back into their boxes with a notice and are **never sent by themselves**. Text you merely typed stays in its box for as long as Shale runs and is never written to the
+  file. If the file cannot be written (a full disk, a file of a newer Shale), Shale says that the messages are kept only until Shale is closed.
 - **Sending, failing, retrying**: once the hold is over the message shows in the timeline at once, as yours, with
   "Sending…". When the server has it, it is a normal message (no second copy). If the connection is down it says "Waiting for
   the connection…" and goes out by itself when it is back; a message still waiting when you quit goes out the next time the
@@ -312,12 +335,15 @@ that you know who can read it.
   send: nothing was sent, and the text and the chips stay in the box. Only after the last **Send file** does the text go (through the undo
   window above) and the files after it. A file larger than the server takes, or larger than the 25 MB that Shale sends at most, is refused, naming the file and the limit. If a file changed after you
   answered, it is **not** sent: the question comes again with the file as it is now.
+  A note goes as the file is on disk, so its comments (`%%…%%`, `<!-- … -->`) and your own versions go along. The question says so in the
+  warning colour ("This note holds 2 comments and 1 version of your own. They are sent with the file."): how many, never what they say.
+  It is a warning, **Send file** still works, and the file is not changed.
 - **The personal-data check**: for a note the question runs the same check as publishing a site (see [[Publishing a vault]]) before
   its button is enabled, on this computer and offline. When it finds something (an address, a phone number, an IBAN…) it lists
   what, where and a preview, and **Send anyway (I checked)** works only after you used **Open the note** (it opens in a tab) and the
   question was asked again. Notes of the chat archive (below your chat folder, `type: chat-messages`) and guarded data (address books,
   the ticket folder, imported mail and tickets) always need this step, finding or not. A choice that publishing remembers is not used
-  here. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
+  here. A note is read the way the vault reads it, so a note in Windows-1252 is checked with its umlauts; one that cannot be read as text (for example UTF-16 or damaged text) is **not sent** and the question says why. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
   skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
   checked by where it lies.
 - **While it uploads**: the file is a task in the **corner indicator** ("Sending *name*… (40 %)") with **Cancel**, and the timeline
@@ -425,9 +451,16 @@ must not stay in your vault, so Shale removes it from **everything it keeps**, w
 for a message of **yours** that you delete from Shale (see [[Chat#Writing messages]]): the purge starts when the server's deletion comes
 back with the sync, not at your click.
 
+- **What you wrote under it stays, and Shale asks.** If you wrote under the message, or changed it, in its note, your text is kept
+  between `<!-- shale: mine -->` and `<!-- /shale: mine -->` below the *Message deleted* line, because Shale cannot tell your words from
+  the sender's. A window asks (when you are not typing, and from **Settings → Matrix → Deleted messages → Show**): "This message was
+  deleted. Your text below it may contain parts of it. Delete your text too?" with **Keep** or **Delete** for each message and **Later**; closing
+  the window is Later, never Delete. Keep is remembered and is not asked again by itself. The window says what Delete does: your text below the message is deleted, also from the earlier versions of the note in its history. Delete takes exactly the text that was shown out of the note, its undo
+  steps, its copies (`(conflict …)`) and the copies in `.trash/`; **the earlier versions of the note in the file history and the git history are cleaned of every block below that message by the next purge of the history**, the newest version and a copy on the server too (with your yes, as for the message itself): only text you wrote after your answer stays (also when you edited it since), on every device and in every copy, and so does any block whose text is not one of the deleted ones or of the older drafts of them. Versions with a damaged or newer check line are left as they are and the report of the purge says how many; it also says while a question is open that the message waits for your answer.
+  Notes that were saved before this version have no record of what Shale wrote, so the first deletion in them asks too.
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
-- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when any note of yours, a board or a link in another message names it).
+- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when anything else in your vault uses it: a note that links it by its path, by its short name or by a relative link, a canvas, a drawing, a base or a text file; when in doubt the file stays).
 - The undo steps of that note are dropped, so no **Undo** brings the text back. The copies of the note and of the
   file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
 - **The file history and git history on your computer.** The older versions of the note are rewritten without the
@@ -454,7 +487,7 @@ sync (a file `.shale/rewrites.json` in the vault tells them, and Shale believes 
 synced yet is kept and put on top, and nothing is merged back from the old history. Until then, and on a device
 that is off, the old history is still there.
 
-**What no purge can reach** (Settings and this guide say it so you do not rely on it): annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. Shale
+**What no purge can reach** (Settings and this guide say it so you do not rely on it): annotated tags and stashes of the repository (they are not rewritten, and Shale does not touch them either: when a stash still holds deleted text, the message of the purge or of the next sync says so and how to drop it), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. Shale
 removes what it keeps, and leaves a deleted message in the Matrix server's hands (a redaction is the server's job).
 
 Related: [[Settings reference]] lists what Settings → Matrix keeps.

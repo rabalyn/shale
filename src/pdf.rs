@@ -30,4 +30,6 @@ mod export_fonts_tests;
 #[cfg(test)]
 mod hayro_tests;
 #[cfg(test)]
+mod own_text_tests;
+#[cfg(test)]
 mod thesis_tests;

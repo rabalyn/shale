@@ -315,6 +315,35 @@ graph-sign-filter-focus-off = Filter: { $focus }, { $off } aus
 graph-sign-older-hidden = +{ $hidden } ältere ausgeblendet
 graph-sign-hidden = +{ $hidden } ausgeblendet
 
+# graph: das Suchfeld, seine Arten und was der Graph sagt, solange ein Suchbegriff gesetzt ist (LINK-077 bis LINK-084)
+graph-search-hint = Im Graphen suchen…
+graph-search-tip = Zeigt nur die passenden Notizen. Es gilt die Suchsprache der Suche. / oder Strg+F springt in dieses Feld
+graph-search-clear = Suche löschen
+graph-search-kind-notes = Notizen
+graph-search-kind-tip = Nur { $kind } durchsuchen{ $letter }
+graph-search-kind-prefix-tip = Das Präfix im Text bestimmt die Art
+graph-search-depth = Tiefe
+graph-search-depth-tip = Wie viele Verweise von einem Treffer entfernt Notizen gezeigt werden. Bei 0 nur die Treffer
+graph-search-addon-off = Add-on aus
+graph-search-searching = Suche läuft…
+graph-search-partial = unvollständig
+graph-search-partial-tip = Die Suche wurde vorzeitig beendet. Grenze die Anfrage ein
+graph-search-none = Keine Notiz passt
+graph-search-hidden =
+    { $count ->
+        [one] { $shown } Treffer durch die Filter ausgeblendet
+       *[other] { $shown } Treffer durch die Filter ausgeblendet
+    }
+graph-search-refused = { $source } wird im Graphen nicht gezeigt
+graph-search-several = Wähle eine Art von Notizen
+graph-count-hits =
+    { $count ->
+        [one] { $shown } Treffer
+       *[other] { $shown } Treffer
+    }
+graph-count-hits-limited = { $shown } von { $total } Treffern gezeigt
+graph-count-near = { $shown } in der Nähe
+
 # graph: das Filter-Popup und sein Untermenü (LINK-034 bis LINK-036, LINK-048, LINK-049, LINK-053)
 graph-filter = Filter
 graph-filter-off = Filter ({ $off } aus)
@@ -452,6 +481,13 @@ graph-back-tags-on = Schlagwörter an
 graph-back-tag-scope = Auswahl der Schlagwörter
 graph-back-focus = Fokus auf { $month } { $year }
 graph-back-filter-change = Filteränderung
+graph-back-search = Suche „{ $term }“
+graph-back-search-clear = Suche löschen
+graph-back-search-change = Suchänderung
+
+# search: die Schaltfläche, die die Suche in einer Graph-Ansicht zeigt (NAV-082)
+search-show-in-graph = Graph
+search-show-in-graph-tip = Zeigt diese Suche in einer Graph-Ansicht
 graph-view-save-failed = Die Graph-Ansicht „{ $name }“ konnte nicht gespeichert werden: { $why }
 graph-view-forget-failed = Die gespeicherte Graph-Ansicht konnte nicht gelöscht werden: { $why }
 
@@ -576,7 +612,10 @@ group-insert-link = Den Link zur Gruppe einfügen
 group-insert-people = Alle Personen der Gruppe einfügen
 group-insert-none = In den Adressbüchern gibt es keine Gruppe
 palette-insert-group = Gruppe einfügen…
-group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert: { $why }
+group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert ({ $why }). Notizen: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
+group-update-more = und { $n } weitere
+group-update-left = Die Gruppenlisten in diesen Notizen von „{ $vault }“ wurden nicht aktualisiert: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
+group-leave-still-updating = Die Gruppenlisten in den Notizen werden noch aktualisiert, der Vault wird deshalb nicht verlassen. Versuche es noch einmal, wenn das fertig ist
 group-update-note-failed = Die Gruppenliste in „{ $name }“ konnte nicht aktualisiert werden: { $why }
 
 # Ein PDF in einer Notiz: Seiten, die die Grenzen eines Dokuments auslassen (PDF-048, #1277).
@@ -617,9 +656,166 @@ addons-move-rewrite =
         [one] Die Links in { $shown } Notiz werden umgeschrieben, damit sie dem Verschobenen folgen.
        *[other] Die Links in { $shown } Notizen werden umgeschrieben, damit sie dem Verschobenen folgen.
     }
+addons-move-open-links =
+    { $count ->
+        [one] { $shown } Notiz hat Links, die ein früheres Verschieben nicht umschreiben konnte; sie werden noch einmal versucht.
+       *[other] { $shown } Notizen haben Links, die ein früheres Verschieben nicht umschreiben konnte; sie werden noch einmal versucht.
+    }
+addons-move-open-title =
+    { $count ->
+        [one] Die Links in { $shown } Notiz konnten nach dem Verschieben nicht umgeschrieben werden. Sie werden bei jedem Start und mit „Jetzt verschieben“ noch einmal versucht; nichts anderes wartet darauf:
+       *[other] Die Links in { $shown } Notizen konnten nach dem Verschieben nicht umgeschrieben werden. Sie werden bei jedem Start und mit „Jetzt verschieben“ noch einmal versucht; nichts anderes wartet darauf:
+    }
+addons-move-open-item = { $note }: { $why }
+addons-move-open-more =
+    { $count ->
+        [one] und { $shown } weitere Notiz
+       *[other] und { $shown } weitere Notizen
+    }
 addons-move-count-failed = Was verschoben würde, konnte nicht gezählt werden: { $why }
 addons-move-hint = In diesem Ordner wurde nichts geändert. Das Verschieben ist ein Eintrag im Verlauf und lässt sich abbrechen; was übrig bleibt, wird beim nächsten Mal verschoben. Bis du antwortest, wird nichts in die Quellordner geschrieben und die Add-ons warten. Mit „Jetzt nicht“ fragt Shale beim nächsten Start wieder.
 addons-move-yes = Verschieben
 addons-move-yes-hover = Shale merkt sich deine Antwort für diesen Ordner auf diesem Computer und verschiebt dann die Notizen und ihre Dateien.
 addons-move-not-now = Jetzt nicht
 addons-move-not-now-hover = Nichts ändert sich. Du kannst weiterhin „Jetzt verschieben“ unter Einstellungen → Tresor benutzen.
+
+# die Forge-Ansichten: Tickets, Pull Requests, Commits und CI-Läufe von GitHub-, Gitea-, Forgejo- und GitLab-Konten (FRG-130 bis FRG-139)
+forge-title = Forges
+forge-kind-issues = Tickets
+forge-kind-pulls = Pull Requests
+forge-kind-commits = Commits
+forge-kind-runs = Actions
+forge-state-open = offen
+forge-state-closed = geschlossen
+forge-state-merged = gemergt
+forge-state-draft = Entwurf
+forge-state-unknown = unbekannt
+forge-ci-passed = bestanden
+forge-ci-failed = fehlgeschlagen
+forge-ci-pending = wartet
+forge-ci-running = läuft
+forge-ci-cancelled = abgebrochen
+forge-ci-skipped = übersprungen
+forge-ci-unknown = unbekannt
+forge-ci-overall = CI
+forge-ci = CI
+forge-ci-failed-marker = CI ist bei einem Repository fehlgeschlagen, dem du folgst
+forge-ago-now = gerade eben
+forge-ago-seconds =
+    { $count ->
+        [one] vor { $shown } Sekunde
+       *[other] vor { $shown } Sekunden
+    }
+forge-ago-minutes =
+    { $count ->
+        [one] vor { $shown } Minute
+       *[other] vor { $shown } Minuten
+    }
+forge-ago-hours =
+    { $count ->
+        [one] vor { $shown } Stunde
+       *[other] vor { $shown } Stunden
+    }
+forge-ago-days =
+    { $count ->
+        [one] vor { $shown } Tag
+       *[other] vor { $shown } Tagen
+    }
+forge-comments =
+    { $count ->
+        [one] { $shown } Kommentar
+       *[other] { $shown } Kommentare
+    }
+forge-comments-title =
+    { $count ->
+        [one] { $shown } Kommentar
+       *[other] { $shown } Kommentare
+    }
+forge-chip-open = Offen
+forge-chip-closed = Geschlossen
+forge-chip-all = Alle
+forge-chip-mine = Meine
+forge-chip-assigned = Mir zugewiesen
+forge-chip-review = Review angefragt
+forge-chip-label = Label
+forge-no-labels = Keine Labels auf den geladenen Seiten
+forge-filter-hint = Filtern, Enter fragt den Server
+forge-nothing-here = Hier ist nichts.
+forge-no-match = Nichts passt.
+forge-loading = Lädt…
+forge-retry = Noch einmal versuchen
+forge-failed = Der Forge hat nicht geantwortet: { $why }
+forge-not-running = Das Forge-Add-on läuft nicht. Gezeigt wird, was geladen war.
+forge-footer-count = { $shown } von { $total }
+forge-footer-shown = { $shown } angezeigt
+forge-updated = aktualisiert { $age }
+forge-stale = veraltet, wird aktualisiert
+forge-refresh = Aktualisieren
+forge-shortened = Der Text ist länger und wurde gekürzt. Öffne ihn im Browser, um den Rest zu lesen.
+forge-no-account = Noch kein Forge-Konto. Füge eines unter Einstellungen → Add-ons → Forges hinzu.
+forge-add-account = Seite des Add-ons öffnen
+forge-choose = Wähle ein Repository in der Seitenleiste.
+forge-back = Zurück zur Liste
+forge-close = Detail schließen
+forge-opened-by = eröffnet von { $author } { $age }
+forge-assigned = Zugewiesen an { $names }
+forge-milestone = Meilenstein { $name }
+forge-branch = Branch { $name }
+forge-open-browser = Im Browser öffnen
+forge-copy-link = Link kopieren
+forge-copy-md-link = Als Markdown-Link kopieren
+forge-more-comments = Weitere Kommentare
+forge-all-repos = Alle Repos…
+forge-picker-hint = Repository suchen
+forge-addon-missing = Die Forge-Ansichten brauchen das Add-on { $name }, das nicht installiert ist.
+forge-addon-off = Die Forge-Ansichten brauchen das Add-on { $name }, das ausgeschaltet ist.
+
+# Das Fenster nach einem Absturz und was der nächste Start sagt (#1451).
+crash-title = Shale ist abgestürzt
+crash-intro = Shale musste wegen eines Fehlers im Programm anhalten.
+crash-when = Zeit: { $time }
+crash-open-view = Das war geöffnet: { $view }
+crash-place = Stelle im Programm: { $place }
+crash-version = Shale { $version } (Build { $build })
+crash-report-at = Der Bericht ist hier gespeichert: { $path }
+crash-missing = Text, den du in den letzten Sekunden getippt hast, kann fehlen. Shale speichert eine Notiz wenige Sekunden nach der letzten Eingabe, spätestens 5 Sekunden nach der ersten Änderung, die noch nicht gespeichert ist.
+crash-message-title = Die Meldung des Programms (sie kann Text aus deinen Notizen enthalten)
+crash-message-cut = Die Meldung wurde nach 2.000 Zeichen abgeschnitten.
+crash-unreadable = Der Bericht konnte nicht gelesen werden: { $why }
+crash-repeat = Shale ist kurz nach dem Start noch einmal abgestürzt. Die Notiz oder der Tab, die von selbst aufgehen, können die Ursache sein.
+crash-copy-message = Auch die Meldung des Programms kopieren, sie kann Text aus deinen Notizen enthalten
+crash-start-again = Neu starten
+crash-start-without-tabs = Ohne die offenen Tabs starten
+crash-copy = Bericht kopieren
+crash-open-folder = Ordner öffnen
+crash-close = Schließen
+crash-copied = Der Bericht ist kopiert.
+crash-restart-failed = Shale konnte nicht neu gestartet werden: { $why }
+crash-folder-failed = Der Ordner konnte nicht geöffnet werden: { $why }
+crash-desk-title = Shale ist abgestürzt
+crash-desk-body = Shale musste wegen eines Fehlers im Programm anhalten, und das Fenster mit dem Grund konnte nicht aufgehen. Der Bericht ist hier gespeichert: { $path }
+crash-notice = Shale ist beim letzten Mal abgestürzt, und das Fenster mit dem Grund konnte nicht aufgehen. Der Bericht ist gespeichert.
+crash-notice-open = Ordner öffnen
+crash-notice-dismiss = Schließen
+crash-tabs-skipped = Shale ist ohne die offenen Tabs gestartet. Die alte Liste der Tabs ist hier gespeichert: { $path }
+crash-tabs-kept = Die alte Liste der Tabs konnte nicht gespeichert werden, darum wurden die Tabs wie bisher geöffnet: { $why }
+crash-waiting-for-old = Warte, bis das alte Shale beendet ist…
+crash-old-running = Das alte Shale ist nicht beendet. Es ist abgestürzt, hält deine Notizen aber noch fest, darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+crash-old-running-pid = Das alte Shale ist der Prozess { $pid }.
+crash-try-again = Noch einmal versuchen
+crash-quit = Beenden
+crash-unclean = Shale wurde beim letzten Mal nicht ordentlich beendet. Ein Grund ist nicht bekannt: Das System kann es beendet haben, zum Beispiel weil der Speicher voll war.
+crash-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das abgestürzte, das nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+update-old-running = Das alte Shale ist nach dem Update nicht beendet. Es hält deine Notizen noch fest, darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+update-old-running-maybe = Ein Shale hält deine Notizen noch fest, vielleicht das alte, das nach dem Update nicht beendet ist. Darum startet kein zweites Shale: zwei davon auf einem Vault könnten ihn beschädigen. Beende das alte im Task-Manager oder im Systemmonitor oder starte den Computer neu, dann versuche es noch einmal.
+crash-exec-failed = Das alte Shale ist beendet, aber Shale konnte sich nicht selbst neu starten: { $why }. Bitte starte Shale von Hand.
+job-failed-search = Die Suche ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-chat-accounts = Ein Befehl für ein Chat-Konto ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-chat-files = Das Laden oder Senden einer Chat-Datei ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-mail-index = Das Speichern im Mail-Index ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-mail-sync = Das Abrufen der Mails ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-fonts = Das Lesen einer Schrift für die Liste ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-keyboard-layout = Das Verfolgen der Tastaturbelegung ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-addon-network = Eine Netzwerkanfrage eines Add-ons ist wegen eines Fehlers in Shale fehlgeschlagen.
+job-failed-times = Es ist { $count } Mal passiert.
+search-failed-list = Die Suche ist fehlgeschlagen, das ist also kein Ergebnis: Passende Notizen kann es trotzdem geben.

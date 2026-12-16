@@ -99,6 +99,24 @@ impl W {
         doc.last_edit = crate::scheduler::now();
     }
 
+    /// The read of `rel` the cache of the tabs holds now (it looks at the disk at most once a second, EDIT-204).
+    fn read_of(&self, rel: &str) -> std::sync::Arc<file::Loaded> {
+        file::cached(&self.app.vault.as_ref().unwrap().abs(Path::new(rel)))
+    }
+
+    /// Draw frames, by condition and never by a time, until the cache holds a newer read of `rel` than `before` and the tab of `rel`, which must be the
+    /// one shown, has been drawn with it twice: its `sync` has met the new `Arc<Loaded>` (#1372). Without this a "nothing changed" check after a few
+    /// frames passes because the cache still hands out the old read, and no guard of the tab is reached.
+    fn takes_in_the_new_read(&mut self, rel: &str, before: &std::sync::Arc<file::Loaded>) {
+        let abs = self.app.vault.as_ref().unwrap().abs(Path::new(rel));
+        let (app, hl) = (&mut self.app, &mut self.hl);
+        poll_until(&format!("the cache holds a new read of {rel}"), || {
+            hl.frame(app, vec![]);
+            !std::sync::Arc::ptr_eq(&file::cached(&abs), before)
+        });
+        self.hl.frames(&mut self.app, 2);
+    }
+
     fn on_disk(&self, rel: &str) -> Vec<u8> {
         std::fs::read(self.dir.join(rel)).unwrap()
     }
@@ -218,6 +236,15 @@ fn edit_205_an_embedded_html_file_shows_its_highlighted_source_and_an_open_butto
 /// The Ctrl key as the tests of the editor send it.
 const CTRL: egui::Modifiers = egui::Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
 
+/// The key that goes to the end of the text: Ctrl+End, on a Mac Cmd+Down (Ctrl+End moves nothing in a text box there, #1326).
+fn text_end() -> egui::Event {
+    if cfg!(target_os = "macos") {
+        key(egui::Key::ArrowDown, egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND)
+    } else {
+        key(egui::Key::End, CTRL)
+    }
+}
+
 fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
 }
@@ -285,7 +312,7 @@ fn edit_315_typing_and_the_save_key_write_the_file_and_undo_takes_the_typing_bac
     w.shows("hello");
     let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("hello")).unwrap().1 + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("X".into()), key(egui::Key::Tab, egui::Modifiers::NONE), egui::Event::Text("Y".into())]);
+    w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("X".into()), key(egui::Key::Tab, egui::Modifiers::NONE), egui::Event::Text("Y".into())]);
     w.hl.frames(&mut w.app, 2);
     assert_eq!(w.doc("plain.txt").text, "hello\nX\tY", "a tab is typed as a tab");
     assert!(w.painted("Edited"), "{:?}", w.hl.text);
@@ -591,7 +618,7 @@ fn edit_315_a_frame_without_an_edit_lays_nothing_out_and_a_key_lays_out_a_few_ti
     w.hl.click(&mut w.app, at, PointerButton::Primary);
     w.hl.frames(&mut w.app, 5);
     let before = layouts();
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("x".into())]);
+    w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("x".into())]);
     w.hl.frames(&mut w.app, 10);
     let after = layouts();
     assert!((1..=6).contains(&(after - before)), "a key lays out a few times, not once a frame: {}", after - before);
@@ -607,15 +634,15 @@ fn edit_315_an_idle_dirty_text_tab_asks_for_no_frames() {
     let mut w = W::new("idle-dirty", "# Host\n");
     w.open_text("script.rs");
     w.shows("fn f1()");
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("x".into())]);
+    w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("x".into())]);
     w.hl.frames(&mut w.app, 3);
     assert!(w.doc("script.rs").dirty, "the key was typed into the box and the file is not saved yet");
     // the window runs only at the frames it asks for. Who asks is counted: the blink of the cursor (as in a note, for ten seconds after the last
-    // key, and it keeps its pace) and the window's own wakes (`notify_tick` and the scheduler's poll, at most one in a tenth of a second, the same
-    // with a note open); the tab asks for none, neither the colours nor the autosave
+    // key, and it keeps its pace: twenty frames) and the window's own due times (the save, the session state, the scan of the unwatched folder every
+    // 3 s, a few frames each, PERF-027); the tab asks for none itself, neither the colours nor the autosave
     let asked = w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(10), |_| {});
     assert!(asked.causes.iter().all(|(c, _)| !c.contains("text_view/")), "the tab asks for a frame itself: {:?}", asked.causes);
-    assert!(asked.frames <= 10 * 10 + 10, "{} frames in ten idle seconds, more than the window's own ten a second: {:?}", asked.frames, asked.causes);
+    assert!(asked.frames <= 20 + 25, "{} frames in ten idle seconds, more than the blink and the due times need: {:?}; waits {:?}", asked.frames, asked.causes, asked.waits);
 }
 
 // spec: EDIT-315, DEV-130, PERF-020
@@ -627,7 +654,7 @@ fn edit_315_a_key_at_the_end_of_a_long_file_scrolls_without_an_animation_that_re
     w.shows("fn f1()");
     let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("fn f1()")).unwrap().1 + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL)]);
+    w.hl.frame(&mut w.app, vec![text_end()]);
     // the view comes to the end of the file, and the frames that takes are over
     w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(3), |_| {});
     // a new line at the end: the cursor is below the view, the box asks to scroll it into view; the scroll must be one step, not an animation
@@ -654,7 +681,7 @@ fn edit_315_one_key_in_a_long_file_makes_two_layouts_and_asks_for_the_colours_on
     w.shows("fn f1()");
     let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("fn f1()")).unwrap().1 + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL)]);
+    w.hl.frame(&mut w.app, vec![text_end()]);
     w.hl.run_asked(&mut w.app, std::time::Duration::from_secs(2), |_| {});
     let (layouts_before, asks_before) = (layouts(), asks());
     w.hl.frame(&mut w.app, vec![egui::Event::Text("x".into())]);
@@ -726,7 +753,7 @@ fn vault_037_the_undo_of_a_text_file_does_not_cross_into_the_same_path_of_anothe
     w.shows("hello");
     let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("hello")).unwrap().1 + egui::vec2(4.0, 6.0);
     w.hl.click(&mut w.app, at, PointerButton::Primary);
-    w.hl.frame(&mut w.app, vec![key(egui::Key::End, CTRL), egui::Event::Text("X".into())]);
+    w.hl.frame(&mut w.app, vec![text_end(), egui::Event::Text("X".into())]);
     w.hl.frames(&mut w.app, 2);
     w.hl.frame(&mut w.app, vec![key(egui::Key::S, CTRL)]);
     w.hl.frames(&mut w.app, 2);
@@ -746,4 +773,85 @@ fn vault_037_the_undo_of_a_text_file_does_not_cross_into_the_same_path_of_anothe
     assert_eq!(doc.text, "B text\n", "the undo of the first vault did not reach this one");
     w.hl.frames(&mut w.app, 3);
     assert_eq!(std::fs::read(other.join("plain.txt")).unwrap(), b"B text\n", "and its file is as it was");
+}
+
+// spec: EDIT-315, DATA-009
+#[test]
+fn edit_315_undo_with_nothing_to_undo_changes_nothing_and_does_not_mark_the_file_as_edited() {
+    let mut w = W::new("undo-nothing", "# Host\n");
+    w.open_text("plain.txt");
+    w.shows("hello");
+    // a click moves the cursor, so egui's undo has a state to go back to that holds the same text
+    let at = w.hl.text.iter().find(|(t, p)| in_main(p) && t.contains("hello")).unwrap().1 + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.hl.frames(&mut w.app, 2);
+    w.hl.frame(&mut w.app, vec![key(egui::Key::Z, CTRL)]);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.doc("plain.txt").text, "hello\n");
+    assert!(!w.doc("plain.txt").dirty, "no edit was made, so the buffer is not unsaved");
+    assert!(w.painted("Saved") && !w.painted("Edited"), "{:?}", w.hl.text);
+}
+
+/// What a sync that changed `rels` reports.
+fn synced(rels: &[&str]) -> crate::gitsync::Report {
+    crate::gitsync::Report { changed: rels.iter().map(|r| Path::new(r).to_path_buf()).collect(), ..Default::default() }
+}
+
+// spec: SYNC-013, SYNC-014, EDIT-315, DATA-003
+#[test]
+fn sync_013_after_a_sync_that_changed_text_files_a_tab_without_edits_shows_the_new_text_and_unsaved_edits_become_a_conflict_copy() {
+    let mut w = W::new("after-sync-text", "# Host\n");
+    // the file without edits is open first; the file with unsaved edits is open last, so it is the tab that is drawn
+    w.open_text("plain.txt");
+    w.open_text("conf.yml");
+    w.append("conf.yml", "mine: 1\n");
+    w.doc("conf.yml").last_edit = crate::scheduler::now() + std::time::Duration::from_secs(3600);
+    let base = w.doc("conf.yml").base;
+    let before = w.read_of("conf.yml");
+    std::fs::write(w.dir.join("conf.yml"), "synced: 1\n").unwrap();
+    std::fs::write(w.dir.join("plain.txt"), "synced plain\n").unwrap();
+    let root = w.dir.to_path_buf();
+    w.app.after_sync(&root, Ok(synced(&["conf.yml", "plain.txt"])));
+    // the drawn tab of conf.yml has taken in the new read, and kept its edits and its old base: the guard of `TextTab::sync` and of `TextTab::take_disk`
+    // (break line: `if !self.doc.as_ref().is_some_and(|d| d.dirty) {` in `sync` as `if true`, and the early `return` on `dirty` in `take_disk` removed)
+    w.takes_in_the_new_read("conf.yml", &before);
+    assert_eq!((w.doc("conf.yml").text.to_string(), w.doc("conf.yml").dirty), ("name: x\nlist:\n  - a\nmine: 1\n".to_string(), true), "the edits are kept in the buffer");
+    assert_eq!(w.doc("conf.yml").base, base, "and its base is the file as it was read, so the save finds the change");
+    // the tab without edits, shown now, takes the new text
+    w.open_text("plain.txt");
+    w.shows("synced plain");
+    assert_eq!((w.doc("plain.txt").text.to_string(), w.doc("plain.txt").dirty), ("synced plain\n".to_string(), false), "the tab without edits shows the new text");
+    // the next save: the edits go to a conflict copy and the synced file stays
+    w.app.save_text(Path::new("conf.yml"));
+    assert_eq!(w.on_disk("conf.yml"), b"synced: 1\n", "the synced file stays");
+    let copies: Vec<String> = std::fs::read_dir(&*w.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(w.dir.join(&copies[0])).unwrap(), b"name: x\nlist:\n  - a\nmine: 1\n", "the edits are in the copy");
+    assert_eq!(w.doc("conf.yml").text, "synced: 1\n", "and the buffer takes the synced file");
+}
+
+// spec: SYNC-013, SYNC-014, EDIT-315, DATA-009
+#[test]
+fn sync_013_after_a_sync_a_text_the_set_cannot_hold_stays_in_the_buffer_and_save_as_utf8_makes_the_conflict_copy() {
+    let mut w = W::new("after-sync-latin", "# Host\n");
+    w.open_text("latin.txt");
+    w.append("latin.txt", "\u{141}");
+    w.doc("latin.txt").last_edit = crate::scheduler::now() + std::time::Duration::from_secs(3600);
+    let base = w.doc("latin.txt").base;
+    let before = w.read_of("latin.txt");
+    std::fs::write(w.dir.join("latin.txt"), b"caf\xe9 synced\n").unwrap();
+    let root = w.dir.to_path_buf();
+    w.app.after_sync(&root, Ok(synced(&["latin.txt"])));
+    // the tab (it is the one drawn) has taken in the new read, by condition: the cache looks at the disk once a second, so a fixed number of frames
+    // would draw the old read and prove nothing (#1372). The guard of `TextTab::sync` and the early `return` of `TextTab::take_disk` keep the buffer
+    // (break line: the early `return` on `dirty` in `take_disk` removed and `if !self.doc.as_ref().is_some_and(|d| d.dirty)` in `sync` as `if true`)
+    w.takes_in_the_new_read("latin.txt", &before);
+    assert_eq!((w.doc("latin.txt").text.to_string(), w.doc("latin.txt").dirty), ("café\n\u{141}".to_string(), true), "the text stays in the buffer");
+    assert_eq!(w.doc("latin.txt").base, base, "with the base of the file as it was read, so the save finds the change");
+    let abs = w.dir.join("latin.txt");
+    w.app.text_act(Path::new("latin.txt"), &abs, super::ui::Act::SaveUtf8);
+    assert_eq!(w.on_disk("latin.txt"), b"caf\xe9 synced\n", "the synced file stays");
+    let copies: Vec<String> = std::fs::read_dir(&*w.dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(w.dir.join(&copies[0])).unwrap(), "café\n\u{141}".as_bytes(), "the edits are in the copy, as UTF-8");
 }

@@ -6,6 +6,9 @@ use crate::app::{Action, ShaleApp};
 use eframe::egui::{self, Ui};
 use std::path::PathBuf;
 
+/// How many notes with open links Settings → Vault names (the rest is counted).
+const OPEN_LINKS_SHOWN: usize = 20;
+
 impl ShaleApp {
     pub(super) fn vault_tab(&mut self, ui: &mut Ui, vault_path: &mut String, asks: &mut Asks) -> bool {
         let mut changed = false;
@@ -61,8 +64,10 @@ impl ShaleApp {
         });
         crate::theme::section_break(ui);
         if anchor(ui, "vault.close", |ui| ui.button("Close this vault (back to the start screen)").clicked()) {
-            // the settings close only when the vault did: an edit that could not be saved keeps it open (DATA-009)
-            asks.close = self.close_vault_to_start();
+            // (the window leaves the vault once the page no longer borrows it: `leave_open_vault`; the settings close only when the vault did or waits
+            // for the sync, an edit that could not be saved keeps them open, DATA-009)
+            asks.leave = true;
+            asks.close = true;
         }
         changed |= self.addons_folder_ui(ui);
         crate::theme::section(ui, "Address books");
@@ -154,6 +159,23 @@ impl ShaleApp {
                     }
                 });
             });
+        }
+        // the notes whose links could not be rewritten, by path with the reason (ADDON-042); they block nothing
+        if !self.addons_move.open_links.is_empty() {
+            let mut notes: Vec<(&std::path::Path, &str)> = Vec::new();
+            for o in &self.addons_move.open_links {
+                if !notes.iter().any(|(n, _)| *n == o.note.as_path()) {
+                    notes.push((o.note.as_path(), o.why.as_str()));
+                }
+            }
+            crate::theme::problem(ui, crate::i18n::tr_count("addons-move-open-title", notes.len()));
+            for (note, why) in notes.iter().take(OPEN_LINKS_SHOWN) {
+                let (path, why): (String, &str) = (crate::vault::rel_to_string(note), why);
+                crate::theme::hint(ui, crate::i18n::tr_args("addons-move-open-item", &[("note", path.as_str()), ("why", why)]));
+            }
+            if notes.len() > OPEN_LINKS_SHOWN {
+                crate::theme::hint(ui, crate::i18n::tr_count("addons-move-open-more", notes.len() - OPEN_LINKS_SHOWN));
+            }
         }
         // the layout as an example: on the field's hover, and under it only while it is being edited or asked about (the first page stays short, SET-002)
         let source = std::path::Path::new(&self.vdata.settings.addons_folder).join(crate::source_folders::Source::MailImport.default_folder());

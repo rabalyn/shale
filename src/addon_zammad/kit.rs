@@ -24,6 +24,7 @@ use shale_source_protocol::{Capabilities, Header, HttpRequest};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use test_dir::TestDir;
@@ -100,6 +101,47 @@ fn answer(zammad: &Mutex<FakeZammad>, method: &str, path: &str, headers: &str) -
     }
 }
 
+/// The request of the pretend server that a test holds (`Rig::hold`): the text its path holds, and how it tells the test it arrived and is let go.
+type Slot = Option<(String, Sender<()>, Receiver<()>)>;
+
+/// The slot of the hold, shared with the thread of the pretend server.
+type Held = Arc<Mutex<Slot>>;
+
+/// The first request whose path holds the text of the hold waits here, after it told the test that it arrived, until the test lets it go (or drops its
+/// [`Hold`]). The pretend server answers one request at a time, so everything behind it waits too.
+fn wait_if_held(held: &Mutex<Slot>, path: &str) {
+    let taken = {
+        let mut slot = held.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|(text, _, _)| path.contains(text.as_str())) {
+            slot.take()
+        } else {
+            None
+        }
+    };
+    if let Some((_, arrived, release)) = taken {
+        let _ = arrived.send(());
+        let _ = release.recv();
+    }
+}
+
+/// A request of the pretend server that is held until the test lets it go (EXT-410): the add-on waits for Zammad while the test changes the vault.
+pub(crate) struct Hold {
+    arrived: Receiver<()>,
+    release: Sender<()>,
+}
+
+impl Hold {
+    /// Waits until the request is at the server: the add-on is waiting for the answer.
+    pub(crate) fn arrived(&self) {
+        self.arrived.recv_timeout(Duration::from_secs(60)).expect("the held request reached the server");
+    }
+
+    /// Lets the request go: the server answers it.
+    pub(crate) fn release(self) {
+        let _ = self.release.send(());
+    }
+}
+
 /// The keyring is one for the whole process and every rig names its token `zammad/Work/token`: a test that removes its account clears
 /// the entry of the account of every other rig that runs at that moment (its sync then finds no token and writes nothing). So the rigs
 /// take turns, one test at a time for as long as a rig lives.
@@ -145,7 +187,9 @@ pub(crate) struct Rig {
     pub(crate) settings: crate::vault_state::VaultSettings,
     /// what the host wrote at the last `sync`
     pub(crate) written: Vec<Outcome>,
-    _dir: TestDir,
+    /// the request of the pretend server that a test holds, if any
+    held: Held,
+    dir: TestDir,
 }
 
 impl Rig {
@@ -171,7 +215,12 @@ impl Rig {
 
         let zammad = Arc::new(Mutex::new(FakeZammad::new()));
         let served = Arc::clone(&zammad);
-        let (base, _server) = mock_http_with(usize::MAX, move |method, path, headers, _body| answer(&served, method, path, headers));
+        let held: Held = Arc::new(Mutex::new(None));
+        let gate = Arc::clone(&held);
+        let (base, _server) = mock_http_with(usize::MAX, move |method, path, headers, _body| {
+            wait_if_held(&gate, path);
+            answer(&served, method, path, headers)
+        });
 
         let mut addons = Map::new();
         let schema = app.manifest("zammad").and_then(|m| m.account_schema).expect("the manifest of the add-on has an account schema");
@@ -197,7 +246,8 @@ impl Rig {
             enabled: vec!["zammad".to_string()],
             settings: crate::vault_state::VaultSettings::default(),
             written: Vec::new(),
-            _dir: dir,
+            held,
+            dir,
         };
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start("zammad", &rig.enabled, &waker()).unwrap();
@@ -217,6 +267,34 @@ impl Rig {
     /// folder of the book of its kind (EXT-114).
     pub(crate) fn set_books(&mut self, books: Vec<crate::vault_state::AddressBook>) {
         self.settings.address_books = books;
+        self.app.sync_accounts(&self.addons, &[], &self.settings);
+    }
+
+    /// The first request of the pretend server whose path holds `path` is held until the returned [`Hold`] lets it go (EXT-410).
+    pub(crate) fn hold(&self, path: &str) -> Hold {
+        let ((arrived_tx, arrived), (release, release_rx)) = (channel(), channel());
+        *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some((path.to_string(), arrived_tx, release_rx));
+        Hold { arrived, release }
+    }
+
+    /// A folder for a second vault, in the folder of the rig (removed with it).
+    pub(crate) fn other_vault(&self, name: &str) -> PathBuf {
+        let root = self.dir.join(name);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// A second account `id` of the add-on on the same pretend server, with its own folder and its token in the keyring.
+    pub(crate) fn add_account(&mut self, id: &str, folder: &str) {
+        let schema = self.app.manifest("zammad").and_then(|m| m.account_schema).expect("the manifest of the add-on has an account schema");
+        let mut account = Account::new(&schema);
+        account.id = id.to_string();
+        account.name = id.to_string();
+        account.url = self.base.clone();
+        account.folder = folder.to_string();
+        account.values.insert("queries".into(), json!([{"name": "all", "text": "*", "paused": false}]));
+        model::upsert(&mut self.addons, "zammad", account);
+        assert!(crate::secrets::set_addon_secret("zammad", id, "token", TOKEN), "the token goes into the keyring of the tests");
         self.app.sync_accounts(&self.addons, &[], &self.settings);
     }
 
@@ -409,6 +487,9 @@ pub(crate) fn same_server(notes: BTreeMap<String, String>, base: &str) -> BTreeM
 /// `created:` of a person, which the host takes from the month folder. The built-in Zammad, whose notes the golden files hold, wrote neither. A
 /// ticket's own `created:` and `updated:` stay in the comparison.
 fn without_host_dates(text: &str) -> String {
+    // (and without the check line that the host writes last, OWN-003: the golden files are the notes of the built-in renderer, which had none)
+    let text = crate::own::line::without_line(text);
+    let text = text.as_str();
     let front = crate::markdown::front_matter_lines(text);
     let person = text.starts_with("---\ntype: person\n");
     text.split_inclusive('\n').enumerate().filter(|(i, line)| !(*i < front && (line.starts_with("modified:") || (person && line.starts_with("created:"))))).map(|(_, l)| l).collect()

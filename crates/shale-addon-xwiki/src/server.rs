@@ -18,7 +18,7 @@ use std::io::{Read, Write};
 /// Our `ssp/hello`: protocol 1.0 and 1.1 and the features `sinks` and `http-read` (EXT-004, EXT-139).
 pub fn hello() -> Hello {
     let hash: String = Sha256::digest(crate::MANIFEST.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-    hello::hello(crate::ID, env!("CARGO_PKG_VERSION"), &hash, &V1_1, &[feature::SINKS, feature::SINK_REVIEW, feature::HTTP_READ])
+    hello::hello(crate::ID, env!("CARGO_PKG_VERSION"), &hash, &V1_1, &[feature::SINKS, feature::SINK_HELD_BACK, feature::SINK_REVIEW, feature::HTTP_READ])
 }
 
 /// The XWiki add-on as the SDK's loop sees it: the three methods of a sink.

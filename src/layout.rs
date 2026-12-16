@@ -40,6 +40,8 @@ pub enum Icon {
     Mail,
     Social,
     Chat,
+    /// the forge accounts: a branching line (FRG-132)
+    Forge,
     Backlinks,
     Outgoing,
     Outline,
@@ -60,6 +62,24 @@ pub enum Icon {
     Callout(crate::callout::Kind),
 }
 
+/// The search icon: a lens and its handle.
+fn paint_search(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
+    p.circle_stroke(cx - Vec2::splat(w * 0.08), w * 0.26, s);
+    p.line_segment([cx + Vec2::splat(w * 0.12), cx + Vec2::splat(w * 0.36)], s);
+}
+
+/// The forge icon: a line that forks, the trunk below, two branches above, a dot at each end.
+fn paint_forge(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke, c: Color32) {
+    let (base, left, right) = (cx + Vec2::new(0.0, w * 0.34), cx + Vec2::new(-w * 0.24, -w * 0.3), cx + Vec2::new(w * 0.24, -w * 0.3));
+    let fork = cx + Vec2::new(0.0, w * 0.08);
+    p.line_segment([base, fork], s);
+    p.line_segment([fork, left], s);
+    p.line_segment([fork, right], s);
+    for dot in [base, left, right] {
+        p.circle_filled(dot, w * 0.07, c);
+    }
+}
+
 pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
     let s = Stroke::new(1.5, c);
     let cx = r.center();
@@ -70,10 +90,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
             let b = Rect::from_center_size(cx + Vec2::new(0.0, 1.0), Vec2::new(w * 0.8, w * 0.6));
             p.add(Shape::closed_line(vec![b.left_top(), b.left_top() + Vec2::new(w * 0.28, 0.0), b.left_top() + Vec2::new(w * 0.36, w * 0.1), b.right_top() + Vec2::new(0.0, w * 0.1), b.right_bottom(), b.left_bottom()], s));
         }
-        Icon::Search => {
-            p.circle_stroke(cx - Vec2::splat(w * 0.08), w * 0.26, s);
-            p.line_segment([cx + Vec2::splat(w * 0.12), cx + Vec2::splat(w * 0.36)], s);
-        }
+        Icon::Search => paint_search(p, cx, w, s),
         Icon::Graph => {
             let a = cx + Vec2::new(-w * 0.3, w * 0.2);
             let b = cx + Vec2::new(w * 0.3, w * 0.25);
@@ -285,6 +302,7 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 p.circle_filled(cx + Vec2::new(w * dx, -w * 0.04), w * 0.04, c);
             }
         }
+        Icon::Forge => paint_forge(p, cx, w, s, c),
         Icon::Social => {
             // a speech bubble with two lines of text
             let b = Rect::from_center_size(cx - Vec2::new(0.0, w * 0.07), Vec2::new(w * 0.8, w * 0.56));
@@ -1088,10 +1106,13 @@ impl ShaleApp {
                 let open = if follow { self.graphs.open.clone().or(cur) } else { cur };
                 let week_monday = self.cfg.calendar.week_starts_monday;
                 let types = self.settings_note_types(ui.ctx());
+                let prefixes = self.cfg.search.prefixes();
                 if let Some(v) = &self.vault {
                     egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
-                        let click =
-                            self.graphs.split(&id).and_then(|(g, roster)| g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours), v.index_epoch()));
+                        let worker = &mut self.search_worker;
+                        let click = self.graphs.split(&id).and_then(|(g, roster)| {
+                            g.ui(ui, v, open.as_deref(), false, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours, prefixes), crate::graph::Env { epoch: v.index_epoch(), worker })
+                        });
                         if let Some(c) = click {
                             graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
                         }
@@ -1264,6 +1285,12 @@ impl ShaleApp {
                     if let Some(why) = &doc.unreadable {
                         // never shown as an empty note that the next keystroke would save over the file (DATA-008)
                         ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
+                        // the last text of the buffer stays visible, read-only and selectable for copying; it is never saved or indexed (#1487)
+                        if let Some(kept) = &doc.kept {
+                            ui.add_space(8.0);
+                            ui.label("The text this note had when it was last read:");
+                            ui.add(egui::TextEdit::multiline(&mut kept.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+                        }
                         return;
                     }
                     if reading {
@@ -1299,7 +1326,7 @@ impl ShaleApp {
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
-                            doc.last_edit = std::time::Instant::now();
+                            doc.last_edit = crate::scheduler::now();
                             self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {
@@ -1404,26 +1431,19 @@ impl ShaleApp {
     /// it is dismissed.
     pub fn paint_recovery_notice(&mut self, ui: &mut Ui) {
         let Some(first) = self.recovery.notice.last().cloned() else { return };
-        let screen = ui.ctx().content_rect();
         let mut dismissed = false;
-        egui::Area::new(egui::Id::unique("recovery-notice")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.min.x + 60.0, screen.max.y - 120.0)).show(ui.ctx(), |ui| {
-            egui::Frame::new().fill(theme::palette().banner_error_bg).stroke(Stroke::new(1.0, theme::palette().link_missing.gamma_multiply(0.7))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
-                ui,
-                |ui| {
-                    ui.set_max_width(420.0);
-                    ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
-                    ui.horizontal(|ui| {
-                        if ui.link("Open the folder").clicked() {
-                            if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
-                                self.toasts.push((e, std::time::Instant::now()));
-                            }
-                        }
-                        if ui.link("Dismiss").clicked() {
-                            dismissed = true;
-                        }
-                    });
-                },
-            );
+        crate::notice_stack::notice(&ui.ctx().clone(), "recovery", crate::notice_stack::Look::Error, |ui| {
+            ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
+            ui.horizontal(|ui| {
+                if ui.link("Open the folder").clicked() {
+                    if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
+                        self.toasts.push((e, std::time::Instant::now()));
+                    }
+                }
+                if ui.link("Dismiss").clicked() {
+                    dismissed = true;
+                }
+            });
         });
         if dismissed {
             crate::recovery::dismiss(&self.recovery.notice);

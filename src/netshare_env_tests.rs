@@ -69,6 +69,72 @@ fn wait_until(secs: u64, what: &str, mut f: impl FnMut() -> bool) -> Duration {
     start.elapsed()
 }
 
+/// What the Samba server itself holds in the folder `dir` of the share that is mounted at `root` (#1421): the names (hidden ones too, sorted)
+/// and the bytes, read inside the server's container, not through the mount. A mount that shows a text the server does not hold is a lost save
+/// that only a restart of the mount would show. `Server::None` for every stack that has no such server (the label says which one has). For the rclone
+/// stack a container engine that cannot be run **fails the test**: an unchecked server is no proof.
+fn server_side(label: &str, root: &Path, dir: &Path) -> Server {
+    if label != SMB_FUSE_LABEL {
+        return Server::None;
+    }
+    let rel: Vec<String> = dir.strip_prefix(root).expect("the folder is below the mount").components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let folder = format!("/share/{}", rel.join("/"));
+    let engine = std::env::var("SHALE_SMB_ENV_ENGINE").unwrap_or_else(|_| "podman".to_string());
+    let run = |args: &[&str]| {
+        let out = Command::new(&engine).args(["exec", "shale-smb-env"]).args(args).output().unwrap_or_else(|e| panic!("{label}: cannot run `{engine} exec`, so the server was not checked (an unchecked server is no proof): {e}"));
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned(), out.stdout)
+    };
+    let (ok, why, listed) = run(&["ls", "-1A", &folder]);
+    assert!(ok, "{label}: `{engine} exec shale-smb-env ls {folder}` failed, so the server was not checked: {why}");
+    let mut out = Vec::new();
+    for name in String::from_utf8_lossy(&listed).lines().filter(|n| !n.is_empty()) {
+        let (ok, why, bytes) = run(&["cat", &format!("{folder}/{name}")]);
+        if !ok && why.contains("No such file or directory") {
+            // the server renamed or removed the name between the listing and the read (rclone's `.partial` names while it uploads): this look
+            // proves nothing, and is never counted as "held"; the caller looks again
+            return Server::Unstable;
+        }
+        assert!(ok, "{label}: `{engine} exec shale-smb-env cat {name}` failed, so the server was not checked: {why}");
+        out.push((name.to_string(), bytes));
+    }
+    out.sort();
+    Server::Files(out)
+}
+
+/// What one look at the server's folder showed.
+enum Server {
+    /// there is no server side on this stack
+    None,
+    /// a name disappeared between the listing and the read: look again
+    Unstable,
+    Files(Vec<(String, Vec<u8>)>),
+}
+
+/// How long the client gets to finish its uploads before a difference counts: rclone's default `--vfs-write-back` is 5 s, and a vault of
+/// 40 files and more is uploaded one after the other (#1421).
+const SERVER_WAIT: Duration = Duration::from_secs(25);
+
+/// The server holds exactly `expect` (names and bytes) in `dir`, once the client had [`SERVER_WAIT`] to finish its uploads (#1421). A leftover or an
+/// older text still fails after that wait, and so does a listing that never settles. A stack with no server side passes.
+fn assert_server_holds(label: &str, root: &Path, dir: &Path, mut expect: Vec<(String, Vec<u8>)>, what: &str) {
+    expect.sort();
+    let start = Instant::now();
+    let mut held = loop {
+        match server_side(label, root, dir) {
+            Server::None => return,
+            Server::Files(held) if held == expect => break Some(held),
+            Server::Files(held) if start.elapsed() >= SERVER_WAIT => break Some(held),
+            Server::Unstable if start.elapsed() >= SERVER_WAIT => break None,
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    let held = held.take().unwrap_or_else(|| panic!("{label}: the server's listing never settled in {} s ({what})", SERVER_WAIT.as_secs()));
+    let show = |v: &[(String, Vec<u8>)]| v.iter().map(|(n, b)| format!("{n} ({} bytes)", b.len())).collect::<Vec<_>>();
+    assert_eq!(show(&held), show(&expect), "{label}: the server's own folder holds what the mount shows ({what})");
+    assert!(held == expect, "{label}: the server holds the right bytes ({what}), not older ones");
+    observe(label, &format!("{what}: the server holds it after {} ms", start.elapsed().as_millis()));
+}
+
 /// NET-001: an atomic save leaves no temporary file, and the vault scan never lists one.
 fn check_atomic_save(label: &str, root: &Path) {
     let w = Work::new(root, "atomic");
@@ -94,10 +160,167 @@ fn check_atomic_save(label: &str, root: &Path) {
         observe(label, &format!("the folder listing showed a temporary file for {} ms after the last save", start.elapsed().as_millis()));
     }
     assert_eq!(listed, ["N.md"], "{label}: no temporary file is left in the folder");
+    // What the SERVER holds is what the next start of the mount shows, whatever the mount showed meanwhile (#1421): the last text, in the
+    // note and nowhere else. The client may still be uploading the last save, so the server gets a few seconds to catch up like the listing.
+    let last = fs::read(w.0.join("N.md")).unwrap();
+    assert_eq!(crate::note_props::unstamped(&String::from_utf8_lossy(&last)), note(39), "{label}");
+    assert_server_holds(label, root, &w.0, vec![("N.md".to_string(), last)], "40 checked saves");
     // a temporary file that a crashed save left behind is in the folder but not in the vault
     fsutil::create_new(&w.0.join(".shale-tmp-1-1-abc"), b"half a note").unwrap();
     vault.rescan();
     assert_eq!(vault.files.iter().map(|f| f.rel.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["N.md"], "{label}: the scan does not list .shale-tmp-* files");
+}
+
+/// NET-001, DATA-004, DATA-013 (#1423): plain replacing writes and new files are whole and complete on the server too: no hidden file, no empty
+/// file, no older text than the mount shows.
+fn check_server_writes(label: &str, root: &Path) {
+    let w = Work::new(root, "server-writes");
+    // a plain atomic write, over and over (settings, indexes): the last text
+    for i in 0..40 {
+        fsutil::write_atomic(&w.0.join("plain.json"), note(i).as_bytes()).unwrap();
+    }
+    let mut expect = vec![("plain.json".to_string(), note(39).into_bytes())];
+    assert_server_holds(label, root, &w.0, expect.clone(), "40 plain atomic writes");
+    // new files, one after the other, through `create_new`, `copy_new` and the checked save of a note that is not there
+    for i in 0..40 {
+        fsutil::create_new(&w.0.join(format!("new{i}.md")), note(i).as_bytes()).unwrap();
+        expect.push((format!("new{i}.md"), note(i).into_bytes()));
+    }
+    fsutil::copy_new(&w.0.join("new7.md"), &w.0.join("copy.md")).unwrap();
+    expect.push(("copy.md".to_string(), note(7).into_bytes()));
+    let mut vault = Vault::open(&w.0).unwrap();
+    let Saved::Written(_) = vault.save_checked(Path::new("fresh.md"), "# Fresh\n", Stamp::of("")).unwrap() else { panic!("{label}: a new note is no conflict") };
+    let fresh = fs::read(w.0.join("fresh.md")).unwrap();
+    expect.push(("fresh.md".to_string(), fresh));
+    assert_server_holds(label, root, &w.0, expect, "40 new files, a copy and a new note");
+}
+
+/// DATA-004, DATA-022 (#1421): an existing note that is emptied (a plain write and a checked save of an empty text) is empty on the server too: not the
+/// old text that the mount no longer shows, and no hidden file. A read of nothing does not wait for an upload, so this is the case a read-back cannot settle.
+fn check_server_empty(label: &str, root: &Path) {
+    let w = Work::new(root, "server-empty");
+    let mut expect = Vec::new();
+    for i in 0..20 {
+        let p = w.0.join(format!("e{i}.md"));
+        fsutil::create_new(&p, note(i).as_bytes()).unwrap();
+        // half of them settle first, half are emptied right after they were saved
+        if i % 2 == 0 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        if i % 4 < 2 {
+            fsutil::write_atomic(&p, b"").unwrap();
+        } else {
+            let done = fsutil::replace_if_unchanged_in(&w.0, &p, Some(note(i).as_bytes()), b"").unwrap();
+            assert!(matches!(done, fsutil::Replaced::Done), "{label}: {done:?}");
+        }
+        assert!(fs::read(&p).unwrap().is_empty(), "{label}: the mount shows an empty note");
+        expect.push((format!("e{i}.md"), Vec::new()));
+    }
+    // a new empty file
+    for i in 0..10 {
+        fsutil::write_atomic(&w.0.join(format!("n{i}.md")), b"").unwrap();
+        expect.push((format!("n{i}.md"), Vec::new()));
+    }
+    assert_server_holds(label, root, &w.0, expect, "20 notes emptied (plain and checked) and 10 new empty files");
+}
+
+/// DATA-013 (#1425): the Samba server ignores letter case and the rclone mount does not, so `plan.md` next to `Plan.md` is the same file there. Another
+/// spelling of a new name is a name that is taken, whatever way makes the file; the other note is whole on the server afterwards, and a folder that only
+/// changes its letter case arrives under its new spelling with its note. Only where the server ignores case (the label says which stack).
+fn check_server_spellings(label: &str, root: &Path) {
+    if label != SMB_FUSE_LABEL {
+        return;
+    }
+    let w = Work::new(root, "server-spelling");
+    let mut expect = Vec::new();
+    for i in 0..4 {
+        let (other, mine) = (w.0.join(format!("Plan{i}.md")), w.0.join(format!("plan{i}.md")));
+        fsutil::create_new(&other, b"the other note").unwrap();
+        expect.push((format!("Plan{i}.md"), b"the other note".to_vec()));
+        let made = match i {
+            0 => fsutil::create_new(&mine, b"mine"),
+            1 => fsutil::write_atomic(&mine, b"mine"),
+            2 => fsutil::write_atomic(&mine, b""),
+            _ => {
+                fsutil::create_new(&w.0.join("src.md"), b"a third note").unwrap();
+                expect.push(("src.md".to_string(), b"a third note".to_vec()));
+                fsutil::rename_noreplace(&w.0.join("src.md"), &mine)
+            }
+        };
+        let e = made.expect_err("another spelling of a name that is there is taken");
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{label}: {e}");
+    }
+    assert_server_holds(label, root, &w.0, expect, "another spelling of a name that is there: every other note is whole");
+    // a folder that only changes its letter case
+    fs::create_dir(w.0.join("Foo")).unwrap();
+    fsutil::create_new(&w.0.join("Foo/a.md"), b"plan").unwrap();
+    fsutil::rename_noreplace(&w.0.join("Foo"), &w.0.join("foo")).unwrap();
+    assert_server_holds(label, root, &w.0.join("foo"), vec![("a.md".to_string(), b"plan".to_vec())], "a folder renamed in its letter case keeps its note");
+    // a folder made with another spelling, by the standard library as the callers do: at the default write-back it is "made" (the server holds ONE
+    // folder), at write-back 0s the mkdir fails; either way a note made or moved into it is refused and the note in the existing folder is whole
+    fs::create_dir(w.0.join("Bar")).unwrap();
+    fsutil::create_new(&w.0.join("Bar/a.md"), b"the other note").unwrap();
+    let _ = fs::create_dir(w.0.join("bar"));
+    let e = fsutil::create_new(&w.0.join("bar/a.md"), b"mine").expect_err("a name in a folder with another spelling is taken");
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{label}: {e}");
+    let e = fsutil::write_atomic(&w.0.join("bar/b.md"), b"mine").expect_err("so is a write there");
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{label}: {e}");
+    let e = fsutil::rename_noreplace(&w.0.join("Bar/a.md"), &w.0.join("bar/a.md")).expect_err("so is a move there");
+    assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{label}: {e}");
+    assert_server_holds(label, root, &w.0.join("Bar"), vec![("a.md".to_string(), b"the other note".to_vec())], "the note in the existing folder is whole");
+}
+
+/// DATA-013 (#1424): a move of an existing file or folder (a user rename, a case-only rename) leaves the whole text at the new name on the server and
+/// nothing at the old one, for a note saved just before and for notes that settled a few seconds ago.
+fn check_server_moves(label: &str, root: &Path) {
+    let w = Work::new(root, "server-moves");
+    let mut expect = Vec::new();
+    // saved just before the move
+    for i in 0..20 {
+        fsutil::create_new(&w.0.join(format!("old{i}.md")), note(i).as_bytes()).unwrap();
+        fsutil::rename_noreplace(&w.0.join(format!("old{i}.md")), &w.0.join(format!("moved{i}.md"))).unwrap();
+        expect.push((format!("moved{i}.md"), note(i).into_bytes()));
+    }
+    // settled
+    for i in 20..30 {
+        fsutil::create_new(&w.0.join(format!("old{i}.md")), note(i).as_bytes()).unwrap();
+    }
+    std::thread::sleep(Duration::from_secs(3));
+    for i in 20..30 {
+        fsutil::rename_noreplace(&w.0.join(format!("old{i}.md")), &w.0.join(format!("moved{i}.md"))).unwrap();
+        expect.push((format!("moved{i}.md"), note(i).into_bytes()));
+    }
+    // a rename that only changes the letter case, which goes through a temporary name where letter case is ignored
+    fsutil::create_new(&w.0.join("Plan.md"), b"plan").unwrap();
+    fsutil::rename_noreplace(&w.0.join("Plan.md"), &w.0.join("PLAN.md")).unwrap();
+    expect.push(("PLAN.md".to_string(), b"plan".to_vec()));
+    // it never replaces: a file at the new name stays, the source stays
+    fsutil::create_new(&w.0.join("src.md"), b"mine").unwrap();
+    fsutil::create_new(&w.0.join("taken.md"), b"theirs").unwrap();
+    assert_eq!(fsutil::rename_noreplace(&w.0.join("src.md"), &w.0.join("taken.md")).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists, "{label}");
+    expect.push(("src.md".to_string(), b"mine".to_vec()));
+    expect.push(("taken.md".to_string(), b"theirs".to_vec()));
+    assert_server_holds(label, root, &w.0, expect, "30 moves, a case-only rename and a refused move");
+    // folders moved right after their notes were saved: every note arrives in the new folder (a folder is read before it is renamed)
+    for k in 0..10 {
+        fs::create_dir(w.0.join(format!("f{k}"))).unwrap();
+        for i in 0..3 {
+            fsutil::create_new(&w.0.join(format!("f{k}/n{i}.md")), note(k * 3 + i).as_bytes()).unwrap();
+        }
+        fsutil::rename_noreplace(&w.0.join(format!("f{k}")), &w.0.join(format!("g{k}"))).unwrap();
+        let notes = (0..3).map(|i| (format!("n{i}.md"), note(k * 3 + i).into_bytes())).collect();
+        assert_server_holds(label, root, &w.0.join(format!("g{k}")), notes, "a folder moved right after its notes were saved");
+    }
+}
+
+/// The cache mode of the rclone mount of the Samba stack (`SHALE_SMB_ENV_CACHE_MODE`, as `smb-env.sh fuse-mount` takes it; `writes` when unset).
+fn cache_mode() -> String {
+    std::env::var("SHALE_SMB_ENV_CACHE_MODE").unwrap_or_else(|_| "writes".to_string())
+}
+
+/// Whether the test may write into an existing file itself: not on the rclone mount with `minimal` or `off`.
+fn in_place_write_supported(label: &str) -> bool {
+    label != SMB_FUSE_LABEL || matches!(cache_mode().as_str(), "writes" | "full")
 }
 
 /// NET-002: a change made by another program, inside one timestamp tick, is seen by the next scan.
@@ -108,17 +331,51 @@ fn check_outside_change(label: &str, root: &Path) {
     let Saved::Written(_) = vault.save_checked(rel, "aaaa\n", Stamp::of("")).unwrap() else { panic!() };
     assert!(vault.rescan().is_empty(), "{label}: nothing changed");
     // in place, the same length, right now: the modification time may be the same
-    let mut f = OpenOptions::new().write(true).open(w.0.join("N.md")).unwrap();
     let len = fs::metadata(w.0.join("N.md")).unwrap().len() as usize;
     let same_len = |c: &str| format!("{}\n", c.repeat(len - 1));
-    f.write_all(same_len("b").as_bytes()).unwrap();
-    f.sync_all().unwrap();
-    drop(f);
-    assert_eq!(vault.rescan(), [rel.to_path_buf()], "{label}: an in-place change of the same length is detected");
-    assert_eq!(vault.notes[rel].text, same_len("b"));
+    if in_place_write_supported(label) {
+        let mut f = OpenOptions::new().write(true).open(w.0.join("N.md")).unwrap();
+        f.write_all(same_len("b").as_bytes()).unwrap();
+        f.sync_all().unwrap();
+        drop(f);
+        assert_eq!(vault.rescan(), [rel.to_path_buf()], "{label}: an in-place change of the same length is detected");
+        assert_eq!(vault.notes[rel].text, same_len("b"));
+    } else {
+        // not a check of the fixes: the test itself writes into an existing file at an offset, which an rclone mount without a write cache cannot do
+        eprintln!("SKIPPED [{label}]: the in-place change of the same length (the test writes into the file itself), because the mount's cache mode is {}: rclone's `minimal` and `off` cannot write into an existing file; every other check of this test runs", cache_mode());
+    }
     // another device's atomic replace: a new inode, the same length
     fsutil::write_atomic(&w.0.join("N.md"), same_len("c").as_bytes()).unwrap();
-    assert_eq!(vault.rescan(), [rel.to_path_buf()], "{label}: an atomic replace of the same length is detected");
+    // The mount keeps the old modification time of the replaced file until its upload is done (measured: 13 of 40 replaces on rclone with the default
+    // write-back of 5 s showed the old time at once, and it was right after about the write-back time, 5 s; with 1 s after 1.2 s; with 0s never old). The
+    // size and the inode do not tell a replace of the same length either, so the scan finds it when the time is right, and not before: it is waited for,
+    // for a bound, and it must be found (#1425). The read gives the new bytes at once (see the checked save below).
+    let mut found = vault.rescan() == [rel.to_path_buf()];
+    if !found && label == SMB_FUSE_LABEL {
+        let waited = wait_until(20, "the scan finds the atomic replace of the same length", || {
+            found = vault.rescan() == [rel.to_path_buf()];
+            found
+        });
+        observe(label, &format!("the scan found the atomic replace of the same length after {} ms", waited.as_millis()));
+    }
+    assert!(found, "{label}: an atomic replace of the same length is detected");
+    // A checked save in exactly that window, whatever the scan has seen: it compares the BYTES with what it was based on, not the attributes of the
+    // mount. Another device replaces the note (the same length again), and our save, based on the old text, becomes a conflict copy: the other text
+    // stays, ours is in the copy.
+    let rel2 = Path::new("N2.md");
+    let Saved::Written(base2) = vault.save_checked(rel2, "known text\n", Stamp::of("")).unwrap() else { panic!("{label}") };
+    let known2 = fsutil::read_to_string(w.0.join("N2.md")).unwrap();
+    let theirs2 = format!("{}\n", "z".repeat(known2.len() - 1));
+    assert_eq!(theirs2.len(), known2.len());
+    fsutil::write_atomic(&w.0.join("N2.md"), theirs2.as_bytes()).unwrap();
+    match vault.save_checked(rel2, "ours, typed meanwhile\n", base2).unwrap() {
+        Saved::Conflict { copy, theirs } => {
+            assert_eq!(theirs.as_deref(), Ok(theirs2.as_str()), "{label}: the other text is what the file holds");
+            assert!(fsutil::read_to_string(w.0.join(&copy)).unwrap().contains("ours, typed meanwhile"), "{label}: ours is in the copy");
+        }
+        other => panic!("{label}: a checked save over a replace of the same length is a conflict, not {other:?}"),
+    }
+    assert_eq!(fsutil::read_to_string(w.0.join("N2.md")).unwrap(), theirs2, "{label}: the other text stays");
     // the modification time's granularity of this file system
     let ns: Vec<u32> = (0..3)
         .map(|i| {
@@ -236,6 +493,10 @@ fn check_names(label: &str, root: &Path) {
 /// The whole set, in a folder of the file system under test.
 fn storage_checks(label: &str, root: &Path, expect_exclusive_lock: bool) {
     check_atomic_save(label, root);
+    check_server_writes(label, root);
+    check_server_empty(label, root);
+    check_server_moves(label, root);
+    check_server_spellings(label, root);
     check_outside_change(label, root);
     check_conflict_copy(label, root);
     check_lock(label, root, expect_exclusive_lock);
@@ -268,7 +529,7 @@ fn smb_env_storage_checks() {
 /// The label of the rootless stand-in: its observations are rclone's SMB client and VFS layer, not the kernel CIFS client's.
 const SMB_FUSE_LABEL: &str = "smb, rclone FUSE, not the kernel CIFS client";
 
-// spec: NET-006, NET-011, NET-018
+// spec: NET-006, NET-011, NET-018, NET-001, DATA-022
 #[test]
 #[ignore = "needs the Samba share mounted by rclone: tests/smb-env/smb-env.sh up, then fuse-mount (rootless)"]
 fn smb_fuse_env_storage_checks() {

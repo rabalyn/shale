@@ -14,7 +14,7 @@
 
 use super::ShaleApp;
 use crate::addons::migrate::preview::{self, Preview};
-use crate::addons::migrate::{self, consent, journal, Inputs, Report};
+use crate::addons::migrate::{self, consent, journal, open_links, Inputs, Report};
 use crate::busy::{self, Key};
 use crate::git;
 use crate::git::history::{self, Outcome, Reason, Request};
@@ -22,16 +22,22 @@ use crate::i18n::{tr, tr_args, tr_count};
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How long the window waits for the result of a move that has ended: it is sent at once, so this only guards against a hang.
+const RESULT_WAIT: Duration = Duration::from_secs(30);
 
 /// The move as a task (JOB-003): it can be stopped between two notes; what is not moved is moved at the next start.
 pub(crate) const ADDONS_MOVE: Key = Key::new("addons-move");
 
 /// What the job brings back: what it moved and the snapshot it made of it.
 pub(crate) struct Done {
-    report: Report,
+    pub(crate) report: Report,
     /// The history snapshot of the move: its id, None when there was no history or nothing for it, or why it was not made.
-    snapshot: Result<Option<String>, String>,
+    pub(crate) snapshot: Result<Option<String>, String>,
 }
 
 /// Where the window is with the question before the first move of a vault (ADDON-041).
@@ -84,6 +90,9 @@ impl Question {
                 if p.rewritten > 0 {
                     crate::theme::paragraph(ui, tr_count("addons-move-rewrite", p.rewritten));
                 }
+                if p.open_links > 0 {
+                    crate::theme::paragraph(ui, tr_count("addons-move-open-links", p.open_links));
+                }
             }
         }
         crate::theme::hint(ui, tr("addons-move-hint"));
@@ -94,6 +103,8 @@ impl Question {
 #[derive(Default)]
 pub struct MoveState {
     job: Option<(PathBuf, busy::Job<Result<Done, String>>)>,
+    /// Set by the job of `job` right after it took the tree lock (#1372). See [`MoveState::ended_unfollowed`].
+    locked: Arc<AtomicBool>,
     /// The vault (its `uid`) that `phase` is about.
     uid: Option<u64>,
     /// How far the question of that vault is (ADDON-041).
@@ -114,6 +125,11 @@ pub struct MoveState {
     pub last: Option<String>,
     /// The last run, or the one before it, left files that could not be moved (the list is kept in the device-local state).
     pub left_over: bool,
+    /// The notes whose links still name an old place, with the reason (the list in the device-local state, ADDON-042): shown in Settings → Vault.
+    /// They block neither the sources nor the sync.
+    pub open_links: Vec<open_links::Open>,
+    /// The toast for open links was shown in this session (a start that only tries them again says it once; the list stays in Settings).
+    warned_open: bool,
     /// The warning "update Shale" was shown for this vault.
     warned: bool,
 }
@@ -122,7 +138,7 @@ impl MoveState {
     /// Settings → Vault shows Move now while something is going on or there is something to say or to try again (ADDON-030), and while the
     /// answer to the question is open, when its click is the yes (ADDON-041).
     pub fn shows_button(&self) -> bool {
-        self.running() || self.last.is_some() || self.left_over || self.answer_open() || self.journal_left || self.pending.is_some()
+        self.running() || self.last.is_some() || self.left_over || !self.open_links.is_empty() || self.answer_open() || self.journal_left || self.pending.is_some()
     }
 
     pub fn running(&self) -> bool {
@@ -163,7 +179,61 @@ impl MoveState {
         self.question = None;
         self.journal_left = false;
         self.pending = None;
+        self.open_links.clear();
+        self.warned_open = false;
     }
+
+    /// Has the move ended without the window following it (#1372)? Only to be asked by a caller that **holds the tree lock**: the job holds that lock
+    /// from before it reads the vault until it has moved everything, then lets go and sends its result, and the files are at their new paths while
+    /// the buffers are still at the old ones until the window follows. With the lock in hand, a job that is there and marked has taken the lock and
+    /// let go of it, so it has ended and is not followed yet: nothing may be saved at a path from before, because that would make the old file
+    /// again (a missing file is no conflict). A job that is there and not marked has not begun (it reads the vault only after it has the lock), so
+    /// saving now is safe, and the job then waits for the lock. Without the lock the answer means nothing: the job may be at work.
+    pub(crate) fn ended_unfollowed(&self) -> bool {
+        self.job.is_some() && self.locked.load(Ordering::SeqCst)
+    }
+}
+
+/// What a test says to the job of [`ShaleApp::addons_move_test_job`], and what it hears from it.
+#[cfg(test)]
+pub(crate) struct MoveGates {
+    pub go: std::sync::mpsc::Sender<()>,
+    pub started: std::sync::mpsc::Receiver<()>,
+    pub release: std::sync::mpsc::Sender<()>,
+    pub ended: std::sync::mpsc::Receiver<()>,
+}
+
+/// How the job of [`ShaleApp::addons_move_test_job_ending`] ends.
+#[cfg(test)]
+pub(crate) enum TestEnd {
+    Done(Box<Report>),
+    Error(String),
+    Panic,
+}
+
+#[cfg(test)]
+impl MoveGates {
+    /// Let the job run to its end: it takes the lock, `while_held` runs (the test moves the files as the job would), then it lets go of the lock and
+    /// ends. The window has not followed it then.
+    pub(crate) fn run_to_the_end(&self, while_held: impl FnOnce()) {
+        let wait = Duration::from_secs(30);
+        self.go.send(()).unwrap();
+        self.started.recv_timeout(wait).unwrap();
+        while_held();
+        self.release.send(()).unwrap();
+        self.ended.recv_timeout(wait).unwrap();
+    }
+
+    /// Let the job take the lock and keep it: the move runs for longer than any wait.
+    pub(crate) fn hold_the_lock(&self) {
+        self.go.send(()).unwrap();
+        self.started.recv_timeout(Duration::from_secs(30)).unwrap();
+    }
+}
+
+/// The value of a job: the message of a panic is a failure of the move.
+fn flatten(r: Result<Result<Done, String>, String>) -> Result<Done, String> {
+    r.unwrap_or_else(|e| Err(format!("the move stopped with an internal error: {e}")))
 }
 
 /// Every path a run touched, for its history snapshot: where things were, where they are, and the notes whose links changed.
@@ -243,6 +313,8 @@ impl ShaleApp {
         }
         self.addons_move.left_over = !migrate::retry::read(&root).is_empty();
         self.addons_move.journal_left = journal::interrupted(&root);
+        let open = open_links::peek(&root);
+        self.addons_move.open_links = open.entries.clone();
         if migrate::needs_update(&self.vdata.settings) {
             if !self.addons_move.warned {
                 self.addons_move.warned = true;
@@ -258,11 +330,14 @@ impl ShaleApp {
             return;
         }
         let todo = self.vault.as_ref().is_some_and(|v| !migrate::plan::make(v, &inputs).is_empty());
-        if !todo && !self.addons_move.journal_left {
+        // open links alone are something to do: they are tried again (ADDON-042); a list that is damaged or unreadable is dealt with by a run, after the yes
+        let given = consent::is_given(&self.cfg.addons_move_yes, &root);
+        let open_left = !open.entries.is_empty();
+        if !todo && !self.addons_move.journal_left && !open_left && !(given && (open.damaged || open.unreadable.is_some())) {
             self.addons_move.phase = Phase::Open;
             return;
         }
-        if consent::is_given(&self.cfg.addons_move_yes, &root) {
+        if given {
             self.addons_move.phase = Phase::Open;
             if !self.addons_move_start(false) {
                 self.addons_move.pending = Some(false);
@@ -350,7 +425,7 @@ impl ShaleApp {
     fn addons_move_ask(&mut self, root: PathBuf, inputs: Inputs, todo: bool) {
         self.addons_move.question = None;
         if !todo {
-            let preview = Preview { interrupted: true, ..Preview::default() };
+            let preview = Preview { interrupted: self.addons_move.journal_left, open_links: self.addons_move.open_links.len(), ..Preview::default() };
             self.addons_move.question = Some(Question { root, preview: Ok(preview) });
             self.addons_move.phase = Phase::Asking;
             return;
@@ -422,9 +497,12 @@ impl ShaleApp {
         let cancel = task.cancellable();
         let labeller = task.labeller();
         let job_root = root.clone();
+        let locked = Arc::new(AtomicBool::new(false));
+        let marked = locked.clone();
         let job = task.run(
             move || {
                 let _tree = tree.hold();
+                marked.store(true, Ordering::SeqCst);
                 // a history that does not exist yet starts with the vault as it is *before* the move, so that the move is one entry of it (ADDON-023)
                 let repo = hist.as_ref().and_then(|(git, vault, history_root, _)| history::locate(git, vault, history_root).ok());
                 if let (Some(repo), Some((.., opts))) = (&repo, &hist) {
@@ -432,7 +510,8 @@ impl ShaleApp {
                 }
                 let report = migrate::run(&job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")))?;
                 let paths = paths_of(&report);
-                let snapshot = match (&repo, &hist) {
+                // the journal is gone now: a panic of the history part must not lose the report the window follows (#1372)
+                let snapshot = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (&repo, &hist) {
                     // a vault with its own git: one commit that holds the old and the new places of everything that moved, the data files
                     // included, made before the next sync (ADDON-023)
                     (Some(repo), Some((git, vault, _, opts))) if !paths.is_empty() && repo.git_dir.is_none() => git::commit_move(git, vault, opts, &paths),
@@ -442,7 +521,8 @@ impl ShaleApp {
                         Outcome::Unchanged | Outcome::Busy(_) => None,
                     }),
                     _ => Ok(None),
-                };
+                }))
+                .unwrap_or_else(|_| Err("the history of the move stopped with an internal error".to_string()));
                 Ok(Done { report, snapshot })
             },
             move || {
@@ -452,6 +532,7 @@ impl ShaleApp {
             },
         );
         self.addons_move.job = Some((root, job));
+        self.addons_move.locked = locked;
         if asked {
             self.addons_move.last = Some("Moving…".into());
         }
@@ -460,17 +541,43 @@ impl ShaleApp {
 
     /// A finished run: follow it. True while a run goes on.
     fn addons_move_collect(&mut self, ctx: &egui::Context) -> bool {
-        let Some((root, job)) = &self.addons_move.job else { return false };
+        let running = self.addons_move_poll();
+        if running {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        running
+    }
+
+    /// Take a finished run now and follow it, without waiting and without a repaint: True while a run goes on, which then has the tree lock or is
+    /// about to take it. What saves buffers asks this first (#1372): between the end of the job, which let go of the lock, and this call the files
+    /// are at their new paths and the buffers still at the old ones, and a save then would make the old file again (a missing file is no conflict).
+    /// Not to be called with the tree lock held: following the move writes notes, which takes it.
+    pub(crate) fn addons_move_poll(&mut self) -> bool {
+        let Some((_, job)) = &self.addons_move.job else { return false };
         let result = match job.try_recv() {
-            Ok(r) => r.unwrap_or_else(|e| Err(format!("the move stopped with an internal error: {e}"))),
-            Err(TryRecvError::Empty) => {
-                ctx.request_repaint_after(std::time::Duration::from_millis(200));
-                return true;
-            }
+            Ok(r) => flatten(r),
+            Err(TryRecvError::Empty) => return true,
             Err(TryRecvError::Disconnected) => Err("the move stopped unexpectedly".into()),
         };
-        let root = root.clone();
-        self.addons_move.job = None;
+        self.addons_move_finish(result);
+        false
+    }
+
+    /// Follow a move that has ended (`ended_unfollowed`), waiting for its result, which comes at once (the job sends it right after it let go of the
+    /// lock; the wait is only a guard against a hang, and then nothing is followed). **Not with the tree lock held** (#1372).
+    pub(crate) fn addons_move_follow(&mut self) {
+        let Some((_, job)) = &self.addons_move.job else { return };
+        let result = match job.recv_timeout(RESULT_WAIT) {
+            Ok(r) => flatten(r),
+            Err(RecvTimeoutError::Timeout) => return,
+            Err(RecvTimeoutError::Disconnected) => Err("the move stopped unexpectedly".into()),
+        };
+        self.addons_move_finish(result);
+    }
+
+    /// The result of the job is in: the job is done with, and the window follows it or says why the move failed.
+    fn addons_move_finish(&mut self, result: Result<Done, String>) {
+        let Some((root, _)) = self.addons_move.job.take() else { return };
         // a run that failed keeps its journal: the sources wait for it (the file is looked at once here, not in every frame)
         if self.vault.as_ref().is_some_and(|v| v.root == root) {
             self.addons_move.journal_left = journal::interrupted(&root);
@@ -479,31 +586,103 @@ impl ShaleApp {
             Ok(done) if self.vault.as_ref().map(|v| v.root.as_path()) == Some(root.as_path()) => self.addons_move_done(done),
             Ok(_) => {}
             Err(e) => {
-                self.addons_move.last = Some(format!("The move failed: {e}"));
-                self.toast(format!("Moving the source folders failed: {e}"));
+                let tail = self.addons_move_follow_failed(&root);
+                self.addons_move.last = Some(format!("The move failed: {e}{tail}"));
+                self.toast(format!("Moving the source folders failed: {e}{tail}"));
             }
         }
-        false
+    }
+
+    /// A run that ended in an error or a panic may have moved files first (the journal stays, so the next start finishes it): what the journal names
+    /// as really moved is followed like a finished run, so that no buffer makes the old file again (#1372). Not the marker, not the import folders:
+    /// the run did not finish. The journal does not say whose links were rewritten, so every open note is looked at as one that may have been. Says what
+    /// to add to the message.
+    fn addons_move_follow_failed(&mut self, root: &Path) -> String {
+        if self.vault.as_ref().map(|v| v.root.as_path()) != Some(root) {
+            return String::new();
+        }
+        let moved = match journal::moved(root) {
+            Ok(m) => m,
+            Err(e) => return format!(". The journal of the move cannot be read ({e}), so what was moved is not followed"),
+        };
+        if moved.is_empty() {
+            return String::new();
+        }
+        self.addons_move_follow_moves(&moved, &[]);
+        for rel in self.notes.keys().cloned().collect::<Vec<_>>() {
+            self.reload_buffer(&rel);
+        }
+        if let Err(e) = self.vdata.save() {
+            self.toast(e);
+        }
+        self.save_config();
+        ". What was moved is followed; the rest is done at the next start".to_string()
+    }
+
+    /// The index and the open tabs and buffers follow `moves`: every moved note, and a file that is no note (a drawing, a text file) only when a buffer or
+    /// a tab is open at its old place (#1372). Not the originals in `kept`: they were copied and stay, and another note still uses them.
+    fn addons_move_follow_moves(&mut self, moves: &[(PathBuf, PathBuf)], kept: &[PathBuf]) {
+        if let Some(v) = self.vault.as_mut() {
+            v.rescan();
+        }
+        let followed: Vec<(PathBuf, PathBuf)> = moves.iter().filter(|(from, _)| !kept.contains(from) && (crate::vault::kind_of(from) == crate::vault::FileKind::Note || self.open_at(from))).cloned().collect();
+        for (from, to) in followed {
+            self.after_move(&from, &to, false, &[]);
+        }
+    }
+
+    /// A move that the tests control: its job waits for `go`, takes the tree lock, is marked, says so on `started`, holds the lock until `release`,
+    /// lets go of it, says so on `ended` and returns `report` as its result. The test moves the files itself, as the job would (DEV-130).
+    #[cfg(test)]
+    pub(crate) fn addons_move_test_job(&mut self, report: Report) -> MoveGates {
+        self.addons_move_test_job_ending(TestEnd::Done(Box::new(report)))
+    }
+
+    /// [`Self::addons_move_test_job`] that ends as `end` says: with a result, with an error, or with a panic (after it let go of the lock).
+    #[cfg(test)]
+    pub(crate) fn addons_move_test_job_ending(&mut self, end: TestEnd) -> MoveGates {
+        use std::sync::mpsc::channel;
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { panic!("no vault") };
+        let ((go_tx, go), (started, started_rx), (release_tx, release), (ended, ended_rx)) = (channel(), channel(), channel(), channel());
+        let (tree, locked) = (self.sync.tree.clone(), Arc::new(AtomicBool::new(false)));
+        let marked = locked.clone();
+        let job = self.busy.spawn(
+            ADDONS_MOVE,
+            "Moving the source folders into the addons folder…",
+            move || {
+                let _: Result<(), _> = go.recv();
+                let held = tree.hold();
+                marked.store(true, Ordering::SeqCst);
+                let _ = started.send(());
+                let _: Result<(), _> = release.recv();
+                drop(held);
+                let _ = ended.send(());
+                match end {
+                    TestEnd::Done(report) => Ok(Done { report: *report, snapshot: Ok(None) }),
+                    TestEnd::Error(why) => Err(why),
+                    TestEnd::Panic => panic!("the test job dies"),
+                }
+            },
+            || {},
+        );
+        self.addons_move.job = job.map(|j| (root, j));
+        self.addons_move.locked = locked;
+        MoveGates { go: go_tx, started: started_rx, release: release_tx, ended: ended_rx }
+    }
+
+    /// Is a buffer or a tab open at `p`?
+    fn open_at(&self, p: &Path) -> bool {
+        self.notes.contains_key(p) || self.drawings.contains_key(p) || self.text_tabs.contains_key(p) || self.all_tabs().any(|t| std::iter::once(&t.view).chain(t.back.iter()).chain(t.fwd.iter()).any(|v| v.path() == Some(p)))
     }
 
     /// Bring the window in line with a finished run: the index, the open tabs and buffers, the settings that named an old folder, the
     /// marker (ADDON-027), the line for the person.
-    fn addons_move_done(&mut self, done: Done) {
+    pub(crate) fn addons_move_done(&mut self, done: Done) {
         let Done { report, snapshot } = done;
-        if let Some(v) = self.vault.as_mut() {
-            v.rescan();
-        }
-        let notes: Vec<&(PathBuf, PathBuf)> = report.moves.iter().filter(|(from, _)| crate::vault::kind_of(from) == crate::vault::FileKind::Note).collect();
-        for (from, to) in notes {
-            self.after_move(from, to, false, &[]);
-        }
-        let reloaded: Vec<PathBuf> = report.rewritten.clone();
-        if let Some(v) = self.vault.as_ref() {
-            for c in &reloaded {
-                if let (Some(doc), Some(n)) = (self.notes.get_mut(c), v.notes.get(c)) {
-                    doc.reload(n.text.clone(), n.unreadable.clone());
-                }
-            }
+        self.addons_move_follow_moves(&report.moves, &report.kept);
+        // the notes whose links were rewritten: a buffer without edits shows the file, one with edits keeps them for a conflict copy (#1372)
+        for c in &report.rewritten {
+            self.reload_buffer(c);
         }
         if report.forget_import_folders {
             self.vdata.state.last_social_folder.clear();
@@ -517,11 +696,17 @@ impl ShaleApp {
         }
         self.save_config();
         self.addons_move.left_over = !report.retry.is_empty();
-        if report.is_idle() {
+        self.addons_move.open_links = report.open_links.clone();
+        // a start that only tried the open links again and left some says it once per session; the list in Settings → Vault stays
+        let only_open = report.notes == 0 && report.files == 0 && report.unmoved.is_empty() && !report.open_links.is_empty();
+        if only_open && self.addons_move.warned_open {
+            self.addons_move.last = Some(report.line());
+        } else if report.is_idle() {
             self.addons_move.last = Some("Nothing is outside the addons folder: there is nothing to move.".into());
         } else {
             let line = report.line();
             self.addons_move.last = Some(line.clone());
+            self.addons_move.warned_open |= only_open;
             self.toast(line);
         }
         if let Err(e) = snapshot {

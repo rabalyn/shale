@@ -46,6 +46,9 @@ paths-ignore:
   - src/media/testdata.rs
   - src/pdf/tex/pdf_text.rs
   - src/app/busy_jobs.rs
+  - crates/shale-addon-forge/src/fake_net.rs
+  - crates/shale-addon-forge/src/fake_server.rs
+  - crates/shale-addon-forge/tests/fixtures/**
   - crates/shale-addon-zammad/src/fake_host.rs
   - crates/shale-addon-zammad/src/fake_server.rs
   - crates/shale-addon-xwiki/src/fake_host.rs

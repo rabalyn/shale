@@ -551,6 +551,31 @@ fn thinning_never_runs_beside_a_snapshot_or_a_read_and_a_snapshot_waits_for_it()
     assert_eq!(t.versions("Note.md").len(), 3, "the start, two and three");
 }
 
+// spec: SYNC-070, PERF-027
+#[test]
+fn sync_070_a_thinning_that_found_the_tree_in_use_is_not_tried_again_before_the_tree_is_free() {
+    let mut t = setup("thin-busy", false);
+    t.start();
+    let base = THIN_BASE as u64;
+    let held = t.app.sync.tree.try_hold().expect("the tree is free");
+    t.at(base);
+    t.app.history_tick(&t.ctx);
+    assert!(t.app.history.thin.is_some(), "the first try waits for the tree for a moment");
+    t.settle();
+    assert_eq!(stamp(&t), None, "it found the tree in use");
+    // the time of the next try is long past, and the tree is still held
+    for later in [THIN_RETRY + 1, 600] {
+        t.at(base + later);
+        t.app.history_tick(&t.ctx);
+        assert!(t.app.history.thin.is_none(), "no job that only waits, {later} s later");
+    }
+    drop(held);
+    t.app.history_tick(&t.ctx);
+    assert!(t.app.history.thin.is_some(), "tried with the first frame after the release");
+    t.settle();
+    assert_eq!(stamp(&t), Some((base + 600).to_string()));
+}
+
 // spec: SYNC-069, SYNC-070
 #[test]
 fn a_vault_with_its_own_git_is_never_thinned_by_the_window() {
@@ -645,7 +670,8 @@ fn addon_012_a_re_import_keeps_the_text_it_replaces_in_the_history() {
     run(&mut t);
     // the note is the import's again, and the text it had is in the history
     let now = crate::fsutil::read_to_string(t.vault.join(&rel)).unwrap();
-    assert!(!now.contains("my own words"), "{now}");
+    // (the same mail again: the source says nothing new, so the person's words stay in place and in no block, OWN-009; they are in the history all the same)
+    assert!(now.contains("my own words") && !now.contains(crate::own::blocks::OPEN), "{now}");
     let mut kept = false;
     for v in t.versions(&name) {
         t.app.history_view_version(&v);
@@ -1110,4 +1136,230 @@ fn a_note_converted_to_utf8_is_kept_in_the_history_like_any_save() {
     t.settle();
     assert_eq!(t.reasons()[0], Some(Reason::Save), "{:?}", t.reasons());
     assert_eq!(t.repo().run_for_test(&["show", "HEAD:Old.md"]), "# Café\n", "the converted note is the newest version");
+}
+
+// spec: SYNC-124, SYNC-128
+#[test]
+fn a_snapshot_that_waits_for_something_the_person_must_settle_says_why_once_and_a_passing_wait_says_nothing() {
+    let merge = "git is in the middle of a merge; finish or abort it in the vault first (sync paused)";
+    let lock = "git's lock file /v/.git/index.lock is left over from a git program that ended; if no git program runs, delete it (sync paused)";
+    let notice = waiting_notice(merge, None).expect("a merge in the way is said");
+    assert!(notice.contains("The file history waits") && notice.contains("middle of a merge"), "{notice}");
+    assert_eq!(waiting_notice(merge, Some(merge)), None, "the same reason once");
+    assert!(waiting_notice(lock, Some(merge)).is_some(), "another reason is said");
+    assert_eq!(waiting_notice("the vault's files are in use", None), None, "a wait that passes is no message");
+}
+
+/// The files in the trash of the vault `t`, as bytes.
+fn trash_contents(t: &T) -> Vec<Vec<u8>> {
+    let days: Vec<_> = std::fs::read_dir(t.vault.join(".trash")).map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
+    days.iter().flat_map(|day| std::fs::read_dir(day).unwrap().map(|e| std::fs::read(e.unwrap().path()).unwrap())).collect()
+}
+
+/// The conflict copies in the folder `dir`, by name.
+fn conflict_copies(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("conflict")).collect();
+    v.sort();
+    v
+}
+
+// spec: IMP-071, IMP-072, DATA-009, DATA-003
+#[test]
+fn an_import_that_rewrites_a_neighbour_keeps_the_unsaved_buffer_of_it_and_the_next_save_is_a_conflict_copy() {
+    use crate::encoding::Charset::Windows1252;
+    use crate::thread_tests::{eml, D17};
+    let mut t = setup("import-neighbour-open", false);
+    let head = |id: &str, date: &str| format!("---\ntype: email\ndate: {date}\nmessage-id: \"<{id}@h>\"\nthread-id: \"<a@h>\"\n---\n\n");
+    let a_text = format!("{}# café a\n", head("a", "2026-11-16 12:00"));
+    let a_rel = Path::new("Mail/2026-11-16 A.md");
+    std::fs::create_dir_all(t.vault.join("Mail")).unwrap();
+    std::fs::write(t.vault.join(a_rel), Windows1252.encode_single(&a_text).unwrap()).unwrap();
+    write(&t.vault, "Mail/2026-11-18 C.md", &format!("{}# c\n", head("c", "2026-11-18 12:00")));
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    // the neighbour is open with typing that cannot be saved (Ł is not in Windows-1252)
+    t.app.open(a_rel, false);
+    let typed = a_text.replace("café a", "café a Ł");
+    let doc = t.app.notes.get_mut(a_rel).unwrap();
+    doc.text = typed.clone().into();
+    doc.dirty = true;
+    doc.last_edit = Instant::now() - Duration::from_secs(5);
+    t.app.open_import(vec![crate::import::eml_item(eml("b@h", D17, "Middle", Some("a@h"), &["a@h"]), None)], vec![], None);
+    let Some(crate::app::Modal::Import(mut d)) = t.app.modal.take() else { panic!("no dialog") };
+    assert!(t.app.import_action(&mut d, crate::import::dialog::ImportAction::Import), "the import is done");
+    t.settle();
+    let on_disk = std::fs::read(t.vault.join(a_rel)).unwrap();
+    assert_ne!(on_disk, Windows1252.encode_single(&a_text).unwrap(), "the import wrote the line of the neighbour into its file");
+    let doc = &t.app.notes[a_rel];
+    assert_eq!((doc.text.to_string(), doc.dirty), (typed, true), "the unsaved buffer was not replaced by the file");
+    // the person takes the Ł out: the next save is a conflict copy with the edits, and the file stays
+    let fixed = a_text.replace("café a", "café a, typed");
+    let doc = t.app.notes.get_mut(a_rel).unwrap();
+    doc.text = fixed.clone().into();
+    doc.dirty = true;
+    t.app.save_note(a_rel);
+    let copies = conflict_copies(&t.vault.join("Mail"));
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(t.vault.join("Mail").join(&copies[0])).unwrap(), Windows1252.encode_single(&fixed).unwrap(), "the edits are in the copy");
+    assert_eq!(std::fs::read(t.vault.join(a_rel)).unwrap(), on_disk, "the file stays as the import wrote it");
+}
+
+// spec: SYNC-038, DATA-009
+#[test]
+fn a_note_and_a_drawing_are_not_restored_over_unsaved_typing() {
+    let mut t = setup("restore-dirty-note", false);
+    let scene = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap().to_json();
+    write(&t.vault, "D.excalidraw", &scene);
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.open(Path::new("Note.md"), false);
+    t.type_into("Note.md", "two\n");
+    t.settle();
+    let first = t.versions("Note.md").last().unwrap().clone();
+    // the restore is asked, then the person types before its job comes: the buffer is newer than the file and stays
+    t.app.history_restore_version(Path::new("Note.md"), &first);
+    let doc = t.app.notes.get_mut(Path::new("Note.md")).unwrap();
+    let typed = format!("{}typed since\n", doc.text);
+    doc.text = typed.clone().into();
+    doc.dirty = true;
+    t.settle();
+    assert!(crate::fsutil::read_to_string(t.vault.join("Note.md")).unwrap().contains("two"), "the file was not replaced");
+    assert_eq!((t.app.notes[Path::new("Note.md")].text.to_string(), t.app.notes[Path::new("Note.md")].dirty), (typed.clone(), true), "and the buffer kept its text");
+    assert!(t.toasted("has changes that are not saved, so it is not restored"), "{:?}", t.app.toasts);
+    // what comes next: the typing is saved as a note is saved
+    t.app.save_note(Path::new("Note.md"));
+    assert!(crate::fsutil::read_to_string(t.vault.join("Note.md")).unwrap().contains("typed since"));
+
+    // a drawing whose buffer has unsaved edits
+    t.app.open(Path::new("D.excalidraw"), false);
+    let doc = t.app.drawings.get_mut(Path::new("D.excalidraw")).unwrap();
+    doc.scene.elements.truncate(1);
+    doc.dirty = true;
+    t.app.toasts.clear();
+    t.app.history_apply_restore(Path::new("D.excalidraw"), "0000000", crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap().to_json());
+    assert_eq!(std::fs::read_to_string(t.vault.join("D.excalidraw")).unwrap(), scene, "the file was not replaced");
+    let doc = &t.app.drawings[Path::new("D.excalidraw")];
+    assert_eq!((doc.scene.elements.len(), doc.dirty), (1, true), "and the drawing kept its edit");
+    assert!(t.toasted("has changes that are not saved, so it is not restored"), "{:?}", t.app.toasts);
+}
+
+// spec: SYNC-038, DATA-009
+#[test]
+fn restoring_a_note_that_is_not_open_keeps_what_another_program_wrote_after_the_last_snapshot() {
+    let mut t = setup("restore-closed-other", false);
+    t.start();
+    t.app.close_tab(0);
+    t.app.notes.remove(Path::new("Note.md"));
+    // another program wrote the file after the snapshot of the history: the restore keeps it in the history before it writes over it
+    write(&t.vault, "Note.md", "written by another program\n");
+    t.app.history_apply_restore(Path::new("Note.md"), "0000000", "restored\n".into());
+    t.settle();
+    assert_eq!(crate::note_props::unstamped(&crate::fsutil::read_to_string(t.vault.join("Note.md")).unwrap()), "restored\n");
+    let kept = t.repo().run_for_test(&["log", "--format=%H"]).lines().any(|c| t.repo().run_for_test(&["show", &format!("{c}:Note.md")]) == "written by another program\n");
+    assert!(kept, "the file as the other program wrote it is a version of the history");
+}
+
+// spec: SYNC-034, EDIT-315
+#[test]
+fn the_first_version_of_a_text_file_that_the_history_leaves_out_goes_to_the_trash_and_that_happens_once() {
+    let mut t = setup("text-skipped", false);
+    // `desktop.ini` is a text file and a name that no snapshot takes (SYNC-034)
+    write(&t.vault, "desktop.ini", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    open_text(&mut t, "desktop.ini");
+    edit_text_file(&mut t, "desktop.ini", "two\n");
+    t.app.autosave();
+    assert_eq!(std::fs::read_to_string(t.vault.join("desktop.ini")).unwrap(), "two\n", "the typed text is saved");
+    assert_eq!(trash_contents(&t), [b"one\n".to_vec()], "the file as it was is in the trash: no history holds it");
+    assert!(t.toasted("The history does not keep “desktop.ini” as it was"), "{:?}", t.app.toasts);
+    edit_text_file(&mut t, "desktop.ini", "three\n");
+    t.app.autosave();
+    assert_eq!(trash_contents(&t).len(), 1, "once, not at every autosave");
+}
+
+// spec: SYNC-038, SYNC-034, EDIT-315
+#[test]
+fn a_text_file_the_history_leaves_out_goes_to_the_trash_before_a_restore_writes_over_it() {
+    let mut t = setup("text-skipped-restore", false);
+    write(&t.vault, "desktop.ini", "one\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.history_apply_restore_text(Path::new("desktop.ini"), "0000000", b"old\n");
+    assert_eq!(std::fs::read_to_string(t.vault.join("desktop.ini")).unwrap(), "old\n", "the restore went on");
+    assert_eq!(trash_contents(&t), [b"one\n".to_vec()], "what it replaced is in the trash");
+}
+
+/// A note that is not open, with an old version in the history, and its text on disk now ("three").
+fn closed_note_with_a_version(t: &mut T) -> crate::git::history::Version {
+    t.start();
+    t.app.close_tab(0);
+    t.app.notes.remove(Path::new("Note.md"));
+    write(&t.vault, "Note.md", "two\n");
+    t.app.history.note_saved(Path::new("Note.md"));
+    t.settle();
+    let old = t.versions("Note.md").last().unwrap().clone();
+    write(&t.vault, "Note.md", "three\n");
+    old
+}
+
+/// A move of the source folders that has put `from` at `to` and let go of the lock, and that the window has not followed.
+fn move_ended(t: &mut T, from: &str, to: &str) -> crate::app::addons_move::MoveGates {
+    let report = crate::addons::migrate::Report { moves: vec![(PathBuf::from(from), PathBuf::from(to))], ..Default::default() };
+    let gates = t.app.addons_move_test_job(report);
+    let vault = t.vault.clone();
+    gates.run_to_the_end(|| {
+        std::fs::create_dir_all(vault.join(to).parent().unwrap()).unwrap();
+        std::fs::rename(vault.join(from), vault.join(to)).unwrap();
+    });
+    gates
+}
+
+fn restores(t: &T) -> usize {
+    t.reasons().iter().filter(|r| **r == Some(Reason::Restore)).count()
+}
+
+// spec: SYNC-038, ADDON-023, DATA-003
+#[test]
+fn sync_038_a_restore_with_the_path_from_before_a_move_that_ended_makes_no_file_at_the_old_path() {
+    let _cfg = crate::config::testing::TestConfig::new("history-restore-move-ended");
+    let mut t = setup("restore-move-ended", false);
+    let old = closed_note_with_a_version(&mut t);
+    let _gates = move_ended(&mut t, "Note.md", "addons/Note.md");
+    // the restore is applied now: the moved note is at its new path, and the window has not followed the move
+    t.app.history_apply_restore(Path::new("Note.md"), &old.commit, "one\n".into());
+    assert!(!t.app.addons_move.running(), "the move was followed");
+    assert!(!t.vault.join("Note.md").exists(), "nothing was written at the old path");
+    assert_eq!(std::fs::read_to_string(t.vault.join("addons/Note.md")).unwrap(), "three\n", "the moved file keeps its bytes");
+    assert!(t.toasted("were just moved into the addons folder, so this was not done"), "{:?}", t.app.toasts);
+    t.settle();
+    assert_eq!(restores(&t), 0, "no version is recorded as restored");
+}
+
+// spec: SYNC-038, ADDON-023, DATA-003
+#[test]
+fn sync_038_a_note_and_a_text_file_are_not_restored_at_a_place_they_were_moved_from_when_the_move_was_followed_before_the_restore() {
+    for (kind, rel) in [("note", "Note.md"), ("text file", "Plain.txt")] {
+        let tag = format!("restore-moved-{}", kind.replace(' ', "-"));
+        let _cfg = crate::config::testing::TestConfig::new(&tag);
+        let mut t = setup(&tag, false);
+        write(&t.vault, "Plain.txt", "three\n");
+        t.app.vault.as_mut().unwrap().rescan();
+        let old = closed_note_with_a_version(&mut t);
+        let target = format!("addons/{rel}");
+        let _gates = move_ended(&mut t, rel, &target);
+        // a frame follows the move; then the restore, read in a job before it, is applied
+        t.app.addons_move_follow();
+        assert!(!t.app.addons_move.running(), "{kind}: followed");
+        if rel == "Note.md" {
+            t.app.history_apply_restore(Path::new(rel), &old.commit, "one\n".into());
+        } else {
+            t.app.history_apply_restore_text(Path::new(rel), &old.commit, b"one\n");
+        }
+        assert!(!t.vault.join(rel).exists(), "{kind}: nothing was written at the old path");
+        assert_eq!(std::fs::read_to_string(t.vault.join(&target)).unwrap(), "three\n", "{kind}: the moved file keeps its bytes");
+        assert!(t.toasted("is not at this place any more, so it is not restored to the version"), "{kind}: {:?}", t.app.toasts);
+        t.settle();
+        assert_eq!(restores(&t), 0, "{kind}: no version is recorded as restored");
+    }
 }

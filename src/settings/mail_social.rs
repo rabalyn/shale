@@ -83,6 +83,7 @@ impl ShaleApp {
             purge_synced: self.cfg.chat_purge_synced,
             purge_waiting: self.sync.purge.waiting,
             purge_status: self.sync.purge.status.clone(),
+            questions: self.chat.archive.questions_total,
         };
         let before = archive.clone();
         let actions = anchor(ui, "chat.accounts", |ui| crate::chat::accounts_ui::show(ui, &self.cfg.chat_accounts, &mut self.chat, &mut archive, &mut rects));
@@ -112,16 +113,16 @@ impl ShaleApp {
                 self.sync.purge.now = true;
                 continue;
             }
+            if a == crate::chat::accounts_ui::Action::ShowQuestions {
+                self.chat.archive.questions_show = true;
+                continue;
+            }
             if let crate::chat::accounts_ui::Action::OpenAddon(id) = a {
                 self.open_addon_page(&id, None);
                 continue;
             }
-            let added = a == crate::chat::accounts_ui::Action::AddDemo;
-            let did = crate::chat::accounts_ui::apply(&mut self.cfg.chat_accounts, &mut self.chat, a);
-            // the first account brings the Chat icon to the ribbon (CHAT-109)
-            if added && did && self.side.layout.restore(crate::sidebar::Item::CHAT) {
-                self.side.layout.store(&mut self.cfg);
-            }
+            // Remove, Sign out and Forget locally ask first when they would delete messages that could not be sent (CHAT-575)
+            let did = self.chat_account_action(a, false);
             changed |= did;
         }
         changed

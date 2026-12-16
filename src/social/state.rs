@@ -260,6 +260,7 @@ pub(super) enum Msg {
     Instance { account: String, client: Option<Client>, result: Result<InstanceInfo, String> },
     Marked { account: String, client: Option<Client>, result: Result<(), String> },
     Picked { result: Result<Vec<std::path::PathBuf>, String> },
+    Answer { account: String, role: super::compose::Role, id: String, client: Option<Client>, result: Result<Box<Post>, String> },
 }
 
 pub struct SocialState {
@@ -315,6 +316,10 @@ pub struct SocialState {
     pub writes: Writes,
     /// the compose box (SOC-051)
     pub compose: Option<Compose>,
+    /// the file that keeps the post being written (SOC-085): off unless this is a real start that holds the lock of the single instance
+    pub keep: super::draft_keep::Keeper,
+    /// a post that an earlier run kept, waiting for "Continue writing" or "Discard" (SOC-085)
+    pub kept: Option<super::draft_keep::Kept>,
     /// pictures coming into the compose box: the file dialog, drops (SOC-058)
     pub intake: super::compose_pictures::Intake,
     /// the options ticked in the polls on screen, before the vote is sent (SOC-062)
@@ -396,6 +401,8 @@ impl SocialState {
             threads: Threads::default(),
             writes: Writes::default(),
             compose: None,
+            keep: super::draft_keep::Keeper::off(),
+            kept: None,
             intake: Default::default(),
             polls: Default::default(),
             scheduled: Default::default(),
@@ -479,6 +486,16 @@ impl SocialState {
         let mut all = self.held(account);
         let found = all.clone().find(|p| post_key(p) == k).or_else(|| all.find_map(|p| p.quote.as_deref().filter(|q| q.id == like.id)));
         found.map(|p| Post { reposted_by: like.reposted_by.clone(), ..p.clone() })
+    }
+
+    /// One post came from a job: the client the job made is kept, and the post learns what the person did with the posts Shale knows.
+    fn one_post_arrived(&mut self, account: &str, client: Option<Client>, result: &mut Result<Box<Post>, String>) {
+        if let Some(c) = client {
+            self.clients.insert(account.to_string(), c);
+        }
+        if let Ok(p) = result {
+            self.adopt_known(account, std::iter::once(&mut **p));
+        }
     }
 
     /// Posts that came in with quotes whose state is not known (SOC-060) take the state from a
@@ -1026,13 +1043,12 @@ impl SocialState {
                         self.messages.push(format!("Could not mark the notifications as read: {e}"));
                     }
                 }
+                Msg::Answer { account, role, id, client, mut result } => {
+                    self.one_post_arrived(&account, client, &mut result);
+                    self.answered(&account, role, &id, result);
+                }
                 Msg::Fetched { tab, account, feed, client, mut result } => {
-                    if let Some(c) = client {
-                        self.clients.insert(account.clone(), c);
-                    }
-                    if let Ok(p) = &mut result {
-                        self.adopt_known(&account, std::iter::once(&mut **p));
-                    }
+                    self.one_post_arrived(&account, client, &mut result);
                     match result {
                         Ok(post) => {
                             self.index.add(&account, &feed, std::slice::from_ref(&*post));

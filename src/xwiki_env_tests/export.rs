@@ -412,6 +412,34 @@ fn xwiki_063_a_removed_picture_is_deleted_to_the_recycle_bin_and_a_colleagues_or
     clean(&space, &notes);
 }
 
+// spec: XWIKI-191, ADDON-044, XWIKI-063
+#[test]
+#[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
+fn xwiki_191_a_picture_that_a_private_note_links_is_kept_on_the_page_said_and_not_deleted() {
+    crate::env_lock::hold();
+    let space = format!("{SPACE}Held");
+    let notes = ["Pics"];
+    clean(&space, &notes);
+    let rig = Rig::new("held", &space, "basic", "", &[("Pics.md", b"One picture.\n\n![[a.png]]\n"), ("a.png", b"AAA")]);
+    rig.secret("password", USER.1);
+    let o = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&o, "created"), Rig::count(&o, "attachments sent")), (1, 1), "{}", o.text);
+    let page = [space.as_str(), "Pics"];
+    // an e-mail that is not pushed links the picture: the page is written without it, and the picture on the XWiki stays
+    rig.write("Mail.md", "---\ntype: email\n---\n[[a.png]]\n");
+    let o = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&o, "changed"), Rig::count(&o, "attachments deleted"), Rig::count(&o, "refused"), Rig::count(&o, "failed")), (1, 0, 0, 0), "{}", o.text);
+    assert_eq!(attachment_status(&page, "a.png"), 200, "the file is not deleted");
+    assert!(o.text.contains("Pics.md: a.png is not sent: a private note links it") && o.text.contains("kept: the note still shows this file"), "{}", o.text);
+    assert!(!o.text.contains("deleted the attachment a.png"), "{}", o.text);
+    // the next push sends nothing, deletes nothing and says it again
+    let again = rig.publish(&[]).unwrap();
+    assert_eq!((Rig::count(&again, "unchanged"), Rig::count(&again, "refused"), Rig::count(&again, "attachments deleted"), Rig::count(&again, "attachments sent")), (1, 0, 0, 0), "{}", again.text);
+    assert!(again.text.contains("kept: the note still shows this file"), "{}", again.text);
+    assert_eq!(attachment_status(&page, "a.png"), 200);
+    clean(&space, &notes);
+}
+
 // spec: XWIKI-067, EXT-142
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
@@ -576,7 +604,7 @@ fn xwiki_102_a_page_with_children_and_attachments_lists_its_files_once() {
     clean(&space, &notes);
 }
 
-// spec: XWIKI-003, XWIKI-164
+// spec: XWIKI-003, XWIKI-164, XWIKI-172
 #[test]
 #[ignore = "needs tests/xwiki-env/xwiki-env.sh up"]
 fn xwiki_164_a_page_with_two_attachments_whose_one_changed_is_not_refused_by_its_own_uploads_and_an_edit_of_another_is() {
@@ -596,28 +624,30 @@ fn xwiki_164_a_page_with_two_attachments_whose_one_changed_is_not_refused_by_its
     let first = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&first, "created"), Rig::count(&first, "attachments sent"), Rig::count(&first, "refused")), (1, 2, 0), "{}", first.text);
     let at_first = versions();
-    assert_eq!(at_first, 3, "the page is one version and each upload exactly one more: the count `explained_by_us` relies on");
-    // one of the pictures changes: only it is sent, and the version it makes on the page is Shale's own
+    // (the page with its files is one version: XWIKI-172)
+    assert_eq!(at_first, 1, "the page and its two files are one version, not one for the page and one for each upload");
+    // one of the pictures changes: only it is sent, with the page in one save, and that version is Shale's own (exactly one: the page's history is read back, XWIKI-177)
     std::fs::write(rig.vault.join("a.png"), b"A-TWO").unwrap();
     let second = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&second, "attachments sent"), Rig::count(&second, "refused")), (1, 0), "{}", second.text);
-    assert_eq!(versions(), at_first + 1, "an upload over an attachment that is there is exactly one version");
+    assert_eq!(versions(), at_first + 1, "the changed picture and the page are exactly one more version");
     let third = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&third, "unchanged"), Rig::count(&third, "refused"), Rig::count(&third, "attachments sent")), (1, 0, 0), "the own uploads are not taken for an edit of somebody else: {}", third.text);
     assert_eq!(versions(), at_first + 1, "a push that changes nothing makes no version");
-    // the note no longer shows one of the pictures: the new text is one version, the delete exactly one more, and both are Shale's own
+    // the note no longer shows one of the pictures: the new text is one version (no file to send, so a PUT), the delete (which stays a call of its own, XWIKI-172) exactly one more, and both are Shale's own (`explained_by_us` counts them)
     rig.write("Doc.md", "# Doc\n\n![[a.png]]\n");
     let fewer = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&fewer, "changed"), Rig::count(&fewer, "attachments deleted"), Rig::count(&fewer, "refused")), (1, 1, 0), "{}", fewer.text);
     assert_eq!(versions(), at_first + 3, "the text is one version and the delete exactly one");
     let same = rig.publish(&[]).unwrap();
     assert_eq!((Rig::count(&same, "unchanged"), Rig::count(&same, "refused")), (1, 0), "the own delete is not taken for an edit of somebody else: {}", same.text);
-    // a colleague edits the page: it is refused, its text stays
+    // a colleague edits the page: it is refused, and their text stays byte for byte
     let theirs = "<page xmlns=\"http://www.xwiki.org\"><title>Doc</title><syntax>xwiki/2.1</syntax><content>The colleague wrote this.</content></page>";
     assert_eq!(call(&account(USER), "PUT", &format!("/wikis/xwiki{page_path}"), theirs).status, 202);
     rig.write("Doc.md", "# Doc\n\nShale changed it.\n\n![[a.png]]\n\n![[b.png]]\n");
     let fourth = rig.publish(&[]).unwrap();
     assert_eq!(Rig::count(&fourth, "refused"), 1, "{}", fourth.text);
-    assert!(body_of(&[&space, "Doc"]).1.contains("The colleague wrote this."));
+    assert_eq!(super::between(&body_of(&[&space, "Doc"]).1, "content"), "The colleague wrote this.", "their text, byte for byte");
+    assert_eq!(versions(), at_first + 4, "the refused push made no version");
     clean(&space, &notes);
 }

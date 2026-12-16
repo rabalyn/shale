@@ -83,7 +83,7 @@ impl H {
 
     /// Where the world point `p` is on screen right now.
     fn screen(d: &DrawingDoc, p: Pos2) -> Pos2 {
-        View { origin: Self::rect(d, "canvas").min, offset: d.offset, zoom: d.zoom }.to_screen(p)
+        View { origin: Self::rect(d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom }.to_screen(p)
     }
 
     /// Click the control named `key` (as recorded in `ui_rects`).
@@ -324,16 +324,16 @@ fn toolbar_buttons() {
 fn zoom_buttons() {
     let (mut h, mut d) = setup();
     h.click(&mut d, "zoom-reset");
-    assert!((d.zoom - 1.0).abs() < 1e-3, "reset to 100%");
+    assert!((d.camera.zoom - 1.0).abs() < 1e-3, "reset to 100%");
     h.click(&mut d, "zoom-in");
-    assert!(d.zoom > 1.1, "zoom in");
+    assert!(d.camera.zoom > 1.1, "zoom in");
     h.click(&mut d, "zoom-out");
     h.click(&mut d, "zoom-out");
-    assert!(d.zoom < 1.0, "zoom out");
-    d.offset += Vec2::new(5000.0, 0.0);
+    assert!(d.camera.zoom < 1.0, "zoom out");
+    d.camera.offset += Vec2::new(5000.0, 0.0);
     h.click(&mut d, "fit");
     let b = d.scene.bounds().unwrap();
-    let view = View { origin: Pos2::ZERO, offset: d.offset, zoom: d.zoom };
+    let view = View { origin: Pos2::ZERO, offset: d.camera.offset, zoom: d.camera.zoom };
     assert!(view.to_screen(b.center()).x < 1400.0, "fit brings the drawing back into view");
 }
 
@@ -424,7 +424,7 @@ fn a_canvas_is_shown_read_only() {
     assert!(d.selection.is_empty() && d.editing_text.is_none());
     assert!(h.actions.is_empty(), "a card without a link does nothing");
     // dragging pans the view
-    let offset = d.offset;
+    let offset = d.camera.offset;
     let from = H::screen(&d, Pos2::new(300.0, 120.0));
     let btn = |p, pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
     h.frame(&mut d, vec![Event::PointerMoved(from), btn(from, true)]);
@@ -432,7 +432,7 @@ fn a_canvas_is_shown_read_only() {
         h.frame(&mut d, vec![Event::PointerMoved(from + Vec2::new(20.0 * i as f32, 0.0))]);
     }
     h.frame(&mut d, vec![btn(from + Vec2::new(100.0, 0.0), false)]);
-    assert!(d.offset.x > offset.x + 20.0, "dragging pans: {:?} -> {:?}", offset, d.offset);
+    assert!(d.camera.offset.x > offset.x + 20.0, "dragging pans: {:?} -> {:?}", offset, d.camera.offset);
     // nothing changed, nothing is written
     assert_eq!(d.scene.elements.iter().map(|e| (&e.id, e.x, e.y, &e.text)).collect::<Vec<_>>(), before.iter().map(|e| (&e.id, e.x, e.y, &e.text)).collect::<Vec<_>>());
     assert!(!d.dirty && d.file_text().is_err());
@@ -475,7 +475,7 @@ fn double_brackets_in_a_drawing_suggest_notes_and_the_link_can_be_followed() {
     assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea [[Notes and links]]"));
     h.settle(&mut d);
     // the rectangle now carries a link mark; clicking it follows the link (Shift: new tab)
-    let mark = d.links_on_screen(&View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom }).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
+    let mark = d.links_on_screen(&View { origin: H::rect(&d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom }).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
     h.mods = Modifiers::SHIFT;
     h.click_at(&mut d, mark.center());
     h.mods = Modifiers::NONE;
@@ -499,7 +499,7 @@ fn draw_015_hovering_a_link_mark_shows_where_it_goes() {
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     h.settle(&mut d);
-    let view = View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom };
+    let view = View { origin: H::rect(&d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom };
     let mark = d.links_on_screen(&view).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
     // away from the mark: no tooltip
     let corner = H::rect(&d, "canvas").min + Vec2::new(2.0, 2.0);
@@ -523,7 +523,7 @@ fn edit_168_the_pointer_on_the_mark_of_a_link_to_a_note_reports_the_hover_and_of
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     h.settle(&mut d);
-    let view = View { origin: H::rect(&d, "canvas").min, offset: d.offset, zoom: d.zoom };
+    let view = View { origin: H::rect(&d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom };
     let mark = d.links_on_screen(&view).into_iter().find(|l| l.0 == "s1").expect("a link mark on the shape").2;
     let corner = H::rect(&d, "canvas").min + Vec2::new(2.0, 2.0);
     h.frame(&mut d, vec![Event::PointerMoved(corner)]);
@@ -546,11 +546,11 @@ fn draw_014_the_create_entry_of_the_list_asks_for_the_note_and_the_link_is_rewri
     assert_eq!(d.text_buf, "Idea [[Brand new idea]]");
     let cursor = "Idea [[Brand new idea]]".chars().count();
     assert!(matches!(h.actions.as_slice(), [DrawingAction::Editor(crate::editor::EditorAction::CreateLinkedNote { name, cursor: c })] if name == "Brand new idea" && *c == cursor), "{:?}", h.actions.len());
-    let steps = d.undo.len();
+    let steps = d.history.undo_len();
     // the window made the note under another name (the date prefix): the link in the box follows it
     assert!(d.relink_text("Brand new idea", "240101_Brand new idea"));
     assert_eq!(d.text_buf, "Idea [[240101_Brand new idea|Brand new idea]]");
-    assert_eq!(d.undo.len(), steps, "the edit's own undo step covers it");
+    assert_eq!(d.history.undo_len(), steps, "the edit's own undo step covers it");
     assert!(!d.relink_text("Unknown", "x"), "no link to the name, nothing changes");
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
     h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
@@ -608,3 +608,141 @@ fn the_list_has_drawings_too_the_first_esc_closes_it_and_the_next_ends_editing_a
 
 #[path = "pointer_tests.rs"]
 mod pointer;
+
+/// The text of `id` in what the drawing would write now, and whether the element is deleted there.
+fn written(d: &DrawingDoc, id: &str) -> (Option<String>, bool) {
+    let back = Scene::from_file_text(&d.rel, &d.file_text().unwrap()).unwrap();
+    let e = back.elements.iter().find(|e| e.id == id).unwrap_or_else(|| panic!("{id} is not written"));
+    (e.text.clone(), e.is_deleted)
+}
+
+// spec: DATA-031, DATA-001
+#[test]
+fn data_031_typing_in_a_label_box_is_an_unsaved_edit_from_the_first_key_and_the_box_goes_on() {
+    let (mut h, mut d, _dir) = editing_label("data031-label");
+    h.settle(&mut d);
+    assert!(!d.dirty, "a box that was opened and not changed marks nothing");
+    assert!(matches!(d.scene_as_closed(), std::borrow::Cow::Borrowed(_)), "and writes nothing of its own");
+    h.type_text(&mut d, " more");
+    assert!(d.dirty, "the first key is an unsaved edit");
+    let selection = d.selection.clone();
+    assert_eq!(written(&d, "s2"), (Some("Idea more".into()), false), "the file text has the typed text");
+    assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea"), "the scene is not changed by writing");
+    assert_eq!((d.editing_text.as_deref(), d.text_buf.as_str(), &d.selection), (Some("s2"), "Idea more", &selection), "the box, its text and the selection stay");
+    // the box goes on working after the writes
+    h.type_text(&mut d, "!");
+    assert_eq!(written(&d, "s2").0.as_deref(), Some("Idea more!"));
+    h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
+    assert!(d.editing_text.is_none());
+    assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea more!"));
+    assert_eq!(written(&d, "s2").0.as_deref(), Some("Idea more!"));
+    // the whole box is one undo step, however often it was written
+    d.undo();
+    assert_eq!(el(&d, "s2").text.as_deref(), Some("Idea"));
+    assert!(!d.history.can_undo(), "no other step");
+}
+
+// spec: DATA-031
+#[test]
+fn data_031_what_is_written_has_the_size_that_closing_the_box_gives() {
+    let (mut h, mut d) = setup();
+    d.start_text(Pos2::ZERO, Some("s5".into()));
+    h.settle(&mut d);
+    assert!(!d.dirty);
+    h.type_text(&mut d, " and a much longer text");
+    assert!(d.dirty);
+    let back = Scene::from_file_text(&d.rel, &d.file_text().unwrap()).unwrap();
+    let before = back.elements.iter().find(|e| e.id == "s5").unwrap().clone();
+    assert_eq!(before.text, Some(d.text_buf.clone()));
+    assert!(before.width > el(&d, "s5").width, "the longer text is wider");
+    h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
+    let closed = el(&d, "s5");
+    assert_eq!((closed.width, closed.height, &closed.text), (before.width, before.height, &before.text), "writing and closing give the same element");
+    assert_eq!(closed.extra.get("originalText"), before.extra.get("originalText"));
+}
+
+// spec: DATA-031
+#[test]
+fn data_031_a_box_that_is_emptied_is_written_as_closing_it_would_and_goes_on_working() {
+    let (mut h, mut d, _dir) = editing_label("data031-empty");
+    d.text_buf.clear();
+    h.settle(&mut d);
+    assert!(d.dirty, "taking the text out is an edit");
+    assert_eq!(written(&d, "s2"), (Some("Idea".into()), true), "written as a closed empty box: the label is deleted");
+    let back = Scene::from_file_text(&d.rel, &d.file_text().unwrap()).unwrap();
+    let list = back.elements.iter().find(|e| e.id == "s1").unwrap().extra["boundElements"].to_string();
+    assert!(!list.contains("\"s2\"") && list.contains("\"s3\""), "the shape lets go of the label: {list}");
+    assert!(!el(&d, "s2").is_deleted && d.editing_text.as_deref() == Some("s2"), "the box and the label are still there");
+    h.type_text(&mut d, "back");
+    assert_eq!(written(&d, "s2"), (Some("back".into()), false), "typing on works after a write");
+    h.key(&mut d, egui::Key::Escape, Modifiers::NONE);
+    assert_eq!((el(&d, "s2").text.as_deref(), el(&d, "s2").is_deleted), (Some("back"), false));
+    assert!(el(&d, "s1").extra["boundElements"].to_string().contains("\"s2\""));
+}
+
+// spec: DATA-031
+#[test]
+fn data_031_a_new_empty_text_is_not_written_as_a_leftover_and_the_typed_text_is() {
+    let (mut h, mut d) = setup();
+    let live = d.scene.live().count();
+    d.start_text(Pos2::new(300.0, 300.0), None);
+    h.settle(&mut d);
+    assert!(!d.dirty, "a box that was opened and not changed marks nothing");
+    d.dirty = true; // something else was changed
+    assert_eq!(Scene::from_file_text(&d.rel, &d.file_text().unwrap()).unwrap().live().count(), live, "no empty text in the file");
+    assert_eq!(d.scene.live().count(), live + 1, "the box has its element");
+    h.type_text(&mut d, "hello");
+    let back = Scene::from_file_text(&d.rel, &d.file_text().unwrap()).unwrap();
+    let new = back.live().find(|e| e.text.as_deref() == Some("hello")).expect("the typed text is written");
+    assert!(new.width > 10.0 && back.live().count() == live + 1);
+}
+
+// spec: DATA-031
+#[test]
+fn data_031_undo_takes_the_open_box_back_and_no_box_points_at_an_element_that_is_gone() {
+    let (mut h, mut d, _dir) = editing_label("data031-undo");
+    h.type_text(&mut d, " more");
+    assert_eq!(written(&d, "s2").0.as_deref(), Some("Idea more"));
+    d.undo();
+    assert!(d.editing_text.is_none() && d.text_buf.is_empty(), "the undo took the whole box back");
+    assert!(d.dirty, "so the file follows");
+    assert_eq!(written(&d, "s2").0.as_deref(), Some("Idea"));
+    d.redo();
+    assert_eq!(written(&d, "s2").0.as_deref(), Some("Idea more"), "a redo brings the typed text back, though the box was never closed");
+    d.undo();
+    // a new text, undone: the element is gone and so is the box
+    d.start_text(Pos2::new(300.0, 300.0), None);
+    h.settle(&mut d);
+    d.undo();
+    h.settle(&mut d);
+    assert!(d.editing_text.is_none());
+}
+
+// spec: DATA-031, DRAW-008
+#[test]
+fn data_031_a_text_of_an_obsidian_plugin_drawing_is_written_in_its_layout_while_the_box_is_open() {
+    let mut h = H::new();
+    let mut d = DrawingDoc::new(PathBuf::from("Plan.excalidraw.md"), include_str!("../testdata/plugin-drawing.excalidraw.md"));
+    h.settle(&mut d);
+    let id = d.scene.live().find(|e| e.text.as_deref() == Some("circle")).unwrap().id.clone();
+    d.start_text(Pos2::ZERO, Some(id.clone()));
+    d.type_in_box_for_test("Kreis box");
+    assert!(d.dirty);
+    let saved = d.file_text().unwrap();
+    assert!(saved.starts_with("---\n\nexcalidraw-plugin: parsed") && saved.contains("Kreis box ^"), "the section of the text elements has it");
+    assert_eq!(Scene::from_file_text(&d.rel, &saved).unwrap().live().find(|e| e.id == id).unwrap().text.as_deref(), Some("Kreis box"));
+    assert_eq!(el(&d, &id).text.as_deref(), Some("circle"), "the scene is not changed by writing");
+}
+
+// spec: DATA-031, DRAW-011
+#[test]
+fn data_031_a_canvas_has_no_text_box_and_no_unsaved_edit() {
+    let mut h = H::new();
+    let mut d = DrawingDoc::new(PathBuf::from("Map.canvas"), CANVAS);
+    h.settle(&mut d);
+    let card = H::screen(&d, Pos2::new(125.0, 30.0));
+    h.click_at(&mut d, card);
+    h.click_at(&mut d, card);
+    h.type_text(&mut d, "typed");
+    assert!(d.editing_text.is_none() && !d.dirty && d.file_text().is_err(), "a canvas is shown, never edited or written");
+}

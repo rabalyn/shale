@@ -34,7 +34,11 @@ mod mail_segments_tests;
 pub mod mail_text;
 #[cfg(test)]
 mod mail_text_tests;
+pub mod own_text;
+#[cfg(test)]
+mod own_text_tests;
 pub mod people;
+pub mod save_again;
 #[cfg(test)]
 mod signature_tests;
 pub mod summary;
@@ -647,7 +651,25 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
             "md" | "markdown" => match crate::fsutil::read_to_string(p) {
-                Ok(text) => items.push(markdown_item(name, text)),
+                Ok(mut text) => {
+                    // it becomes a new note: its properties would be put above a byte order mark (#1479)
+                    crate::vault::strip_mark(&mut text);
+                    // UTF-16 without a mark is no text of a note: refused with the reason of the vault, not read with a replacement after every letter
+                    if let Some(why) = crate::vault::utf16_reason(text.as_bytes()) {
+                        notes.push(format!("Could not read “{name}”: {why}"));
+                        continue;
+                    }
+                    // a NUL becomes U+FFFD (nothing is lost, #1487), and the person is told
+                    let fixed = match crate::vault::replace_nul(&text) {
+                        std::borrow::Cow::Owned(fixed) => Some(fixed),
+                        std::borrow::Cow::Borrowed(_) => None,
+                    };
+                    if let Some(fixed) = fixed {
+                        notes.push(format!("A NUL character in “{name}” was replaced by \u{fffd}."));
+                        text = fixed;
+                    }
+                    items.push(markdown_item(name, text));
+                }
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
             _ if p.is_file() => match media::media_kind(p) {
@@ -682,14 +704,7 @@ pub fn find_people(vault: &Vault, dirs: &[String], items: &mut [Item]) {
 pub fn mark_duplicates(vault: &Vault, items: &mut [Item]) {
     for it in items.iter_mut() {
         // the same note every time (first path in order), whatever order the index has
-        let found = if let Source::Social { saved, .. } = &it.source {
-            // any post of the thread, also when it was saved as part of another thread
-            vault.notes.iter().filter(|(_, n)| saved.thread.iter().any(|p| crate::social::note::note_has_post(&n.text, &p.id))).map(|(p, _)| p.clone()).min()
-        } else {
-            let Some(m) = it.marker() else { continue };
-            vault.notes.iter().filter(|(_, n)| n.text.lines().take(40).any(|l| l.trim() == m)).map(|(p, _)| p.clone()).min()
-        };
-        if let Some(p) = found {
+        if let Some(p) = own_text::found(vault, it) {
             it.already = Some(p);
             it.include = false;
         }
@@ -716,7 +731,15 @@ pub fn clean_folder(s: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn yaml(s: &str) -> String {
-    let one_line: String = s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+    // a NUL becomes U+FFFD: a note that holds one is not read (#1487)
+    let one_line: String = s
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' => ' ',
+            '\0' => '\u{fffd}',
+            c => c,
+        })
+        .collect();
     format!("\"{}\"", one_line.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -1149,46 +1172,43 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         let title = if safe_title(&it.title).is_empty() { "Imported".to_string() } else { safe_title(&it.title) };
         // a mail, an event or a post goes below its source folder, by its own date, its files to `data/` (ADDON-009 to ADDON-011);
         // the paths are checked now, each time they are used, and a refusal writes nothing (ADDON-006)
-        let target = match addon::of_source(&it.source) {
-            Some(kind) => {
-                let names: Vec<&str> = match &it.source {
-                    Source::Email { mail, original } => mail.attachments.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(a, _)| a.name.as_str()).chain(o.keep_original.then_some(original.0.as_str())).collect(),
-                    Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, _)| n.as_str()).collect(),
-                    Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| m.file_name.as_str()).collect(),
-                    _ => vec![],
-                };
-                // imported before and ticked again: the same note is written again (ADDON-012)
-                let existing = it.already.as_ref().filter(|p| vault.abs(p).is_file());
-                let placed = match existing {
-                    Some(p) => addon::target_over(vault, o, kind, addon::month_of_item(&it.source), p),
-                    None => addon::target(vault, o, kind, addon::month_of_item(&it.source), &title, addon::longest(names)),
-                };
-                match placed {
-                    Ok(t) => Some(t),
-                    Err(e) => {
-                        errors.push(format!("“{title}”: {e}"));
-                        continue;
-                    }
-                }
+        let (target, existing) = match placed_below_source(vault, o, it, &title) {
+            Ok(placed) => placed,
+            Err(e) => {
+                errors.push(e);
+                continue;
             }
-            None => None,
         };
         // only a mail, an event and a post save files this way, and each has a target
-        let replacing = it.already.as_ref().is_some_and(|p| target.as_ref().is_some_and(|t| t.note == *p));
-        let put = |name: &str, data: &[u8]| addon::save(&root, &target.as_ref().expect("a mail, event or post has a target").files, name, data, replacing);
-        // contact notes (made when needed) and links to them
-        let mut people: Vec<String> = Vec::new();
-        for p in it.people.iter().filter(|p| p.on) {
-            match crate::import::people::ensure_note(vault, &o.people_dir, &o.other_books, p) {
-                Ok(rel) => {
-                    let link = crate::import::people::link_to(vault, &rel);
-                    if !people.contains(&link) {
-                        people.push(link);
-                    }
-                }
-                Err(e) => errors.push(e),
+        let replacing = existing.as_ref().is_some_and(|p| target.as_ref().is_some_and(|t| t.note == *p));
+        // the names this item used in this run: two files of one item with one name are numbered, the same way every run (ADDON-012)
+        let used = std::cell::RefCell::new(Vec::<String>::new());
+        let put = |name: &str, data: &[u8]| {
+            let files = &target.as_ref().expect("a mail, event or post has a target").files;
+            if replacing {
+                save_again::save(&root, files, name, data, &mut used.borrow_mut())
+            } else {
+                addon::save(&root, files, name, data, false)
+            }
+        };
+        // a note that must not be written (a line of a newer Shale, unreadable, a longer thread than the import) is refused before any file of the item is saved
+        if let Some(t) = target.as_ref().filter(|_| replacing) {
+            if let Some(why) = own_text::refuse(vault, &t.note, it) {
+                errors.push(format!("“{title}”: {why}"));
+                continue;
             }
         }
+        // before anything of the item is replaced, a copy of the note and of every file that differs is kept in the trash; when one cannot be kept, nothing is replaced (#1376)
+        if replacing {
+            if let Some(t) = &target {
+                if let Err(e) = addon::keep_before_replacing(&root, &t.note, &t.files, &files_to_put(it, o)) {
+                    errors.push(format!("“{title}”: {e}"));
+                    continue;
+                }
+            }
+        }
+        // contact notes (made when needed) and links to them
+        let people = people_links(vault, o, it, &mut errors);
         // the notes next to a new mail in its thread: (note, property to set to the new note's link)
         let mut neighbours: Vec<(PathBuf, &'static str)> = Vec::new();
         let result: Result<String, String> = (|| {
@@ -1212,6 +1232,11 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                                 .map_err(|e| format!("could not save “{}”: {e}", a.name))?;
                             if let media::dedup::Stored::Reused(rel) = &stored {
                                 aliases.push((rel.clone(), a.name.clone()));
+                                // a file of the item's own folder that is reused keeps its name taken: no other file of the item may replace it (ADDON-012)
+                                let own = target.as_ref().map(|t| t.files.as_path());
+                                if own.is_some() && rel.parent() == own {
+                                    used.borrow_mut().push(rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                                }
                             }
                             atts.push(stored.rel().to_path_buf());
                         }
@@ -1276,7 +1301,9 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 };
                 // the note of an item imported before is replaced through the vault's own write (ADDON-012);
                 // the caller saved unsaved edits of an open buffer first and reloads it from `touched`
-                let write = |vault: &mut Vault| if replacing { vault.edit_note(&rel, |_| Some(text.clone())).map(|_| rel.clone()) } else { vault.create_file(&rel, &text) };
+                // (a mail, an event and a post carry the check line of the rule of the person's own text, OWN-003)
+                let owned = addon::of_source(&it.source).is_some();
+                let write = |vault: &mut Vault| own_text::write(vault, &rel, &text, replacing, owned);
                 let written = match &flow {
                     Some(_) => tracing::info_span!("flow.import_mail_text.write_note", peer = "vault").in_scope(|| write(vault)),
                     None => write(vault),
@@ -1286,15 +1313,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 }
                 match written {
                     Ok(r) => {
-                        // the neighbours get the link to the new note, and only that line (IMP-070)
-                        let link = yaml(&people::link_to(vault, &r));
-                        for (n, key) in neighbours {
-                            match vault.edit_note(&n, |t| thread::set_property(t, key, &link)) {
-                                Ok(true) => touched.push(n),
-                                Ok(false) => {}
-                                Err(e) => errors.push(format!("“{}”: could not change its {key} link: {e}", rel_to_string(&n))),
-                            }
-                        }
+                        own_text::link_neighbours(vault, &r, neighbours, &mut errors, &mut touched);
                         new_paths[item_no] = Some(r.clone());
                         made.push(r)
                     }
@@ -1309,7 +1328,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         let (Some(a), Some(b)) = (&new_paths[*a], &new_paths[*b]) else { continue };
         for (note, key, other) in [(a, "next", b), (b, "previous", a)] {
             let link = yaml(&people::link_to(vault, other));
-            if let Err(e) = vault.edit_note(note, |t| thread::set_property(t, key, &link)) {
+            if let Err(e) = vault.edit_note(note, |t| own_text::set_link(t, key, &link)) {
                 errors.push(format!("“{}”: could not set its {key} link: {e}", rel_to_string(note)));
             }
         }
@@ -1317,6 +1336,64 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
     // the index is written once the import is done (IMP-100)
     let _ = media::dedup::flush(&root);
     Imported { notes: made, files, linked, reused, errors, touched }
+}
+
+/// The contact notes of the people of an item that are ticked (made when needed) and the links to them, each once.
+fn people_links(vault: &mut Vault, o: &Options, it: &Item, errors: &mut Vec<String>) -> Vec<String> {
+    let mut people: Vec<String> = Vec::new();
+    for p in it.people.iter().filter(|p| p.on) {
+        match crate::import::people::ensure_note(vault, &o.people_dir, &o.other_books, p) {
+            Ok(rel) => {
+                let link = crate::import::people::link_to(vault, &rel);
+                if !people.contains(&link) {
+                    people.push(link);
+                }
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+    people
+}
+
+/// Where an item goes below its source folder, and the note it was made into before (ADDON-012): `(None, None)` for an item that is no mail, event or post. The paths are checked
+/// now, each time they are used (ADDON-006); the note found again is the one that says it is the item, wherever the person moved it since the dialog.
+fn placed_below_source(vault: &Vault, o: &Options, it: &Item, title: &str) -> Result<(Option<addon::Target>, Option<PathBuf>), String> {
+    let Some(kind) = addon::of_source(&it.source) else { return Ok((None, None)) };
+    let names: Vec<&str> = match &it.source {
+        Source::Email { mail, original } => mail.attachments.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(a, _)| a.name.as_str()).chain(o.keep_original.then_some(original.0.as_str())).collect(),
+        Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, _)| n.as_str()).collect(),
+        Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| m.file_name.as_str()).collect(),
+        _ => vec![],
+    };
+    // imported before and ticked again: the same note is written again (ADDON-012)
+    let existing = it.already.as_ref().filter(|p| vault.abs(p).is_file()).and_then(|_| own_text::found(vault, it));
+    let placed = match &existing {
+        Some(p) => addon::target_over(vault, o, kind, addon::month_of_item(&it.source), p),
+        None => addon::target(vault, o, kind, addon::month_of_item(&it.source), title, addon::longest(names)),
+    };
+    placed.map(|t| (Some(t), existing)).map_err(|e| format!("“{title}”: {e}"))
+}
+
+/// The files an item saves with `put`, by the name `put` is given and with their bytes (a mail's ticked attachments and its original, an event's original, a post's ticked
+/// files): what a re-import replaces of them is kept in the trash first (#1376).
+fn files_to_put<'a>(it: &'a Item, o: &Options) -> Vec<(String, &'a [u8])> {
+    match &it.source {
+        Source::Email { mail, original } => {
+            let mut v: Vec<(String, &[u8])> =
+                mail.attachments.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(a, _)| (disguised(&a.name, &a.data[..a.data.len().min(512)]).map_or_else(|| a.name.clone(), |(safe, _)| safe), a.data.as_slice())).collect();
+            if o.keep_original {
+                v.push((original.0.clone(), original.1.as_slice()));
+            }
+            v
+        }
+        Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, d)| (n.clone(), d.as_slice())).collect(),
+        Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| (m.file_name.clone(), &m.data[..])).collect(),
+        // no target below a source folder, so no re-import replaces anything (`addon::of_source` is None for each of them): the match names them all, so a new kind of
+        // item cannot be forgotten here (#1376)
+        Source::Files(_) | Source::Media { .. } | Source::Markdown { .. } | Source::Docx { .. } | Source::Clip { .. } => vec![],
+        #[cfg(target_os = "linux")]
+        Source::Text(_) => vec![],
+    }
 }
 
 #[cfg(test)]
@@ -1485,7 +1562,9 @@ mod tests {
         assert!(ev.contains("location: \"Raum 1.12\"\n") && ev.contains("attendees:\n  - \"A\"\n  - \"B\"\n"), "{ev}");
         assert!(ev.contains("original: \"[[addons/Mail/data/2026/12/2026-12-02 Baubesprechung files/x.ics]]\"\n"), "{ev}");
         assert_eq!(made[0], PathBuf::from("addons/Mail/2026/12/2026-12-02 Baubesprechung.md"), "an event goes by its start (ADDON-010)");
-        assert!(ev.ends_with("---\n\n# Baubesprechung\n\nAgenda: Medientechnik\n"), "properties, title, notes: {ev}");
+        // (a mail, an event and a post carry the check line of the rule of the person's own text last, OWN-003: without it the note is the properties, the title and the notes)
+        let (plain_ev, _) = (crate::own::line::take(&ev, &own_text::is_start).text, ());
+        assert!(plain_ev.trim_end().ends_with("---\n\n# Baubesprechung\n\nAgenda: Medientechnik") && ev.trim_end().lines().last().is_some_and(|l| l.starts_with("<!-- shale: check 1 ")), "properties, title, notes, line: {ev}");
         assert!(!ev.contains("**Where:**") && !ev.contains("## Notes") && !ev.contains("Calendar file:"), "{ev}");
         let f = std::fs::read_to_string(v.abs(&made[1])).unwrap();
         assert!(f.contains("type: files") && f.contains(".txt]]"), "{f}");
@@ -2077,5 +2156,18 @@ mod tests {
         assert!(text.contains(".md.txt]]"), "{text}");
         v.rescan();
         assert!(v.files.iter().all(|f| !f.rel.to_string_lossy().contains("z_media") || f.kind == crate::vault::FileKind::Other), "no attachment is a note");
+    }
+
+    // spec: IMP-033, DATA-026
+    #[test]
+    fn data_026_a_markdown_file_with_a_byte_order_mark_is_imported_without_it() {
+        let d = test_dir::TestDir::new("import-md-mark");
+        let file = d.join("Idea.md");
+        std::fs::write(&file, "\u{feff}---\ntitle: T\n---\n# Idea\n").unwrap();
+        // the break: in `items_from_paths` take out the `strip_mark` of the text of a Markdown file (the only guard: `markdown_item` keeps the text as it is)
+        let (items, notes) = items_from_paths(std::slice::from_ref(&file));
+        assert!(notes.is_empty(), "{notes:?}");
+        let Source::Markdown { text, .. } = &items[0].source else { panic!("a Markdown item") };
+        assert_eq!(text, "---\ntitle: T\n---\n# Idea\n");
     }
 }

@@ -51,6 +51,13 @@ fn latex_addon(ctx: &Ctx) -> Result<crate::pdf::tex::addon::Addon, Failure> {
     })
 }
 
+/// The text of the top folder note at `file` for its properties, without the person's versions and the check line (OWN-020); a byte order mark in front is no part of it
+/// (DATA-026). Empty when the note cannot be read.
+fn top_note(file: &Path) -> String {
+    let text = crate::vault::read_note_file(file).map(|(text, _)| text).unwrap_or_default();
+    crate::markdown::export_prep::quietly(|| crate::markdown::export_prep::private_out(&text, "").into_owned())
+}
+
 /// Export the note or the folder `rel` of the vault at `root` through LaTeX. `text` is the note's text (a folder: none, its top
 /// note is read from the plan).
 pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images: bool, template: Option<&str>) -> Result<Made, Failure> {
@@ -64,7 +71,7 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
         Some(_) => (None, String::new()),
         None => {
             let plan = crate::pdf::book::plan_with(&vault, rel, false)?;
-            let top = plan.note.as_deref().map(|n| crate::fsutil::read_to_string(root.join(n)).unwrap_or_default()).unwrap_or_default();
+            let top = plan.note.as_deref().map(|n| top_note(&root.join(n))).unwrap_or_default();
             // the books of their own are parts when the top folder note says so, as in the dialog (BOOK-026, BOOK-029)
             let plan = if crate::pdf::export::include_books_property(&top) { crate::pdf::book::plan_with(&vault, rel, true)? } else { plan };
             (Some(plan), top)
@@ -103,4 +110,26 @@ pub fn export(ctx: &Ctx, root: &Path, rel: &Path, text: Option<&str>, web_images
         warnings.push("The logo of the template set is a placeholder, so the PDF is not CI-conformant".to_string());
     }
     Ok(Made { pdf: out.output.pdf, warnings })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: OWN-020, BOOK-029, DATA-026
+    #[test]
+    fn data_026_the_top_folder_note_with_a_byte_order_mark_gives_its_properties_and_no_private_part() {
+        let dir = test_dir::TestDir::new("tex-top-note-mark");
+        let file = dir.join("index.md");
+        let note = "---\ntitle: The Guide\nprint-include-books: true\n---\nGuide words.\n\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n";
+        for mark in ["", "\u{feff}"] {
+            std::fs::write(&file, format!("{mark}{note}")).unwrap();
+            let top = top_note(&file);
+            // the break: in `top_note` read the file with `fsutil::read_to_string`: with the mark the note has no front matter, so its properties are not seen
+            assert!(top.starts_with("---\ntitle: The Guide\n") && crate::pdf::export::include_books_property(&top), "{top:?}");
+            // the break: leave `private_out` out of `top_note`
+            assert!(top.contains("Guide words.") && !top.contains("SECRET"), "{top:?}");
+        }
+        assert_eq!(top_note(&dir.join("gone.md")), "", "a note that cannot be read gives nothing");
+    }
 }

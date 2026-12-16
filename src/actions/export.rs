@@ -84,6 +84,15 @@ fn typst_engine(ctx: &Ctx) -> Result<crate::pdf::typst::compile::Slot, Failure> 
     })
 }
 
+/// An export does not replace a file that is there unless `--replace` says so (DATA-016, #1387): `exports/Plan.pdf` of one note is not another's to overwrite.
+/// Checked before the export is made, so nothing is laid out for a file that is not to be written.
+fn refuse_existing(inv: &Invocation, file: &Path) -> Result<(), Failure> {
+    if !inv.flag("replace") && std::fs::symlink_metadata(file).is_ok() {
+        return Err(Failure::failed(format!("{} is there already; use --replace to replace it, or choose another file", file.display())));
+    }
+    Ok(())
+}
+
 /// `export pdf <note|folder> -o <file> [--engine builtin|latex|typst] [--template <name>]` (BOOK-011, PDF-001, CLI-037): a note, or a
 /// folder as one book.
 pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
@@ -101,6 +110,8 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if !from.exists() {
         return Err(Failure::failed(format!("{} is not a folder or a note", from.display())));
     }
+    refuse_existing(inv, &file)?;
+    let replace = inv.flag("replace");
     let typst = if engine == Engine::Typst { Some(typst_template(template)?) } else { None };
     // slides take a single note (TYP-005)
     if typst == Some("beamer") && from.is_dir() {
@@ -114,22 +125,22 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let (kind, warnings) = if from.is_dir() {
         if engine == Engine::Latex {
             let made = export_tex::export(ctx, &root, &rel, None, web_images, template)?;
-            crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
+            crate::pdf::book_export::write_file_as(&root, &file, &made.pdf, replace)?;
             ("folder", made.warnings)
         } else {
-            ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images, typst, slot)?)
+            ("folder", crate::pdf::book_export::export_folder_as(&root, &rel, &file, web_images, typst, slot, replace)?)
         }
     } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
-        let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
+        let (text, _) = crate::vault::read_note_file(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
         if engine == Engine::Latex {
             let made = export_tex::export(ctx, &root, &rel, Some(&text), web_images, template)?;
-            crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
+            crate::pdf::book_export::write_file_as(&root, &file, &made.pdf, replace)?;
             ("note", made.warnings)
         } else {
             let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let work = Work { root, rel, name, opts: ExportOptions { web_images, typst, engine: slot, ..ExportOptions::for_note() }, what: What::Note(text) };
             let made = note_export::make(&work, &ctx.cancel)?;
-            crate::pdf::book_export::write_file(&work.root, &file, &made.bytes)?;
+            crate::pdf::book_export::write_file_as(&work.root, &file, &made.bytes, replace)?;
             ("note", made.warnings)
         }
     } else {
@@ -159,10 +170,12 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if !from.is_file() || !from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
         return Err(Failure::failed(format!("{} is not a note (.md)", from.display())));
     }
+    refuse_existing(inv, &file)?;
+    let replace = inv.flag("replace");
     let root = ctx.vault(Some(source))?;
     let rel = from.strip_prefix(&root).map_err(|_| Failure::failed(format!("{} is not in the vault {}", from.display(), root.display())))?.to_path_buf();
     let pandoc = crate::import::docx::locate(&ctx.env.config.pandoc_path).ok_or_else(|| Failure::failed(format!("{}. Word files are made by pandoc.", crate::import::docx::MISSING)))?;
-    let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
+    let (text, _) = crate::vault::read_note_file(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
     let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
     vault.set_libraries(&ctx.env.config.media_libraries);
     let original = crate::docx_export::original_of(&vault, &rel, &text);
@@ -171,7 +184,7 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     job.web_images = inv.flag("web-images");
     (ctx.say)(&format!("writing {}", file.display()));
     let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
-    crate::pdf::book_export::write_file(&root, &file, &bytes)?;
+    crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
     let mut warnings = job.warnings.clone();
     warnings.extend(job.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
     Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": "note" })) })
@@ -219,6 +232,32 @@ mod tests {
         let (code, _, err) = cli(&["export", "site", "out"], world());
         assert_eq!(code, 1);
         assert!(err.contains("in the vault"), "{err}");
+    }
+
+    // spec: CLI-042, DATA-016
+    #[test]
+    fn cli_042_export_pdf_and_docx_refuse_a_file_that_is_there_unless_replace_is_given() {
+        let d = vault("cli-export-replace");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            e
+        };
+        std::fs::write(d.join("c.pdf"), b"annotated").unwrap();
+        // the line that undoes the fix: remove the `refuse_existing` calls of `pdf` and `docx`. The test still passes then: the write itself refuses without `--replace`
+        // (`write_file_as`, one step), so the early refusal is a second line of defence that this test cannot tell apart from the first (checked by taking both calls out)
+        let (code, out, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf"], world());
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(err.contains("is there already") && err.contains("--replace"), "{err}");
+        assert_eq!(std::fs::read(d.join("c.pdf")).unwrap(), b"annotated", "nothing was written");
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--replace"], world());
+        assert_eq!(code, 0, "{err}");
+        assert!(std::fs::read(d.join("c.pdf")).unwrap().starts_with(b"%PDF"));
+        std::fs::write(d.join("w.docx"), b"annotated word").unwrap();
+        let (code, _, err) = cli(&["export", "docx", "Sub/C.md", "-o", "../w.docx"], world());
+        assert_eq!(code, 1);
+        assert!(err.contains("is there already") && err.contains("--replace"), "{err}");
+        assert_eq!(std::fs::read(d.join("w.docx")).unwrap(), b"annotated word");
     }
 
     // spec: CLI-021, BOOK-011

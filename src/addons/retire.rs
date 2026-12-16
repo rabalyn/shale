@@ -219,7 +219,7 @@ impl Retirer {
                 // never replaced without being merged (#1390)
                 for round in 0..REPLACE_ROUNDS {
                     // (read after the move: the rewrite of the links changed the note)
-                    let text = crate::fsutil::read_to_string(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
+                    let (text, _) = crate::vault::read_note_file(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
                     let mut existing = Existing::parse(&self.layout, &text).ok_or_else(|| format!("{} has no front matter", note.display()))?;
                     anonymize(&self.layout, &mut existing, &r.replace_pairs, &family_dirs);
                     let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()), ..Options::default() });
@@ -366,6 +366,12 @@ fn anonymize(layout: &NoteLayout, e: &mut Existing, pairs: &[[String; 2]], dirs:
             out.push(if in_block { replaced } else { drop_file_links(&replaced, &names) });
         }
         s.text = out.join("\n");
+    }
+    // the person's blocks are their text too, and the run exists to take personal data out (OWN-016); they are the one text of the person's a writer changes
+    for b in e.sections.iter_mut().flat_map(|s| s.blocks.iter_mut()).chain(e.title_blocks.iter_mut()) {
+        let mut v: Vec<String> = b.split('\n').map(String::from).collect();
+        lines(&mut v, true);
+        *b = v.join("\n");
     }
 }
 
@@ -533,7 +539,7 @@ mod tests {
         let note = w.add("Work", 2, "Printer of Max");
         let abs = w.dir.join(&note);
         let text = std::fs::read_to_string(&abs).unwrap();
-        std::fs::write(&abs, format!("{text}Max Mustermann called. See [[Max Mustermann]] and ![[addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png]]\n")).unwrap();
+        std::fs::write(&abs, crate::own::line::typed_at_end(&text, "Max Mustermann called. See [[Max Mustermann]] and ![[addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png]]\n")).unwrap();
         w.file("addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png", b"png bytes");
         let mut parts = item(2, "Printer of Person-1");
         parts.keys = vec![LayoutKey { key: "title".into(), value: KeyValue::Text("Printer of Person-1".into()) }];
@@ -544,7 +550,7 @@ mod tests {
         let after = std::fs::read_to_string(&abs).unwrap();
         assert!(after.contains("title: Printer of Person-1\n") && after.contains("\n# Printer of Person-1\n") && after.contains("Person-1 wrote this") && !after.contains("The printer is broken"), "{after}");
         assert!(after.contains(&format!("zammad-anonymized: {}\n", crate::today::today_string())) && !after.contains("zammad-hash"), "{after}");
-        assert!(after.ends_with("## My notes\nPerson-1 called. See Person-1 and (file removed)\n"), "the person's part is anonymized too: {after}");
+        assert!(crate::own::line::without_line(&after).ends_with("## My notes\nPerson-1 called. See Person-1 and (file removed)\n"), "the person's part is anonymized too: {after}");
         assert!(!after.contains("Max"), "{after}");
         assert!(!w.dir.join("addons/Zammad/data/2026/10/20260002 Printer of Max files").exists(), "the files went to the trash");
         // a later proposal for the item leaves the frozen note alone

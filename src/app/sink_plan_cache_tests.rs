@@ -53,3 +53,31 @@ fn ext_154_a_new_renderer_version_builds_every_tree_again() {
     plan(&vault, &cache, "v2");
     assert_eq!(cache.builds(), 10);
 }
+
+/// The hash of `A.md` in the plan of a sink that sends notes and files, with the trees made by `make`.
+fn hash_of_a(vault: &Vault, make: choose::MakeDoc) -> String {
+    let decl: SinkDecl = serde_json::from_value(json!({"id": "push", "name": "Test", "push_label": "Push", "reads": ["notes", "files"], "note_form": "blocks", "settings_schema": {"type": "object", "properties": {}}})).unwrap();
+    let mut sink = SinkSettings { enabled: true, ..SinkSettings::default() };
+    sink.rules.all_notes = true;
+    let built = choose::build_with(vault, &VaultSettings::default(), &sink, &decl, &|_: &str, _: &str| None, choose::Docs { make: Some(make), render_version: "", overlay: None }, &mut HashCache::default()).unwrap();
+    built.plan.page(0).entries.into_iter().find(|e| e.key == "A.md").unwrap().sha256
+}
+
+// spec: ADDON-044, EXT-154
+#[test]
+fn addon_044_the_marks_make_the_tree_with_the_held_back_files_of_the_push_and_a_kept_tree_of_another_set_is_not_used() {
+    let dir = TestDir::new("sink-plan-cache-held");
+    std::fs::write(dir.join("A.md"), "# A\n\n![[evil.svg]]\n").unwrap();
+    std::fs::write(dir.join("evil.svg"), "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>").unwrap();
+    let cache = DocCache::default();
+    let make = cached_make(&cache, String::new());
+    let before = hash_of_a(&Vault::open(&dir).unwrap(), &make);
+    // an e-mail that is not sent links the file: it is held back now, the note itself is the same file as before
+    std::fs::write(dir.join("Mail.md"), "---\ntype: email\n---\n[[evil.svg]]\n").unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let marks = hash_of_a(&vault, &make);
+    let push = hash_of_a(&vault, &crate::sink_doc::make_json);
+    // the break: leave `held` out of the words `fingerprint` hashes in `cached_make`: the kept tree of the first plan is used again
+    assert_eq!(marks, push, "the marks and the push hash the same tree");
+    assert_ne!(marks, before, "a tree made for another set of files is not used");
+}

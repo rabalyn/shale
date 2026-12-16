@@ -4,6 +4,8 @@
 
 use super::LayoutExt as _;
 use crate::markdown;
+use crate::own::blocks;
+use crate::own::line::{self, State};
 use shale_source_protocol::NoteLayout;
 
 /// One entry of the front matter: its key and its lines as written.
@@ -20,8 +22,10 @@ pub struct Section {
     pub id: Option<String>,
     /// The number in its heading.
     pub n: usize,
-    /// The heading to the last line, without the blank lines after it.
+    /// The heading to the last line, without the blank lines after it and without the person's blocks (OWN-008).
     pub text: String,
+    /// The person's blocks directly below the section, as they stand between their markers (OWN-006).
+    pub blocks: Vec<String>,
 }
 
 /// A note as the merge reads it.
@@ -37,6 +41,14 @@ pub struct Existing {
     /// The person's heading and everything after it, or what follows the last section when there is none.
     pub tail: Vec<String>,
     pub hash: Option<String>,
+    /// The person's blocks below the title line (OWN-009).
+    pub title_blocks: Vec<String>,
+    /// The person's blocks below the front matter: the version of a front-matter field (OWN-010).
+    pub head_blocks: Vec<String>,
+    /// What the note's check line says (OWN-003). A foreign line: the note is left as it is.
+    pub state: State,
+    /// The note uses `\r\n`: it is read as `\n` text and written back with `\r\n` (OWN-005).
+    pub crlf: bool,
     values: Vec<(String, Vec<String>)>,
 }
 
@@ -46,6 +58,12 @@ fn is_section_heading(lines: &[&str], i: usize, fence: &str) -> Option<usize> {
     let n: usize = num.parse().ok()?;
     let next = lines[i + 1..].iter().find(|l| !l.trim().is_empty())?;
     next.starts_with(fence).then_some(n)
+}
+
+/// Whether a line starts a part of a layout note, for the pairing of the markers (OWN-006): a heading of a section, or the person's heading.
+pub fn is_part_start(layout: &NoteLayout, l: &str) -> bool {
+    let heading = l.strip_prefix("## ").and_then(|r| r.split_once(". ")).is_some_and(|(n, _)| n.parse::<usize>().is_ok());
+    heading || l.trim_end() == layout.person_heading.trim_end()
 }
 
 fn section_id(layout: &NoteLayout, text: &str) -> Option<String> {
@@ -59,6 +77,12 @@ fn section_id(layout: &NoteLayout, text: &str) -> Option<String> {
 impl Existing {
     /// Read a note; None when it has no front matter.
     pub fn parse(layout: &NoteLayout, text: &str) -> Option<Existing> {
+        let crlf = crate::own::canon::uses_crlf(text);
+        let text = crate::own::canon::unix(text);
+        let text = text.as_str();
+        let taken = line::take(text, &|l| is_part_start(layout, l));
+        let state = taken.state;
+        let text = taken.text.as_str();
         let n = markdown::front_matter_lines(text);
         if n == 0 {
             return None;
@@ -93,7 +117,12 @@ impl Existing {
             (None, Some(m)) => (m, m),
             (None, None) => (rest.len(), rest.len()),
         };
-        let intro: Vec<String> = rest[..intro_end].iter().map(|s| (*s).to_string()).collect();
+        let is_start = |l: &str| is_part_start(layout, l);
+        let head_blocks = blocks::extract(&head.join("\n"), &is_start).1.into_iter().map(|b| b.inner).collect();
+        // the blocks below the title are the title's; what is left of the lines is the person's, as before
+        let (intro_text, title_found) = blocks::extract(&rest[..intro_end].join("\n"), &is_start);
+        let title_blocks = title_found.into_iter().map(|b| b.inner).collect();
+        let intro: Vec<String> = if rest[..intro_end].is_empty() { vec![] } else { intro_text.split('\n').map(String::from).collect() };
         let mut sections = Vec::new();
         let mut i = intro_end;
         while i < owned_end {
@@ -102,12 +131,13 @@ impl Existing {
             while j < owned_end && is_section_heading(rest, j, &fence).is_none() {
                 j += 1;
             }
-            let text = rest[i..j].join("\n").trim_end().to_string();
-            sections.push(Section { id: section_id(layout, &text), n, text });
+            let (clean, found) = blocks::extract(&rest[i..j].join("\n"), &is_start);
+            let text = clean.trim_end().to_string();
+            sections.push(Section { id: section_id(layout, &text), n, text, blocks: found.into_iter().map(|b| b.inner).collect() });
             i = j;
         }
         let tail: Vec<String> = rest[owned_end..].iter().map(|s| (*s).to_string()).collect();
-        Some(Existing { front, head, title, intro, sections, tail, hash, values })
+        Some(Existing { front, head, title, intro, sections, tail, hash, title_blocks, head_blocks, state, crlf, values })
     }
 
     /// The values of a key of the front matter (keys are compared without case, as the reader of the front matter does).

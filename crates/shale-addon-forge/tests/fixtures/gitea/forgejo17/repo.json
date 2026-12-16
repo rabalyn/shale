@@ -1,0 +1,16 @@
+{
+ "name": "forge-lab",
+ "full_name": "labowner/forge-lab",
+ "description": "",
+ "private": true,
+ "archived": false,
+ "html_url": "https://forge.example/labowner/forge-lab",
+ "default_branch": "main",
+ "open_issues_count": 100,
+ "open_pr_counter": 5,
+ "updated_at": "2026-12-14T15:31:14Z",
+ "empty": false,
+ "owner": {
+  "login": "labowner"
+ }
+}

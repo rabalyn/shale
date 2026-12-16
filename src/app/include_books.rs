@@ -59,13 +59,16 @@ impl ShaleApp {
             if doc.unreadable.is_some() {
                 return Err(format!("“{name}” could not be read, so it is not changed"));
             }
-            let seen = doc.text.clone();
-            self.edit_note_text(rel, &seen, |t| Some(change(t)));
-            // a note that could not be saved goes back to what it was: the choice is kept nowhere
-            if self.notes.get(rel).is_some_and(|d| d.dirty) {
+            let (seen, was_dirty, was_error) = (doc.text.clone(), doc.dirty, doc.save_error.clone());
+            if let Err(why) = self.try_edit_note_text(rel, &seen, |t| Some(change(t))) {
+                return Err(format!("{why}, so the choice is not kept"));
+            }
+            // a note that could not be saved goes back to what it was: the choice is kept nowhere. What was typed before stays unsaved as it was (#1372, DATA-009)
+            if self.notes.get(rel).is_some_and(|d| d.dirty && d.text != seen) {
                 if let Some(doc) = self.notes.get_mut(rel) {
-                    doc.text = (seen.clone()).into();
-                    doc.dirty = false;
+                    doc.text = seen.clone().into();
+                    doc.dirty = was_dirty;
+                    doc.save_error = was_error;
                 }
                 if let Some(v) = self.vault.as_mut() {
                     v.set_note_text(rel, &seen);
@@ -75,13 +78,13 @@ impl ShaleApp {
             return Ok(());
         }
         let Some(v) = self.vault.as_mut() else { return Err("No vault is open".into()) };
-        let bytes = crate::fsutil::read(v.abs(rel)).map_err(|e| format!("Could not change “{name}”: {e}"))?;
-        let text = String::from_utf8(bytes.clone()).map_err(|_| format!("“{name}” is not readable text, so it is not changed"))?;
+        // read as the vault reads a note: the text has no byte order mark, and the stamp is over that text (#1479)
+        let (text, _) = crate::vault::read_note_file(&v.abs(rel)).map_err(|_| format!("“{name}” is not readable text, so it is not changed"))?;
         let new = change(&text);
         if new == text {
             return Ok(());
         }
-        match v.save_checked(rel, &new, Stamp::of_bytes(&bytes)) {
+        match v.save_checked(rel, &new, Stamp::of(&text)) {
             Ok(Saved::Written(_)) => Ok(()),
             Ok(Saved::Conflict { copy, .. }) => Err(format!("“{name}” was changed by another program, so it is not changed; the choice is in “{}”", rel_to_string(&copy))),
             Err(e) => Err(format!("Could not change “{name}”: {e}")),

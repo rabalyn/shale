@@ -438,6 +438,38 @@ fn dialogs_export_writes_the_pdf_where_asked_and_says_when_it_cannot() {
     assert!(p.app.modal.is_none() && !p.dir.join("in-the-way/out.pdf").exists());
 }
 
+// spec: DATA-016
+#[test]
+fn data_016_press_export_again_replaces_the_file_that_was_asked_about_once_and_no_other() {
+    let mut p = P::new("export-replace", &[]);
+    let (target, bystander) = (p.dir.join("exports/Start here.pdf"), p.dir.join("exports/Notes and links.pdf"));
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(&target, b"the first one, annotated").unwrap();
+    std::fs::write(&bystander, b"another note's export").unwrap();
+    p.app.open_export_dialog(Path::new("Start here.md"));
+    p.look(Show::Modals);
+    // the first press asks and starts nothing
+    p.click(Show::Modals, "Export");
+    let Some(Modal::Export(d)) = &p.app.modal else { panic!("the dialog closed") };
+    assert!(d.error.as_deref().is_some_and(|e| e.contains("is there already") && e.contains("Press Export again")), "{:?}", d.error);
+    assert!(!d.note_working());
+    assert_eq!(std::fs::read(&target).unwrap(), b"the first one, annotated");
+    // the second press replaces it
+    p.click(Show::Modals, "Export");
+    until(&mut p, Show::Modals, "the export has replaced the file", |p| p.app.modal.is_none());
+    let replaced = std::fs::read(&target).unwrap();
+    assert!(replaced.starts_with(b"%PDF"), "the file asked about is the new PDF");
+    assert_eq!(std::fs::read(&bystander).unwrap(), b"another note's export", "no other file was touched");
+    assert!(std::fs::read_dir(p.dir.join("exports")).unwrap().count() == 2, "no numbered copy was made");
+    // the answer was used once: the next export asks again, and the file stays
+    p.app.open_export_dialog(Path::new("Start here.md"));
+    p.look(Show::Modals);
+    p.click(Show::Modals, "Export");
+    let Some(Modal::Export(d)) = &p.app.modal else { panic!("the dialog closed") };
+    assert!(d.error.as_deref().is_some_and(|e| e.contains("is there already")), "{:?}", d.error);
+    assert_eq!(std::fs::read(&target).unwrap(), replaced);
+}
+
 // spec: PDF-019, PDF-034, PDF-037, JOB-040
 #[test]
 fn pdf_019_the_export_dialog_says_which_fonts_the_note_gets_and_why_one_is_not_used() {

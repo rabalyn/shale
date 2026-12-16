@@ -10,7 +10,7 @@ use crate::connect::stream::{Kind, Stream, StreamAccount, StreamLogin};
 use crate::connect::stream_tests::smtp_account;
 use crate::connect::{ConnectAccount, Credentials, Grant};
 use crate::extension::host::{Config, Host};
-use crate::http_curl::tests::{has_curl, mock_http};
+use crate::http_curl::tests::{has_curl, mock_http, mock_http_with};
 use crate::mail::smtp_fake_tests::FakeSmtp;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
@@ -205,6 +205,72 @@ fn ext_062_http_request_refuses_a_login_header_an_unknown_account_and_a_server_o
     // a server the grant does not name
     let (code, why) = error_of(&call(&host, methods::HTTP_REQUEST, get("work", "https://evil.example/", json!([]))));
     assert!(code == INTERNAL_ERROR && why.contains("may not connect"), "{code} {why}");
+}
+
+/// The headers of the answer `ok` of `http/request`, as (name, value) pairs.
+fn answer_headers(ok: &Value) -> Vec<(String, String)> {
+    ok["headers"].as_array().map(|a| a.iter().map(|h| (h["name"].as_str().unwrap().to_string(), h["value"].as_str().unwrap().to_string())).collect()).unwrap_or_default()
+}
+
+// spec: EXT-305
+#[test]
+fn ext_305_the_link_header_of_an_answer_reaches_the_add_on_and_other_x_headers_do_not() {
+    if !has_curl() {
+        return;
+    }
+    let (base, _server) = mock_http_with(1, |_, _, _, _| (200, "Link: <https://forge.example/r?page=2>; rel=\"next\"\r\nX-Internal: 1\r\n".into(), "[]".into()));
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::token("tok-secret")));
+    let host = host_with(Some(net));
+    let answer = call(&host, methods::HTTP_REQUEST, json!({"account": "work", "method": "GET", "url": format!("{base}/r")}));
+    let headers = answer_headers(&answer["ok"]);
+    assert!(headers.contains(&("Link".to_string(), "<https://forge.example/r?page=2>; rel=\"next\"".to_string())), "{answer}");
+    assert!(!headers.iter().any(|(n, _)| n.eq_ignore_ascii_case("x-internal")), "an X header not named by the account stays out: {answer}");
+}
+
+// spec: FRG-113
+#[test]
+fn frg_113_the_rate_limit_counters_of_an_answer_reach_the_add_on_and_other_x_headers_do_not() {
+    if !has_curl() {
+        return;
+    }
+    let (base, _server) = mock_http_with(1, |_, _, _, _| (200, "X-RateLimit-Remaining: 4999\r\nX-Ratelimit-Reset: 1797270731\r\nX-Ratelimiter: 1\r\nX-Internal: 1\r\n".into(), "[]".into()));
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::token("tok-secret")));
+    let host = host_with(Some(net));
+    let answer = call(&host, methods::HTTP_REQUEST, json!({"account": "work", "method": "GET", "url": format!("{base}/r")}));
+    let headers: Vec<(String, String)> = answer_headers(&answer["ok"]).into_iter().map(|(n, v)| (n.to_ascii_lowercase(), v)).collect();
+    assert!(headers.contains(&("x-ratelimit-remaining".to_string(), "4999".to_string())) && headers.contains(&("x-ratelimit-reset".to_string(), "1797270731".to_string())), "{answer}");
+    assert!(!headers.iter().any(|(n, _)| n == "x-internal" || n == "x-ratelimiter"), "no other X header: {answer}");
+}
+
+// spec: EXT-306, EXT-307
+#[test]
+fn ext_306_a_conditional_request_gets_a_typed_304_with_its_etag_and_no_body_and_no_error() {
+    if !has_curl() {
+        return;
+    }
+    let (base, _server) = mock_http_with(2, |_, path, headers, _| {
+        let low = headers.to_ascii_lowercase();
+        if path == "/same" {
+            assert!(low.contains("if-none-match: \"v1\"") && low.contains("if-modified-since: wed, 21 oct 2015 07:28:00 gmt"), "{headers}");
+            return (304, "ETag: \"v1\"\r\n".into(), String::new());
+        }
+        (200, "ETag: \"v2\"\r\n".into(), "[1]".into())
+    });
+    let net = Arc::new(NetService::new());
+    net.add_account("work", http_account(&base, Credentials::token("tok-secret")));
+    let host = host_with(Some(net));
+    let conditional = json!([{"name": "If-None-Match", "value": "\"v1\""}, {"name": "If-Modified-Since", "value": "Wed, 21 Oct 2015 07:28:00 GMT"}]);
+    let answer = call(&host, methods::HTTP_REQUEST, json!({"account": "work", "method": "GET", "url": format!("{base}/same"), "headers": conditional}));
+    assert!(answer["error"].is_null(), "a 304 is an answer, not an error: {answer}");
+    assert_eq!(answer["ok"]["status"], 304, "{answer}");
+    assert_eq!(answer["ok"]["body_base64"].as_str().unwrap_or(""), "", "{answer}");
+    assert!(answer_headers(&answer["ok"]).contains(&("ETag".to_string(), "\"v1\"".to_string())), "{answer}");
+    // EXT-307: the ETag of a 200 reaches the add-on too, to send back next time
+    let answer = call(&host, methods::HTTP_REQUEST, json!({"account": "work", "method": "GET", "url": format!("{base}/new")}));
+    assert_eq!(answer["ok"]["status"], 200, "{answer}");
+    assert!(answer_headers(&answer["ok"]).contains(&("ETag".to_string(), "\"v2\"".to_string())), "{answer}");
 }
 
 // spec: EXT-062

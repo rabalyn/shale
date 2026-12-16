@@ -239,6 +239,11 @@ fn decode(segment: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// `s` as the text of an XML element, as the server writes it (a file name may hold `&` and `<`).
+fn xml_text(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
 /// Where `needle` first is in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
@@ -290,7 +295,7 @@ impl FakeXwiki {
     }
 
     fn page_xml(p: &FakePage, with_files: bool) -> String {
-        let files: String = p.attachments.iter().map(|(n, a)| format!("<attachment><name>{n}</name><version>1.{}</version></attachment>", a.minor)).collect();
+        let files: String = p.attachments.iter().map(|(n, a)| format!("<attachment><name>{}</name><version>1.{}</version></attachment>", xml_text(n), a.minor)).collect();
         let files = if with_files { format!("<attachments>{files}</attachments>") } else { String::new() };
         let content = p.content.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
         let title = p.title.replace('&', "&amp;").replace('<', "&lt;");
@@ -572,7 +577,7 @@ impl FakeXwiki {
                 Some(p) => {
                     // a hidden page lists none (#1413)
                     let shown = p.attachments.iter().filter(|_| !p.hidden);
-                    let list: String = shown.map(|(n, a)| format!("<attachment><name>{n}</name><version>1.{}</version></attachment>", a.minor)).collect();
+                    let list: String = shown.map(|(n, a)| format!("<attachment><name>{}</name><version>1.{}</version></attachment>", xml_text(n), a.minor)).collect();
                     response(200, headers, &format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"))
                 }
             },
@@ -581,7 +586,7 @@ impl FakeXwiki {
                 (Some(status), _) => response(status, vec![], ""),
                 (None, None) => response(404, vec![], ""),
                 (None, Some(file)) => {
-                    let list: String = (1..=file.minor).rev().filter(|m| !file.skipped.contains(m)).map(|m| format!("<attachment><name>{name}</name><version>1.{m}</version></attachment>")).collect();
+                    let list: String = (1..=file.minor).rev().filter(|m| !file.skipped.contains(m)).map(|m| format!("<attachment><name>{}</name><version>1.{m}</version></attachment>", xml_text(name))).collect();
                     response(200, headers, &format!("<attachments xmlns=\"http://www.xwiki.org\">{list}</attachments>"))
                 }
             },

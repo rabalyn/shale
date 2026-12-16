@@ -10,14 +10,12 @@ use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{VaultState, VaultStateValue};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The per-vault state of one add-on.
 pub struct StateService {
     root: PathBuf,
     id: String,
-    /// One read-change-write at a time: two requests of the add-on never lose each other's value.
-    gate: Mutex<()>,
     /// Set when a value was written, so the window reads the vault's settings again (it holds a copy that would otherwise write the
     /// old values back with its own next change).
     changed: Option<Arc<AtomicBool>>,
@@ -28,12 +26,12 @@ const KEY: &str = "addons";
 
 impl StateService {
     pub fn new(root: &std::path::Path, id: &str) -> Arc<StateService> {
-        Arc::new(StateService { root: root.to_path_buf(), id: id.to_string(), gate: Mutex::new(()), changed: None })
+        Arc::new(StateService { root: root.to_path_buf(), id: id.to_string(), changed: None })
     }
 
     /// [`StateService::new`] that sets `changed` whenever it wrote a value.
     pub fn with_flag(root: &std::path::Path, id: &str, changed: Arc<AtomicBool>) -> Arc<StateService> {
-        Arc::new(StateService { root: root.to_path_buf(), id: id.to_string(), gate: Mutex::new(()), changed: Some(changed) })
+        Arc::new(StateService { root: root.to_path_buf(), id: id.to_string(), changed: Some(changed) })
     }
 
     /// The function a [`Dispatch`](super::Dispatch) routes `vault/state` to.
@@ -45,7 +43,9 @@ impl StateService {
     pub fn handle(&self, params: &Value) -> Result<VaultStateValue, RpcError> {
         let op: VaultState = serde_json::from_value(params.clone()).map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
         op.validate().map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
-        let _one = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+        // one read-change-write at a time, shared with the window's save of the settings (CFG-094): neither loses the other's change
+        // (this holds the gate only, not the vault's tree lock: the lock for add-on writes is another lane's work)
+        let gate = crate::vault_state::settings_gate();
         let (mut data, _problems) = VaultData::load(&self.root);
         match op {
             VaultState::Get { key } => {
@@ -59,7 +59,7 @@ impl StateService {
                 let all = data.settings.other.entry(KEY.to_string()).or_insert_with(|| Value::Object(Map::new()));
                 let mine = all.as_object_mut().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "addons in the vault's settings is not a table"))?.entry(self.id.clone()).or_insert_with(|| Value::Object(Map::new()));
                 mine.as_object_mut().ok_or_else(|| RpcError::new(INTERNAL_ERROR, "the settings of this add-on are not a table"))?.insert(key, value);
-                data.save().map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
+                data.save_settings_with(&gate).map_err(|e| RpcError::new(INTERNAL_ERROR, e))?;
                 if let Some(flag) = &self.changed {
                     flag.store(true, Ordering::SeqCst);
                 }
@@ -180,5 +180,19 @@ mod tests {
         // an add-on that wants a value per family puts the family into the key
         s.handle(&json!({"op": "set", "key": "contact-synced", "value": "2026-12-01"})).unwrap();
         assert_eq!(s.handle(&json!({"op": "get", "key": "contact-synced"})).unwrap().value, Some(json!("2026-12-01")));
+    }
+
+    // spec: EXT-103, CFG-094
+    #[test]
+    fn cfg_094_a_value_of_an_add_on_and_a_setting_changed_in_the_window_are_both_kept() {
+        let (s, d) = service("window-merge");
+        let (mut window, _) = VaultData::load(&d);
+        s.handle(&json!({"op": "set", "key": "k", "value": 1})).unwrap();
+        // the window holds a copy from before the add-on's write and changes another setting
+        window.settings.bibliography = "mine.bib".into();
+        window.save_settings().unwrap();
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(VaultData::settings_path(&d)).unwrap()).unwrap();
+        assert_eq!((&on_disk["addons"]["zammad"]["k"], &on_disk["bibliography"]), (&json!(1), &json!("mine.bib")));
+        assert_eq!(window.settings.other["addons"]["zammad"]["k"], json!(1), "the window took the add-on's value over");
     }
 }
