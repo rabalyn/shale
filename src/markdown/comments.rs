@@ -194,22 +194,12 @@ fn hold(ranges: &mut Vec<Range<usize>>, from: usize, to: usize) {
 /// The 1-based line and the opener (`<!--` or `%%`) of the first comment of `text` that is never closed, by the rules of [`find`] (the front matter,
 /// fenced code, code spans, Shale's own markers and Excalidraw files included): an opener that no closer follows is text (#1461), and so is a
 /// lone `%%` that [`strip`] holds back as a comment (the doubtful shapes of the same line and of the block form). `None` when every comment is closed.
-// (`cfg(test)` until the XWiki export, #1460, calls it: that change takes the attribute off. Without a caller in the program it would be dead code.)
-#[cfg(test)]
 pub fn unclosed(text: &str) -> Option<(usize, &'static str)> {
     scan(text, Of::Export).doubts.iter().find_map(|d| match d.kind {
         DoubtKind::Unclosed(opener) => Some((d.line, opener)),
         DoubtKind::Held | DoubtKind::HeldBlock => Some((d.line, "%%")),
         DoubtKind::Nested => None,
     })
-}
-
-/// The 1-based line of the first closed HTML comment of `text` that holds another `<!--` (not one of Shale's own markers), or `None`. It ends at
-/// the first `-->` as in CommonMark, so what it holds is left out of an export up to there, which may be more than the writer meant (#1461).
-// (`cfg(test)` until the XWiki export, #1460, calls it: that change takes the attribute off.)
-#[cfg(test)]
-pub fn nested(text: &str) -> Option<usize> {
-    scan(text, Of::Export).doubts.iter().find(|d| d.kind == DoubtKind::Nested).map(|d| d.line)
 }
 
 /// The sentences an export says of the comments of the note `name` (EDIT-154, #1461), one for each doubtful place, in the order of the lines, with the line
