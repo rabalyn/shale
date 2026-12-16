@@ -1,4 +1,4 @@
-"""The tests of the last workloads of the memory harness (#1448, DEV-215 to DEV-220): the forge list, joint runs, the memory cap, the cores, the graphics card, the kernel's peaks.
+"""The tests of the last workloads of the memory harness (#1448, DEV-214 to DEV-219): the forge list, joint runs, the memory cap, the cores, the graphics card, the kernel's peaks.
 
 Fakes only (no Shale, no container, no display, no clock): a fake `podman`, a folder of files for /proc and /sys, and stand-in functions for what starts a program.
 """
