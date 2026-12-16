@@ -2628,6 +2628,11 @@ impl MailView {
     }
 
     fn compose_queue(&mut self, cfg: &Config) {
+        // the job below may wait for a passphrase for as long as the person likes, and no autosave runs meanwhile: what is not on disk yet is
+        // saved first (MAIL-130, #1458). A save that fails does not stop the mail, the outbox writes its own copy
+        if self.compose.as_ref().is_some_and(|c| (c.draft.sign || c.draft.encrypt) && c.unsaved()) {
+            self.compose_save();
+        }
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return };
         let Some(a) = cfg.mail_accounts.iter().find(|a| a.id == c.draft.account) else { return };
         c.ask = None;

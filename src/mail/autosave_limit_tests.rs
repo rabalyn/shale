@@ -217,6 +217,27 @@ fn nothing_is_saved_while_a_question_is_open_or_a_send_has_begun_and_the_change_
 
 // spec: MAIL-130
 #[test]
+fn what_is_unsaved_is_saved_before_a_send_waits_for_gnupg() {
+    let _held = HeldClock::new();
+    let (mut v, mut cfg, ob, _root) = view("limit-crypt-send");
+    cfg.mail_accounts[0].pgp_key = "0123456789ABCDEF0123456789ABCDEF01234567".into();
+    {
+        let c = v.compose.as_mut().unwrap();
+        c.draft.subject = "Hello".into();
+        c.draft.body = "typed just before Send".into();
+        c.draft.sign = true;
+        c.touch();
+    }
+    assert_eq!(ob.draft_saves(), 0);
+    v.apply_compose_out(&cfg, ComposeOut { send: true, ..Default::default() });
+    // the answer of the job is taken in by a later tick, so the send is still going on here, however fast the job was
+    assert!(v.compose.as_ref().unwrap().crypting.is_some(), "{:?}", v.compose.as_ref().unwrap().error);
+    assert_eq!(ob.draft_saves(), 1, "a passphrase dialog may stay open for long: the text is on disk before it");
+    assert_eq!(on_disk(&ob, "a", &v).body, "typed just before Send");
+}
+
+// spec: MAIL-130
+#[test]
 fn a_draft_that_was_discarded_or_sent_is_not_saved_again() {
     let _held = HeldClock::new();
     let limit = limit_secs();
