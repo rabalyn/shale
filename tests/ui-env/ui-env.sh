@@ -22,6 +22,8 @@
 #       --label KEY=VALUE        a label of the container (the memory harness finds its own containers by it); repeatable
 #       --stack-project S=PROJECT  attach the copy of stack S that has this compose project (`shale-<S>-mem-<name>`, DEV-208); default: the stack's own project
 #       --stack-dir S=DIR        matrix and feeds: the folder of that copy, whose `certs/` hold the CA (DEV-208); default: the stack's own folder
+#       --memory SIZE            cap the container's memory at SIZE (a number and m or g: 4g, 8192m) with the same amount of memory plus swap, so there is no swap; only with a
+#                                `shale-ui-run-mem-` name (the memory harness, DEV-215); the tmpfs of /tmp (512 MB) and the X server count against it
 #       --shale FILE             the binary (default: $SHALE, else target/release/shale, else target/debug/shale)
 #       --no-display             run the command as it is, without the virtual X display (the self-check uses it)
 #   ui-env.sh check                 prove the fence and the fresh profile in a throw-away container
@@ -47,12 +49,13 @@ PROFILE_MARKER=".shale-ui-env-profile"
 profile_dir="" # --profile: a folder on disk for /profile (run_container)
 run_name="shale-ui-run-$$" # --name (DEV-208)
 labels=()                  # --label
+memory_cap=""              # --memory (DEV-215)
 declare -A proj_override dir_override # --stack-project, --stack-dir (DEV-208)
 # the stacks `stack_info` knows (DEV-085, DEV-173)
 STACKS="mail caldav forgejo paperless zammad xwiki matrix feeds"
 
 die() { echo "ui-env: $*" >&2; exit 1; }
-usage() { sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # the base image for the CPU of the host: the Containerfile pins one per CPU by digest
 base_arg() {
@@ -255,6 +258,9 @@ run_container() {
     if [ -n "$profile_dir" ]; then profile_args=(-v "$profile_dir:/profile:rw"); fi
     local label_args=() l
     for l in "${labels[@]}"; do label_args+=(--label "$l"); done
+    # the memory cap (DEV-215): the same amount of memory + swap is no swap at all
+    local memory_args=()
+    if [ -n "$memory_cap" ]; then memory_args=(--memory "$memory_cap" --memory-swap "$memory_cap"); fi
     # shellcheck disable=SC2054 # the commas are in the mount options
     local args=(run --rm --pull=never
         --name "$run_name"
@@ -262,7 +268,7 @@ run_container() {
         --read-only --cap-drop=all --security-opt no-new-privileges --security-opt label=disable --pids-limit 1024
         --userns=keep-id
         --tmpfs /tmp:rw,mode=1777,size=512m
-        "${profile_args[@]}" "${label_args[@]}"
+        "${profile_args[@]}" "${label_args[@]}" "${memory_args[@]}"
         --hostname shale-ui
         -v "$shale:/usr/local/bin/shale:ro"
         -e HOME=/profile/home -e XDG_CONFIG_HOME=/profile/config -e XDG_DATA_HOME=/profile/data
@@ -321,6 +327,12 @@ use_label() {
     labels+=("$1")
 }
 
+# --memory SIZE (DEV-215): a plain size only (a number, then m or g: 4g, 8192m), and only for the memory harness's own containers
+use_memory() {
+    [[ $1 =~ ^[1-9][0-9]{0,6}[mg]$ ]] || die "run: --memory $1 is not a plain size (a number and m or g: 4g, 8192m)"
+    memory_cap=$1
+}
+
 use_stack_project() {
     local stack=${1%%=*} project=${1#*=}
     stack_info_default "$stack" > /dev/null || die "run: --stack-project: unknown stack '$stack' (known: $STACKS)"
@@ -360,6 +372,7 @@ do_run() {
             --secrets) secrets=${2:?--secrets needs a file}; shift 2 ;;
             --name) use_name "${2:?--name needs a name}"; shift 2 ;;
             --label) use_label "${2:?--label needs KEY=VALUE}"; shift 2 ;;
+            --memory) use_memory "${2:?--memory needs a size}"; shift 2 ;;
             --stack-project) use_stack_project "${2:?--stack-project needs STACK=PROJECT}"; shift 2 ;;
             --stack-dir) use_stack_dir "${2:?--stack-dir needs STACK=DIR}"; shift 2 ;;
             --shale) shale=${2:?--shale needs a file}; shift 2 ;;
@@ -369,6 +382,7 @@ do_run() {
         esac
     done
     [ $# -gt 0 ] || die "run: nothing to run; give the arguments of shale after --"
+    case $run_name in shale-ui-run-mem-*) ;; *) [ -z "$memory_cap" ] || die "run: --memory is for the memory harness's containers only (--name shale-ui-run-mem-…)" ;; esac
     # a --mount source is the part before the first colon
     local m i=0
     while [ $i -lt ${#mounts[@]} ]; do

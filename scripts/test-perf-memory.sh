@@ -62,6 +62,14 @@ ui --name shale-ui-run-1 > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q 'mus
 ui --label 'a b=c' > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "a label with a space is refused"
 ui --stack-dir mail=/x > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "--stack-dir is for matrix and feeds only"
 ui --stack-dir matrix=relative/dir > /dev/null 2> /dev/null; [ $? -ne 0 ]; ok $? "--stack-dir must be an absolute folder"
+# --memory of ui-env.sh (DEV-215): a cap with the same amount of memory plus swap, plain sizes only, the harness's own names only
+ui --name shale-ui-run-mem-ab12 --memory 4g > "$TMP/o.txt" 2> /dev/null; ok $? "--memory is accepted with a name of the harness"
+grep -qx -- '--memory' "$TMP/o.txt" && grep -qx -- '--memory-swap' "$TMP/o.txt" && [ "$(grep -cx -- '4g' "$TMP/o.txt")" -eq 2 ]; ok $? "the memory and the memory plus swap are the same size (no swap)"
+ui > "$TMP/o.txt" 2> /dev/null; ! grep -q -- '--memory' "$TMP/o.txt"; ok $? "without --memory the command has no memory argument"
+bad=0
+for v in 4 4gb 0g -4g 4.5g '4g;ls' '$(id)' g 99999999m; do ui --name shale-ui-run-mem-ab12 --memory "$v" > /dev/null 2> "$TMP/err"; { [ $? -ne 0 ] && grep -q 'not a plain size' "$TMP/err"; } || bad=1; done
+ok $bad "a size that is not a number and m or g is refused"
+ui --memory 4g > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -q "is for the memory harness's containers only" "$TMP/err"; ok $? "a name that is not ours may not cap the memory"
 bash "$UI" image-tag 2> /dev/null | grep -q '^localhost/shale-ui-env:[0-9a-f]\{12\}$'; ok $? "image-tag prints the tag and builds nothing"
 
 # the XWiki stack's copy (DEV-213): the refusals happen before anything is started
