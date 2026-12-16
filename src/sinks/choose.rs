@@ -10,8 +10,8 @@ use crate::publish_rules::{choice, files, rules};
 use crate::vault::{rel_to_string, FileKind, Vault};
 use crate::vault_state::{PublishSettings, VaultSettings};
 use shale_source_protocol::{EntryKind, SinkChoose, SinkDecl, SinkEntry, SinkRead};
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// What the host draws for a fenced block: the format (`svg` or `png`) and the bytes, or none when it cannot (the helper then writes the source).
 pub type Render<'a> = &'a dyn Fn(&str, &str) -> Option<(&'static str, Vec<u8>)>;
@@ -150,17 +150,50 @@ pub struct Docs<'a> {
     pub render_version: &'a str,
 }
 
-/// The keys of the files that the notes `chosen` show and that may leave the vault (a link or an embed inside a comment is none: the vault's links skip comments).
-fn files_shown(vault: &Vault, chosen: &[std::path::PathBuf]) -> HashSet<String> {
-    let mut out = HashSet::new();
+/// The files each of the notes `chosen` shows, as targets: those of the text a sink may read, not of the raw note (EXT-159). A link or an embed that the gate takes out (in a
+/// comment, behind a backtick that hid the comment, in a version of the person's, in a marker-like comment) shows nothing, and a note the gate refuses shows nothing. A text the gate
+/// leaves as it is has the targets the index holds; any other is read for links the way the index does it. Only the targets are kept, never the gated texts.
+fn shown_by(vault: &Vault, chosen: &[PathBuf], blocks: bool) -> HashMap<PathBuf, Vec<PathBuf>> {
+    let mut out = HashMap::new();
     for rel in chosen {
-        for t in vault.notes.get(rel).map(|n| n.resolved.iter().flatten()).into_iter().flatten() {
-            if vault.file(t).map(|f| f.kind) == Some(FileKind::Other) && files::file_allowed(t) && files::active_content(&vault.abs(t)).is_none() {
-                out.insert(rel_to_string(t));
-            }
-        }
+        let Some(note) = vault.notes.get(rel) else { continue };
+        let gated = if blocks { super::stripped::gate(&note.text) } else { super::stripped::gate_file(&note.text) };
+        let targets = match gated {
+            Err(_) => Vec::new(),
+            Ok(g) if g.text == note.text => note.resolved.iter().flatten().cloned().collect(),
+            Ok(g) => vault.targets_of_text(rel, &g.text),
+        };
+        out.insert(rel.clone(), targets);
     }
     out
+}
+
+/// The keys of the files that `shown` says the notes show and that may leave the vault.
+fn files_shown(vault: &Vault, shown: &HashMap<PathBuf, Vec<PathBuf>>) -> HashSet<String> {
+    let allowed = |t: &&PathBuf| vault.file(t).map(|f| f.kind) == Some(FileKind::Other) && files::file_allowed(t) && files::active_content(&vault.abs(t)).is_none();
+    shown.values().flatten().filter(allowed).map(|t| rel_to_string(t)).collect()
+}
+
+/// The `file` entries of the targets one note shows: each file once over the whole plan (`seen`), a file the publishing rules or its content forbid is a warning.
+fn file_entries(vault: &Vault, targets: &[PathBuf], (seen, cache): (&mut HashSet<PathBuf>, &mut HashCache), (items, warnings): (&mut Vec<PlanEntry>, &mut Vec<String>)) {
+    for target in targets {
+        if seen.contains(target) || vault.file(target).map(|f| f.kind) != Some(FileKind::Other) || !files::file_allowed(target) {
+            continue;
+        }
+        seen.insert(target.clone());
+        let abs = vault.abs(target);
+        if let Some(why) = files::active_content(&abs) {
+            warnings.push(format!("{} is not sent: {why}", rel_to_string(target)));
+            continue;
+        }
+        match cache.hash(&abs) {
+            Ok((size, sha256)) => {
+                let title = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                items.push(PlanEntry { entry: SinkEntry { key: rel_to_string(target), kind: EntryKind::File, size, sha256, title, block: None, source_sha256: None, format: None }, content: Content::File(abs) });
+            }
+            Err(why) => warnings.push(format!("{} is not sent: {why}", rel_to_string(target))),
+        }
+    }
 }
 
 /// Works out the plan of sink `decl` for `vault` with its settings. Reads the vault and its files, never writes (SITE-059). `render` draws the
@@ -194,10 +227,11 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
     let (make_doc, render_version) = (docs.make.filter(|_| blocks_form), docs.render_version);
     // a tree may name only what is in the plan: the keys of the chosen notes and of the files they show that may leave the vault
     let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
-    let files_all = if make_doc.is_some() && file_kind { files_shown(vault, &chosen.chosen) } else { HashSet::new() };
+    let shown = if file_kind { shown_by(vault, &chosen.chosen, make_doc.is_some()) } else { HashMap::new() };
+    let files_all = if make_doc.is_some() { files_shown(vault, &shown) } else { HashSet::new() };
     let mut items: Vec<PlanEntry> = Vec::new();
     let mut refused: Vec<LeftOut> = Vec::new();
-    let mut files_seen: HashSet<&Path> = HashSet::new();
+    let mut files_seen: HashSet<PathBuf> = HashSet::new();
     for rel in &chosen.chosen {
         let key = rel_to_string(rel);
         let Some(note) = vault.notes.get(rel) else { continue };
@@ -238,25 +272,8 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
             }
             items.extend(renders);
         }
-        if file_kind {
-            for target in note.resolved.iter().flatten() {
-                if files_seen.contains(target.as_path()) || vault.file(target).map(|f| f.kind) != Some(FileKind::Other) || !files::file_allowed(target) {
-                    continue;
-                }
-                files_seen.insert(target.as_path());
-                let abs = vault.abs(target);
-                if let Some(why) = files::active_content(&abs) {
-                    built.warnings.push(format!("{} is not sent: {why}", rel_to_string(target)));
-                    continue;
-                }
-                match cache.hash(&abs) {
-                    Ok((size, sha256)) => {
-                        let title = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                        items.push(PlanEntry { entry: SinkEntry { key: rel_to_string(target), kind: EntryKind::File, size, sha256, title, block: None, source_sha256: None, format: None }, content: Content::File(abs) });
-                    }
-                    Err(why) => built.warnings.push(format!("{} is not sent: {why}", rel_to_string(target))),
-                }
-            }
+        if let Some(targets) = shown.get(rel) {
+            file_entries(vault, targets, (&mut files_seen, &mut *cache), (&mut items, &mut built.warnings));
         }
     }
     built.plan = Plan::build(items, &decl.limits)?;
@@ -267,12 +284,8 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         (built.plan.outside, built.plan.outside_truncated) = outside::of(&ctx, homes, property, cache, &mut built.warnings);
     }
     // the files each chosen note shows, for a push of only some notes (EXT-151)
-    if file_kind {
-        for rel in &chosen.chosen {
-            for target in vault.notes.get(rel).map(|n| n.resolved.iter().flatten()).into_iter().flatten() {
-                built.plan.show(&rel_to_string(rel), &rel_to_string(target));
-            }
-        }
+    for (rel, targets) in &shown {
+        targets.iter().for_each(|target| built.plan.show(&rel_to_string(rel), &rel_to_string(target)));
     }
     Ok(built)
 }

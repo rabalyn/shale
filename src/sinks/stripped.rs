@@ -23,7 +23,7 @@ fn free_mark(text: &str) -> Option<char> {
 
 /// `text` as the scan of the comments is to read it for a sink (#1460): the scan leaves Shale's own markers (`<!-- shale… -->`, `<!-- dataflow:… -->`) as text, but a sink
 /// has no use for any HTML comment except a thesis marker (a line that, trimmed, is exactly one of the five of `pdf::blocks::Marker`, see `export_prep::is_thesis_marker`, which the tree builder drops with its
-/// warning). So `mark`, a character that is not white space and not in `text`, is put right after every `<!--` whose text starts with `shale` or `dataflow:` (blanks
+/// warning). So `mark`, a character that is not white space and not in `text`, is put right after every `<!--` whose text starts with `shale`, `/shale` or `dataflow:` (blanks
 /// skipped, case ignored) unless its line is such a marker: the scan then sees an ordinary comment, and [`unmarked`] takes the marks away again where they are left (in
 /// code). Byte offsets shift, line numbers do not. One scan with today's rules and the stricter one of #1461 reads this text alike.
 fn marked(text: &str, mark: char) -> String {
@@ -37,7 +37,9 @@ fn marked(text: &str, mark: char) -> String {
         while let Some(at) = rest.find("<!--") {
             let (head, tail) = rest.split_at(at + 4);
             out.push_str(head);
-            let inner = tail.trim_start().to_ascii_lowercase();
+            // (`<!-- /shale: mine -->`, the closing marker of a version, is read as a marker by the scan of #1461)
+            let low = tail.trim_start().to_ascii_lowercase();
+            let inner = low.strip_prefix('/').map_or(low.as_str(), str::trim_start);
             if inner.starts_with("shale") || inner.starts_with("dataflow:") {
                 out.push(mark);
             }

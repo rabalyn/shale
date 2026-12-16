@@ -625,3 +625,45 @@ fn ext_159_the_hash_outside_the_homes_is_of_the_text_the_strict_gate_passes_and_
         assert!(built.warnings.iter().any(|w| w.starts_with(key) && w.contains("not listed") && !w.contains("SECRET")), "{key}: {:?}", built.warnings);
     }
 }
+
+// spec: EXT-159, XWIKI-190
+#[test]
+fn ext_159_a_file_shown_only_where_the_gate_took_the_link_out_is_not_in_the_plan_the_tree_or_the_files_of_a_note() {
+    let dir = TestDir::new("sinks-comments-files");
+    let vault = vault_of(
+        &dir,
+        &[
+            ("A.md", "# A\n\nKEEP <!-- shale: ![[H1.png]] -->\n"),
+            ("B.md", "# B\n\nKEEP\n\n<!-- shale: mine -->\n![[H2.png]]\n<!-- /shale: mine -->\n"),
+            ("C.md", "# C\n\n%% ` %% x %%![[H3.png]]%% `y`\n\nKEEP\n"),
+            ("D.md", "# D\n\n![[H4.png]] %% never closed\n"),
+            ("E.md", "# E\n\n![[S.png]]\n"),
+            ("F.md", "# F\n\nKEEP <!-- shale: ![[S.png]] -->\n"),
+            ("H1.png", "one"),
+            ("H2.png", "two"),
+            ("H3.png", "three"),
+            ("H4.png", "four"),
+            ("S.png", "shared"),
+        ],
+    );
+    let sink = rules(|r| r.all_notes = true);
+    let docs = || Docs { make: Some(&crate::sink_doc::make_json), render_version: "" };
+    for (form, docs) in [("markdown", Docs::default()), ("blocks", docs())] {
+        let built = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({"note_form": form})), &no_render, docs, &mut HashCache::default()).unwrap();
+        let held = plan_bytes(&built);
+        let files: Vec<&str> = held.iter().filter(|h| h.1 == EntryKind::File).map(|h| h.0.as_str()).collect();
+        assert_eq!(files, ["S.png"], "{form}: only the file that a visible link shows");
+        for (key, _, _, bytes) in held.iter().filter(|h| h.1 == EntryKind::Note) {
+            let text = String::from_utf8_lossy(bytes);
+            assert!(!text.contains("H1.png") && !text.contains("H2.png") && !text.contains("H3.png") && !text.contains("H4.png"), "{form}: {key}: {text}");
+            assert!(key != "F.md" || !text.contains("S.png"), "{form}: F does not show it: {text}");
+        }
+        // a push of only one note serves the files that note shows
+        assert!(built.plan.open_only(&["E.md".to_string()]).contains("S.png"), "{form}");
+        for note in ["A.md", "B.md", "C.md", "D.md", "F.md"] {
+            let allowed = built.plan.open_only(&[note.to_string()]);
+            assert!(allowed.len() == 1 && !allowed.iter().any(|k| k.ends_with(".png")), "{form}: {note}: {allowed:?}");
+        }
+        assert!(built.plan.left_out.iter().any(|l| l.key == "D.md"), "{form}: the refused note is left out");
+    }
+}

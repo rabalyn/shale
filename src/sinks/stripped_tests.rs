@@ -63,7 +63,7 @@ fn ext_159_the_check_line_does_not_close_a_comment_that_the_note_leaves_open() {
 }
 
 /// The words after `<!--` that look like Shale's own markers.
-const OWN: [&str; 8] = ["shale is too slow, ask Tom", "shale: x", "Shale x", "/shale x", "dataflow:x", "shale-table cols=1", "shale", "dataflow:begin"];
+const OWN: [&str; 11] = ["shale is too slow, ask Tom", "shale: x", "Shale x", "/shale x", "dataflow:x", "shale-table cols=1", "shale", "dataflow:begin", "shale: mine", "/shale: mine", "/ Shale: mine"];
 
 // spec: EXT-159
 #[test]
@@ -81,6 +81,8 @@ fn ext_159_an_html_comment_that_looks_like_a_marker_of_shale_is_a_comment_here_c
         assert_no_secret(&closed);
         assert_no_secret(&format!("a <!-- {w} SECRET"));
     }
+    // the markers of a version, inside a line of text, are no markers: they go (the scan of #1461 reads `<!-- /shale: mine -->` as one)
+    assert_eq!(gate("x <!-- shale: mine --> y <!-- /shale: mine --> z\n").unwrap().text, "x  y  z\n");
     // a table's size line goes as well, and the table is the same table
     let table = "<!-- shale-table cols=1 SECRET -->\n| a |\n|---|\n| 1 |\n";
     assert_eq!(gate(table).unwrap().text, "\n| a |\n|---|\n| 1 |\n");
@@ -206,8 +208,10 @@ fn ext_159_notes_put_together_from_pieces_are_refused_or_leave_no_secret_in_any_
     let (mut refused, mut passed) = (0, 0);
     let total = sequences().len();
     for seq in sequences() {
-        // a cut check line is the end of a note: anywhere else it is a line of a note that was cut in two
-        if seq.iter().take(seq.len() - 1).any(|i| PIECES[*i] == CUT) {
+        // a cut check line is the end of a note: anywhere else it is a line of a note that was cut in two. Two pieces with an open `%%` (or one together with the
+        // backtick piece) are not looked at: the second `%%` closes the first, which is one comment, and what lies between the two is then visible text (its SECRET stays, rightly)
+        let times = |piece: usize| seq.iter().filter(|i| **i == piece).count();
+        if seq.iter().take(seq.len() - 1).any(|i| PIECES[*i] == CUT) || times(2) > 1 || (times(2) > 0 && times(13) > 0) {
             continue;
         }
         let note = seq.iter().map(|i| PIECES[*i]).collect::<Vec<_>>().join("\n");
