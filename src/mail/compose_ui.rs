@@ -21,6 +21,32 @@ use std::time::Instant;
 /// How long after the last keystroke the draft is saved (MAIL-130).
 pub const AUTOSAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// How many files of the vault the attach pickers list and search (MAIL-127, #1527). The picker filters the whole list again in
+/// every frame and `ensure_mail_vault` makes it again whenever the vault changes, so both would grow with the vault in the window's
+/// thread; a vault with more files says so in the picker instead (`VaultInfo::cut`).
+pub const VAULT_LIST_MAX: usize = 50_000;
+
+/// The first `max` of `files`, and whether there were more than that (`VaultInfo::cut`, #1527).
+pub fn listed(files: impl IntoIterator<Item = (String, bool)>, max: usize) -> (Vec<(String, bool)>, bool) {
+    let mut list: Vec<(String, bool)> = files.into_iter().take(max + 1).collect();
+    let cut = list.len() > max;
+    list.truncate(max);
+    (list, cut)
+}
+
+/// The line of the pickers for a vault with more files than they list: the number is `VAULT_LIST_MAX`, with a comma between the thousands.
+fn cut_note() -> String {
+    let digits = VAULT_LIST_MAX.to_string();
+    let mut number = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            number.push(',');
+        }
+        number.push(c);
+    }
+    format!("Only the first {number} files of this vault are searched. Any other file can be attached with a drag from the file list.")
+}
+
 /// What the mail view knows of the open vault, for attachments and for completing addresses.
 #[derive(Clone, Debug, Default)]
 pub struct VaultInfo {
@@ -31,6 +57,8 @@ pub struct VaultInfo {
     pub books: Vec<String>,
     /// Vault paths and whether the file is a note.
     pub files: Vec<(String, bool)>,
+    /// The vault has more files than `files` holds (`VAULT_LIST_MAX`): the pickers say that only the first ones are searched.
+    pub cut: bool,
     /// Name and e-mail address of the people notes.
     pub people: Vec<(String, String)>,
 }
@@ -835,6 +863,9 @@ impl MailView {
                 if hits.is_empty() {
                     ui.label(muted("Nothing matches."));
                 }
+                if v.cut {
+                    ui.label(muted(cut_note()));
+                }
                 if ui.button("Cancel").clicked() {
                     close = true;
                 }
@@ -1186,6 +1217,28 @@ pub fn attention(items: &[Item], account: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // spec: MAIL-127, #1527
+    // Take `take(max + 1)` back to `take(max)` in `listed` and a list of exactly `max + 1` files is not told to be cut: this fails.
+    #[test]
+    fn mail_127_the_vault_list_is_cut_only_above_its_limit() {
+        let files = |n: usize| (0..n).map(|i| (format!("f{i}.md"), true));
+        let (list, cut) = listed(files(3), 3);
+        assert_eq!((list.len(), cut), (3, false), "a vault of exactly the limit is not cut");
+        let (list, cut) = listed(files(4), 3);
+        assert_eq!((list.len(), cut), (3, true), "one file more is cut");
+        assert_eq!(list.last().map(|f| f.0.as_str()), Some("f2.md"), "the first files are kept");
+        let (list, cut) = listed(files(0), 3);
+        assert_eq!((list.len(), cut), (0, false));
+    }
+
+    // spec: MAIL-127, #1527
+    // Take the comma grouping out of `cut_note` and the line says "50000": this fails.
+    #[test]
+    fn mail_127_the_line_of_a_cut_list_names_the_limit() {
+        assert_eq!(VAULT_LIST_MAX, 50_000);
+        assert!(cut_note().starts_with("Only the first 50,000 files of this vault are searched."), "{}", cut_note());
+    }
 
     // spec: MAIL-128
     #[test]

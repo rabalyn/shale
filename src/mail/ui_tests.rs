@@ -2889,6 +2889,34 @@ fn mail_127_a_windows_1252_note_is_attached_as_whole_utf8_text_without_its_own_v
     assert_eq!(std::fs::read(w.dir.join(name)).unwrap(), bytes, "the file on disk is not changed");
 }
 
+// spec: MAIL-127, #1527
+// Take `if v.cut {` away in the picker of `compose_ui.rs` (or set `cut` never) and the line is missing in every case: this fails;
+// show the line only under `hits.is_empty()` and the case with hits fails; drop the condition and the case without `cut` fails.
+#[test]
+fn mail_127_a_cut_vault_list_says_so_in_both_pickers_with_hits_and_with_none() {
+    let (mut w, _smtp) = compose_world("picker-cut", 0);
+    std::fs::write(w.dir.join("Plan.md"), "# The plan\n").unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Plan.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let line = "files of this vault are searched. Any other file can be attached with a drag from the file list.";
+    for (cut, button) in [(false, "mail:compose:att-vault"), (true, "mail:compose:att-vault"), (false, "mail:compose:att-note"), (true, "mail:compose:att-note")] {
+        w.app.mail.vault.as_mut().unwrap().cut = cut;
+        w.click(button);
+        w.settle();
+        w.type_text("plan");
+        w.frame(vec![]);
+        assert!(w.has("mail:picker:0"), "a hit for plan");
+        assert_eq!(w.shows(line), cut, "with a hit, cut = {cut}, {button}");
+        w.type_text("zzzzqq");
+        w.frame(vec![]);
+        assert!(!w.has("mail:picker:0"), "no hit");
+        assert_eq!(w.shows(line), cut, "with no hit, cut = {cut}, {button}");
+        w.app.mail.compose.as_mut().unwrap().picker = None;
+        w.frame(vec![]);
+    }
+}
+
 /// What the menu of the file list does for the file `rel` ("Attach to mail", MAIL-249), whether the mail view's list of vault files holds it or not.
 fn attach_by_menu(w: &mut W, rel: &str) {
     w.app.actions.push(crate::app::Action::AttachToMail(PathBuf::from(rel)));

@@ -46,13 +46,13 @@ impl ShaleApp {
         if self.mail.vault.as_ref().is_some_and(|i| i.generation == open && i.root == v.root && i.books == books) {
             return;
         }
-        let files = v.files.iter().take(50_000).map(|f| (crate::vault::rel_to_string(&f.rel), f.kind == crate::vault::FileKind::Note)).collect();
+        let (files, cut) = crate::mail::compose_ui::listed(v.files.iter().map(|f| (crate::vault::rel_to_string(&f.rel), f.kind == crate::vault::FileKind::Note)), crate::mail::compose_ui::VAULT_LIST_MAX);
         let people = crate::import::people::addresses(v, &books);
         #[cfg(test)]
         {
             self.mail.vault_builds += 1;
         }
-        self.mail.vault = Some(crate::mail::compose_ui::VaultInfo { root: v.root.clone(), generation: open, books, files, people });
+        self.mail.vault = Some(crate::mail::compose_ui::VaultInfo { root: v.root.clone(), generation: open, books, files, cut, people });
     }
 
     /// Open a mail the picker found (NAV-025): the mail view, its folder, the message.
