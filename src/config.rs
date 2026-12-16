@@ -2,6 +2,8 @@
 
 pub mod text;
 
+mod merge;
+
 use crate::vault_state::{LegacyVaultFields, Versioned};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -973,6 +975,10 @@ fn unsaved_names(path: &str, base: Option<&serde_json::Value>, ours: Option<&ser
     if ours == base || ours == now {
         return;
     }
+    // a list of entries with an identity: the entries are told apart, not the list (CFG-095)
+    if merge::unsaved(path, base, ours, now, names) {
+        return;
+    }
     let table = |v: Option<&serde_json::Value>| v.is_none_or(serde_json::Value::is_object);
     if !(table(base) && table(ours) && table(now)) || (base.is_none() && now.is_none()) {
         names.push(path.to_string());
@@ -1055,9 +1061,11 @@ impl Config {
         let l = crate::vault_state::load_with::<Config>(path, text::decode);
         let mut c = l.value;
         c.read_only = !l.writable;
+        // a file that is left alone is not written: the person hears that changes made in the window are not saved either (CFG-095)
+        let problem = l.problem.map(|p| if l.writable { p } else { format!("{p} {}", crate::i18n::tr("settings-file-start-left-alone")) });
         // the bytes this was read from, not a second read: a change between the load and the first look of the window is then seen as one (CFG-095)
         c.base = SettingsBase(l.bytes);
-        (c, l.problem)
+        (c, problem)
     }
 
     /// The settings of a text (the settings file, or what is being typed into it); the second
@@ -1071,7 +1079,8 @@ impl Config {
         crate::vault_state::parse_with::<Config>(bytes, text::decode)
     }
 
-    /// The settings as the text of the file (CFG-009), calendar passwords as the keyring wants them.
+    /// The settings as the text of the file (CFG-009), calendar passwords as the keyring wants them: a password goes into the keyring, and **nothing is removed from it**
+    /// (`secrets::forget_unused` does that, when the file holds the text, CFG-095), so this text may be made for show or as a fallback without a loss.
     pub fn file_text(&self) -> String {
         let mut out = self.clone();
         out.calendars = crate::secrets::for_file(&self.calendars);
@@ -1137,6 +1146,8 @@ impl Config {
             let text = self.file_text();
             if let Some(d) = disk.as_deref().filter(|d| same_file(d, text.as_bytes())) {
                 self.base.0 = Some(d.to_vec());
+                // the file holds these settings: the keyring entries of the accounts no calendar uses any more go now, not before (CFG-095)
+                crate::secrets::forget_unused(&self.calendars);
                 return Ok(());
             }
             if self.replace_file(p, disk.as_deref(), &text, out)? {
@@ -1165,6 +1176,8 @@ impl Config {
         }
         self.base.0 = Some(text.as_bytes().to_vec());
         out.written = true;
+        // the file holds these settings: the keyring entries of the accounts no calendar uses any more go now, not before (CFG-095)
+        crate::secrets::forget_unused(&self.calendars);
         Ok(true)
     }
 
@@ -1209,7 +1222,7 @@ impl Config {
 
     /// Take the settings file, which another program changed and which holds `bytes`, into these settings (CFG-095, #1534): a three-way merge of what these settings were loaded
     /// from (`base`, the defaults when there was no file), what is in memory and the file. A value changed on one side only is that side's; **one changed on both sides to different
-    /// values is the file's**, and its name is returned so the person is told (a table is merged key by key, a list or a scalar is one value). A file that does not parse is an error and
+    /// values is the file's**, and its name is returned so the person is told (a table is merged key by key, a list whose entries have an identity entry by entry (`merge::LISTS`), any other list or a scalar is one value). A file that does not parse is an error and
     /// nothing changes. A file of a newer Shale is taken in as far as it is understood and the settings are then read-only. The base is then the file's bytes. The calendar
     /// passwords and social secrets are not merged (the keyring holds them): each account gets the file's when the file has one, else the one of memory; `for_file` is not called here.
     pub fn take_in(&mut self, bytes: &[u8]) -> Result<Vec<String>, String> {
@@ -1218,7 +1231,7 @@ impl Config {
         let (b, ours, t) = (base.merge_view(), self.merge_view(), theirs.merge_view());
         let mut clash = Vec::new();
         // the sides are swapped: `merge_value` takes its first side where both changed, and that is the file's
-        let merged = crate::vault_state::merge_value("", Some(&b), Some(&t), Some(&ours), &mut clash).ok_or("The settings could not be merged with the file.")?;
+        let merged = merge::merge(&b, &t, &ours, &mut clash).ok_or("The settings could not be merged with the file.")?;
         let mut result: Config = serde_json::from_value(merged).map_err(|e| format!("The settings could not be merged with the file: {e}"))?;
         result.read_only = newer;
         result.base = SettingsBase(Some(bytes.to_vec()));
@@ -2219,5 +2232,133 @@ mod tests {
         assert!(out.file_won.is_empty(), "{:?}", out.file_won);
         assert_eq!(c.calendars.len(), 2);
         assert_eq!(password_of(&c, 0), "pw-only-here");
+    }
+
+    /// The password the keyring holds for the CalDAV account `url` and `user`, as a calendar that has none would get it.
+    fn keyring_password(url: &str, user: &str) -> String {
+        let mut probe = Config::default();
+        probe.calendars.push(caldav("probe", url, user, ""));
+        probe.load_secrets();
+        password_of(&probe, 0)
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_a_save_that_fails_keeps_the_keyring_entry_of_a_removed_calendar_and_the_save_that_works_removes_it() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let t = TestConfig::new("keyring-removed");
+        let (url, user) = ("https://cfg095-forget.example.com/cal/", "ada095f");
+        let mut c = Config::default();
+        c.calendars.push(caldav("a", url, user, "forget-pw"));
+        save_ok(&mut c);
+        assert_eq!(keyring_password(url, user), "forget-pw");
+        if !shale_fsio::exchange_supported(t.file().parent().unwrap()) {
+            return;
+        }
+        c.calendars.clear();
+        // the replace fails
+        let armed = fault::arm(Step::Exchange, 0, Fault::Error);
+        // the break: in `save_to` call `crate::secrets::forget_unused(&self.calendars)` before `replace_file` (or build the removal into `for_file` again)
+        assert!(c.save(&mut SaveOutcome::default()).is_err());
+        drop(armed);
+        assert!(disk(&t).contains("[[calendars]]"), "the file still lists the calendar");
+        assert_eq!(keyring_password(url, user), "forget-pw", "its password is still in the keyring");
+        save_ok(&mut c);
+        assert!(!disk(&t).contains("[[calendars]]"));
+        assert_eq!(keyring_password(url, user), "", "the save that went through removed it");
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_an_account_that_another_calendar_of_the_merged_list_uses_keeps_its_keyring_entry() {
+        let t = TestConfig::new("keyring-shared");
+        let (url, user) = ("https://cfg095-shared.example.com/cal/", "ada095s");
+        let mut c = Config::default();
+        c.calendars.push(caldav("a", url, user, "shared-pw"));
+        c.calendars.push(caldav("b", url, user, "shared-pw"));
+        save_ok(&mut c);
+        c.calendars.remove(0);
+        // the break: in `forget_unused` start `used` as an empty set (nothing counts as used)
+        save_ok(&mut c);
+        assert_eq!(disk(&t).matches("[[calendars]]").count(), 1);
+        assert_eq!(keyring_password(url, user), "shared-pw");
+        // the same when a calendar that another program added, and nobody here knows, is the one that uses it
+        c.calendars.clear();
+        let mut theirs = Config::load().0;
+        theirs.calendars = vec![caldav("n", url, user, "")];
+        write_private(&t.file(), text::to_toml(&theirs).as_bytes()).unwrap();
+        save_ok(&mut c);
+        assert_eq!(c.calendars.len(), 1, "it is taken in");
+        assert_eq!(keyring_password(url, user), "shared-pw");
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_a_file_that_does_not_parse_and_settings_that_are_read_only_leave_the_keyring_as_it_is() {
+        let t = TestConfig::new("keyring-broken");
+        let (url, user) = ("https://cfg095-broken.example.com/cal/", "ada095b");
+        let mut c = Config::default();
+        c.calendars.push(caldav("a", url, user, "broken-pw"));
+        save_ok(&mut c);
+        c.calendars.clear();
+        write_private(&t.file(), b"toolbar_size = [\n").unwrap();
+        // the break: in `save_to` call `forget_unused` before the take-in
+        let out = save_ok(&mut c);
+        assert!(out.broken.is_some());
+        assert_eq!(keyring_password(url, user), "broken-pw");
+        assert!(c.read_only);
+        save_ok(&mut c);
+        assert_eq!(keyring_password(url, user), "broken-pw", "read-only settings save nothing and remove nothing");
+        // the text for show (the tab's fallback) removes nothing either
+        let _ = Config::default().file_text();
+        assert_eq!(keyring_password(url, user), "broken-pw");
+    }
+
+    /// The first lines of the rescued text name the settings that are not in the file.
+    fn rescued_names(c: &Config, disk: &Config) -> Option<String> {
+        c.unsaved_text(Some(text::to_toml(disk).as_bytes())).map(|t| t.lines().nth(2).unwrap_or_default().to_string())
+    }
+
+    // spec: CFG-095, CFG-015
+    #[test]
+    fn cfg_095_the_rescue_names_the_entries_that_the_file_does_not_have_and_not_those_it_has() {
+        let t = TestConfig::new("rescue-entries");
+        let (home, work, extra) = (caldav("a", "https://cfg095-r1.example.com/c/", "u1", ""), caldav("b", "https://cfg095-r2.example.com/c/", "u2", ""), caldav("c", "https://cfg095-r3.example.com/c/", "u3", ""));
+        let mut c = Config::default();
+        c.calendars = vec![home.clone()];
+        save_ok(&mut c);
+        assert!(t.file().exists());
+        // an entry added here is in the file, which has another entry too: nothing is named
+        c.calendars.push(work.clone());
+        let mut file = Config::default();
+        file.calendars = vec![extra.clone(), home.clone(), work.clone()];
+        // the break: in `merge::unsaved` delete the `in_file.get(slot) != Some(e)` test (an entry that the file has is named too)
+        assert_eq!(rescued_names(&c, &file), None);
+        // the file has not this entry: it is named by its name
+        file.calendars = vec![extra.clone(), home.clone()];
+        let named = rescued_names(&c, &file).unwrap();
+        assert!(named.contains("calendars: b"), "{named}");
+        assert!(!named.contains("calendars: c"), "{named}");
+        // an entry removed here that the file still has is named too
+        c.calendars = vec![];
+        file.calendars = vec![home.clone()];
+        assert!(rescued_names(&c, &file).unwrap().contains("calendars: a"));
+    }
+
+    // spec: CFG-095, CFG-004
+    #[test]
+    fn cfg_095_a_file_that_is_left_alone_at_the_start_says_that_changes_in_the_window_are_not_saved() {
+        let dir = test_dir::TestDir::new("start-left-alone");
+        let p = dir.join("config.toml");
+        // a file of a newer Shale that this one cannot read is not set aside: it is left alone
+        write_private(&p, b"version = 99\ntoolbar_size = \"big\"\n").unwrap();
+        let (c, problem) = Config::load_from(&p);
+        let said = problem.unwrap();
+        // the break: in `load_from` do not add `settings-file-start-left-alone` to the problem
+        assert!(c.read_only && said.contains("Changes made in the settings window are not saved"), "{said}");
+        // a file that is set aside is replaced by a new one, and saving works: nothing of the kind is said
+        write_private(&p, b"[not toml").unwrap();
+        let said = Config::load_from(&p).1.unwrap();
+        assert!(!said.contains("are not saved"), "{said}");
     }
 }

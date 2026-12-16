@@ -712,6 +712,37 @@ mod tests {
         serde_json::to_value(c).unwrap()
     }
 
+    /// The paths (tables separated by dots) of the lists in `v` that hold objects, not looking inside a list.
+    fn lists_of_objects(v: &Value, at: &str, out: &mut Vec<String>) {
+        let Value::Object(m) = v else { return };
+        for (k, v) in m {
+            let path = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+            match v {
+                Value::Array(a) if a.iter().any(Value::is_object) => out.push(path),
+                other => lists_of_objects(other, &path, out),
+            }
+        }
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_every_list_of_objects_has_a_decision() {
+        use crate::config::merge::{LISTS, ONE_VALUE};
+        let mut found = Vec::new();
+        lists_of_objects(&as_json(&full()), "", &mut found);
+        assert!(found.len() >= 10, "the sample holds the lists: {found:?}");
+        // the break: in `merge.rs` delete the line of `calendars` from `LISTS` (a list of the sample has no decision)
+        let undecided: Vec<&String> = found.iter().filter(|p| !LISTS.iter().any(|l| l.path == p.as_str()) && !ONE_VALUE.iter().any(|(path, _)| path == p)).collect();
+        assert!(undecided.is_empty(), "a list of objects was added to the settings: decide in `config/merge.rs` whether its entries have an identity (`LISTS`) or the list is one value (`ONE_VALUE`, with the reason): {undecided:?}");
+        // and no decision is left over for a list that is gone
+        for l in LISTS.iter().filter(|l| !l.key.is_empty()) {
+            assert!(found.iter().any(|p| p == l.path), "{} is in LISTS but the sample has no such list", l.path);
+        }
+        for (path, why) in ONE_VALUE {
+            assert!(found.iter().any(|p| p == path) && !why.is_empty(), "{path} is in ONE_VALUE but the sample has no such list");
+        }
+    }
+
     // spec: CFG-009, CFG-020, CFG-030, CFG-069, CFG-070, UPD-001, FOCUS-001
     #[test]
     fn cfg_009_every_key_of_the_file_has_a_description() {
