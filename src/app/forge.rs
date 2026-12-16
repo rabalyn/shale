@@ -7,6 +7,7 @@ use crate::forge::follow::Followed;
 use crate::forge::view::{self, Ask};
 use crate::forge::{fake, AccountEntry, AddonNote, ForgeRef, ItemKind, Kind, ADDON};
 use crate::i18n::tr_args;
+use crate::settings_file::has_addon_account;
 use eframe::egui::{Context, Ui};
 use std::time::Duration;
 
@@ -110,6 +111,9 @@ impl ShaleApp {
             let records = crate::extension::accounts::model::read(&self.cfg.addons, ADDON).iter().map(|a| (a.id.clone(), crate::extension::app::target::record_of(a, manifest.as_ref()))).collect();
             crate::extension::forge::set_records(records);
             self.forge.sync_accounts(&entries);
+            // (an account that the settings have again keeps its unsent texts, FRG-010)
+            let cfg = &self.cfg;
+            self.forge.composer.accounts_back(|a| has_addon_account(cfg, ADDON, a));
             let declared = manifest.as_ref().and_then(|m| m.link_assist.clone());
             self.forge_links(ctx, &entries, declared);
             self.forge_drafts();
@@ -209,6 +213,12 @@ impl ShaleApp {
                 }
             }
         }
+    }
+
+    /// After a save after which the settings file holds the settings in use: the unsent texts of the forge accounts that were removed go now, not before (FRG-010, CFG-096, #1551).
+    pub(crate) fn forge_settings_saved(&mut self) {
+        let cfg = &self.cfg;
+        self.forge.settings_saved(|a| has_addon_account(cfg, ADDON, a));
     }
 
     /// The file of unsent texts: in the data folder of Shale, and never where the open vault is (FRG-187). Made once, and told which vault is open.

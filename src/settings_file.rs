@@ -197,11 +197,14 @@ fn uses_secret(cfg: &Config, kind: &Kind) -> bool {
         Kind::Mail { id } => cfg.mail_accounts.iter().any(|a| a.id == *id),
         Kind::Social { server, handle } => cfg.social_accounts.iter().any(|e| e.account.server == *server && e.account.handle == *handle),
         Kind::Login { id } => cfg.logins.iter().any(|l| l.id == *id),
-        Kind::Addon { addon, account, .. } => {
-            let list = cfg.addons.get(addon).and_then(|table| table.get(crate::extension::accounts::model::KEY)).and_then(serde_json::Value::as_array);
-            list.is_some_and(|accounts| accounts.iter().any(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(account.as_str())))
-        }
+        Kind::Addon { addon, account, .. } => has_addon_account(cfg, addon, account),
     }
+}
+
+/// Do the settings have account `account` of add-on `addon`? An entry that this version cannot read counts, by its id.
+pub(crate) fn has_addon_account(cfg: &Config, addon: &str, account: &str) -> bool {
+    let list = cfg.addons.get(addon).and_then(|table| table.get(crate::extension::accounts::model::KEY)).and_then(serde_json::Value::as_array);
+    list.is_some_and(|accounts| accounts.iter().any(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(account)))
 }
 
 /// Saves `cfg` (`Config::save`) and, when the settings file holds the settings afterwards (`SaveOutcome::in_file`: they were written, or the file already held them), lets go of the
@@ -276,6 +279,9 @@ impl ShaleApp {
         let log_was_on = self.cfg.troubleshoot.input_log;
         let mut out = config::SaveOutcome::default();
         let saved = save_settings(&mut self.cfg, &mut self.leaving, &mut out);
+        if out.in_file {
+            self.forge_settings_saved();
+        }
         if out.took_in {
             self.config_changed(log_was_on);
         }

@@ -1,5 +1,5 @@
 //! The keyring entries of a removed account go only after the settings file holds the settings without the account (CFG-096, #1547): mail, social, login, the move of a server
-//! and the cases in which nothing is deleted. Every test drives the real functions of the window against its own settings file (`TestConfig`) and the pretend keyring.
+//! and the cases in which nothing is deleted; and the unsent texts of a removed forge account, which go at the same moment (FRG-010, #1551). Every test drives the real functions of the window against its own settings file (`TestConfig`) and the pretend keyring.
 //!
 //! The deletion is a job. That one was **not** started is told without waiting: `deletions_started` counts the jobs that saves of this thread started, and `Leaving::waiting`
 //! the notes that wait for a save. That one ran is waited for by polling the condition, with a long deadline.
@@ -7,11 +7,14 @@
 use super::{Options, ShaleApp};
 use crate::config::testing::TestConfig;
 use crate::config::{Config, MailAccount, SaveOutcome};
+use crate::forge::drafts::{key_of, Draft, Store};
+use crate::forge::{Act, ItemKind, ADDON};
 use crate::logins::Login;
 use crate::mail::dialog::{MailDialog, MailDialogAction};
 use crate::secret::Secret;
 use crate::secrets::{self, MailSecret};
-use crate::settings_file::deletions_started;
+use crate::settings::addon_accounts::Action as AccountAction;
+use crate::settings_file::{deletions_started, has_addon_account};
 use crate::social::accounts_ui::DialogAction;
 use crate::social::{Account, Network, SocialAccountEntry};
 use crate::ui_test_support::poll_until;
@@ -334,4 +337,80 @@ fn cfg_096_a_file_that_another_program_changed_to_the_same_settings_settles_the_
     w.app.social_dialog_action(DialogAction::Remove(entry.account.id.clone()));
     assert_eq!((w.app.leaving.waiting(), deletions_started()), (0, started + 1));
     poll_until("the secret is deleted", || !social_there(&entry));
+}
+
+/// The forge accounts `ids` in the settings, saved, each with one unsent text in a file of drafts below `dir`.
+fn forge_accounts_with_texts(w: &mut W, dir: &test_dir::TestDir, ids: &[&str]) -> Store {
+    let store = Store::at(dir.join("forge-drafts").join("drafts.json"));
+    w.app.forge.composer.store = Store::at(dir.join("forge-drafts").join("drafts.json"));
+    let accounts: Vec<_> = ids.iter().map(|id| serde_json::json!({"id": id, "name": format!("Name of {id}"), "url": "https://git.frg010.example", "kind": "forgejo"})).collect();
+    w.app.cfg.addons.insert(ADDON.into(), serde_json::json!({ "accounts": accounts }));
+    for id in ids {
+        let act = Act::Comment { repo: "ada/shale".into(), kind: ItemKind::Issue, number: 7, body: format!("typed for {id}") };
+        store.put(Draft { key: key_of(id, &act), account: (*id).into(), act, sending_since: None, first_press: None, updated: 1 }).unwrap();
+    }
+    w.app.save_config();
+    store
+}
+
+/// The person presses Remove of a forge account twice (the first press tells about its unsent text) and the settings page saves.
+fn remove_forge_account(app: &mut ShaleApp, id: &str) {
+    let ctx = eframe::egui::Context::default();
+    let press = |app: &mut ShaleApp| app.addon_accounts_apply(&ctx, AccountAction::Remove(ADDON.into(), id.into()));
+    assert!(!press(app), "the first press only tells");
+    assert!(press(app), "the second removes the account from the settings in memory");
+    app.save_config();
+}
+
+// spec: FRG-010, FRG-187, CFG-096, #1551
+#[test]
+fn frg_010_the_unsent_texts_of_a_removed_forge_account_stay_when_the_save_fails_and_go_after_the_save_that_goes_through() {
+    let mut w = W::new("forge-fails");
+    let dir = test_dir::TestDir::new("account-secrets-forge-fails");
+    let store = forge_accounts_with_texts(&mut w, &dir, &["frg010-a", "frg010-b"]);
+    if !w.can_fail_a_save() {
+        return;
+    }
+    // the break: in `ForgeState::account_removed` drop the drafts at once, or in `save_settings_merged` leave out the `in_file` test
+    w.with_failing_save(|app| remove_forge_account(app, "frg010-a"));
+    assert!(w.disk().contains("frg010-a"), "the file still lists the account");
+    assert_eq!(store.of_account("frg010-a").unwrap().len(), 1, "its unsent text is still there");
+    assert!(w.app.forge.composer.is_leaving("frg010-a"));
+    w.app.save_config();
+    assert!(!w.disk().contains("frg010-a"));
+    assert!(store.of_account("frg010-a").unwrap().is_empty(), "the text went with the account");
+    assert_eq!(store.of_account("frg010-b").unwrap().len(), 1, "another account keeps its text");
+    assert!(!w.app.forge.composer.is_leaving("frg010-a"));
+}
+
+// spec: FRG-010, FRG-187, CFG-095, #1551
+#[test]
+fn frg_010_a_forge_account_that_comes_back_from_the_file_keeps_its_unsent_texts() {
+    let mut w = W::new("forge-back");
+    let dir = test_dir::TestDir::new("account-secrets-forge-back");
+    let store = forge_accounts_with_texts(&mut w, &dir, &["frg010-back"]);
+    w.rename_outside("Name of frg010-back", "Other name");
+    // the break: in `forge_settings_saved` say that no account is in the settings
+    remove_forge_account(&mut w.app, "frg010-back");
+    assert!(w.disk().contains("frg010-back") && has_addon_account(&w.app.cfg, ADDON, "frg010-back"), "the file's account is back");
+    assert_eq!(store.of_account("frg010-back").unwrap().len(), 1, "and so is its text");
+    assert!(!w.app.forge.composer.is_leaving("frg010-back"), "its boxes work again");
+    w.app.save_config();
+    assert_eq!(store.of_account("frg010-back").unwrap().len(), 1, "a later save deletes nothing either");
+}
+
+// spec: FRG-010, FRG-187, CFG-014, #1551
+#[test]
+fn frg_010_a_settings_file_that_does_not_parse_and_read_only_settings_delete_no_unsent_text() {
+    let mut w = W::new("forge-broken");
+    let dir = test_dir::TestDir::new("account-secrets-forge-broken");
+    let store = forge_accounts_with_texts(&mut w, &dir, &["frg010-broken"]);
+    w.write_outside("toolbar_size = [\n");
+    // the break: in `save_settings_merged` settle whenever the save returned `Ok`
+    remove_forge_account(&mut w.app, "frg010-broken");
+    assert!(w.app.cfg.read_only);
+    assert_eq!(store.of_account("frg010-broken").unwrap().len(), 1);
+    w.app.save_config();
+    assert_eq!(store.of_account("frg010-broken").unwrap().len(), 1, "read-only settings save nothing and delete nothing");
+    assert!(w.app.forge.composer.is_leaving("frg010-broken"), "the note waits");
 }
