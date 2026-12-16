@@ -78,6 +78,10 @@ pub struct Item {
     pub copy_done: bool,
     /// The draft this came from, for editing it again.
     pub draft: Draft,
+    /// Only in the answer of [`Outbox::queue`], never on disk (MAIL-257): the mail is queued, but the draft's files could not be put away (the first reason).
+    /// Files of the draft stay in `drafts/`; the start-up check puts them away.
+    #[serde(skip)]
+    pub draft_left: Option<String>,
 }
 
 /// A draft in the list.
@@ -242,9 +246,15 @@ pub struct Outbox {
     /// Tests: the n-th durable step fails (a crash at that point). `usize::MAX`: never.
     crash_at: AtomicUsize,
     steps: AtomicUsize,
+    /// Tests: only the step `crash_at` fails, not the ones after it (a file that cannot be moved while the others can).
+    #[cfg(test)]
+    only_that_step: std::sync::atomic::AtomicBool,
     /// Tests: how many times a draft was asked to be saved (#1458).
     #[cfg(test)]
     draft_saves: AtomicUsize,
+    /// Tests: the next `write_item` fails after the file is in place (MAIL-257); the bytes, when not empty, are put in the file's place first (a damaged entry).
+    #[cfg(test)]
+    fail_after_item_write: Mutex<Option<Vec<u8>>>,
 }
 
 fn lock() -> std::sync::MutexGuard<'static, ()> {
@@ -263,8 +273,18 @@ impl Outbox {
             crash_at: AtomicUsize::new(usize::MAX),
             steps: AtomicUsize::new(0),
             #[cfg(test)]
+            only_that_step: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
             draft_saves: AtomicUsize::new(0),
+            #[cfg(test)]
+            fail_after_item_write: Mutex::new(None),
         }
+    }
+
+    /// Tests: the next write of an entry fails after the file is in place; `replace_with`, when not empty, is in the file's place then (it cannot be read).
+    #[cfg(test)]
+    pub fn fail_after_next_item_write(&self, replace_with: &[u8]) {
+        *self.fail_after_item_write.lock().unwrap_or_else(|e| e.into_inner()) = Some(replace_with.to_vec());
     }
 
     /// Tests: crash (fail) at the n-th durable step from now on, counting from 0.
@@ -274,9 +294,17 @@ impl Outbox {
         self.crash_at.store(n, Ordering::SeqCst);
     }
 
+    /// Tests: only the n-th durable step from now on fails, the ones after it work (until `no_crash`).
+    #[cfg(test)]
+    pub fn fail_only_step(&self, n: usize) {
+        self.crash_at_step(n);
+        self.only_that_step.store(true, Ordering::SeqCst);
+    }
+
     #[cfg(test)]
     pub fn no_crash(&self) {
         self.crash_at.store(usize::MAX, Ordering::SeqCst);
+        self.only_that_step.store(false, Ordering::SeqCst);
     }
 
     /// Tests: how many saves of a draft were asked for, failed or not.
@@ -288,7 +316,12 @@ impl Outbox {
     /// Every write or move calls this first; in a test it can be made to fail ("the power went out here").
     fn step(&self) -> Result<()> {
         let n = self.steps.fetch_add(1, Ordering::SeqCst);
-        if n >= self.crash_at.load(Ordering::SeqCst) {
+        let at = self.crash_at.load(Ordering::SeqCst);
+        #[cfg(test)]
+        if self.only_that_step.load(Ordering::SeqCst) {
+            return if n == at { Err("simulated crash".into()) } else { Ok(()) };
+        }
+        if n >= at {
             return Err("simulated crash".into());
         }
         Ok(())
@@ -673,7 +706,17 @@ impl Outbox {
 
     fn write_item(&self, item: &Item) -> Result<()> {
         let json = serde_json::to_vec_pretty(item).map_err(err)?;
-        self.write(&self.path("outbox", &item.account, &item.id, ".json")?, &json)
+        let path = self.path("outbox", &item.account, &item.id, ".json")?;
+        self.write(&path, &json)?;
+        // tests: the file is in place and the write still fails (a failed sync of the folder after the rename)
+        #[cfg(test)]
+        if let Some(over) = self.fail_after_item_write.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            if !over.is_empty() {
+                std::fs::write(&path, over).map_err(err)?;
+            }
+            return Err("simulated: the folder could not be synced".into());
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -714,6 +757,8 @@ impl Outbox {
 
     /// Send pressed: the message goes into the outbox (MAIL-132). The draft's files are put away only
     /// after the outbox entry is whole; a crash in between leaves both, and [`Outbox::recover`] puts the draft away.
+    /// What is said is true (MAIL-257): an `Err` means that nothing is queued (or, when it says "not known", that the entry could not be looked at);
+    /// once the entry is on disk as `Queued` the answer is `Ok`, and a draft that could not be put away is told in `draft_left`.
     pub fn queue(&self, draft: &Draft, built: &Built, now: i64, send_after: i64, date: &str) -> Result<Item> {
         let _g = lock();
         // bytes that were not read back are never queued: the built message holds an empty attachment for good, and a retry would send it as soon as a file
@@ -751,12 +796,36 @@ impl Outbox {
             subject: d.subject.clone(),
             copy_done: false,
             draft: d,
+            draft_left: None,
         };
-        self.write_item(&item)?;
-        // a mail of this id that was held and then taken back is queued by the person now
+        if let Err(e) = self.write_item(&item) {
+            // the file may be in place all the same (a failed sync after the rename): what is on disk decides, not the error
+            match self.find_item(&item.account, &item.id) {
+                Ok(Found::Read(i)) if i.state == State::Queued && i.message_id == item.message_id && i.created == item.created => {}
+                Ok(Found::Unreadable(..)) => return Err(format!("It is not known whether the mail was put in the outbox ({e}). Look in the Outbox and in Sent before you send it again.")),
+                _ => return Err(e),
+            }
+        }
+        // the entry is `Queued`: the mail is queued, whatever happens to the draft. A mail of this id that was held and then taken back is queued by the person now
+        let mut item = item;
         self.release(&item.account, &item.id);
-        self.put_away_all("drafts", &item.account, &item.id, date)?;
+        item.draft_left = self.put_away_draft_after_queue(&item.account, &item.id, date);
         Ok(item)
+    }
+
+    /// The draft of a mail that is queued now goes to the trash. Unlike [`Outbox::put_away_all`] it goes on with the other files after a failure, but only
+    /// once the JSON is away: while the JSON stays, the draft is listed, and its attachments stay with it. Returns the first reason, or `None` when all is away.
+    fn put_away_draft_after_queue(&self, account: &str, id: &str, date: &str) -> Option<String> {
+        let mut first = None;
+        for ext in [".json", ".eml", ".att", ".attrepl"] {
+            if let Err(e) = self.put_away("drafts", account, &format!("{id}{ext}"), date) {
+                first.get_or_insert(e);
+                if ext == ".json" {
+                    break;
+                }
+            }
+        }
+        first
     }
 
     /// The transition to `Sending`, written before anything goes to the network (MAIL-133). Only a
@@ -974,6 +1043,11 @@ impl Outbox {
         let item = self.read_item(account, id)?;
         if matches!(item.state, State::Queued | State::Sending) {
             return Err("take it back first (Undo), it is waiting to be sent".into());
+        }
+        // a draft of the same id is what a queue that could not put it away left (MAIL-257): it goes first, or the mail could be sent a second time from it
+        // once its entry is gone. The draft of an `Undone` mail is the mail itself and stays. A draft that cannot be read is left as it is (`recover` reports it).
+        if item.state != State::Undone && matches!(self.find_draft(account, id)?, Found::Read(_)) {
+            self.put_away_all("drafts", account, id, date).map_err(|e| format!("the old draft of this mail could not be moved to the trash, so the entry stays in the outbox ({e})"))?;
         }
         self.put_away_all("outbox", account, id, date)?;
         self.release(account, id);
@@ -1487,7 +1561,7 @@ pub mod tests {
     // neither a draft nor a mail after `recover` (the text is only in the trash), and the count assertion fails.
     // Take out `self.save_draft_locked(draft, now)?;` there: the same for every n from 3 on in which the queue did not get as far as its own commit.
     // Durable steps of the queue (a failed one fails every later one too): 0 attachment, 1 .eml, 2 .json of the draft; 3 .json, 4 .eml, 5 .att folder of the entry
-    // go to the trash; 6 attachment, 7 .eml, 8 .json of the queued mail; 9, 10, 11 the draft's .json, .eml, .att go to the trash; from 12 on it succeeds.
+    // go to the trash; 6 attachment, 7 .eml, 8 .json of the queued mail; from 9 on the entry is queued and the answer is Ok (MAIL-257), and 9, 10, 11 are the draft's .json, .eml, .att going to the trash.
     #[test]
     fn a_crash_at_every_step_of_queueing_an_undone_mail_leaves_a_whole_draft_or_a_whole_mail_never_both() {
         for retry in [false, true] {
@@ -1497,7 +1571,7 @@ pub mod tests {
                 ob.crash_at_step(n);
                 let queued = ob.queue(&d, &built(&d), NOW + 5, NOW + 5, DATE);
                 ob.no_crash();
-                assert_eq!(queued.is_ok(), n >= 12, "crash at {n}");
+                assert_eq!(queued.is_ok(), n >= 9, "crash at {n}");
                 assert!(text_survives(&root, "UNIQUE-TEXT-again"), "crash at {n}");
                 // the next try, without a restart in between: whenever the entry is not there or is still the Undone one (a Queued one is refused as always)
                 if retry && queued.is_err() && ob.get("acct1", &d.id).is_none_or(|i| i.state == State::Undone) {
@@ -1879,7 +1953,8 @@ pub mod tests {
         ob.save_draft(&d, NOW).unwrap();
         // queuing got as far as the outbox JSON and no further (the draft was not put away)
         ob.crash_at_step(2);
-        assert!(ob.queue(&d, &built(&d), NOW, NOW, DATE).is_err());
+        // the entry is whole, so the mail is queued; only the draft stayed (MAIL-257)
+        assert!(ob.queue(&d, &built(&d), NOW, NOW, DATE).is_ok_and(|i| i.draft_left.is_some()));
         assert_eq!((ob.list_drafts(None).len(), ob.list(None).len()), (1, 1), "the cut-off state really has both");
         ob.no_crash();
         let ob = Outbox::new(&root);
