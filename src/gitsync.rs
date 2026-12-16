@@ -61,6 +61,8 @@ mod interrupted_tests;
 mod no_loss_fault_tests;
 #[cfg(test)]
 mod purge_blocks_tests;
+#[cfg(all(test, unix))]
+mod purge_race_tests;
 #[cfg(test)]
 mod purge_sync_tests;
 #[cfg(test)]
