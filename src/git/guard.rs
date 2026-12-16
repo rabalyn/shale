@@ -300,7 +300,9 @@ pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], 
     let linked = |p: &Path| no_note(p) && index().is_some_and(|l| l.private.contains(p));
     // (#1487) a private note that cannot be read may link this new file; no readable note does
     let maybe_linked = |p: &Path, new: bool| -> Option<Why> {
-        if !new || !no_note(p) {
+        // a path with a component that starts with a dot (`.gitattributes`, `.gitignore`, `.shale/…`, the sync's own files) is never in the vault's index (`walk` skips every such name), so no note can link it
+        let dotted = p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+        if !new || !no_note(p) || dotted {
             return None;
         }
         let l = index()?;

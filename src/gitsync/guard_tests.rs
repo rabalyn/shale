@@ -576,6 +576,9 @@ fn sync_141_a_new_unlinked_picture_is_held_while_a_private_note_cannot_be_read_a
     for f in ["z_media/linked.png", "z_media/private.png", "z_media/new.png"] {
         write(&v, f, &format!("picture {f}"));
     }
+    // a new file of the sync's own (a dot file, a file below a dot folder) is never held by this rule
+    write(&v, ".gitattributes", "# attributes\n");
+    write(&v, ".hidden/pic.png", "picture");
     // the break: in `findings` take out `.or_else(|| maybe_linked(p, *new))`: the new picture goes through
     let r = sync_with(&env, &v, &o);
     assert!(!r.pushed);
@@ -583,6 +586,8 @@ fn sync_141_a_new_unlinked_picture_is_held_while_a_private_note_cannot_be_read_a
     let why = |p: &str| got.iter().find(|(f, _)| f == p).map(|(_, w)| w.clone());
     assert_eq!(why("z_media/new.png"), Some(guard::Why::LinkedUnknown("addons/Zammad/Bad.md".into())));
     assert_eq!(why("z_media/private.png"), Some(guard::Why::Linked));
+    // the break: in `maybe_linked` take out the `dotted` test: the dot files are held too
+    assert_eq!((why(".gitattributes"), why(".hidden/pic.png")), (None, None));
     // the break: in `maybe_linked` drop the `readable.contains` test: a picture that a readable ordinary note links is held too
     assert_eq!(why("z_media/linked.png"), None);
     assert_eq!(why("Note.md"), None);
@@ -612,11 +617,15 @@ fn sync_141_a_committed_new_picture_is_held_and_it_passes_once_the_note_is_reada
     env.git(&v, &["init", "--quiet"]);
     write_bytes(&v, "addons/Zammad/Bad.md", DAMAGED);
     write(&v, "z_media/new.png", "picture");
+    write(&v, "z_media/gone.png", "picture");
     let o = private_opts(&env);
-    assert!(sync_with(&env, &v, &o).committed >= 2, "no remote: everything is committed");
+    assert!(sync_with(&env, &v, &o).committed >= 3, "no remote: everything is committed");
+    // a picture that was committed and then deleted is not in the index, and is still held (the test is not "in the index")
+    std::fs::remove_file(v.join("z_media/gone.png")).unwrap();
     let remote = env.bare();
     connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
     let r = sync_with(&env, &v, &o);
+    assert!(r.blocked.iter().any(|f| f.path == "z_media/gone.png" && f.committed && matches!(f.why, guard::Why::LinkedUnknown(_))), "{:?}", held(&r));
     let f = r.blocked.iter().find(|f| f.path == "z_media/new.png").expect("held");
     assert!(f.committed && f.why == guard::Why::LinkedUnknown("addons/Zammad/Bad.md".into()), "{f:?}");
     // the note becomes readable and does not link the picture: the picture passes (the note itself is held by its folder)
