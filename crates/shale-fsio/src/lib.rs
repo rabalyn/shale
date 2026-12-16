@@ -732,15 +732,43 @@ fn settle_folder(dir: &Path, depth: usize) -> io::Result<()> {
         return Err(named(dir, io::Error::other("the folder is too deep to be looked at before it is moved")));
     }
     let recent = std::time::SystemTime::now() - std::time::Duration::from_secs(24 * 3600);
+    // A name the listing still shows after the file was removed (rclone keeps a folder listing for `--dir-cache-time`) is gone, not unreadable: it is
+    // skipped, and so is a folder below that vanished. Anything else that cannot be read fails the move before it starts.
+    let gone = |e: &io::Error| e.kind() == io::ErrorKind::NotFound;
     for entry in fs::read_dir(dir).map_err(|e| named(dir, e))? {
         let entry = entry.map_err(|e| named(dir, e))?;
-        let (path, kind) = (entry.path(), entry.file_type().map_err(|e| named(dir, e))?);
+        let path = entry.path();
+        let kind = match entry.file_type() {
+            Ok(k) => k,
+            Err(e) if gone(&e) => continue,
+            Err(e) => return Err(named(dir, e)),
+        };
         if kind.is_dir() {
-            settle_folder(&path, depth + 1)?;
-        } else if kind.is_file() && entry.metadata().and_then(|m| m.modified()).map_err(|e| named(&path, e))? >= recent {
+            match settle_folder(&path, depth + 1) {
+                Err(e) if gone(&e) => {}
+                r => r?,
+            }
+        } else if kind.is_file() {
+            let modified = match entry.metadata().and_then(|m| m.modified()) {
+                Ok(t) => t,
+                Err(e) if gone(&e) => continue,
+                Err(e) => return Err(named(&path, e)),
+            };
+            if modified < recent {
+                continue;
+            }
             hit!(SettleRead).map_err(|e| named(&path, e))?;
-            let mut f = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path).map_err(|e| named(&path, e))?;
-            io::copy(&mut f, &mut io::sink()).map_err(|e| named(&path, e))?;
+            let mut f = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path) {
+                Ok(f) => f,
+                Err(e) if gone(&e) => continue,
+                Err(e) => return Err(named(&path, e)),
+            };
+            match io::copy(&mut f, &mut io::sink()) {
+                Err(e) if gone(&e) => {}
+                r => {
+                    r.map_err(|e| named(&path, e))?;
+                }
+            }
         }
     }
     Ok(())
@@ -1271,8 +1299,24 @@ fn mode_for(key: (PathBuf, u64), dir: &Path) -> u32 {
 fn write_temp(target: &Path, perms: Perms, keep: Option<&fs::Permissions>, old: Option<&Path>, durable: bool, expect: Option<&[u8]>, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(TempGuard, PathBuf)> {
     let (f, tmp) = make_temp(target, perms)?;
     let guard = TempGuard(Some(tmp.clone()));
-    finish_file(f, &tmp, &Finish { target, perms, keep, old, durable, expect }, fill)?;
+    finish_file(f, &tmp, &Finish { target, perms, keep, old, durable, expect, in_place: false }, fill)?;
     Ok((guard, tmp))
+}
+
+/// The read-back of a file made in place: `first` is the first answer; while it is "not found" the file is read again, for the bounded time of
+/// [`empty_wait`].
+#[cfg(unix)]
+fn reread_until_visible(first: io::Result<Vec<u8>>, at: &Path) -> io::Result<Vec<u8>> {
+    let (tries, pause) = empty_wait();
+    let mut read = first;
+    for _ in 0..tries {
+        if !matches!(&read, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(pause);
+        read = hit!(ReadBack).and_then(|_| fs::read(at));
+    }
+    read
 }
 
 /// What [`finish_file`] needs to know about the file it completes.
@@ -1284,6 +1328,8 @@ struct Finish<'a> {
     old: Option<&'a Path>,
     durable: bool,
     expect: Option<&'a [u8]>,
+    /// the file was made in place on a mount with no exclusive rename ([`create_in_place`]): the read-back waits for a name that is not visible yet
+    in_place: bool,
 }
 
 /// Fill the new file `f` (at `at`, a temporary file, or the final file of [`create_in_place`]), give it its permissions, sync it, close it and,
@@ -1293,7 +1339,7 @@ struct Finish<'a> {
 /// it was given fails the save, the old file untouched. The cost is one read of what was just written (from the page cache on a local disk);
 /// a streamed copy has no bytes to compare and is not read back, and neither is a scratch file (`durable` false).
 fn finish_file(mut f: File, at: &Path, spec: &Finish, fill: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    let Finish { target, perms, keep, old, durable, expect } = *spec;
+    let Finish { target, perms, keep, old, durable, expect, in_place } = *spec;
     hit!(Write).map_err(|e| named(target, e))?;
     fill(&mut f).map_err(|e| named(target, e))?;
     #[cfg(any(test, feature = "fault-injection"))]
@@ -1338,7 +1384,15 @@ fn finish_file(mut f: File, at: &Path, spec: &Finish, fill: impl FnOnce(&mut Fil
     }
     drop(f);
     if let (true, Some(bytes)) = (durable, expect) {
-        match hit!(ReadBack).and_then(|_| fs::read(at)) {
+        let read = hit!(ReadBack).and_then(|_| fs::read(at));
+        // A file made in place on a mount (rclone) can be not visible for a moment after it was written and closed (a folder made a moment before, a listing
+        // that is behind): "not found" for a file this very call made is waited for, bounded, never taken as "not made" (#1425). The file is there: an error
+        // would send the caller on to the next free name, and two notes would stay.
+        #[cfg(unix)]
+        let read = if in_place { reread_until_visible(read, at) } else { read };
+        #[cfg(not(unix))]
+        let _ = in_place;
+        match read {
             Ok(b) if b == bytes => {}
             Ok(_) => return Err(named(target, io::Error::new(io::ErrorKind::InvalidData, "the file reads back differently from what was written"))),
             Err(e) => return Err(named(target, e)),
@@ -2009,7 +2063,7 @@ fn create_in_place(path: &Path, perms: Perms, durable: bool, keep: Option<&fs::P
     refuse_other_spelling(path)?;
     let f = OpenOptions::new().write(true).create_new(true).mode(PRIVATE_MODE).open(path).map_err(|e| named(path, e))?;
     let mut own = OwnFile { path: path.to_path_buf(), id: identity(&f.metadata().map_err(|e| named(path, e))?), done: false };
-    finish_file(f, path, &Finish { target: path, perms, keep, old: None, durable, expect }, fill)?;
+    finish_file(f, path, &Finish { target: path, perms, keep, old: None, durable, expect, in_place: true }, fill)?;
     own.done = true;
     if durable {
         sync_dir(path.parent().unwrap_or(Path::new(".")));

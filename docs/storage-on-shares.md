@@ -232,6 +232,8 @@ reads and hide another client's change), `--vfs-write-back 0s`, `--dir-cache-tim
 
 ### A vault on an rclone mount: which options are safe (#1421, #1423, #1424)
 
+**A replace of the same length is seen late.** With rclone's default write-back (5 s) the mount keeps the OLD modification time of a note that another program replaced through a temporary file (the usual way of saving), until its upload is done: 13 of 40 replaces showed the old time at once and the right one after about the write-back time (5 s; with a write-back of 1 s after 1.2 s; with 0s never). The size and the inode (rclone makes it from the path) do not tell a replace of the same length either, so Shale's scan finds such a change when the time is right and not before, up to the write-back time and a second late. It is not forgotten meanwhile: the next scan finds it. The bytes are right at once: a read gives the new text, so a save that is based on the old text becomes a conflict copy (the other text stays, ours is in the copy), measured 60 of 60 and in the test.
+
 **Two devices on one share.** Whatever Shale does, rclone shows a folder from a listing it keeps for `--dir-cache-time` (5 minutes unless you set it): a note that the other device made within that time is not in the listing, cannot be seen by any look, and **can be overwritten** by a note of the same name made on this device (also by another spelling of it). Keep `--dir-cache-time` short (a few seconds) when two devices use a vault, as the test stack does (1 s).
 
 
