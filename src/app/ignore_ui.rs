@@ -161,7 +161,7 @@ impl ShaleApp {
     }
 
     /// [`Self::try_ignore_edit`] for the changes that need nothing more when the lock is busy: the message says so.
-    fn ignore_edit(&mut self, f: impl FnOnce(&mut Doc) -> Result<Option<String>, String>) {
+    fn ignore_edit(&mut self, f: impl FnMut(&mut Doc) -> Result<Option<String>, String>) {
         self.try_ignore_edit(f);
     }
 

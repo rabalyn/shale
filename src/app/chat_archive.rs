@@ -212,7 +212,7 @@ impl ShaleApp {
             Err(e) => return self.toast(e),
         };
         let room_name = self.chat.account(&req.chat.account).and_then(|a| a.rooms.get(&req.chat.room)).map(|r| r.name.clone()).unwrap_or_else(|| req.chat.room.clone());
-        let Some(tree) = self.hold_sync_tree() else { return };
+        let Some(_tree) = self.hold_sync_tree() else { return };
         let Some(vault) = self.vault.as_mut() else { return };
         let bytes = |a: &Attachment| p.files.get(&a.source).cloned();
         let job = Job { entry: &entry, room_id: &req.chat.room, room_name: &room_name, folder: &folder, scope: p.scope, thread_root: p.thread_root.as_deref(), events: &p.events, bytes: &bytes };
