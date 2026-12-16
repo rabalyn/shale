@@ -555,6 +555,22 @@ pub fn replace_file_bytes(root: &Path, rel: &Path, read: &[u8], bytes: &[u8]) ->
     }
 }
 
+/// [`replace_file_bytes`] for a caller that also looked at a file that **was not there** (#1433): `read` is `Some(bytes)` for a file that held them (the
+/// same as [`replace_file_bytes`]: a file deleted meanwhile is an error of kind `NotFound`, not made again) and `None` for a file that was not there
+/// when it was looked at: it is made only if it is still not there (`fsutil::replace_if_unchanged_in` with no expected bytes, a rename that never
+/// replaces), else the answer is [`BytesWrite::Changed`], with the conflict copy that [`settle_replaced`] made of a version that came out of it. It makes no
+/// folder; a path that is no vault path (`..`, a root) is an error.
+pub fn write_file_bytes(root: &Path, rel: &Path, read: Option<&[u8]>, bytes: &[u8]) -> io::Result<BytesWrite> {
+    let Some(read) = read else {
+        let abs = abs_checked_in(root, rel)?;
+        return match fsutil::replace_if_unchanged_in(root, &abs, None, bytes)? {
+            fsutil::Replaced::Done => Ok(BytesWrite::Written),
+            replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &abs, replaced, bytes)? }),
+        };
+    };
+    replace_file_bytes(root, rel, read, bytes)
+}
+
 /// Where the version of another program is kept hidden after a checked replace that did not end `Done` (nothing otherwise).
 fn hidden_version(replaced: &fsutil::Replaced) -> Option<PathBuf> {
     match replaced {
