@@ -36,6 +36,7 @@ impl Decorator for Stub {
 // spec: FRG-206
 #[test]
 fn frg_206_a_registered_decorator_gives_the_chip_and_the_card_of_the_addresses_it_knows_and_no_other_address_has_one() {
+    this_is_the_window();
     let stub = Stub::new("chiptest-one.example", "first");
     register("chip-test-one", stub.clone());
     let url = "https://chiptest-one.example.test/ada/shale/issues/1";
@@ -52,6 +53,7 @@ fn frg_206_a_registered_decorator_gives_the_chip_and_the_card_of_the_addresses_i
 // spec: FRG-206
 #[test]
 fn frg_206_registering_again_replaces_the_decorator_of_the_add_on_and_the_first_that_knows_the_address_answers() {
+    this_is_the_window();
     register("chip-test-two", Stub::new("chiptest-two.example", "old"));
     let url = "https://chiptest-two.example.test/o/n/pull/2";
     assert_eq!(chip(url).map(|c| c.bare), Some("old".to_string()));
@@ -65,4 +67,18 @@ fn frg_206_registering_again_replaces_the_decorator_of_the_add_on_and_the_first_
     unregister("chip-test-three");
     unregister("chip-test-three");
     assert_eq!(chip(url), None);
+}
+
+// spec: FRG-206
+#[test]
+fn frg_206_a_thread_that_does_not_draw_the_window_gets_no_chip_so_what_leaves_the_app_is_the_same() {
+    register("chip-test-export", Stub::new("chiptest-export.example", "chip"));
+    let url = "https://chiptest-export.example.test/ada/shale/issues/3";
+    assert_eq!((chip(url), card(url)), (None, Vec::new()), "this thread was not marked as the window's");
+    this_is_the_window();
+    assert!(chip(url).is_some() && !card(url).is_empty());
+    // the export to PDF or TeX runs on a job of its own
+    let (other_chip, other_card) = std::thread::spawn(move || (chip(url), card(url))).join().unwrap();
+    assert_eq!((other_chip, other_card), (None, Vec::new()));
+    unregister("chip-test-export");
 }

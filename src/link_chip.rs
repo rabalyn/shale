@@ -4,6 +4,8 @@
 //!
 //! * **Only the looks.** The text of the note never changes: a chip is drawn in place of the address (or with the state in front of the words of a link the person wrote), and
 //!   copying, searching and exporting still give the address. Nothing here writes a note.
+//! * **Only the window.** A chip is for the window the person looks at: [`this_is_the_window`] marks the thread that draws it, and any other thread (the export to PDF or
+//!   TeX, which runs on a job of its own, and with it printing and publishing) gets none, so what leaves the app is the same with and without the add-on.
 //! * **No add-on, no chip.** With no decorator registered [`chip`] and [`card`] answer at once with none, so the links of a person who does not use such an
 //!   add-on look and behave exactly as before.
 //! * **Looked up when the line is laid out**, not in a frame of its own: the reading view asks once per link it lays out (the answer is kept by the decorator for as long as its
@@ -12,6 +14,7 @@
 
 use crate::theme;
 use eframe::egui::{RichText, Ui};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -57,6 +60,21 @@ fn registry() -> MutexGuard<'static, Vec<(String, Arc<dyn Decorator>)>> {
 /// Whether anything is registered: read without the lock by every link of every layout.
 static ANY: AtomicBool = AtomicBool::new(false);
 
+thread_local! {
+    /// This thread draws the window.
+    static WINDOW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The calling thread draws the window: it gets chips and cards. The window says so in every frame; it costs a flag.
+pub fn this_is_the_window() {
+    WINDOW.with(|w| w.set(true));
+}
+
+/// Whether the calling thread is to be given chips: something is registered and it draws the window.
+fn wanted() -> bool {
+    ANY.load(Ordering::Acquire) && WINDOW.with(Cell::get)
+}
+
 /// Registers the decorator of add-on `owner`; one that is registered again takes the place of the old one.
 pub fn register(owner: &str, decorator: Arc<dyn Decorator>) {
     let mut reg = registry();
@@ -76,7 +94,7 @@ pub fn unregister(owner: &str) {
 
 /// The chip of a web address, or none (the plain link of today).
 pub fn chip(url: &str) -> Option<Chip> {
-    if !ANY.load(Ordering::Acquire) {
+    if !wanted() {
         return None;
     }
     let decorators: Vec<Arc<dyn Decorator>> = registry().iter().map(|(_, d)| Arc::clone(d)).collect();
@@ -85,7 +103,7 @@ pub fn chip(url: &str) -> Option<Chip> {
 
 /// The lines of the hover card of a web address; empty when no add-on knows it.
 pub fn card(url: &str) -> Vec<String> {
-    if !ANY.load(Ordering::Acquire) {
+    if !wanted() {
         return Vec::new();
     }
     let decorators: Vec<Arc<dyn Decorator>> = registry().iter().map(|(_, d)| Arc::clone(d)).collect();

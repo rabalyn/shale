@@ -2821,6 +2821,7 @@ mod tests {
     // spec: FRG-206
     #[test]
     fn frg_206_a_bare_address_an_add_on_knows_is_a_chip_with_the_state_and_the_words_of_a_link_keep_their_state_in_front() {
+        crate::link_chip::this_is_the_window();
         crate::link_chip::register("reader-chip-test", std::sync::Arc::new(Chips("readerchip.example")));
         let known = "https://readerchip.example.test/ada/shale/issues/1062";
         let (text, spans) = painted_line(&format!("see {known} now"));
@@ -2836,7 +2837,11 @@ mod tests {
         assert_eq!(painted_line(&format!("[words]({unknown})")).0, "words");
         assert_eq!(painted_line(&format!("`{known}`")).0, known, "in code nothing is a link");
         assert_eq!(painted_line(&format!("![pic]({known})")).0, "pic", "a picture is no chip");
+        // the export to PDF and TeX paints with the same function on a job of its own: it gets the plain link
+        let plain = format!("see {known} now");
+        let on_a_job = plain.clone();
+        assert_eq!(std::thread::spawn(move || painted_line(&on_a_job).0).join().unwrap(), plain, "what is exported does not change");
         crate::link_chip::unregister("reader-chip-test");
-        assert_eq!(painted_line(&format!("see {known} now")).0, format!("see {known} now"), "with the add-on off the link is the plain link of today");
+        assert_eq!(painted_line(&plain).0, plain, "with the add-on off the link is the plain link of today");
     }
 }

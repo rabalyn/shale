@@ -273,6 +273,7 @@ fn frg_202_an_answer_to_older_text_a_failure_and_no_account_cost_no_second_reque
 #[test]
 fn frg_206_the_sources_are_registered_while_the_add_on_is_on_and_only_when_what_is_asked_for_changes() {
     let _g = global();
+    crate::link_chip::this_is_the_window();
     let wanted = Wanted { on: true, prefix: Some("tqg".into()), chosen: None, label: "title".into() };
     sync_sources(&Wanted::default());
     sync_sources(&wanted);

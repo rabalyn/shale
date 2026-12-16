@@ -100,6 +100,7 @@ fn frg_206_the_hover_card_has_the_title_the_state_the_labels_the_last_change_and
 #[test]
 fn frg_207_a_chip_is_looked_up_in_the_snapshot_once_for_as_long_as_it_is_the_same_and_an_unknown_address_has_none() {
     let _g = global();
+    link_chip::this_is_the_window();
     let url = format!("{HOST}/ada/shale/issues/12");
     let first = snap(&[raw("home", "ada/shale", Thing::Issue, "12", "Twelve", &url)], next_number());
     install(Some(Arc::new(first)));

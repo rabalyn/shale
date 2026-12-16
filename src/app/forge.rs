@@ -80,6 +80,8 @@ impl ShaleApp {
 
     /// Every frame: the accounts of the settings, the source, and what the source delivered; its messages are shown as toasts.
     pub fn forge_tick(&mut self, ctx: &Context) {
+        // (this thread draws the window: it gets the chips of notes, `link_chip`; an export on a job of its own gets none)
+        crate::link_chip::this_is_the_window();
         self.forge.set_ctx(ctx);
         if self.forge.demo {
             self.forge.now = fake::NOW;

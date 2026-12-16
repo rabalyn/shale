@@ -7099,6 +7099,7 @@ mod tests {
     // spec: FRG-206
     #[test]
     fn frg_206_a_click_on_an_address_an_add_on_knows_opens_it_there_and_shift_or_the_middle_button_or_an_unknown_address_opens_the_browser() {
+        crate::link_chip::this_is_the_window();
         crate::link_chip::register("editor-chip-test", std::sync::Arc::new(KnowsHost));
         let web = |url: &str| crate::lists::WebLink { range: 0..url.len(), label_range: 0..url.len(), label: url.into(), url: url.into() };
         let (known, other) = (web("https://editorchip.example.test/ada/shale/issues/1"), web("https://elsewhere.example.test/x"));
