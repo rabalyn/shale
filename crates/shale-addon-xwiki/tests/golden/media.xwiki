@@ -128,7 +128,7 @@ Text {{html}}<video controls preload="metadata" style="max-width:100%"><source s
 {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
 
 //A clip//
-//Another caption//
+\\//Another caption//
 )))
 
 Text {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} //The clip// in a line.

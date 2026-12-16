@@ -934,7 +934,7 @@ fn xwiki_146_a_written_caption_with_the_same_words_is_shown_once_another_follows
     assert_eq!(text(&doc(vec![video_figure("A clip", "", vec![I::Strong { content: vec![t("A CLIP")] }], None)])), group(&p, "//**A CLIP**//"));
     // another caption: the label first and the written one on the next line of the same caption, each line in its own italics
     let both = text(&doc(vec![video_figure("A clip", "", vec![t("Written")], None)]));
-    assert_eq!(both, group(&p, "//A clip//\n//Written//"));
+    assert_eq!(both, group(&p, "//A clip//\n\\\\//Written//"));
     assert_eq!(both.matches("//").count(), 4);
 }
 
@@ -945,16 +945,16 @@ fn xwiki_146_a_title_that_is_a_caption_follows_the_same_rule_as_a_written_captio
     let on = |blocks: Vec<B>| text(&with(captions(), blocks));
     // title equal to the label: once; another title: the label first
     assert_eq!(on(vec![video_figure("A clip", "a  CLIP", vec![], None)]), group(&p, "//a  CLIP//"));
-    assert_eq!(on(vec![video_figure("A clip", "The title", vec![], None)]), group(&p, "//A clip//\n//The title//"));
+    assert_eq!(on(vec![video_figure("A clip", "The title", vec![], None)]), group(&p, "//A clip//\n\\\\//The title//"));
     // a written caption wins over the title, as for a picture
-    assert_eq!(on(vec![video_figure("A clip", "The title", vec![t("Written")], None)]), group(&p, "//A clip//\n//Written//"));
+    assert_eq!(on(vec![video_figure("A clip", "The title", vec![t("Written")], None)]), group(&p, "//A clip//\n\\\\//Written//"));
     // the page does not make captions of titles: the label alone
     assert_eq!(text(&doc(vec![video_figure("A clip", "The title", vec![], None)])), group(&p, "//A clip//"));
     // no label: the title alone, as before
     assert_eq!(on(vec![video_figure("clip.mp4", "The title", vec![], None)]), group(&p, "//The title//"));
     // a paragraph that is only the video with a title
     let line = para(vec![I::Embed { key: "clip.mp4".into(), url: None, alt: "A clip".into(), title: "The title".into(), width: None }]);
-    assert_eq!(on(vec![line]), group(&p, "//A clip//\n//The title//"));
+    assert_eq!(on(vec![line]), group(&p, "//A clip//\n\\\\//The title//"));
 }
 
 // spec: XWIKI-146

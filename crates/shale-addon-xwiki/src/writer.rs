@@ -537,8 +537,8 @@ impl Writer<'_> {
     }
 
     /// The caption of a picture or a video: the label of a video (plain text) first, then `other`, the caption or title written as `(plain text, written
-    /// form)`; when both say the same words (whitespace folded, case ignored) the written one is shown once. Two lines are each their own `//…//`,
-    /// since `layout::figure` wraps the whole caption in one pair (XWIKI-146, XWIKI-087). Empty when there is nothing.
+    /// form)`; when both say the same words (whitespace folded, case ignored) the written one is shown once. Two lines are each their own `//…//` with a hard line break between them (a line end and `\\` at the start of the next line, XWIKI-086, XWIKI-165), since a plain line end is only a space in XWiki 2.1 and
+    /// `layout::figure` wraps the whole caption in one pair (XWIKI-146, XWIKI-087). Empty when there is nothing.
     fn caption_text(&self, label: Option<&str>, other: Option<(String, String)>) -> String {
         match (label, other) {
             (None, None) => String::new(),
@@ -548,7 +548,7 @@ impl Writer<'_> {
                 if fold(l) == fold(&plain) {
                     written
                 } else {
-                    format!("{}//\n//{written}", self.label_text(l))
+                    format!("{}//\n\\\\//{written}", self.label_text(l))
                 }
             }
         }

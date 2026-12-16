@@ -722,11 +722,11 @@ fn xwiki_146_the_label_of_a_video_embed_from_markdown_is_its_caption_and_a_size_
     assert!(xw("![[clip.mp4|A clip|300]]\n").warnings.is_empty());
     // the caption line below the video: once when it says the same, else the label and the line
     assert_eq!(text("![[clip.mp4|A clip]]\n*a  clip*\n"), figure(&mp4, "//a  clip//"));
-    assert_eq!(text("![[clip.mp4|A clip]]\n*Another caption*\n"), figure(&mp4, "//A clip//\n//Another caption//"));
+    assert_eq!(text("![[clip.mp4|A clip]]\n*Another caption*\n"), figure(&mp4, "//A clip//\n\\\\//Another caption//"));
     // the title of a video is a caption only where the page says so, and follows the same rule
     assert_eq!(text("![A clip](clip.mp4 \"A clip\")\n"), figure(&mp4, "//A clip//"));
     assert_eq!(text("---\nxwiki-captions: true\n---\n![A clip](clip.mp4 \"A clip\")\n"), figure(&mp4, "//A clip//"));
-    assert_eq!(text("---\nxwiki-captions: true\n---\n![A clip](clip.mp4 \"The title\")\n"), figure(&mp4, "//A clip//\n//The title//"));
+    assert_eq!(text("---\nxwiki-captions: true\n---\n![A clip](clip.mp4 \"The title\")\n"), figure(&mp4, "//A clip//\n\\\\//The title//"));
     // inside a line, a list item, a table cell and a quote: the player, a space and the label in italics
     assert_eq!(text("- ![[clip.mp4|A clip]]\n"), format!("* {mp4} //A clip//"));
     assert_eq!(text("| V |\n|---|\n| ![[clip.mp4\\|A clip]] |\n"), format!("|=V\n|{mp4} //A clip//"));

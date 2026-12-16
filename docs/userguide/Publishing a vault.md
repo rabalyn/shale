@@ -305,7 +305,7 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   vault and push instead. In a wiki other than the main one a video is a link. The text after the bar (`![[clip.mp4|A clip]]`) is the
   video's **caption**: a video alone on its line shows it in italics below the player, like the caption of a picture; in a line of text, a list
   item, a table cell or a heading it follows the player in italics. A caption line you write below the video with the same words is shown once;
-  another one is shown after the text of the embed. A text that is only a size (`|300`) or the file name is no caption. A file link that has no text of its own is labelled with the file name (`talk.pdf`), not its folder in the vault.
+  another one is shown on a line of its own below it. A text that is only a size (`|300`) or the file name is no caption. A file link that has no text of its own is labelled with the file name (`talk.pdf`), not its folder in the vault.
 - **The office's five templates**: while **Push notes of this vault to an XWiki** is ticked, **New note from template** has a
   group **XWiki** with **Enzyklopädie**, **Besprechungsprotokoll**, **Artikel**, **Einfache Seite** and **Technische Dokumentation**:
   the templates of the office's wiki, as Markdown notes that the XWiki add-on brings. Each notes its page layout in the property
