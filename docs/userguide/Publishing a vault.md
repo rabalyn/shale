@@ -406,6 +406,15 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   the notes show are attached to the page; code, callouts (`info`, `success`, `warning`, `error` boxes), tables, lists,
   footnotes and links become what XWiki 2.1 has. What has none (a formula, a table's alignment) is written as plainly as it goes and
   listed with the command's warnings.
+- **Comments are not sent.** What you write between `%%` and `%%` or between `<!--` and `-->` (also over several lines,
+  in a list, a table, a heading or a footnote) stays in your vault: it is in no page, title, picture or list of files, and a
+  diagram or a link inside a comment is sent as nothing. A comment sign in code stays as it is. A note whose comment is
+  **never closed**, or that holds a `<!--` that nothing closes inside it (`<!-- a <!-- b --> c -->`), is not sent: the result says "is not sent" with the line where the comment starts, so you can close it
+  or put the sign in code (an HTML comment that begins with `shale` or `dataflow:` counts as a comment here, and so does one in the properties of a note); the same line is the answer when you push only that note. In the properties, text after a space and `#` is a YAML comment and is not sent, so a value with a `#` in it needs quotes (`title: "Ticket #12"`). The page of a note that is not sent stays as it is in the XWiki, so a comment that an earlier push sent stays on it until the note can be pushed. A page that an earlier Shale (0.9.0) pushed with a comment is sent again, even when the note did
+  not change, and the result says "a private comment was sent before" for it. **The XWiki keeps every old version of a page in its history**,
+  so the comment can still be read there. To remove it, open the page's History in the XWiki, select the old versions that
+  hold the comment and delete them. Deleting versions needs a right that an ordinary user may not have (in the XWiki's
+  own manual it is an administrator's action): if the History has no delete button for you, ask the wiki's administrator.
 - **A mermaid diagram is sent as a picture.** The office XWiki has no mermaid, so Shale draws every diagram it can draw (see
   [[Diagrams]]) while it pushes, in light colours on a white ground, and attaches it to the page as `mermaid-1.png`, `mermaid-2.png`
   and so on (the first, second diagram of the note), shown at its normal size with the diagram's title (or "Diagram 1") as its alt text. Nothing

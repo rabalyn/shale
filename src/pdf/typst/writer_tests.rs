@@ -340,3 +340,22 @@ fn own_020_the_source_of_a_typst_note_is_made_from_the_note_without_its_versions
     assert!(out.files.is_empty(), "no file of a version of the person's is read: {:?}", out.files);
     assert_eq!(crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "exported").as_deref(), Some("1 of your versions was not exported"));
 }
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_typst_export_before_the_source_is_written() {
+    use crate::block_cuts_tests::cross_note::*;
+    let d = test_dir::TestDir::new("typst316");
+    for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)] {
+        std::fs::write(d.join(name), text).unwrap();
+    }
+    let v = crate::vault::Vault::open(&d).unwrap();
+    let source_of = |rel: &str, text: &str| {
+        // what `export_note` hands to the writer: the note with its embeds written out, then the one pass of every export
+        let embedded = crate::markdown::export_embeds::expand(&v, std::path::Path::new(rel), text);
+        let flat = crate::markdown::export_prep::prepare_for_export(&embedded).into_owned();
+        typst(&flat, template::named("thesis").unwrap(), None).source
+    };
+    let (one, two) = (source_of("H1.md", HOST_ONE), source_of("H2.md", HOST_TWO));
+    check("the Typst export", &|w| one.contains(w), &|w| two.contains(w));
+}

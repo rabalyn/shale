@@ -1890,6 +1890,17 @@ impl Vault {
         }
     }
 
+    /// What each of `links` of the note `rel` resolves to, as the index holds it.
+    fn resolve_links(&self, rel: &Path, links: &[LinkSpan]) -> Vec<Option<PathBuf>> {
+        links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect()
+    }
+
+    /// What the links of `text` resolve to, were it the text of the note `rel`, as the index would hold it (a link inside a comment is none): for a sink that reads a
+    /// note's text without its comments and the person's versions and wants the files that text shows (EXT-159).
+    pub fn targets_of_text(&self, rel: &Path, text: &str) -> Vec<PathBuf> {
+        self.resolve_links(rel, &markdown::find_links(text)).into_iter().flatten().collect()
+    }
+
     /// What the index holds of the text of the note `rel`: its links (and what they resolve to),
     /// tasks and tags.
     fn parse_note(&self, rel: &Path) -> Parsed {
@@ -1902,7 +1913,7 @@ impl Vault {
         }
         let mut tags: Vec<String> = tag_counts.keys().cloned().collect();
         tags.sort();
-        let resolved = links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect();
+        let resolved = self.resolve_links(rel, &links);
         Parsed { links, tasks, tags, tag_counts, resolved, thread: crate::thread::Meta::parse(&n.text).map(Box::new) }
     }
 

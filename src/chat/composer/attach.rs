@@ -13,6 +13,7 @@
 
 use super::markdown;
 use crate::limits;
+use crate::markdown::private_count::{self, PrivateCount};
 use crate::personal_data::{self, Finding, Kind, ScanFile};
 use crate::vault::{rel_to_string, Lookup, Vault};
 use crate::vault_path::VaultPath;
@@ -311,6 +312,9 @@ pub struct Prepared {
     pub guarded: Option<String>,
     /// the text of the file was looked at (a note and other text); a picture or an archive is only checked by where it lies (d)
     pub scanned: bool,
+    /// the comments and the person's own versions that the file's bytes hold, counted in **the bytes that are hashed** (a note only, #1482):
+    /// they go along with the file, and the dialog says how many (never what they say)
+    pub private: PrivateCount,
 }
 
 impl Prepared {
@@ -354,9 +358,16 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &At
     let size = bytes.len() as u64;
     let mut guarded = below(&c.rel, &env.archive_folder).then(|| "it is in the folder of your saved chats".to_string());
     let scanned = personal_data::reads_content(Path::new(&c.rel), size);
+    let mut private = PrivateCount::default();
     let file = if scanned {
         match String::from_utf8(bytes.clone()) {
-            Ok(text) => ScanFile::text(&c.rel, text),
+            Ok(text) => {
+                // counted in the very bytes that are hashed, so the dialog says what the bytes that go out hold (#1482)
+                if c.note {
+                    private = private_count::count(&text);
+                }
+                ScanFile::text(&c.rel, text)
+            }
             Err(_) => return Err("The text of this file cannot be read as text, so it cannot be checked for personal data.".into()),
         }
     } else if c.note {
@@ -368,7 +379,7 @@ pub fn prepare(root: &Path, c: &Candidate, env: &CheckEnv, cap: u64, cancel: &At
     if guarded.is_none() {
         guarded = findings.iter().find(|f| matches!(f.kind, Kind::ImportedNote | Kind::Attachment | Kind::Contact)).map(|f| format!("it is {}", f.kind.label()));
     }
-    Ok(Prepared { size, hash: hash(&bytes), findings, guarded, scanned })
+    Ok(Prepared { size, hash: hash(&bytes), findings, guarded, scanned, private })
 }
 
 /// Why the bytes could not be had for sending.
@@ -628,6 +639,30 @@ mod tests {
         assert!(!pic.scanned && pic.findings.is_empty() && !pic.needs_check());
     }
 
+    // spec: CHAT-525
+    #[test]
+    fn chat_525_the_count_of_comments_and_versions_is_of_the_bytes_on_disk_now_and_nothing_is_taken_out() {
+        let first = "plain %%SECRET%% and <!-- SECRET -->\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n";
+        let (dir, _v) = vault_with("chat525-count", &[("Plan.md", first.as_bytes()), ("pic.png", b"\x89PNG %%x%%")]);
+        let no = AtomicBool::new(false);
+        let c = cand(dir.path(), "Plan.md");
+        let seen = prepare(dir.path(), &c, &env(), FALLBACK_CAP, &no).unwrap();
+        assert_eq!((seen.private.comments, seen.private.versions, seen.private.doubt), (2, 1, None), "{seen:?}");
+        assert_eq!(seen.private.words().unwrap(), "This note holds 2 comments and 1 version of your own. They are sent with the file.");
+        // the bytes that go out are the file, with every comment and version in them
+        assert_eq!(read_confirmed(dir.path(), &c, &seen, FALLBACK_CAP, &no).unwrap(), first.as_bytes());
+        // the file changes: the next preparation counts what is on disk now
+        std::fs::write(dir.path().join("Plan.md"), "just %%SECRET%%\n").unwrap();
+        let again = prepare(dir.path(), &cand(dir.path(), "Plan.md"), &env(), FALLBACK_CAP, &no).unwrap();
+        assert_eq!((again.private.comments, again.private.versions), (1, 0));
+        assert_eq!(again.private.words().unwrap(), "This note holds 1 comment. It is sent with the file.");
+        std::fs::write(dir.path().join("Plan.md"), "nothing private\n").unwrap();
+        assert_eq!(prepare(dir.path(), &cand(dir.path(), "Plan.md"), &env(), FALLBACK_CAP, &no).unwrap().private.words(), None);
+        // a file that is no note is not counted
+        let pic = prepare(dir.path(), &cand(dir.path(), "pic.png"), &env(), FALLBACK_CAP, &no).unwrap();
+        assert_eq!(pic.private, PrivateCount::default());
+    }
+
     // spec: CHAT-526
     #[test]
     fn chat_526_an_archive_note_and_a_guarded_note_need_the_check_even_without_a_finding() {
@@ -797,5 +832,41 @@ mod tests {
         assert_eq!(composer.candidates(&chat).len(), 1);
         let taken = composer.take(&chat).unwrap();
         assert_eq!(taken.message.unwrap().body, "see");
+    }
+
+    // spec: CHAT-524, CHAT-570, #1480, #1485
+    #[test]
+    fn chat_524_a_text_that_is_in_doubt_once_its_files_came_out_sends_nothing_offers_no_file_and_keeps_its_text() {
+        let (_dir, vault) = vault_with("chat524-doubt", &[("A.txt", b"alpha")]);
+        let mut composer = crate::chat::composer::Composer::default();
+        let chat = crate::chat::ChatRef { account: "m".into(), room: "!a".into() };
+        // `%[[A.txt]]%` is `%%` once the link has become a file: the text is in doubt, and the file is not offered
+        let typed = "%[[A.txt]]%";
+        composer.draft(&chat).text = typed.into();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert_eq!(composer.links(&chat).len(), 1, "the link is a chip");
+        assert!(composer.held_back(&chat).is_err());
+        assert!(composer.candidates(&chat).is_empty());
+        assert_eq!(composer.take(&chat), None, "no text and no file leaves");
+        assert_eq!(composer.text(&chat), typed, "the box keeps its text");
+        // a comment that is closed: the file goes, the comment stays out of the message and in the text that Undo gives back
+        composer.draft(&chat).text = "ok %%SECRET%% [[A.txt]]".into();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert_eq!(composer.held_back(&chat), Ok(1));
+        assert_eq!(composer.candidates(&chat).len(), 1);
+        let taken = composer.take(&chat).expect("taken");
+        assert_eq!((taken.message.unwrap().body.as_str(), taken.text.as_str()), ("ok", "ok %%SECRET%%"));
+        // a `%%` comment that holds a `<!--` nothing closes inside it (#1485): the text is in doubt, no file is offered, nothing is taken
+        let typed = "%% a <!-- b %% SECRET --> [[A.txt]]";
+        composer.draft(&chat).text = typed.into();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert!(composer.held_back(&chat).is_err());
+        assert!(composer.candidates(&chat).is_empty());
+        assert_eq!(composer.take(&chat), None);
+        assert_eq!(composer.text(&chat), typed);
+        // a link inside a comment is no chip and no file
+        composer.draft(&chat).text = "see %%[[A.txt]]%% and <!-- ![[A.txt]] -->".into();
+        composer.refresh_links(&|t| resolve(&vault, t));
+        assert!(composer.links(&chat).is_empty() && composer.candidates(&chat).is_empty());
     }
 }

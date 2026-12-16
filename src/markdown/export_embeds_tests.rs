@@ -1,6 +1,7 @@
 //! Embedded notes in the exports (LINK-019, #766): the text the exports start from, and each export.
 
 use super::export_embeds::expand;
+use super::export_prep::{begin, take_comment_notices};
 use crate::vault::Vault;
 use std::path::Path;
 
@@ -77,4 +78,34 @@ fn link_019_the_word_file_has_the_embedded_note_in_the_text_pandoc_reads() {
     let (v, _d) = vault("embeds-docx", &[("Other.md", OTHER), ("Host.md", host)]);
     let job = crate::docx_export::Job::new(std::path::PathBuf::from("pandoc"), &v, Path::new("Host.md"), host, None, false, true);
     assert!(job.text.contains("## Part B\nbeta") && !job.text.contains("![["), "{}", job.text);
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_the_comments_of_each_note_are_read_in_its_own_text_before_notes_are_written_in() {
+    use crate::block_cuts_tests::cross_note::*;
+    let notes = [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO), ("S.md", "%%\nhidden\n## Part A\nalpha\n%%\n\n## Part B\nbeta\n"), ("T.md", "50 %% x\n"), ("Meet.md", "a\n\n![[T]]\n\n%% tail\n")];
+    let (v, _d) = vault("embeds-316", &notes);
+    begin();
+    // the `%%` of the embedded note has no partner in its own text: it does not pair with the first `%%` of the host's comment below it
+    let one = expand(&v, Path::new("H1.md"), HOST_ONE);
+    assert!(!one.contains("SECRET") && !one.contains("moreprivate") && one.contains("hostfirst") && one.contains("embedword 50 %% x"), "{one:?}");
+    assert!(matches!(super::comments::strip(&one), std::borrow::Cow::Borrowed(_)), "no mark is left to pair: {one:?}");
+    assert!(take_comment_notices().iter().all(|n| !n.contains("two notes met")));
+    // an embed inside a comment is never written: nothing of the embedded note is in the text, and the lines stay
+    let two = expand(&v, Path::new("H2.md"), HOST_TWO);
+    assert!(!two.contains("SECRET") && !two.contains("embedtwo") && !two.contains("![[") && two.contains("hostsecond"), "{two:?}");
+    assert_eq!(two.matches('\n').count(), HOST_TWO.matches('\n').count());
+    // a comment that starts above the embedded section counts: its heading is no heading
+    let host = "![[S#Part A]]\n\n![[S#Part B]]\n";
+    let sections = expand(&v, Path::new("Host.md"), host);
+    assert!(!sections.contains("hidden") && !sections.contains("alpha") && sections.contains("beta") && sections.contains("No heading “Part A” in “S”"), "{sections:?}");
+    // two marks with no partner of two notes that meet: the last strip takes the text between them out, and the export says so (never the text, and no line)
+    begin();
+    let meet = expand(&v, Path::new("Meet.md"), "a\n\n![[T]]\n\n%% tail\n");
+    assert!(matches!(super::comments::strip(&meet), std::borrow::Cow::Owned(_)));
+    let said = take_comment_notices();
+    let met: Vec<&String> = said.iter().filter(|n| n.contains("two notes met")).collect();
+    assert_eq!(met.len(), 1, "{said:?}");
+    assert!(met[0].starts_with("“Meet.md”") && !met[0].contains("tail") && !met[0].contains("line"), "{met:?}");
 }

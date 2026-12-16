@@ -24,6 +24,7 @@ pub mod line_edit;
 #[cfg(test)]
 pub(crate) mod line_edit_tests;
 pub mod line_index;
+pub mod private_count;
 pub mod transclusion;
 #[cfg(test)]
 mod transclusion_tests;

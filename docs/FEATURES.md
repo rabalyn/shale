@@ -27,8 +27,8 @@ section of Settings → Keybindings that holds them.
 - **Text and source files** (#1002, VAULT-061, VAULT-062, EDIT-202 to EDIT-205, EDIT-315, LINK-025, LINK-026, PDF-046, SEC-069): a `.txt`, `.log`, `.csv`, `.json`, `.yaml`, `.toml` or source code file (`.rs`, `.py`, `.js`, … ) is a text file of its own kind, no note and no link target of the graph. It opens in a **tab you can edit** (#1320, EDIT-315: saved as typed, with no front matter and no stamps, CRLF and the byte order mark kept, Ctrl+S and autosave, a `.bib` is read again after a save; encoding detected as Notepad++ does (UTF-8, UTF-16, Windows-1252, ISO-8859-1/-2/-15, Windows-1250/-1251, KOI8-R) and chosen per file from the status line, LF/CRLF/CR and mixed line ends kept line by line with a question to convert; a file over 2 MiB or with control characters stays read-only and the status line says why) with line numbers, coloured by its language through the same grammars as the code blocks (plain for `.txt`, logs and tables); a file counts as text when it has no NUL in its first 8 KiB (valid UTF-8, UTF-16, or any other bytes read in the single-byte set that fits), and a file over 2 MiB shows its start with a note. The text is inert (control characters and direction marks are replaced, markup is never read). `![[tool.rs]]` embeds it as a numbered code block (in a frame with its name as a link in the reading view, in place of the link in the editor), `![[tool.rs#L10-L40]]`, `#L10-40` and `#L10` choose lines, `[[tool.rs#L120]]` opens the tab at that line, and the PDF, LaTeX, Word and site exports write an embed as a fenced code block of the file's language. Dropped or imported code files are copied unchanged.
 - **Comments** (#735, EDIT-154 to EDIT-157): `%%inline%%` and `%%` blocks over several lines (as in Obsidian) are not shown in the
   reading view, dimmed in the editor, and in no export: the built-in PDF, LaTeX, Word, the Hugo site and a book all read the note
-  through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023). Code and a `%%` that is not closed stay
-  as text; a link, a `#tag` or a task in a comment is no link, tag or task.
+  through one pass first (`prepare_for_export`: PDF-043, TEX-067, DOCX-020, SITE-085, BOOK-023), and so does every sink, the XWiki push too, through one gate (EXT-159, XWIKI-190, #1460): a comment that never closes, or that holds another `<!--`, stops that note there. Code stays, and so does a `%%` or `<!--` that no closer follows (it is text, and a comment below it still counts: EDIT-316); an
+  export warns about such an opener, about an HTML comment that holds another `<!--` and about text held back next to a lone `%%` (EDIT-317); a link, a `#tag` or a task in a comment is no link, tag or task.
 - **Callouts in the reading view** (#730, EDIT-158, EDIT-159): a quote that starts `> [!note]` (Obsidian's syntax; 13 types with their
   aliases, an unknown type is a note) is one box with a bar and tint in the colour of its type, its icon, the bold title (no title: the
   name of the type in the language of the note) and its body as note text, with callouts inside callouts. `-` after the type starts it
@@ -1866,6 +1866,15 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
 
 ![Settings → Matrix: the attachments of the automatic archive and their size limit](userguide/z_media/screenshots/chat-archive-settings.webp)
 
+- **What is private in a message** (CHAT-570, CHAT-505, #1480): comments (`%%…%%` and `<!-- … -->`, over lines too, also one that looks
+  like a marker of Shale's own) and your own versions (OWN-020) never leave: they are read by the scan of the notes' comments and
+  taken out of `body` and of the HTML, and a link inside a comment is no file. Code keeps its signs. When Shale cannot tell what is
+  private (a `%%` or `<!--` with no clear partner, a marker of your own version with no partner), **nothing is sent**: Send is off,
+  the send key does nothing, no file dialog opens, the text stays in the box, and a line under the buttons says why with the
+  line number. After a clean take-out a quiet line says how many private parts stay. A note sent **as a file** goes as its bytes on
+  disk, so its comments and own versions go along; the file's dialog says how many (never their text), as a warning that does not block
+  **Send file**, and a note attached to a mail says the same in a line of the compose window, for every way a note gets in
+  (CHAT-525, MAIL-127, #1482).
 - **Deleted messages are purged** (CHAT-443…CHAT-450, ADR-0047): a message deleted in Matrix is removed from its
   note, its saved file, the undo steps, the trash copies and the clipboard at once; from the file history and the
   unpushed git history of this device in a background batch (at most hourly, or **Purge now**); and, only when
