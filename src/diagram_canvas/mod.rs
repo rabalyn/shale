@@ -41,5 +41,5 @@ pub use geom::{hit_outline, hit_path, path_midpoint, rotate_about};
 pub use history::History;
 pub use marks::{link_mark_rect, paint_anchor_markers, paint_corner_handles, paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, ACCENT};
 pub use select::{box_scale, far_corner, marquee_rect, min_scale, resize_corners, selection_box, CORNER_HIT_PX};
-pub use stroke::{paint_head, stroke_shapes, HEADS, STROKE_STYLES};
+pub use stroke::{head_cut, paint_head, stroke_shapes, HEADS, STROKE_STYLES};
 pub use view::{canvas_background, fit_rect, paint_grid, zoom_controls, Camera, View};
