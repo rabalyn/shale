@@ -203,7 +203,15 @@ fn tracked_matching(git: &Git, vault: &Path, patterns: &[String]) -> Result<Vec<
 }
 
 /// `git add --renormalize` of tracked files, so the clean filter turns them into pointers (staged, not committed).
+/// SYNC-143: the names of a pair that the disk of the vault takes as one are left out (the one file would be converted and committed under both names), and what was staged for them is
+/// taken out of the index first, because the commit that follows takes the whole index.
 fn renormalize(git: &Git, vault: &Path, tracked: &[PathBuf]) -> Result<(), String> {
+    if tracked.is_empty() {
+        return Ok(());
+    }
+    let pair_names = super::same_name::head_pair_names(git, vault)?;
+    super::same_name::unstage(git, vault, &pair_names)?;
+    let tracked: Vec<&PathBuf> = tracked.iter().filter(|p| !pair_names.contains(p)).collect();
     for chunk in tracked.chunks(100) {
         let specs: Vec<OsString> = chunk.iter().map(|p| super::names::literal(p)).collect();
         let mut a: Vec<&OsStr> = vec![OsStr::new("add"), OsStr::new("--renormalize"), OsStr::new("--")];

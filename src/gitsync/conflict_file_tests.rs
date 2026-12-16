@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 /// git's merge of `theirs` into `ours` in `b`, stopped with a conflict in `Note.md`, with the note of the sync's merge: the state in which `resolve` runs.
 /// Returns what git left in the conflicted files, as `merge_fingerprints` takes it.
 pub(super) fn merge_stopped(env: &Env, b: &Path, ours: &str, theirs: &str) -> BTreeMap<PathBuf, Option<u64>> {
-    super::interrupted::begin(&env.git, b, ours, theirs, &[]).unwrap();
+    super::interrupted::begin(&env.git, b, ours, theirs, &[], &[]).unwrap();
     let words = ["-c", "user.name=t", "-c", "user.email=t@example.org", "merge", "--no-ff", "--no-edit", theirs];
     let args: Vec<&OsStr> = words.iter().map(|w| OsStr::new(*w)).collect();
     assert!(!env.git.run(b, &args).unwrap().ok, "the merge stops with a conflict");

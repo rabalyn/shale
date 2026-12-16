@@ -600,7 +600,13 @@ fn commit(repo: &Repo, opts: &Options, req: &Request) -> Result<Outcome, String>
     }
     let mut d = osv!["diff", "--cached", "--name-only", "--no-renames", "-z", "--"].to_vec();
     d.extend(specs);
-    let staged: Vec<PathBuf> = names::paths(&repo.ok(&d)?.stdout)?;
+    // (the names as git gives them, bytes; SYNC-143: in the vault's own repository the names of a pair that the disk takes as one are never committed, the one file would be committed under
+    // both. The separate history store is never pushed and has no such pair to fear: it keeps what was saved)
+    let mut staged: Vec<PathBuf> = names::paths(&repo.ok(&d)?.stdout)?;
+    if in_vault && !staged.is_empty() {
+        let pair_names = super::same_name::head_pair_names(&repo.git, &repo.vault)?;
+        staged.retain(|p| !pair_names.contains(p));
+    }
     if staged.is_empty() {
         return Ok(Outcome::Unchanged);
     }

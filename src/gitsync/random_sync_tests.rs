@@ -194,7 +194,7 @@ impl Run {
         self.env.git(&self.devs[d], &["fetch", "-q", "origin"]);
         let ours = self.env.git(&self.devs[d], &["rev-parse", "HEAD"]);
         let theirs = self.env.git(&self.devs[d], &["rev-parse", "refs/remotes/origin/main"]);
-        super::interrupted::begin(&self.env.git, &self.devs[d], &ours, &theirs, &[]).unwrap();
+        super::interrupted::begin(&self.env.git, &self.devs[d], &ours, &theirs, &[], &[]).unwrap();
         let m = self
             .env
             .git

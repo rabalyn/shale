@@ -2540,6 +2540,15 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   time. A `.git` Shale made itself, the user guide and the demo vault do not ask. The answer is remembered in Shale's
   data folder for that very `.git`, never inside the vault. Shale runs no hook, file system monitor or signing program
   of any repository. Publishing asks once before it sends to an address of the vault's settings (SEC-030).
+- **Two notes whose names this computer takes as one** (SYNC-142, SYNC-143, #1415). `Note.md` and `note.md`, or one name written with
+  an accented letter in two ways, are two notes in the repository and on Linux, but one file on Windows and macOS. Git is told, on every
+  call, what the disk of the vault does with such names (`core.ignorecase`), whatever the repository's own setting says. A sync that
+  would bring the second name to a disk that takes it as the first stops before anything is changed, names both notes and says what to
+  do (rename one of them on a device that can hold both, so that the names differ in more than case or accent form, then sync again);
+  the other notes are committed first and nothing is pushed. When a repository already holds such a pair, the names are left out of every
+  commit (sync, file history, move of the source folders, Git LFS conversion), so the one file is never committed under both names and no
+  deletion is pushed that nobody made; once the other device has renamed one of them, the next sync takes the rename in, keeps the text of
+  the one file as a conflict copy first when it differs from what the repository holds, and writes the note back.
 - **Media in Git LFS.** Audio, video, PDF and picture files are large, so they do not belong in the git history
   (#930: PDFs and pictures (pdf, png, jpg, jpeg, webp, gif, bmp) go to LFS too, small ones as well; SVG stays plain git;
   pictures and PDFs already committed as plain files stay so until they change, SYNC-096, SYNC-097; the block of a vault
