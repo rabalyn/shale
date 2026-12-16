@@ -9,7 +9,7 @@
 //! Anything else is an error, and it is found before anything is rewritten.
 
 use super::{exec_ok, Repo};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// How many questions go to one `git cat-file --batch` (the answers of a batch are held in memory).
 const BATCH: usize = 4096;
