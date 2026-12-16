@@ -326,7 +326,7 @@ impl ShaleApp {
 
     /// The note of a template (TPL-008): in the folder it was chosen in, else the template's own `folder`, else the top of the vault;
     /// named as a new note is, with a number when the name is taken; the cursor where `{{cursor}}` was.
-    fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
+    pub(in crate::app) fn make_template_note(&mut self, t: &Template, folder: &Path, made: &tpl::Expanded) {
         let folder = if folder.as_os_str().is_empty() { t.folder.as_deref().map(PathBuf::from).unwrap_or_default() } else { folder.to_path_buf() };
         // the one place a template makes a note: `note_create::create_path` with the text (PAL-024), so no after-create hook runs on it
         let Some(rel) = self.create_note_as(&folder, &made.file_name, false, Some(&made.text), !t.own_filename) else { return };

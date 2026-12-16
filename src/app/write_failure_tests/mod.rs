@@ -30,7 +30,7 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    fn fault(self) -> Fault {
+    pub(super) fn fault(self) -> Fault {
         match self {
             Kind::Error => Fault::Error,
             Kind::NoSpace => Fault::NoSpace,
@@ -62,6 +62,7 @@ pub(super) use three_kinds;
 mod boards;
 mod drawings;
 mod edits;
+mod templates;
 mod texts;
 
 /// The window on a vault folder, and the folder of the rescued texts of its own (nothing is written to a real data folder).
