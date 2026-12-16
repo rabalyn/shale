@@ -1216,6 +1216,58 @@ fn xwiki_159_the_dry_run_lists_the_outside_notes_and_says_when_the_list_is_cut()
     assert!(!lines(&r, LineLevel::Warn).iter().any(|t| t.contains("cut at")), "{:?}", r.lines);
 }
 
+/// The export to a folder (XWIKI-159, #1208): the plan holds `Wiki/A.md` inside the home and `Other/X.md` outside it; the host lists `outside`.
+fn xwiki_159_export(tag: &str, dry_run: bool, outside: &[&str], truncated: bool) -> (SinkResult, World) {
+    let mut w = world(tag);
+    w.settings["home"] = json!("Wiki");
+    w.host.note("Wiki/A.md", &text_doc("A", "a"));
+    w.host.note("Other/X.md", &text_doc("X", "x"));
+    let mut p = w.params(dry_run, SinkMode::Files);
+    p.outside = outside.iter().map(|key| SinkOutside { key: (*key).to_string(), sha256: String::new() }).collect();
+    p.outside_truncated = truncated;
+    let r = push(&mut w.host, &p);
+    (r, w)
+}
+
+// spec: XWIKI-159
+#[test]
+fn xwiki_159_the_export_names_the_notes_the_host_lists_outside_and_a_note_of_both_lists_once() {
+    let (r, _w) = xwiki_159_export("xwiki-export-outside", false, &["Other/X.md", "Left/Y.md"], false);
+    let warned = lines(&r, LineLevel::Warn);
+    let said: Vec<&String> = warned.iter().filter(|t| t.contains("outside the XWiki home folder")).collect();
+    assert_eq!(said.len(), 1, "{warned:?}");
+    assert!(said[0].starts_with("2 chosen note(s)") && said[0].contains("not written: Other/X.md, Left/Y.md"), "{said:?}");
+    assert_eq!(said[0].matches("Other/X.md").count(), 1, "named once: {said:?}");
+    assert!(!warned.iter().any(|t| t.contains("cut at")), "{warned:?}");
+    assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
+    assert!(r.summary.contains("1 page(s), 0 attachment(s) written."), "{}", r.summary);
+    assert!(r.counts.iter().any(|c| c.label == "pages" && c.n == 1), "the counts are the pages of the home only: {:?}", r.counts);
+    assert!(r.counts.iter().any(|c| c.label == "failed" && c.n == 0), "{:?}", r.counts);
+}
+
+// spec: XWIKI-159
+#[test]
+fn xwiki_159_the_export_says_when_the_list_is_cut_and_only_then_and_the_outcome_stays_done() {
+    let (r, _w) = xwiki_159_export("xwiki-export-cut", false, &["Left/Y.md"], true);
+    let warned = lines(&r, LineLevel::Warn);
+    assert!(warned.iter().any(|t| t.contains("cut at 1000")), "{warned:?}");
+    assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
+    let (r, _w) = xwiki_159_export("xwiki-export-whole", false, &["Left/Y.md"], false);
+    assert!(!lines(&r, LineLevel::Warn).iter().any(|t| t.contains("cut at")), "{:?}", r.lines);
+}
+
+// spec: XWIKI-159
+#[test]
+fn xwiki_159_the_dry_run_of_the_export_names_them_too_and_writes_nothing() {
+    let (r, w) = xwiki_159_export("xwiki-export-dry", true, &["Left/Y.md"], true);
+    let warned = lines(&r, LineLevel::Warn);
+    assert!(warned.iter().any(|t| t.contains("not written") && t.contains("Left/Y.md") && t.contains("Other/X.md")), "{warned:?}");
+    assert!(warned.iter().any(|t| t.contains("cut at 1000")), "{warned:?}");
+    assert_eq!(r.outcome, SinkOutcome::Done, "{r:?}");
+    assert!(r.summary.contains("would be written"), "{}", r.summary);
+    assert_eq!(std::fs::read_dir(&w.output).unwrap().count(), 0);
+}
+
 /// The first push of a note with one picture, then the note with a second picture (an update of the text, which sends the new picture).
 fn pushed_then_changed(tag: &str) -> World {
     let mut w = world(tag);
