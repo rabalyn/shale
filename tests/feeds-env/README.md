@@ -4,7 +4,6 @@ A local Mastodon-API server (GoToSocial 0.22.6), a small front that fills the fe
 stand-in for Bluesky, for the Feeds view of Shale: the tests, and the clips of `docs/screenshots/` (RECORDING-PLAN.md,
 domain 10). Everything here was written without running it (#1350 stays open until the first start).
 
-<!-- the sections after the table are added below it -->
 
 ## What Shale asks a Mastodon server, and what GoToSocial 0.22.6 answers
 
@@ -51,3 +50,75 @@ Verdicts: **served** (GoToSocial answers as Shale reads it), **differs** (answer
 Not asked by Shale (so not a gap): search, lists' members, edits, bookmarks, follows, tags, filters.
 Shale does not call `/api/v2/search`; the search of the Feeds view is the local post index.
 
+## The parts
+
+| File | What |
+|------|------|
+| `feeds-env.sh` | `up`, `down`, `reset`, `status`, `logs`, `seed`, `signin`, `token <user>`, `code <url> <user>`, `now`; unknown verbs exit 2. `up`, `down`, `reset`, `seed` and `signin` take the machine-wide lock (`tests/env-lock.sh`, DEV-034). |
+| `compose.yaml` | GoToSocial 0.22.6 and the front container (Python 3.14.11 on Alpine), both images pinned by tag **and** digest; the port is published on `127.0.0.1` only. |
+| `front.py`, `gaps.json` | the Mastodon front: every request goes to GoToSocial unchanged (only hop-by-hop headers and `Accept-Encoding` differ); the gaps of `gaps.json` are the only things it answers or changes. Each entry has one handler; it refuses to start when an entry has no handler or a handler has no entry (`front.py --check`, exit 1). |
+| `bsky.py` | the Bluesky stand-in: the XRPC methods Shale calls, state in memory and in one file (`state/bsky/bsky.json`), so a like, a repost, a reply, a quote, a post and the deletion of a like show their effect; it also answers as `plc.directory` and as the video service. |
+| `serve.py` | the one TLS listener: the host name of the request chooses the front (`social.shale.test`, `localhost`, `127.0.0.1`) or the Bluesky stand-in (`bsky.shale.test`, `plc.directory`, `video.bsky.app`). |
+| `seed.py` | seeds the invented people and posts (once), makes access tokens through GoToSocial's own sign-in forms. |
+| `setup-certs.sh` | the stack's own test CA and certificate (git-ignored, never trust it elsewhere). |
+| `selftest.py` | the checks of the Python parts, run by `tests/feeds_env_script.rs` with `python3 -I`. |
+| `media_gen.py` | small generated pictures (standard library only). |
+
+Standard library only, no pip, no new crates. Nothing here starts a browser or reaches a network outside the stack.
+
+## Settings, and two copies side by side
+
+`SHALE_FEEDS_ENV_PROJECT` (compose project name; default `shale-feeds-env`; it must begin with `shale-feeds-` and have only lower-case letters, digits and `-`, else exit 2, because `reset` deletes the project's volumes), `SHALE_FEEDS_ENV_PORT` (HTTPS on 127.0.0.1, default 19443), `SHALE_FEEDS_ENV_DIR` (certificates, state and written values, default `tests/feeds-env/data/`, git-ignored), `SHALE_FEEDS_ENV_COMPOSE` (for example `docker compose`). No container has a fixed name and the volumes belong to the project, so two copies with other values never share containers, volumes or files. `reset` and `down` touch only the chosen project; `reset` refuses a data folder that has no marker file `.shale-feeds-env` (one the script made). The scripts inside the front container read only `FEEDS_*` (set in `compose.yaml`) and `SHALE_FEEDS_NO_BACKDATE` (passed with `exec -e`). A larger copy with its own seed is another lane's: nothing here has a setting for large amounts of posts.
+
+**GoToSocial's rate limit and throttling are OFF** (`GTS_ADVANCED_RATE_LIMIT_REQUESTS=0`, `GTS_ADVANCED_THROTTLING_MULTIPLIER=0`): a seed and a test make many requests from one address. Federation is closed (`allowlist`, empty), registration is closed.
+
+## Names, accounts and signing in
+
+Hosts: `social.shale.test` (Mastodon) and `bsky.shale.test` (Bluesky), both on the port 443 of the front container, `127.0.0.1:19443` on the host. Two names are fixed in Shale's code and are answered by the same container when the fence gives them to it (see "What the program fixes").
+
+Accounts (invented; all five exist on both sides; the first two are the ones to sign in with): `anna` (Anna Vogt), `tom` (Tom Berger), `grace` (Grace Lindqvist), `mira` (Mira Okafor), `harbourpost` (Harbour Post). Mastodon: `anna@social.shale.test`, password `Quay-lantern-77-ferry-orchard`, e-mail `anna@example.test` (a throw-away server on 127.0.0.1). Bluesky: handle `anna.bsky.shale.test`, app password `tcvw-3mpa-qk7n-hd2x`.
+
+**Without a browser:** `feeds-env.sh signin` (done by `up`) makes a token of `anna` and `tom` through GoToSocial's own forms (`/oauth/authorize`, `/auth/sign_in`, the "Allow" button, `/oauth/oob`) and writes to `<data folder>/out/`:
+
+* `accounts.toml`: the `[[social_accounts]]` entries for `config.toml` (id `mastodon:anna@social.shale.test`, network, server, handle, display name, scopes `read write`; the same for Bluesky), to append to the file of `ui-env.sh run --config`.
+* `fake-secrets/<key>`: the secret entries for the pretend `secret-tool` of `tests/ui-env` (`FAKE_SECRET_DIR`), named by the checksum of the attributes `application shale-addon/shale server social:<length of the address>:<address>:<handle> user secret` (`src/secrets.rs:124`, `src/secrets/secret_tool.rs:15`, `src/secrets/addon.rs`). The test `dev_179_the_sign_in_entries_are_what_shale_reads…` asks the real `tests/ui-env/secret-tool` for them. The folder is mode 0700, the tokens are secrets of a throw-away server.
+* `feeds-env.sh token <user>` prints one token for scripts.
+
+**Shale's own sign-in dialog** (Step 1 "Open sign-in page in browser", Step 2 "paste the code", `accounts_ui.rs:162`, `:424`) can be shown: Shale registers its app and calls `opener::open_signin_url` (`accounts_ui.rs:171`). In the fence there is no browser, so a stand-in `xdg-open` that writes the address to a file is needed (the lead's lane, #1347); then `feeds-env.sh code <that address> anna` prints the code (it signs in by the forms and reads the code off `/oauth/oob`) to type into Step 2. The "I already have an access token" checkbox takes `feeds-env.sh token anna` without any of that. The dialog's text "Shale only asks for permission to read" (`accounts_ui.rs:431`) is out of date: the code asks for `read write` (found in passing, not changed here).
+
+## The seed, and its dates
+
+Invented, believable English: a self-thread of three posts (Grace, the ferry timetable board), a post with three pictures with descriptions (Tom, generated PNGs), a post with a video (Tom; `src/testdata/media/clip.mp4`, mounted), a content warning (Grace, "Book club spoilers"), a quote (Tom quotes Anna), a link post with a preview card, replies, a mention, a poll with two votes and a second poll that ends five minutes after the seeding (its "poll ended" notification arrives then), boosts, favourites (grouped), an edit of a boosted post (the "update" notification), a follow request (Anna's account is locked; Mira asked), a list "Harbour people". Bluesky: the same people with a thread, three pictures, a video, a quote, replies, a repost, likes, a follow, a mention and a custom feed "Harbour news".
+
+**Dates.** GoToSocial 0.22.6 accepts a `scheduled_at` in the past and then backdates the status (swagger text of `POST /api/v1/statuses`; `internal/processing/status/create.go:105-135`; allowed by default, `instance-allow-backdating-statuses: true`). The seed uses it: every post is 5 to 40 hours before the day of seeding, so the days that the clips show are real days, not "now". Things GoToSocial makes at the moment of the action (a boost, a favourite, a follow, every notification) carry the seeding time. Why not the recordings' frozen clock directly: a backdated status needs a date in the past of the server's real clock, and the server's clock cannot be frozen. So the seed is relative to the day it ran, and `feeds-env.sh now` prints the value for `SHALE_FAKE_NOW`: one hour after the seeding, so no notification lies in the future of the frozen clock. `SHALE_FEEDS_NO_BACKDATE=1` seeds without past dates if a server refuses them. Bluesky's records carry their dates in the same way (hours before the first start). To be checked at the first start: that backdated posts show in the Home feed of the follower (GoToSocial does "not push" them; a timeline loaded after the seeding reads them from the database).
+
+## The fence (tests/ui-env)
+
+What `tests/ui-env/ui-env.sh` needs for this stack (not edited here, #1347 is rewriting it): the table entry
+
+```
+feeds) echo "shale-feeds-env front social.shale.test bsky.shale.test plc.directory video.bsky.app tests/feeds-env/data/certs/ca.crt" ;;
+```
+
+(project `shale-feeds-env`, the service `front` holds the network, the CA is `data/certs/ca.crt`; with another data folder the path changes), the mount `-v <ca>:/certs/feeds/ca.crt:ro` and `env = SSL_CERT_FILE=/certs/feeds/ca.crt` in a recipe, the account entries `out/accounts.toml` as the `--config`, and `out/fake-secrets` as `FAKE_SECRET_DIR` (a mount at the place the pretend tool reads). `plc.directory` and `video.bsky.app` are aliases only inside the fence, where they lead to this container and nowhere else.
+
+**The fence must give the stack a public-looking address.** Shale loads every picture, avatar and video of a post with `media_download::download_up_to` (`src/media_download.rs:19`), which only talks to hosts whose addresses are *public* (`http_curl.rs:335`, `http_redirect.rs:103`, `netguard.rs:203`, always on outside the program's own tests, SEC-050). The network of the fence is made with `podman network create --internal` (`ui-env.sh:87`), whose default subnet is private: every picture would be refused ("not on the internet"). The same holds for the Bluesky DID lookup (`bluesky.rs:563`, `api_public`). `public_v4` (`netguard.rs:168`) treats an address as public unless it is loopback, private, link-local, shared, multicast or `0/8`, so a subnet such as `198.51.100.0/24` (TEST-NET-2, nobody routes it) passes: `network create --internal --subnet 198.51.100.0/24`. This is the most likely thing to stop the first recording with pictures.
+
+## What the program fixes (listed, not changed)
+
+* `src/social/video.rs:20` (`VIDEO_SERVICE = "https://video.bsky.app"`, used at `bluesky.rs:114`): the video service of a Bluesky post. Nothing sets it outside the program's tests. The stand-in answers `app.bsky.video.getUploadLimits`, `uploadVideo` and `getJobStatus` when the request is for the host `video.bsky.app`, which the fence gives to this container (alias plus the certificate name).
+* `src/social/bluesky.rs:551` (`https://plc.directory/{did}`) and `:563`: the lookup of the data server of an author, used only to download the original file of a Bluesky video (`download_blob`, `clips.rs:78`). The accounts are `did:plc:`; `plc.directory` is aliased in the fence to this container, which serves `GET /did:plc:…` (a `did:web` would need its own host name per account, and Shale refuses `did:web` with a path). Sign-in itself needs no lookup: `createSession` answers with the DID document (`bluesky.rs:77`).
+* The addresses of avatars and links on `bsky.app` (`bluesky.rs:381`, `:387`) are only links to open in a browser.
+
+## Tests
+
+`tests/feeds_env_script.rs` (no container, no network; `python3` is needed for the Python checks, a test without it says so and passes): images pinned, ports on 127.0.0.1, unknown verbs refused, the lock, two copies and the marker, the project prefix, the sign-in entries read back by the real pretend `secret-tool`, no real names or hosts in the seed, the front passes a request through unchanged and fills only listed gaps, refuses a gap in one place only, `gaps.json` and `docs/screenshots/mastodon-gaps.md` hold the same ids, and the Bluesky stand-in keeps a like, a post and its deletion. The running stack is proven only by its first start (#1350).
+
+## First start: what to look at, in order of risk
+
+1. `podman-compose` with `name:` and `${…:?}` in `compose.yaml`, and the bind mounts of `./` and of the one file over it.
+2. GoToSocial starts as user 1000 on named volumes (`/gotosocial/storage`, `/gotosocial/.cache`) and `admin account create` / `confirm` work through `compose exec`.
+3. The sign-in by forms (`seed.py: authorize_code`): the redirects and the Allow page of `v0.22.6`.
+4. Backdated posts appear in the Home feed; the poll, edit and follow-request notifications arrive.
+5. The public-looking subnet of the fence (above), then pictures and a video in a post.
+6. `compose exec` prints only the token on standard output for `token`.

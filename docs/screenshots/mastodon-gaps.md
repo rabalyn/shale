@@ -66,9 +66,9 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 - **What the stub invents:** the quote part on the seeded quoting posts and on posts made through the Quote button (see `quote-posts-write`).
 - **Clip:** `feeds-tour`.
 - **Check it yourself:**
-  1. **Only reads.** Find a post that quotes another post (on mastodon.social or another server of version 4.5 or newer, search your Home feed for a post that shows a framed post inside it; ask someone to quote one of your own posts if you find none).
-  2. **Only reads.** Look at the frame: author, text, counts of the quoted post.
-  3. **Only reads.** Press **Favourite** on the framed post? No: that changes something. Only read the counts.
+  1. **Only reads.** Find a post that quotes another post. Quoting needs a server of Mastodon 4.5 or newer: look through your Home feed for a post that shows a framed post inside it. If there is none, ask someone on such a server to quote one of your posts.
+  2. **Only reads.** Look at the frame: author, text, and the counts of the quoted post.
+  3. **Only reads.** Compare the counts in the frame with the counts of the quoted post itself (open it from its own link): they must be the same.
 - **Expected result in Shale:** the frame shows the quoted post with its author, text and its own counts, not the counts of the quoting post.
 - **Status:** not checked
 - **Your finding:**
