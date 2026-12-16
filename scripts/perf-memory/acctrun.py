@@ -366,7 +366,13 @@ def archive_run(env):
     env.first = after
 
 
+ENCRYPTED_NOTE = ("the encrypted half of the rooms is listed but its messages are not readable: the new device is not verified and the key backup was not restored (no recovery was tried; "
+                  "a fresh sign-in shows such a message as undecryptable with `Enter recovery key…`, src/chat/item_ui.rs), so the decrypted text of those rooms is not in memory")
+
+
 def work(env):
+    if env.p["kind"] == "matrix" and env.p["driver"] == "acct-sync":
+        env.rec.setdefault("notes", []).append("Matrix: no room is opened, this is the memory after sign-in and the first sync with the room list; " + ENCRYPTED_NOTE)
     prepare(env)
     if env.p["driver"] == "acct-archive":
         return archive_run(env)

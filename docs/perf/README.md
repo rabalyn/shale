@@ -664,11 +664,11 @@ threads (`llvmpipe-*`) are listed apart from the program's own; latency numbers 
 time and instructions are the numbers to compare, and every run records the load average. A profile run (`--flame`) is a run
 of its own: its latency numbers are not used.
 
-## How much memory does Shale need? (#1448, DEV-201 to DEV-211)
+## How much memory does Shale need? (#1448, DEV-201 to DEV-213)
 
 `scripts/perf-memory/` measures the memory of a real Shale and of everything it starts (add-on helpers, ffmpeg, pandoc, git, a TeX), one change at a
-time from the same **base**: 1,000 notes, one ordinary note open, no account, no add-on. The result is one data file, `docs/perf/memory.jsonl` (one JSON
-line per run, schema 1; the file appears with the first measured stage), and charts made from it by a script. Every size, number of runs, time, stop time and
+time from the same **base**: 1,000 notes, one ordinary note open, no account, no add-on. The result is one data file, `memory.jsonl` in the state folder (one JSON
+line per run, schema 1; `memory.py publish` copies the complete attempts to `docs/perf/memory.jsonl`), and charts made from it by a script. Every size, number of runs, time, stop time and
 limit is in one table, `scripts/perf-memory/points.toml`; an answer of the owner changes the table, not the code.
 
 **What is measured, per process:** PSS (shared memory counted once) and RSS, VmSize and VmPeak (the address space that RLIMIT_AS and the limit of EXT-368
@@ -688,9 +688,10 @@ pictures in a second phase), B1 to B5 one feature on (git sync with a local bare
 ```sh
 python3 scripts/perf-memory/memory.py estimate --stage 1          # runs and time (the table's estimates)
 python3 scripts/perf-memory/memory.py dry-run --stage 1 --binary B --addons DIR [--tool ffmpeg=DIR …]
-python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR --data docs/perf/memory.jsonl [--tool lualatex=DIR] [--series SERIES_DIR]
+python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR [--data FILE] [--tool lualatex=DIR] [--series SERIES_DIR]   # data and series default to the state folder
 python3 scripts/perf-memory/memory.py status [--list]             # stage, done / failed / skipped / left, the current run, time left, alive
 python3 scripts/perf-memory/memory.py stop                        # ends the stage after cleaning up
+python3 scripts/perf-memory/memory.py publish                     # the complete attempts into docs/perf/memory.jsonl
 python3 scripts/perf-memory/charts.py docs/perf/memory.jsonl --out docs/perf/memory-charts
 ```
 
@@ -699,7 +700,7 @@ only the helper it needs beside a copy of `shale`, where a shipped helper is fou
 Give `--build-version/--build-commit/--build-profile` (else the version is read from `shale --version`). The sizes are the table's; `dry-run` runs every point once
 at the small sizes of `[dry_run]` with shortened settling into its own data file and lists ok, failed and skipped per point.
 
-**Unattended.** `start` detaches the stage (a new session, a log `harness.log` in the state folder `<run folder parent>/shale-memory-state-<uid>`, one instance at a
+**Unattended.** `start` detaches the stage (a new session, a log `harness.log` in the state folder `${XDG_STATE_HOME:-~/.local/state}/shale-memory`, one instance at a
 time through a lock file there) and runs it under `systemd-inhibit --what=sleep:idle --mode=block`. **That inhibitor lock is the only thing that keeps the machine
 awake:** it belongs to the process and is gone when the process ends; no system or desktop setting is changed. If the lock is refused, `start` does not start and says
 so (`--without-sleep-lock` starts anyway). Each finished run is appended to the data file at once; starting the same stage again continues with what is missing (the
@@ -765,13 +766,13 @@ is the estimate of making and seeding the stack once. `memory.py estimate` and `
 (project `shale-<stack>-mem-<size>`), seeds it once, runs all runs of the row against it and takes it away with its volumes. It is all in podman's own storage and the run folder, both counted in the 50 GB rule.
 
 ```sh
-python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR --data docs/perf/memory.jsonl --tool matrix-seed=PATH --zammad-upstream DIR
+python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR --tool matrix-seed=PATH --zammad-upstream DIR
 ```
 
 **What the stage needs besides the build.** The images of the stacks (`podman image exists`; nothing is pulled; the stage start prints what is missing and the points of that kind are `skipped` with the image's
 name), the image of the fence (`ui-env.sh image-tag`), `--tool matrix-seed=PATH` for Matrix (else its points are `skipped`), `--zammad-upstream DIR` (the folder `tests/zammad-env/.work/upstream` of a checkout,
-else the Zammad points are `skipped`: the first start of a copy would clone it from the internet), `--addons` with the helpers `caldav`, `forge`, `matrix`, `zammad`, `dokuwiki`, `xwiki`. XWiki (C8) is `skipped`:
-its stack has no project or port setting for a copy of its own, and the harness never touches the normal stack.
+else the Zammad points are `skipped`: the first start of a copy would clone it from the internet), `--addons` with the helpers `caldav`, `forge`, `matrix`, `zammad`, `dokuwiki`, `xwiki`. XWiki (C8) needs the offline snapshot
+of its stack (`~/.cache/shale-xwiki-env`; its copy only restores it, DEV-213) and is `skipped` without it.
 
 **Where it runs.** The stage runs outside any namespace (podman and 127.0.0.1 are needed); a run of the old points under `unshare -rn`, a run of an account point under `podman unshare`, where Shale in the
 container of `tests/ui-env` is readable (its container lies in a child user namespace of podman's) and podman works. The container is made by the harness itself under a name `shale-ui-run-mem-<token>` and the
@@ -789,6 +790,19 @@ rooms of the sliding sync and the messages Shale pages in, not every room's whol
 120 days back and 400 ahead. Restarts are normal starts on a copy of the profile of the first first sync; a cut-off first sync is the state they start from, and their record says so. If the kept profile is
 gone (a resume after a crash) it is made again by a first sync that is not recorded, or the restart fails with the reason.
 
-**What is not verified yet** (nothing here was run in a container): the xrig lines of the Matrix sign-in and of opening the Feeds view (`[accounts] matrix_signin`, `feed_open`; the dry run fixes them), that the
-encrypted half of the Matrix rooms can be read by the new device (the keys: `matrix-env.sh responder`; without them the record's parameters would have to say so), where the calendar and forge add-ons keep
-their caches (hence *quiet*), the names of the importer and the sink in the CLI, and the PSS read of a container's process from `podman unshare` (tried only with a stand-in process).
+**What is not verified yet** (nothing here was run in a container): the Matrix sign-in (the keys are derived from the source, `signin_tabs` is a guess; the dry run's pictures `signin-typed` and
+`signin-failed` show where the text went), the wheel position in the Feeds view, the REST count of the XWiki push, the shapes of the settings files (compared with the serde structs, named in `accounts.py`, never loaded
+by Shale) and the PSS read of a container's process from `podman unshare` (tried only with a stand-in process). **Matrix:** no room is opened, so the number is the memory after sign-in and first sync with the room
+list; the encrypted half of the rooms stays undecryptable (a fresh sign-in without the recovery key shows `Enter recovery key…`; no recovery is tried), and every Matrix record says both in `notes`. The forge
+helper keeps its cache in memory only and works when a view asks it: its run needs a forge helper process below Shale or it is `failed` (nothing was fetched); there is no drive of the forge view yet.
+
+**Attempts and where the results are.** The point is the unit (DEV-212): a record carries an attempt id; a point counts only when all its runs are there under one id, one build and one state of the harness; an
+interrupted point (a crash after run 4 of 6) starts again from run 1 under a new id, and `--retry-failed` repeats the whole point. Nothing is deleted from the data file; status, estimate, charts and `publish`
+use the newest complete attempt, and an interrupted one is named, not shown. **A resume seeds the stack again** (up to about 3 hours for the very large Matrix). Results and state are in
+`${XDG_STATE_HOME:-~/.local/state}/shale-memory/` (`memory.jsonl`, `dry-run.jsonl`, `harness.log`, `status.json`, `now.json`, `series/`, pictures), not in the worktree; `--state-dir` and `--data` below /tmp or on a
+tmpfs are refused. `python3 scripts/perf-memory/memory.py publish` copies the complete attempts into `docs/perf/memory.jsonl` after the check for private data; `charts.py` reads either file. The large
+run folders and the server copies are below /var/tmp. `--binary` and `--addons` must exist, their sha256 is in every record and the stage stops when the binary's hash changes between points. **The checkout that runs the
+stage must hold no binary in a `target*` folder:** a clean-up job clears those even in a locked worktree; give the binary by a path outside them.
+
+**A restart** has no `--config` and no `--secrets`: the kept profile holds the settings file and the pretend keyring (`data/fake-secrets`) and the marker `.shale-ui-env-profile` that `--profile` accepts, and the feeds
+stack's own `fake-secrets` folder is mounted again. A failed run carries no token in its reason (the values of the run's secrets file are removed).

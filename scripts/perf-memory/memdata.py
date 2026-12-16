@@ -23,7 +23,7 @@ TOP = {
     "outcome": str, "reason": str, "pss_ok": bool, "settled": (dict, type(None)), "peak": (dict, type(None)), "kernel_peaks": dict, "cpu": dict,
     "roles": dict, "profile_disk": dict, "durations": dict, "disturbances": list,
 }
-OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict}
+OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list}
 SHALE_KEYS = ("version", "commit", "profile")
 MACHINE_KEYS = ("cpu", "cores", "memory_kb", "kernel", "renderer")
 # an absolute path in a text: a slash that starts the text or follows a space, a quote, `=`, `(` or `:` and is followed by a name; `~/`; a drive

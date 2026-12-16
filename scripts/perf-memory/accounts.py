@@ -11,6 +11,15 @@ run folder (mode 0600) that is mounted read-only; they are never printed, logged
   zammad    `[[addons.zammad.accounts]]` with a query for every ticket and `ask_above = 0` (never ask before a big first sync), secret `shale-addon/zammad | <id> | token`
   forgejo   `[[addons.forge.accounts]]` kind forgejo with `owner/repo` of the seeding, secret `shale-addon/forge | <id> | token` (a token of the copy, made through its API)
   mastodon  the `[[social_accounts]]` entry of `<feeds dir>/out/accounts.toml` for anna and the folder `out/fake-secrets` as the pretend keyring (feeds-env.sh signin)
+Where each shape was compared (this checkout): `[[mail_accounts]]` with `MailAccount` (src/config.rs:159) and the fixture tests/ui/fixtures/config/mail-oauth.toml; the keyring
+triple (application `shale-addon/<id>`, server = account, user = name) with `Name::triple` (src/secrets/addon.rs:65) and `CORE = "shale"` (src/registry/mod.rs:24), mail's account
+`mail:<id>` and name `password` with `mail_name` (src/secrets.rs); `[[logins]]` with `Login` (src/logins.rs:23) and its keyring entry `shale/login|<id>|password` (src/secrets.rs `LOGIN_APP`);
+`[[addons.<id>.accounts]]` with `Account::from_value` (src/extension/accounts/model.rs:63, host fields id, name, url, folder, sync_on_start, sync_hours; the rest are the manifest's
+`account_schema`: crates/shale-addon-caldav|zammad|forge/manifest.toml); `[[calendars]]` type `addon` with `SourceKind::Addon` (src/calendar/store.rs:28; the collection id is the calendar's
+address, as in src/addon_caldav/env_tests.rs); `[[social_accounts]]` is copied as `feeds-env.sh signin` wrote it (`SocialAccountEntry`, src/social/mod.rs:124); `[[chat_accounts]]` with
+`ChatAccountEntry` (src/chat/mod.rs:63); the importer id `dokuwiki/import` (crates/shale-addon-dokuwiki/manifest.toml:19, `import.addon` of src/cli/table.rs:192) and the command
+`publish xwiki` (sink `push`, manifest.toml:20, `publish.addon` of src/cli/table.rs:117); the sink's password is `credential::store(addon, sink id, field)` (src/extension/sink/net.rs:173).
+NOT RUN in Shale: none of these files was loaded by a real Shale.
   matrix    only `enabled_addons`: Shale signs in through the browser (the stack's pretend browser is `xdg-open` in the fence), `acctrun` drives that sign-in
   dokuwiki  no account: the command `shale import dokuwiki/import /import --folder <new folder>` (the importer is `dokuwiki/import`, EXT-145)
   xwiki     the vault of the seeding (its `.shale/settings.json` names the sink) and the command `shale publish xwiki`

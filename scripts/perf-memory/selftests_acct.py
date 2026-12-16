@@ -895,3 +895,19 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
         conn.close()
         sqlite3.connect(os.path.join(db, "matrix-sdk-media.sqlite3")).execute("CREATE TABLE m (x)").connection.close()
         assert syncwatch.growth("matrix", os.path.join(tmp, "data"), "") == 7
+
+
+@test
+def the_matrix_records_say_that_no_room_was_opened_and_the_encrypted_half_was_not_readable():
+    """work(): a Matrix first sync or restart carries the note (not a disturbance, which would repeat the run); the record validates with it"""
+    with Tmp() as tmp:
+        acctrun, env = acct_env(tmp)
+        env.p = {**env.p, "kind": "matrix", "driver": "acct-sync"}
+        env.copy = seeded("matrix", tmp, counts={"messages": 1})
+        acctrun.prepare = lambda e: (_ for _ in ()).throw(RuntimeError("stop here"))
+        env.rec = sample_record(point="C2-small", part="C")
+        try:
+            acctrun.work(env)
+        except RuntimeError:
+            pass
+        assert env.rec["notes"] and "undecryptable" in env.rec["notes"][0] and "no room is opened" in env.rec["notes"][0] and env.rec["disturbances"] == [] and memdata.validate(env.rec) == [], memdata.validate(env.rec)
