@@ -5,7 +5,7 @@
 //! an id of its own for what it registers, and takes it out again.
 
 use super::merge::{merge, Merged, Options};
-use super::owned::{self, field_part};
+use super::owned::{self, field_part, heading_part, section_part};
 use super::parse::Existing;
 use super::rewrite::{register, rewritten};
 use super::section::Resolved;
@@ -129,6 +129,31 @@ fn own_013_an_edit_and_a_rewrite_of_a_link_in_either_order_leave_the_edit_the_pe
     assert_eq!((unhash(&again.text), again.copy, again.blocks), (unhash(&edited), false, 0));
     let real = go(&l, &ticket(tag, "[[Other]]"), Some(&edited));
     assert!(real.blocks == 1 && real.text.contains("my [[Goal]]") && real.text.contains("customer: \"[[Other]]\""), "{}", real.text);
+}
+
+// spec: OWN-009, OWN-013
+#[test]
+fn own_009_a_source_value_that_is_forgotten_never_overwrites_a_field_or_adopts_a_heading_the_person_changed() {
+    let tag = "own1409i";
+    let (l, p) = (layout(tag), ticket(tag, "[[Target]]"));
+    let t0 = go(&l, &p, None).text;
+    let fixed = rewritten(&l, &t0, &renamed(&t0)).unwrap();
+    // the source gives what the entry says, and the person edited the field since: the entry only forgets its source value, their text stays where it is
+    let mine = fixed.replace(MOVED, "customer: \"my [[Goal]]\"");
+    let m = go(&l, &ticket(tag, "[[Goal]]"), Some(&mine));
+    assert!(m.text.contains("customer: \"my [[Goal]]\"") && (m.blocks, m.copy) == (0, false), "{}", m.text);
+    let e = entry(&l, &m.text, &field_part("customer"));
+    assert_eq!((e.value, e.source), (entry(&l, &fixed, &field_part("customer")).value, None), "it is still an edit, and the source value is gone");
+    // a section whose entry has a source value, with a heading the person changed: the heading is not adopted as what Shale wrote
+    let (section, heading) = (section_part("11"), heading_part("11"));
+    let value_of_section = entry(&l, &t0, &section).value;
+    let with_source = t0.replace(&format!("{section}={value_of_section}"), &format!("{section}={value_of_section}/0123456789abcdef"));
+    let changed = with_source.replace("## 1. Ann, 2026-11-02 10:00, mail", "## 1. Mine");
+    assert_ne!(changed, with_source);
+    let m = go(&l, &p, Some(&changed));
+    assert!(m.text.contains("## 1. Mine\n") && (m.blocks, m.copy) == (0, false), "{}", m.text);
+    assert_eq!(entry(&l, &m.text, &heading).value, entry(&l, &t0, &heading).value, "the heading stays an edit of the person");
+    assert_eq!(entry(&l, &m.text, &section).source, None);
 }
 
 // spec: OWN-013
