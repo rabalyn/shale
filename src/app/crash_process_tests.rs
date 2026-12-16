@@ -39,6 +39,10 @@ fn child() {
         "stale" => child_stale(),
         "end_now" => child_end_now(),
         "mark_killed" | "mark_ends" | "mark_session_end" => child_mark(&dir, &case),
+        #[cfg(target_os = "linux")]
+        "exec_first" => child_exec_first(&dir),
+        #[cfg(target_os = "linux")]
+        "exec_second" => child_exec_second(&dir),
         "double_unbordered" => child_double(),
         #[cfg(target_os = "linux")]
         "display_gone" => child_display_gone(),
@@ -191,6 +195,34 @@ fn child_mark(dir: &Path, case: &str) {
         _ => crate::session_end::process().request(),
     }
     say("done");
+    crate::crash::end_now(0)
+}
+
+/// The start after the wait for the old Shale (CRASH-007): the first life holds the instance lock, lets it go and starts itself again with `exec`, with a marker in the
+/// environment and the options of the wait among its arguments.
+#[cfg(target_os = "linux")]
+fn child_exec_first(dir: &Path) {
+    let folder = dir.join("lock-folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let held = crate::instance::acquire(&folder, Duration::ZERO).unwrap().expect("the lock is free");
+    say(&format!("first\t{}", std::process::id()));
+    drop(held);
+    // (the child has one thread: nothing else reads the environment)
+    std::env::set_var("SHALE_EXEC_MARK", "inherited");
+    std::env::set_var(CASE, "exec_second");
+    let mut args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    args.extend(["--restarted", "--after-crash", "unknown", "--test-threads", "1"].map(std::ffi::OsString::from));
+    let error = crate::instance::exec_again(&std::env::current_exe().unwrap(), &crate::instance::args_after_wait(args));
+    say(&format!("the exec failed\t{error}"));
+    std::process::exit(5)
+}
+
+/// The second life of the program above: the same process, its arguments and variable, and the lock is free to take.
+#[cfg(target_os = "linux")]
+fn child_exec_second(dir: &Path) {
+    let free = crate::instance::acquire(&dir.join("lock-folder"), Duration::ZERO).unwrap().is_some();
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    say(&format!("second\t{}\t{}\t{free}\t{}", std::process::id(), std::env::var("SHALE_EXEC_MARK").unwrap_or_default(), args.join("\u{1f}")));
     crate::crash::end_now(0)
 }
 
@@ -547,4 +579,20 @@ fn crash_010_a_run_that_hears_the_end_of_the_session_takes_its_mark_away_at_once
     let (next, _) = mark_child("mark_ends", &dir);
     assert_eq!(run_mark::notice(&folder), None);
     drop(next);
+}
+
+// spec: CRASH-007
+#[cfg(target_os = "linux")]
+#[test]
+fn crash_007_the_start_after_the_wait_is_the_same_process_with_the_arguments_without_the_options_of_the_wait() {
+    let dir = test_dir::TestDir::new("crash-process-exec");
+    let (kid, _stdin, rx) = start("exec_first", &dir);
+    let first: Vec<String> = line_with(&rx, "first").split('\t').map(str::to_string).collect();
+    let second: Vec<String> = line_with(&rx, "second").split('\t').map(str::to_string).collect();
+    assert_eq!(first[1], second[1], "the same process id: it was replaced, not followed by another");
+    assert_eq!(second[2], "inherited", "the environment is as it was");
+    assert_eq!(second[3], "true", "the lock that the first life let go can be taken by the second");
+    let expected = ["--exact", "app::crash_process_tests::child", "--nocapture", "--test-threads", "1"].join("\u{1f}");
+    assert_eq!(second[4], expected, "its own arguments, without `--restarted` and `--after-crash unknown`, the others in order");
+    assert!(kid.wait().success());
 }

@@ -919,6 +919,10 @@ fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (O
             None
         }
         (_, instance::Step::StillRunning(_)) => match instance::wait_for_old(&dir, if let instance::Start::AfterCrash { started } = start { started } else { None }) {
+            // Linux: winit allows one event loop per process and the wait made it, so Shale starts itself again (`instance::go_on_after_wait`); elsewhere it goes on here
+            #[cfg(target_os = "linux")]
+            instance::Waited::Got(lock) => instance::go_on_after_wait(lock),
+            #[cfg(not(target_os = "linux"))]
             instance::Waited::Got(lock) => owned(lock, &mut handover),
             // the old Shale ended and another one runs now: it is not blamed, it gets the folders as a normal start gives them
             instance::Waited::HandOver => hand_over_and_end(),
@@ -1065,6 +1069,18 @@ mod tests {
         for bad in [&["--after-crash"][..], &["--after-crash", "soon"], &["--after-crash", "-1"]] {
             assert!(matches!(parse(bad), Parsed::Bad(_)), "{bad:?}");
         }
+    }
+
+    // spec: CRASH-007
+    #[test]
+    fn crash_007_the_arguments_after_the_wait_parse_as_a_normal_start_with_the_rest_unchanged() {
+        let original = ["--restarted", "--after-crash", "unknown", "--without-tabs", "--view", "--restarted", "--vault", "/v"];
+        let before = cli(parse(&original));
+        assert!(before.restarted && before.after_crash == Some(None), "the start of the crash window");
+        let after: Vec<String> = instance::args_after_wait(original.iter().map(std::ffi::OsString::from)).into_iter().map(|a| a.into_string().unwrap()).collect();
+        let c = cli(parse_args(after));
+        assert_eq!((c.restarted, c.after_crash), (false, None), "a normal start: it never waits in a window");
+        assert_eq!((c.without_tabs, c.view, c.vault), (before.without_tabs, before.view, before.vault), "everything else is as it was: the value `--restarted` of `--view` too");
     }
 
     // spec: UPD-019

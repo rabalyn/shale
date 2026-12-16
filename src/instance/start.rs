@@ -13,6 +13,8 @@ use super::{acquire, hello, CallError, Claim, Running, GRACE, RESTART_WAIT};
 use crate::fsutil::FileLock;
 use crate::i18n::{tr, tr_args};
 use eframe::egui;
+#[cfg(any(target_os = "linux", test))]
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -209,6 +211,9 @@ fn watch(dir: &Path, crashed_started: Option<u64>, got: &Arc<Mutex<Option<FileLo
     rx
 }
 
+/// The line on stderr when the window of the wait opens.
+pub const WAITING_LINE: &str = "shale: waiting for the old Shale to end";
+
 /// The words of the window when the old Shale has not ended. With a `pid` the holder is known for certain to be the Shale that crashed; without it the words say only that
 /// a Shale still holds the notes, perhaps the one that crashed, and name no process.
 pub fn still_running_text(pid: Option<u32>) -> String {
@@ -223,6 +228,8 @@ pub fn still_running_text(pid: Option<u32>) -> String {
 /// left with nothing: when no window can be opened the words go to stderr and the start ends. Shale never ends the old process by itself.
 pub fn wait_for_old(dir: &Path, crashed_started: Option<u64>) -> Waited {
     crate::i18n::select(crate::i18n::SYSTEM);
+    // (for a start from a terminal, and for the scenario that waits for it: the window of the wait is about to open)
+    eprintln!("{WAITING_LINE}");
     let got: Arc<Mutex<Option<FileLock>>> = Arc::new(Mutex::new(None));
     let phase = Arc::new(Mutex::new(Phase::Waiting));
     let mut rx = Some(watch(dir, crashed_started, &got));
@@ -283,4 +290,59 @@ pub fn wait_for_old(dir: &Path, crashed_started: Option<u64>) -> Waited {
         (Phase::HandOver, _) => Waited::HandOver,
         _ => Waited::Quit,
     }
+}
+
+/// The options that take the next argument as their value: what [`args_after_wait`] must not mistake for options (`--view --restarted` names a view). The same as the parser
+/// of `main.rs` reads (a test there parses the result of [`args_after_wait`] with it).
+#[cfg(any(target_os = "linux", test))]
+const WITH_VALUE: [&str; 12] = ["--screenshot", "--record", "--record-limit", "--view", "--keys", "--result", "--events", "--replay", "--overlay", "--size", "--vault", "--after-crash"];
+
+/// The arguments of the start that goes on after the wait: those of this start, in order, without `--restarted` and without `--after-crash` and its value. The lock is
+/// free by then, so the new start is a normal one: if another Shale takes the lock in between, it hands over at once and does not wait again in a window, so it cannot
+/// go round in a circle. `--without-tabs`, the folders and everything else stay.
+#[cfg(any(target_os = "linux", test))]
+pub fn args_after_wait(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
+    let mut kept = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--restarted") => {}
+            Some("--after-crash") => {
+                args.next();
+            }
+            Some(option) if WITH_VALUE.contains(&option) => {
+                kept.push(arg);
+                kept.extend(args.next());
+            }
+            _ => kept.push(arg),
+        }
+    }
+    kept
+}
+
+/// Replace this process by `program` with `args` (the same process id, the environment and the standard streams as they are). Only an error comes back: the program could
+/// not be started, and this process is as it was.
+#[cfg(target_os = "linux")]
+pub fn exec_again(program: &Path, args: &[OsString]) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    crate::program::relaunch_command(program).args(args).exec()
+}
+
+/// The wait got the lock. On Linux Shale goes on as the same program, started again: winit allows **one event loop per process** (`EventLoop can't be recreated`), and
+/// the window of the wait made it, so the window of the app of this process could not. The lock is let go first, and the new start claims it as a normal start. On macOS
+/// and Windows eframe reuses the loop of its thread and the start goes on in this process with the lock. The program is the running executable (the file that was
+/// replaced by an update in between gives an error here) and its arguments are [`args_after_wait`]. When the new start cannot be made, the person gets a window
+/// and stderr say so, and the process ends with exit code 1.
+#[cfg(target_os = "linux")]
+pub fn go_on_after_wait(lock: FileLock) -> ! {
+    drop(lock);
+    let args = args_after_wait(std::env::args_os().skip(1));
+    let error = match std::env::current_exe() {
+        Ok(program) => exec_again(&program, &args),
+        Err(e) => e,
+    };
+    let words = tr_args("crash-exec-failed", &[("why", &error.to_string())]);
+    eprintln!("shale: {words}");
+    super::show_message(&words, &tr("crash-quit"));
+    std::process::exit(1)
 }

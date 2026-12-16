@@ -128,3 +128,43 @@ fn crash_007_the_window_of_the_wait_moves_by_what_happens_and_asks_the_holder_ag
         }
     }
 }
+
+fn os(args: &[&str]) -> Vec<std::ffi::OsString> {
+    args.iter().map(std::ffi::OsString::from).collect()
+}
+
+// spec: CRASH-007
+#[test]
+fn crash_007_the_start_that_goes_on_after_the_wait_is_a_normal_one_with_every_other_argument_in_order() {
+    // what the crash window starts, with the options of the person's own start around it
+    let started = os(&["--restarted", "--after-crash", "1765900000", "--without-tabs", "/notes/vault", "--dev"]);
+    assert_eq!(args_after_wait(started), os(&["--without-tabs", "/notes/vault", "--dev"]));
+    assert_eq!(args_after_wait(os(&["--after-crash", "unknown", "--vault", "/v", "--restarted"])), os(&["--vault", "/v"]));
+    // the value of another option is a value, even when it reads like an option of ours
+    assert_eq!(args_after_wait(os(&["--view", "--restarted", "--keys", "--after-crash", "--vault", "--after-crash"])), os(&["--view", "--restarted", "--keys", "--after-crash", "--vault", "--after-crash"]));
+    // nothing to take away, nothing at all
+    assert_eq!(args_after_wait(os(&["--without-tabs"])), os(&["--without-tabs"]));
+    assert!(args_after_wait(os(&[])).is_empty());
+    // an option at the very end without its value does not fail
+    assert_eq!(args_after_wait(os(&["--without-tabs", "--after-crash"])), os(&["--without-tabs"]));
+    // a name that is not text is kept as it is
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = std::ffi::OsString::from_vec(vec![b'/', 0xff, b'v']);
+        assert_eq!(args_after_wait(vec![std::ffi::OsString::from("--restarted"), odd.clone()]), vec![odd]);
+    }
+}
+
+// spec: CRASH-007
+#[cfg(target_os = "linux")]
+#[test]
+fn crash_007_a_program_that_cannot_be_started_gives_an_error_and_the_process_goes_on() {
+    let dir = new_dir();
+    let error = exec_again(&dir.join("no-such-program"), &os(&["--without-tabs"]));
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    // (this line is run: the process was not replaced)
+    let file = dir.join("a-file-that-is-not-a-program");
+    crate::fsutil::write_atomic(&file, b"text").unwrap();
+    assert!(exec_again(&file, &[]).raw_os_error().is_some(), "a file that cannot be run is an error too");
+}

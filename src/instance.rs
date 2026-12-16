@@ -6,6 +6,10 @@
 pub mod socket;
 mod start;
 
+#[cfg(any(target_os = "linux", test))]
+pub use start::args_after_wait;
+#[cfg(target_os = "linux")]
+pub use start::go_on_after_wait;
 pub use start::{decide, run_started, wait_for_old, who_holds, Found, Start, Step, Waited, Who};
 
 use crate::actions::remote::{failure_of, outcome_of, reply_json, Call, Event, Request};
@@ -602,13 +606,19 @@ pub fn already_running_window() -> eframe::egui::ViewportBuilder {
 /// A tiny window that tells the person, so a double click on the icon is not silent.
 pub fn show_already_running() {
     eprintln!("{ALREADY_RUNNING}");
+    show_message(ALREADY_RUNNING, "Quit");
+}
+
+/// The small window of [`show_already_running`] with `text` and one button `button` that closes it; a start that must say something before it ends uses it too. A failure to
+/// open the window is not worth more than the message on stderr, which the caller prints.
+pub fn show_message(text: &str, button: &str) {
     let options = eframe::NativeOptions { viewport: already_running_window(), ..Default::default() };
-    // a failure to open the window is not worth more than the message on stderr
-    let _ = eframe::run_ui_native("Shale", options, |ui, _frame| {
+    let (text, button) = (text.to_string(), button.to_string());
+    let _ = eframe::run_ui_native("Shale", options, move |ui, _frame| {
         ui.add_space(8.0);
-        ui.label(ALREADY_RUNNING);
+        ui.label(&text);
         ui.add_space(12.0);
-        if ui.button("Quit").clicked() {
+        if ui.button(&button).clicked() {
             ui.ctx().send_viewport_cmd(eframe::egui::ViewportCommand::Close);
         }
     });
