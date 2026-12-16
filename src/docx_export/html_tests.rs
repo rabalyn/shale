@@ -1,0 +1,226 @@
+//! DOCX-028: the words of an HTML block are in the Word file, whatever its tags were. They need the real pandoc and skip, with a
+//! printed note, without it. Every note was also run by hand with pandoc 3.11 and the filter.
+
+use super::{export, Job};
+use crate::vault::Vault;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+/// What the export of a note made.
+struct Made {
+    /// the text of each paragraph of `word/document.xml`
+    paragraphs: Vec<String>,
+    document: String,
+    files: Vec<(String, Vec<u8>)>,
+    /// the warnings of the job, and those that the export added
+    warnings: Vec<String>,
+}
+
+impl Made {
+    fn has(&self, words: &str) -> bool {
+        self.paragraphs.iter().any(|p| p.contains(words))
+    }
+
+    fn media(&self) -> usize {
+        self.files.iter().filter(|(n, _)| n.starts_with("word/media/")).count()
+    }
+
+    fn file(&self, name: &str) -> String {
+        self.files.iter().find(|(n, _)| n == name).map(|f| String::from_utf8_lossy(&f.1).into_owned()).unwrap_or_default()
+    }
+
+    fn warned(&self, words: &str) -> usize {
+        self.warnings.iter().filter(|w| w.contains(words)).count()
+    }
+}
+
+/// The text of each paragraph of a `document.xml`, the entities of XML decoded.
+fn paragraphs(xml: &str) -> Vec<String> {
+    xml.split("</w:p>")
+        .map(|p| {
+            let (mut text, mut rest) = (String::new(), p);
+            while let Some(i) = rest.find("<w:t") {
+                rest = &rest[i + 4..];
+                if !rest.starts_with(['>', ' ']) {
+                    continue;
+                }
+                let Some(open) = rest.find('>') else { break };
+                let body = &rest[open + 1..];
+                let Some(close) = body.find("</w:t>") else { break };
+                text.push_str(&body[..close]);
+                rest = &body[close..];
+            }
+            text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+        })
+        .collect()
+}
+
+/// A PNG file of `size` pixels square in `dir`.
+fn put_png(dir: &Path, name: &str, size: u32) {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(size, size).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    std::fs::write(dir.join(name), bytes.into_inner()).unwrap();
+}
+
+/// The Word file of the note `text` in a vault with the pictures `a.png`, `b.png` and `c.png` (all different), or None without pandoc.
+fn made(tag: &str, text: &str) -> Option<Made> {
+    let Some(pandoc) = crate::import::docx::locate("") else {
+        eprintln!("skipping: pandoc is not installed here");
+        return None;
+    };
+    let dir = test_dir::TestDir::new(tag);
+    for (name, size) in [("a.png", 4), ("b.png", 5), ("c.png", 6)] {
+        put_png(&dir, name, size);
+    }
+    std::fs::write(dir.join("N.md"), text).unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    let job = Job::new(pandoc, &vault, Path::new("N.md"), text, None, false, true);
+    let bytes = export(&job, &AtomicBool::new(false)).unwrap();
+    let files = crate::unpack::read_zip_files(&bytes).unwrap();
+    let document = files.iter().find(|(n, _)| n == "word/document.xml").map(|f| String::from_utf8_lossy(&f.1).into_owned()).unwrap();
+    let mut warnings = job.warnings.clone();
+    warnings.extend(job.web_warnings.lock().unwrap().iter().cloned());
+    Some(Made { paragraphs: paragraphs(&document), document, files, warnings })
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_the_filters_reader_is_the_reader_of_the_export() {
+    let line = super::FILTER.lines().find(|l| l.starts_with("local READER = '")).expect("the filter names its reader");
+    assert_eq!(line, format!("local READER = '{}'", super::READER));
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_p_center_and_a_div_over_three_lines_keep_their_words_and_their_alignment() {
+    let text = "before\n\n<p align=\"center\">Important words</p>\n\n<center>more words</center>\n\n<div align=\"right\">\n  three\n  lines\n  here\n</div>\n\nafter\n";
+    let Some(m) = made("docx028-p", text) else { return };
+    for words in ["before", "Important words", "more words", "three", "here", "after"] {
+        assert!(m.has(words), "{words:?}: {:?}", m.paragraphs);
+    }
+    assert!(m.document.matches("<w:jc w:val=\"center\"/>").count() >= 2 && m.document.contains("<w:jc w:val=\"right\"/>"), "{}", m.document);
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_table_is_lines_of_words_with_one_warning_a_heading_and_list_tags_keep_theirs() {
+    let text = "# Top\n\n<table>\n  <tr><th>Name</th><th>Qty</th></tr>\n  <tr><td>Apple</td><td>3 &amp; more</td></tr>\n</table>\n\n<table><tr><td>Pear</td></tr></table>\n\n<h2>Sub heading</h2>\ntext under heading\n\n<ul>\n  <li>one</li>\n  <li>two\n    <ul><li>two a</li></ul>\n  </li>\n</ul>\n\n<ol><li>first</li><li>second</li></ol>\n";
+    let Some(m) = made("docx028-table", text) else { return };
+    for words in ["Name | Qty", "Apple | 3 & more", "Pear", "Sub heading", "text under heading", "one", "two a", "second"] {
+        assert!(m.has(words), "{words:?}: {:?}", m.paragraphs);
+    }
+    assert!(m.document.matches("<w:numPr>").count() >= 5, "the items are list items");
+    assert_eq!(m.warned("table"), 1, "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_quote_over_several_lines_a_list_item_a_numbered_step_and_a_ten_list_keep_their_words() {
+    let text = "> <p align=\"center\">\n> quoted words\n> </p>\n> more quote\n\n- <div>\n  item in list\n  </div>\n\n1. step one\n\n   <p>\n   second paragraph words\n   </p>\n\n10. ten\n    <div>\n    ten words\n    </div>\n\n<blockquote>\nsimple quote words\n</blockquote>\n";
+    let Some(m) = made("docx028-quote", text) else { return };
+    for words in ["quoted words", "more quote", "item in list", "step one", "second paragraph words", "ten words", "simple quote words"] {
+        assert!(m.has(words), "{words:?}: {:?}", m.paragraphs);
+    }
+    assert_eq!(m.warned("layout"), 1, "the quote tag is a layout that is lost: {:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_the_text_after_a_rule_after_a_heading_and_right_below_a_block_stays() {
+    let text = "before\n\n---\n<div>\nafter rule words\n</div>\ndirectly below\n\n# H\n<section>\nafter heading words\n</section>\n";
+    let Some(m) = made("docx028-after", text) else { return };
+    for words in ["before", "after rule words", "directly below", "after heading words"] {
+        assert!(m.has(words), "{words:?}: {:?}", m.paragraphs);
+    }
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_picture_in_each_syntax_inside_a_block_is_in_the_file_and_a_file_address_is_still_refused() {
+    let text = "<div>\n![[a.png]] ![md](b.png) <img src=\"c.png\" width=\"300\">\nwords next to the pictures\n</div>\n";
+    let Some(m) = made("docx028-pictures", text) else { return };
+    assert_eq!(m.media(), 3, "{:?}", m.files.iter().map(|f| &f.0).collect::<Vec<_>>());
+    assert!(m.has("words next to the pictures"), "{:?}", m.paragraphs);
+    let other = test_dir::TestDir::new("docx028-loose");
+    std::fs::write(other.join("loose.png"), b"x").unwrap();
+    let address = crate::media::testdata::file_address(&other.join("loose.png"));
+    let Some(m) = made("docx028-refused", &format!("<div>\n![x]({address}) kept words\n</div>\n")) else { return };
+    assert_eq!(m.media(), 0);
+    assert!(m.has("x kept words") && !m.document.contains("file:"), "{:?}", m.paragraphs);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_pre_is_a_code_block_script_style_and_comments_stay_out_and_entities_and_a_quoted_gt_are_read() {
+    let text = "<pre>\nline <b>1</b> &lt;x&gt;\n    indented\n</pre>\n\n<script>\nalert('gone');\n</script>\n\n<style>\np { color: red }\n</style>\n\n<!-- hidden comment words -->\n\n<div title=\"a > b\">quoted gt words</div>\n\n<div>a &lt;script&gt; b &amp; c 3 < 4</div>\n";
+    let Some(m) = made("docx028-pre", text) else { return };
+    assert!(m.has("line 1 <x>") && m.has("indented"), "{:?}", m.paragraphs);
+    assert!(m.has("quoted gt words") && m.has("a <script> b & c 3 < 4"), "{:?}", m.paragraphs);
+    for gone in ["alert", "color", "hidden comment"] {
+        assert!(!m.document.contains(gone), "{gone:?} is in the file");
+    }
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_comment_a_pre_a_script_and_a_style_that_are_never_closed_keep_the_text_after_them_with_a_warning() {
+    let cases = [
+        ("<!-- never closed\nwords after comment\n\nmore after\n", "words after comment"),
+        ("<pre>\npre never closed\n\nafter the pre\n", "after the pre"),
+        ("<script>\njs gone\n\ntext after script blank\n\nmore\n", "text after script blank"),
+        ("<style>\ncss gone\n\ntext after style\n", "text after style"),
+    ];
+    for (n, (tail, words)) in cases.iter().enumerate() {
+        let Some(m) = made(&format!("docx028-unclosed{n}"), &format!("start\n\n{tail}")) else { return };
+        assert!(m.has("start") && m.has(words), "{words:?}: {:?}", m.paragraphs);
+        assert!(!m.document.contains("js gone") && !m.document.contains("css gone"), "script and style stay out");
+        assert_eq!(m.warned("never closed"), 1, "{:?}", m.warnings);
+    }
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_frame_a_video_and_an_object_load_nothing_a_web_address_is_a_link_and_the_text_inside_stays() {
+    let text = "<iframe src=\"https://example.com/embed\" title=\"Video\"></iframe>\n\n<div>\n<video src=\"//cdn.example.com/v.mp4\">fallback words</video>\n<object data=\"file:///etc/passwd\">object words</object>\n</div>\n";
+    let Some(m) = made("docx028-media", text) else { return };
+    assert!(m.has("Video") && m.has("fallback words") && m.has("object words"), "{:?}", m.paragraphs);
+    let rels = m.file("word/_rels/document.xml.rels");
+    assert!(rels.contains("Target=\"https://example.com/embed\"") && rels.contains("Target=\"https://cdn.example.com/v.mp4\""), "{rels}");
+    assert!(!rels.contains("file:") && !m.document.contains("file:"), "no local address");
+    assert_eq!(m.media(), 0);
+    assert_eq!(m.warned("not in the Word file"), 1, "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_a_footnote_and_a_reference_inside_a_block_get_their_definitions_and_an_unknown_one_is_a_warning() {
+    let text = "<div>\nFootnote here[^1] and a [ref link][r] and [^2].\n</div>\n\n[^1]: The first note\n    with two lines.\n\n[r]: https://example.org/ref\n";
+    let Some(m) = made("docx028-notes", text) else { return };
+    assert!(m.has("Footnote here") && m.has("ref link"), "{:?}", m.paragraphs);
+    assert!(m.file("word/footnotes.xml").contains("The first note"), "the text of the footnote is in the file");
+    assert!(m.file("word/_rels/document.xml.rels").contains("Target=\"https://example.org/ref\""));
+    assert_eq!(m.warned("no definition"), 1, "{:?}", m.warnings);
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_shales_own_lines_are_not_touched_and_inline_script_text_stays_out() {
+    let text = "<div align=\"center\">\n\ncentered by shale\n\n</div>\n\n<div style=\"page-break-after: always\"></div>\n\nafter break\n\nInline: a <b>bold</b> x <script>alert(1)</script> y <a href=\"https://x.example\">anchor</a> z\n";
+    let Some(m) = made("docx028-own", text) else { return };
+    assert!(m.has("centered by shale") && m.has("after break") && m.has("Inline: a bold x  y anchor z"), "{:?}", m.paragraphs);
+    assert!(m.document.contains("<w:jc w:val=\"center\"/>") && m.document.contains("w:type=\"page\""), "{}", m.document);
+    assert!(!m.document.contains("alert"));
+    assert!(m.file("word/_rels/document.xml.rels").contains("Target=\"https://x.example\""), "the inline link");
+}
+
+// spec: DOCX-028
+#[test]
+fn docx_028_hostile_tags_end_and_lose_no_text() {
+    // The scan goes from the left once and remembers what it looked for to the end of the text and did not find (a closing quote,
+    // `-->`, `</script`): such text is read in time that grows in step with its size, not with its square. A test of the time would hang
+    // on the load of the machine, so this one only needs the export to end with the words in place.
+    let hostile = format!("<div>\nbefore {} {} {} after\n", "<a \"x ".repeat(3000), "a<!-- ".repeat(3000), "< a <b <".repeat(3000));
+    let Some(m) = made("docx028-hostile", &hostile) else { return };
+    assert!(m.has("before") && m.has("after"), "{:?}", m.paragraphs.iter().map(|p| p.len()).collect::<Vec<_>>());
+}

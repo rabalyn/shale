@@ -10,6 +10,7 @@ mod clean;
 mod diagram;
 pub mod dialog;
 mod finish;
+mod html_warnings;
 pub mod look;
 mod package;
 mod pictures;
@@ -22,6 +23,8 @@ mod xml;
 mod clean_tests;
 #[cfg(test)]
 mod export_tests;
+#[cfg(test)]
+mod html_tests;
 #[cfg(test)]
 mod schema_check;
 #[cfg(test)]
@@ -374,6 +377,8 @@ pub fn export(job: &Job, cancel: &AtomicBool) -> Result<Vec<u8>, String> {
     };
     let run = crate::pandoc_limit::run(&job.pandoc, &policy, setup, |cmd| proc_run::run(cmd, job.timeout, Some(cancel), |_| {})).map_err(|e| format!("pandoc could not be started: {e}"))?;
     ended(&run, job.timeout)?;
+    // what the filter could not keep of the HTML blocks of the note (DOCX-028)
+    html_warnings::collect(work.path(), &job.note, &job.web_warnings);
     let made = crate::fsutil::read(&out).map_err(|e| format!("pandoc made no file: {e}"))?;
     finish::finish(&made, &job.look)
 }

@@ -90,6 +90,7 @@ local function tag_of(raw)
   if not name then return nil end
   name = lower(name)
   local t = {name = name}
+  if name == 'a' then t.href = rest:match('href%s*=%s*"([^"]*)"') or rest:match("href%s*=%s*'([^']*)'") end
   local style = rest:match('style%s*=%s*"([^"]*)"') or rest:match("style%s*=%s*'([^']*)'") or ''
   if name == 'span' then t.fg = hex(style:match('[^-]color%s*:%s*([^;]+)') or style:match('^color%s*:%s*([^;]+)') or '') end
   if name == 'mark' then t.bg = hex(style:match('background[%w-]*%s*:%s*([^;]+)') or '') or YELLOW end
@@ -150,7 +151,10 @@ local function tags(list, fg, bg)
         if t.name == 'span' and t.fg then nfg = t.fg end
         if t.name == 'mark' then nbg = t.bg end
         middle = tags(middle, nfg, nbg)
-        if t.name == 'u' or t.name == 'ins' then out:insert(pandoc.Underline(middle))
+        if t.name == 'script' or t.name == 'style' then
+          -- what is between the tags is no text (DOCX-028)
+        elseif t.name == 'a' and t.href then out:insert(pandoc.Link(middle, t.href))
+        elseif t.name == 'u' or t.name == 'ins' then out:insert(pandoc.Underline(middle))
         elseif t.name == 'sub' then out:insert(pandoc.Subscript(middle))
         elseif t.name == 'sup' then out:insert(pandoc.Superscript(middle))
         elseif t.name == 's' or t.name == 'del' or t.name == 'strike' then out:insert(pandoc.Strikeout(middle))
@@ -254,6 +258,471 @@ local LIST_STYLES = {['lower-alpha'] = 'LowerAlpha', ['upper-alpha'] = 'UpperAlp
 local function list_style(b)
   if b.t ~= 'RawBlock' or b.format ~= 'html' then return nil end
   return LIST_STYLES[b.text:match('^<!%-%-%s*shale%-list%s+([%a%-]+)%s*%-%->%s*$') or '']
+end
+
+-- HTML blocks (DOCX-028, #1453). CommonMark reads a line that starts with a block tag (`<p>`, `<div>`, `<center>`, `<table>`,
+-- `<h1>` …), or a tag alone on its line, and everything below it up to the next blank line as one raw HTML block, which
+-- pandoc's docx writer drops with all the words in it. Each such block is written again as Markdown here, with the tags taken
+-- off, and read by pandoc's Markdown reader (never its HTML reader: that one fetches the address of an `<iframe>`), so that
+-- every later step (the pictures and links of DOCX-023 and SEC-095, the marks of the filter) sees the result. What Shale
+-- writes itself stays as it is: the wrapper lines of an alignment, the page break, the markers of a list.
+-- What could not be kept is told to Shale by fixed keys (one line each) in a file of the work folder; no text of the note goes in it.
+
+-- the reader of the note (`docx_export::READER`, a test keeps the two the same)
+local READER = 'commonmark+pipe_tables+strikeout+footnotes+tex_math_dollars+fenced_divs+wikilinks_title_after_pipe+autolink_bare_uris+task_lists'
+local WARNINGS_FILE = 'shale-html-warnings.txt'
+
+local told = {}
+local function warn(key)
+  if told[key] then return end
+  told[key] = true
+  local ok, f = pcall(io.open, WARNINGS_FILE, 'a')
+  if ok and f then
+    f:write(key, '\n')
+    f:close()
+  end
+end
+
+local function set(list)
+  local t = {}
+  for _, v in ipairs(list) do t[v] = true end
+  return t
+end
+
+local function ascii_lower(s) return (s:gsub('[A-Z]', function(c) return string.char(c:byte() + 32) end)) end
+
+-- the tags that end a paragraph (CommonMark's block names, `ul`, `ol`, `li`, `table` parts and `h1`–`h6` are handled one by one)
+local BLOCK = set{'address', 'article', 'aside', 'blockquote', 'body', 'caption', 'center', 'colgroup', 'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt',
+  'fieldset', 'figcaption', 'figure', 'footer', 'form', 'frameset', 'head', 'header', 'html', 'legend', 'main', 'menu', 'nav', 'noframes',
+  'noscript', 'optgroup', 'option', 'p', 'picture', 'search', 'section', 'summary', 'tbody', 'tfoot', 'thead', 'title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
+-- the tags of formatting that the filter reads from the text of a paragraph (`tag_of`, `tags`): they stay
+local KEEP = set{'span', 'mark', 'u', 'ins', 'sub', 'sup', 's', 'del', 'strike', 'b', 'strong', 'i', 'em'}
+-- nothing of these is loaded; a web address in them is a link
+local MEDIA = set{'iframe', 'video', 'audio', 'object', 'embed', 'svg', 'applet', 'canvas', 'source', 'img'}
+-- tags of a layout that is lost (the words stay)
+local LAYOUT = set{'blockquote', 'dl', 'dt', 'dd', 'details', 'summary'}
+local ALIGNS = set{'left', 'center', 'right', 'justify'}
+
+-- the value of the attribute `name` in the text of a tag after its name
+local function attr(raw, name)
+  local a, b = ascii_lower(raw):find('%f[%w%-]' .. name .. '%s*=%s*')
+  if not a then return nil end
+  local c = raw:sub(b + 1, b + 1)
+  if c == '"' or c == "'" then
+    local e = raw:find(c, b + 2, true)
+    return e and raw:sub(b + 2, e - 1) or nil
+  end
+  return raw:match('^[^%s>]+', b + 1)
+end
+
+-- The pieces of a text: text, and tags. A tag is `<name …>` or `</name>`: its `>` is the first one that is not in a quoted value; a `<`
+-- that starts no tag (`a < b`) is text. Comments, `<?…?>` and declarations are pieces of their own. The scan goes from the left once: a
+-- tag is looked for from its `<` to its `>`, and when that fails (no closing quote, no `>`) it is remembered, so that text full of `<` and
+-- quotes is not searched again and again.
+local function scan(s)
+  local out, n = {}, #s
+  local lower = ascii_lower(s)
+  local i, tstart = 1, 1
+  -- what was looked for to the end of the text and not found, never again: `no_end['-->']`, a quote, `</script`
+  local no_gt, no_quote, no_end = false, {}, {}
+  local function find_end(mark, from, haystack)
+    if no_end[mark] then return nil end
+    local a, b = (haystack or s):find(mark, from, true)
+    if not a then no_end[mark] = true end
+    return a, b
+  end
+  local function text_to(j)
+    if j >= tstart then out[#out + 1] = {text = s:sub(tstart, j)} end
+  end
+  while i <= n and not no_gt do
+    local lt = s:find('<', i, true)
+    if not lt then break end
+    local tok, last
+    if s:sub(lt, lt + 3) == '<!--' then
+      local _, e = find_end('-->', lt + 4)
+      if e then tok, last = {kind = 'skip'}, e else tok, last = {kind = 'skip', unclosed = true}, lt + 3 end
+    elseif s:sub(lt + 1, lt + 1) == '?' then
+      local _, e = find_end('?>', lt + 2)
+      if e then tok, last = {kind = 'skip'}, e else tok, last = {kind = 'skip', unclosed = true}, lt + 1 end
+    elseif s:sub(lt + 1, lt + 1) == '!' then
+      local e = s:find('>', lt + 2, true)
+      if e then tok, last = {kind = 'skip'}, e end
+    else
+      local slash = s:sub(lt + 1, lt + 1) == '/'
+      local ns = lt + (slash and 2 or 1)
+      local name = s:match('^%a[%w%-]*', ns)
+      if name then
+        local p = ns + #name
+        while true do
+          local q = s:find('[>"\']', p)
+          if not q then no_gt = true; break end
+          local c = s:sub(q, q)
+          if c == '>' then
+            local raw = s:sub(lt, q)
+            tok = {kind = 'tag', name = ascii_lower(name), close = slash, raw = raw, attrs = s:sub(ns + #name, q - 1), selfclosing = s:sub(q - 1, q - 1) == '/'}
+            last = q
+            break
+          end
+          if no_quote[c] then break end
+          local e = s:find(c, q + 1, true)
+          if not e then no_quote[c] = true; break end
+          p = e + 1
+        end
+      end
+    end
+    if tok and tok.kind == 'tag' and not tok.close and (tok.name == 'script' or tok.name == 'style') and not tok.selfclosing then
+      -- what is between the tags is no text: gone with them; with no end tag, the part before the first blank line
+      local c = find_end('</' .. tok.name, last + 1, lower)
+      local e = c and lower:find('>', c, true)
+      if e then
+        tok, last = {kind = 'skip'}, e
+      else
+        local b = s:find('\n[ \t]*\n', last + 1)
+        tok, last = {kind = 'skip', unclosed = true}, b or n
+      end
+    elseif tok and tok.kind == 'tag' and not tok.close and tok.name == 'pre' then
+      local c = find_end('</pre', last + 1, lower)
+      local e = c and lower:find('>', c, true)
+      tok.code = s:sub(last + 1, (c or n + 1) - 1)
+      tok.unclosed = not e
+      last = e or n
+    end
+    if tok then
+      text_to(lt - 1)
+      out[#out + 1] = tok
+      i, tstart = last + 1, last + 1
+    else
+      i = lt + 1
+    end
+  end
+  text_to(n)
+  return out
+end
+
+local function esc(s) return (s:gsub('%p', '\\%0')) end
+local function address(s) return (s:gsub('[%s%(%)<>\\]', function(c) return string.format('%%%02X', c:byte()) end)) end
+local function is_web(src)
+  local l = ascii_lower(src)
+  return l:find('^https?://') ~= nil or l:find('^//') ~= nil
+end
+
+-- the alignment a tag asks for: `<center>`, `align="…"` or `style="text-align: …"`
+local function alignment(tok)
+  if tok.name == 'center' then return 'center' end
+  local a = attr(tok.attrs, 'align')
+  a = a and ascii_lower(a)
+  if not a then
+    local st = attr(tok.attrs, 'style')
+    a = st and ascii_lower(st):match('text%-align%s*:%s*(%a+)')
+  end
+  if a and ALIGNS[a] then return a end
+  if a then warn('layout') end
+  return nil
+end
+
+local function new_state()
+  return {out = {}, stack = {}, lists = {}, cells = 0, heading = false, anchors = {}, structural = true}
+end
+
+local function emit(st, s) st.out[#st.out + 1] = s end
+
+-- the end of the block tags that are open: the wrappers of an alignment are closed
+local function close_to(st, name)
+  for j = #st.stack, 1, -1 do
+    if st.stack[j].name == name then
+      for k = #st.stack, j, -1 do
+        if st.stack[k].aligned then emit(st, '\n\n</div>\n\n') end
+        st.stack[k] = nil
+      end
+      return
+    end
+  end
+end
+
+local function media(st, tok)
+  warn('media')
+  if tok.close then return end
+  local src = attr(tok.attrs, 'src') or attr(tok.attrs, 'data')
+  if src and is_web(src) then
+    local addr = src:find('^//') and ('https:' .. src) or src
+    emit(st, '[' .. esc(attr(tok.attrs, 'title') or addr) .. '](' .. address(addr) .. ')')
+  end
+end
+
+local function anchor(st, tok)
+  if tok.close then
+    local href = table.remove(st.anchors)
+    if href then emit(st, '](' .. address(href) .. ')') end
+  elseif not tok.selfclosing then
+    local href = attr(tok.attrs, 'href')
+    st.anchors[#st.anchors + 1] = href or false
+    if href then emit(st, '[') end
+  end
+end
+
+local function list_tag(st, tok)
+  local name = tok.name
+  if name == 'li' then
+    if tok.close then return end
+    local indent = 0
+    for k = 1, #st.lists - 1 do indent = indent + st.lists[k] end
+    local width = st.lists[#st.lists]
+    emit(st, '\n' .. string.rep(' ', indent) .. (width == 3 and '1. ' or '- '))
+  elseif tok.close then
+    if #st.lists > 0 then st.lists[#st.lists] = nil end
+    emit(st, '\n\n')
+  else
+    emit(st, #st.lists == 0 and '\n\n' or '\n')
+    st.lists[#st.lists + 1] = name == 'ol' and 3 or 2
+  end
+end
+
+local function table_tag(st, tok)
+  warn('table')
+  local name = tok.name
+  if name == 'td' or name == 'th' then
+    if not tok.close then
+      if st.cells > 0 then emit(st, ' | ') end
+      st.cells = st.cells + 1
+    end
+  else
+    st.cells = 0
+    emit(st, '\n\n')
+  end
+end
+
+local function block_tag(st, tok)
+  local name = tok.name
+  if tok.close then
+    if name:find('^h%d$') then st.heading = false end
+    close_to(st, name)
+    emit(st, '\n\n')
+    return
+  end
+  if LAYOUT[name] then warn('layout') end
+  local a = alignment(tok)
+  if a then emit(st, '\n\n<div align="' .. a .. '">') end
+  emit(st, '\n\n')
+  local level = tonumber(name:match('^h(%d)$') or '')
+  if level then
+    emit(st, string.rep('#', level) .. ' ')
+    st.heading = true
+  end
+  if not tok.selfclosing then st.stack[#st.stack + 1] = {name = name, aligned = a ~= nil} end
+end
+
+-- one tag written; true when it is one that ends a paragraph or a line (the blanks after it are no text)
+local function tag(st, tok)
+  local name = tok.name
+  if KEEP[name] then
+    emit(st, tok.raw)
+  elseif name == 'br' then
+    emit(st, '\\\n')
+  elseif name == 'hr' then
+    emit(st, '\n\n* * *\n\n')
+    return true
+  elseif MEDIA[name] then
+    media(st, tok)
+  elseif name == 'a' then
+    anchor(st, tok)
+  elseif name == 'ul' or name == 'ol' or name == 'li' then
+    list_tag(st, tok)
+    return true
+  elseif name == 'table' or name == 'tr' or name == 'td' or name == 'th' then
+    table_tag(st, tok)
+    return true
+  elseif BLOCK[name] then
+    block_tag(st, tok)
+    return true
+  end
+  -- any other tag (`font`, `small`, `code`, `label` …) is left out; its words stay
+  return false
+end
+
+local function fence_of(code)
+  local longest = 0
+  for run in code:gmatch('`+') do longest = math.max(longest, #run) end
+  return string.rep('`', math.max(3, longest + 1))
+end
+
+-- the characters that the entities in `s` stand for (`&lt;`, `&#233;`), as pandoc's Markdown reader reads each one; an entity it does
+-- not know stays as written
+local entities = {}
+local function decode(s)
+  return (s:gsub('&#?%w+;', function(e)
+    if entities[e] == nil then
+      local text = pandoc.utils.stringify(pandoc.read(e, 'commonmark'))
+      entities[e] = text ~= '' and text or e
+    end
+    return entities[e]
+  end))
+end
+
+-- the text of `s` with its tags off, as written
+local function plain(s)
+  local t = {}
+  for _, tok in ipairs(scan(s)) do
+    if tok.text then
+      t[#t + 1] = tok.text
+    elseif tok.kind == 'skip' and tok.unclosed then
+      warn('unclosed')
+    end
+  end
+  return table.concat(t)
+end
+
+-- the Markdown of a text with its tags
+local function markdown(s)
+  local st = new_state()
+  for _, tok in ipairs(scan(s)) do
+    if tok.text then
+      if tok.text:find('^%s*$') and st.structural then
+        -- the blanks between two structural tags are no text
+      else
+        local t = tok.text
+        if st.heading then t = t:gsub('%s*\n%s*', ' ') end
+        emit(st, t)
+        if t:find('%S') then st.structural = false end
+      end
+    elseif tok.kind == 'skip' then
+      if tok.unclosed then warn('unclosed') end
+    elseif tok.code then
+      -- `<pre>`: a code block with its text as written, the tags off
+      local code = decode(plain(tok.code)):gsub('^\n', ''):gsub('\n$', '')
+      if tok.unclosed then warn('unclosed') end
+      local f = fence_of(code)
+      emit(st, '\n\n' .. f .. '\n' .. code .. '\n' .. f .. '\n\n')
+      st.structural = true
+    else
+      st.structural = tag(st, tok)
+    end
+  end
+  for _ = 1, #st.anchors do
+    local href = table.remove(st.anchors)
+    if href then emit(st, '](' .. address(href) .. ')') end
+  end
+  for k = #st.stack, 1, -1 do
+    if st.stack[k].aligned then emit(st, '\n\n</div>\n\n') end
+  end
+  return table.concat(st.out)
+end
+
+-- The indentation of the lines of a block must not make code of text (four columns do): it is taken off, except for the lines of a
+-- list (a marker, and what is indented below one), and fenced code keeps every line as it is.
+local function dedent(s)
+  local out, fence, in_list = {}, nil, false
+  for raw in (s .. '\n'):gmatch('([^\n]*)\n') do
+    local line = raw
+    local mark = line:match('^ ? ? ?([`~][`~][`~]+)')
+    if fence then
+      out[#out + 1] = line
+      local closing = line:match('^ ? ? ?([`~]+)%s*$')
+      if closing and closing:sub(1, 1) == fence:sub(1, 1) and #closing >= #fence then fence = nil end
+    elseif mark then
+      fence = mark
+      out[#out + 1] = (line:gsub('^%s+', ''))
+      in_list = false
+    elseif not line:find('%S') then
+      out[#out + 1] = ''
+    else
+      local marker = line:find('^%s*[-*+]%s') or line:find('^%s*%d+[.)]%s')
+      local columns = #line:match('^%s*'):gsub('\t', '    ')
+      if columns == 0 then
+        in_list = marker ~= nil
+      elseif not in_list then
+        line = line:gsub('^%s+', '')
+        in_list = (line:find('^[-*+]%s') or line:find('^%d+[.)]%s')) ~= nil
+      end
+      out[#out + 1] = line
+    end
+  end
+  return table.concat(out, '\n')
+end
+
+-- the lines of the note itself: where a footnote or a link reference that a block uses is defined (a block is read apart, and
+-- pandoc drops a definition that nothing uses, silently)
+local definitions
+local function source_definitions()
+  if definitions then return definitions end
+  definitions = {notes = {}, refs = {}}
+  local ok, text = pcall(function()
+    local name = PANDOC_STATE and PANDOC_STATE.input_files and PANDOC_STATE.input_files[1]
+    local f = name and io.open(name, 'r')
+    if not f then return nil end
+    local all = f:read('a')
+    f:close()
+    return all
+  end)
+  if not (ok and text) then return definitions end
+  local current
+  for line in (text .. '\n'):gmatch('([^\n]*)\n') do
+    local label = line:match('^%[%^([^%]%s]+)%]:')
+    if label then
+      current = {line}
+      definitions.notes[label] = current
+    elseif current and (line:find('^%s+%S') or (line == '' and false)) then
+      current[#current + 1] = line
+    else
+      current = nil
+      local ref = line:match('^ ? ? ?%[([^%]^][^%]]*)%]:%s*%S')
+      if ref and #definitions.refs < 1000 then definitions.refs[#definitions.refs + 1] = {label = ascii_lower(ref), line = line} end
+    end
+  end
+  return definitions
+end
+
+-- the definitions of the footnotes and link references that the Markdown `s` uses, as lines to read after it
+local function with_definitions(s)
+  if not s:find('[', 1, true) then return s end
+  local defs, extra, seen = source_definitions(), {}, {}
+  for label in s:gmatch('%[%^([^%]%s]+)%]') do
+    if not seen[label] then
+      seen[label] = true
+      if defs.notes[label] then
+        extra[#extra + 1] = table.concat(defs.notes[label], '\n')
+      elseif not s:find('[^' .. label .. ']:', 1, true) then
+        warn('footnote')
+      end
+    end
+  end
+  local lowered = ascii_lower(s)
+  for _, ref in ipairs(defs.refs) do
+    if lowered:find('[' .. ref.label .. ']', 1, true) then extra[#extra + 1] = ref.line end
+  end
+  if #extra == 0 then return s end
+  return s .. '\n\n' .. table.concat(extra, '\n\n')
+end
+
+-- what Shale writes itself into the text, and the filter reads: it is no HTML of the person
+local function shale_line(b)
+  return align_open(b) ~= nil or align_close(b) or page_break(b) or list_style(b) ~= nil
+    or b.text:match('^%s*<!%-%-%s*shale%-list%s*%-%->%s*$') ~= nil
+end
+
+-- the last resort: the words of a raw block that came back from the second read, as paragraphs
+local function words_only(b)
+  local out = pandoc.Blocks({})
+  for chunk in (decode(plain(b.text)) .. '\n\n'):gmatch('(.-)\n%s*\n') do
+    local para = chunk:gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')
+    if para ~= '' then out:insert(pandoc.Para({pandoc.Str(para)})) end
+  end
+  warn('layout')
+  return out
+end
+
+local function html_block(b)
+  if b.format ~= 'html' or shale_line(b) then return nil end
+  local text = b.text
+  if text:find('<![CDATA[', 1, true) then text = text:gsub('<!%[CDATA%[', ''):gsub('%]%]>', '') end
+  text = with_definitions(dedent(markdown(text)))
+  if not text:find('%S') then return pandoc.Blocks({}) end
+  local doc = pandoc.read(text, READER)
+  -- the invariant: no HTML of the person is left; what comes back as a raw block again is only its words
+  doc = doc:walk{RawBlock = function(r)
+    if r.format == 'html' and not shale_line(r) then return words_only(r) end
+    return nil
+  end}
+  return doc.blocks
 end
 
 local function blocks(list)
@@ -435,6 +904,7 @@ end
 
 return {
   {Pandoc = title},
+  {RawBlock = html_block},
   {Blocks = thesis_blocks},
   {Str = thesis_str},
   {Inlines = inlines},
