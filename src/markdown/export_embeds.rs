@@ -74,12 +74,17 @@ pub(crate) fn comments_out<'t>(text: &'t str, prep: Prep) -> Cow<'t, str> {
     }
 }
 
-/// `text` with every picture and PDF embed whose file is still a Git LFS pointer written as a line of words ("“x.png” is not
+/// Whether `s` may hold an embed: `![` of a wiki or Markdown embed, or the `<img` of an HTML tag (DOCX-027, in any case).
+fn has_embed_start(s: &str) -> bool {
+    s.contains("![") || s.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"<img"))
+}
+
+/// `text` with every picture and PDF embed (also an `<img>` tag of the vault, DOCX-027) whose file is still a Git LFS pointer written as a line of words ("“x.png” is not
 /// downloaded (4 MB): download it in Shale first; it is left out"), and those words once each as the warnings (SYNC-099). For
 /// the exports whose program reads the files itself (pandoc): it would make a picture of the pointer's text, or fail on it.
 pub fn leave_out_pointers<'a>(vault: &Vault, rel: &Path, text: &'a str) -> (Cow<'a, str>, Vec<String>) {
     let mut warnings: Vec<String> = Vec::new();
-    if !text.contains("![") {
+    if !has_embed_start(text) {
         return (Cow::Borrowed(text), warnings);
     }
     let fenced = super::fenced_code_lines(text);
@@ -88,7 +93,7 @@ pub fn leave_out_pointers<'a>(vault: &Vault, rel: &Path, text: &'a str) -> (Cow<
         .split('\n')
         .enumerate()
         .map(|(n, line)| {
-            if fenced.get(n).copied().unwrap_or(false) || !line.contains("![") {
+            if fenced.get(n).copied().unwrap_or(false) || !has_embed_start(line) {
                 return line.to_string();
             }
             let mut out = line.to_string();
