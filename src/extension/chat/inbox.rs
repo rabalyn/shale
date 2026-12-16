@@ -56,8 +56,8 @@ struct Queues {
     last: u64,
     /// how many numbers each account has taken in this run
     connections: HashMap<String, u64>,
-    /// the accounts whose latest connection is not over
-    live: HashSet<String>,
+    /// the number of the latest connection of each account that is not over
+    live: HashMap<String, u64>,
 }
 
 /// The chat notifications of one add-on, by account.
@@ -101,8 +101,9 @@ impl ChatInbox {
         let mut queues = lock(&self.queues);
         queues.last += 1;
         *queues.connections.entry(account.to_string()).or_default() += 1;
-        queues.live.insert(account.to_string());
-        queues.last
+        let number = queues.last;
+        queues.live.insert(account.to_string(), number);
+        number
     }
 
     /// The latest connection of `account` is over (the add-on stopped, or a new open follows): a notice without a number is in doubt from now on.
@@ -112,14 +113,14 @@ impl ChatInbox {
 
     /// Is the outcome notice of `account` with this number (none: the add-on returned none) not of the connection `current` (0: none opened yet)? The one rule (#1532):
     /// another number, and one that was never given out, is late; no number is late as soon as the account had more than one connection in this run, or its one is over (an add-on that
-    /// does not return the number: in doubt), and with a single connection that is still live it is the connection's own, as it was before the number. Decided by the
+    /// does not return the number: in doubt), and with a single connection that is still live and is `current` (so never for 0) it is the connection's own, as it was before the number. Decided by the
     /// orchestrator, owner to confirm (#1532). The count is the inbox's, by account id, and is never set back in a run.
     pub fn is_late(&self, account: &str, notice: Option<u64>, current: u64) -> bool {
         match notice {
             Some(number) => number != current,
             None => {
                 let queues = lock(&self.queues);
-                !(queues.connections.get(account) == Some(&1) && queues.live.contains(account))
+                !(queues.connections.get(account) == Some(&1) && queues.live.get(account) == Some(&current))
             }
         }
     }
@@ -199,6 +200,10 @@ mod tests {
         assert!(inbox.is_late("a", Some(first), second), "another number");
         assert!(inbox.is_late("a", Some(9999), second), "a number never given out");
         assert!(inbox.is_late("a", Some(second), 0), "no connection opened yet by the source that asks");
+        // to fail: drop the `== Some(&current)` of the `None` rule (a new source that is not open yet, `current` 0, takes the old connection's late notice for its own)
+        let lone = ChatInbox::default();
+        let only = lone.connect("a");
+        assert!(lone.is_late("a", None, 0) && !lone.is_late("a", None, only));
     }
 
     // spec: EXT-170

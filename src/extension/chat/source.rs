@@ -9,7 +9,7 @@
 //! (EXT-164). Nothing panics and nothing waits for a helper that is not there.
 
 use super::inbox::{ChatInbox, Inbound};
-use super::map::{chat_cmd, event_item, failure, host_pagination, host_timeline, notice_updates, policy_cmd, room_summary, send_file_cmd, session_ended, trust_cmd, wire_timeline};
+use super::map::{chat_cmd, event_item, failure, host_pagination, host_timeline, is_outcome, notice_updates, policy_cmd, room_summary, send_file_cmd, session_ended, trust_cmd, wire_timeline};
 use super::session;
 use super::timeline::HostTimeline;
 use crate::chat::trust::{Recover, TrustCmd, TrustUpdate};
@@ -55,6 +55,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What a worker thread hands back.
 enum Ready {
     Update(ChatUpdate),
+    /// A file could not be prepared (#1532): the failure of its command, told through the same decision as any other failure, with the number the command began with.
+    Failed {
+        command: ChatCommand,
+        why: String,
+        connection: u64,
+    },
     /// A file was put into the spool and its command sent: the answer is awaited like any other, and the blob is dropped when the add-on says what became of the file.
     Upload {
         room: String,
@@ -118,7 +124,8 @@ pub struct ProtocolChatSource {
     timelines: HashMap<TimelineId, HostTimeline>,
     flights: Vec<Flight>,
     ready: Arc<Mutex<VecDeque<Ready>>>,
-    uploads: Vec<(String, String, BlobHandle)>,
+    /// the uploads the add-on may still read: room, name, blob and the number of the connection they were given to
+    uploads: Vec<(String, String, BlobHandle, u64)>,
     out: Vec<ChatUpdate>,
     last_info: Option<AccountInfo>,
     /// The sending settings of the window, shared with the backend that changes them: sent whenever the account is opened.
@@ -199,8 +206,13 @@ impl ProtocolChatSource {
         match what {
             What::Command(cmd, number) => {
                 let failed = failure(cmd, why);
-                // (a command of a connection that is over: its text is found by the entry that was frozen with it, #1532)
-                self.out.push(if *number == self.connection && self.connection_live { failed } else { ChatUpdate::Earlier(Box::new(failed)) });
+                // (a message, edit or file of a connection that is over: its text is found by the entry that was frozen with it, #1532; any other failure is told bare)
+                let own = *number == self.connection && self.connection_live;
+                self.out.push(if own || !is_outcome(&failed) { failed } else { ChatUpdate::Earlier(Box::new(failed)) });
+                // the add-on does not read the file of a refused or lost upload any more: its blob goes (only the one of this connection, a new upload of the same name stays)
+                if let ChatCommand::SendFile { room, file } = cmd {
+                    self.drop_upload(room, &file.name, *number);
+                }
             }
             What::Open(id) | What::Paginate(id) => self.out.push(ChatUpdate::Error(format!("The room {} could not be opened: {why}", id.room))),
             What::Media(key) => self.out.push(ChatUpdate::Media { key: key.clone(), result: Err(why.to_string()) }),
@@ -372,12 +384,17 @@ impl ProtocolChatSource {
                         }
                     }
                     let updates = notice_updates(&n.notice, &mut self.last_info);
-                    if self.is_late(&n) {
-                        // (an outcome of a command of an earlier connection: not told to the window as its own, and its file notice drops no upload of this source, #1532)
+                    if updates.iter().any(is_outcome) && self.inbox.is_late(self.account(), n.connection, self.connection) {
+                        // (an outcome of a command of an earlier connection: not told to the window as its own; its file notice drops only the upload given to that connection, #1532)
+                        if let Some(number) = n.connection {
+                            for u in &updates {
+                                self.upload_done(u, number);
+                            }
+                        }
                         self.out.extend(updates.into_iter().map(|u| ChatUpdate::Earlier(Box::new(u))));
                     } else {
                         for u in &updates {
-                            self.upload_done(u);
+                            self.upload_done(u, self.connection);
                         }
                         self.out.extend(updates);
                     }
@@ -386,29 +403,26 @@ impl ProtocolChatSource {
         }
     }
 
-    /// Is this the outcome of a command of an earlier connection (#1532, EXT-308)? Only the six notices that tell what became of a command can be; the inbox decides
-    /// (`ChatInbox::is_late`): another number is late, no number is late unless it is the account's one live connection (in doubt it is never a confirmation).
-    fn is_late(&self, n: &shale_source_protocol::ChatNotification) -> bool {
-        let outcome = matches!(n.notice, ChatNotice::Queued { .. } | ChatNotice::NotSent { .. } | ChatNotice::NotSentIn { .. } | ChatNotice::FileQueued { .. } | ChatNotice::FileNotSent { .. } | ChatNotice::EditNotSent { .. });
-        outcome && self.inbox.is_late(self.account(), n.connection, self.connection)
-    }
-
     fn inbox_take(&self) -> (Vec<Inbound>, bool) {
         let t = self.inbox.take(self.account());
         (t.items, t.overflowed)
     }
 
-    /// A file the add-on has taken or refused is dropped from the spool.
-    fn upload_done(&mut self, update: &ChatUpdate) {
+    /// A file the add-on has taken or refused is dropped from the spool: the upload of that room and name that was given to connection `connection`.
+    fn upload_done(&mut self, update: &ChatUpdate, connection: u64) {
         let (ChatUpdate::FileQueued { room, name } | ChatUpdate::FileNotSent { room, name, .. }) = update else { return };
-        match self.uploads.iter().position(|(r, n, _)| r == room && n == name) {
-            Some(at) => {
-                let (_, _, blob) = self.uploads.remove(at);
-                self.spool.remove(&blob);
-            }
+        if !self.drop_upload(room, name, connection) && connection == self.connection {
             // the notice was quicker than the worker that hands over the upload: the upload is dropped when it comes
-            None => self.early.push((room.clone(), name.clone())),
+            self.early.push((room.clone(), name.clone()));
         }
+    }
+
+    /// The upload of `room` and `name` that was given to connection `connection` is dropped from the spool; whether there was one.
+    fn drop_upload(&mut self, room: &str, name: &str, connection: u64) -> bool {
+        let Some(at) = self.uploads.iter().position(|(r, n, _, c)| r == room && n == name && *c == connection) else { return false };
+        let (_, _, blob, _) = self.uploads.remove(at);
+        self.spool.remove(&blob);
+        true
     }
 
     fn answer(&mut self, flight: Flight, result: Result<Value, shale_source_protocol::framing::RpcError>) {
@@ -499,7 +513,7 @@ impl ProtocolChatSource {
                 .unwrap_or_else(|_| Err("The file could not be prepared: Shale had an internal error.".to_string()));
                 let item = match sent {
                     Ok((blob, params)) => Ready::Upload { room, name, blob, pending: link.request(CHAT_COMMAND, params), command, connection },
-                    Err(why) => Ready::Update(failure(&command, &why)),
+                    Err(why) => Ready::Failed { command, why, connection },
                 };
                 lock(&ready).push_back(item);
                 wake();
@@ -515,13 +529,14 @@ impl ProtocolChatSource {
         for item in items {
             match item {
                 Ready::Update(u) => self.out.push(u),
+                Ready::Failed { command, why, connection } => self.refused(&What::Command(command, connection), &why),
                 Ready::Upload { room, name, blob, command, pending, connection } => {
                     match self.early.iter().position(|(r, n)| *r == room && *n == name) {
                         Some(at) => {
                             self.early.remove(at);
                             self.spool.remove(&blob);
                         }
-                        None => self.uploads.push((room, name, blob)),
+                        None => self.uploads.push((room, name, blob, connection)),
                     }
                     self.flights.push(Flight { pending, what: What::Command(command, connection) });
                 }
@@ -645,7 +660,7 @@ impl Drop for ProtocolChatSource {
                 let _ = self.link.request(ACCOUNT_CLOSE, params);
             }
         }
-        for (_, _, blob) in self.uploads.drain(..) {
+        for (_, _, blob, _) in self.uploads.drain(..) {
             self.spool.remove(&blob);
         }
     }

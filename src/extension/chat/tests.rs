@@ -420,6 +420,61 @@ fn ext_308_after_a_restart_of_an_add_on_that_returns_no_number_nothing_confirms(
 
 // spec: EXT-308, EXT-170, #1532
 #[test]
+fn ext_308_only_the_outcome_of_a_message_an_edit_or_a_file_is_told_as_earlier_any_other_failure_is_bare() {
+    // To fail: wrap every failure in `Earlier` in `ProtocolChatSource::refused` (drop the `!is_outcome(&failed)` test): the window ignores what is inside, and a deletion
+    // stays "being deleted" for ever and a media read is never answered.
+    let rig = Rig::new("bare-failures");
+    let mut source = opened(&rig, "m1");
+    *rig.fake.die_on.lock().unwrap() = Some(CHAT_COMMAND.to_string());
+    source.command(ChatCommand::Delete { room: "!r:x".into(), item: "$1".into(), reason: None });
+    let got = collect(&rig, &mut source, "the failure of the deletion", |u| u.iter().any(|u| matches!(u, ChatUpdate::DeleteFailed { .. } | ChatUpdate::Earlier(_))));
+    assert!(got.iter().any(|u| matches!(u, ChatUpdate::DeleteFailed { item, .. } if item == "$1")) && !got.iter().any(|u| matches!(u, ChatUpdate::Earlier(_))), "{got:?}");
+    wait_for("the helper to run again with the account open", || {
+        rig.pump();
+        source.poll();
+        rig.fake.runs.load(std::sync::atomic::Ordering::SeqCst) == 2 && source.is_open()
+    });
+    *rig.fake.die_on.lock().unwrap() = Some(shale_source_protocol::CHAT_FETCH_MEDIA.to_string());
+    source.command(ChatCommand::FetchMedia(MediaKey("mxc://x/a".into())));
+    let got = collect(&rig, &mut source, "the failure of the read", |u| u.iter().any(|u| matches!(u, ChatUpdate::Media { .. } | ChatUpdate::Earlier(_))));
+    assert!(got.iter().any(|u| matches!(u, ChatUpdate::Media { result: Err(_), .. })) && !got.iter().any(|u| matches!(u, ChatUpdate::Earlier(_))), "{got:?}");
+}
+
+// spec: EXT-308, EXT-167, #1532
+#[test]
+fn ext_308_an_upload_that_the_add_on_died_on_is_refused_as_an_earlier_one_and_its_blob_goes() {
+    // To fail: take the `drop_upload` out of `ProtocolChatSource::refused` (the blob stays in the spool until the source is dropped).
+    let rig = Rig::new("lost-upload");
+    let mut source = opened(&rig, "m1");
+    *rig.fake.die_on.lock().unwrap() = Some(CHAT_COMMAND.to_string());
+    source.command(ChatCommand::SendFile { room: "!r:x".into(), file: crate::chat::FileOut { name: "a.png".into(), mime: "image/png".into(), bytes: Arc::new(vec![1, 2, 3]) } });
+    let got = collect(&rig, &mut source, "the failure of the upload", |u| u.iter().any(|u| matches!(u, ChatUpdate::Earlier(e) if matches!(&**e, ChatUpdate::FileNotSent { .. }))));
+    assert!(!got.iter().any(|u| matches!(u, ChatUpdate::FileNotSent { .. })), "{got:?}");
+    wait_for("the blob to be dropped", || {
+        rig.pump();
+        source.poll();
+        rig.spool.size() == 0 && source.uploads_waiting() == 0
+    });
+}
+
+// spec: EXT-308, CHAT-565, #1532
+#[test]
+fn ext_308_a_late_notice_with_no_number_is_not_the_own_of_a_new_source_that_is_not_open_yet() {
+    // To fail: drop the `== Some(&current)` of the `None` rule in `ChatInbox::is_late`. (The first poll of the new source may already open it, which makes a second
+    // connection; then the notice is late anyway, so this cannot fail by itself, it only misses the bug.)
+    let rig = Rig::with("late-none-new", |f| f.without_connection_number());
+    let old = opened(&rig, "m1");
+    drop(old);
+    push_outcome(&rig, "m1", ChatNotice::Queued { room: "!r:x".into() }, None);
+    let mut source = rig.source("m1");
+    source.command(ChatCommand::Send { room: "!r:x".into(), message: outgoing("held") });
+    let mut all = source.poll();
+    all.extend(collect(&rig, &mut source, "the late notice", |u| u.contains(&earlier_queued())));
+    assert!(!all.contains(&queued()), "the held message is not confirmed by a notice of the old connection (the add-on returns no number): {all:?}");
+}
+
+// spec: EXT-308, EXT-170, #1532
+#[test]
 fn ext_308_a_command_that_was_held_for_the_open_is_sent_with_the_new_number_and_its_confirmation_is_its_own() {
     // To fail: let `ChatInbox::is_late` or `ProtocolChatSource::command` number a held command with the number of the connection that was over.
     let rig = Rig::new("held-number");
