@@ -455,6 +455,14 @@ back with the sync, not at your click.
   the text), which stays until you press **Dismiss report**. The report also names a file that is still in your vault with the text under another name (Shale does not change your files: delete or edit it, or the next save commits the text again), a quote from a note that is not known to be the same, and, on a device that takes in a rewrite from another one, what the remote's history still holds (that device does not rewrite the remote's commits). A version in the current form that has the message taken out is written with `\n` line ends. Not found: text in UTF-16 notes, a copy of a message
   that has lost its block id, and attachments saved under an earlier name.
 
+**While the history is cleaned, you can keep working.** Searching the history and building the new one take a while for a long history or a very large chat note. Shale does that
+in the background **without holding up your saves and the autosave**: it holds your vault's files only for a moment, to check that nothing moved meanwhile (if it did, the work is
+started again, at most three times) and to move the branches to the new history. Before it moves anything it writes a small note into the git folder of the vault (or of Shale's own
+history folder) and it removes the note last. If Shale is closed or the computer stops at any moment of this, the next run (or the next sync) **finishes the job first**, before it
+searches again: it never leaves a half-moved history behind and never says "clean" while the old text is still in the repository. **Cancel** in the corner indicator stops the run
+while it searches and builds: nothing is changed and the deleted messages stay queued; once the branches are about to move, it can no longer be stopped. Old versions that git keeps
+for a stash, an annotated tag or a pack that is kept are named in the report by the note they belong to.
+
 Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the
 files it links are **not committed** by the file history or by a git sync until they were unchanged for
 **24 hours** (**Keep chat notes out of the history for … hours**; 0 switches the wait off). A password that is
