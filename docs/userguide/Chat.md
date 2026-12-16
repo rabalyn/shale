@@ -452,7 +452,7 @@ back with the sync, not at your click.
   one larger than 64 MB, a chat note that is not known to be the same note, and a quoted, indented or hand-made copy
   of the message's block (Shale does not change a copy it did not write). The history is then not said to be clean:
   the deletion leaves the queue with a **report** in Settings → Matrix → Deleted messages (notes and counts, never
-  the text), which stays until you press **Dismiss report**. Not found: text in UTF-16 notes, a copy of a message
+  the text), which stays until you press **Dismiss report**. The report also names a file that is still in your vault with the text under another name (Shale does not change your files: delete or edit it, or the next save commits the text again), a quote from a note that is not known to be the same, and, on a device that takes in a rewrite from another one, what the remote's history still holds (that device does not rewrite the remote's commits). A version in the current form that has the message taken out is written with `\n` line ends. Not found: text in UTF-16 notes, a copy of a message
   that has lost its block id, and attachments saved under an earlier name.
 
 Most of this is not even needed: **chat notes wait before the history takes them.** A note of a chat and the
