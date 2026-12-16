@@ -391,8 +391,9 @@ pub struct CalendarStore {
     /// The vault's tree lock (SYNC-013), which a write to a calendar file in the vault holds; set by the app with `vault_root` (until a vault is open it
     /// belongs to none, and no file is in a vault then).
     pub tree: crate::git::TreeLock,
-    /// For each local calendar, the count of moves of the lock at the time its file was read and was there (SYNC-145): shared with the backends that read.
-    seen: Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// For each file of a local calendar (by its path, so a calendar that is given another file starts anew), the count of moves of the lock at the time it was read and was there
+    /// (SYNC-145): shared with the backends that read.
+    seen: Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>>,
     /// the ranges asked for since the last change of the events (PERF-005)
     ranges: Mutex<RangeCache>,
     /// the moves and resizes that can be undone, the last one at the end (CAL-040)
@@ -726,18 +727,16 @@ impl CalendarStore {
         self.events.get(source_id).into_iter().flatten().filter(|x| x.uid == uid).cloned().collect()
     }
 
-    /// The count of moves of the vault's lock at the last time the file of the local calendar `id` was read and was there (SYNC-145); kept while the store lives, and not
+    /// The count of moves of the vault's lock at the last time the calendar file `file` was read and was there (SYNC-145); kept while the store lives, and not
     /// cleared by a later read that finds no file.
-    fn seen_at(&self, id: &str) -> Option<u64> {
-        self.seen.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied()
+    fn seen_at(&self, file: &std::path::Path) -> Option<u64> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).get(file).copied()
     }
 
     /// The backend of a calendar (EXT-195): made on the window's thread, used on a job's. An error says in words why the calendar cannot be reached now.
     fn backend_of(&self, s: &CalendarSource) -> Result<Target, String> {
         Ok(match &s.kind {
-            SourceKind::Local { file } => {
-                Arc::new(backend::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone(), tree: self.tree.clone(), id: s.id.clone(), seen: Arc::clone(&self.seen), noted: self.seen_at(&s.id) })
-            }
+            SourceKind::Local { file } => Arc::new(backend::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone(), tree: self.tree.clone(), seen: Arc::clone(&self.seen), noted: self.seen_at(file) }),
             SourceKind::Caldav { .. } => return Err(self.unavailable(&s.id).map_or_else(|| tr("calendar-caldav-not-moved"), |u| u.note)),
             SourceKind::Addon { addon, account, collection } => backend::of_addon(self.link.as_ref(), addon, account, collection)?,
         })
@@ -951,7 +950,7 @@ impl CalendarStore {
         let sample = sample_events(t::today());
         let n = sample.len();
         let tree = self.tree.clone();
-        local_update(file, self.vault_root.as_deref(), &tree, self.seen_at(id), &s.name, |mut now| {
+        local_update(file, self.vault_root.as_deref(), &tree, self.seen_at(file), &s.name, |mut now| {
             if reschedule::content(&now) != loaded {
                 return Err(CHANGED_IN_FILE.to_string());
             }

@@ -67,9 +67,8 @@ pub(super) struct Local {
     pub(super) vault: Option<PathBuf>,
     /// The vault's tree lock, held while a file in the vault is written (SYNC-013).
     pub(super) tree: crate::git::TreeLock,
-    /// The calendar's id, and the count of moves of the lock at the times the store read its file and found it (SYNC-145): a read that finds it records the count.
-    pub(super) id: String,
-    pub(super) seen: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
+    /// The count of moves of the lock at the times the store read a calendar file and found it, by the file's path (SYNC-145): a read that finds it records the count.
+    pub(super) seen: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>>,
     /// What `seen` said when the backend was made: None when the file never was seen there.
     pub(super) noted: Option<u64>,
 }
@@ -91,7 +90,7 @@ impl CalendarBackend for Local {
         let at = self.tree.moves();
         let read = local_read(&self.file);
         if read.is_ok() && self.file.exists() {
-            self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(self.id.clone(), at);
+            self.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(self.file.clone(), at);
         }
         read.map(|events| Loaded { events: Some(events), tag: None, read_only: None })
     }
