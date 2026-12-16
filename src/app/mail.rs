@@ -159,23 +159,7 @@ impl ShaleApp {
                 self.cfg.mail_mark_read_secs = d.read_delay().unwrap_or(2);
                 self.cfg.mail_undo_secs = d.undo_delay().unwrap_or(10);
                 self.cfg.mail_encryption_consent = d.consent.clone();
-                for id in std::mem::take(&mut d.removed) {
-                    self.mail.forget_account(&id);
-                    if let Some((_, new)) = moved.iter().find(|(old, _)| *old == id) {
-                        let a = self.cfg.mail_accounts.iter().find(|a| &a.id == new);
-                        let label = a.map(|a| if a.name.is_empty() { a.host.clone() } else { a.name.clone() }).unwrap_or_default();
-                        let again = if a.is_some_and(|a| a.auth == crate::config::MailAuth::OAuth2) { " Sign in again for the new mailbox." } else { " Enter the password again if it is not the same." };
-                        let kept = match left.iter().find(|(old, _)| *old == id) {
-                            Some((_, u)) if u.any() => format!(" Its {} stay on this computer under “Not in the settings” in Mail; nothing is sent from them.", crate::mail::ui::unsent_words(u)),
-                            _ => String::new(),
-                        };
-                        self.toast(format!("“{label}” now points to another mailbox, so it starts with an empty local copy; the mail already copied from the old one stays in {}.{kept}{again}", self.mail.root.join(&id).display()));
-                    } else {
-                        let u = self.mail.unsent_of(&id);
-                        let kept = if u.any() { format!(" Its {} stay there too, shown in Mail under “Not in the settings”; nothing is sent from them.", crate::mail::ui::unsent_words(&u)) } else { String::new() };
-                        self.toast(format!("The account was removed. Its mail already copied stays in {}.{kept}", self.mail.root.display()));
-                    }
-                }
+                self.forget_removed(std::mem::take(&mut d.removed), &moved, &left);
                 for (id, pw) in std::mem::take(&mut d.passwords) {
                     if !pw.is_empty() && self.cfg.mail_accounts.iter().any(|a| a.id == id) {
                         self.mail.save_password(&id, pw);
@@ -198,6 +182,27 @@ impl ShaleApp {
                     }
                 }
                 true
+            }
+        }
+    }
+
+    /// Forget the removed accounts and say, for each, what happened to its mail: a new mailbox for an id that changed, else the removal.
+    fn forget_removed(&mut self, removed: Vec<String>, moved: &[(String, String)], left: &[(String, crate::mail::ui::Unsent)]) {
+        for id in removed {
+            self.mail.forget_account(&id);
+            if let Some((_, new)) = moved.iter().find(|(old, _)| *old == id) {
+                let a = self.cfg.mail_accounts.iter().find(|a| &a.id == new);
+                let label = a.map(|a| if a.name.is_empty() { a.host.clone() } else { a.name.clone() }).unwrap_or_default();
+                let again = if a.is_some_and(|a| a.auth == crate::config::MailAuth::OAuth2) { " Sign in again for the new mailbox." } else { " Enter the password again if it is not the same." };
+                let kept = match left.iter().find(|(old, _)| *old == id) {
+                    Some((_, u)) if u.any() => format!(" Its {} stay on this computer under “Not in the settings” in Mail; nothing is sent from them.", crate::mail::ui::unsent_words(u)),
+                    _ => String::new(),
+                };
+                self.toast(format!("“{label}” now points to another mailbox, so it starts with an empty local copy; the mail already copied from the old one stays in {}.{kept}{again}", self.mail.root.join(&id).display()));
+            } else {
+                let u = self.mail.unsent_of(&id);
+                let kept = if u.any() { format!(" Its {} stay there too, shown in Mail under “Not in the settings”; nothing is sent from them.", crate::mail::ui::unsent_words(&u)) } else { String::new() };
+                self.toast(format!("The account was removed. Its mail already copied stays in {}.{kept}", self.mail.root.display()));
             }
         }
     }
