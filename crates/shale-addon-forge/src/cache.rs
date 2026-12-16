@@ -1,7 +1,7 @@
 //! The in-memory cache of the helper (FRG-101 to FRG-104, FRG-107, FRG-111): an LRU of at most 2,000 entries and 32 MB (counted by the size of the stored answers). The
 //! cache only stores and evicts; whether an entry is fresh, and what to do with a stale one, is the engine's. Nothing is kept on disk: a stopped helper has no live data.
 
-use shale_source_protocol::{ForgeCommentsAnswer, ForgeItemDetail, ForgeListAnswer, ForgeReposAnswer, ForgeRunsAnswer, ForgeStatusesAnswer};
+use shale_source_protocol::{ForgeCommentsAnswer, ForgeItemDetail, ForgeListAnswer, ForgeReposAnswer, ForgeRunAnswer, ForgeRunsAnswer, ForgeStatusesAnswer};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -26,6 +26,7 @@ pub enum Payload {
     Detail(Box<ForgeItemDetail>),
     Comments(ForgeCommentsAnswer),
     Runs(ForgeRunsAnswer),
+    Run(ForgeRunAnswer),
     Statuses(ForgeStatusesAnswer),
     Search(ForgeListAnswer),
     Counts(RepoCounts),
@@ -41,6 +42,7 @@ impl Payload {
             Payload::Detail(a) => of(serde_json::to_string(a)),
             Payload::Comments(a) => of(serde_json::to_string(a)),
             Payload::Runs(a) => of(serde_json::to_string(a)),
+            Payload::Run(a) => of(serde_json::to_string(a)),
             Payload::Statuses(a) => of(serde_json::to_string(a)),
             Payload::Counts(_) => std::mem::size_of::<RepoCounts>(),
         }

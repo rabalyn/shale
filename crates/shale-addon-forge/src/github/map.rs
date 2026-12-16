@@ -6,8 +6,8 @@ use crate::parse::{count, text};
 use crate::sanitize;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeCiState, ForgeComment, ForgeCommitInfo, ForgeCommitStatus, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemState, ForgeLabel, ForgeReaction, ForgeRepo, ForgeRun, ForgeUser, FORGE_REACTIONS, MAX_FORGE_ASSIGNEES,
-    MAX_FORGE_LABEL, MAX_FORGE_LABELS, MAX_FORGE_LINE, MAX_FORGE_TITLE,
+    ForgeCiState, ForgeComment, ForgeCommitInfo, ForgeCommitStatus, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemState, ForgeJob, ForgeLabel, ForgeReaction, ForgeRepo, ForgeRun, ForgeUser, FORGE_REACTIONS, MAX_FORGE_ASSIGNEES,
+    MAX_FORGE_JOBS, MAX_FORGE_LABEL, MAX_FORGE_LABELS, MAX_FORGE_LINE, MAX_FORGE_TITLE,
 };
 
 /// The title of an item the helper could not read (FRG-015).
@@ -61,6 +61,12 @@ fn branch(v: &Value, key: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+/// The commit a pull request is at: `head.sha`, when it is a commit id.
+fn head_sha(v: &Value) -> Option<String> {
+    let sha = sanitize::sha(text(v.get("head").unwrap_or(&Value::Null), "sha"));
+    (!sha.is_empty()).then_some(sha)
+}
+
 /// A row of an issue list, a pull request list or a search (`kind` says which).
 pub fn item(ctx: Ctx, v: &Value, kind: ForgeItemKind) -> Result<ForgeItem, String> {
     let id = number(v)?;
@@ -82,6 +88,7 @@ pub fn item(ctx: Ctx, v: &Value, kind: ForgeItemKind) -> Result<ForgeItem, Strin
         draft: kind == ForgeItemKind::Pull && v.get("draft").and_then(Value::as_bool) == Some(true),
         head: if kind == ForgeItemKind::Pull { branch(v, "head") } else { None },
         base: if kind == ForgeItemKind::Pull { branch(v, "base") } else { None },
+        head_sha: if kind == ForgeItemKind::Pull { head_sha(v) } else { None },
     })
 }
 
@@ -104,6 +111,7 @@ pub fn unreadable(ctx: Ctx, kind: ForgeItemKind, page: u32, index: usize) -> For
         draft: false,
         head: None,
         base: None,
+        head_sha: None,
     }
 }
 
@@ -173,6 +181,7 @@ pub fn commit_item(ctx: Ctx, v: &Value) -> Result<ForgeItem, String> {
         draft: false,
         head: None,
         base: None,
+        head_sha: None,
     })
 }
 
@@ -220,21 +229,59 @@ pub fn ci_of_status(state: &str) -> ForgeCiState {
     }
 }
 
+/// How long a run took, from its two times: none while it is pending or running (the second time is then only its last change) and none when the forge gives no usable pair.
+pub fn ran_for(status: ForgeCiState, started: &str, ended: &str) -> Option<u64> {
+    if matches!(status, ForgeCiState::Pending | ForgeCiState::Running | ForgeCiState::Unknown) {
+        return None;
+    }
+    crate::clock::seconds_between(started, ended)
+}
+
 /// One CI run (a workflow run) of a repository.
 pub fn run(v: &Value) -> Result<ForgeRun, String> {
     let id = v.get("id").and_then(Value::as_u64).map(|n| n.to_string()).ok_or_else(|| "a run without an id".to_string())?;
     let url = sanitize::url(text(v, "html_url"));
+    let status = ci_of_run(text(v, "status"), text(v, "conclusion"));
+    let started = sanitize::time(text(v, "run_started_at"));
     Ok(ForgeRun {
         id,
         name: sanitize::line(text(v, "name"), MAX_FORGE_TITLE),
         branch: sanitize::line(text(v, "head_branch"), MAX_FORGE_LINE),
         event: sanitize::line(text(v, "event"), MAX_FORGE_LINE),
-        status: ci_of_run(text(v, "status"), text(v, "conclusion")),
-        started: sanitize::time(text(v, "run_started_at")),
-        duration_s: None,
+        status,
+        duration_s: ran_for(status, &started, text(v, "updated_at")),
+        started,
         jobs: vec![],
         url,
+        sha: sanitize::sha(text(v, "head_sha")),
     })
+}
+
+/// One job of a run (`/actions/runs/{id}/jobs`): GitHub and Gitea name it by `name`, `status` and `conclusion` and its page by `html_url`. A job with no name is left out.
+pub fn job(v: &Value) -> Option<ForgeJob> {
+    let name = sanitize::line(text(v, "name"), MAX_FORGE_TITLE);
+    (!name.is_empty()).then(|| ForgeJob { name, ci: ci_of_run(text(v, "status"), text(v, "conclusion")), url: sanitize::url(text(v, "html_url")) })
+}
+
+/// The jobs of a run from the `jobs` of its answer: only the latest attempt of a job counts (the same name, the highest `run_attempt`; one without a number is attempt 1), in the
+/// order the forge lists them, at most [`MAX_FORGE_JOBS`].
+pub fn jobs(list: &[Value]) -> Vec<ForgeJob> {
+    let attempt = |v: &Value| v.get("run_attempt").or_else(|| v.get("attempt")).and_then(Value::as_u64).unwrap_or(1);
+    latest_attempts(list, |v| sanitize::line(text(v, "name"), MAX_FORGE_TITLE), attempt, job)
+}
+
+/// The latest attempt of each named element of `list`: the first place a name has keeps its place, an element of a higher attempt replaces it.
+pub fn latest_attempts(list: &[Value], name_of: impl Fn(&Value) -> String, attempt_of: impl Fn(&Value) -> u64, make: impl Fn(&Value) -> Option<ForgeJob>) -> Vec<ForgeJob> {
+    let mut best: Vec<(String, u64, Option<ForgeJob>)> = Vec::new();
+    for v in list {
+        let (name, attempt) = (name_of(v), attempt_of(v));
+        match best.iter_mut().find(|(n, _, _)| *n == name) {
+            Some(slot) if attempt > slot.1 => *slot = (name, attempt, make(v)),
+            Some(_) => {}
+            None => best.push((name, attempt, make(v))),
+        }
+    }
+    best.into_iter().filter_map(|(_, _, job)| job).take(MAX_FORGE_JOBS).collect()
 }
 
 /// A run as a row of a list.
@@ -256,6 +303,7 @@ pub fn run_item(ctx: Ctx, run: &ForgeRun) -> ForgeItem {
         draft: false,
         head: None,
         base: (!run.branch.is_empty()).then(|| run.branch.clone()),
+        head_sha: (!run.sha.is_empty()).then(|| run.sha.clone()),
     }
 }
 

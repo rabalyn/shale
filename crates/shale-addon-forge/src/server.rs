@@ -24,8 +24,9 @@ use shale_addon_sdk::threaded::{self, Call, Handled, Options, Service};
 use shale_source_protocol::framing::RpcError;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{
-    feature, methods, sync_task_key, ForgeAck, ForgeActAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeCommentsParams, ForgeItemParams, ForgeListParams, ForgeReposParams, ForgeRunsParams, ForgeSearchParams,
-    ForgeStatusesParams, ForgeViewParams, Hello, InvokeParams, ProtocolVersion, SyncParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUNS, FORGE_SEARCH, FORGE_STATUSES, FORGE_VIEW,
+    feature, methods, sync_task_key, ForgeAck, ForgeActAnswer, ForgeActLookupParams, ForgeActParams, ForgeActResult, ForgeCommentsParams, ForgeItemParams, ForgeListParams, ForgeReposParams, ForgeRunParams, ForgeRunsParams,
+    ForgeSearchParams, ForgeStatusesParams, ForgeViewParams, Hello, InvokeParams, ProtocolVersion, SyncParams, FORGE_ACT, FORGE_ACT_LOOKUP, FORGE_COMMENTS, FORGE_ITEM, FORGE_LIST, FORGE_REPOS, FORGE_RUN, FORGE_RUNS, FORGE_SEARCH,
+    FORGE_STATUSES, FORGE_VIEW,
 };
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -143,6 +144,7 @@ impl ForgeService {
             FORGE_ITEM => typed(params, |p: ForgeItemParams| e.item(net, p)),
             FORGE_COMMENTS => typed(params, |p: ForgeCommentsParams| e.comments(net, p)),
             FORGE_RUNS => typed(params, |p: ForgeRunsParams| e.runs(net, p)),
+            FORGE_RUN => typed(params, |p: ForgeRunParams| e.run(net, p)),
             FORGE_STATUSES => typed(params, |p: ForgeStatusesParams| e.statuses(net, p)),
             FORGE_SEARCH => typed(params, |p: ForgeSearchParams| e.search(net, p)),
             FORGE_VIEW => self.view(params),

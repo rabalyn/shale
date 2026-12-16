@@ -16,8 +16,8 @@ use crate::page::{count_of_one_per_page, next_page};
 use map::Ctx;
 use serde_json::Value;
 use shale_source_protocol::{
-    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer,
-    ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
+    ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeListAnswer, ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer,
+    ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStateFilter, ForgeStatusesAnswer, ForgeStatusesParams,
 };
 
 /// The GitHub backend: no state, everything it needs is in the [`Cx`].
@@ -285,6 +285,23 @@ impl Backend for Github {
             let runs = list.iter().filter_map(|r| map::run(r).ok()).collect();
             Ok(ForgeRunsAnswer { runs, next_page: next_of(&reply, p.page, 30, list.len()), stale: false, fetched_at: String::new() })
         })
+    }
+
+    /// One workflow run, then its jobs (`/actions/runs/{id}/jobs`): a token that may not read the jobs, or a forge without them, gives the run without jobs. The run is asked
+    /// without its `ETag`: the state of its jobs moves while the run itself still says it is in progress.
+    fn run(&self, cx: &Cx, p: &ForgeRunParams, _etag: Option<&str>) -> Result<Fetch<ForgeRunAnswer>, ForgeError> {
+        let repo = cx.account.repo_path(&p.repo);
+        let id = number_id(&p.id)?;
+        let mut run = map::run(&cx.get(&format!("/repos/{repo}/actions/runs/{id}"), None)?.json()?).map_err(ForgeError::Parse)?;
+        match cx.get(&format!("/repos/{repo}/actions/runs/{id}/jobs?per_page=100"), None) {
+            Ok(reply) => {
+                let v = reply.json()?;
+                run.jobs = map::jobs(v.get("jobs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]));
+            }
+            Err(ForgeError::NotFound(_) | ForgeError::Forbidden(_)) => {}
+            Err(e) => return Err(e),
+        }
+        Ok(Fetch::Fresh { value: ForgeRunAnswer { run, stale: false, fetched_at: String::new() }, etag: None })
     }
 
     fn statuses(&self, cx: &Cx, p: &ForgeStatusesParams, _etag: Option<&str>) -> Result<Fetch<ForgeStatusesAnswer>, ForgeError> {

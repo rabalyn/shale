@@ -280,10 +280,13 @@ fn frg_174_ci_is_the_statuses_of_a_commit_and_the_pipelines_and_a_posted_status_
     assert_eq!((rows.answer.items.len(), rows.answer.items[0].ci, rows.answer.items[0].base.as_deref()), (20, ForgeCiState::Success, Some("feature-1")));
     b.fake
         .answer("/projects/labowner%2Fforge-lab/pipelines/1/jobs", &json!([{"name": "build", "status": "success", "web_url": "https://gitlab.example/labowner/forge-lab/-/jobs/7"}, {"name": "test\u{202e}", "status": "failed"}]).to_string());
-    let pipeline = b.detail(ForgeItemKind::Run, "1");
-    pipeline.check().unwrap();
-    assert_eq!((pipeline.item.kind, pipeline.item.ci, pipeline.item.id.as_str()), (ForgeItemKind::Run, ForgeCiState::Running, "1"));
-    assert_eq!(pipeline.body_markdown, "- build (passed)\n- test (failed)");
+    let pipeline = fresh(Gitlab.run(&b.cx(), &shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: "1".into() }, None).unwrap());
+    pipeline.validate().unwrap();
+    let (run, jobs) = (&pipeline.run, &pipeline.run.jobs);
+    assert_eq!((run.id.as_str(), run.status, run.sha.as_str(), run.duration_s), ("1", ForgeCiState::Running, "81c708a5b8cee4a123da89ccea5a3cd50c1a0071", None));
+    assert_eq!(jobs.iter().map(|j| (j.name.as_str(), j.ci, j.url.as_str())).collect::<Vec<_>>(), [("build", ForgeCiState::Success, "https://gitlab.example/labowner/forge-lab/-/jobs/7"), ("test", ForgeCiState::Failure, "")]);
+    // the detail of a run is asked with forge/run, no longer with forge/item
+    assert!(matches!(Gitlab.detail(&b.cx(), &item_params(ForgeItemKind::Run, "1"), None), Err(ForgeError::NotBuilt(_))));
     // a project without CI has no runs, not an error (FRG-021)
     b.fake.fail("/pipelines", 403);
     let none = fresh(Gitlab.runs(&b.cx(), &ForgeRunsParams { account: ACCOUNT.into(), repo: REPO.into(), branch: None, page: 1 }, None).unwrap());
@@ -463,4 +466,31 @@ fn frg_132_a_gitlab_that_names_no_last_page_leaves_the_merge_requests_not_known_
     engine.exec().run_pending();
     let refused = repos_of(&engine, &net);
     assert_eq!((refused.repos.len(), refused.repos[0].open_pulls), (1, None), "a refused count is not an error of the list");
+}
+
+// spec: FRG-231, FRG-230
+#[test]
+fn frg_231_a_pipeline_without_readable_jobs_is_the_pipeline_alone_a_finished_one_has_a_duration_and_a_merge_request_has_its_sha() {
+    let b = bench();
+    let params = |id: &str| shale_source_protocol::ForgeRunParams { account: ACCOUNT.into(), repo: REPO.into(), id: id.into() };
+    // the jobs of a pipeline the token may not read (403): the pipeline alone
+    b.fake.fail("/pipelines/1/jobs", 403);
+    let alone = fresh(Gitlab.run(&b.cx(), &params("1"), None).unwrap());
+    assert!(alone.run.jobs.is_empty() && alone.run.status == ForgeCiState::Running);
+    // a finished pipeline: GitLab's own `duration`, else the time from its start to its last change (not recorded: built from the documented field names)
+    let done = json!({"id": 5, "sha": "94b36fa8ac4479da1a77d120a7ffad24d84077ee", "ref": "main", "status": "success", "source": "push", "created_at": "2026-12-14T10:00:00.000Z", "updated_at": "2026-12-14T10:01:40.000Z", "duration": 61, "web_url": "https://gitlab.example/labowner/forge-lab/-/pipelines/5"});
+    let derived = json!({"id": 6, "sha": "94b36fa8ac4479da1a77d120a7ffad24d84077ee", "ref": "main", "status": "failed", "source": "push", "created_at": "2026-12-14T10:00:00.000Z", "updated_at": "2026-12-14T10:01:40.000Z"});
+    for (id, body, want) in [("5", &done, Some(61)), ("6", &derived, Some(100))] {
+        b.fake.answer(&format!("/projects/labowner%2Fforge-lab/pipelines/{id}"), &body.to_string());
+        assert_eq!(fresh(Gitlab.run(&b.cx(), &params(id), None).unwrap()).run.duration_s, want, "{id}");
+    }
+    // a malformed id is refused without a request
+    let before = b.fake.total();
+    assert!(matches!(Gitlab.run(&b.cx(), &params("1/../2"), None), Err(ForgeError::Setup(_))));
+    assert_eq!(b.fake.total(), before);
+    // a merge request has the sha of its head, and a hostile one is none
+    let mrs = json!([{"iid": 1, "title": "a", "state": "opened", "sha": "ABCDEF0123456789", "source_branch": "a", "target_branch": "main"}, {"iid": 2, "title": "b", "state": "opened", "sha": "../x"}]);
+    b.fake.answer("/projects/labowner%2Fforge-lab/merge_requests?state=opened&per_page=30&page=1&order_by=updated_at&sort=desc&with_labels_details=true", &mrs.to_string());
+    let items = b.list(ForgeItemKind::Pull, 1).answer.items;
+    assert_eq!((items[0].head_sha.as_deref(), items[1].head_sha.as_deref()), (Some("abcdef0123456789"), None));
 }

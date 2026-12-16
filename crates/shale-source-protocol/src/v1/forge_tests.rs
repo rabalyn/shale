@@ -43,6 +43,7 @@ fn item() -> ForgeItem {
         draft: true,
         head: Some("feature".into()),
         base: Some("main".into()),
+        head_sha: Some("0123456789abcdef0123456789abcdef01234567".into()),
     }
 }
 
@@ -84,6 +85,7 @@ fn run() -> ForgeRun {
         duration_s: Some(95),
         url: "https://github.com/rabalyn/shale/actions/runs/77".into(),
         jobs: vec![ForgeJob { name: "build".into(), ci: ForgeCiState::Success, url: String::new() }],
+        sha: "0123456789abcdef0123456789abcdef01234567".into(),
     }
 }
 
@@ -133,7 +135,8 @@ fn ext_300_a_1_2_peer_keeps_working_and_gets_no_forge_feature() {
 // spec: EXT-300, EXT-309
 #[test]
 fn ext_300_the_forge_methods_are_new_names_and_the_frozen_list_of_1_0_is_unchanged() {
-    assert_eq!(FORGE_METHODS.len(), 10);
+    assert_eq!(FORGE_METHODS.len(), 11);
+    assert!(FORGE_METHODS.contains(&FORGE_RUN) && FORGE_RUN == "forge/run");
     assert!(FORGE_METHODS.contains(&FORGE_ACT_LOOKUP) && FORGE_ACT_LOOKUP == "forge/act_lookup");
     for m in FORGE_METHODS {
         assert!(m.starts_with("forge/"), "{m}");
@@ -575,4 +578,53 @@ fn ext_300_the_recording_host_carries_a_forge_request_and_the_fake_source_record
         }
     }
     assert_eq!(refusals, 2);
+}
+
+// spec: EXT-321
+#[test]
+fn ext_321_head_sha_and_run_sha_are_checked_like_a_commit_id_and_may_be_left_out() {
+    let mut i = item();
+    i.check().unwrap();
+    for ok in [None, Some(String::new()), Some("abcdef0".to_string()), Some("A".repeat(64))] {
+        i.head_sha = ok;
+        i.check().unwrap();
+    }
+    let too_long = "a".repeat(65);
+    for bad in ["abc", "xyz1234", "abcdef0 ", "abcdef0\n", too_long.as_str()] {
+        i.head_sha = Some(bad.to_string());
+        assert!(i.check().unwrap_err().field.contains("head_sha"), "{bad:?}");
+    }
+    let mut r = run();
+    r.check().unwrap();
+    r.sha = String::new();
+    r.check().unwrap();
+    r.sha = "not a sha".into();
+    assert!(r.check().unwrap_err().field.contains("sha"));
+    // an add-on that does not know the fields sends none, and an item without one reads back without one
+    let mut plain = item();
+    plain.head_sha = None;
+    let text = serde_json::to_string(&plain).unwrap();
+    assert!(!text.contains("head_sha"), "{text}");
+    assert_eq!(serde_json::from_str::<ForgeItem>(&text).unwrap().head_sha, None);
+    let old_run: ForgeRun = serde_json::from_value(json!({"id": "1", "name": "ci"})).unwrap();
+    assert_eq!(old_run.sha, "");
+}
+
+// spec: EXT-320
+#[test]
+fn ext_320_forge_run_params_and_answer_validate_and_round_trip() {
+    let p = ForgeRunParams { account: "gh".into(), repo: "rabalyn/shale".into(), id: "77".into() };
+    p.validate().unwrap();
+    round_trip(&p);
+    refused(&ForgeRunParams { id: String::new(), ..p.clone() }, "id");
+    refused(&ForgeRunParams { repo: "a b".into(), ..p.clone() }, "repo");
+    let a = ForgeRunAnswer { run: run(), stale: true, fetched_at: "2026-12-14T10:00:00Z".into() };
+    a.validate().unwrap();
+    round_trip(&a);
+    let mut bad = a.clone();
+    bad.run.jobs[0].url = "javascript:alert(1)".into();
+    assert!(bad.validate().is_err());
+    let mut late = a;
+    late.fetched_at = "yesterday".into();
+    refused(&late, "fetched_at");
 }
