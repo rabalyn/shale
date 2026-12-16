@@ -5,8 +5,10 @@
 use super::*;
 use crate::vault::race_tests::{hidden_in, saves, their_moments, Theirs};
 use crate::vault::NOTE_TRIES;
+use shale_fsio::fault::{self, Fault, Step};
 use std::collections::HashMap;
 use std::fs;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const BOOK: &str = "Adressbuch";
 const MEETING: &str = "# Meeting\n\n> [!group] [[Team A]]\n> - [[Ben]]\n> - [[Anna]]\n\nEnd\n";
@@ -94,4 +96,32 @@ fn ppl_046_a_note_that_is_deleted_between_the_read_and_the_replace_is_reported_a
         assert!(!d.join("Meeting.md").exists(), "the deleted note was made again");
         assert!(hidden_in(&d).is_empty());
     }
+}
+
+// spec: PPL-057
+#[test]
+fn ppl_057_a_write_that_began_holds_the_gate_so_a_stop_waits_for_it_and_knows_the_note() {
+    let d = dir("gate");
+    let (gate, held) = (Arc::new(Gate::default()), Arc::new(AtomicBool::new(false)));
+    let (seen, at_the_write) = (held.clone(), gate.clone());
+    // in the middle of the replace: is the lock that `Gate::stop` takes held by the write
+    let armed = fault::arm(Step::ProbeExchange, 0, Fault::Unsupported);
+    fault::also(Step::ReadBack, 0, Fault::Run(Box::new(move || seen.store(at_the_write.0.try_lock().is_err(), Ordering::SeqCst))));
+    let done = run_batch(&TreeLock::default(), TREE_WAIT, &batch(&d), &gate, None).unwrap();
+    drop(armed);
+    // the break: in the `write` of `run_batch` call `drop(state)` before `replace_note_file` (and lock again to record the note)
+    assert!(held.load(Ordering::SeqCst), "a stop could return while the note is being replaced");
+    assert_eq!(done.written.len(), 1);
+    // the break: in `run_batch` take out `state.written.push(..)`: a note that is written would be named as not done
+    assert_eq!(gate.stop(), [PathBuf::from("Meeting.md")]);
+}
+
+// spec: PPL-057
+#[test]
+fn ppl_057_no_note_is_begun_after_the_bound_and_each_is_reported_as_not_done() {
+    let d = dir("bound");
+    // the break: in the `read` of `run_batch` take out the test of `until`
+    let done = run_batch(&TreeLock::default(), TREE_WAIT, &batch(&d), &Gate::default(), Some(Instant::now())).unwrap();
+    assert_eq!((done.read, done.written.len(), done.failed.len()), (0, 0, 1));
+    assert_eq!(fs::read_to_string(d.join("Meeting.md")).unwrap(), MEETING);
 }

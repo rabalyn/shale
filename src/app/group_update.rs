@@ -130,15 +130,16 @@ impl GroupWatch {
 
 /// The job: every note of the batch read, changed and written once, while the tree lock keeps a sync out. A note is replaced only if it still holds
 /// the bytes that were read (`vault::replace_note_file`): another program that saved it in between is kept, and the note is read again (#1430).
-/// It works in the batch's own vault (#1431) and waits at most `wait` for the tree lock. A note is written only while `gate` allows it and, when `until`
-/// is given, before that moment; a note it does not write is reported as failed, so the caller knows which are left.
+/// It works in the batch's own vault (#1431) and waits at most `wait` for the tree lock. A note is written only while `gate` allows it, and when `until`
+/// is given, none is begun after that moment; a note it does not write is reported as failed, so the caller knows which are left.
 fn run_batch(tree: &TreeLock, wait: Duration, batch: &Batch, gate: &Gate, until: Option<Instant>) -> Result<update::Done, String> {
     let root = batch.root.as_path();
     let Some(_held) = tree.hold_for(wait) else { return Err("the sync was still changing files".to_string()) };
     // a note in another encoding is read and written back in it, as everywhere (EDIT-315); the bytes that were read are what the write checks against
     let reads = std::cell::RefCell::new(std::collections::HashMap::new());
     let mut read = |rel: &Path| {
-        if gate.state().stopped {
+        // looked at before each read, so a large batch on the window's thread does not go on reading after the bound
+        if until.is_some_and(|end| Instant::now() >= end) {
             return Err(STOPPED.to_string());
         }
         let note = crate::vault::read_note_bytes(&root.join(rel)).map_err(|e| e.to_string())?;
@@ -150,7 +151,7 @@ fn run_batch(tree: &TreeLock, wait: Duration, batch: &Batch, gate: &Gate, until:
         let (bytes, set) = reads.get(rel).ok_or_else(|| "the note was not read".to_string())?;
         // the check and the write happen under the lock of the gate: `Gate::stop` waits for a write that began and keeps every later one out
         let mut state = gate.state();
-        if state.stopped || until.is_some_and(|end| Instant::now() >= end) {
+        if state.stopped {
             return Err(STOPPED.to_string());
         }
         match crate::vault::replace_note_file(root, rel, bytes, text, *set).map_err(|e| e.to_string())? {

@@ -8,6 +8,7 @@ use crate::app::group_update_tests::{swapped, MEETING, W};
 use crate::app::vault_close::{Remove, LEAVE_WAIT};
 use crate::app::vault_load::After;
 use eframe::App as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Frames (the ticks of the window that matter here) until `done`.
 fn frames_until(w: &mut W, what: &str, done: impl Fn(&ShaleApp) -> bool) {
@@ -212,27 +213,9 @@ fn ppl_057_a_job_that_waits_for_the_tree_lock_past_the_bound_is_stopped_and_writ
     let said = told(&w.app);
     assert!(said.contains("Meeting.md") && said.contains("Plan.md"), "the notes that are not known to be written are named: {said}");
     drop(hold);
-    // the job gets the lock now: it must write nothing (break: in `groups_finish_job` take out `running.gate.stop()`, or in `run_batch` the test of `state.stopped`)
+    // the job gets the lock now: it must write nothing (break: in `groups_finish_job` take out `running.gate.stop()`, or in the `write` of `run_batch` the test of `state.stopped`)
     crate::ui_test_support::poll_until("the job has ended", || !w.app.busy.is_running(&GROUP_UPDATE));
     assert_not_marked(&w);
-}
-
-// spec: PPL-057
-#[test]
-fn ppl_057_a_stop_of_the_job_and_a_write_that_began_do_not_overlap() {
-    // the gate: `stop` waits for a write that holds the lock and no write begins after it (the write checks `stopped` under the same lock)
-    let gate = Arc::new(Gate::default());
-    let mut held = gate.state();
-    let stopper = {
-        let gate = gate.clone();
-        std::thread::spawn(move || gate.stop())
-    };
-    // the write in progress finishes (it records the note) before `stop` returns its list
-    held.written.push(PathBuf::from("A.md"));
-    drop(held);
-    assert_eq!(stopper.join().unwrap(), [PathBuf::from("A.md")], "the note whose write began is in the list");
-    assert!(gate.state().stopped, "and nothing is written after");
-    // break: in `Gate::stop` clone `written` before taking `self.state()` for `stopped` (the note of a write that began would be missing)
 }
 
 // spec: PPL-057
@@ -326,7 +309,13 @@ fn ppl_057_a_vault_that_has_loaded_is_not_taken_in_while_the_update_of_the_old_o
     let mut w = W::new("loaded");
     let (a, other) = (root_of(&w), other_vault("loaded"));
     w.app.tree_wait = Duration::from_millis(100);
+    // the worker wakes the window after it has sent what it read: from then on one tick would take the vault in
+    let (load_ctx, arrived) = (egui::Context::default(), Arc::new(AtomicBool::new(false)));
+    let seen = arrived.clone();
+    load_ctx.set_request_repaint_callback(move |_| seen.store(true, Ordering::SeqCst));
+    let ctx_before = w.app.ctx.replace(load_ctx);
     w.app.open_vault_in_background(&other, After::Nothing);
+    w.app.ctx = ctx_before;
     assert!(w.app.vault_load.is_loading(), "nothing waits: the load starts at once");
     // an update of the old vault, which the old vault's lock keeps from running
     w.quiet_edit("Adressbuch/Team A.md", swapped);
@@ -334,11 +323,8 @@ fn ppl_057_a_vault_that_has_loaded_is_not_taken_in_while_the_update_of_the_old_o
     let ctx = egui::Context::default();
     w.app.groups_tick(&ctx);
     assert!(w.app.history.groups.job.is_some());
-    // the read of the small vault ends within a few frames; a result that is taken in too early is seen at once, one that is not there yet only makes the test weaker
-    for _ in 0..200 {
-        w.app.vault_load_tick(&ctx);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    crate::ui_test_support::poll_until("the other vault has been read", || arrived.load(Ordering::SeqCst));
+    w.app.vault_load_tick(&ctx);
     // break: in `vault_load_tick` take out the test of `groups_pending`
     assert_eq!(root_of(&w), a, "the loaded vault waits");
     assert!(w.app.vault_load.is_loading());
