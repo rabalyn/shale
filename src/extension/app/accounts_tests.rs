@@ -140,6 +140,62 @@ fn ext_104_removing_an_account_clears_its_secrets_tells_the_add_on_and_keeps_the
     assert!(!f.app.remove_account(&mut addons, "paper", "r1", &enabled, &waker()), "an account that is not there changes nothing");
 }
 
+/// The person allowed redirects of account `id` of `paper` to one host, and refused another; a question about a third waits.
+fn redirect_answers(id: &str) -> String {
+    use crate::connector_hosts::{allow_redirects, entry_of, pending, post, refuse};
+    use crate::http_curl::Origin;
+    let key = crate::extension::accounts::credential::redirect_key("paper", id);
+    let at = |url: &str| Origin::parse(url).unwrap();
+    let ask = |to: &str| post(Some(&key), &crate::http_redirect::HttpError::NeedsApproval { connector: "Work".into(), from: Box::new(at("https://helpdesk.example.com/")), to: Box::new(at(to)), with_body: false });
+    allow_redirects(&key, &at("https://allowed1455.example/")).unwrap();
+    ask("https://refused1455.example/");
+    refuse(&pending().expect("the question"));
+    ask("https://waiting1455.example/");
+    assert!(pending().is_some_and(|q| q.key == key), "the question that waits is this account's");
+    assert_eq!(crate::connector_hosts::approved(&key), ["allowed1455.example"]);
+    assert!(crate::connector_hosts::refused().contains(&(key.clone(), entry_of(&at("https://refused1455.example/")))));
+    key
+}
+
+/// Nothing of the answers for `key` is left.
+fn no_answers(key: &str) -> bool {
+    use crate::connector_hosts::{approved, pending, refused};
+    approved(key).is_empty() && pending().is_none_or(|q| q.key != key) && !refused().iter().any(|(k, _)| k == key)
+}
+
+// spec: SEC-066, EXT-104
+#[test]
+fn sec_066_removing_an_account_forgets_what_was_allowed_for_its_redirects_and_keeps_another_accounts() {
+    let mut f = with_settings("gone-removed", PAPER_ACCOUNTS);
+    let enabled = strings(&["paper"]);
+    let mut addons = addons_with("paper", "s1455a");
+    model::upsert(&mut addons, "paper", account("s1455b"));
+    let gone = redirect_answers("s1455a");
+    let kept = crate::extension::accounts::credential::redirect_key("paper", "s1455b");
+    crate::connector_hosts::allow_redirects(&kept, &crate::http_curl::Origin::parse("https://allowed1455.example/").unwrap()).unwrap();
+    assert!(f.app.remove_account(&mut addons, "paper", "s1455a", &enabled, &waker()));
+    assert!(no_answers(&gone));
+    assert_eq!(crate::connector_hosts::approved(&kept), ["allowed1455.example"], "another account keeps its list");
+    crate::connector_hosts::account_gone(&kept).unwrap();
+}
+
+// spec: SEC-066, EXT-390
+#[test]
+fn sec_066_cancelling_the_form_of_a_new_account_forgets_its_redirects_and_cancelling_an_edit_keeps_them() {
+    let mut f = with_settings("gone-cancelled", PAPER_ACCOUNTS);
+    assert!(f.app.add_account("paper"));
+    let gone = redirect_answers(&f.app.form().unwrap().account.id.clone());
+    f.app.close_form();
+    assert!(f.app.form().is_none() && no_answers(&gone));
+    // the account of an edit is still there, and so is its list
+    let addons = addons_with("paper", "s1455c");
+    let kept = redirect_answers("s1455c");
+    f.app.edit_account(&addons, "paper", "s1455c");
+    f.app.close_form();
+    assert_eq!(crate::connector_hosts::approved(&kept), ["allowed1455.example"]);
+    crate::connector_hosts::account_gone(&kept).unwrap();
+}
+
 // spec: EXT-104
 #[test]
 fn ext_104_the_page_lists_the_add_ons_that_describe_accounts_with_their_accounts() {

@@ -86,6 +86,12 @@ pub(super) fn form_needs(m: &Manifest) -> Vec<&'static str> {
     }
 }
 
+/// The account `account` of add-on `addon` is gone: the answers about its redirects go too (SEC-066, #1455). A list that cannot be written keeps them, which
+/// opens nothing: the id of an account is never used again.
+fn forget_redirects(addon: &str, account: &str) {
+    let _ = crate::connector_hosts::account_gone(&credential::redirect_key(addon, account));
+}
+
 /// Makes the entries of the busy list for the notes the writers write (`writing`, by add-on) say what `reports` (the finished and the handed over
 /// of each add-on, none: it writes nothing) say: "Writing the notes of Zammad: 40 of 134", and none for an add-on that is done (EXT-118).
 pub(super) fn sync_writing(busy: &crate::busy::Busy, writing: &mut BTreeMap<String, crate::busy::Task>, reports: &[(String, Option<(usize, usize)>)]) {
@@ -291,8 +297,11 @@ impl AddonsApp {
         form.save(&manifest, &others, notify);
     }
 
+    /// The form is closed without saving. A new account that a button of the form already asked a redirect question for leaves nothing of the answers (#1455).
     pub fn close_form(&mut self) {
-        self.form = None;
+        if let Some(form) = self.form.take().filter(|f| !f.editing) {
+            forget_redirects(&form.addon, &form.account.id);
+        }
     }
 
     /// The request that a press of the row action of list `list` makes for row `row` of the open form (EXT-104): the id of the manifest action, its parameters
@@ -473,13 +482,14 @@ impl AddonsApp {
     // ---------------------------------------------------------------- removal
 
     /// Removes account `account` of add-on `id` (EXT-104, ZAM-010): it leaves the settings, its keyring entries are cleared (on a
-    /// thread of its own: a keyring may ask for a password), a run of it is asked to stop, and the add-on is told to drop what it
-    /// kept for it. Its notes, files and contacts stay in the vault. Whether `addons` changed.
+    /// thread of its own: a keyring may ask for a password), what the person allowed for its redirects is forgotten (SEC-066), a run of it is asked to
+    /// stop, and the add-on is told to drop what it kept for it. Its notes, files and contacts stay in the vault. Whether `addons` changed.
     pub fn remove_account(&mut self, addons: &mut Map<String, Value>, id: &str, account: &str, enabled: &[String], waker: &Waker) -> bool {
         if !model::remove(addons, id, account) {
             return false;
         }
         self.scheduler.forget(id, account);
+        forget_redirects(id, account);
         if let Some(m) = self.manifest(id) {
             let fields: Vec<String> = secret_fields(&m).into_iter().map(|f| f.id).collect();
             let (addon, acct) = (id.to_string(), account.to_string());
