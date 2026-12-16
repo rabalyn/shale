@@ -89,6 +89,14 @@
 #   env-tests.sh check-binaries <cargo-json-file> [<root>]
 #       the guard of `run` (DEV-172, #1362) on its own: refuses (exit 1, and says which checkout) a test binary named in the
 #       `cargo test --no-run --message-format=json` output that was built from a checkout other than <root> (default: this one)
+#   env-tests.sh check-covered [<root>]
+#       the guard against env tests nobody runs (DEV-173, #1345), without cargo: every `#[ignore]`d test of the tracked .rs files of
+#       `src/`, `crates/` and `tests/` of <root> (default: this checkout) must be run by one of the suites above (cargo's filter
+#       is a substring of `module::path::fn`: the module path is taken from the file path) or be listed in
+#       `.forgejo/scripts/env-tests-elsewhere.txt` (`<file>::<test or prefix*> | <who runs it and how>`); a listed test that no suite
+#       and no line matches, a stale line, and a crate with an ignored test that is not in `default-members` of the root Cargo.toml
+#       (a plain `cargo test` would skip it) fail too, each with the file and the test named. Modules declared inside a file
+#       (`mod x { … }`) and `#[path]` are not followed: list such a test by file if its suite name is only in that part
 #   env-tests.sh seed-target
 #       prints the target dir the seeding tool `tools/matrix-seed` is built into: SHALE_MATRIX_SEED_TARGET, else
 #       ${CARGO_TARGET_DIR:-<checkout>/target}/matrix-seed, a dir of this checkout, never one shared by all sessions (#921)
@@ -882,8 +890,94 @@ EOF
     exit "$status"
     ;;
 
+  check-covered)
+    # every ignored test is run by a suite of `run` or says who runs it (DEV-173, #1345): one awk reads the tracked files
+    root=${2:-.}
+    elsewhere="$root/.forgejo/scripts/env-tests-elsewhere.txt"
+    [ -f "$elsewhere" ] || elsewhere=/dev/null
+    rc=0
+    out=$(git -C "$root" ls-files -- 'src/*.rs' 'crates/*.rs' 'tests/*.rs' | (cd "$root" && awk -v suites="$all_suites tex_install tex_import" -v exc="$elsewhere" '
+      function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
+      function bad(m) { print m; nbad++ }
+      BEGIN {
+        ns = split(suites, S, " ")
+        # the default members of the root Cargo.toml (the list may stand on several lines)
+        while ((getline line < "Cargo.toml") > 0) {
+          if (line ~ /^default-members/) inb = 1
+          if (inb) {
+            t = line
+            while (match(t, /"[^"]*"/)) { dm[substr(t, RSTART + 1, RLENGTH - 2)] = 1; t = substr(t, RSTART + RLENGTH) }
+            if (line ~ /\]/) inb = 0
+          }
+        }
+        # the exceptions: <file>::<test or prefix*> | <reason>
+        while ((getline line < exc) > 0) {
+          eline++
+          if (line ~ /^[ \t]*(#|$)/) continue
+          i = index(line, " | ")
+          left = trim(i ? substr(line, 1, i - 1) : line)
+          j = index(left, "::")
+          if (!i || !j || trim(substr(line, i + 3)) == "") { bad(".forgejo/scripts/env-tests-elsewhere.txt line " eline ": \"" line "\" is not `<file>::<test or prefix*> | <who runs it and how>`: fix the line"); continue }
+          ne++; ef[ne] = substr(left, 1, j - 1); en[ne] = substr(left, j + 2); el[ne] = eline; hit[ne] = 0
+          ep[ne] = (en[ne] ~ /\*$/); if (ep[ne]) sub(/\*$/, "", en[ne])
+        }
+      }
+      {
+        f = $0; pend = 0; ln = 0
+        while ((getline l < f) > 0) {
+          ln++
+          sub(/^[ \t]+/, "", l)
+          if (l ~ /^#\[ignore[ \t]*([]=(]|$)/) { pend = ln; continue }
+          if (!pend) continue
+          if (l ~ /^(pub(\([a-z]+\))?[ \t]+)?(async[ \t]+)?(unsafe[ \t]+)?fn[ \t]+[A-Za-z0-9_$]+/) {
+            fn = l; sub(/^(pub(\([a-z]+\))?[ \t]+)?(async[ \t]+)?(unsafe[ \t]+)?fn[ \t]+/, "", fn); sub(/[^A-Za-z0-9_$].*$/, "", fn)
+            found(f, pend, fn); pend = 0
+          } else if (l ~ /^(}|mod |struct |impl |use |enum |static |const )/ || ln - pend > 12) {
+            bad(f ":" pend ": the #[ignore] has no fn after it that this check can read: put the fn right below its attributes"); pend = 0
+          }
+        }
+        close(f)
+      }
+      function found(f, at, fn,   p, full, i, k, hits, runner) {
+        nt++
+        # the unit that cargo test runs: the root package, or a crate that must be a default member
+        unit = "."
+        if (f ~ /^crates\/[^\/]+\//) { unit = substr(f, 1, 7 + index(substr(f, 8), "/") - 1) }
+        if (!(unit in dm) && !(unit in told)) {
+          told[unit] = 1
+          bad(f ":" at ": " unit " is not in default-members of Cargo.toml, so a plain `cargo test` does not build it and the ignored test " fn " never runs: add \"" unit "\" to default-members")
+        }
+        # module path from the file path (what cargo matches its filter against, with the fn name)
+        p = f
+        if (p ~ /^src\//) sub(/^src\//, "", p)
+        else if (p ~ /^crates\/[^\/]+\/src\//) sub(/^crates\/[^\/]+\/src\//, "", p)
+        else { sub(/^(crates\/[^\/]+\/)?tests\//, "", p); if (p !~ /\//) p = ""; else sub(/^[^\/]+\//, "", p) }
+        sub(/\.rs$/, "", p); sub(/(^|\/)(mod|lib|main)$/, "", p); gsub(/\//, "::", p)
+        full = (p == "" ? fn : p "::" fn)
+        runner = ""
+        for (i = 1; i <= ns; i++) if (index(full, S[i])) { runner = S[i]; break }
+        hits = 0
+        for (k = 1; k <= ne; k++) if (ef[k] == f && (ep[k] ? index(fn, en[k]) == 1 : fn == en[k])) { hit[k]++; hits++ }
+        if (runner == "" && !hits)
+          bad(f ":" at ": the ignored test " fn " (" full ") is run by no suite of env-tests.sh and is not listed: rename it so that a suite name is part of it, or add the line \"" f "::" fn " | <who runs it and how>\" to .forgejo/scripts/env-tests-elsewhere.txt")
+        else if (runner != "" && hits)
+          bad(".forgejo/scripts/env-tests-elsewhere.txt: " f "::" fn " is listed, but the suite " runner " runs it: remove the line")
+      }
+      END {
+        for (k = 1; k <= ne; k++) if (!hit[k]) bad(".forgejo/scripts/env-tests-elsewhere.txt line " el[k] ": " ef[k] "::" en[k] (ep[k] ? "*" : "") " matches no ignored test any more: remove the line, or fix the file or the name")
+        print "checked " nt " ignored tests"
+        exit (nbad > 0)
+      }')) || rc=$?
+    printf '%s\n' "$out" | tail -n 1 >&2
+    if [ "$rc" != 0 ]; then
+      echo "check-covered failed (DEV-173):" >&2
+      printf '%s\n' "$out" | sed '$d' >&2
+      exit 1
+    fi
+    ;;
+
   *)
-    echo "usage: $0 suites <base> <head> | wanted <base> <head> | install-wanted <base> <head> | import-wanted <base> <head> | detect | tex-suite [threads] | ext-suite | check-binaries <json> [<root>] | run [podman|docker]" >&2
+    echo "usage: $0 suites <base> <head> | wanted <base> <head> | install-wanted <base> <head> | import-wanted <base> <head> | detect | tex-suite [threads] | ext-suite | check-binaries <json> [<root>] | check-covered [<root>] | run [podman|docker]" >&2
     exit 2
     ;;
 esac
