@@ -144,6 +144,8 @@ pub struct Window {
     cursor: Option<usize>,
     /// the note editor's completion for the text box (TPL-035): `[[`, `![[`, `[[Note#`, aliases and `#tags`, as in a note
     assist: LinkAssist,
+    /// the text the window opened with (#1509): what differs from it is what the person typed
+    opened: String,
 }
 
 /// What the window did in a frame.
@@ -185,7 +187,7 @@ impl Window {
 
     /// The window for `text` with the cursor at the char index `cursor`.
     pub fn new(title: String, dest: Dest, text: String, cursor: usize, back: Back) -> Window {
-        Window { title, dest, text, back, props: None, front: String::new(), error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()) }
+        Window { title, dest, back, props: None, front: String::new(), error: None, cursor: Some(cursor), assist: LinkAssist::for_text(text_id()), opened: text.clone(), text }
     }
 
     /// Is a suggestion list of the completion open (tests)?
@@ -240,5 +242,12 @@ impl Window {
             outcome = Outcome::Cancel;
         }
         outcome
+    }
+}
+
+impl Window {
+    /// Has the person typed in the window, so that the text would be lost with it (#1509)?
+    pub fn changed(&self) -> bool {
+        self.text != self.opened
     }
 }

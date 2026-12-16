@@ -252,6 +252,9 @@ pub mod conflict;
 #[cfg(test)]
 mod conflict_ui_tests;
 mod crash_note;
+pub(crate) mod dialog_text;
+#[cfg(test)]
+mod dialog_text_tests;
 mod dms;
 mod dms_links;
 #[cfg(test)]
@@ -4233,7 +4236,7 @@ impl ShaleApp {
                 Action::CloseTab(i) => self.close_tab(i),
                 Action::SplitTabRight { pane, tab } => self.split_tab_right(pane, tab),
                 Action::Rename(rel) => {
-                    let name = self.vault.as_ref().and_then(|v| v.file(&rel).map(|f| f.display_name())).unwrap_or_else(|| rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                    let name = self.rename_start_name(&rel);
                     self.modal = Some(Modal::Rename { rel, name, error: None });
                 }
                 Action::History(rel) => self.history_show(&rel),

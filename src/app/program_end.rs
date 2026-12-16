@@ -7,7 +7,7 @@
 //!   the work done, and `run_frame` draws and saves nothing more.
 //!
 //! One function ([`ShaleApp::end_program`]) lists the steps, so a save that is added to the end of the program is in both ways. The order
-//! is the order of what a loss would cost: the open files, the rescue of what could not be saved, the small files of the window and the settings,
+//! is the order of what a loss would cost: the open files, the rescue of what could not be saved, the text typed in the dialog that is open (DATA-033), the small files of the window and the settings,
 //! and only then what may be missing (the history snapshot, the chat messages of the hold, the stop of a helper) and the lock that a merge must not
 //! begin under. Every step stands apart: one that panics does not stop the ones after it.
 
@@ -191,6 +191,8 @@ impl ShaleApp {
         self.step("the rescue of unsaved text", |a| {
             a.rescue_unsaved();
         });
+        // the text typed in a dialog that is open (capture, an event, a formula, a pasted text) goes there too; what is typed in an account dialog never does (DATA-033)
+        self.step("the text of the open dialog", ShaleApp::keep_dialog_text_at_exit);
         self.step("the mail draft", ShaleApp::save_mail_draft_at_exit);
         self.step("the unsent post", ShaleApp::keep_post_at_exit);
         self.step("the open tabs", ShaleApp::remember_open_files);

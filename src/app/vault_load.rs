@@ -41,6 +41,8 @@ struct Flight {
     _task: Task,
     cancel: Cancel,
     rx: Receiver<Result<Opened, String>>,
+    /// what the worker has sent, looked at by [`VaultLoad::arrived`] and not yet taken in
+    ready: Option<Result<Opened, String>>,
     after: After,
 }
 
@@ -61,6 +63,8 @@ pub struct VaultLoad {
     opener: Opener,
     /// the data folder whose `locks` hold the vault locks (CLI-013); none: no lock is taken
     locks: Option<PathBuf>,
+    /// the message that the vault that has been read waits for a dialog was told for this load (#1509)
+    held_told: bool,
 }
 
 impl Default for VaultLoad {
@@ -72,7 +76,7 @@ impl Default for VaultLoad {
 impl VaultLoad {
     /// `locks`: the data folder in which the vault is locked while it is open (CLI-013).
     pub fn new(locks: Option<PathBuf>) -> Self {
-        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks }
+        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks, held_told: false }
     }
 
     pub fn is_loading(&self) -> bool {
@@ -99,6 +103,7 @@ impl VaultLoad {
         let Some(mut task) = busy.begin(VAULT_OPEN, format!("Opening {}…", folder_name(path))) else { return false };
         let cancel = task.cancellable();
         self.error = None;
+        self.held_told = false;
         let (open, root, locks) = (self.opener.clone(), path.to_path_buf(), self.locks.clone());
         let (labeller, wait) = (task.labeller(), cancel.clone());
         let rx = crate::jobs::spawn(
@@ -112,19 +117,19 @@ impl VaultLoad {
                 }
             },
         );
-        self.flight = Some(Flight { path: path.to_path_buf(), _task: task, cancel, rx, after });
+        self.flight = Some(Flight { path: path.to_path_buf(), _task: task, cancel, rx, ready: None, after });
         true
     }
 
     /// Take in a finished load. A load that was cancelled (here or by the indicator) is dropped:
     /// its result is ignored when it arrives.
     pub fn poll(&mut self) -> Option<Loaded> {
-        let f = self.flight.as_ref()?;
+        let f = self.flight.as_mut()?;
         if f.cancel.is_cancelled() {
             self.flight = None;
             return None;
         }
-        let result = match f.rx.try_recv() {
+        let result = match f.ready.take().map_or_else(|| f.rx.try_recv(), Ok) {
             Ok(r) => r.and_then(|r| r),
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => Err("the load stopped unexpectedly".to_string()),
@@ -135,6 +140,27 @@ impl VaultLoad {
             Err(e) => (Err(e), None),
         };
         Some(Loaded { path: f.path, result, lock, after: f.after })
+    }
+
+    /// Has the worker finished reading, so that [`Self::poll`] would bring the vault now? The result is kept for `poll` (#1509: a vault that has been read can wait for a dialog).
+    pub fn arrived(&mut self) -> bool {
+        let Some(f) = self.flight.as_mut() else { return false };
+        if f.cancel.is_cancelled() {
+            return false;
+        }
+        if f.ready.is_none() {
+            f.ready = match f.rx.try_recv() {
+                Ok(r) => Some(r),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("the load stopped unexpectedly".to_string())),
+            };
+        }
+        f.ready.is_some()
+    }
+
+    /// True the first time it is asked in a load: the message that the vault that has been read waits for a dialog is told once per load (#1509).
+    pub fn tell_held_once(&mut self) -> bool {
+        !std::mem::replace(&mut self.held_told, true)
     }
 
     /// Drop the load; the start screen is usable again at once.
@@ -201,6 +227,15 @@ impl ShaleApp {
         }
         // the vault that is open is not left while updates of its group lists run or wait: they are finished first (#1431)
         if self.vault.is_some() && self.groups_pending() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        // a vault that has been read is not taken in while a dialog holds text: taking it in drops the dialog (#1509). It is told once, and the vault is taken in
+        // when the dialog is gone; Cancel of the load still works
+        if self.vault_load.arrived() && self.open_dialog_text().dialog().is_some() {
+            if self.vault_load.tell_held_once() {
+                self.dialog_holds_load();
+            }
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }

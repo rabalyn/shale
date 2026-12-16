@@ -85,6 +85,8 @@ impl ShaleApp {
         self.groups_tell_left(&left);
         self.media.stop();
         self.undo.close();
+        // the last net for a dialog with text in it (DATA-033, #1509): the leaves refuse while one is open, so this is for a way that was not asked first
+        self.keep_dialog_text_when_dropped();
         self.modal = None;
         self.tabbar.tabs.clear();
         self.tabbar.active = 0;
@@ -157,7 +159,13 @@ impl ShaleApp {
     /// wait for the sync and the updates, save what is open, and wait again when that save made a new update (a group note that is saved by the flush
     /// changes closed notes). True: the vault may be dropped now. False: it waits (`pending_leave`, and `what` is carried out when it is over), or a buffer
     /// could not be saved. After a wait everything runs again, so the history holds the notes the updates wrote.
+    ///
+    /// A dialog that holds text (or input that is not written) is asked first: the vault is not left, nothing waits, nothing is saved or dropped, and a message
+    /// names the dialog (DATA-033, #1509). A leave that waited and finds one now is refused the same way, once, and is over.
     pub(crate) fn leave_ready(&mut self, what: &Leave) -> bool {
+        if self.dialog_holds_leave() {
+            return false;
+        }
         if self.defer_leave(what.clone()) || !self.prepare_vault_switch() {
             return false;
         }

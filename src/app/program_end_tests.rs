@@ -2,6 +2,7 @@
 //! `State` of the test's own (never the process's), so no test sets a flag that another reads. The real signals are in `session_end_process_tests.rs`.
 //! No test depends on elapsed time: a deadline of zero is spent at once; a lock that is held is held for the whole test.
 
+use super::dialog_text_tests::{capture_modal, dialogs_with_secrets, dialogs_with_text, event_modal, formula_modal, SECRET, USER_NAME};
 use super::idle_tests::W;
 use super::program_end::Leave;
 use super::*;
@@ -89,6 +90,8 @@ fn data_028_the_steps_run_in_the_order_of_what_a_loss_would_cost_and_the_end_of_
     let at = |name: &str| steps.iter().position(|s| s == name).unwrap_or_else(|| panic!("{name} is not in {steps:?}"));
     assert!(at("the held chat messages") < at("the open files"), "text that was sent is handed over before the files are saved");
     assert!(at("the open files") < at("the rescue of unsaved text") && at("the rescue of unsaved text") < at("the settings of the vault"));
+    // break: in `end_saves` move the step "the text of the open dialog" before "the rescue of unsaved text", or after "the configuration"
+    assert!(at("the rescue of unsaved text") < at("the text of the open dialog") && at("the text of the open dialog") < at("the mail draft"), "{steps:?}");
     assert!(at("the settings of the vault") < at("the configuration") && at("the configuration") < at("the wait for the chat queue"));
     assert!(at("the wait for the chat queue") < at("the hold of the vault's files"));
     assert_eq!(steps.last().map(String::as_str), Some("the hold of the vault's files"), "nothing saves after the hold");
@@ -484,4 +487,73 @@ fn soc_085_the_close_of_the_window_keeps_the_post_that_is_being_written_and_a_po
     eframe::App::on_exit(&mut w.app);
     assert!(!file.exists());
     assert_eq!(count_holding(&recovery, EDIT), 1, "the text is in the recovery folder");
+}
+
+/// The recovery file of the open dialog, as the end of the program wrote it.
+fn dialog_file(recovery: &Path) -> PathBuf {
+    recovery.join(crate::today::today_string()).join("open-dialog.txt")
+}
+
+/// End the program the way `session` says: a session end (with the vault's files held, when `held`) or a close.
+fn end_it(w: &mut W, state: &'static State, session: bool, held: bool) {
+    if !session {
+        eframe::App::on_exit(&mut w.app);
+        return;
+    }
+    w.app.program_end.deadline = Duration::ZERO;
+    let lock = held.then(|| w.app.sync.tree.try_hold().expect("the tree is free"));
+    state.request();
+    logic(w);
+    drop(lock);
+}
+
+// spec: DATA-033, DATA-028
+#[test]
+fn data_033_a_close_and_the_end_of_a_session_put_the_text_of_each_open_dialog_into_the_recovery_folder_also_with_the_vault_s_files_held() {
+    for (session, held) in [(false, false), (true, false), (true, true)] {
+        for (name, modal, word) in dialogs_with_text() {
+            let (mut w, state, recovery) = window("dialog-text");
+            w.app.modal = Some(modal);
+            end_it(&mut w, state, session, held);
+            // break: in `end_saves` (program_end.rs) take out the step "the text of the open dialog"
+            let text = std::fs::read_to_string(dialog_file(&recovery)).unwrap_or_else(|e| panic!("{name} (session {session}, held {held}): {e}"));
+            let vault = w.app.vault.as_ref().unwrap().root.display().to_string();
+            assert!(text.contains(word) && text.contains(name) && text.contains("Day: ") && text.contains(&vault), "{name}: {text}");
+            assert_eq!(count_holding(&recovery, word), 1, "{name}: once");
+            assert!(!crate::recovery::unseen(&recovery).is_empty(), "the next start tells about the folder");
+        }
+    }
+}
+
+// spec: DATA-033, DATA-028
+#[test]
+fn data_033_a_dialog_that_is_as_it_opened_writes_nothing_at_the_end_of_the_program() {
+    for session in [false, true] {
+        for modal in [capture_modal(""), event_modal(""), formula_modal(""), Modal::DataUsage] {
+            let (mut w, state, recovery) = window("dialog-untouched");
+            w.app.modal = Some(modal);
+            end_it(&mut w, state, session, false);
+            // break: in `dialog_text_of` (dialog_text.rs) drop the guard `if w.changed()` of the capture window
+            assert!(!dialog_file(&recovery).exists());
+            assert_eq!(count_holding(&recovery, "Day: "), 0);
+        }
+    }
+}
+
+// spec: DATA-033, DATA-028
+#[test]
+fn data_033_what_is_typed_in_a_dialog_with_a_password_or_a_token_is_written_nowhere_below_the_recovery_folder() {
+    for (session, held) in [(false, false), (true, false), (true, true)] {
+        for i in 0..4 {
+            let (mut w, state, recovery) = window("dialog-secret");
+            let (name, modal) = dialogs_with_secrets(&mut w.app).remove(i);
+            w.app.modal = Some(modal);
+            end_it(&mut w, state, session, held);
+            // break: in `dialog_text_of` or in the entry of the dialog (`modal_sources/builtin.rs`) return `DialogText::text(..)` with the fields of the dialog
+            for word in [USER_NAME, SECRET] {
+                assert_eq!(count_holding(&recovery, word), 0, "{name} (session {session}): {word}");
+            }
+            assert!(!dialog_file(&recovery).exists(), "{name}: no file of an open dialog");
+        }
+    }
 }

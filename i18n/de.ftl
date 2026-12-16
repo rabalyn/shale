@@ -616,6 +616,11 @@ group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert
 group-update-more = und { $n } weitere
 group-update-left = Die Gruppenlisten in diesen Notizen von „{ $vault }“ wurden nicht aktualisiert: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
 group-leave-still-updating = Die Gruppenlisten in den Notizen werden noch aktualisiert, der Vault wird deshalb nicht verlassen. Versuche es noch einmal, wenn das fertig ist
+dialog-text-leave = Der Dialog „{ $dialog }“ ist mit Text darin offen, der Vault wird deshalb nicht verlassen. Schließe den Dialog zuerst ab oder brich ihn ab
+dialog-text-load = Der Vault wurde gelesen, aber der Dialog „{ $dialog }“ ist mit Text darin offen. Der Vault wird geöffnet, wenn du den Dialog abgeschlossen oder abgebrochen hast
+dialog-text-kept = Der Text des Dialogs „{ $dialog }“ wurde im Wiederherstellungsordner beiseitegelegt: { $path }
+dialog-text-lost = Der Text des Dialogs „{ $dialog }“ konnte nicht beiseitegelegt werden: { $why }
+dialog-text-unwritten = Der Dialog „{ $dialog }“ wurde mit dem geschlossen, was darin eingegeben war. Das wird nicht aufbewahrt
 group-update-note-failed = Die Gruppenliste in „{ $name }“ konnte nicht aktualisiert werden: { $why }
 
 # Ein PDF in einer Notiz: Seiten, die die Grenzen eines Dokuments auslassen (PDF-048, #1277).

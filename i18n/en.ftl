@@ -617,6 +617,11 @@ group-update-failed = The group lists in the notes were not updated ({ $why }). 
 group-update-more = and { $n } more
 group-update-left = The group lists in these notes of “{ $vault }” were not updated: { $notes }. Change the group or the person again, or add the markers by hand.
 group-leave-still-updating = The group lists in the notes are still being updated, so the vault is not left. Try again when that is done
+dialog-text-leave = The dialog “{ $dialog }” is open with text in it, so the vault is not left. Finish or cancel the dialog first
+dialog-text-load = The vault has been read, but the dialog “{ $dialog }” is open with text in it. The vault is opened when you have finished or cancelled the dialog
+dialog-text-kept = The text of the dialog “{ $dialog }” was put aside in the recovery folder: { $path }
+dialog-text-lost = The text of the dialog “{ $dialog }” could not be put aside: { $why }
+dialog-text-unwritten = The dialog “{ $dialog }” was closed with what was typed in it. That is not kept
 group-update-note-failed = Could not update the group list in “{ $name }”: { $why }
 
 # A PDF shown in a note: pages left out by the limits of one document (PDF-048, #1277).
