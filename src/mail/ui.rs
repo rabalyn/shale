@@ -1024,7 +1024,7 @@ impl MailView {
                         c.crypting = None;
                     }
                     match result {
-                        Ok(item) => self.finish_queued(*item),
+                        Ok(item) => self.queued_ok(*item),
                         Err(e) => self.queue_failed(e),
                     }
                 }
@@ -2655,6 +2655,30 @@ impl MailView {
         if let Some(c) = self.compose.as_mut() {
             c.error = Some(if std::mem::take(&mut c.stopped_by_files) { "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.".to_string() } else { e });
         }
+    }
+
+    /// The job queued the mail. When files were added meanwhile (MAIL-253, `stopped_by_files`) the job was already past its last check: the mail is taken back out of the
+    /// outbox (`Outbox::undo`, which only works while it is `Queued`, so what the send job did decides) and the window stays as it is, with its files and questions,
+    /// and says why. If it cannot be taken back it is on its way or gone: the window is done, and a notice says that it went without the files added last.
+    pub(crate) fn queued_ok(&mut self, item: Item) {
+        if !self.compose.as_ref().is_some_and(|c| c.stopped_by_files) {
+            return self.finish_queued(item);
+        }
+        let date = crate::today::today_string();
+        let ob = self.outbox.clone();
+        if ob.as_ref().is_some_and(|ob| ob.undo(&item.account, &item.id, crate::time::now(), &date).is_ok()) {
+            // the draft that undo wrote is the one the window had when it was sent; the window keeps its own, and the folder of an older account is cleaned as `finish_queued` does
+            if let (Some(ob), Some(c)) = (ob, self.compose.as_mut()) {
+                if let Some(old) = c.saved_account.clone().filter(|o| o != &item.account) {
+                    let _ = ob.discard_draft(&old, &item.id, &date);
+                }
+                c.saved_account = Some(item.account.clone());
+            }
+            self.refresh_local();
+            return self.queue_failed("Cancelled.".into());
+        }
+        self.finish_queued(item);
+        self.notices.push("The mail was already on its way and went without the files you added last.".into());
     }
 
     /// The mail is in the outbox: the compose window is done.

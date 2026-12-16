@@ -3236,6 +3236,76 @@ fn mail_253_files_that_arrive_while_signing_stop_the_sending() {
     assert_eq!(compose_of(&w).error.as_deref(), Some("Cancelled."));
 }
 
+/// A compose window with a mail written and one question open, as a job that signs would have left it; and the mail queued from that draft, as the job does.
+fn late_files_world(tag: &str) -> (W, crate::mail::outbox::Item, FakeSmtp) {
+    let (mut w, smtp) = compose_world(tag, 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Plans");
+    w.write_body("Hello Bob");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let ob = w.app.mail.outbox.clone().unwrap();
+    let acct = w.app.cfg.mail_accounts[0].clone();
+    let draft = compose_of(&w).draft.clone();
+    let item = crate::mail::send::queue_draft(&ob, &acct, &draft, 10, crate::time::now(), &crate::today::today_string()).unwrap();
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.crypting = Some(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    c.stopped_by_files = true;
+    (w, item, smtp)
+}
+
+// spec: MAIL-253, #1491
+// Take out the `ob.undo(…)` branch in `MailView::queued_ok` (call `finish_queued` at once): the window closes and the question is lost.
+#[test]
+fn mail_253_a_mail_queued_after_files_arrived_is_taken_back_and_the_window_stays_as_it_is() {
+    let (mut w, item, smtp) = late_files_world("disk-late");
+    assert_eq!(w.items().len(), 1, "the job queued it");
+    w.app.mail.queued_ok(item.clone());
+    assert!(w.compose_open() && ask_names(&w) == ["Own.md"], "the window stays with its question");
+    assert!(w.items().is_empty(), "the outbox has no entry for it any more");
+    let words = "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.";
+    assert_eq!(compose_of(&w).error.as_deref(), Some(words));
+    w.frame(vec![]);
+    assert!(w.shows(words), "{:?}", w.texts);
+    assert!(smtp.state().commands.is_empty() && smtp.state().received.is_empty(), "nothing reached the server");
+    // the draft is in Drafts again, and the window saves over it
+    let ob = w.app.mail.outbox.clone().unwrap();
+    assert!(ob.load_draft(&item.account, &item.id).is_ok());
+    w.app.mail.compose.as_mut().unwrap().crypting = None;
+    w.app.mail.compose.as_mut().unwrap().draft.subject = "Plans, later".into();
+    w.app.mail.compose.as_mut().unwrap().touch();
+    assert!(w.app.mail.compose_save());
+    assert_eq!(ob.load_draft(&item.account, &item.id).unwrap().0.subject, "Plans, later");
+}
+
+// spec: MAIL-253, #1491
+// Take out the `self.notices.push(…)` in `queued_ok`: the window closes with nothing said. Make it call `queue_failed` whatever `undo` says: the window claims it was not sent.
+#[test]
+fn mail_253_a_mail_that_is_already_on_its_way_is_not_claimed_unsent_and_says_what_it_went_without() {
+    for state in ["sending", "sent"] {
+        let (mut w, item, _smtp) = late_files_world(&format!("disk-gone-{state}"));
+        let ob = w.app.mail.outbox.clone().unwrap();
+        let later = crate::time::now() + 100;
+        ob.begin_send(&item.account, &item.id, later).unwrap();
+        if state == "sent" {
+            ob.finish(&item.account, &item.id, crate::mail::outbox::Outcome::Sent, later).unwrap();
+        }
+        w.app.mail.queued_ok(item);
+        assert!(!w.compose_open(), "{state}: the window is done");
+        assert_eq!(w.app.mail.notices.last().map(String::as_str), Some("The mail was already on its way and went without the files you added last."), "{state}");
+    }
+}
+
+// spec: MAIL-253, #1491
+// Take out the `stopped_by_files` test at the top of `queued_ok`: a mail that was queued as usual is taken back again.
+#[test]
+fn mail_253_a_mail_queued_with_no_file_added_meanwhile_finishes_the_window_as_before() {
+    let (mut w, item, _smtp) = late_files_world("disk-plain");
+    w.app.mail.compose.as_mut().unwrap().stopped_by_files = false;
+    w.app.mail.queued_ok(item);
+    assert!(!w.compose_open() && w.items().len() == 1);
+}
+
 // spec: MAIL-253, #1491
 // Make `answer_disk_note` remove the question before `add_attachment` is tried: a file over the limit is lost with its error.
 #[test]
