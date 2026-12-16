@@ -189,7 +189,7 @@ section of Settings → Keybindings that holds them.
   `[^1]: text` (continuation lines indented by four spaces or a tab) is a small raised label in the
   link colour, the definition shows its label raised and its text a little smaller; in the reading
   view a click on a reference jumps to its definition and back. A footnote written in place, `^[text]`, is
-  numbered with them and shown in the editor, the reading view, the PDF, the LaTeX, the site and the Word export (EDIT-167). `<u>text</u>` underlines,
+  numbered with them and shown in the editor, the reading view, the PDF, the LaTeX, the site and the Word export (EDIT-167). A footnote inside a footnote is written into the outer one, in parentheses, in the Word, LaTeX and Typst exports, which have none (EDIT-318), a definition that nothing uses is named in the warnings of the exports that leave it out (EDIT-319), and the footnotes of an embedded note keep their own labels (EDIT-320). `<u>text</u>` underlines,
   `<sub>…</sub>` lowers and `<sup>…</sup>` raises, and `<br>` in a table cell starts a new line.
   All of it shows in the Markdown preview, the reading view, the outline, table cells and the PDF
   export (a reference links to its definition) and is what pandoc writes for a Word document.
@@ -1615,7 +1615,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   the reverse of the Word import, by the same `pandoc` (the Word import setting need not be on). The dialog saves to `<vault>/exports/<name>.docx`
   and has the boxes **Use the original Word file as the template** (for a note imported with its original kept, its `source:` property),
   **Table of contents**, **Page break after the table of contents** (on; DOCX-013) and **Open the file afterwards**; the export is a background job that Cancel stops, and nothing is written when it
-  fails. Shale cleans the note's text (front matter off, embeds by their vault path), pandoc reads it with commonmark and a Lua filter of
+  fails. Shale cleans the note's text (front matter off, embeds, Markdown pictures `![](x.png)` and `<img>` tags by their vault path, DOCX-026, DOCX-027: the width of a tag is kept, a web tag is a link, the text below a lone tag stays; the words of HTML blocks (`<p align="center">`, `<div>`, `<table>`, lists …) are in the file, DOCX-028; a picture that will not be in the file is a warning in the toast), pandoc reads it with commonmark and a Lua filter of
   Shale's (highlights, text and background colours, underline, sub- and superscript, strike-through, line breaks, links to notes as their words,
   pictures as wide as in the editor with their captions as alternative text, page breaks, alignment wrappers, the import's title block as Word's
   Title and Subtitle), with a reference document that is a copy of the original (pandoc's own styles merged into its styles) or pandoc's default
@@ -1630,8 +1630,8 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
   in the language of the note, or at `<!-- shale: bibliography -->`; Shale writes the numbers itself with the model of the other
   exports (labelled figures, tables and equations with captions in Word's *Image Caption* and *Table Caption* styles above or below,
   an equation's number at its end, a labelled heading's number before its title, references as "Abbildung 3" / "Figure 3"), so
-  no pandoc-crossref is needed; a key or label that does not resolve is a warning in the toast and stays as written; a pandoc older
-  than 2.11 says so.
+  no pandoc-crossref is needed; a key or label that does not resolve is a warning in the toast and stays as written; the export needs pandoc 3.0 or newer, and an older
+  one stops it with a clear message (DOCX-017).
   `scripts/validate-docx.sh <file.docx>…` checks a Word file against Microsoft's WordprocessingML schema (the export tests do it for every file they
   write) and `scripts/docx-corpus.sh` runs the round trip, the schema check and a page count on 50 real-world Word files (developer tools). A Word
   file whose XML is nested more than 256 levels is refused at import with a message instead of crashing the program. Every pandoc run of

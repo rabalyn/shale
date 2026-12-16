@@ -171,6 +171,9 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
         st.warnings.extend(markdown::export_prep::notices(&rel_to_string(rel)));
+        // the definitions that no mark uses, and those that only a mark inside an HTML block uses (EDIT-319)
+        st.warnings.extend(markdown::export_prep::take_footnote_notices());
+        st.warnings.extend(super::footnote_notes::lost_in_html(raw_of(rel), &rel_to_string(rel)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);
