@@ -138,7 +138,7 @@ fn dev_170_up_makes_the_certificates_and_waits_for_the_tls_front_and_the_lock_co
     assert!(up.find("./setup-certs.sh").unwrap() < up.find("up -d").unwrap(), "the certificate exists before the front starts");
     assert!(up.contains("--cacert certs/ca.crt") && !script.contains(" -k ") && !script.contains("--insecure"), "the front is checked against the stack's own CA");
     let compose = std::fs::read_to_string(root().join("tests/forgejo-env/compose.yaml")).unwrap();
-    assert!(compose.contains("network_mode: \"service:forgejo\"") && compose.contains("127.0.0.1:13443:3443") && compose.contains("@sha256:"), "{compose}");
+    assert!(compose.contains("network_mode: \"service:forgejo\"") && compose.contains("127.0.0.1:${SHALE_FORGEJO_ENV_P_TLS:-13443}:3443") && compose.contains("@sha256:"), "{compose}");
     let conf = std::fs::read_to_string(root().join("tests/forgejo-env/httpd-tls.conf")).unwrap();
     assert!(conf.contains("Listen 3443") && conf.contains("ProxyPass / http://127.0.0.1:3000/"), "{conf}");
     assert!(std::fs::read_to_string(root().join(".gitignore")).unwrap().lines().any(|l| l == "/tests/forgejo-env/certs/"), "the CA and key are never committed");

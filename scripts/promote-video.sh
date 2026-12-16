@@ -12,6 +12,7 @@
 # `docs/screenshots/regen-clips.sh` makes the clip again. It refuses, with exit code 1 and the reason, when
 #   - the video is 1,000,000 bytes or more (a clip of the guide stays below that, DEV-019, and below 1 MiB, BUILD-044),
 #   - the video is bigger than 1280x720 (BUILD-044; record the recipe again with `size = 1280x720`),
+#   - the recipe uses `fence`, `stacks`, `config`, `secrets` or `addons` (DEV-173, DEV-174): the clips are made again without them,
 #   - the guide note does not exist, the clip name is not valid or taken, or the take is not a take.
 # It does not upload anything and does not edit the note: embed the clip with `![[<clip name>.webm]]` in it yourself (a test checks that
 # every clip is embedded by the note its recipe names).
@@ -55,6 +56,12 @@ recipe=$(awk -v want="$name" '
     in_section && /^[ \t]*(size|view|steps|vault|env)[ \t]*=/ { print }
 ' "$videos_conf")
 [ -n "$recipe" ] || refuse "the recipe [$name] of the take is not in docs/screenshots/videos.conf any more"
+# a clip of the guide is made again by regen-clips.sh on this computer, with no fence, stacks, settings, secrets or add-ons of its own (DEV-173, DEV-174)
+needs=$(awk -v want="$name" '
+    /^\[.*\]$/ { in_section = (substr($0, 2, length($0) - 2) == want); next }
+    in_section && /^[ \t]*(fence|stacks|config|secrets|addons)[ \t]*=/ { key = $0; sub(/[ \t]*=.*/, "", key); gsub(/[ \t]/, "", key); print key }
+' "$videos_conf" | paste -sd, -)
+[ -z "$needs" ] || refuse "the recipe [$name] uses $needs (the fence, stacks, settings, secrets or add-ons of a take); regen-clips.sh makes a clip on this computer without them, so it could not make this one again"
 
 mkdir -p "$media"
 cp "$take/video.webm" "$media/$clip.webm"
