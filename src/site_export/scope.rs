@@ -3,8 +3,11 @@
 //! a linked file passes (`publish_rules::files::privacy_refusal`).
 
 use super::body::{self, Env};
+use super::html_raw;
+use super::html_url::{self, Kind};
 use crate::markdown::export_scope::Judge;
 use crate::publish_rules::files::privacy_refusal;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// The judge of the site: what its conversion reads.
@@ -25,5 +28,14 @@ impl Judge for Site<'_> {
 
     fn flatten(&self, from: &Path, text: &str) -> String {
         body::flatten_links(self.0, from, text)
+    }
+
+    fn address_lines(&self, text: &str) -> BTreeSet<usize> {
+        let raw = html_raw::analyse(text, &[]);
+        let tags = raw.texts.iter().filter(|t| t.joined.contains('\n')).flat_map(|t| t.places(0..t.joined.len()));
+        let definitions = raw.definitions.iter().filter(|(_, address)| html_url::kind(address) != Kind::Plain).map(|(range, _)| range.clone());
+        let line = |at: usize| text[..at].matches('\n').count();
+        // (the line break at the end of a place belongs to its line)
+        tags.chain(definitions).flat_map(|r| line(r.start)..=line(r.end.saturating_sub(1).max(r.start))).collect()
     }
 }

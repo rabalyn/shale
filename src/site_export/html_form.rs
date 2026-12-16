@@ -49,7 +49,17 @@ pub fn html_text(s: &str) -> String {
 
 /// The shortcode of the theme that writes `what`: its one argument is base64, which has no quote, no brace and no `>`.
 fn shortcode(what: &Value) -> String {
-    format!("{{{{< shale-html \"{}\" >}}}}", crate::encoding::base64_encode(what.to_string().as_bytes()))
+    named_shortcode("shale-html", what)
+}
+
+fn named_shortcode(name: &str, what: &Value) -> String {
+    format!("{{{{< {name} \"{}\" >}}}}", crate::encoding::base64_encode(what.to_string().as_bytes()))
+}
+
+/// The shortcode of the theme that writes the address of the site `dest` (a path that starts with `/`) for an attribute of a raw tag, below the path the site is
+/// served from (SITE-105): `{{< shale-url "BASE64" >}}`, the base64 of the JSON `{"dest": …}`, which has no quote, no brace and no `>`.
+pub(super) fn url_shortcode(dest: &str) -> String {
+    named_shortcode("shale-url", &json!({"dest": dest}))
 }
 
 impl Piece {

@@ -62,15 +62,19 @@ fn line_in_site(host: &Path, l: &crate::search_all::MatchLine, open: &str, scope
     let line = open.split('\n').nth(l.line)?.trim();
     let flat = scope.flatten(host, line);
     let mut text = String::with_capacity(flat.len());
-    let mut in_tag = false;
-    for c in flat.chars() {
-        match c {
-            '<' if flat.contains('>') => in_tag = true,
-            '>' if in_tag => in_tag = false,
-            _ if !in_tag => text.push(c),
-            _ => {}
+    let mut rest = flat.as_str();
+    while let Some(at) = rest.find('<') {
+        let tag = &rest[at + 1..];
+        text.push_str(&rest[..at]);
+        if tag.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?')) {
+            // (a tag with no end on the line: the rest of the line is the tag)
+            rest = tag.find('>').map_or("", |end| &tag[end + 1..]);
+        } else {
+            text.push('<');
+            rest = tag;
         }
     }
+    text.push_str(rest);
     let cut: String = text.trim().chars().take(crate::search_render::MAX_SHOWN_CHARS).collect();
     (!cut.is_empty()).then_some(cut)
 }
@@ -126,7 +130,7 @@ fn listed(vault: &Vault, host: &Path, block: &Block, snapshot: &crate::search_al
         let listed = entries::arrange_base(vault, host, &notes, plan, partial, scope);
         return Ok(lines_of(vault, host, &listed, true, &plan.headers, scope));
     }
-    let listed = entries::arrange(vault, host, &notes, &lines, &resolved.sort, spec, partial, scope)?;
+    let listed = entries::arrange(vault, host, &notes, &lines, &resolved.sort, spec, partial)?;
     Ok(lines_of(vault, host, &listed, spec.table, &spec.columns, scope))
 }
 
@@ -162,7 +166,7 @@ fn lines_of(vault: &Vault, host: &Path, listed: &Listed, table: bool, columns: &
         }
         if listed.summaries.iter().any(|s| !s.is_empty()) {
             let group = if grouped { " |" } else { "" };
-            out.push(format!("| *Summary* |{group} {} |", listed.summaries.iter().map(|c| escape(&flat(host, c))).collect::<Vec<_>>().join(" | ")));
+            out.push(format!("| *Summary* |{group} {} |", listed.summaries.iter().map(|c| summary(host, c, scope)).collect::<Vec<_>>().join(" | ")));
         }
     } else {
         for e in &listed.entries {
@@ -181,6 +185,17 @@ fn lines_of(vault: &Vault, host: &Path, listed: &Listed, table: bool, columns: &
     out
 }
 
+/// A summary of a column as a cell of the last row: in the site one that fails is said in the warnings, as a cell is.
+fn summary(host: &Path, text: &str, scope: Scope) -> String {
+    match text.strip_prefix("error: ") {
+        Some(why) if scope.is_site() => {
+            scope.warn(format!("{}: a summary of a list is not shown: {why}", crate::vault::rel_to_string(host)));
+            "*not shown*".to_string()
+        }
+        _ => escape(&scope.flatten(host, text)),
+    }
+}
+
 /// The matching lines of an Obsidian search under their note (QUERY-049).
 /// (a line of a version of the person's, or of a note whose markers cannot be told, is never listed: OWN-020)
 /// (and a line of a comment of that note neither: EDIT-316)
@@ -190,7 +205,9 @@ fn lines_under(vault: &Vault, e: &entries::Entry, scope: Scope) -> Vec<String> {
     let open = crate::markdown::comments::strip(raw);
     let shown = e.lines.iter().filter(|l| !private.get(l.line).copied().unwrap_or(false));
     if scope.is_site() {
-        shown.filter_map(|l| line_in_site(&e.rel, l, &open, scope)).collect()
+        // (a line of a tag over several lines or of a link definition would show the address in it as characters)
+        let held = scope.address_lines(&open);
+        shown.filter(|l| !held.contains(&l.line)).filter_map(|l| line_in_site(&e.rel, l, &open, scope)).collect()
     } else {
         shown.filter_map(|l| line_shown(l, raw, &open)).collect()
     }

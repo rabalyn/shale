@@ -18,7 +18,7 @@
 //! `</script>`, `</style>`, `</textarea>` in any case (CommonMark, Goldmark), while `pulldown-cmark` takes only the one that
 //! fits the opener, in lower case. The text pulldown reads has those end tags in lower case, and a block's end is judged here.
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
@@ -127,6 +127,32 @@ pub struct Problem {
     pub tag: String,
 }
 
+/// A tag as a browser reads it (SITE-105): its text without the marks of quotes and list items that stand in front of the lines of a tag over several
+/// lines, and where each line of it stands in the text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagText {
+    /// where the tag starts in the text
+    pub start: usize,
+    /// the tag from its `<` to its `>`
+    pub joined: String,
+    /// for each line of it: where it starts in `joined`, where it starts in the text, and its length
+    parts: Vec<(usize, usize, usize)>,
+}
+
+impl TagText {
+    /// Where the bytes `r` of `joined` stand in the text: one range for each line they cover, so that nothing of a mark in front of a line is in them.
+    pub fn places(&self, r: Range<usize>) -> Vec<Range<usize>> {
+        let mut out = Vec::new();
+        for &(j, t, len) in &self.parts {
+            let (from, to) = (r.start.max(j), r.end.min(j + len));
+            if from < to {
+                out.push(t + (from - j)..t + (to - j));
+            }
+        }
+        out
+    }
+}
+
 /// What a look at a text finds. All ranges are in the text that was looked at.
 #[derive(Debug, Default)]
 pub struct Raw {
@@ -134,10 +160,17 @@ pub struct Raw {
     pub blocks: Vec<HtmlBlock>,
     /// every tag of raw HTML (block and inline), with its attributes: no Markdown is read in it
     pub tags: Vec<Range<usize>>,
+    /// the same tags as a browser reads them, with their text and where its parts stand (SITE-105), sorted by where they start
+    pub texts: Vec<TagText>,
     /// text that is not Markdown and not page: the content of `<script>`, `<style>`, `<textarea>`... up to their end tag, comments and the other declarations; nothing of a note is changed there
     pub literal: Vec<Range<usize>>,
     /// code (a span, a fence, an indented block): an opener there is characters already
     pub code: Vec<Range<usize>>,
+    /// the links in angle brackets (`<https://example.org>`, `<file:///x>`): where each one is and its address (SITE-105)
+    pub autolinks: Vec<(Range<usize>, String)>,
+    /// the link reference definitions that count (`[r]: address "title"`, also in a quote or a list item, with the address on the next line): where the address
+    /// and the title stand, after the `:`, and the address (SITE-105)
+    pub definitions: Vec<(Range<usize>, String)>,
     /// what would hide the text below it
     pub problems: Vec<Problem>,
     /// the work of the scan of tags, in bytes read (the test of the linear bound)
@@ -195,25 +228,73 @@ fn copy_for_parser(text: &str, mask: &[Range<usize>]) -> String {
     String::from_utf8(bytes).unwrap_or_default()
 }
 
-/// What pulldown reads: the HTML blocks, the inline raw HTML (each tag or comment) and the code, by place.
-type Parsed = (Vec<HtmlBlock>, Vec<Range<usize>>, Vec<Range<usize>>);
+/// What pulldown reads: the HTML blocks, the inline raw HTML (the lines of each tag), the code and the links in angle brackets, by place.
+struct Parsed {
+    blocks: Vec<HtmlBlock>,
+    inline: Vec<Vec<Range<usize>>>,
+    code: Vec<Range<usize>>,
+    autolinks: Vec<(Range<usize>, String)>,
+    definitions: Vec<(Range<usize>, String)>,
+}
 
 fn parse(text: &str, mask: &[Range<usize>]) -> Parsed {
     let copy = copy_for_parser(text, mask);
     let options = Options::ENABLE_TABLES | Options::ENABLE_FOOTNOTES | Options::ENABLE_DEFINITION_LIST;
-    let (mut blocks, mut inline, mut code) = (Vec::new(), Vec::new(), Vec::new());
+    let mut found = Parsed { blocks: Vec::new(), inline: Vec::new(), code: Vec::new(), autolinks: Vec::new(), definitions: Vec::new() };
     let mut open: Option<Vec<Range<usize>>> = None;
-    for (event, range) in Parser::new_ext(&copy, options).into_offset_iter() {
+    let parser = Parser::new_ext(&copy, options);
+    for (_, d) in parser.reference_definitions().iter() {
+        let span = copy.get(d.span.clone()).unwrap_or("");
+        if let Some(after) = after_label(span) {
+            found.definitions.push((d.span.start + after..d.span.start + span.trim_end().len().max(after), d.dest.to_string()));
+        }
+    }
+    // (the parser keeps them in a map, in no order)
+    found.definitions.sort_by_key(|(range, _)| range.start);
+    for (event, range) in parser.into_offset_iter() {
         match event {
             Event::Start(Tag::HtmlBlock) => open = Some(Vec::new()),
             Event::Html(_) => open.iter_mut().for_each(|lines| lines.push(range.clone())),
-            Event::End(TagEnd::HtmlBlock) => blocks.extend(open.take().and_then(|lines| make_block(text, lines))),
-            Event::InlineHtml(_) => inline.push(range),
-            Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => code.push(range),
+            Event::End(TagEnd::HtmlBlock) => found.blocks.extend(open.take().and_then(|lines| make_block(text, lines))),
+            Event::InlineHtml(shown) => found.inline.push(inline_pieces(&copy, range, &shown)),
+            Event::Start(Tag::Link { link_type: LinkType::Autolink, dest_url, .. }) => found.autolinks.push((range, dest_url.to_string())),
+            Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => found.code.push(range),
             _ => {}
         }
     }
-    (blocks, inline, code)
+    found
+}
+
+/// Where the address of the link reference definition `span` (`[label]: address`) may start: after the `:` that follows the first `]` without a `\` before it.
+fn after_label(span: &str) -> Option<usize> {
+    let b = span.as_bytes();
+    let mut i = 0;
+    while i < b.len() && b[i] != b']' {
+        i += if b[i] == b'\\' { 2 } else { 1 };
+    }
+    (b.get(i + 1) == Some(&b':')).then_some(i + 2)
+}
+
+/// The lines of an inline tag as a browser reads them: what `pulldown-cmark` gives for the tag has the marks of quotes and list items taken off the
+/// front of its lines, the range of the event has not. Each line of the one is the end of a line of the other; one that is not leaves the range whole.
+fn inline_pieces(copy: &str, range: Range<usize>, shown: &str) -> Vec<Range<usize>> {
+    let Some(source) = copy.get(range.clone()) else { return vec![range] };
+    if source == shown {
+        return vec![range];
+    }
+    let mut pieces = Vec::new();
+    let mut at = range.start;
+    let (mut from_text, mut from_shown) = (source.split_inclusive('\n'), shown.split_inclusive('\n'));
+    loop {
+        match (from_text.next(), from_shown.next()) {
+            (Some(line), Some(kept)) if line.ends_with(kept) => {
+                pieces.push(at + line.len() - kept.len()..at + line.len());
+                at += line.len();
+            }
+            (None, None) => return pieces,
+            _ => return vec![range],
+        }
+    }
 }
 
 fn make_block(text: &str, lines: Vec<Range<usize>>) -> Option<HtmlBlock> {
@@ -305,6 +386,24 @@ impl Seg {
     fn at(&self, off: usize) -> usize {
         let i = self.map.partition_point(|m| m.0 <= off).saturating_sub(1);
         self.map.get(i).map_or(off, |m| m.1 + (off - m.0))
+    }
+
+    /// The tag at `from..to` of `joined`, as a browser reads it.
+    fn tag_text(&self, from: usize, to: usize) -> TagText {
+        let mut parts = Vec::new();
+        let first = self.map.partition_point(|m| m.0 <= from).saturating_sub(1);
+        for i in first..self.map.len() {
+            let (j, t) = self.map[i];
+            if j >= to {
+                break;
+            }
+            let stop = self.map.get(i + 1).map_or(self.joined.len(), |m| m.0);
+            let (a, b) = (from.max(j), to.min(stop));
+            if a < b {
+                parts.push((a - from, t + (a - j), b - a));
+            }
+        }
+        TagText { start: self.at(from), joined: self.joined.get(from..to).unwrap_or("").to_string(), parts }
     }
 
     /// The range in the text of a range of `joined`.
@@ -519,6 +618,7 @@ impl Scanner<'_> {
             }
             Tagged::Tag { name, end, closing, self_closing } => {
                 self.found.tags.push(seg.span(at..end));
+                self.found.texts.push(seg.tag_text(at, end));
                 if closing {
                     // (an end tag with no start tag before it closes nothing)
                     if let Some(open) = self.containers.get_mut(&name) {
@@ -567,17 +667,20 @@ fn merged(mut v: Vec<Range<usize>>) -> Vec<Range<usize>> {
 /// Look at `text`: its HTML blocks, its tags and text-only places, and what would hide the text below it. `math` are the
 /// ranges that Shale reads as math (`markdown::find_math`): Goldmark reads them before any HTML, so none is HTML here.
 pub fn analyse(text: &str, math: &[Range<usize>]) -> Raw {
-    if !text.contains('<') {
+    // (a text with no `<` can still have a link reference definition)
+    if !text.contains('<') && !text.contains("]:") {
         return Raw::default();
     }
-    let (blocks, inline, code) = parse(text, math);
+    let Parsed { blocks, inline, code, autolinks, definitions } = parse(text, math);
     let mut segs: Vec<Seg> = Vec::new();
     let mut order: Vec<(usize, Seg)> = Vec::new();
     for b in &blocks {
         order.push((b.range.start, Seg::new(text, &b.lines)));
     }
-    for r in &inline {
-        order.push((r.start, Seg::new(text, std::slice::from_ref(r))));
+    for pieces in &inline {
+        if let Some(first) = pieces.first() {
+            order.push((first.start, Seg::new(text, pieces)));
+        }
     }
     order.sort_by_key(|(start, _)| *start);
     segs.extend(order.into_iter().map(|(_, s)| s));
@@ -591,8 +694,12 @@ pub fn analyse(text: &str, math: &[Range<usize>]) -> Raw {
     raw.problems = by_place.into_values().collect();
     // (tags that touch are not joined: a picture tag is told from the tag before it by where it starts)
     raw.tags.sort_by_key(|r| (r.start, r.end));
+    raw.texts.sort_by_key(|t| t.start);
+    raw.texts.dedup_by_key(|t| t.start);
     raw.literal = merged(std::mem::take(&mut raw.literal));
     raw.code = merged(code);
+    raw.autolinks = autolinks;
+    raw.definitions = definitions;
     raw.blocks = blocks;
     raw
 }

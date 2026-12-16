@@ -118,7 +118,8 @@ fn page_titles(vault: &Vault, published: &[PathBuf], layout: &Layout, folder_tit
             };
             // a title with a link in it could name a note that is not published: the title line is the title then
             let title = if title.contains("[[") || title.contains("](") { crate::vault::title_of(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string() } else { title };
-            (rel.clone(), title)
+            // (and a title is text: a tag in it that holds an address is not shown with it, SITE-105)
+            (rel.clone(), super::html_addr::without_address_tags(&title))
         })
         .collect()
 }
@@ -213,6 +214,14 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     }
     files.extend(data_files(&layout, &titles, &st.edges));
     files.push(OutFile { path: "data/boards.json".into(), content: Content::Text(format!("{}\n", serde_json::to_string_pretty(&json!(board_data)).unwrap_or_default())) });
+    let media = media_files(vault, &mut st, &mut files);
+    files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Export { files, notes, media, text_files: shown.files(), links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
+}
+
+/// Adds the pictures, sounds and other files that the pages name to `files`; their paths in the tree.
+fn media_files(vault: &Vault, st: &mut State, files: &mut Vec<OutFile>) -> Vec<String> {
     let mut media = Vec::new();
     for rel in &st.vault_media {
         let path = format!("static/{}", body::vault_media_path(rel));
@@ -242,9 +251,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         files.push(OutFile { path: path.clone(), content: Content::Copy(abs.clone()) });
         media.push(path);
     }
-    files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Export { files, notes, media, text_files: shown.files(), links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
+    media
 }
 
 /// `data/backlinks.json` and `data/graph.json` (SITE-039, SITE-040): the published notes only.

@@ -1008,7 +1008,7 @@ impl Run<'_, '_> {
             // links
             ("asFile", Link { target, .. }, []) => Ok(self.ctx.vault.resolve(target, Some(self.ctx.file)).filter(|r| self.ctx.scope.note(r)).map(File).unwrap_or(Null)),
             ("linksTo", Link { target, .. }, [other]) => {
-                let from = self.ctx.vault.resolve(target, Some(self.ctx.file));
+                let from = self.ctx.vault.resolve(target, Some(self.ctx.file)).filter(|r| self.ctx.scope.note(r));
                 let (Some(from), Some(want)) = (from.clone(), from.as_ref().and_then(|f| self.as_rel(other, f))) else { return Ok(Bool(false)) };
                 let links: Vec<String> = self.ctx.vault.notes.get(&from).map(|n| n.links.iter().map(|l| l.target.clone()).collect()).unwrap_or_default();
                 Ok(Bool(links.iter().any(|t| self.ctx.vault.resolve(t, Some(&from)).as_deref() == Some(want.as_path()))))

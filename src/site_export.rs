@@ -3,7 +3,7 @@
 //! build into a wiki. Nothing of a note that is not chosen is ever written (SITE-010).
 //!
 //! The folder has one small module per concern: `rules` (which notes), `slug` (their URLs), `svg` (a drawing as a picture),
-//! `anchor` (Hugo's heading ids), `front` (front matter), `body` (a note's text: links, embeds,
+//! `anchor` (Hugo's heading ids), `front` (front matter), `html_raw`, `html_form`, `html_addr`, `html_attrs` and `html_url` (the raw HTML of a note, SITE-103…SITE-105), `body` (a note's text: links, embeds,
 //! math), `plan` (everything that is written), `write` (the atomic write and the manifest), `theme`
 //! (the vendored Hugo theme), `publish` (the push to the publish remote, SITE-062…SITE-076) and `cli`
 //! (`shale export-site`).
@@ -16,8 +16,11 @@ pub(crate) mod callout;
 pub(crate) mod cli;
 pub(crate) mod footnote_notes;
 pub(crate) mod front;
+pub(crate) mod html_addr;
+pub(crate) mod html_attrs;
 pub(crate) mod html_form;
 pub(crate) mod html_raw;
+pub(crate) mod html_url;
 pub(crate) mod job;
 pub(crate) mod personal;
 pub(crate) mod personal_ui;
@@ -43,11 +46,17 @@ mod export_tests;
 #[cfg(test)]
 mod footnote_notes_tests;
 #[cfg(test)]
+mod html_addr_export_tests;
+#[cfg(test)]
+mod html_addr_tests;
+#[cfg(test)]
 mod html_export_tests;
 #[cfg(test)]
 mod html_form_tests;
 #[cfg(test)]
 mod html_raw_tests;
+#[cfg(test)]
+mod hugo_addr_tests;
 #[cfg(test)]
 mod hugo_html_tests;
 #[cfg(test)]

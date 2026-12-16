@@ -19,6 +19,18 @@ fn shortcodes(text: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The address of the site that every `shale-url` shortcode of a text stands for, in order.
+fn urls(text: &str) -> Vec<String> {
+    text.match_indices("{{< shale-url \"")
+        .map(|(at, open)| {
+            let rest = &text[at + open.len()..];
+            let code = &rest[..rest.find("\" >}}").expect("a shortcode ends")];
+            let json: Value = serde_json::from_slice(&crate::encoding::base64_decode(code.as_bytes())).unwrap();
+            json["dest"].as_str().unwrap().to_string()
+        })
+        .collect()
+}
+
 fn vault(tag: &str, files: &[(&str, &str)]) -> Fixture {
     let f = Fixture::with(tag, "\"all_notes\": true", files);
     f.bytes("pic.png", &std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/shale-256.png")).unwrap());
@@ -66,7 +78,9 @@ fn site_104_a_picture_or_link_in_an_html_block_is_a_shortcode_and_in_a_paragraph
     assert_eq!(codes[5], img("/media/files/pic.png", "Cap", "width=200"));
     // a note that is not published, and one that does not exist, are their text; an embed of a file that is not there is the words of a file that is not available, never its name (SITE-106)
     assert!(b.contains("and Hidden and ") && b.contains(" and Nope and Embedded file not available\n"), "{b}");
-    assert!(b.contains("<source srcset=\"pic.png\">"), "what is not a picture tag stays as it was written");
+    // what is not a picture tag keeps its other attributes, and its address is the one of the site (SITE-105)
+    assert!(b.contains("<source srcset=\"{{< shale-url \"") && b.contains("\" >}}\">\n{{< shale-html \""), "{b}");
+    assert_eq!(urls(&b), ["/media/files/pic.png"], "{b}");
     assert!(unclosed(&e).is_empty(), "{:?}", e.warnings);
 }
 
@@ -85,13 +99,15 @@ fn site_104_a_link_in_a_tag_a_script_a_style_or_a_textarea_is_its_words_and_neve
         // (a pre is an HTML block like any other: a link in it is a link, and a note that is not published is its shown text)
         "<pre>\nthe plan {{< shale-html \"",
         // (a paragraph that starts with a tag: the link between two tags is Markdown, the one in an attribute is its words)
-        "<a href=\"Other.md\" title=\"Other <img src='pic.png'>\">t [Other](/other/)</a>",
+        "\" >}}\" title=\"Other <img src='pic.png'>\">t [Other](/other/)</a>",
         "text <span title=\"Other\">x</span> [Other](/other/)",
     ] {
         assert!(b.contains(same), "{same} is missing: {b}");
     }
     assert!(!b.contains("Secret"), "the place of a note that is not published is nowhere: {b}");
     assert_eq!(shortcodes(&b).len(), 2, "the link and the picture tag of the pre are the only ones: {b}");
+    assert!(b.contains("<a href=\"{{< shale-url \""), "the address of a tag is the address of the site (SITE-105): {b}");
+    assert_eq!(urls(&b), ["/other/"], "{b}");
 }
 
 // spec: SITE-103
@@ -183,9 +199,7 @@ fn site_103_html_in_a_note_that_is_closed_is_written_as_it_was() {
         "<div align=\"center\">\nCentred **text**\n</div>\n\n<details>\n<summary>S</summary>\n\nInside *em*\n\n</details>\n\n<script>var x = 1;</script>\n\n<svg width=\"1\"><path d=\"M0 0\"/></svg> and <video src=\"v.mp4\"></video>\n";
     let e = vault("s103f", &[("N.md", note)]).export();
     let b = body(&page(&e, "n.md"));
-    for kept in
-        ["<div align=\"center\">\n\nCentred **text**\n\n</div>", "<details>\n<summary>S</summary>\n\nInside *em*\n\n</details>", "<script>var x = 1;</script>", "<svg width=\"1\"><path d=\"M0 0\"/></svg> and <video src=\"v.mp4\"></video>"]
-    {
+    for kept in ["<div align=\"center\">\n\nCentred **text**\n\n</div>", "<details>\n<summary>S</summary>\n\nInside *em*\n\n</details>", "<script>var x = 1;</script>", "<svg width=\"1\"><path d=\"M0 0\"/></svg> and <video></video>"] {
         assert!(b.contains(kept), "{kept} is changed: {b}");
     }
     assert!(unclosed(&e).is_empty(), "{:?}", e.warnings);

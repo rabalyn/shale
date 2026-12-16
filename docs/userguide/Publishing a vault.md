@@ -99,8 +99,21 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   when the site lives below a path), and the text of a link is the text as you typed it. An `<img>` keeps its alt text, title,
   width, height, class, alignment and a simple `style`; its other attributes (`onerror` and the like, `srcset`) are left out, as
   they always were. Inside a tag, a `<script>`, `<style>` or `<textarea>` nothing can be a link, so a link there is only its
-  text, never the place of the note. `<source srcset>` and `<a href="Note.md">` are raw HTML and stay as written, so their addresses are relative to
-  the page, not to the vault.
+  text, never the place of the note.
+- **Addresses in HTML tags** are looked up in the vault like the links of Markdown. `<a href="Note.md">`, `<source srcset="sea.png 1x,
+  Note.md 2x">`, `<video src poster>`, `<object data>`, `<form action>`, `<meta http-equiv=refresh>` and every other attribute that holds
+  an address (also with the address written with `%20`, `&#47;`, `\` or capital letters, in a quote, a list or over several lines) become
+  the address of the site when the note or file is published (also when the site lives below a path). A web, mail or phone address and
+  a place on the same page (`#top`) stay as typed. Anything else (a note or picture that is not published, one that is not there or that
+  two notes share, a path of your computer, `file:///home/…`, `javascript:` and every other kind of address) is taken out of the tag: the
+  tag and its words stay, and the summary of the export names the note, the tag and the line, never the address. In the same way a
+  `style` that loads a file which is not a web address, a `srcdoc` and any other attribute that is only the path of a note or file
+  that is not published (`title="Private/Plan.md"`), begins with `file:` or loads a file with `url(…)` are taken out, as are the
+  attributes of an end tag (`</a title="x">`), and so are a reference link `[r]: Private/Plan.md` that points
+  there and a link in angle brackets such as `<file:///home/…>`. What stays as you typed it: a path in the middle of a sentence
+  (`title="see Private/Plan.md"`), the text of a `<script>` or `<style>`, a comment that stays on the page, the title of a Markdown
+  link, and a tag that Markdown does not read as a tag (no blank between its attributes, in a paragraph), which shows as characters.
+  Keep a path that must not be published out of such text.
 - **A tag that is never closed** (`<script>`, `<style>`, `<textarea>`, `<title>`, `<svg>`, `<video>`, `<details>`, `<!--`, a `<div class="…` with no
   `>`, and the like) would take the rest of the page for its content in a browser, so the words below it would be gone. The export
   writes such a tag as text, so you see the characters and the rest of the page is the page, and the summary of the export names the

@@ -19,6 +19,8 @@ pub trait Judge {
     fn text_file(&self, rel: &Path) -> bool;
     /// `text`, found in the note `from`, with its links taken out: a link to a published note is its shown text, any other its alias or nothing.
     fn flatten(&self, from: &Path, text: &str) -> String;
+    /// The lines of the text of a note (counted from 0) that hold a part of a tag over several lines, or a link definition whose address is not a web address.
+    fn address_lines(&self, text: &str) -> BTreeSet<usize>;
 }
 
 /// A judge with what the expansion collected.
@@ -101,6 +103,14 @@ impl Scope<'_> {
         match self {
             Scope::All => text.to_string(),
             Scope::Only(p) => p.judge.flatten(from, text),
+        }
+    }
+
+    /// The lines of the text of a note that a list may not show, because they hold an address that no link of the line stands for; none outside the site.
+    pub fn address_lines(self, text: &str) -> BTreeSet<usize> {
+        match self {
+            Scope::All => BTreeSet::new(),
+            Scope::Only(p) => p.judge.address_lines(text),
         }
     }
 

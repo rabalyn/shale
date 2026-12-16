@@ -51,9 +51,9 @@ fn vault_files() -> Vec<(String, String)> {
         files.push((format!("F{i}.md"), (*form).to_string()));
     }
     let others = [
-        ("Fnein", "![[Nein]]\n"),
+        ("Fone", "![[Nein]]\n"),
         ("Fmail", "![[Mail1]]\n"),
-        ("Fkaputt", "![[Kaputt]]\n"),
+        ("Ftwo", "![[Kaputt]]\n"),
         ("Fnone", "![[Missing note]]\n"),
         ("Ftwin", "![[Twin]]\n"),
         ("Fself", "![[Fself]]\n"),
@@ -152,7 +152,7 @@ fn site_106_no_file_of_the_site_holds_a_word_a_name_or_a_folder_of_a_note_that_i
 fn site_106_a_note_that_is_not_there_is_held_back_unreadable_or_ambiguous_gives_the_same_words() {
     let f = fixture("s106c");
     let e = f.export();
-    for note in ["Fnein.md", "Fmail.md", "Fkaputt.md", "Fnone.md", "Ftwin.md"] {
+    for note in ["Fone.md", "Fmail.md", "Ftwo.md", "Fnone.md", "Ftwin.md"] {
         let b = body(&page_of(&e, note));
         assert_eq!(b.trim(), format!("*{NOT_AVAILABLE}*"), "{note}: {b}");
     }
@@ -233,10 +233,14 @@ fn site_106_cells_groups_links_and_matching_lines_name_no_note_that_is_not_publi
 // spec: SITE-106, QUERY-049
 #[test]
 fn site_106_a_matching_line_leaves_out_html_tags() {
-    let f = Fixture::with("s106h", "\"all_notes\": true", &[("Html.md", "OKHTML <a href=\"Secret/Plan.md\">go</a> end\n"), ("Q.md", "```query\nOKHTML\n```\n")]);
+    let f = Fixture::with(
+        "s106h",
+        "\"all_notes\": true",
+        &[("Html.md", "OKHTML <a href=\"Secret/Plan.md\">go</a> end\n\nOKHTML <a\nhref=\"Secret/OKHTML.md\">two</a>\n\n[OKHTML]: Secret/def.md\n\nOKHTML 1 < 2 and 3 > 2\n"), ("Q.md", "```query\nOKHTML\n```\n")],
+    );
     let e = f.export();
     let b = body(&page_of(&e, "Q.md"));
-    assert!(b.contains("OKHTML go end") && !b.contains("href") && !b.contains("Secret"), "{b}");
+    assert!(b.contains("OKHTML go end") && b.contains("OKHTML 1 ") && !b.contains("def.md") && !b.contains("href") && !b.contains("Secret"), "{b}");
 }
 
 // spec: SITE-106, PDF-046
