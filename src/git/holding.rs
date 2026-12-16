@@ -79,8 +79,25 @@ pub fn held(vault: &Path, h: &Holding) -> Vec<PathBuf> {
 
 /// The Markdown files below `dir` (not the hidden ones), as paths below `rel`.
 pub(crate) fn notes_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<_> = entries.flatten().collect();
+    notes_below_checked(dir, rel, out, &mut vec![]);
+}
+
+/// [`notes_below`] that also says which folders could not be listed (a folder that is not there is none): `unlisted` gets their paths below the folder `rel` was taken from, the folder
+/// of an entry that cannot be read too. The same notes are found as by [`notes_below`] (CHAT-578).
+pub(crate) fn notes_below_checked(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>, unlisted: &mut Vec<PathBuf>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(_) => return unlisted.push(rel.to_path_buf()),
+    };
+    let mut entries: Vec<_> = entries
+        .filter_map(|e| {
+            if e.is_err() {
+                unlisted.push(rel.to_path_buf());
+            }
+            e.ok()
+        })
+        .collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -91,7 +108,7 @@ pub(crate) fn notes_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
         // (the name as the file system has it: one that is not UTF-8 is a real file, #1483)
         let child = rel.join(e.file_name());
         if kind.is_dir() {
-            notes_below(&e.path(), &child, out);
+            notes_below_checked(&e.path(), &child, out, unlisted);
         } else if name.to_lowercase().ends_with(".md") {
             out.push(child);
         }

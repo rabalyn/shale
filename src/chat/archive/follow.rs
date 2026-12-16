@@ -228,10 +228,24 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
     }
     let index = Index::read(&*io);
     let mut written: Vec<Written> = vec![];
+    // one note that cannot be changed stops no other event (CHAT-578): what failed is named at the end (a note that cannot be cleaned is in the lasting report already, so this is
+    // only for what could not be put there)
+    let mut failed: Vec<String> = vec![];
+    // a deletion of a message that no readable note holds: a note that cannot be read as text and may hold it is named, not passed over (CHAT-578)
+    let unknown: Vec<String> = events.iter().filter(|e| matches!(e.content, Content::Redacted) && index.find(&entry.user_id, &e.event_id).is_none()).map(|e| anchor(&e.event_id)).collect();
+    if !unknown.is_empty() {
+        failed.extend(name_unreadable(io, &unknown));
+    }
     for e in events.iter().filter(|e| !matches!(e.content, Content::Undecryptable(_) | Content::State(_))) {
         let Some((rel, Kind::Archive)) = index.find(&entry.user_id, &e.event_id).cloned() else { continue };
         let did = if matches!(e.content, Content::Redacted) { redact_block(io, &rel, &e.event_id) } else { rewrite_block(io, &rel, e) };
-        let changed = did.map_err(|err| format!("Could not change {}: {err}", crate::vault::rel_to_string(&rel)))?;
+        let changed = match did {
+            Ok(changed) => changed,
+            Err(err) => {
+                failed.push(format!("Could not change {}: {err}", crate::vault::rel_to_string(&rel)));
+                continue;
+            }
+        };
         // a note of a newer Shale: a deletion took the text out of it (OWN-027) and the rest was left, which the person is told (OWN-003)
         let left = super::save::text_of(&*io, &rel).is_some_and(|t| transcript::parse(&t).foreign.is_some());
         if changed || left {
@@ -244,7 +258,29 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
             }
         }
     }
-    Ok(written)
+    if failed.is_empty() {
+        Ok(written)
+    } else {
+        Err(failed.join("; "))
+    }
+}
+
+/// The notes of the vault that could not be read as text and whose bytes may hold one of the block ids `anchors` (also as UTF-16 with a mark): each is named in the lasting report
+/// ([`purge::note_not_cleaned`]). What could not be put there is returned.
+fn name_unreadable(io: &dyn NoteIo, anchors: &[String]) -> Vec<String> {
+    let root = &io.vault().root;
+    let mut unreadable: Vec<&Path> = io.vault().notes.iter().filter(|(_, n)| n.unreadable.is_some()).map(|(p, _)| p.as_path()).collect();
+    unreadable.sort();
+    let mut failed = vec![];
+    for rel in unreadable {
+        let Ok(bytes) = crate::fsutil::read(root.join(rel)) else { continue };
+        if anchors.iter().any(|a| crate::vault::bytes_may_hold(&bytes, a)) {
+            if let Err(e) = purge::note_not_cleaned(io, rel, &io::Error::other("it could not be read")) {
+                failed.push(e.to_string());
+            }
+        }
+    }
+    failed
 }
 
 /// The block of an event as the source has it now (a new text, a message that can be read at last): the text and the
@@ -268,14 +304,28 @@ fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<b
 /// (CHAT-440, CHAT-444, OWN-016), in a write of its own. The sync of a room, a save and every other update of a note do this **before** they write the messages, so that
 /// the text of a deleted message is in no copy of the note that another message makes necessary.
 pub fn delete_first(io: &mut dyn NoteIo, rel: &Path, events: &[&EventItem]) -> io::Result<()> {
+    let mut failed: Vec<String> = vec![];
     for e in events.iter().filter(|e| matches!(e.content, Content::Redacted)) {
         let id = anchor(&e.event_id);
-        let Some(text) = super::save::text_of(&*io, rel) else { return Ok(()) };
+        let Some(text) = super::save::text_of(&*io, rel) else {
+            // a note that cannot be read cannot be told to hold the message: it is named, and the write of the note says why it cannot be changed (CHAT-578)
+            if let Err(err) = purge::note_not_cleaned(io, rel, &io::Error::other("it could not be read")) {
+                failed.push(err.to_string());
+            }
+            break;
+        };
         if transcript::parse(&text).msgs.iter().any(|m| m.anchor == id && m.body != render::DELETED) {
-            redact_block(io, rel, &e.event_id)?;
+            // (one that fails does not stop the next: what could not be cleaned is in the lasting report)
+            if let Err(err) = redact_block(io, rel, &e.event_id) {
+                failed.push(err.to_string());
+            }
         }
     }
-    Ok(())
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(failed.join("; ")))
+    }
 }
 
 /// **The one place where an archived event turns out to be deleted** (CHAT-440, CHAT-444): its block becomes "Message
@@ -287,9 +337,20 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
     // what the person wrote under the message may stay as a block, and then they are asked (OWN-016): the question is written down first, so that a crash between this and the
     // change of the note cannot lose it; a record whose note shows no block is dropped later
     if before.is_some() {
-        io.purge_store().and_then(|d| super::questions::record(&d, rel, &anchor(event_id), crate::time::now()))?;
+        if let Err(e) = io.purge_store().and_then(|d| super::questions::record(&d, rel, &anchor(event_id), crate::time::now())) {
+            purge::note_not_cleaned(io, rel, &e)?;
+            return Ok(false);
+        }
     }
-    let changed = io.edit(rel, &|text| redact_keeping(text, event_id))?;
+    // a note that cannot be changed (it cannot be read as text, cannot be written in its encoding, another program saved it meanwhile) is named in the lasting report, and nothing is
+    // queued for the history: the note still holds the text, so a rewritten version would be made again by the next save and the purge would call it clean (CHAT-578)
+    let changed = match io.edit(rel, &|text| redact_keeping(text, event_id)) {
+        Ok(changed) => changed,
+        Err(e) => {
+            purge::note_not_cleaned(io, rel, &e)?;
+            return Ok(false);
+        }
+    };
     if let (true, Some(old)) = (changed, before) {
         purge::after_deletion(io, rel, event_id, &old)?;
     }

@@ -83,6 +83,31 @@ pub(super) fn contains(hay: &[u8], needle: &[u8]) -> bool {
     false
 }
 
+/// The ASCII letters of a UTF-16 text that starts with a byte order mark, one byte for each unit (a unit that is no ASCII letter becomes `?`): what `mentions` looks through, so
+/// that a block id in a UTF-16 note is found. None for any other bytes.
+fn utf16_ascii(raw: &[u8]) -> Option<Vec<u8>> {
+    let le = if raw.starts_with(&[0xff, 0xfe]) {
+        true
+    } else if raw.starts_with(&[0xfe, 0xff]) {
+        false
+    } else {
+        return None;
+    };
+    Some(
+        raw[2..]
+            .chunks_exact(2)
+            .map(|u| {
+                let (lo, hi) = if le { (u[0], u[1]) } else { (u[1], u[0]) };
+                if hi == 0 && lo < 0x80 {
+                    lo
+                } else {
+                    b'?'
+                }
+            })
+            .collect(),
+    )
+}
+
 fn push_identity(into: &mut Vec<Identity>, i: Identity) {
     if !into.contains(&i) {
         into.push(i);
@@ -215,25 +240,30 @@ impl Run<'_> {
     }
 
     fn mentions(&self, raw: &[u8]) -> Vec<Hit> {
+        // a UTF-16 text with a byte order mark is looked through as its ASCII letters too, so a block id in it is found and the version is counted (CHAT-571, CHAT-578)
+        let wide = utf16_ascii(raw);
+        let views: Vec<&[u8]> = std::iter::once(raw).chain(wide.as_deref()).collect();
         // the block ids that the bytes hold are looked up once for the whole list of deletions (`m-` and the 16 characters after it), so the work does not grow with their number (CHAT-576)
         let mut found: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-        let mut from = 0;
-        while let Some(p) = raw[from..].windows(2).position(|w| w == b"m-") {
-            let at = from + p;
-            if let Some(id) = raw.get(at..at + 18).and_then(|b| std::str::from_utf8(b).ok()) {
-                for d in self.by_id.get(id).into_iter().flatten() {
-                    let ids = found.entry(*d).or_default();
-                    if !ids.iter().any(|i| i == id) {
-                        ids.push(id.to_string());
+        for view in &views {
+            let mut from = 0;
+            while let Some(p) = view[from..].windows(2).position(|w| w == b"m-") {
+                let at = from + p;
+                if let Some(id) = view.get(at..at + 18).and_then(|b| std::str::from_utf8(b).ok()) {
+                    for d in self.by_id.get(id).into_iter().flatten() {
+                        let ids = found.entry(*d).or_default();
+                        if !ids.iter().any(|i| i == id) {
+                            ids.push(id.to_string());
+                        }
                     }
                 }
+                from = at + 1;
             }
-            from = at + 1;
         }
         let mut hits = vec![];
         for (d, del) in self.t.deletions.iter().enumerate() {
             let ids = found.remove(&d).unwrap_or_default();
-            let event = !del.red.event_id.is_empty() && contains(raw, del.red.event_id.as_bytes());
+            let event = !del.red.event_id.is_empty() && views.iter().any(|v| contains(v, del.red.event_id.as_bytes()));
             if !ids.is_empty() || event {
                 hits.push(Hit { d, ids });
             }

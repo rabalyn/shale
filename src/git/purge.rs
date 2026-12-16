@@ -65,7 +65,7 @@ use std::time::Duration;
 pub const MARKER: &str = ".shale/rewrites.json";
 
 /// What no purge can reach (CHAT-450): said in the question before a rewrite, in the settings and in the user guide.
-pub const LIMITS: &str = "Not reached: annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. The search of the history finds a message by its block id in notes that are text in UTF-8 or a single-byte encoding: it does not look into UTF-16 files, finds no copy of a message that has lost its block id, only counts and says the copies made by hand, and does not look for attachments under an earlier path. It does not change the files that are still in the vault (it says them), and a device that takes in a rewrite does not rewrite the remote's history (it says what that still holds).";
+pub const LIMITS: &str = "Not reached: annotated tags and stashes of the repository (they are not rewritten), the git server's own copies until it collects them, clones and forks of others, devices that are offline or run no Shale, Syncthing or Nextcloud file versions, backups of the computer and of the server, sites and exports already published, other chat clients, and the Matrix server itself. The search of the history finds a message by its block id in notes that are text in UTF-8 or a single-byte encoding: it looks into UTF-16 files only for the block id, to say that it cannot clean them, finds no copy of a message that has lost its block id, only counts and says the copies made by hand, and does not look for attachments under an earlier path. It does not change the files that are still in the vault (it says them), and a device that takes in a rewrite does not rewrite the remote's history (it says what that still holds).";
 
 /// The sentence that turns the purge of the synced history on (CHAT-448), typed as the consent of mail is (CHAT-400).
 pub const PHRASE: &str = "I agree to rewrite the synced history";
@@ -1276,7 +1276,8 @@ fn scrub_once(vault: &Path, rel: &Path, r: &Redaction, todo: &mut Vec<PathBuf>, 
 /// The bytes of a file of the working tree with the deletion `r` taken out, in the encoding the file has (`decode_note`, `encode_note`: a byte order mark and a single-byte set stay). None
 /// when nothing changes, or when the file cannot be cleaned and holds the block id of the message (then it is added to `remains` with the reason).
 fn scrubbed(bytes: &[u8], rel: &Path, r: &Redaction, remains: &mut Vec<Remain>) -> Option<Vec<u8>> {
-    let holds_id = ids_of(r).iter().any(|id| search::contains(bytes, id.as_bytes()));
+    // (the id as UTF-8, or as UTF-16 when the file starts with a byte order mark of UTF-16: such a file cannot be read and is said, CHAT-571)
+    let holds_id = ids_of(r).iter().any(|id| crate::vault::bytes_may_hold(bytes, id));
     let mut left = |reason: Reason| {
         if holds_id {
             merge_remains(remains, &[Remain { note: rel.display().to_string(), versions: 1, reason }]);

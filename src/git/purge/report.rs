@@ -53,6 +53,14 @@ pub enum Reason {
     Unclear,
     /// an old version of the note is still in the repository after the collection: git keeps it for a stash, an annotated tag or a pack that is kept (CHAT-573)
     KeptByGit,
+    /// a note, file or folder of the vault that could not be read, so it is not known whether it holds the deleted text (CHAT-578)
+    NotRead,
+    /// a note or file of the vault that holds the message and could not be changed or removed (it was saved by another program meanwhile, the write failed, or it is not Shale's to change)
+    NotChanged,
+    /// a folder of the vault that could not be listed, so the notes in it were not looked through (CHAT-578)
+    FolderUnlisted,
+    /// the file of a deleted message was kept because a note or file that cannot be read may use it (SEC-033)
+    FileKept,
 }
 
 impl Reason {
@@ -71,6 +79,10 @@ impl Reason {
             Reason::QuoteKept => "it quotes the message with its text, which a rewrite from another device does not change",
             Reason::Unclear => "its check line cannot be read for sure, so what the person wrote below the message is not cleaned",
             Reason::KeptByGit => "git still keeps an old version of it after the clean-up (a stash, an annotated tag or a pack that is kept holds it)",
+            Reason::NotRead => "it could not be read, so it is not known whether the deleted text is in it",
+            Reason::NotChanged => "it could not be changed or removed, so what was deleted may still be in it",
+            Reason::FolderUnlisted => "this folder could not be listed, so the notes in it were not looked through",
+            Reason::FileKept => "a note or file that cannot be read may use it, so it was kept",
         }
     }
 }

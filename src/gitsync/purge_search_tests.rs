@@ -273,6 +273,49 @@ fn chat_571_a_version_that_cannot_be_read_written_back_or_searched_is_left_as_it
     assert_eq!(after, before, "not a byte changed");
 }
 
+// spec: CHAT-578, CHAT-571
+#[test]
+fn chat_578_a_utf16_version_that_holds_the_block_id_is_counted_in_both_byte_orders_and_one_without_it_is_not() {
+    // the break: in `search::utf16_ascii` return None (the id of a real UTF-16 version is not found, so the version is passed over in silence), or in `scrubbed` look for the id as UTF-8 only
+    let lab = Lab::new("ps-utf16");
+    lab.put(&now_name(), &secret_note());
+    let wide = |s: &str, le: bool| -> Vec<u8> {
+        let mut out = if le { vec![0xFF, 0xFE] } else { vec![0xFE, 0xFF] };
+        out.extend(s.encode_utf16().flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() }));
+        out
+    };
+    write_bytes(&lab, b"Enc/Le.md", &wide(&secret_note(), true));
+    write_bytes(&lab, b"Enc/Be.md", &wide(&secret_note(), false));
+    write_bytes(&lab, b"Enc/Without.md", &wide("an unrelated note\n", true));
+    lab.commit("one");
+    let names = ["Le", "Be", "Without"];
+    let before: Vec<String> = names.iter().map(|n| blob(&lab, "HEAD", format!("Enc/{n}.md").as_bytes())).collect();
+    let (remains, rest) = left(lab.run(&[red(&now_name())]));
+    assert_eq!(purged(&rest), (1, false));
+    assert_eq!(remains, vec![remain("Enc/Be.md", 1, Reason::Undecodable), remain("Enc/Le.md", 1, Reason::Undecodable)], "a version without the id is not named");
+    let after: Vec<String> = names.iter().map(|n| blob(&lab, "HEAD", format!("Enc/{n}.md").as_bytes())).collect();
+    assert_eq!(after, before, "not a byte changed");
+}
+
+// spec: CHAT-578, CHAT-571
+#[test]
+fn chat_578_the_scrub_of_the_working_tree_names_a_utf16_note_with_the_id_and_leaves_it_byte_for_byte() {
+    // the break: in `scrubbed` look for the id with `search::contains` only (UTF-8): a UTF-16 note is then passed over in silence
+    let d = test_dir::TestDir::new("scrub-utf16");
+    let rel = "Chat/Day.md";
+    let text = format!("hello ^{}\n", anchor(EVENT));
+    fs::create_dir_all(d.join("Chat")).unwrap();
+    for le in [true, false] {
+        let mut bytes = if le { vec![0xFF, 0xFE] } else { vec![0xFE, 0xFF] };
+        bytes.extend(text.encode_utf16().flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() }));
+        fs::write(d.join(rel), &bytes).unwrap();
+        let mut remains = vec![];
+        scrub_tree_report(&d, &[Redaction { note: rel.into(), event_id: EVENT.into(), ..Default::default() }], &mut remains).unwrap();
+        assert_eq!(remains, vec![remain(rel, 1, Reason::Undecodable)]);
+        assert_eq!(fs::read(d.join(rel)).unwrap(), bytes, "byte for byte");
+    }
+}
+
 // spec: CHAT-571
 #[test]
 fn chat_571_a_quoted_an_indented_and_a_hand_made_copy_of_the_block_are_counted_and_not_changed() {

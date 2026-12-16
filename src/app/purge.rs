@@ -53,6 +53,9 @@ pub struct PurgeState {
     left_told: (Vec<String>, Vec<Remain>),
     /// The lines of the lasting report of what a purge left (CHAT-571), as the settings show them; empty when there is none.
     pub(crate) report: Vec<String>,
+    /// The lines of the report as the last look or run saw them: a line that is new at the next look was written while the window was open (a note that a deletion could not clean, CHAT-578)
+    /// and is told once. None before the first look: what an earlier session said was told then.
+    report_told: Option<Vec<String>>,
     /// The last run that a look started in this window: when (seconds since 1970) and what was queued then. The hourly pace holds in memory too, so a folder that cannot be written does
     /// not start a run at every look (#1483).
     auto: Option<(i64, Vec<Redaction>)>,
@@ -65,6 +68,16 @@ pub struct PurgeState {
 }
 
 impl PurgeState {
+    /// The words for the lines of the report that were not there at the last look (once), or none: notes and counts, never a text (CHAT-578).
+    fn news_of(&mut self, lines: &[String]) -> Option<String> {
+        let told = self.report_told.replace(lines.to_vec())?;
+        let fresh: Vec<&String> = lines.iter().filter(|l| !told.contains(l)).collect();
+        let shown: Vec<&str> = fresh.iter().take(3).map(|l| l.as_str()).collect();
+        let more = fresh.len().saturating_sub(shown.len());
+        let tail = if more > 0 { format!(" (and {more} more)") } else { String::new() };
+        (!fresh.is_empty()).then(|| format!("A deleted chat message is not cleaned everywhere: {}{tail}. It is not clean; the report in Settings → Matrix → Deleted messages stays until you dismiss it", shown.join("; ")))
+    }
+
     /// Does a run of the queue or the new search for messages deleted earlier work on the repository (a sync, a snapshot and the vault's jobs wait for it)?
     pub fn running(&self) -> bool {
         self.job.is_some() || self.earlier.running()
@@ -93,6 +106,11 @@ fn remains_words(remains: &[Remain]) -> String {
     let more = remains.len().saturating_sub(3);
     let tail = if more > 0 { format!(" (and {more} more)") } else { String::new() };
     format!("{}{tail}: the history is not clean of them, see the report in Settings → Matrix → Deleted messages", shown.join("; "))
+}
+
+/// What a status says while the lasting report has open lines (CHAT-578): the history is not said to be clean.
+fn open_words(lines: usize) -> Option<String> {
+    (lines > 0).then(|| format!("{lines} line(s) of the report in Settings → Matrix → Deleted messages are still open: what they name may still hold the deleted text"))
 }
 
 /// What the report says of what a run left: the paths and the versions, or none.
@@ -202,7 +220,12 @@ impl ShaleApp {
             self.earlier_tick(&root, quiet);
             return;
         };
-        self.sync.purge.report = purge::read_report(&dir).map(|r| r.lines()).unwrap_or_default();
+        let lines = purge::read_report(&dir).map(|r| r.lines()).unwrap_or_default();
+        self.sync.purge.report = lines.clone();
+        // what a deletion could not clean while the window was open is told once (CHAT-578)
+        if let Some(words) = self.sync.purge.news_of(&lines) {
+            self.toast(words);
+        }
         // a queue that cannot be read is no empty queue: the purges it names may still be due, and nothing says that the history is clean
         let queue = purge::pending_checked(&dir);
         if let Err(e) = &queue {
@@ -237,6 +260,12 @@ impl ShaleApp {
         if self.purge_start(false) {
             self.sync.purge.auto = Some((now, entries));
         }
+    }
+
+    /// The lines of the lasting report of what a purge left, as the settings show them (none when there is none).
+    fn report_lines(&self) -> Vec<String> {
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return vec![] };
+        purge::existing_store(&root).and_then(|dir| purge::read_report(&dir)).map(|r| r.lines()).unwrap_or_default()
     }
 
     /// Does something else hold a run of the purge back: a sync, an LFS job, a snapshot or no git?
@@ -300,7 +329,12 @@ impl ShaleApp {
         };
         // (the versions whose check line cannot be read are in the lasting report too; the status says them in its own words)
         let said: Vec<Remain> = remains.iter().filter(|r| r.reason != purge::Reason::Unclear).cloned().collect();
-        let extra = left_words(&refused, &said);
+        // the lasting report as it is now: what the run said is told once, what is open in it is said besides every result, so that no status calls the history clean while a note that holds
+        // the deleted text is in it (CHAT-578)
+        let open = self.report_lines();
+        self.sync.purge.report_told = Some(open.clone());
+        self.sync.purge.report = open.clone();
+        let extra = left_words(&refused, &said).or_else(|| open_words(open.len()));
         let news = (refused.clone(), remains.clone()) != self.sync.purge.left_told;
         self.sync.purge.left_told = (refused, remains);
         match r {
@@ -798,5 +832,72 @@ mod tests {
         // a pushed purge says so
         finish(&mut app, Ok(Outcome::Purged { commits: 2, pushed: true, stashes: 0, unclear: vec![], note: None }));
         assert!(app.sync.purge.status.as_deref().is_some_and(|s| s.contains("synced history")));
+    }
+
+    // spec: CHAT-578, CHAT-571, CHAT-447
+    #[test]
+    fn chat_578_a_note_that_could_not_be_cleaned_stays_in_the_report_through_the_run_of_the_queue_and_a_restart_once_and_no_status_says_clean() {
+        // the break: in `report` (chat/archive/purge.rs) do not write the entries, or in `purge_collect` leave out `open_words` (the status then says "Removed" alone), or in `run_job` replace the report instead of merging into it
+        let (mut app, d) = test_app("purge-left");
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let ctx = egui::Context::default();
+        let root = d.to_path_buf();
+        let (git, history_root) = (app.sync.git.clone(), app.usage.places.history.clone());
+        let repo = history::locate(&git, &root, &history_root).unwrap();
+        history::ensure(&repo).unwrap();
+        let id = crate::chat::archive::render::anchor(EVENT);
+        std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+        for text in [note(false), note(true)] {
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        // another note, in UTF-16, holds the block id: it cannot be cleaned
+        let mut wide = vec![0xff, 0xfe];
+        wide.extend(format!("a copy ^{id}\n").encode_utf16().flat_map(u16::to_le_bytes));
+        std::fs::write(root.join("Wide.md"), &wide).unwrap();
+        // the deletion is followed in the window: the steps run, what failed is in the report, the deletion is queued all the same
+        for _ in 0..2 {
+            let vault = app.vault.as_mut().unwrap();
+            let mut io = super::super::chat_archive::AppIo { vault, notes: &mut app.notes, undo: &mut app.undo };
+            crate::chat::archive::purge::after_deletion(&mut io, Path::new(NOTE), EVENT, "The password is hunter2").unwrap();
+        }
+        let dir = purge::store_dir(&root).unwrap();
+        let entry = Remain { note: "Wide.md".into(), versions: 1, reason: purge::Reason::Undecodable };
+        assert_eq!(purge::read_report(&dir).unwrap().remains, vec![entry.clone()], "the same note and reason once");
+        assert_eq!(purge::pending(&dir).len(), 1, "the deletion is queued");
+        // the run of the queue: the history is purged, the entry stays, and the status does not say that it is clean
+        let at = run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false);
+        assert!(matches!(&at, Ok(Outcome::Purged { .. })), "{at:?}");
+        app.sync.purge.job = app.busy.spawn(PURGE, "test", move || at, || {});
+        wait(&mut app, &ctx);
+        assert_eq!(purge::read_report(&dir).unwrap().remains, vec![entry.clone()], "a run of the queue does not drop it");
+        let status = app.sync.purge.status.clone().unwrap_or_default();
+        assert!(status.contains("still open"), "{status}");
+        // a restart reads it again; nothing of the text, the id or the event is in the file, the status or a toast
+        app.sync.purge = PurgeState::default();
+        app.purge_tick(&ctx);
+        assert_eq!(app.sync.purge.report.len(), 1, "{:?}", app.sync.purge.report);
+        let on_disk = std::fs::read_to_string(dir.join("report.json")).unwrap();
+        let toasts: Vec<String> = app.toasts.iter().map(|(t, _)| t.clone()).collect();
+        for said in [on_disk.as_str(), status.as_str()].into_iter().chain(toasts.iter().map(String::as_str)) {
+            assert!(!said.contains("hunter2") && !said.contains(EVENT) && !said.contains(&id), "{said}");
+        }
+        // the entry stays until it is dismissed: another run of an empty queue does not remove it
+        assert_eq!(run_job(&git, &root, &history_root, &app.sync_options(), &app.sync.tree, false), Ok(Outcome::Clean));
+        assert_eq!(purge::read_report(&dir).unwrap().remains, vec![entry]);
+        app.purge_dismiss_report();
+        assert!(purge::read_report(&dir).is_none() && app.sync.purge.report.is_empty());
+        // a line that appears while the window is open is told once, by the look of the next frame
+        app.sync.purge.looked = None;
+        app.purge_tick(&ctx);
+        let before = app.toasts.len();
+        purge::write_report(&dir, &[Remain { note: "Later.md".into(), versions: 1, reason: purge::Reason::NotRead }], &[], 1).unwrap();
+        for _ in 0..2 {
+            app.sync.purge.looked = None;
+            app.purge_tick(&ctx);
+        }
+        assert_eq!(app.toasts.len(), before + 1, "told once");
+        assert!(app.toasts.iter().any(|(t, _)| t.contains("Later.md") && t.contains("not clean")));
     }
 }

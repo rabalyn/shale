@@ -23,6 +23,8 @@ pub mod consent;
 pub mod files;
 pub mod follow;
 pub mod index;
+#[cfg(test)]
+mod left_tests;
 pub mod notes;
 pub mod owned;
 pub mod purge;
