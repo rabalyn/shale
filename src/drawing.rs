@@ -754,7 +754,7 @@ impl DrawingDoc {
             scene,
             error,
             dirty: false,
-            last_edit: Instant::now(),
+            last_edit: crate::scheduler::now(),
             base: crate::vault::Stamp::of(text),
             seen: None,
             save_error: None,
@@ -817,7 +817,7 @@ impl DrawingDoc {
 
     fn changed(&mut self) {
         self.dirty = true;
-        self.last_edit = Instant::now();
+        self.last_edit = crate::scheduler::now();
     }
 
     pub fn undo(&mut self) {

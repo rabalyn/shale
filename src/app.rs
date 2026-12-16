@@ -149,7 +149,7 @@ pub struct NoteDoc {
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: crate::scheduler::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk and drop what the buffer held: its unsaved edits go with it. Only for a caller that has no edits to keep, or has put them
@@ -160,6 +160,8 @@ impl NoteDoc {
         self.dirty = false;
         self.unreadable = unreadable;
         self.save_error = None;
+        // nothing is unsaved any more: the next edit is the first one that is not saved, and no failure of the dropped edits waits (PERF-021)
+        self.retry.clear();
         self.reloads += 1;
     }
 
@@ -1003,6 +1005,16 @@ fn autosave_wait() -> Duration {
         return Duration::from_secs(3600);
     }
     Duration::from_millis(800)
+}
+
+/// The longest an edit waits for the autosave: this long after the first edit that is not saved the buffer is written, however steadily
+/// the person types (DATA-001, PERF-021). No setting.
+pub(crate) fn autosave_limit() -> Duration {
+    #[cfg(test)]
+    if crate::ui_test_support::clock_held() {
+        return Duration::from_secs(3600);
+    }
+    Duration::from_secs(5)
 }
 
 /// How long a toast stays on the screen.
@@ -2369,7 +2381,7 @@ impl ShaleApp {
         let text = markdown::relink_to(&doc.text, target, &new_last)?;
         doc.text = (text.clone()).into();
         doc.dirty = true;
-        doc.last_edit = Instant::now();
+        doc.last_edit = crate::scheduler::now();
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(from, &text);
         }
@@ -2538,7 +2550,7 @@ impl ShaleApp {
                 }
                 doc.text.push_str(&format!("![[{name}]]\n"));
                 doc.dirty = true;
-                doc.last_edit = Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 let text = doc.text.clone();
                 if let Some(v) = self.vault.as_mut() {
                     v.set_note_text(&note, &text);
@@ -2639,7 +2651,7 @@ impl ShaleApp {
                 self.toast(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)));
             } else if f(&mut doc.text) {
                 doc.dirty = true;
-                doc.last_edit = Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 let text = doc.text.clone();
                 if let Some(v) = self.vault.as_mut() {
                     v.set_note_text(rel, &text);
@@ -2841,28 +2853,43 @@ impl ShaleApp {
     }
 
     fn autosave(&mut self) {
+        // first of all, before the tree lock: every open buffer is looked at, so that "since when is something unsaved" is known for whatever
+        // set `dirty` and `last_edit`, and a held tree does not hide the first edit (DATA-001)
+        self.look_at_buffers();
         // never save into the middle of a git merge (SYNC-013): the lock is held for the saves, and while the sync or the move has it the buffers stay
         // dirty and this frame saves nothing; a move that has ended is followed without waiting, and the next frame saves (#1372)
         // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
         let wake = self.ctx.clone().filter(|_| self.autosave_due().is_some());
         let Some(_tree) = self.try_hold_sync_tree_or_wake(wake) else { return };
-        let (now, wait) = (crate::scheduler::now(), autosave_wait());
-        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
+        let (now, wait, limit) = (crate::scheduler::now(), autosave_wait(), autosave_limit());
+        let notes: Vec<PathBuf> = self.notes.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in notes {
             self.save_note(&rel);
         }
-        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait)).map(|(r, _)| r.clone()).collect();
+        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(_, d)| d.dirty && now >= d.retry.due(d.last_edit, wait, limit)).map(|(r, _)| r.clone()).collect();
         for rel in drawings {
             self.save_drawing(&rel);
         }
-        self.autosave_texts(now, wait);
+        self.autosave_texts(now, wait, limit);
     }
 
-    /// When the first buffer that is not saved has rested long enough to be (PERF-021).
+    /// Every open note, drawing and text file says since when it has unsaved edits (see [`crate::scheduler::Retry::look`]).
+    fn look_at_buffers(&mut self) {
+        for d in self.notes.values_mut() {
+            d.retry.look(d.dirty, d.last_edit);
+        }
+        for d in self.drawings.values_mut() {
+            d.retry.look(d.dirty, d.last_edit);
+        }
+        self.look_at_texts();
+    }
+
+    /// When the first buffer that is not saved is due: `autosave_wait()` after its last edit, or at the latest `autosave_limit()` after the first
+    /// edit that is not saved (PERF-021).
     pub(crate) fn autosave_due(&self) -> Option<Instant> {
-        let wait = autosave_wait();
-        let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait));
-        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait))).chain(self.texts_due(wait)).min()
+        let (wait, limit) = (autosave_wait(), autosave_limit());
+        let notes = self.notes.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, wait, limit));
+        notes.chain(self.drawings.values().filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, wait, limit))).chain(self.texts_due(wait, limit)).min()
     }
 
     pub fn rename(&mut self, rel: &Path, new_name: &str) -> Result<(), String> {
@@ -4920,6 +4947,8 @@ pub fn muted(t: impl Into<String>) -> egui::RichText {
     egui::RichText::new(t).color(theme::palette().muted)
 }
 
+#[cfg(test)]
+mod autosave_limit_tests;
 #[cfg(test)]
 mod data_fuzz_tests;
 #[cfg(test)]
