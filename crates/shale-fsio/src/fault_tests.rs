@@ -52,6 +52,8 @@ fn entries() -> Vec<Entry> {
         e("copy_new_scratch", None, true, |d| copy_new_scratch(&d.join("src.bin"), &d.join(TARGET))),
         e("replace_if_unchanged_in", Some(OLD), false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), Some(OLD), NEW))),
         e("replace_if_unchanged_in (no file)", None, false, |d| done(replace_if_unchanged_in(d, &d.join(TARGET), None, NEW))),
+        e("replace_if_unchanged_private", Some(OLD), false, |d| done(replace_if_unchanged_private(&d.join(TARGET), Some(OLD), NEW))),
+        e("replace_if_unchanged_private (no file)", None, false, |d| done(replace_if_unchanged_private(&d.join(TARGET), None, NEW))),
         e("replace_existing_if_unchanged_in", Some(OLD), false, |d| done(replace_existing_if_unchanged_in(d, &d.join(TARGET), OLD, NEW))),
         // a file system that has neither a rename that never replaces nor a link (an rclone mount): the file is made in place (#1423)
         ip("create_new (in place)", None, false, |d| {
@@ -1772,9 +1774,9 @@ fn data_003_an_empty_text_in_place_does_not_make_a_deleted_note_again_by_the_exi
     let p = d.join(TARGET);
     // no step of the crate lies between the look at the note's metadata and the read of `replace_empty_in_place`, so the way is called as it is: the
     // note is gone when it reads (the break: delete the arm `Err(e) if gone == Gone::Refuse && ...` in `replace_empty_in_place`)
-    assert_refused_and_gone(replace_empty_in_place(&p, OLD, Gone::Refuse), &d, &p);
+    assert_refused_and_gone(replace_empty_in_place(&p, OLD, Gone::Refuse, Perms::Normal), &d, &p);
     // the plain one makes it anew, as before
-    assert_eq!(replace_empty_in_place(&p, OLD, Gone::Renew).unwrap(), Replaced::Done);
+    assert_eq!(replace_empty_in_place(&p, OLD, Gone::Renew, Perms::Normal).unwrap(), Replaced::Done);
     assert!(fs::read(&p).unwrap().is_empty());
 }
 
