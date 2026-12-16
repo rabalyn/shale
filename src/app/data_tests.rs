@@ -14,12 +14,12 @@ pub(super) fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir:
     (app, d)
 }
 
-pub(super) fn read(d: &Path, name: &str) -> String {
+fn read(d: &Path, name: &str) -> String {
     crate::fsutil::read_to_string(d.join(name)).unwrap()
 }
 
 /// Files of the vault folder whose name starts with `prefix`.
-pub(super) fn names(d: &Path, prefix: &str) -> Vec<String> {
+fn names(d: &Path, prefix: &str) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(prefix)).collect();
     v.sort();
     v
@@ -39,7 +39,7 @@ pub(super) fn toasted(app: &ShaleApp, part: &str) -> bool {
 }
 
 /// Type into the buffer of `rel` as `type_text` does, but the last edit was `ago` ago.
-pub(super) fn edited_ago(app: &mut ShaleApp, rel: &str, text: &str, ago: Duration) {
+fn edited_ago(app: &mut ShaleApp, rel: &str, text: &str, ago: Duration) {
     type_text(app, rel, text);
     app.notes.get_mut(Path::new(rel)).unwrap().last_edit = Instant::now() - ago;
 }
