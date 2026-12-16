@@ -40,6 +40,12 @@ ZAMMAD_READABLE_BASELINE = 18  # the tickets of the stack's own seed that the ag
 ADDON_OF = {"calendar": "caldav", "zammad": "zammad", "forgejo": "forge", "matrix": "matrix", "dokuwiki": "dokuwiki", "xwiki": "xwiki"}
 
 
+# The Forges section is a view that can live in the right sidebar (src/sidebar_sources.rs: `movable`; `Pane::Forge` is drawn by `movable_view_body`, src/sidebar_ui.rs:443), and it is
+# not there by default: the Forges icon of a new account goes to the ribbon and opens the forge tab, which says "choose a repository" (src/forge/view.rs `none_chosen`). So the settings
+# of a forge run place it: `[sidebars]` (`SidebarCfg`, src/config.rs:239, ids of `sidebar::Item::id`; an empty ribbon and an empty `hidden` are completed by `Layout::from_config`, src/sidebar.rs:335).
+FORGE_SIDEBAR = '[sidebars]\nribbon = []\nhidden = []\n\n[[sidebars.right]]\nicons = ["forge"]\nactive = "forge"\nweight = 0\n\n'
+
+
 def q(text):
     """A TOML basic string."""
     return json.dumps(str(text))
@@ -129,6 +135,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": "Zammad-Tickets", "helper": "helper:zammad"}
     elif kind == "forgejo":
         stacks, env = ["forgejo"], ["SSL_CERT_FILE=/certs/forgejo/ca.crt"]
+        cfg.append(FORGE_SIDEBAR)
         repos = sorted((seed.get("issues_per_repo") or {}))
         token = (token_of or (lambda name: forgejo_token(copy["port"])))("forgejo")
         cfg.append("[[addons.forge.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-forge", "name": "Memory forge", "url": "https://forgejo:3443", "folder": "Forge", "sync_on_start": True, "sync_hours": 1, "kind": "forgejo",

@@ -18,14 +18,14 @@ def png(path, w, h):
         f.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", w, h) + b"\x08\x02\x00\x00\x00")
 
 
-DUMP = 'script: "Notes" at 60,40\nscript: "Memory forge (Forgejo)" at 120,100\nscript: "Issues" at 70,150\nscript: "Pull requests" at 80,180\nscript: "Issues" at 70,300\nscript: "Issues" at 900,60\n'
+DUMP = 'script: "Notes" at 60,40\nscript: "Issues" at 70,30\nscript: "Memory forge (Forgejo)" at 1120,100\nscript: "Issues" at 1170,150\nscript: "Pull requests" at 1180,180\nscript: "Issues" at 1170,300\n'
 
 
 @test
 def the_issues_row_is_found_from_the_dump_of_a_script_start_and_refused_when_it_is_not_in_the_sidebar():
-    """issues_place: the first label \"Issues\" of the dump, left of the middle of the window; none, or one on the right, is refused with the reason; png_size reads a header"""
-    assert forgeview.issues_place(DUMP, (1360, 840)) == (70, 150)
-    for text, why in (("script: \"Notes\" at 60,40\n", "lists no label"), ('script: "Issues" at 900,60\n', "not in the sidebar"), ('script: "Issues" at 70,900\n', "not in the sidebar")):
+    """issues_place: the first label \"Issues\" of the dump, right of the middle of the window; none, or one on the left, is refused with the reason; png_size reads a header"""
+    assert forgeview.issues_place(DUMP, (1360, 840)) == (1170, 150)  # the label at 70,30 is in the left half: not the sidebar of the run
+    for text, why in (("script: \"Notes\" at 60,40\n", "lists no label"), ('script: "Issues" at 90,60\n', "not in the sidebar"), ('script: "Issues" at 1170,900\n', "not in the sidebar")):
         try:
             forgeview.issues_place(text, (1360, 840))
             raise AssertionError(why)
@@ -77,7 +77,7 @@ def the_forge_click_comes_from_an_unsampled_start_of_the_same_window_size_and_no
     """locate: an unsampled script start with the window size of a normal start, `waitfor:@Issues|dump`, the settings kept; the picture must have the window's size (pixel ratio 1); a failed start or a missing row is a failure naming the reason; the container is taken away"""
     with Tmp() as tmp:
         env, launch, launched = locate_env(tmp)
-        assert forgeview.locate(env, True, launch, ["--env", "SHALE_KEEP_CONFIG=1"]) == (70, 150)
+        assert forgeview.locate(env, True, launch, ["--env", "SHALE_KEEP_CONFIG=1"]) == (1170, 150)
         first, args, sampled, extra = launched[0]
         assert first is True and sampled is False and extra == ["--env", "SHALE_KEEP_CONFIG=1"] and env.fence.stopped
         assert args[args.index("--size") + 1] == "1360x840" == env.acct["window"] and "waitfor:@Issues|dump" in args[args.index("--keys") + 1] and args[args.index("--vault") + 1] == "/vault"

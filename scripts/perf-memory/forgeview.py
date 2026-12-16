@@ -1,7 +1,8 @@
 """The forge list in the window of an account point (#1448, C6, DEV-215): where to click, and how to scroll until the list has no more pages.
 
 The tab `{"view": "forge"}` is restored from the vault's state file (a ForgeRef is not saved, src/vault_state.rs `SavedTab` has no forge field), so the list of one repository is
-opened by a click on the "Issues" row of the repository in the Forges section of the sidebar (src/forge/sidebar.rs `repo`, the label is `ItemKind::Issue.title()`). Where that row
+opened by a click on the "Issues" row of the repository in the Forges section of the right sidebar (src/forge/sidebar.rs `repo`, the label is `ItemKind::Issue.title()`; the settings of the run
+place the section there, `accounts.FORGE_SIDEBAR`). Where that row
 is drawn is not guessed: an *unsampled* start of Shale in script mode (`shale --screenshot P --vault /vault --size WxH --keys 'waitfor:@Issues|dump'`, src/script.rs, src/app.rs
 `dump_texts`) prints every drawn label with its centre, `script: "Issues" at X,Y` (window points), to the container's stderr; the first such line is the first followed repository of
 the first account (the settings name the repositories of the seeding in order, so every repository of the account is followed). The sampled start then clicks there with the
@@ -25,16 +26,17 @@ def window_size(text):
 
 
 def issues_place(log_text, size):
-    """The place (x, y) of the first drawn label "Issues" in the dump of a script run, which must lie in the left half of the window (the sidebar). `ValueError` with the reason when
-    there is none (the account is not shown, the Forges section is not visible) or it is not in the sidebar."""
+    """The place (x, y) of the first drawn label "Issues" in the dump of a script run, which must lie in the right half of the window (the right sidebar, where the settings of the run
+    place the Forges section). `ValueError` with the reason when there is none (the account is not shown, the Forges section is not visible) or it is not in the sidebar."""
     rows = [(t, int(x), int(y)) for t, x, y in DUMP_RE.findall(log_text)]
     issues = [(x, y) for t, x, y in rows if t == "Issues"]
     if not issues:
         raise ValueError(f"the dump of the window lists no label \"Issues\" ({len(rows)} labels drawn): the Forges section does not show a followed repository")
-    x, y = issues[0]
     w, h = size
-    if not (0 <= x < w // 2 and 0 <= y < h):
-        raise ValueError(f"the first \"Issues\" label is at {x},{y}, not in the sidebar of a {w}x{h} window")
+    right = [(x, y) for x, y in issues if w // 2 <= x < w and 0 <= y < h]
+    if not right:
+        raise ValueError(f"the label \"Issues\" is drawn at {issues[0][0]},{issues[0][1]} only, which is not in the sidebar (the right half) of a {w}x{h} window")
+    x, y = right[0]
     return x, y
 
 
