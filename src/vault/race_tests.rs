@@ -285,6 +285,26 @@ fn data_003_a_replace_of_a_note_that_is_not_there_any_more_is_an_error_and_makes
     assert!(hidden_in(&d).is_empty());
 }
 
+// spec: DATA-032
+#[test]
+fn data_032_a_file_that_was_not_there_is_made_only_if_it_is_still_not_there() {
+    let (_v, d) = vault_with("write-none", &[("Other.md", "o")]);
+    // made: nothing was there
+    assert_eq!(write_file_bytes(&d, Path::new("A.txt"), None, b"ours").unwrap(), BytesWrite::Written);
+    assert_eq!(fs::read_to_string(d.join("A.txt")).unwrap(), "ours");
+    // the break: in `write_file_bytes` call `fsutil::write_atomic_in(root, &abs, bytes)` for `None` (the file that appeared is overwritten and the answer is `Written`)
+    fs::write(d.join("B.txt"), "theirs").unwrap();
+    assert_eq!(write_file_bytes(&d, Path::new("B.txt"), None, b"ours").unwrap(), BytesWrite::Changed { copy: None });
+    assert_eq!(fs::read_to_string(d.join("B.txt")).unwrap(), "theirs", "the version that appeared is kept");
+    // `Some` is the checked replace of a file that must be there: deleted meanwhile is `NotFound`
+    // the break: in `write_file_bytes` answer `Some(read)` with `replace_if_unchanged_in(root, &abs, Some(read), bytes)` (a deleted file is made again)
+    let err = write_file_bytes(&d, Path::new("C.txt"), Some(b"x"), b"ours").unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
+    assert!(!d.join("C.txt").exists());
+    assert!(hidden_in(&d).is_empty());
+    assert!(write_file_bytes(&d, Path::new("../Out.txt"), None, b"x").is_err(), "no way out of the vault");
+}
+
 /// The bytes of the files of the trash of the vault `d`.
 fn trash_files(d: &Path) -> Vec<Vec<u8>> {
     fn walk(dir: &Path, out: &mut Vec<Vec<u8>>) {
