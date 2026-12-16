@@ -89,8 +89,16 @@ impl ShaleApp {
                 self.usage_matrix_cleared(&account, result);
                 continue;
             }
+            // a sign-out or a forget that the client did is the person's act: the messages of the account that could not be sent go (CHAT-565). Nothing else is.
+            let removed = match &change {
+                crate::chat::signin_ui::Change::Remove(id) => Some(id.clone()),
+                _ => None,
+            };
             let (did, notice) = crate::chat::accounts_ui::apply_change(&mut self.cfg.chat_accounts, change);
             changed |= did;
+            if let Some(id) = removed {
+                self.chat.account_removed(&id, self.cfg.chat_accounts.is_empty());
+            }
             if let Some(n) = notice {
                 self.toast(n);
             }

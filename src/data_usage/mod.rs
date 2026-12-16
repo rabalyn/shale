@@ -82,7 +82,7 @@ pub struct Places {
     pub linked: crate::media::linked::Links,
     /// `<data folder>/shale/addons/matrix`: the accounts of the Matrix add-on and their stores (CHAT-427)
     pub matrix_root: PathBuf,
-    /// `<data folder>/shale/chat-undelivered.bin`: the encrypted file of chat messages that could not leave (CHAT-565, SEC-102)
+    /// `<data folder>/shale/chat-undelivered.json`: the plain owner-only file of chat messages that could not leave (CHAT-565, SEC-102)
     pub chat_held: PathBuf,
 }
 

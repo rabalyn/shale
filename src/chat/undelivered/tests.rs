@@ -106,7 +106,7 @@ fn said(st: &ChatState, part: &str) -> bool {
 
 // spec: CHAT-565, SEC-102
 #[test]
-fn chat_565_the_file_is_written_before_the_hand_over_holds_every_message__in_plain_json_for_the_owner_only() {
+fn chat_565_the_file_is_written_before_the_hand_over_and_holds_every_message_in_plain_json_for_the_owner_only() {
     let dir = TestDir::new("chat-565-file");
     let (mut st, probe) = start(&dir);
     send(&mut st, "!a", "the secret words of the first");
@@ -471,32 +471,131 @@ fn chat_565_a_run_without_a_working_keyring_keeps_and_restores_the_message() {
     assert!(probe.given().is_empty());
 }
 
-// spec: CHAT-565
-#[test]
-fn chat_565_signing_out_an_account_deletes_its_messages_from_the_file_and_the_last_one_takes_the_file() {
-    let dir = TestDir::new("chat-565-removed");
+/// The file of an earlier run holds a message of account `a` ("of account a") and one of account `b` ("of account b").
+fn two_accounts_written(tag: &str) -> (TestDir, Probe) {
+    let dir = TestDir::new(tag);
     let (mut st, _probe) = start(&dir);
     let other = Probe { file: dir.path().join(FILE_NAME), given: Arc::default(), updates: Arc::default() };
     st.attach(entry("b"), Ok(Box::new(other.clone())));
     other.push(ChatUpdate::Rooms(vec![the_room("!a", Encryption::Encrypted)]));
     st.poll();
     send(&mut st, "!a", "of account a");
-    st.composer.draft(&crate::chat::ChatRef { account: entry("b").id, room: "!a".into() }).text = "of account b".into();
-    assert!(st.send_message(&crate::chat::ChatRef { account: entry("b").id, room: "!a".into() }));
+    let b = crate::chat::ChatRef { account: entry("b").id, room: "!a".into() };
+    st.composer.draft(&b).text = "of account b".into();
+    assert!(st.send_message(&b));
     end(&mut st);
     st.finish_undelivered();
+    (dir, other)
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_the_persons_act_deletes_the_messages_of_the_account_and_removing_the_last_one_takes_the_file() {
+    let (dir, other) = two_accounts_written("chat-565-removed");
     let (mut again, _) = restart(&dir);
     again.attach(entry("b"), Ok(Box::new(other.clone())));
     again.poll();
-    // a is removed: only b's message stays in the file
-    again.sync_accounts(&[entry("b")]);
-    let b = crate::chat::ChatRef { account: entry("b").id, room: "!a".into() };
-    assert_eq!(again.composer.text(&b), "of account b");
+    // a signed out, or removed, or forgotten: only b's message stays in the file
+    again.account_removed(&entry("a").id, false);
     let bytes = file_bytes(&dir).unwrap();
     assert!(has(&bytes, "of account b") && !has(&bytes, "of account a"), "the bytes of the file: only b's message is left");
+    assert!(again.messages.is_empty(), "nothing is said when it worked: {:?}", again.messages);
     // the last account goes (the chat data is cleared): no file
-    again.sync_accounts(&[]);
+    again.account_removed(&entry("b").id, true);
     assert!(file_bytes(&dir).is_none());
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_replaced_list_of_accounts_an_empty_one_and_a_session_ended_by_the_server_delete_nothing() {
+    let (dir, other) = two_accounts_written("chat-565-replaced");
+    let (mut again, _) = restart(&dir);
+    again.attach(entry("b"), Ok(Box::new(other.clone())));
+    again.poll();
+    // the settings file was replaced: a is not in the list, then no account is
+    again.sync_accounts(&[entry("b")]);
+    let bytes = file_bytes(&dir).unwrap();
+    assert!(has(&bytes, "of account a") && has(&bytes, "of account b"), "nothing was deleted");
+    again.sync_accounts(&[]);
+    again.poll();
+    again.finish_undelivered();
+    let bytes = file_bytes(&dir).unwrap();
+    assert!(has(&bytes, "of account a") && has(&bytes, "of account b"), "an empty list deletes nothing, and the end writes both again");
+    // the accounts are back: the messages go to their boxes, with the notice
+    again.sync_accounts(&[entry("a"), entry("b")]);
+    again.poll();
+    assert_eq!(again.composer.text(&chat_of("!a")), "of account a");
+    assert!(said(&again, "did not leave before Shale closed"), "{:?}", again.messages);
+    // a session that the server ended is no act of the person: it makes no change of the list at all
+    let mut signin = crate::chat::signin_ui::SignInState::default();
+    let out = signin.handle(crate::chat::backend::AccountEvent::SessionEnded { account: entry("a").id, message: "ended".into() });
+    assert!(out.is_empty(), "{out:?}");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_removal_before_the_first_poll_keeps_the_other_accounts_and_does_not_bring_the_removed_one_back() {
+    let (dir, other) = two_accounts_written("chat-565-early");
+    let mut st = ChatState::new().with_undelivered(Undelivered::new(dir.path().join(FILE_NAME)));
+    let probe = Probe { file: dir.path().join(FILE_NAME), given: Arc::default(), updates: Arc::default() };
+    st.attach(entry("a"), Ok(Box::new(probe)));
+    st.attach(entry("b"), Ok(Box::new(other)));
+    // (the file was read; the first poll has not run)
+    st.account_removed(&entry("a").id, false);
+    let bytes = file_bytes(&dir).unwrap();
+    assert!(has(&bytes, "of account b") && !has(&bytes, "of account a"));
+    let (again, _) = restart(&dir);
+    assert_eq!(again.composer.text(&chat_of("!a")), "", "the removed account's message did not come back");
+}
+
+// spec: CHAT-565
+#[test]
+fn chat_565_a_file_that_stays_after_a_sign_out_is_said_in_the_window_with_its_path() {
+    let path_part = |dir: &TestDir| dir.path().join(FILE_NAME).display().to_string();
+    // a file of a newer Shale is left as it is
+    let dir = TestDir::new("chat-565-say-newer");
+    let newer = br#"{"version":99,"entries":[{"account":"matrix:@a:x","room":"!a","text":"from the future"}]}"#;
+    crate::fsutil::write_atomic(&dir.path().join(FILE_NAME), newer).unwrap();
+    let (mut st, _p) = restart(&dir);
+    st.messages.clear();
+    st.account_removed(&entry("a").id, false);
+    assert!(said(&st, &path_part(&dir)) && said(&st, "still in the file"), "{:?}", st.messages);
+    assert_eq!(file_bytes(&dir).unwrap(), newer);
+    // a file that cannot be removed (a folder is in its place)
+    let dir = TestDir::new("chat-565-say-folder");
+    std::fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
+    let (mut st, _p) = restart(&dir);
+    st.messages.clear();
+    st.account_removed(&entry("a").id, true);
+    assert!(said(&st, &path_part(&dir)) && said(&st, "could not be removed"), "{:?}", st.messages);
+}
+
+// spec: CHAT-565, SEC-102
+#[test]
+fn chat_565_clearing_the_chat_data_removes_the_copies_that_were_set_aside_and_nothing_else() {
+    let dir = TestDir::new("chat-565-copies");
+    crate::fsutil::write_atomic(&dir.path().join(FILE_NAME), b"{ not json").unwrap();
+    let (mut st, _p) = restart(&dir);
+    let copy = files_in(&dir).into_iter().find(|f| f.starts_with(&format!("{FILE_NAME}.broken-"))).expect("the copy that was set aside");
+    for neighbour in [format!("{FILE_NAME}.broken-notes.txt"), format!("{FILE_NAME}.bak"), "chat-undelivered.json.broken-".to_string(), format!("x{FILE_NAME}.broken-2026-01-01-000000")] {
+        crate::fsutil::write_atomic(&dir.path().join(&neighbour), b"mine").unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path().join(format!("{FILE_NAME}.bak")), dir.path().join(format!("{FILE_NAME}.broken-2026-01-01-000000"))).unwrap();
+    // one of several accounts goes: the copy stays and the window names it
+    st.messages.clear();
+    st.account_removed(&entry("zz").id, false);
+    assert!(said(&st, &copy), "{:?}", st.messages);
+    assert!(files_in(&dir).contains(&copy));
+    // the chat data is cleared: the copy goes, the neighbours with similar names and a link stay
+    st.account_removed(&entry("a").id, true);
+    let left = files_in(&dir);
+    assert!(!left.contains(&copy), "{left:?}");
+    for kept in [format!("{FILE_NAME}.broken-notes.txt"), format!("{FILE_NAME}.bak"), "chat-undelivered.json.broken-".to_string(), format!("x{FILE_NAME}.broken-2026-01-01-000000")] {
+        assert!(left.contains(&kept), "{kept} stays: {left:?}");
+    }
+    #[cfg(unix)]
+    assert!(left.contains(&format!("{FILE_NAME}.broken-2026-01-01-000000")), "a link is not followed or removed");
 }
 
 // spec: CHAT-565, USE-031

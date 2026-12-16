@@ -224,7 +224,7 @@ that you know who can read it.
   **The file is not encrypted.** A message that could not be delivered lies readable on this computer until it is
   delivered or you delete it, also one for an encrypted room, and whoever can read your files or your backups can read it.
   Only your own account can open the file by the system's rules, and it is deleted as soon as no message is left in it.
-  Signing out or removing the account deletes that account's messages from it. If the file is damaged you are told and it
+  Removing an account, signing out of it or forgetting it deletes that account's messages from it; removing the last account deletes the file. A settings file that is replaced, or an empty list of accounts, deletes nothing: the messages wait until the account is back. A damaged file that was set aside (its name has `.broken-` and a date) also holds readable messages: it is removed only when you remove the last account, and Shale names it when you sign out of one of several. If the file is damaged you are told and it
   is kept aside; a file of a newer Shale is left as it is.
 - **Sending, failing, retrying**: once the hold is over the message shows in the timeline at once, as yours, with
   "Sending…". When the server has it, it is a normal message (no second copy). If the connection is down it says "Waiting for

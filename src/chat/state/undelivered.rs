@@ -88,13 +88,47 @@ impl ChatState {
         }
     }
 
-    /// Take in the file of the last run, put the messages back into their boxes and say so (CHAT-565). Never sends one.
-    pub(super) fn restore_undelivered(&mut self) {
+    /// What the start read goes into the list of restored messages (before anything is changed or written).
+    fn take_loaded_in(&mut self) {
         let (loaded, problem) = self.undelivered.take_loaded();
         if let Some(list) = loaded {
             self.undelivered.restored.extend(list.into_iter().map(|entry| Restored { entry, placed_at: None, told: false }));
         }
         self.messages.extend(problem);
+    }
+
+    /// The person removed an account, or signed out of it, or forgot it locally, and the client did it: its messages are deleted from the file (CHAT-565).
+    /// `last`: no account is left, so the chat data is cleared and the file goes with the copies that were set aside. A file that stays (one of a newer Shale,
+    /// one that cannot be read or written, a damaged copy) is said in the window with its path.
+    pub fn account_removed(&mut self, account: &str, last: bool) {
+        if !self.undelivered.is_kept() {
+            return;
+        }
+        // (what was read at the start and not taken in yet is part of the file: it is taken in first, or the write would drop the others)
+        self.take_loaded_in();
+        let Some(place) = self.undelivered.place().map(|p| p.display().to_string()) else { return };
+        if last {
+            let problems = self.undelivered.clear_all();
+            self.messages.extend(problems);
+            return;
+        }
+        self.undelivered.forget_account(account);
+        if self.undelivered.has_file() {
+            let list = self.undelivered_list(false, false);
+            if let Err(why) = self.undelivered.write(&list) {
+                self.messages.push(format!("The messages of the removed account that could not be sent are still in the file {place} ({why}). Remove the file yourself if you do not want them."));
+            }
+        }
+        let copies = self.undelivered.aside_copies();
+        if !copies.is_empty() {
+            let names: Vec<String> = copies.iter().map(|c| c.display().to_string()).collect();
+            self.messages.push(format!("Damaged copies of the file with chat messages that could not be sent are kept: {}. They can hold messages of this account; remove them yourself if you do not want them.", names.join(", ")));
+        }
+    }
+
+    /// Take in the file of the last run, put the messages back into their boxes and say so (CHAT-565). Never sends one.
+    pub(super) fn restore_undelivered(&mut self) {
+        self.take_loaded_in();
         let clock = self.clock;
         let mut list = std::mem::take(&mut self.undelivered.restored);
         for r in &mut list {

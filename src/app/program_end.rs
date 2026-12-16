@@ -271,8 +271,8 @@ impl ShaleApp {
     }
 
     /// The chat messages that are held (CHAT-509) when the program ends without the question of a close (an error ended the window, a macOS logout, the end of a
-    /// session): the person pressed Send, and the text must not be written to disk in plain (CHAT-502). So the answer is "Send now": the messages are handed to
-    /// the client, which stores them in its send queue. This only hands over and polls once; it does not wait (the client's calls return at once, CHAT-101).
+    /// session): the person pressed Send, so the answer is "Send now": the messages are handed to
+    /// the client, which stores them in its send queue. What it did not confirm in time is kept in the plain owner-only file of CHAT-565 (written first). This only hands over and polls once; it does not wait (the client's calls return at once, CHAT-101).
     /// After a normal close nothing is held and nothing happens.
     fn hand_over_chat(&mut self) {
         if self.chat.all_handed_over() {

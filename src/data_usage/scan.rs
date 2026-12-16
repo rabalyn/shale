@@ -340,7 +340,7 @@ fn folder_line(label: &str, dir: &Path, mine: impl Fn(&Path) -> bool) -> Line {
     Line { label: label.to_string(), path: Some(dir.to_path_buf()), files: n, bytes, problem }
 }
 
-/// The label of the line of the encrypted file of chat messages that could not leave (CHAT-565).
+/// The label of the line of the plain file of chat messages that could not leave (CHAT-565).
 pub const CHAT_HELD_LABEL: &str = "Chat messages that could not be sent";
 
 /// The line of that file: one file, or none.

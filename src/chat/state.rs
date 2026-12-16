@@ -342,16 +342,13 @@ impl ChatState {
             self.composer.forget_account(&gone.entry.id);
             self.receipts.forget_account(&gone.entry.id);
             self.files.forget_account(&gone.entry.id);
-            self.undelivered.forget_account(&gone.entry.id);
+            // (not deleted: only the person's own act does that, `account_removed`; a replaced list of accounts is none)
+            self.undelivered.account_gone(&gone.entry.id);
             // a sign-out or the removal of an account discards its held messages, and says so (CHAT-509)
             let n = self.hold.discard_account(&gone.entry.id);
             if n > 0 {
                 self.messages.push(format!("{n} held {} for {} {} discarded.", if n == 1 { "message" } else { "messages" }, gone.entry.user_id, if n == 1 { "was" } else { "were" }));
             }
-        }
-        // the last account is gone: the chat data is cleared, and the file of messages that could not leave goes with it (CHAT-565)
-        if entries.is_empty() && !self.accounts.is_empty() {
-            self.undelivered.clear_all();
         }
         self.accounts.retain(|a| entries.iter().any(|e| e.id == a.entry.id));
         for e in entries {

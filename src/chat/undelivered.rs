@@ -298,7 +298,18 @@ impl Undelivered {
         self.confirmed.retain(|(a, _), _| a != account);
     }
 
-    /// The account was signed out or removed: its messages go (CHAT-565).
+    /// The account is not in the list of accounts any more, **without an act of the person** (the settings file was replaced, an old copy put back, a session that
+    /// the server ended): nothing is deleted. What it has not confirmed stays, out of the count, and what came back at the start waits unplaced, until the
+    /// account is there again (then it goes to its box, with the notice).
+    pub fn account_gone(&mut self, account: &str) {
+        self.source_replaced(account);
+        for r in self.restored.iter_mut().filter(|r| r.entry.account == account) {
+            r.placed_at = None;
+            r.told = false;
+        }
+    }
+
+    /// The person removed, signed out or forgot the account: its messages go (CHAT-565).
     pub fn forget_account(&mut self, account: &str) {
         self.sent.retain(|e| e.account != account);
         self.restored.retain(|r| r.entry.account != account);
@@ -306,21 +317,51 @@ impl Undelivered {
         self.dirty = true;
     }
 
-    /// The chat data is cleared (the last account was removed): the file goes, also one that is not written over otherwise.
-    pub fn clear_all(&mut self) {
-        let Some(place) = self.place.clone() else { return };
+    /// The copies of the file that were set aside because they were damaged (`<name>.broken-<date>`, exactly the names `fsutil::broken_name` makes, in the folder of
+    /// the file; nothing else and no link): they hold readable messages too.
+    pub fn aside_copies(&self) -> Vec<PathBuf> {
+        let Some(place) = &self.place else { return vec![] };
+        let (Some(dir), Some(name)) = (place.parent(), place.file_name().map(|n| n.to_string_lossy().into_owned())) else { return vec![] };
+        let prefix = format!("{name}.broken-");
+        let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+        let mut copies: Vec<PathBuf> = rd
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().strip_prefix(&prefix).is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '-')))
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| e.path())
+            .collect();
+        copies.sort();
+        copies
+    }
+
+    /// The chat data is cleared (the person removed the last account): the file goes, also one that is not written over otherwise, and the copies that were set aside.
+    /// What could not be removed, in words with its path.
+    pub fn clear_all(&mut self) -> Vec<String> {
+        let Some(place) = self.place.clone() else { return vec![] };
         self.sent.clear();
         self.restored.clear();
         self.confirmed.clear();
         self.dirty = false;
         self.ending = false;
+        let mut problems = vec![];
         match crate::kept_file::remove_file(&place) {
             Ok(()) => {
                 self.file_on_disk = false;
                 self.writable = true;
             }
-            Err(why) => eprintln!("shale: the file of chat messages could not be removed: {why}"),
+            Err(why) => problems.push(format!("The file {} with chat messages that could not be sent could not be removed ({why}). Remove it yourself if you do not want it.", place.display())),
         }
+        for copy in self.aside_copies() {
+            if let Err(why) = crate::kept_file::remove_file(&copy) {
+                problems.push(format!("The damaged copy {} of that file could not be removed ({why}).", copy.display()));
+            }
+        }
+        problems
+    }
+
+    /// The path of the file.
+    pub fn place(&self) -> Option<&Path> {
+        self.place.as_deref()
     }
 
     /// Does a file have to be looked after at the end (it is there, or the end wrote it)?
