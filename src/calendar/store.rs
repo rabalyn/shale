@@ -126,21 +126,32 @@ fn local_read(file: &std::path::Path) -> Result<Vec<Event>, String> {
     }
 }
 
-/// [`local_read`] for a read that is followed by a write: a file with more events than Shale reads (SEC-059) is an error, so the next
-/// save never drops the events above the limit (CAL-053).
-fn local_read_all(file: &std::path::Path) -> Result<Vec<Event>, String> {
-    match ics::read_file(file) {
-        Ok(text) => {
-            let events = ics::parse_ics(&text);
-            let in_file = text.lines().filter(|l| l.trim().eq_ignore_ascii_case("BEGIN:VEVENT")).count();
-            if events.len() >= ics::MAX_ICS_EVENTS && in_file > events.len() {
-                return Err(format!("{} holds more events than Shale reads ({}), so it is not changed", file.display(), ics::MAX_ICS_EVENTS));
-            }
-            Ok(events)
-        }
-        Err(_) if !file.exists() => Ok(vec![]),
-        Err(e) => Err(format!("could not read {}: {e}", file.display())),
+/// A local calendar file as one read saw it: its bytes (`None`: there is no file), the events, and the other lines it holds (tasks, properties of another program, CAL-012).
+struct FileRead {
+    bytes: Option<Vec<u8>>,
+    events: Vec<Event>,
+    other: Vec<String>,
+}
+
+/// [`local_read`] for a read that is followed by a write, in one read for the events and the other lines (#1433): a file over the cap (SEC-059) is refused before it is read, and a file with more events than Shale reads is an error, so the next
+/// save never drops the events above the limit (CAL-053). A file that cannot be read, or is no text, is an error and is not written over; no file is an empty calendar.
+fn local_read_all(file: &std::path::Path) -> Result<FileRead, String> {
+    let bytes = match crate::limits::read_capped(file, crate::limits::MAX_ICS_FILE_BYTES as u64) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("could not read {}: {e}", file.display())),
+    };
+    let text = match &bytes {
+        Some(b) => String::from_utf8(b.clone()).map_err(|_| format!("could not read {}: it is not valid UTF-8 text", file.display()))?,
+        None => String::new(),
+    };
+    let events = ics::parse_ics(&text);
+    let in_file = text.lines().filter(|l| l.trim().eq_ignore_ascii_case("BEGIN:VEVENT")).count();
+    if events.len() >= ics::MAX_ICS_EVENTS && in_file > events.len() {
+        return Err(format!("{} holds more events than Shale reads ({}), so it is not changed", file.display(), ics::MAX_ICS_EVENTS));
     }
+    let other = ics::parse_calendar(&text).other;
+    Ok(FileRead { bytes, events, other })
 }
 
 /// The one lock of a calendar file (CAL-053): a change reads the file, changes the events and writes it back, and each one runs on a thread of its own, so two
@@ -166,18 +177,25 @@ fn in_vault(file: &std::path::Path, vault: Option<&std::path::Path>) -> bool {
 
 /// Change the events of a local calendar file under its locks (CAL-053): the vault's tree lock when the file is in the vault, then the file's own. `change` gets the events
 /// as the file holds them now and says what to write (None: nothing). The file is read again under the lock, so a change that another program or a sync made since the
-/// window loaded it is seen by `change`, which refuses or keeps a copy.
-fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: Option<&crate::git::TreeLock>, name: &str, change: impl FnOnce(Vec<Event>) -> Result<Option<Vec<Event>>, String>) -> Result<(), String> {
+/// window loaded it is seen by `change`, which refuses or keeps a copy. The file is read **once** and replaced only if it still holds the bytes that were read (#1433): when
+/// another program saved it meanwhile its version stays, it is read again and `change` runs again on the new events (so `change` may run more than once and must refuse by
+/// itself an event that is not what was loaded), at most `NOTE_TRIES` times in all; then it is an error and nothing was written. A file that was there at the read and is gone
+/// at the replace is an error and is not made again; one that was not there is made (CAL-021).
+fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: Option<&crate::git::TreeLock>, name: &str, mut change: impl FnMut(Vec<Event>) -> Result<Option<Vec<Event>>, String>) -> Result<(), String> {
     let _tree = match tree.filter(|_| in_vault(file, vault)) {
         Some(t) => Some(t.hold_for(Duration::from_secs(30)).ok_or("the sync is still changing files in the vault; try again in a moment")?),
         None => None,
     };
     let lock = file_lock(file);
     let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
-    match change(local_read_all(file)?)? {
-        Some(events) => local_write(file, vault, name, &events),
-        None => Ok(()),
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let FileRead { bytes, events, other } = local_read_all(file)?;
+        let Some(events) = change(events)? else { return Ok(()) };
+        if local_write(file, vault, name, &events, bytes.as_deref(), &other)? {
+            return Ok(());
+        }
     }
+    Err(format!("{} was changed by another program again and again; nothing was written, try again", file.display()))
 }
 
 /// What a person is told when an event in a local calendar file is not the one that was loaded (CAL-053).
@@ -196,18 +214,32 @@ fn link_base(file: &std::path::Path, vault: Option<&std::path::Path>) -> PathBuf
     root.unwrap_or(dir)
 }
 
-fn local_write(file: &std::path::Path, vault: Option<&std::path::Path>, name: &str, events: &[Event]) -> Result<(), String> {
+/// Write `events` (and `other`, the lines of the file that are no events, CAL-012, back as they are) into the calendar file, which was read as `read` (`None`: there was no
+/// file): the file is replaced only if it still holds those bytes (`vault::write_file_bytes`, #1433). False: another program saved it meanwhile, its version stays and
+/// nothing was written. A file that was there and is gone is an error (not made again).
+fn local_write(file: &std::path::Path, vault: Option<&std::path::Path>, name: &str, events: &[Event], read: Option<&[u8]>, other: &[String]) -> Result<bool, String> {
     // a link at the file itself or in a folder of it below the base is refused, never written through (SEC-056)
     let root = link_base(file, vault);
     crate::fsutil::ensure_no_links(&root, file).map_err(|e| format!("could not save {}: {e}", file.display()))?;
     std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(""))).map_err(|e| e.to_string())?;
-    // what else the file holds (tasks, properties of another program) is written back as it is (CAL-012)
-    let other = match ics::read_file(file) {
-        Ok(t) => ics::parse_calendar(&t).other,
-        Err(_) if !file.exists() => vec![],
-        Err(e) => return Err(format!("could not read {}: {e}", file.display())),
-    };
-    crate::fsutil::write_atomic_in(&root, file, ics::to_ics_with(name, events, &other).as_bytes()).map_err(|e| format!("could not save {}: {e}", file.display()))
+    let rel = file.strip_prefix(&root).map_err(|_| format!("could not save {}: it is not below its folder", file.display()))?;
+    match crate::vault::write_file_bytes(&root, rel, read, ics::to_ics_with(name, events, other).as_bytes()) {
+        Ok(crate::vault::BytesWrite::Written) => Ok(true),
+        Ok(crate::vault::BytesWrite::Changed { copy }) => {
+            if let Some(copy) = copy {
+                tracing::warn!("the calendar file was changed by two programs at once; a version of one is kept as {}", root.join(copy).display());
+            }
+            Ok(false)
+        }
+        Err(e) if read.is_some() && e.kind() == std::io::ErrorKind::NotFound => Err(format!("the calendar file {} was deleted meanwhile; nothing was written. Refresh the calendar", file.display())),
+        Err(e) => Err(format!("could not save {}: {e}", file.display())),
+    }
+}
+
+/// [`local_update`] that writes these events, for the tests that need a calendar file in a state.
+#[cfg(test)]
+fn local_save(file: &std::path::Path, vault: Option<&std::path::Path>, name: &str, events: &[Event]) -> Result<(), String> {
+    local_update(file, vault, None, name, |_| Ok(Some(events.to_vec())))
 }
 
 /// Write an event into a calendar. `parts`: the event first, then the other parts of the same
@@ -900,7 +932,7 @@ impl CalendarStore {
             if reschedule::content(&now) != loaded {
                 return Err(CHANGED_IN_FILE.to_string());
             }
-            now.extend(sample);
+            now.extend(sample.iter().cloned());
             Ok(Some(now))
         })?;
         self.reload_local();
@@ -1245,7 +1277,7 @@ pub(crate) mod tests {
         let file = dir.join("big.ics");
         std::fs::File::create(&file).unwrap().set_len(crate::limits::MAX_ICS_FILE_BYTES as u64 + 1).unwrap();
         assert!(local_read(&file).unwrap_err().contains("could not read"));
-        assert!(local_write(&file, None, "x", &[]).is_err(), "what cannot be read is not written over");
+        assert!(local_save(&file, None, "x", &[]).is_err(), "what cannot be read is not written over");
         assert_eq!(std::fs::metadata(&file).unwrap().len(), crate::limits::MAX_ICS_FILE_BYTES as u64 + 1);
     }
 
@@ -1256,13 +1288,13 @@ pub(crate) mod tests {
         let dir = tmp("sec056");
         let outside = tmp("sec056-outside");
         let plain = dir.join("plain.ics");
-        local_write(&plain, None, "Home", &[]).unwrap();
-        local_write(&plain, None, "Home", &[]).unwrap();
+        local_save(&plain, None, "Home", &[]).unwrap();
+        local_save(&plain, None, "Home", &[]).unwrap();
         assert!(std::fs::read_to_string(&plain).unwrap().contains("BEGIN:VCALENDAR"));
         std::fs::write(outside.join("target.ics"), "outside").unwrap();
         let linked = dir.join("linked.ics");
         std::os::unix::fs::symlink(outside.join("target.ics"), &linked).unwrap();
-        let err = local_write(&linked, None, "Home", &[]).unwrap_err();
+        let err = local_save(&linked, None, "Home", &[]).unwrap_err();
         assert!(err.contains("could not save"), "{err}");
         assert_eq!(std::fs::read_to_string(outside.join("target.ics")).unwrap(), "outside", "the target of the link is untouched");
     }
@@ -1275,21 +1307,21 @@ pub(crate) mod tests {
         let data = tmp("sec056-data");
         // a folder of the vault that is a link to a folder outside it
         std::os::unix::fs::symlink(&*outside, vault.join("Calendars")).unwrap();
-        let err = local_write(&vault.join("Calendars").join("a.ics"), Some(&vault), "Home", &[]).unwrap_err();
+        let err = local_save(&vault.join("Calendars").join("a.ics"), Some(&vault), "Home", &[]).unwrap_err();
         assert!(err.contains("could not save"), "{err}");
         assert_eq!(std::fs::read_dir(&*outside).unwrap().count(), 0, "nothing was written behind the link");
         // a normal folder of the vault saves, also a folder that is new
         let plain = vault.join("Plain").join("sub").join("a.ics");
-        local_write(&plain, Some(&vault), "Home", &[]).unwrap();
+        local_save(&plain, Some(&vault), "Home", &[]).unwrap();
         assert!(std::fs::read_to_string(&plain).unwrap().contains("BEGIN:VCALENDAR"));
         // a calendar outside the vault: the folder is the base, a link at the file itself is still refused
         let apart = data.join("a.ics");
-        local_write(&apart, Some(&vault), "Home", &[]).unwrap();
+        local_save(&apart, Some(&vault), "Home", &[]).unwrap();
         assert!(apart.exists());
         std::fs::write(outside.join("t.ics"), "outside").unwrap();
         let linked = data.join("l.ics");
         std::os::unix::fs::symlink(outside.join("t.ics"), &linked).unwrap();
-        assert!(local_write(&linked, Some(&vault), "Home", &[]).is_err());
+        assert!(local_save(&linked, Some(&vault), "Home", &[]).is_err());
         assert_eq!(std::fs::read_to_string(outside.join("t.ics")).unwrap(), "outside");
     }
 
@@ -1414,5 +1446,95 @@ pub(crate) mod tests {
         store.reload_local();
         assert!(store.fill_sample(&src.id).unwrap() > 10);
         assert!(std::fs::read_to_string(&file).unwrap().contains("SUMMARY:Theirs"));
+    }
+    // ----- another program saves the calendar file between the read and the replace (DATA-032, CAL-053, #1433) -----
+
+    /// The text of a calendar file with these events.
+    fn calendar_text(uids: &[&str]) -> String {
+        ics::to_ics("Home", &uids.iter().map(|u| timed(u, 20_000, 9, 0, 30, &format!("Event {u}"))).collect::<Vec<_>>())
+    }
+
+    fn uids_in(file: &std::path::Path) -> Vec<String> {
+        local_read(file).unwrap().into_iter().map(|e| e.uid).collect()
+    }
+
+    // spec: DATA-032, CAL-053
+    #[test]
+    fn data_032_a_calendar_file_that_another_program_saves_meanwhile_keeps_its_events_and_the_change_runs_on_them() {
+        use crate::vault::race_tests::{hidden_in, their_moments};
+        for plain in [false, true] {
+            let dir = tmp(&format!("d32-cal-{plain}"));
+            let file = dir.join("home.ics");
+            if !plain && !shale_fsio::exchange_supported(&dir) {
+                continue;
+            }
+            std::fs::write(&file, calendar_text(&["a"])).unwrap();
+            // the break: in `local_write` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_in(&root, file, ...)` (answer `Ok(true)`, the unchecked write): "t" is gone and `runs` is 1
+            let armed = their_moments(&file, &[Some(calendar_text(&["a", "t"]).into_bytes())], plain, 0);
+            let mut runs = 0;
+            local_update(&file, None, None, "Home", |mut evs| {
+                runs += 1;
+                evs.push(timed("b", 20_000, 11, 0, 30, "Event b"));
+                Ok(Some(evs))
+            })
+            .unwrap();
+            drop(armed);
+            assert_eq!(runs, 2, "the change runs again on the new events");
+            assert_eq!(uids_in(&file), ["a", "t", "b"], "plain {plain}");
+            assert!(hidden_in(&dir).is_empty());
+        }
+    }
+
+    // spec: DATA-032, CAL-053
+    #[test]
+    fn data_032_a_change_that_refuses_the_new_version_writes_nothing_and_a_file_saved_at_every_try_is_an_error() {
+        use crate::vault::race_tests::{their_moments, Theirs};
+        let dir = tmp("d32-cal-refuse");
+        let file = dir.join("home.ics");
+        if !shale_fsio::exchange_supported(&dir) {
+            return;
+        }
+        std::fs::write(&file, calendar_text(&["a"])).unwrap();
+        // the event is not what was loaded any more: the second run refuses, as the backends do
+        let armed = their_moments(&file, &[Some(calendar_text(&["a", "t"]).into_bytes())], false, 0);
+        let err = local_update(&file, None, None, "Home", |evs| if evs.iter().any(|e| e.uid == "t") { Err(CHANGED_IN_FILE.to_string()) } else { Ok(Some(evs)) }).unwrap_err();
+        drop(armed);
+        assert_eq!(err, CHANGED_IN_FILE);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), calendar_text(&["a", "t"]), "their version is whole");
+        // saved at every try
+        let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| Some(calendar_text(&["a", &format!("s{i}")]).into_bytes())).collect();
+        // the break: in `local_update` read `for _ in 0..1`, or end the function with `Ok(())` after the loop
+        let armed = their_moments(&file, &theirs, false, 0);
+        let mut runs = 0;
+        let err = local_update(&file, None, None, "Home", |evs| {
+            runs += 1;
+            Ok(Some(evs))
+        })
+        .unwrap_err();
+        drop(armed);
+        assert!(err.contains("again and again") && err.contains("nothing was written"), "{err}");
+        assert_eq!(runs, crate::vault::NOTE_TRIES);
+        assert_eq!(uids_in(&file), ["a".to_string(), format!("s{}", crate::vault::NOTE_TRIES - 1)]);
+    }
+
+    // spec: DATA-032, CAL-021, CAL-053
+    #[test]
+    fn data_032_a_calendar_file_that_is_deleted_between_the_read_and_the_replace_is_not_made_again() {
+        use crate::vault::race_tests::their_moments;
+        let dir = tmp("d32-cal-gone");
+        let file = dir.join("home.ics");
+        if !shale_fsio::exchange_supported(&dir) {
+            return;
+        }
+        std::fs::write(&file, calendar_text(&["a"])).unwrap();
+        // the break: in `local_write` answer the `NotFound` of the replace with `Ok(false)` (the next try reads no file and makes it)
+        let armed = their_moments(&file, &[None], false, 0);
+        let err = local_update(&file, None, None, "Home", |evs| Ok(Some(evs))).unwrap_err();
+        drop(armed);
+        assert!(err.contains("deleted meanwhile"), "{err}");
+        assert!(!file.exists());
+        // not there at the read: a save makes it (CAL-021)
+        local_update(&file, None, None, "Home", |evs| Ok(Some(evs))).unwrap();
+        assert!(file.exists());
     }
 }
