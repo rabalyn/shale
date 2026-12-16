@@ -155,7 +155,8 @@ a number of hours (0: not regularly), then the fields the add-on asks for. A fie
   you add makes this computer the one (the name is kept in `.shale/addon-sync.json` in the vault, which travels with it); on another
   computer the line under the accounts says so and **Sync on this computer** takes over. On that computer an account syncs when Shale
   starts and every so many hours, as you set.
-- **Remove** takes the account out, clears its secrets from the keyring and tells the add-on to forget what it kept for it. The notes it wrote
+- **Remove** takes the account out, tells the add-on to forget what it kept for it and clears its secrets from the keyring as soon as the settings file is saved without the account (not before: if the
+  save fails, or a change of another program brings the account back, its secrets stay). The notes it wrote
   stay in your vault.
 
 The accounts are in the settings file as `[[addons.<id>.accounts]]`, which Shale keeps as it is for an add-on that is not installed.
@@ -184,7 +185,7 @@ An add-on that runs as a program of its own may print messages about what goes w
 
 # Logins
 
-Settings → Add-ons ends with the section **Logins**. A login is a name, the address of a server and a user name, with its password in the system keyring. An add-on that connects to a server (CalDAV, later CardDAV) can ask for a login in its account: the account form then shows a **choice of your logins** with **New login** and **Edit**. Two add-ons that use the same login do not learn of each other, and neither is ever told the password: Shale adds it to their requests itself. A login that an account uses cannot be removed; the message names the accounts.
+Settings → Add-ons ends with the section **Logins**. A login is a name, the address of a server and a user name, with its password in the system keyring. An add-on that connects to a server (CalDAV, later CardDAV) can ask for a login in its account: the account form then shows a **choice of your logins** with **New login** and **Edit**. Two add-ons that use the same login do not learn of each other, and neither is ever told the password: Shale adds it to their requests itself. A login that an account uses cannot be removed; the message names the accounts. A login that is removed loses its password from the keyring when the settings file is saved without it.
 
 ## Your own text in a note an add-on keeps up to date
 

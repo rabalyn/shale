@@ -222,6 +222,8 @@ pub enum RightPanel {
     FocusTimer,
 }
 
+#[cfg(test)]
+mod account_secrets_tests;
 mod addon_links;
 mod addons;
 mod addons_move;
@@ -1003,6 +1005,9 @@ pub struct ShaleApp {
     frames: u32,
     /// the last failure to save the global settings (shown once)
     cfg_error: Option<String>,
+    /// The keyring entries of accounts that were removed and go when the settings file holds the settings without them (CFG-096, #1547). Not a global list: one window's save never
+    /// settles another's notes (tests run many windows in one process).
+    pub(crate) leaving: crate::secrets::leaving::Leaving,
     /// The settings file in its tab (CFG-011)
     pub sf: crate::settings_file::SettingsFile,
     /// The fonts of the areas of the window and the installed fonts (CFG-030).
@@ -1506,6 +1511,7 @@ impl ShaleApp {
             frames: 0,
             title_applied: "Shale".into(),
             cfg_error: None,
+            leaving: Default::default(),
             sf: crate::settings_file::SettingsFile::new(),
             fonts: crate::fonts::FontState::new(),
             themes: crate::themes::ThemeState::new(persist),
@@ -5551,6 +5557,9 @@ pub(crate) mod tests {
     fn signing_in_again_replaces_only_the_secret_of_the_account() {
         use crate::social::accounts_ui::DialogAction;
         let (mut app, _d) = test_app("social-resign");
+        // a secret of a removed account goes after a save that holds the list without it in the settings file (CFG-096, #1547): this window keeps a settings file of its own
+        let _settings = crate::config::testing::TestConfig::new("social-resign");
+        app.config_kept = true;
         let other = crate::social::SocialAccountEntry { account: crate::social::Account::new(crate::social::Network::Bluesky, "https://bsky.soc043.test", "bob.test", "Bob"), secret: Default::default() };
         let mut entry = crate::social::SocialAccountEntry::new(crate::social::demo::account().account, &crate::secret::Secret::new("old-token"));
         entry.account.server = "https://demo.soc043.test".into();
@@ -5572,7 +5581,8 @@ pub(crate) mod tests {
         let late = crate::social::SocialAccountEntry::new(entry.account.clone(), &crate::secret::Secret::new("late-token"));
         app.social_dialog_action(DialogAction::Updated(late));
         assert!(app.cfg.social_accounts.iter().all(|e| e.account.id != entry.account.id), "not added again");
-        assert_eq!(crate::secrets::social_lookup(&entry.account.server, &entry.account.handle), None);
+        // (the deletion is a job: the removal's own note ran or not, and a secret stored after it is not its to delete, but the note of the late sign-in is made after the store)
+        crate::ui_test_support::poll_until("the late secret is deleted", || crate::secrets::social_lookup(&entry.account.server, &entry.account.handle).is_none());
         crate::secrets::social_clear(&other.account.server, &other.account.handle);
     }
 

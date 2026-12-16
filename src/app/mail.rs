@@ -194,6 +194,8 @@ impl ShaleApp {
     fn forget_removed(&mut self, removed: Vec<String>, moved: &[(String, String)], left: &[(String, crate::mail::ui::Unsent)]) {
         for id in removed {
             self.mail.forget_account(&id);
+            // its password, refresh token and client secret go when the settings file holds the list without it, not before (CFG-096, #1547)
+            self.leaving.note_mail(&id);
             if let Some((_, new)) = moved.iter().find(|(old, _)| *old == id) {
                 let a = self.cfg.mail_accounts.iter().find(|a| &a.id == new);
                 let label = a.map(|a| if a.name.is_empty() { a.host.clone() } else { a.name.clone() }).unwrap_or_default();

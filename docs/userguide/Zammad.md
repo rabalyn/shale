@@ -69,7 +69,7 @@ keyring (never to a file: without a keyring Shale tells you so and does not save
   needs the token). The others show "Synced on *name*, last at *time*" and never contact Zammad; the notes
   reach them by git sync or the shared folder like any note.
 - Nothing is **deleted** unless you switch the optional retention on (Settings → Data → How long caches are kept, the Zammad row, or the row in Data usage): then tickets not updated for N months are moved to the vault's trash or anonymized, only after you said yes there. A file of the ticket that another note, a mail or a person's page also links to is **not** trashed: it moves to `addons/shared/` (named by its hash, with every link to it rewritten and its display text kept), and anonymizing removes only the ticket's own link and the file's name, and tickets older than that are not fetched again. Otherwise nothing is deleted: a ticket that is gone in Zammad, a query you pause or remove and an account you
-  remove leave the notes as they are. Removing an account takes its token out of the keyring and its sync
+  remove leave the notes as they are. Removing an account takes its token out of the keyring (when the settings are saved without the account) and its sync
   state off this computer, and says so.
 - The result of the last run (new, changed, unchanged, files, what the token could not read, errors) is under
   the account. A failed run is also told once in a message.
