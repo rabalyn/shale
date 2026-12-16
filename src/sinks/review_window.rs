@@ -462,12 +462,13 @@ impl Window {
     }
 
     /// The notes of the push whose copy is not the one the review was made from (XWIKI-184): `now` are the hashes of the plan built just before the write.
-    /// Compared are exactly the keys that are sent (`sent`, [`Go::sent`]): one that is missing now, or has another hash, counts as moved; one the review had no copy of and
-    /// the plan has none of is the same. **A note that is not sent itself but changed a page that is sent is not caught here: the add-on compares the text it would write with
+    /// Compared are the keys that are sent (`sent`, [`Go::sent`]) **and that the review was asked about** (a review is asked about at most [`MAX_REVIEW_PAGES`] notes; the
+    /// ones beyond go as in a plain push, the window said they were not checked, and they have no hash to compare): one of those that is missing now, or has another hash,
+    /// counts as moved; one the review had no copy of and the plan has none of is the same. **A note that is not sent itself but changed a page that is sent is not caught here: the add-on compares the text it would write with
     /// the hash that was confirmed (`new_sha256`, EXT-321) and writes nothing when it differs.**
     pub fn moved(&self, sent: &[String], now: &BTreeMap<String, String>) -> Vec<String> {
         let Some(a) = &self.answer else { return Vec::new() };
-        sent.iter().filter(|k| a.hashes.get(*k) != now.get(*k)).cloned().collect()
+        sent.iter().filter(|k| a.keys.contains(*k) && a.hashes.get(*k) != now.get(*k)).cloned().collect()
     }
 
     /// Notes or pages changed while the window was open, or a confirmed overwrite the add-on did not write because the page moved (`stale`, EXT-321): their

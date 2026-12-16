@@ -419,3 +419,26 @@ fn xwiki_183_a_tick_is_for_the_page_as_it_was_shown_and_a_review_that_shows_the_
     assert!(w.is_overwrite_ticked("a.md"));
     assert_eq!(w.go(&v).unwrap().overwrite[0].version, "3.2");
 }
+
+// spec: XWIKI-184
+#[test]
+fn xwiki_184_more_than_200_notes_that_go_are_compared_as_far_as_the_review_was_asked_and_the_push_is_not_blocked() {
+    let v = vault();
+    let roots: Vec<String> = (0..=MAX_REVIEW_PAGES).map(|i| format!("n{i}.md")).collect();
+    let mut w = Window::new(Mode::BeforePush, roots.clone(), true, BTreeSet::new());
+    let pages: Vec<ReviewPage> = roots.iter().take(MAX_REVIEW_PAGES).map(|k| page(k, ReviewState::Changed, NEW)).collect();
+    let hashes: Vec<(String, String)> = roots.iter().take(MAX_REVIEW_PAGES).map(|k| (k.clone(), format!("h-{k}"))).collect();
+    let keys = w.want_review(&v).unwrap();
+    assert_eq!(keys.len(), MAX_REVIEW_PAGES);
+    assert!(w.review_arrived(&keys, reviewed(pages), hashes.iter().cloned().collect(), &v));
+    let go = w.go(&v).expect("a push of 201 notes is possible");
+    assert_eq!(go.sent.len(), MAX_REVIEW_PAGES + 1);
+    // the plan has a hash for every note, the 201st too: unchanged, nothing moved
+    let mut now: BTreeMap<String, String> = roots.iter().map(|k| (k.clone(), format!("h-{k}"))).collect();
+    assert!(w.moved(&go.sent, &now).is_empty(), "the note beyond the limit has no hash from the review and is not compared");
+    // one of the first 200 changed, or is gone: moved
+    now.insert("n5.md".into(), "other".into());
+    assert_eq!(w.moved(&go.sent, &now), ["n5.md"]);
+    now.remove("n7.md");
+    assert_eq!(w.moved(&go.sent, &now), ["n5.md", "n7.md"]);
+}
