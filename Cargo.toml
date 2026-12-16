@@ -251,6 +251,10 @@ wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 # the freedesktop notification service (NOTIF-151): Notify and the ActionInvoked signal; the version the window toolkit's accessibility bridge already uses
 zbus = "5"
+# the keyboard libraries that winit loads when it makes the window: Shale looks for them first and says what is missing (BUILD-079); the `x11` feature is the one winit turns on, so the same names are tried
+xkbcommon-dl = { version = "0.4", features = ["x11"] }
+# the logger that keeps the one error the window toolkit logs when it ends the window (BUILD-079); the version the tree already has
+log = "0.4"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # a fake compositor in the tests of the drop glue (DEV-022)
