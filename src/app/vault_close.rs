@@ -117,6 +117,7 @@ impl ShaleApp {
         self.graphs = crate::graph::Graphs::new();
         self.thread = Default::default();
         self.tag_learner = crate::import::tagwords::TagLearner::new();
+        self.person_colours = crate::people::colour::State::new();
         self.bib.reset();
         self.vault_check = Default::default();
         self.vault_lock = None;

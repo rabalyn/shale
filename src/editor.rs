@@ -99,6 +99,8 @@ struct Fmt {
     boxed: bool,
     /// 0 none, 1 existing link, 2 missing link, 3 web link
     link: u8,
+    /// the colour of the person that a link of kind 1 names, none for any other text (PPL-013)
+    person: crate::people::colour::Colour,
     dim: bool,
     tag: bool,
     strike: bool,
@@ -696,6 +698,17 @@ pub fn outline_label(ui: &mut Ui, job: LayoutJob, base: f32, site: Option<Outlin
 /// hidden link target left a visible gap before its alias (#1210); at this size a hundred characters take about half a pixel.
 const HIDDEN_FONT: f32 = 0.01;
 
+/// What the look of the links of the note `rel` depends on besides its text: the notes of the vault, and the colours of the people that
+/// links name (PPL-013). The colours change with the index, and with the setting or a colour that is set, which only move the
+/// generation of the snapshot (EDIT-194: a key typed into prose changes neither).
+fn links_key(vault: &Vault, rel: &Path) -> u64 {
+    let mut h = DefaultHasher::new();
+    vault.index_epoch().hash(&mut h);
+    rel.hash(&mut h);
+    crate::people::colour::generation().hash(&mut h);
+    h.finish()
+}
+
 fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     let area = if f.rendered { &fonts.rendered } else { &fonts.raw };
     let (family, base) = (area.family.clone(), area.size);
@@ -742,14 +755,16 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     if let Some([r, g, b, a]) = f.fg {
         color = Color32::from_rgba_unmultiplied(r, g, b, a);
     }
+    // a link to a person is drawn in the person's colour; the underline below follows `color` (PPL-013)
+    let person = if f.link == 1 { crate::people::colour::look(&f.person).map(|l| l.text) } else { None };
     match f.link {
-        1 | 3 => color = theme::palette().link,
+        1 | 3 => color = person.unwrap_or(theme::palette().link),
         2 => color = theme::palette().link_missing,
         _ => {}
     }
     if f.dim {
         color = if f.link == 1 || f.link == 3 {
-            theme::palette().link.gamma_multiply(0.45)
+            person.unwrap_or(theme::palette().link).gamma_multiply(0.45)
         } else if f.link == 2 {
             theme::palette().link_missing.gamma_multiply(0.45)
         } else {
@@ -2513,12 +2528,7 @@ impl NoteEditor {
         let book_numbers = thesis.heading_numbers().cloned();
         let book_key = crate::fold_ui::hash_of(&format!("{:?}", book_numbers.as_ref().map(|m| m.iter().collect::<std::collections::BTreeMap<_, _>>())));
         self.assist.arm(text, media_handled);
-        let links_key = {
-            let mut h = DefaultHasher::new();
-            vault.index_epoch().hash(&mut h);
-            rel.hash(&mut h);
-            h.finish()
-        };
+        let links_key = links_key(vault, rel);
         let sel = Sel { id: self.id, base };
         let number_part = self.number_part(text, base);
         // the carousels of the slice, which the layout finds again in its text in order

@@ -66,6 +66,8 @@ mod hugo_tests;
 #[cfg(test)]
 mod page_view_tests;
 #[cfg(test)]
+mod person_tests;
+#[cfg(test)]
 mod scope_tests;
 #[cfg(test)]
 mod svg_check_tests;

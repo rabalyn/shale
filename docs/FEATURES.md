@@ -2092,11 +2092,27 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
   Müller"). Known contacts and new senders are ticked; for ticked people without a note one is
   made. The imported note gets a `people` property with links, so each contact note's backlinks show
   every mail and meeting with that person. Automatic senders like "noreply" are left out.
+- **Person colours** (PPL-004 to PPL-012, ADR-0070, #1184, #1182): a person note (in an address book or with `type: person`) can have a colour
+  of its own (the property `colour`, or `color`: one of the 12 palette names or `#rrggbb`), set in the **colour row** of the contact card
+  (12 swatches, Automatic, a field, and the colour as it resolves with where it comes from). The 12 people linked from the most notes
+  of the last 90 days get an automatic colour, sticky and kept in the cache `.shale/person-colours.json` (never in a note), counted again in
+  the background at most every 10 minutes. Every colour is lifted per theme until it reads (4.5:1 as text, 3:1 as a surface) and the 12 stay
+  apart in every theme. Settings → Vault → Person colours: own, group and automatic (default), own and group only, or none (`person_colours`).
+  The resolver (`people/colour/`) finds a colour by path, e-mail, Matrix id or name for the other places that show a person.
+  Person values of the properties card (from, to, cc, organizer, attendees, customer, owner, people), the sender of a mail list row and
+  the From/To/Cc lines of an open mail (matched by address), and the names and avatars of the live chat timeline (by Matrix id, else by
+  name) take it, each with a dot before the name (PPL-014, PPL-015, PPL-016 live part, #1186).
+  **The graph** (PPL-018, #1187): a person node of the vault graph and the local graph, in the force layout and in the year rings, is filled with
+  the person's colour (split when it has two); the open note and the node pointed at keep their accent as a ring around that fill.
+  Exports colour links to people (PPL-019, PPL-020, #1188): the built-in PDF, the site (class `shale-person`, colours as CSS custom properties for light and
+  dark, underline in the colour), TeX, Typst and Word (character style `Shale colour RRGGBB`) write the colour Shale computed; a link
+  turned into plain text gets none. The command-line exports read the colours from the vault's setting and its kept automatic choice.
 
 ![Import with people and tags](userguide/z_media/screenshots/people-import.webp)
 
 ## Tags found automatically (no server, no AI)
 
+- **Links to people are coloured** (PPL-013, #1185, #1182): a link to a person note (by name, alias or path) is drawn in the person's colour in the editor and the reading view (link text in the colour, a paler underline; split in the reading view for a group colour and a personal one); a missing link keeps its colour, `person_colours: off` colours nothing, and nothing is added to the note.
 - Tags of the vault that are written in the imported text are set right away
   (`#lecture-hall-b` for "Lecture Hall B", the last part of nested tags too).
 - Shale also learns, from the notes in the vault, which words are typical for each tag (words in
@@ -2553,7 +2569,8 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   ![Settings → Sync with git found, git-lfs missing and the offer to install it](userguide/z_media/screenshots/settings-sync.webp)
 
 - A sync commits every change (the `.shale/` files too, so settings and open notes follow you;
-  only the undo histories in `.shale/undo/` stay on the computer),
+  only what belongs to one computer stays there: the undo histories in `.shale/undo/`, what the
+  personal-data check remembers, the media index and the choice of the automatic person colours),
   fetches, merges and pushes. Commit messages read `Sync from <computer>: 3 file(s)`, with an
   optional prefix and suffix from the settings. Without a remote, Shale only keeps a local
   history.

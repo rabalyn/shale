@@ -208,7 +208,7 @@ fn checkbox(ui: &mut Ui, key: &str, mut on: bool) -> Option<ReaderAction> {
 
 /// A one-line field: it shows `current` until it has the focus, and gives back what was typed when it loses it (Enter
 /// or a click elsewhere) and `valid` accepts it and it is not what the property holds. Escape drops the typing.
-fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: impl Fn(&str) -> bool) -> Option<String> {
+pub(super) fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: impl Fn(&str) -> bool) -> Option<String> {
     let id = Id::unique((ui.scope_id(), "shale-property-field", rel, key));
     let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| current.to_string());
     let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).desired_width(160.0));

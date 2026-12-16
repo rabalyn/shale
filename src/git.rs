@@ -570,7 +570,8 @@ pub(crate) fn tracks_below(git: &Git, vault: &Path, rel: &Path) -> bool {
 
 /// The pathspecs of `git add -A --` for the whole vault without what belongs to one device only: the undo histories, what the
 /// personal-data check remembers, and the caches. These files hold paths of notes, people's names among them (SYNC-006, PPL-008).
-pub(crate) const WHOLE_VAULT: &[&str] = &[".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json"];
+/// (the `*` of the person colours: also a copy that the sweep makes of a save that a crash interrupted, `person-colours (conflict …).json`)
+pub(crate) const WHOLE_VAULT: &[&str] = &[".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json", ":(exclude).shale/person-colours*"];
 
 /// The pathspecs of `git add` that leave out the hidden names of `shale-fsio` (`shale_fsio::HIDDEN_GLOBS`, DATA-021).
 pub(crate) fn temp_excludes() -> Vec<String> {

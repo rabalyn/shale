@@ -31,6 +31,7 @@ on disk. Back to [[Start here]].
 - **Caches of add-ons**: while an add-on is on and has reported its caches, each is a row named "Add-on: name" with its size as the add-on gave it last and a **Clear** that asks the add-on to empty it (see [[Add-ons]]); the row is gone while the add-on is off.
 - **Caches** are what Shale can build or fetch again: social pictures and videos, pictures from the web (images of notes written `![](https://…)`, see [[Editor]]), the social post index,
   the mail index and its backups, damaged copies of the mail index, learned tag words, the
+  choice of the automatic colours of people (`.shale/person-colours.json`, counted again from the notes; [[Tags and people#Colours of people]]), the
   keyboard debug log, and the undo histories of notes (vim `u` / Ctrl+R; for a vault in a cloud-synced or network folder they are kept in Shale's data folder, not in the vault). Each row shows its size and has a **Clear** button.
 - With Matrix support, each account also has a **Matrix media cache** row under the caches: the pictures and
   files the Matrix client keeps in its store (at most 1 GB, nothing older than 30 days). **Clear** empties

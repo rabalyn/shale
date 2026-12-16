@@ -292,6 +292,21 @@ pub(super) fn embed(alt: &str, url: &str, parts: &[String]) -> String {
     }
 }
 
+/// The title of a link to a published person note (PPL-019, PPL-020): `shale:person=<light>,<dark>`, and `;group=<light>,<dark>`
+/// for a person with a group colour too, for the theme's partial `shale-link.html`, which turns it into the class `shale-person` and its custom
+/// properties. Only the hex forms Shale computes (`people::colour`) are written, never a word of the note; empty for a note with
+/// no colour. A link the export writes as plain text never gets here.
+fn person_title(note: &Path) -> String {
+    use crate::people::colour::{self, Shape};
+    let c = colour::of_path(note);
+    let (Some(light), Some(dark)) = (c.site_light_hex(), c.site_dark_hex()) else { return String::new() };
+    let group = match c.shape() {
+        Shape::Split { group, .. } => format!(";group={},{}", group.paper_hex(), group.site_dark_hex()),
+        _ => String::new(),
+    };
+    format!("shale:person={light},{dark}{group}")
+}
+
 /// What stands for one link: the piece is written as Markdown in a paragraph and as HTML in an HTML block (SITE-104).
 fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bool) -> Piece {
     let (alt, width) = if l.embed { embed_parts(l) } else { (String::new(), None) };
@@ -310,7 +325,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             }
             st.links += 1;
             let text = if l.embed && !alt.is_empty() { alt } else { page_text(l, &title, env.vault.is_alias_link(&l.target)) };
-            Piece::Link { dest, text, markdown }
+            Piece::Link { dest, text, markdown, mark: person_title(&note) }
         }
         Target::File { url, kind: Some(kind), .. } if l.embed => {
             let player = match kind {
@@ -348,7 +363,7 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
             } else {
                 l.alias.clone().unwrap_or(name)
             };
-            Piece::Link { dest: url, text, markdown }
+            Piece::Link { dest: url, text, markdown, mark: String::new() }
         }
         Target::Missing { name } => {
             st.plain += 1;

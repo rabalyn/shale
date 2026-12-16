@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 /// What stands for one link, where it is not yet known which way it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Piece {
-    /// a link to a page or a file: its address and its text; `markdown` says the text is Markdown (the label of `[text](note.md)`), not plain
-    Link { dest: String, text: String, markdown: bool },
+    /// a link to a page or a file: its address and its text; `markdown` says the text is Markdown (the label of `[text](note.md)`), not plain;
+    /// `mark` is what the exporter tells the partial `shale-link.html` in the title (the colours of a person, PPL-020), empty for no mark
+    Link { dest: String, text: String, markdown: bool, mark: String },
     /// an embed: its alt text (plain), its address and the parts of how it is shown (`width=300`, `player=audio`; see the partial `shale-embed.html`)
     Embed { alt: String, url: String, parts: Vec<String> },
     /// the text of a link that is not written; `markdown` as above
@@ -67,7 +68,8 @@ impl Piece {
     pub fn markdown(&self) -> String {
         let label = |text: &str, markdown: bool| if markdown { text.to_string() } else { escape(text) };
         match self {
-            Piece::Link { dest, text, markdown } => format!("[{}]({dest})", label(text, *markdown)),
+            Piece::Link { dest, text, markdown, mark } if mark.is_empty() => format!("[{}]({dest})", label(text, *markdown)),
+            Piece::Link { dest, text, markdown, mark } => format!("[{}]({dest} \"{mark}\")", label(text, *markdown)),
             Piece::Embed { alt, url, parts } => embed(alt, url, parts),
             Piece::Text { text, markdown } => label(text, *markdown),
             Piece::Missing { name } => format!("*(media not available: {})*", escape(name)),
@@ -78,7 +80,8 @@ impl Piece {
     /// alt text, title, sizes and the few attributes that cannot run or load anything are kept.
     pub fn html(&self, tag: Option<&ImgAttrs>) -> Html {
         match self {
-            Piece::Link { dest, text, .. } => Html::Short(shortcode(&json!({"k": "a", "dest": dest, "text": text}))),
+            Piece::Link { dest, text, mark, .. } if mark.is_empty() => Html::Short(shortcode(&json!({"k": "a", "dest": dest, "text": text}))),
+            Piece::Link { dest, text, mark, .. } => Html::Short(shortcode(&json!({"k": "a", "dest": dest, "text": text, "title": mark}))),
             Piece::Embed { alt, url, parts } => {
                 let mut what = Map::new();
                 what.insert("k".into(), json!("img"));
