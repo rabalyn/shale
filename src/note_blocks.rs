@@ -39,7 +39,10 @@
 //! counts of the lines that could close a `$$`, a `%%`, a `-->` or a wrapper (summed by chunk) and which of its openers found none. An opener
 //! in the lines read asks the old blocks below the changed lines through [`Below`] (where no fence is open at their start) instead of reading
 //! them; and an edit whose changed lines, or the old blocks they touch, hold something that could close or unclose such an opener above (a
-//! closer, a wrapper line, a fence mark) starts at the nearest block above with an opener that found no closer. Plain prose does neither.
+//! closer, a wrapper line, a fence mark) starts at the nearest block above with an opener that found no closer (for a `$$` or a wrapper) or at the
+//! first one (for a `%%` or a `<!--`: such an opener is text and the scan goes on behind it, so there can be many, and a closer typed below them all
+//! pairs with the first, #1461). Plain prose does neither. No state is carried from one block to the next but the fence of the formula scan and
+//! the Excalidraw front matter: a comment is never open at a cut, and an opener whose closer is below it holds the lines to it in one block.
 //! [`NoteBlocks::edit`] finds the changed lines by comparing both texts (a memcmp); a caller that knows the
 //! byte range it changed passes it with [`span_of_edit`] to [`NoteBlocks::edit_span`] and skips the comparison.
 //!
@@ -233,7 +236,7 @@ pub struct Hit {
     pub id: BlockId,
     /// [`Block::rev`]: the same for a block whose text was not read again
     pub rev: u64,
-    /// the scan of the comments of the note stopped before this block: it has none ([`crate::block_cuts::State::comments_off`])
+    /// the note is an Excalidraw drawing whose front matter lies before this block: its `%%` lines are its own, it has no comment ([`crate::block_cuts::State::comments_off`])
     pub comments_off: bool,
     pub byte: usize,
     pub char: usize,
@@ -378,7 +381,7 @@ pub struct EditRegion {
     pub new: Range<usize>,
     /// the line of the note the region starts at
     pub line: usize,
-    /// the scan of the comments of the note stopped before the region ([`crate::block_cuts::State::comments_off`])
+    /// the note is an Excalidraw drawing whose front matter lies before the region: it has no comment ([`crate::block_cuts::State::comments_off`])
     pub comments_off: bool,
 }
 
@@ -693,6 +696,25 @@ impl NoteBlocks {
         None
     }
 
+    /// The first block before `(chunk, block)` that holds an opener of the kind `bit` ([`PCT`] or [`ARROW`]) that found no closer. A comment opener with no closer
+    /// is text (#1461), so there may be several of them in a note (every `<!--` below the last `-->`); a closer typed below them all pairs with the
+    /// first, which then holds everything down to it (the openers between are inside that comment), so the read starts there, not at the nearest. (For
+    /// `$$` and a wrapper the nearest is the one that changes: a `$$` line below another closes it.)
+    fn first_dangling_before(&self, chunk: usize, block: usize, bit: u8) -> Option<(usize, usize)> {
+        let i = bit.trailing_zeros() as usize;
+        for ci in 0..=chunk {
+            let c = &self.chunks[ci];
+            let upto = if ci == chunk { block } else { c.blocks.len() };
+            if c.sums.dangling[i] == 0 {
+                continue;
+            }
+            if let Some(bi) = c.blocks[..upto].iter().position(|b| b.flags.dangling & bit != 0) {
+                return Some((ci, bi));
+            }
+        }
+        None
+    }
+
     /// The kinds of closer the changed lines may add or take away, from the new text of them and the old blocks they touch: a code
     /// fence mark can turn text into code and the reverse, which changes what is a closer after it.
     fn marks_of_edit(&self, new: &str, span: &Span, base: (usize, usize)) -> u8 {
@@ -732,7 +754,11 @@ impl NoteBlocks {
         let base = self.find(Count::Byte, span.start.saturating_sub(1));
         // an opener above that found no closer may find one now (or lose it), when the changed lines have, or had, a closer: read from it
         let marks = self.marks_of_edit(new, span, base);
-        let (c0, b0) = [DOLLAR, PCT, ARROW, DIV].into_iter().filter(|bit| marks & bit != 0).filter_map(|bit| self.last_dangling_before(base.0, base.1, bit)).fold(base, |a, b| a.min(b));
+        let (c0, b0) = [DOLLAR, PCT, ARROW, DIV]
+            .into_iter()
+            .filter(|bit| marks & bit != 0)
+            .filter_map(|bit| if bit & (PCT | ARROW) != 0 { self.first_dangling_before(base.0, base.1, bit) } else { self.last_dangling_before(base.0, base.1, bit) })
+            .fold(base, |a, b| a.min(b));
         let first = self.hit_at(c0, b0);
         let old_first = self.chunks[c0].blocks[b0];
         let mut walk = Walk { chunks: &self.chunks, chunk: c0, block: b0, start: first.byte };

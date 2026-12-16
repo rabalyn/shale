@@ -289,6 +289,8 @@ fn commit(_tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched) -> Res
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
         }
+        // a note that holds a NUL is never written (#1487)
+        crate::vault::check_note_text(&text).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         crate::fsutil::create_new(&abs, text.as_bytes()).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;
         Change::New
     };

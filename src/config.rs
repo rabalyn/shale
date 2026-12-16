@@ -968,6 +968,24 @@ fn same_file(disk: &[u8], text: &[u8]) -> bool {
     disk == text || (current && meaning(disk).is_some() && meaning(disk) == meaning(text))
 }
 
+/// The names (dots between the keys of tables) of the settings that are changed in `ours` since `base` and that `now` does not hold.
+fn unsaved_names(path: &str, base: Option<&serde_json::Value>, ours: Option<&serde_json::Value>, now: Option<&serde_json::Value>, names: &mut Vec<String>) {
+    if ours == base || ours == now {
+        return;
+    }
+    let table = |v: Option<&serde_json::Value>| v.is_none_or(serde_json::Value::is_object);
+    if !(table(base) && table(ours) && table(now)) || (base.is_none() && now.is_none()) {
+        names.push(path.to_string());
+        return;
+    }
+    let keys: std::collections::BTreeSet<&String> = [base, ours].into_iter().flatten().filter_map(serde_json::Value::as_object).flat_map(|m| m.keys()).collect();
+    for k in keys {
+        let at = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
+        let get = |v: Option<&serde_json::Value>| v.and_then(|v| v.get(k)).cloned();
+        unsaved_names(&at, get(base).as_ref(), get(ours).as_ref(), get(now).as_ref(), names);
+    }
+}
+
 /// Move the version `found` that a checked replace left under a hidden name to `config.toml.conflict-<date>` beside the file (never over one); where it is now.
 pub(crate) fn keep_aside(file: &Path, found: &Path) -> PathBuf {
     let to = crate::vault_state::aside_name(file, "conflict");
@@ -1158,6 +1176,11 @@ impl Config {
     /// The settings as JSON for the three-way merge: without the passwords of the calendars and the secrets of the social accounts, which the keyring holds and the file does not
     /// (a password that only memory has is no change on both sides).
     fn merge_view(&self) -> serde_json::Value {
+        serde_json::to_value(self.without_passwords()).unwrap_or(serde_json::Value::Null)
+    }
+
+    /// A copy without the passwords of the calendars and the secrets of the social accounts.
+    fn without_passwords(&self) -> Config {
         use crate::secrets::PasswordAccount;
         let mut c = self.clone();
         c.calendars.iter_mut().for_each(|cal| {
@@ -1166,7 +1189,22 @@ impl Config {
             }
         });
         c.social_accounts.iter_mut().for_each(|e| e.secret.clear());
-        serde_json::to_value(&c).unwrap_or(serde_json::Value::Null)
+        c
+    }
+
+    /// The text to rescue when the program ends (CFG-095): these settings, when some that were changed since they were loaded or written are not what the file, which holds
+    /// `disk` now, says (a file that is not there or does not parse says nothing of them). The first lines name the settings. Without passwords, and the keyring is not touched.
+    pub fn unsaved_text(&self, disk: Option<&[u8]>) -> Option<String> {
+        let view = |b: &[u8]| Self::parse_bytes(b).ok().map(|(c, _)| c.merge_view());
+        let base = self.base.0.as_deref().and_then(view).unwrap_or_else(|| Config::default().merge_view());
+        let now = disk.and_then(view).unwrap_or_else(|| base.clone());
+        let mut names = Vec::new();
+        unsaved_names("", Some(&base), Some(&self.merge_view()), Some(&now), &mut names);
+        if names.is_empty() {
+            return None;
+        }
+        let head = "# These are the settings of the Shale window when the program ended. The settings named here were changed in the window\n# and are not in the settings file. Passwords are left out.";
+        Some(format!("{head}\n# {}\n\n{}", names.join(", ").replace(['\n', '\r'], " "), text::to_toml(&self.without_passwords())))
     }
 
     /// Take the settings file, which another program changed and which holds `bytes`, into these settings (CFG-095, #1534): a three-way merge of what these settings were loaded
@@ -2134,6 +2172,30 @@ mod tests {
         assert!(!text.contains("kept-pw") && !text.contains("typed-pw"), "no password in the file");
         let (back, _) = Config::load();
         assert_eq!((password_of(&back, 0), password_of(&back, 1)), ("kept-pw".to_string(), "typed-pw".to_string()), "both are in the keyring");
+    }
+
+    // spec: CFG-095, SEC-011
+    #[test]
+    fn cfg_095_the_text_to_rescue_names_only_what_is_not_in_the_file_and_holds_no_password() {
+        let (t, mut c) = fresh("unsaved-text");
+        let loaded = disk(&t);
+        assert!(c.unsaved_text(Some(loaded.as_bytes())).is_none() && c.unsaved_text(None).is_none(), "nothing was changed");
+        c.toolbar_size = 15;
+        c.interface.dark_canvas = false;
+        c.calendars.push(caldav("a", "https://cfg095-unsaved.example.com/cal/", "ada095u", "secret-pw"));
+        // the file has one of the changes, and another value for a second one
+        let now = loaded.replace("dark_canvas = true", "dark_canvas = false").replace("toolbar_size = 110", "toolbar_size = 21");
+        // the break: in `unsaved_names` delete `|| ours == now` (the change that is in the file is named too); in `unsaved_text` write `self` instead of `without_passwords()`
+        let text = c.unsaved_text(Some(now.as_bytes())).unwrap();
+        let names = text.lines().nth(2).unwrap();
+        assert!(names.contains("toolbar_size") && names.contains("calendars") && !names.contains("dark_canvas"), "{names}");
+        assert!(text.contains("toolbar_size = 15") && text.contains("cfg095-unsaved.example.com") && !text.contains("secret-pw"), "{text}");
+        assert!(Config::parse_text(&text).is_ok(), "it can be used as a settings file");
+        // a file that does not parse, or that is gone, has none of them
+        for gone in [Some(&b"toolbar_size = [\n"[..]), None] {
+            let names = c.unsaved_text(gone).unwrap().lines().nth(2).unwrap().to_string();
+            assert!(names.contains("toolbar_size") && names.contains("dark_canvas") && names.contains("calendars"), "{names}");
+        }
     }
 
     // spec: CFG-095, SEC-011

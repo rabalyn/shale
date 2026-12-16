@@ -46,9 +46,36 @@ fn fault_vault(tag: &str) -> test_dir::TestDir {
     d
 }
 
-/// The files of the vault with their bytes, without Shale's own folder and without the hidden temporary names a crash leaves.
+/// The name of the note that a hidden swap file of a checked replace was made for (`.shale-swap-<process>-<count>-<time>-<hash>-<name>`): the file that
+/// holds the replaced text after the exchange and is kept on purpose when a crash comes before it is removed (DATA-022).
+fn swapped_note(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    name.strip_prefix(shale_fsio::SWAP_PREFIX)?.splitn(5, '-').nth(4).map(str::to_string)
+}
+
+/// The files of the vault with their bytes, without Shale's own folder, without the hidden temporary names a crash leaves and without the swap files
+/// (`swap_files` looks at those).
 fn files_of(d: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    bytes_of(d).into_iter().filter_map(|(p, b)| b.map(|b| (p, b))).filter(|(p, _)| !p.starts_with(".shale") && !p.to_string_lossy().contains(".shale-tmp-")).collect()
+    bytes_of(d).into_iter().filter_map(|(p, b)| b.map(|b| (p, b))).filter(|(p, _)| !p.starts_with(".shale") && !p.to_string_lossy().contains(".shale-tmp-") && swapped_note(p).is_none()).collect()
+}
+
+/// The swap files that are in the vault: the name of the note each was made for, and its bytes.
+fn swap_files(d: &Path) -> Vec<(String, Vec<u8>)> {
+    bytes_of(d).into_iter().filter_map(|(p, b)| Some((swapped_note(&p)?, b?))).collect()
+}
+
+/// Every text that each note name had in the vault before the run (and the edit the scenario makes), by the name of the file.
+fn texts_before(d: &Path, sc: Scenario) -> BTreeMap<String, Vec<Vec<u8>>> {
+    let mut had: BTreeMap<String, Vec<Vec<u8>>> = BTreeMap::new();
+    for (p, b) in bytes_of(d) {
+        if let (Some(name), Some(b)) = (p.file_name(), b) {
+            had.entry(name.to_string_lossy().into_owned()).or_default().push(b);
+        }
+    }
+    if sc.edit_home {
+        had.entry("Home.md".to_string()).or_default().push(EDITED.as_bytes().to_vec());
+    }
+    had
 }
 
 /// The vault a run without any fault ends in (the same steps, up to three runs).
@@ -71,6 +98,7 @@ fn every_write_fails(sc: Scenario, crash: bool) {
     for step in STEPS {
         for skip in 0.. {
             let d = fault_vault("addons-fault-run");
+            let had = texts_before(&d, sc);
             let armed = fault::arm(step, skip, if crash { Fault::Crash } else { Fault::Error });
             let first = run_once(&d, sc);
             let hits = fault::seen().iter().filter(|s| **s == step).count();
@@ -80,6 +108,16 @@ fn every_write_fails(sc: Scenario, crash: bool) {
             }
             fired_somewhere += 1;
             let what = format!("{step:?} #{skip} {}", if crash { "crash" } else { "error" });
+            // A crash after the exchange of a checked replace strands its swap file on purpose: it holds the text the note had before, and is the only copy
+            // of it if the new one were lost. Nothing else may be in it. After an error nothing is stranded: the file is removed or says where it is kept.
+            let stranded = swap_files(&d);
+            if crash {
+                for (note, bytes) in &stranded {
+                    assert!(had.get(note).is_some_and(|texts| texts.contains(bytes)), "{what}: the swap file of “{note}” holds a text that the note never had");
+                }
+            } else {
+                assert!(stranded.is_empty(), "{what}: a swap file is left after an error: {:?}", stranded.iter().map(|(n, _)| n).collect::<Vec<_>>());
+            }
             // the state on disk says what is open: a journal that stayed, or an entry for every note whose link is red
             match &first {
                 Err(_) => assert!(journal::interrupted(&d), "{what}: the run failed and left no journal"),

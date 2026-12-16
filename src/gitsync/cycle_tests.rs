@@ -51,6 +51,9 @@ fn commits_everything_with_prefix_and_suffix_but_not_temp_files() {
     write(&v, ".shale/undo/0123456789abcdef.json", "{}\n");
     // so does the cache of the media hashes (IMP-099, #999)
     write(&v, ".shale/media-hashes.json", "{}\n");
+    // and what the personal-data check remembers (SITE-093)
+    write(&v, ".shale/personal-data.json", "{}\n");
+    write(&v, ".shale/personal-scan.json", "{}\n");
     let opts = Options { commit_prefix: "[notes] ".into(), commit_suffix: " #auto".into(), host: "laptop".into(), stamp: STAMP.into(), holding: None, private_folders: vec![] };
     let r = sync(&env.git, &v, &opts, &TreeLock::default()).unwrap();
     assert_eq!(r.committed, 2);
@@ -1121,6 +1124,56 @@ fn cli_024_the_status_counts_what_a_sync_would_commit_push_and_fetch() {
     env.git(&v, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x"]);
     let s = crate::git::status::status(&env.git, &v).unwrap();
     assert_eq!((s.changed, s.ahead, s.behind), (0, Some(1), Some(0)));
+}
+
+// spec: CLI-024, SYNC-006
+#[test]
+fn cli_024_the_count_leaves_out_what_a_sync_leaves_out_and_keeps_the_settings_that_it_commits() {
+    let env = Env::new("status-left-out");
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    write(&v, "A.md", "a\n");
+    env.sync(&v);
+    write(&v, ".shale/settings.json", "{}\n");
+    write(&v, ".shale/undo/0123456789abcdef.json", "{}\n");
+    write(&v, ".shale/personal-data.json", "{}\n");
+    write(&v, ".shale/personal-scan.json", "{}\n");
+    write(&v, ".shale/media-hashes.json", "{}\n");
+    // a hidden name of the temporary files, which no sync commits
+    let hidden = format!("sub/{}1-2-3", shale_fsio::TMP_PREFIX);
+    write(&v, &hidden, "half written");
+    let changed = || crate::git::status::status(&env.git, &v).unwrap().changed;
+    // only the settings are counted
+    assert_eq!(changed(), 1);
+    assert_eq!(env.sync(&v).committed, 1);
+    assert_eq!(changed(), 0);
+    let tracked = env.git(&v, &["ls-files"]);
+    assert!(tracked.lines().any(|f| f == ".shale/settings.json") && tracked.lines().any(|f| f == "A.md"), "{tracked}");
+    for left_out in [".shale/undo/0123456789abcdef.json", ".shale/personal-data.json", ".shale/personal-scan.json", ".shale/media-hashes.json", hidden.as_str()] {
+        assert!(v.join(left_out).is_file(), "{left_out}");
+        assert!(!tracked.lines().any(|f| f == left_out), "{left_out}");
+    }
+    // a settings file that is committed counts when it changes
+    write(&v, ".shale/settings.json", "{\"a\": 1}\n");
+    assert_eq!(changed(), 1);
+}
+
+// spec: CLI-024
+#[test]
+fn cli_024_a_new_folder_counts_every_note_and_the_number_is_what_the_sync_commits() {
+    let env = Env::new("status-new-folder");
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    write(&v, "A.md", "a\n");
+    env.sync(&v);
+    for n in 1..=5 {
+        write(&v, &format!("Folder/N{n}.md"), "note\n");
+    }
+    // `status.showUntrackedFiles=no` of the person does not hide them
+    env.git(&v, &["config", "status.showUntrackedFiles", "no"]);
+    let counted = crate::git::status::status(&env.git, &v).unwrap().changed;
+    assert_eq!(counted, 5);
+    assert_eq!(env.sync(&v).committed, counted);
 }
 
 // spec: SYNC-120

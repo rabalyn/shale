@@ -31,7 +31,7 @@ fn all() -> Vec<PathBuf> {
 fn list(v: &Vault, yaml: &str) -> Listed {
     let base = read(yaml).expect("a base");
     let plan = plan(&base, 0).expect("a plan");
-    arrange_base(v, Path::new("Host.md"), &all(), &plan, false)
+    arrange_base(v, Path::new("Host.md"), &all(), &plan, false, crate::markdown::export_scope::Scope::All)
 }
 
 fn titles(l: &Listed) -> Vec<&str> {

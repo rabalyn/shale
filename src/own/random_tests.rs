@@ -5,6 +5,7 @@ use super::blocks::{self, Rules};
 use super::canon::{valid_id, value};
 use super::line::{self, Entry, State};
 use super::parts::{decide, heading_is_odd, needs_copy, on_delete, settle, Current, Decision, Settle};
+use super::rebase::rebase;
 
 const TOMB: &str = "*Message deleted*";
 
@@ -113,7 +114,7 @@ fn update(text: &str, props: &[(String, String)], reorder: bool) -> Option<Out> 
         match note.parts.iter().find(|p| &p.id == id) {
             Some(p) => {
                 let cur = Current { body: &p.body, shown: None, heading: Some(&p.heading), odd_heading: heading_is_odd(&p.heading, &format!("## {id}")) };
-                decisions.push((id.clone(), decide(state.get(id), &cur, n, &p.blocks, &rules)));
+                decisions.push((id.clone(), decide(state.entry(id), &cur, n, &p.blocks, &rules)));
             }
             None => fresh.push(P { id: id.clone(), heading: format!("## {id}"), body: n.clone(), blocks: vec![] }),
         }
@@ -145,9 +146,9 @@ fn update(text: &str, props: &[(String, String)], reorder: bool) -> Option<Out> 
         .iter()
         .map(|p| {
             let known = match decisions.iter().find(|d| d.0 == p.id) {
-                Some((_, d)) => d.value(state.get(&p.id)),
-                None if fresh_ids.contains(&p.id) => Some(value(&p.body)),
-                None => state.get(&p.id).map(String::from),
+                Some((_, d)) => d.entry(&p.id, state.entry(&p.id)),
+                None if fresh_ids.contains(&p.id) => Some(Entry::new(p.id.clone(), value(&p.body))),
+                None => state.entry(&p.id).cloned(),
             };
             Settle { id: p.id.clone(), known, of_text: value(&p.body) }
         })
@@ -175,7 +176,7 @@ fn delete(text: &str, at: usize) -> Option<Out> {
     p.heading = format!("## {id}");
     p.body = TOMB.to_string();
     p.blocks.extend(d.block);
-    let parts = note.parts.iter().map(|p| Settle { id: p.id.clone(), known: if p.id == id { None } else { t.state.get(&p.id).map(String::from) }, of_text: value(&p.body) }).collect();
+    let parts = note.parts.iter().map(|p| Settle { id: p.id.clone(), known: if p.id == id { None } else { t.state.entry(&p.id).cloned() }, of_text: value(&p.body) }).collect();
     Some(Out { text: finish(&note, parts, false), copied: false })
 }
 
@@ -185,13 +186,15 @@ struct World {
     issued: Vec<String>,
     next: u32,
     log: Vec<String>,
+    /// What the source sent in the last update.
+    last: Option<Vec<(String, String)>>,
 }
 
 impl World {
     fn new() -> World {
         let note = Note { parts: (1..=3).map(|i| P { id: format!("s{i}"), heading: format!("## s{i}"), body: format!("text {i}\n\nmore {i}"), blocks: vec![] }).collect(), tail: "my notes".into() };
-        let entries: Vec<Entry> = note.parts.iter().map(|p| Entry { id: p.id.clone(), value: value(&p.body) }).collect();
-        World { text: line::attach(&render_body(&note), &entries), copies: vec![], issued: vec![], next: 1, log: vec![] }
+        let entries: Vec<Entry> = note.parts.iter().map(|p| Entry::new(p.id.clone(), value(&p.body))).collect();
+        World { text: line::attach(&render_body(&note), &entries), copies: vec![], issued: vec![], next: 1, log: vec![], last: None }
     }
 
     fn edit(&mut self, f: impl FnOnce(&mut Note)) {
@@ -209,8 +212,37 @@ impl World {
         };
     }
 
+    fn host_rewrites(&mut self) {
+        let t = line::take(&self.text, &is_start);
+        let State::Entries(entries) = &t.state else { return };
+        let mut note = parse_body(&t.text);
+        let parts = |n: &Note| -> Vec<(String, String)> { n.parts.iter().map(|p| (p.id.clone(), p.body.clone())).collect() };
+        let before = parts(&note);
+        note.parts.iter_mut().for_each(|p| p.body = p.body.replace("source text", "source txt"));
+        let rebased = rebase(entries, &before, &parts(&note));
+        let body = render_body(&note);
+        self.text = if rebased.is_empty() { body } else { line::attach(&body, &rebased) };
+    }
+
+    fn source_again(&mut self) {
+        let Some(props) = self.last.clone() else { return };
+        let t = line::take(&self.text, &is_start);
+        let State::Entries(entries) = &t.state else { return };
+        let note = parse_body(&t.text);
+        let known = props.iter().all(|(id, n)| {
+            let hn = value(n);
+            note.parts.iter().any(|p| &p.id == id) && entries.iter().any(|e| &e.id == id && (e.value == hn || e.source.as_deref() == Some(hn.as_str())))
+        });
+        if known {
+            let o = update(&self.text, &props, false).expect("a note that reads");
+            assert_eq!(line::take(&o.text, &is_start).text, render_body(&note), "the same text again changes nothing of the note: {:?}", self.log);
+            assert!(!o.copied);
+            self.text = o.text;
+        }
+    }
+
     fn step(&mut self, rng: &mut Rng) {
-        let op = rng.below(13);
+        let op = rng.below(15);
         // only a step in which the person writes a word issues a token
         let tok = format!("P{}x", self.next);
         self.next += 1;
@@ -289,6 +321,7 @@ impl World {
                         self.copies.push(self.text.clone());
                     }
                     self.text = first.text;
+                    self.last = Some(props);
                 }
             }
             8 => {
@@ -309,6 +342,10 @@ impl World {
             }
             // the person breaks the line
             10 => self.text = self.text.replace(" -->\n", "\n"),
+            // the host rewrites a link in the parts, as a rename does: a part that matched keeps matching and remembers what the source gave (OWN-013)
+            13 => self.host_rewrites(),
+            // the source sends again what it sent last: when the note holds every part it names, or the host corrected it since, nothing of the text changes (#1408)
+            14 => self.source_again(),
             // the person types right at the end of the line, or in front of it
             _ => {
                 let before = line::take(&self.text, &is_start).state;
@@ -365,7 +402,7 @@ fn own_024_the_persons_lines_are_never_lost() {
 #[test]
 fn own_025_a_merged_line_takes_each_value_from_the_side_that_changed_it() {
     let mut rng = Rng(7);
-    let e = |id: &str, v: usize| Entry { id: id.to_string(), value: format!("{v:016x}") };
+    let e = |id: &str, v: usize| Entry::new(id, format!("{v:016x}"));
     for _ in 0..500 {
         let ids = ["a", "b", "c", "d"];
         let side = |rng: &mut Rng, base: &[Entry]| -> Vec<Entry> {

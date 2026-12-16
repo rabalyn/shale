@@ -95,6 +95,9 @@ pub(crate) fn neutralise_markdown(text: &str) -> String {
 }
 
 fn inert_lines(text: &str, html: bool) -> String {
+    // every text from outside that goes into a note passes here: a NUL becomes U+FFFD (#1487)
+    let cleaned = crate::vault::replace_nul(text);
+    let text: &str = &cleaned;
     let mut lines: Vec<String> = text
         .lines()
         .map(|l| {

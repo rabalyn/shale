@@ -7,14 +7,14 @@
 use crate::client::{Client, Error, Here, Kind, Put, Remote, RemoteAttachment, Revision};
 use crate::config::Config;
 use crate::files;
-use crate::names::PageRef;
+use crate::names::{attachment_name, PageRef};
 use crate::one_version::{self, Ended};
 use crate::plan::{build_page, Attached, Entries, Layout, Page};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shale_addon_sdk::host::{notify, request, Host};
 use shale_source_protocol::doc::Doc;
-use shale_source_protocol::{methods, SinkOpen, SinkOpened, SinkOutside, TaskProgress, SINK_OPEN};
+use shale_source_protocol::{methods, SinkHeld, SinkOpen, SinkOpened, SinkOutside, TaskProgress, SINK_OPEN};
 use std::collections::{BTreeMap, HashSet};
 
 /// What the add-on knows of the last push, per page by its reference.
@@ -70,7 +70,7 @@ pub struct Outcome {
     pub attachments: usize,
     /// attachments that a note no longer uses and that were (or, in a dry run, would be) deleted: page reference and name (XWIKI-063)
     pub deleted: Vec<(String, String)>,
-    /// attachments that a note no longer uses and that were not deleted: page reference, name and why (XWIKI-064, XWIKI-066, XWIKI-067)
+    /// attachments that a note no longer uses and that were not deleted: page reference, name and why (XWIKI-064, XWIKI-066, XWIKI-067); also a file that the host holds back (XWIKI-191)
     pub not_deleted: Vec<(String, String, String)>,
     /// pages whose note is gone or no longer chosen: they stay in the XWiki (XWIKI-004): page reference and the note's former key
     pub orphans: Vec<(String, String)>,
@@ -167,6 +167,8 @@ pub struct Run<'a> {
     pub only: Option<&'a HashSet<String>>,
     /// the notes the host says lie outside every home folder (XWIKI-159, EXT-156): key and hash, never in the plan
     pub outside: &'a [SinkOutside],
+    /// the files a note still shows that the host holds back because a private note links them (XWIKI-191, EXT-200): never deleted, whatever the page names
+    pub held: &'a [SinkHeld],
 }
 
 impl Run<'_> {
@@ -317,6 +319,8 @@ fn push_pages(host: &mut dyn Host, client: &mut Client, r: &Run, state: &mut Sta
                 Err(e) => return Err(stopped(r, state, e)),
             }
         }
+        // XWIKI-190: a page that an earlier Shale sent with a private comment is told, whether it is updated now or refused
+        out.warnings.extend(crate::sent_before::warning(key, stored.as_ref(), remote.as_ref(), (&page.title, &page.content), &decision, r.dry_run));
         let mut now = stored.clone().unwrap_or_default();
         let seen = Seen { state: &*state, decision: &decision, key, reference: &reference, page: &page, hash: &hash, remote: remote.as_ref(), stored: stored.as_ref() };
         // the attachments whose hash is not the stored one, or that the server does not have (XWIKI-141, XWIKI-171)
@@ -701,6 +705,20 @@ fn changed_attachments(host: &mut dyn Host, client: &mut Client, page: &PageRef,
     }
 }
 
+/// The words for an attachment that was sent before and that the host holds back now (XWIKI-191).
+const KEPT_HELD: &str =
+    "kept: the note still shows this file, but a private note links it too, so Shale no longer sends it. The XWiki still has the version sent earlier. Delete it there if nobody should see it there, or publish the private note too";
+
+/// Whether the attachment `name` is the one that a file of the host's held-back list of `note` has or had on a page (XWIKI-191): its own name (`attachment_name` of the file's name,
+/// as `PlanResolver::attachment` makes it), or that with six hexadecimal digits and a `-` in front (what `free_name` makes of two files of one name). A name that could be both
+/// a held file's and another's is kept: a doubtful match never deletes.
+pub(crate) fn is_held(held: &[SinkHeld], note: &str, name: &str) -> bool {
+    held.iter().filter(|h| h.note == note).flat_map(|h| h.files.iter()).any(|key| {
+        let own = attachment_name(key);
+        name == own || name.strip_suffix(own.as_str()).and_then(|front| front.strip_suffix('-')).is_some_and(|hash| hash.len() == 6 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+    })
+}
+
 /// XWIKI-063 to XWIKI-067: delete from the page the attachments that were sent and that its note no longer uses, after the page's text and its
 /// uploads. Only a name that the state lists for this page is considered (what a colleague attached is never touched), and only when the server's
 /// version of it is the one stored when it was sent (a replaced file is kept and said; the page's own version was checked by [`decide`] already).
@@ -709,9 +727,11 @@ fn changed_attachments(host: &mut dyn Host, client: &mut Client, page: &PageRef,
 /// is the stored one. **A file is gone only when the request for the file itself is answered 404 (#1413); a file that is there but whose version cannot be
 /// learned (the listing of a hidden page is empty), or that could not be asked for, is never deleted** and stays in the state. An attachment that another page
 /// shows (`Client::shown_elsewhere`), or that the server refuses to delete, is kept and said, and the push goes on. With `dry_run` nothing is sent and the
-/// lists say what would happen. Returns how many were deleted; `now` loses them, and the ones that were replaced (no longer the add-on's).
+/// lists say what would happen. **A file that the host holds back (`Run::held`, XWIKI-191) is never deleted, asked for or sent a request about:** it is kept, stays in `now` with its hash and
+/// version, and is said in `not_deleted` with its own words, in a dry run too. Returns how many were deleted; `now` loses them, and the ones that were replaced (no longer the add-on's).
 fn clean_up_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (page, reference, known): (&Page, &str, Option<&[RemoteAttachment]>), now: &mut Stored, out: &mut Outcome) -> Result<usize, Error> {
-    let unused: Vec<String> = now.attachments.keys().filter(|n| !page.attachments.iter().any(|a| &a.name == *n)).cloned().collect();
+    let (kept, unused): (Vec<String>, Vec<String>) = now.attachments.keys().filter(|n| !page.attachments.iter().any(|a| &a.name == *n)).cloned().partition(|n| is_held(r.held, &page.note, n));
+    out.not_deleted.extend(kept.into_iter().map(|name| (reference.to_string(), name, KEPT_HELD.to_string())));
     if unused.is_empty() {
         return Ok(0);
     }

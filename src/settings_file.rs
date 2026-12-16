@@ -296,7 +296,9 @@ impl ShaleApp {
                 return false;
             }
         };
-        if (disk.is_some() && disk != self.sf.base) || (!manual && self.sf.disk_changed) {
+        // (a save that failed after the replace left the text in the file: that is no other program's version)
+        let ours = disk.as_deref() == Some(self.sf.text.as_bytes());
+        if (disk.is_some() && disk != self.sf.base && !ours) || (!manual && self.sf.disk_changed) {
             return self.stop_for_other_version();
         }
         let broken = disk.as_deref().and_then(|d| Config::parse_bytes(d).err());
@@ -507,6 +509,20 @@ impl ShaleApp {
     pub(crate) fn settings_file_at_exit(&mut self) {
         if self.sf.dirty && !self.sf.disk_changed {
             self.save_settings_file(false);
+        }
+    }
+
+    /// The end of the program: the settings are saved like always (`save_config`: a change of another program is kept, nothing is asked). Nobody reads a message any more, so
+    /// what was changed in the window (`before`: the settings before the saves of the end) and is not in the file now goes to the recovery folder as
+    /// `settings/unsaved-settings.toml`, and the next start tells it (CFG-095, DATA-011): the file does not parse, the save failed, or the value of the other program was used.
+    pub(crate) fn save_config_at_exit(&mut self, before: Option<&Config>) {
+        self.save_config();
+        let (Some(before), Some(path)) = (before, config::config_path()) else { return };
+        let disk = crate::fsutil::read(&path).ok();
+        let Some(text) = before.unsaved_text(disk.as_deref()) else { return };
+        match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), Path::new("settings/unsaved-settings.toml"), text.as_bytes()) {
+            Ok(_) => eprintln!("some settings could not be saved; they are in the recovery folder"),
+            Err(e) => eprintln!("some settings could not be saved and could not be rescued either: {e}"),
         }
     }
 

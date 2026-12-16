@@ -79,6 +79,8 @@ change within a second.
   (as for notes that could not be saved). If another program leaves an error in the
   file, Shale keeps using the settings it has, tells you, and does not write over the file until
   it is valid again; a change you make meanwhile is written with the next save after it is valid.
+  Changes that still cannot be saved when you quit go to the recovery folder as
+  `settings/unsaved-settings.toml`, without passwords, and the next start tells you.
   If the file changed since you opened the tab, saving the tab does not write: it tells you, and
   **Save** then replaces that version, which Shale first keeps next to the file as
   `config.toml.conflict-<date>`.

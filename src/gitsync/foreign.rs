@@ -12,7 +12,7 @@
 
 use super::cycle::Report;
 use crate::git::{commit, history, lfs, names, rev, Git, Options, TreeLock};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -105,19 +105,6 @@ fn added_since(git: &Git, vault: &Path, merge: &str) -> Result<BTreeSet<PathBuf>
     Ok(names::paths(&git.ok(vault, args!["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A", range])?.stdout)?.into_iter().collect())
 }
 
-/// The entries of the tree `commit` as path → (mode, object).
-fn tree_entries(git: &Git, vault: &Path, commit: &str) -> Result<BTreeMap<PathBuf, (String, String)>, String> {
-    let listed = git.ok(vault, args!["ls-tree", "-r", "-z", commit])?;
-    let mut entries = BTreeMap::new();
-    for entry in listed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
-        let (meta, path) = names::ls_entry(entry)?;
-        let mut it = meta.split(' ');
-        let (mode, _kind, oid) = (it.next().unwrap_or(""), it.next(), it.next().unwrap_or(""));
-        entries.insert(path, (mode.to_string(), oid.to_string()));
-    }
-    Ok(entries)
-}
-
 /// Every file that a merge of the sync in `base..HEAD` deleted although this device never had it, that `HEAD` lacks, that no later commit added **and that the remote's tip
 /// `base` holds**: only that is what a push would delete (a file that another device deleted on purpose since, or a purge took out, is not in `base` and is never brought
 /// back). A merge is the sync's when it carries the `Shale-Reason: merge` trailer of its message; one the person made in git is theirs and not looked at. No tree is read when no
@@ -143,7 +130,7 @@ fn left_over(git: &Git, vault: &Path, base: &str) -> Result<Vec<Missing>, String
     if gone.is_empty() {
         return Ok(vec![]);
     }
-    let at_base = tree_entries(git, vault, base)?;
+    let at_base = crate::git::incoming::tree_entries(git, vault, base)?;
     let mut missing = vec![];
     for path in gone {
         if let Some((mode, oid)) = at_base.get(&path) {

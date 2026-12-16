@@ -1285,6 +1285,12 @@ impl ShaleApp {
                     if let Some(why) = &doc.unreadable {
                         // never shown as an empty note that the next keystroke would save over the file (DATA-008)
                         ui.label(egui::RichText::new(format!("This note could not be read ({why}). It is shown read-only, and Shale will not change the file.")).color(theme::palette().link_missing));
+                        // the last text of the buffer stays visible, read-only and selectable for copying; it is never saved or indexed (#1487)
+                        if let Some(kept) = &doc.kept {
+                            ui.add_space(8.0);
+                            ui.label("The text this note had when it was last read:");
+                            ui.add(egui::TextEdit::multiline(&mut kept.as_str()).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY));
+                        }
                         return;
                     }
                     if reading {
@@ -1320,7 +1326,7 @@ impl ShaleApp {
                         tab.place.cursor = tab.editor.selection_chars(ui.ctx()).or(tab.place.cursor);
                         if changed {
                             doc.dirty = true;
-                            doc.last_edit = std::time::Instant::now();
+                            doc.last_edit = crate::scheduler::now();
                             self.thesis.after_key(vault, (rel.as_path(), &*doc), &mut tab.editor, before);
                         }
                         if let Some(a) = action {
@@ -1425,26 +1431,19 @@ impl ShaleApp {
     /// it is dismissed.
     pub fn paint_recovery_notice(&mut self, ui: &mut Ui) {
         let Some(first) = self.recovery.notice.last().cloned() else { return };
-        let screen = ui.ctx().content_rect();
         let mut dismissed = false;
-        egui::Area::new(egui::Id::unique("recovery-notice")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.min.x + 60.0, screen.max.y - 120.0)).show(ui.ctx(), |ui| {
-            egui::Frame::new().fill(theme::palette().banner_error_bg).stroke(Stroke::new(1.0, theme::palette().link_missing.gamma_multiply(0.7))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
-                ui,
-                |ui| {
-                    ui.set_max_width(420.0);
-                    ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
-                    ui.horizontal(|ui| {
-                        if ui.link("Open the folder").clicked() {
-                            if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
-                                self.toasts.push((e, std::time::Instant::now()));
-                            }
-                        }
-                        if ui.link("Dismiss").clicked() {
-                            dismissed = true;
-                        }
-                    });
-                },
-            );
+        crate::notice_stack::notice(&ui.ctx().clone(), "recovery", crate::notice_stack::Look::Error, |ui| {
+            ui.label(egui::RichText::new("Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.").color(theme::palette().text));
+            ui.horizontal(|ui| {
+                if ui.link("Open the folder").clicked() {
+                    if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
+                        self.toasts.push((e, std::time::Instant::now()));
+                    }
+                }
+                if ui.link("Dismiss").clicked() {
+                    dismissed = true;
+                }
+            });
         });
         if dismissed {
             crate::recovery::dismiss(&self.recovery.notice);

@@ -701,6 +701,13 @@ pub enum ChatUpdate {
     },
     /// something went wrong that the person should hear about
     Error(String),
+    /// The outcome of a command that came with the number of the host's connection (EXT-165, #1532): `update` is one of `Queued`, `NotSent`,
+    /// `NotSentIn`, `FileQueued`, `FileNotSent` or `EditNotSent`, and `connection` the number the command carried. A command without a number
+    /// is answered with the bare `update`.
+    Outcome {
+        connection: u64,
+        update: Box<ChatUpdate>,
+    },
 }
 
 impl std::fmt::Debug for ChatUpdate {
@@ -732,6 +739,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::EditNotSent { timeline, item, message, why } => f.debug_struct("EditNotSent").field("timeline", timeline).field("item", item).field("message", message).field("why", why).finish(),
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
+            ChatUpdate::Outcome { connection, update } => f.debug_struct("Outcome").field("connection", connection).field("update", update).finish(),
         }
     }
 }

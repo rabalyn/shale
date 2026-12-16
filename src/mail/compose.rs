@@ -36,6 +36,17 @@ pub struct Att {
     pub data: Arc<Vec<u8>>,
     /// The name of the file that holds the bytes beside a saved draft or mail (set by the outbox).
     pub file: String,
+    /// What the person chose when a note from disk held comments or versions of their own (MAIL-253, #1491); `None` for every other way in. Saved with the draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<PrivateChoice>,
+}
+
+/// What was chosen for a note from disk that holds comments or the person's own versions (MAIL-253, #1491): the copy without them (and how many
+/// of each it left out), or the whole note.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrivateChoice {
+    Stripped { comments: usize, versions: usize },
+    Whole,
 }
 
 /// A mail as the person is writing it.
@@ -544,6 +555,22 @@ pub fn att_from_note(file_name: &str, markdown: &str) -> Att {
     Att { name, mime: "text/markdown".into(), data: Arc::new(markdown.as_bytes().to_vec()), ..Att::default() }
 }
 
+/// The text of the bytes of a note as the vault reads it ([`crate::vault::decode_note`]: UTF-8, or the single-byte set that fits), the reason when it cannot be read as text (MAIL-127, #1486).
+/// UTF-16 without a byte order mark is refused by `decode_note` itself (#1487): with ASCII text its bytes are valid UTF-8 with NUL bytes, in which no marker of an own version is found.
+/// Never a lossy copy.
+pub fn note_text(bytes: Vec<u8>) -> Result<String, String> {
+    crate::vault::decode_note(bytes).map(|(text, _)| text)
+}
+
+/// The text of the bytes of a note file from disk, for the count of what goes along with it (MAIL-127, #1486): as [`note_text`], and when that fails UTF-16 with or without a byte order mark
+/// as the text tab reads it. Only the count reads this text; the bytes that go out are never changed.
+pub fn note_text_for_count(bytes: &[u8]) -> Result<String, String> {
+    note_text(bytes.to_vec()).or_else(|why| match crate::encoding::Charset::detect(bytes) {
+        Some(crate::encoding::Charset::Utf16Le | crate::encoding::Charset::Utf16Be) => crate::text_view::edit::TextDoc::parse(bytes, None).map(|d| d.text),
+        _ => Err(why),
+    })
+}
+
 /// [`att_from_note`] for a note of the vault that goes out by mail: without its check line and the person's versions (OWN-020), and **not at all** (an error that names the line) when
 /// a marker has no partner.
 pub fn att_from_note_checked(file_name: &str, markdown: &str) -> Result<(Att, Option<String>), String> {
@@ -581,6 +608,24 @@ mod tests {
     fn header_block(bytes: &[u8]) -> String {
         let s = String::from_utf8_lossy(bytes).into_owned();
         s.split("\r\n\r\n").next().unwrap_or("").to_string()
+    }
+
+    // spec: MAIL-127, OWN-020, #1486
+    // Without the NUL check in `vault::decode_note` the two UTF-16 files without a mark come back as text with NUL bytes; with `from_utf8_lossy` instead of `decode_note` the Windows-1252 text is damaged.
+    #[test]
+    fn mail_127_note_text_reads_a_note_as_the_vault_does_and_refuses_what_is_no_text() {
+        use crate::encoding::Charset;
+        let text = "# Größe, Café\nhi %%c%%\n<!-- shale: mine -->\nmine\n<!-- /shale: mine -->\n";
+        assert_eq!(note_text(text.as_bytes().to_vec()).as_deref(), Ok(text));
+        assert_eq!(note_text(Charset::Windows1252.encode_single("Größe, Café, Äpfel, Übermut – “x” 5 €\n").unwrap()).as_deref(), Ok("Größe, Café, Äpfel, Übermut – “x” 5 €\n"));
+        for (le, bom) in [(true, true), (false, true), (true, false), (false, false)] {
+            let bytes = Charset::encode_utf16(text, le, bom);
+            assert!(note_text(bytes.clone()).is_err(), "le {le}, mark {bom}");
+            // the count reads UTF-16, with and without a mark, and the bytes are not touched
+            assert_eq!(note_text_for_count(&bytes).as_deref(), Ok(text), "le {le}, mark {bom}");
+        }
+        let damaged = ["Größe, Übergröße, Äpfel ".as_bytes(), &[0xff][..], " und mehr".as_bytes()].concat();
+        assert!(note_text(damaged.clone()).is_err() && note_text_for_count(&damaged).is_err());
     }
 
     // spec: MAIL-125
@@ -945,5 +990,21 @@ mod tests {
         let plain = Draft { subject: "Re: x".into(), body: "thanks".into(), ..Draft::default() };
         assert!(!confirmations(&plain).contains(&Confirm::QuotesEncryptedInPlain));
         assert!(Confirm::QuotesEncryptedInPlain.question().contains("not encrypted"));
+    }
+
+    // spec: MAIL-253, #1491
+    // Take out `#[serde(default, …)]` on `Att::choice`: the draft JSON of before (no `choice`) no longer opens; take out `skip_serializing_if`: a draft with no choice gets a `choice` key.
+    #[test]
+    fn mail_253_a_draft_saved_before_opens_with_no_choice_and_a_choice_is_saved_and_comes_back() {
+        let old = r#"{"id":"d","attachments":[{"name":"Plan.md","mime":"text/markdown","file":"0-3-Plan.md"}]}"#;
+        let d: Draft = serde_json::from_str(old).unwrap();
+        assert_eq!(d.attachments[0].choice, None);
+        assert!(!serde_json::to_string(&d).unwrap().contains("choice"), "no choice, no key");
+        for choice in [PrivateChoice::Whole, PrivateChoice::Stripped { comments: 2, versions: 1 }] {
+            let mut with = d.clone();
+            with.attachments[0].choice = Some(choice);
+            let back: Draft = serde_json::from_str(&serde_json::to_string(&with).unwrap()).unwrap();
+            assert_eq!(back.attachments[0].choice, Some(choice));
+        }
     }
 }

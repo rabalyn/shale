@@ -507,3 +507,39 @@ mod scripted {
         assert_eq!(read(&b, "Adressbuch/Max.md"), "a's Max\n");
     }
 }
+
+// spec: SYNC-092, SYNC-120, #1476
+#[test]
+fn sync_092_a_private_note_that_the_remotes_tip_holds_is_not_asked_about_when_a_bad_merge_is_repaired() {
+    let env = Env::new("fo-tip-private");
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "one\n");
+    env.sync(&a);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    // the other device has the private note on the remote (put there by hand: its own check is not what this test is about)
+    let secret = "---\ntype: email\n---\nprivate offer\n";
+    write(&a, "Secret.md", secret);
+    git_as_t(&env, &a, &["add", "-A"]);
+    git_as_t(&env, &a, &["commit", "-q", "-m", "the private note"]);
+    env.git(&a, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let blob = env.git(&a, &["rev-parse", "HEAD:Secret.md"]);
+    // b has a commit of its own and a bad merge of an older Shale that deleted the note b never had
+    write(&b, "Mine.md", "mine\n");
+    git_as_t(&env, &b, &["add", "-A"]);
+    git_as_t(&env, &b, &["commit", "-q", "-m", "b's change"]);
+    env.git(&b, &["fetch", "-q", "origin"]);
+    bad_merge_of(&env, &b, MERGE_MESSAGE, &["Secret.md"]);
+    // b has not checked it at the tip's version: the list of checked files is empty (the person's check is not what lets the push through)
+    assert!(!crate::git::guard::Checked::load(&b).has("Secret.md", &blob), "b has no approval of the note");
+    // the break: in `guard::unpushed` take the `retain` out: the note that the repair writes again is held as a note of a private type, and nothing is pushed
+    let r = env.sync(&b);
+    assert!(r.blocked.is_empty(), "{:?}", r.blocked);
+    assert!(r.pushed, "{r:?}");
+    assert_eq!(r.brought_back, vec!["Secret.md".to_string()], "{r:?}");
+    assert_eq!(read(&b, "Secret.md"), secret);
+    assert!(files_on(&env, &remote).contains(&"Secret.md".to_string()), "the remote still has it");
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), env.git(&b, &["rev-parse", "HEAD"]));
+    assert!(!crate::git::guard::Checked::load(&b).has("Secret.md", &blob), "it went through without an approval");
+}

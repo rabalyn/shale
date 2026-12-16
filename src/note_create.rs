@@ -56,6 +56,10 @@ fn make(root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::R
         Some(t) => t.to_string(),
         None => String::new(),
     };
+    // a note that holds a NUL is never written (#1487)
+    if kind == FileKind::Note {
+        crate::vault::check_note_text(&text)?;
+    }
     fsutil::create_new(&abs, text.as_bytes())?;
     if kind == FileKind::Note {
         run_hooks(root, abs.parent().unwrap_or(root), &abs);

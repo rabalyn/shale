@@ -169,6 +169,9 @@ impl GraphView {
         if !self.search.active || !self.search.answered || self.note_count > 0 {
             return None;
         }
+        if self.search.failed {
+            return Some(tr("search-failed-list"));
+        }
         let facts = self.facts.search?;
         Some(if facts.hidden_by_filters > 0 { tr_count("graph-search-hidden", facts.hidden_by_filters) } else { tr("graph-search-none") })
     }

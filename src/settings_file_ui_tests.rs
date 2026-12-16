@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// A window on the user guide whose settings are saved to a file of this test.
 struct W {
@@ -154,7 +154,7 @@ fn cfg_012_saving_the_tab_writes_the_file_and_applies_the_setting() {
     // a tab that rests is saved by itself
     w.app.sf.text = w.app.sf.text.replace("toolbar_size = 19", "toolbar_size = 13");
     w.app.sf.dirty = true;
-    w.app.sf.last_edit = Instant::now() - Duration::from_secs(2);
+    w.app.sf.last_edit = crate::scheduler::now() - Duration::from_secs(2);
     w.hl.frames(&mut w.app, 2);
     assert_eq!(w.app.cfg.toolbar_size, 13);
     assert!(w.disk().contains("toolbar_size = 13") && !w.app.sf.dirty);
@@ -205,7 +205,7 @@ fn cfg_013_a_change_from_outside_does_not_replace_unsaved_text_of_the_tab() {
     assert!(w.app.sf.dirty && w.app.sf.disk_changed);
     assert!(w.toasts().iter().any(|m| m.contains("changed by another program")));
     // it is not saved over the file by itself
-    w.app.sf.last_edit = Instant::now() - Duration::from_secs(2);
+    w.app.sf.last_edit = crate::scheduler::now() - Duration::from_secs(2);
     w.hl.frames(&mut w.app, 2);
     assert!(w.disk().contains("show_left = false") && w.app.sf.dirty);
     // loading the file from disk gives up the text of the tab
@@ -236,7 +236,7 @@ fn cfg_014_text_with_an_error_is_not_saved_and_the_file_and_settings_stay() {
     assert!(!w.app.save_settings_file(true) && w.disk() == before);
     // it does not save by itself, and the view says what is wrong
     w.app.sf.error = Config::parse_text(&w.app.sf.text).err();
-    w.app.sf.last_edit = Instant::now() - Duration::from_secs(2);
+    w.app.sf.last_edit = crate::scheduler::now() - Duration::from_secs(2);
     w.hl.frames(&mut w.app, 2);
     assert_eq!(w.disk(), before);
     assert!(w.hl.text.iter().any(|(t, _)| t.contains("is not valid settings")), "{:?}", w.hl.text.iter().map(|x| &x.0).collect::<Vec<_>>());
@@ -305,7 +305,7 @@ fn cfg_015_unsaved_settings_text_goes_to_the_recovery_folder_at_exit() {
     w.app.open_settings_file();
     w.app.sf.text = w.disk().replace("toolbar_size = 110", "toolbar_size = 17");
     w.app.sf.dirty = true;
-    w.app.sf.last_edit = Instant::now();
+    w.app.sf.last_edit = crate::scheduler::now();
     eframe::App::on_exit(&mut w.app);
     assert!(w.disk().contains("toolbar_size = 17"));
     assert!(!rec.exists(), "a clean exit rescues nothing");
@@ -318,7 +318,7 @@ fn cfg_015_unsaved_settings_text_goes_to_the_recovery_folder_at_exit() {
     let mine = w.disk().replace("toolbar_size = 110", "toolbar_size = 19");
     w.app.sf.text = mine.clone();
     w.app.sf.dirty = true;
-    w.app.sf.last_edit = Instant::now();
+    w.app.sf.last_edit = crate::scheduler::now();
     w.write_outside(&w.disk().replace("toolbar_size = 110", "toolbar_size = 21"));
     w.app.check_settings_file();
     assert!(w.app.sf.disk_changed);
@@ -662,9 +662,56 @@ fn cfg_095_the_end_of_the_program_does_not_write_over_a_file_that_does_not_parse
     w.type_into_tab(mine.clone());
     w.app.sf.error = None;
     assert!(!w.app.sf.disk_changed, "the tab showed the broken text when the person repaired it");
-    // the break: in `on_exit` call `settings_file_flush(true)`, the person's own Save
+    // the break: in `end_saves` (program_end.rs) call `settings_file_flush(true)`, the person's own Save
     eframe::App::on_exit(&mut w.app);
     assert_eq!(w.disk(), broken);
     assert!(w.copies().is_empty());
     assert_eq!(std::fs::read_to_string(rec.join(crate::today::today_string()).join("settings/config.toml")).unwrap(), mine);
+}
+
+// spec: CFG-095, DATA-011
+#[test]
+fn cfg_095_a_change_of_the_window_that_the_end_of_the_program_cannot_save_goes_to_the_recovery_folder() {
+    // how the file looks at the end, and whether the change of the window is lost without the rescue
+    let cases: [(&str, fn(&str) -> String, bool); 3] = [
+        ("end-broken", |good| good.replace("toolbar_size = 110", "toolbar_size = ["), true),
+        ("end-clash", |good| good.replace("toolbar_size = 110", "toolbar_size = 21"), true),
+        ("end-other", |good| good.replace("show_left = true", "show_left = false"), false),
+    ];
+    for (tag, edit, lost) in cases {
+        let mut w = W::new(tag);
+        let rec = w.dir.join("recovery-root");
+        w.app.recovery.root = rec.clone();
+        w.app.cfg.toolbar_size = 15;
+        let theirs = edit(&w.disk());
+        w.write_outside(&theirs);
+        // the break: in `end_saves` call `save_config` instead of `save_config_at_exit`
+        eframe::App::on_exit(&mut w.app);
+        let rescued = rec.join(crate::today::today_string()).join("settings/unsaved-settings.toml");
+        if lost {
+            assert_eq!(w.disk(), theirs, "{tag}: the other program's file stays");
+            let text = std::fs::read_to_string(&rescued).unwrap();
+            assert!(text.lines().nth(2).unwrap().contains("toolbar_size") && text.contains("toolbar_size = 15"), "{tag}: {text}");
+            assert_eq!(crate::recovery::unseen(&rec).len(), 1, "{tag}: the next start tells it");
+        } else {
+            assert!(w.disk().contains("show_left = false") && w.disk().contains("toolbar_size = 15"), "{tag}: both changes are in the file");
+            assert!(!rescued.exists(), "{tag}: nothing is lost, nothing is rescued");
+        }
+    }
+}
+
+// spec: CFG-095, DATA-011
+#[test]
+fn cfg_095_a_save_of_the_settings_that_fails_at_the_end_of_the_program_leaves_the_change_in_the_recovery_folder() {
+    let mut w = W::new("end-fails");
+    let rec = w.dir.join("recovery-root");
+    w.app.recovery.root = rec.clone();
+    w.app.cfg.toolbar_size = 15;
+    // a folder in the place of the file: it can be neither read nor replaced
+    std::fs::remove_file(w.file()).unwrap();
+    std::fs::create_dir_all(w.file().join("in-the-way")).unwrap();
+    // the break: in `save_config_at_exit` return when the file cannot be read
+    eframe::App::on_exit(&mut w.app);
+    let text = std::fs::read_to_string(rec.join(crate::today::today_string()).join("settings/unsaved-settings.toml")).unwrap();
+    assert!(text.contains("toolbar_size = 15"));
 }

@@ -164,6 +164,33 @@ mod race {
         }
     }
 
+    // spec: XWIKI-148, DATA-003, DATA-026
+    #[test]
+    fn data_026_a_new_note_that_another_program_saves_with_a_byte_order_mark_keeps_their_text_has_one_block_and_the_mark_once() {
+        let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
+        // (their text, what the file holds after the hook): with a block of their own, and without one (the property gets a block of its own, below the mark)
+        let cases = [("\u{feff}---\ntitle: T\n---\nbody typed meanwhile\n", "\u{feff}---\ntitle: T\nwiki: true\n---\nbody typed meanwhile\n"), ("\u{feff}only their words\n", "\u{feff}---\nwiki: true\n---\nonly their words\n")];
+        for plain in [false, true] {
+            for (i, (theirs, expected)) in cases.iter().enumerate() {
+                let dir = vault_with_home(&format!("new-note-race-mark-{plain}-{i}"), "Work");
+                std::fs::create_dir_all(dir.join("Work")).unwrap();
+                if !plain && !shale_fsio::exchange_supported(&dir.join("Work")) {
+                    continue;
+                }
+                // the first try is overtaken (the program saves with the mark), the second reads the marked bytes and replaces them with no race: that read is the case of a note that holds a mark already
+                // the break: in `mark_note` give `encode_note` the form `None` instead of `form` (the mark is lost), or `strip_mark` in `decode_note` (the property is put above the mark, in a block of its own)
+                let armed = their_moments(&dir.join("Work/A.md"), &[saves(theirs)], plain, 1);
+                let rel = note_create::create_path(&dir, Path::new("Work"), "A", Some(MADE)).unwrap();
+                drop(armed);
+                let bytes = std::fs::read(dir.join(&rel)).unwrap();
+                assert_eq!(String::from_utf8(bytes.clone()).unwrap(), *expected, "plain {plain}, case {i}");
+                assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark, plain {plain}, case {i}");
+                assert_eq!(String::from_utf8(bytes).unwrap().matches("wiki: true").count(), 1, "the property once, plain {plain}, case {i}");
+                assert!(crate::vault::race_tests::hidden_in(&dir.join("Work")).is_empty(), "no hidden file, plain {plain}, case {i}");
+            }
+        }
+    }
+
     // spec: XWIKI-148, DATA-003
     #[test]
     fn xwiki_148_a_new_note_that_is_saved_at_every_try_is_left_as_that_program_saved_it_and_is_not_removed() {

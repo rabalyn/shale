@@ -11,7 +11,7 @@
 
 use super::names;
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The one place of this module that makes a folder: callers have sent the path through `vault::write_path` (the vault's files) or it lies in the git folder.
 fn make_folder(path: &Path) -> Result<(), String> {
@@ -22,6 +22,19 @@ fn make_folder(path: &Path) -> Result<(), String> {
 pub fn has_markers(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
     text.lines().any(|l| l.starts_with("<<<<<<< ")) && text.lines().any(|l| l.starts_with(">>>>>>> "))
+}
+
+/// The entries of the tree `commit` as path → (mode, object).
+pub fn tree_entries(git: &Git, vault: &Path, commit: &str) -> Result<BTreeMap<PathBuf, (String, String)>, String> {
+    let listed = git.ok(vault, args!["ls-tree", "-r", "-z", commit])?;
+    let mut entries = BTreeMap::new();
+    for entry in listed.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let (meta, path) = names::ls_entry(entry)?;
+        let mut it = meta.split(' ');
+        let (mode, _kind, oid) = (it.next().unwrap_or(""), it.next(), it.next().unwrap_or(""));
+        entries.insert(path, (mode.to_string(), oid.to_string()));
+    }
+    Ok(entries)
 }
 
 /// What a sync or an undo kept for the person.
@@ -152,7 +165,7 @@ fn kept_of(orig: &Path, root: &Path, items: &[(PathBuf, Vec<u8>)], new: bool) ->
 }
 
 /// A plain file's text; anything else (a link, a folder) or a failure to read is an error: the caller stops before git touches it.
-fn read_plain(vault: &Path, rel: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_plain(vault: &Path, rel: &Path) -> Result<Vec<u8>, String> {
     let abs = vault.join(rel);
     let shown = names::show(rel);
     let meta = std::fs::symlink_metadata(&abs).map_err(|e| format!("could not look at “{shown}”: {e}"))?;
@@ -244,6 +257,20 @@ pub fn keep_clashing_as(git: &Git, vault: &Path, stamp: &str, theirs: &str, hold
         }
     }
     Ok(made)
+}
+
+/// SYNC-143: the text `mine` of the file `rel` is kept as a conflict copy next to it unless it is exactly one of the `known` texts (what `HEAD` has under the names of its pair). `roots` are the copies
+/// of this run (a name is never given twice). None: nothing to keep. The copy is made with the helpers of every other copy (never over anything, a copy with the same text is used again), and the caller removes
+/// the file only after this returned.
+pub fn keep_unless_known(vault: &Path, stamp: &str, rel: &Path, mine: Vec<u8>, known: &[Vec<u8>], roots: &mut Vec<PathBuf>) -> Result<Option<Kept>, String> {
+    if known.contains(&mine) {
+        return Ok(None);
+    }
+    let items = vec![(PathBuf::new(), mine)];
+    let taken = |p: &Path| roots.iter().any(|r| r == p);
+    let (root, new) = place_copy(vault, stamp, rel, &items, &taken)?;
+    roots.push(root.clone());
+    Ok(Some(Kept { file: rel.to_path_buf(), copy: root, new }))
 }
 
 /// After an undo that took an ignored file of this device out of its place (the merge had replaced it): every file of `kept` that is gone

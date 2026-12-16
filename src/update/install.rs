@@ -266,6 +266,10 @@ pub struct Relaunch {
 /// The option the new program gets: it waits for the old one to let go of the single instance lock.
 pub const RESTARTED: &str = "--restarted";
 
+/// The option that follows [`RESTARTED`] in the restart of an update, with the start of the run that updated (seconds since 1970) as its value: it tells the new
+/// program which Shale is the old one, so a hung old Shale that still answers is never handed the folders (UPD-019, #1494).
+pub const AFTER_UPDATE: &str = "--after-update";
+
 impl Relaunch {
     /// Start it, detached from this process.
     pub fn spawn(&self) -> Result<(), String> {

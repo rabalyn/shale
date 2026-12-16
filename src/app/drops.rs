@@ -513,7 +513,7 @@ impl ShaleApp {
         let append = |doc: &mut NoteDoc| {
             doc.text = join(&doc.text).into();
             doc.dirty = true;
-            doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+            doc.last_edit = crate::scheduler::now() - std::time::Duration::from_secs(10);
         };
         if let Some(doc) = self.notes.get_mut(note) {
             append(doc);

@@ -654,6 +654,20 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
                 Ok(mut text) => {
                     // it becomes a new note: its properties would be put above a byte order mark (#1479)
                     crate::vault::strip_mark(&mut text);
+                    // UTF-16 without a mark is no text of a note: refused with the reason of the vault, not read with a replacement after every letter
+                    if let Some(why) = crate::vault::utf16_reason(text.as_bytes()) {
+                        notes.push(format!("Could not read “{name}”: {why}"));
+                        continue;
+                    }
+                    // a NUL becomes U+FFFD (nothing is lost, #1487), and the person is told
+                    let fixed = match crate::vault::replace_nul(&text) {
+                        std::borrow::Cow::Owned(fixed) => Some(fixed),
+                        std::borrow::Cow::Borrowed(_) => None,
+                    };
+                    if let Some(fixed) = fixed {
+                        notes.push(format!("A NUL character in “{name}” was replaced by \u{fffd}."));
+                        text = fixed;
+                    }
                     items.push(markdown_item(name, text));
                 }
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
@@ -717,7 +731,15 @@ pub fn clean_folder(s: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn yaml(s: &str) -> String {
-    let one_line: String = s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+    // a NUL becomes U+FFFD: a note that holds one is not read (#1487)
+    let one_line: String = s
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' => ' ',
+            '\0' => '\u{fffd}',
+            c => c,
+        })
+        .collect();
     format!("\"{}\"", one_line.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
