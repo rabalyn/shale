@@ -136,7 +136,23 @@ impl ShaleApp {
                         return false;
                     }
                 };
-                let moved = d.split_changed_mailboxes(&self.mail.root);
+                // accounts the person removed that still have drafts or unsent mails: ask first, live counts (MAIL-255)
+                if !std::mem::take(&mut d.remove_confirmed) {
+                    if let Some(q) = self.remove_question(&d.removed) {
+                        d.remove_ask = Some(q);
+                        return false;
+                    }
+                }
+                // what an account that gets a new id leaves behind, counted before the id changes
+                let left: Vec<(String, (usize, usize))> = d.changed_ids().into_iter().map(|id| (id.clone(), self.mail.unsent_of(&id))).collect();
+                // every new id is found before anything changes; otherwise the dialog stays, with nothing removed and no password moved
+                let moved = match d.split_changed_mailboxes(&self.mail.root) {
+                    Ok(moved) => moved,
+                    Err(e) => {
+                        d.error = Some(e);
+                        return false;
+                    }
+                };
                 self.cfg.mail_accounts = d.accounts.clone();
                 self.cfg.mail_sync_minutes = minutes;
                 self.cfg.mail_mark_read = d.mark_read;
@@ -149,9 +165,16 @@ impl ShaleApp {
                         let a = self.cfg.mail_accounts.iter().find(|a| &a.id == new);
                         let label = a.map(|a| if a.name.is_empty() { a.host.clone() } else { a.name.clone() }).unwrap_or_default();
                         let again = if a.is_some_and(|a| a.auth == crate::config::MailAuth::OAuth2) { " Sign in again for the new mailbox." } else { " Enter the password again if it is not the same." };
-                        self.toast(format!("“{label}” now points to another mailbox, so it starts with an empty local copy; the mail already copied from the old one stays in {}.{again}", self.mail.root.join(&id).display()));
+                        let kept = match left.iter().find(|(old, _)| *old == id) {
+                            Some((_, (drafts, unsent))) if drafts + unsent > 0 => format!(" Its {} stay on this computer under “Not in the settings” in Mail; nothing is sent from them.", crate::mail::ui::unsent_words(*drafts, *unsent)),
+                            _ => String::new(),
+                        };
+                        self.toast(format!("“{label}” now points to another mailbox, so it starts with an empty local copy; the mail already copied from the old one stays in {}.{kept}{again}", self.mail.root.join(&id).display()));
                     } else {
-                        self.toast(format!("The account was removed. Its mail already copied stays in {}.", self.mail.root.display()));
+                        let (drafts, unsent) = self.mail.unsent_of(&id);
+                        let kept =
+                            if drafts + unsent > 0 { format!(" Its {} stay there too, shown in Mail under “Not in the settings”; nothing is sent from them.", crate::mail::ui::unsent_words(drafts, unsent)) } else { String::new() };
+                        self.toast(format!("The account was removed. Its mail already copied stays in {}.{kept}", self.mail.root.display()));
                     }
                 }
                 for (id, pw) in std::mem::take(&mut d.passwords) {
@@ -176,6 +199,28 @@ impl ShaleApp {
                     }
                 }
                 true
+            }
+        }
+    }
+
+    /// The question before an account with drafts or unsent mails is removed, or `None` when no removed account has any (MAIL-255).
+    fn remove_question(&self, removed: &[String]) -> Option<String> {
+        let mut parts = vec![];
+        for id in removed {
+            let (drafts, unsent) = self.mail.unsent_of(id);
+            if drafts + unsent == 0 {
+                continue;
+            }
+            let name = self.cfg.mail_accounts.iter().find(|a| &a.id == id).map_or(id.clone(), |a| if a.name.is_empty() { a.host.clone() } else { a.name.clone() });
+            parts.push((name, crate::mail::ui::unsent_words(drafts, unsent)));
+        }
+        let tail = "They stay on this computer and are shown in Mail under “Not in the settings”; nothing is sent from them.";
+        match parts.as_slice() {
+            [] => None,
+            [(name, words)] => Some(format!("Remove the account “{name}”? It has {words}. {tail}")),
+            many => {
+                let each: Vec<String> = many.iter().map(|(n, w)| format!("“{n}” has {w}")).collect();
+                Some(format!("Remove these accounts? {}. {tail}", each.join("; ")))
             }
         }
     }

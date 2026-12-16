@@ -48,6 +48,32 @@ pub const DEBOUNCE: Duration = Duration::from_millis(300);
 pub const TEXT_CAP: usize = 200_000;
 /// While a sync runs the counts and the list are read again at most this often.
 const REFRESH_EVERY: Duration = Duration::from_millis(800);
+/// How long to wait before the mark of a queued mail of an away account is tried again after it failed (MAIL-255).
+const HOLD_RETRY: Duration = Duration::from_secs(5);
+/// Why a mail that waited for an account that was not in the settings was not sent (MAIL-255).
+pub const AWAY_MARK_WHY: &str = "The mail account was not in Shale's settings, so this mail was not sent. Check it and choose Retry to send it.";
+/// Why Retry and Send again are refused for a mail of an account that is not in the settings (MAIL-255).
+pub const AWAY_NO_SEND: &str =
+    "The mail account of this mail is not in Shale's settings, so nothing is sent from it. It is sent only when the same account is back in the settings. To send it now, choose Edit and pick another account in From.";
+
+/// "2 drafts and 1 mail that was not sent" (no part for a zero).
+pub fn unsent_words(drafts: usize, unsent: usize) -> String {
+    let mut parts = vec![];
+    if drafts > 0 {
+        parts.push(format!("{drafts} draft{}", if drafts == 1 { "" } else { "s" }));
+    }
+    if unsent > 0 {
+        parts.push(format!("{unsent} mail{} that {} not sent", if unsent == 1 { "" } else { "s" }, if unsent == 1 { "was" } else { "were" }));
+    }
+    parts.join(" and ")
+}
+
+/// An account that is not in the settings but has drafts or unsent mails (MAIL-255).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AwayAccount {
+    pub id: String,
+    pub title: String,
+}
 
 /// The check of the mail index when the store opens (MAIL-006, JOB-015): started at app start, shown by the mail view through this key.
 pub const MAIL_INDEX: Key = Key::new("mail-index");
@@ -299,6 +325,8 @@ enum Event {
     },
     /// The start-up check of drafts and outbox is done (MAIL-130, MAIL-133).
     Recovered(Result<Recovery, String>),
+    /// Does the store hold drafts or outbox entries? Looked at once per run when no account is set up and the mail tab was never opened (MAIL-255).
+    AwayMail(bool),
     /// A run of `send::send_due` ended.
     Sent {
         account: String,
@@ -483,6 +511,18 @@ pub struct MailView {
     pub(crate) vault_builds: usize,
     /// Drafts and outbox entries were announced once at start.
     announced_local: bool,
+    /// The ids of the accounts in the settings, as of the last frame (`None` before the first one).
+    live_accounts: Option<HashSet<String>>,
+    /// The accounts that were in the settings in every frame since Shale started, or since the last finished check (`None` after a check took it, until
+    /// the next frame while no check is done). A queued mail of any other account is held back when the next check is done, though its account may be
+    /// back by then (MAIL-255). `tick` makes and narrows it while `recovered` is false; `start_recovery` does not touch it, so two checks cannot reset it.
+    live_throughout: Option<HashSet<String>>,
+    /// The look for drafts and mails without an account in the settings was made (once per run, MAIL-255).
+    away_checked: bool,
+    /// When the mark that holds a queued mail of an away account failed last (it is tried again after `HOLD_RETRY`).
+    hold_retry: Option<Instant>,
+    /// The line about a failed mark was shown (not once per frame).
+    hold_problem_shown: bool,
     /// Local sent copies that the server does not have and nothing uploads (MAIL-210).
     pub unsent: Vec<crate::mail::db::UnsentCopy>,
     pub unsent_open: bool,
@@ -656,6 +696,11 @@ impl MailView {
             #[cfg(test)]
             vault_builds: 0,
             announced_local: false,
+            live_accounts: None,
+            live_throughout: None,
+            away_checked: false,
+            hold_retry: None,
+            hold_problem_shown: false,
             unsent: vec![],
             unsent_open: false,
             kbd: Default::default(),
@@ -791,8 +836,16 @@ impl MailView {
     /// Take in what the jobs and syncs reported, start the timers' work. Called every frame by
     /// the app; returns true while something is going on (the window keeps repainting).
     pub fn tick(&mut self, cfg: &Config, wanted: bool) -> bool {
+        let live: HashSet<String> = cfg.mail_accounts.iter().map(|a| a.id.clone()).collect();
+        // from the first frame, and again after a new check began, until a check is done: nothing that happens in between can reset the set
+        if !self.recovered {
+            self.live_throughout.get_or_insert_with(|| live.clone()).retain(|id| live.contains(id));
+        }
+        self.live_accounts = Some(live);
         if wanted || !cfg.mail_accounts.is_empty() {
             self.open_store();
+        } else {
+            self.look_for_away_mail();
         }
         self.consent = cfg.mail_encryption_consent.is_some();
         while let Ok(ev) = self.rx.try_recv() {
@@ -1146,6 +1199,9 @@ impl MailView {
                 self.dirty = true;
             }
             Event::Recovered(r) => self.on_recovered(r),
+            // the store is not opened for this: only the check of drafts and outbox runs, so a queued mail of an account that is away is marked
+            Event::AwayMail(true) if self.outbox.is_none() => self.start_recovery(),
+            Event::AwayMail(_) => {}
             Event::Sent { account, result } => {
                 self.send_running.remove(&account);
                 self.local_dirty = true;
@@ -1495,6 +1551,11 @@ impl MailView {
             v.push(FolderEntry::Local(LocalView::Drafts(a.id.clone())));
             v.push(FolderEntry::Local(LocalView::Outbox(a.id.clone())));
         }
+        // the accounts that are not in the settings, below the others, drawn the same way (MAIL-255)
+        for a in self.away_accounts() {
+            v.push(FolderEntry::Local(LocalView::Drafts(a.id.clone())));
+            v.push(FolderEntry::Local(LocalView::Outbox(a.id)));
+        }
         v
     }
 
@@ -1527,7 +1588,7 @@ impl MailView {
     /// view does not show its panes (MAIL-063). `sidebar`: the keyboard comes from the left
     /// sidebar, so it enters at the folder pane. The search field of the view is left first.
     pub fn step_pane(&mut self, ctx: &egui::Context, cfg: &Config, delta: isize, sidebar: bool) -> bool {
-        if self.compose.is_some() || !matches!(self.store, StoreState::Ready(_)) || cfg.mail_accounts.is_empty() {
+        if self.compose.is_some() || !matches!(self.store, StoreState::Ready(_)) || (cfg.mail_accounts.is_empty() && self.away_accounts().is_empty()) {
             return false;
         }
         let search_id = egui::Id::unique("mail-search");
@@ -2286,19 +2347,114 @@ impl MailView {
         }
         self.local_dirty = true;
         self.refresh_local();
+        // a queued mail of an account that was missing in any frame while the check ran is held back, though the account may be back (MAIL-255)
+        if let (Some(ob), Some(live)) = (self.outbox.clone(), self.live_throughout.take()) {
+            for i in self.local_items.iter().filter(|i| i.state == State::Queued && !live.contains(&i.account)) {
+                ob.hold_back(&i.account, &i.id);
+            }
+        }
         if !std::mem::replace(&mut self.announced_local, true) && !self.local_drafts.is_empty() {
             let n = self.local_drafts.len();
-            self.notices.push(format!("{n} unsent draft{} found: open Drafts to continue writing.", if n == 1 { "" } else { "s" }));
+            let away = self.local_drafts.iter().filter(|d| self.is_away(&d.account)).count();
+            let under = if away == 0 { String::new() } else { format!(" ({away} of them under “Not in the settings”, the account is not set up)") };
+            self.notices.push(format!("{n} unsent draft{} found{under}: open Drafts to continue writing.", if n == 1 { "" } else { "s" }));
         }
     }
 
     /// The check of drafts and outbox at start-up: a mail found in `Sending` becomes `Unsure`, a cut-off undo or
     /// queuing is finished. Nothing is sent before it is done.
     fn start_recovery(&mut self) {
-        let ob = Arc::new(Outbox::new(&self.root));
+        // the same outbox as before when there is one: what it holds back in memory stays held (MAIL-255)
+        let ob = self.outbox.clone().unwrap_or_else(|| Arc::new(Outbox::new(&self.root)));
         self.outbox = Some(ob.clone());
         self.recovered = false;
         self.spawn(move || ob.recover(crate::time::now(), &crate::today::today_string()), |r| Event::Recovered(flatten(r)));
+    }
+
+    /// With no account in the settings and the mail tab never opened the store stays closed, but a mail of an account that was away for this
+    /// run must still be marked, or it would go out by itself when the account is back in the next run (MAIL-255). Once per run, off the UI
+    /// thread, and nothing is created: it only looks whether `drafts/` or `outbox/` hold anything, and starts the check of drafts and outbox if so.
+    fn look_for_away_mail(&mut self) {
+        if self.away_checked || self.outbox.is_some() || !matches!(self.store, StoreState::Closed) {
+            return;
+        }
+        self.away_checked = true;
+        let root = self.root.clone();
+        self.spawn(move || Outbox::new(&root).holds_mail(), |r| Event::AwayMail(r.unwrap_or(true)));
+    }
+
+    /// Is the account of this mail not in the settings? (False until the first frame has told which accounts there are.)
+    pub fn is_away(&self, account: &str) -> bool {
+        self.live_accounts.as_ref().is_some_and(|s| !s.contains(account))
+    }
+
+    /// A mail that waits for the person: its account is away, or the mark that holds it could not be written yet (MAIL-255).
+    pub fn waits_for_person(&self, item: &Item) -> bool {
+        self.is_away(&item.account) || self.outbox.as_ref().is_some_and(|o| o.is_held(&item.account, &item.id))
+    }
+
+    /// The accounts that are not in the settings and have drafts or outbox entries that are not sent, by id (MAIL-255).
+    pub fn away_accounts(&self) -> Vec<AwayAccount> {
+        let drafts = self.local_drafts.iter().filter(|d| self.is_away(&d.account)).map(|d| d.account.as_str());
+        let mails = self.local_items.iter().filter(|i| self.is_away(&i.account) && i.state != State::Sent).map(|i| i.account.as_str());
+        let ids: std::collections::BTreeSet<&str> = drafts.chain(mails).collect();
+        ids.into_iter().map(|id| AwayAccount { title: self.account_title(id), id: id.to_string() }).collect()
+    }
+
+    /// How many drafts and unsent mails (queued, failed, unsure or being sent) an account has on disk, counted now (MAIL-255).
+    pub fn unsent_of(&self, account: &str) -> (usize, usize) {
+        let ob = self.outbox.clone().unwrap_or_else(|| Arc::new(Outbox::new(&self.root)));
+        let drafts = ob.list_drafts(Some(account)).len();
+        let unsent = ob.list(Some(account)).iter().filter(|i| matches!(i.state, State::Queued | State::Failed | State::Unsure | State::Sending)).count();
+        (drafts, unsent)
+    }
+
+    /// A queued mail of an account that is not in the settings is held back in memory as soon as a frame sees it (MAIL-255). It cannot hold back
+    /// a mail the person just retried from a stale list: Retry is refused for an account that is away, so the account of a retried mail is in
+    /// the settings and `is_away` is false for it.
+    fn hold_back_away(&self) {
+        let Some(ob) = &self.outbox else { return };
+        for i in self.local_items.iter().filter(|i| i.state == State::Queued && self.is_away(&i.account)) {
+            ob.hold_back(&i.account, &i.id);
+        }
+    }
+
+    /// Every mail that is held back is marked as waiting for the person, whether its account is away or back, until the write worked
+    /// (MAIL-255); the person is told once how many wait. A failed write is one problem line and is tried again after `HOLD_RETRY`; the mail
+    /// is not sent meanwhile.
+    fn hold_away_mail(&mut self) {
+        let Some(ob) = self.outbox.clone() else { return };
+        let held = ob.held_mails();
+        if held.is_empty() || self.hold_retry.is_some_and(|t| t.elapsed() < HOLD_RETRY) {
+            return;
+        }
+        let (mut marked, mut failed) = (0usize, vec![]);
+        for (a, i) in &held {
+            match ob.hold_for_person(a, i, AWAY_MARK_WHY) {
+                Ok(true) => marked += 1,
+                Ok(false) => {}
+                Err(e) => failed.push(e),
+            }
+        }
+        self.hold_retry = if failed.is_empty() { None } else { Some(Instant::now()) };
+        if marked > 0 {
+            self.notices.push(format!(
+                "{marked} mail{} for an account that is not in Shale's settings {} not sent. {} in Mail, under “Not in the settings” (or under the account, when it is back), in the Outbox: check {} and choose Retry to send {}.",
+                if marked == 1 { "" } else { "s" },
+                if marked == 1 { "was" } else { "were" },
+                if marked == 1 { "It waits for you" } else { "They wait for you" },
+                if marked == 1 { "it" } else { "each" },
+                if marked == 1 { "it" } else { "one" },
+            ));
+        }
+        if let Some(first) = failed.first() {
+            if !std::mem::replace(&mut self.hold_problem_shown, true) {
+                self.problems.push(format!("A mail for an account that is not in the settings could not be marked as waiting for you, so it is held back and not sent; Shale tries again: {first}"));
+            }
+        } else {
+            self.hold_problem_shown = false;
+        }
+        self.refresh_local();
     }
 
     /// Read the lists of drafts and outbox entries from disk (small files; done when something changed).
@@ -2336,12 +2492,15 @@ impl MailView {
                 self.compose_save();
             }
         }
+        self.hold_back_away();
         if !self.recovered {
             return;
         }
+        self.hold_away_mail();
         let now = crate::time::now();
+        let Some(ob) = self.outbox.clone() else { return };
         for a in &cfg.mail_accounts {
-            let due = self.local_items.iter().any(|i| i.account == a.id && ((i.state == State::Queued && i.send_after <= now) || (i.state == State::Sent && !i.copy_done)));
+            let due = self.local_items.iter().any(|i| i.account == a.id && ((i.state == State::Queued && i.send_after <= now && !ob.is_held(&i.account, &i.id)) || (i.state == State::Sent && !i.copy_done)));
             if due && !self.send_stopped.contains(&a.id) {
                 self.start_send(a);
             }
@@ -2982,16 +3141,25 @@ impl MailView {
         if let Some((a, i)) = out.edit {
             back_to_editor = Some(ob.edit(&a, &i, now, &date));
         }
+        // nothing is sent from an account that is not in the settings, whatever way the person asked (MAIL-255)
         if let Some((a, i)) = out.retry {
-            self.send_stopped.remove(&a);
-            if let Err(e) = ob.retry(&a, &i, now) {
-                self.problems.push(format!("Retry: {e}"));
+            if self.is_away(&a) {
+                self.problems.push(format!("Retry: {AWAY_NO_SEND}"));
+            } else {
+                self.send_stopped.remove(&a);
+                if let Err(e) = ob.retry(&a, &i, now) {
+                    self.problems.push(format!("Retry: {e}"));
+                }
             }
         }
         if let Some((a, i)) = out.send_again {
-            self.send_stopped.remove(&a);
-            if let Err(e) = ob.send_again(&a, &i, now) {
-                self.problems.push(format!("Send again: {e}"));
+            if self.is_away(&a) {
+                self.problems.push(format!("Send again: {AWAY_NO_SEND}"));
+            } else {
+                self.send_stopped.remove(&a);
+                if let Err(e) = ob.send_again(&a, &i, now) {
+                    self.problems.push(format!("Send again: {e}"));
+                }
             }
         }
         if let Some((a, i)) = out.discard {
@@ -3016,7 +3184,7 @@ impl MailView {
 
     /// Undo send for the newest waiting mail (the strip's button).
     pub fn undo_newest(&mut self) {
-        if let Some((a, i, _)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now()) {
+        if let Some((a, i, _)) = crate::mail::compose_ui::queued_text(&self.local_items, crate::time::now(), |i| self.waits_for_person(i)) {
             self.apply_local_out(LocalOut { undo: Some((a, i)), ..Default::default() });
         }
     }
@@ -3575,5 +3743,201 @@ mod tests {
         let lines: Vec<&String> = v.problems.iter().filter(|p| p.contains("disk full")).collect();
         assert_eq!(lines.len(), 1, "{:?}", v.problems);
         assert!(lines[0].contains("2 entries") && lines[0].contains("others were checked"), "{}", lines[0]);
+    }
+
+    /// Tick a view until `done`, never more than 40 seconds.
+    fn pump(v: &mut MailView, cfg: &Config, wanted: bool, what: &str, done: impl Fn(&MailView) -> bool) {
+        let start = Instant::now();
+        loop {
+            v.tick(cfg, wanted);
+            if done(v) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(40), "timed out waiting for: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// An account of the settings that has an SMTP server (the view never reaches it in these tests).
+    fn smtp_account(id: &str) -> MailAccount {
+        MailAccount { id: id.into(), user: "ada@example.com".into(), host: "localhost".into(), smtp_host: "localhost".into(), ..MailAccount::default() }
+    }
+
+    /// A mail that is due now, queued for `acct` in the store `root`.
+    fn queue_due(root: &std::path::Path, acct: &MailAccount, subject: &str) -> Item {
+        let mut d = send::new_draft(acct);
+        d.to = "bob@x.de".into();
+        d.subject = subject.into();
+        d.body = "words".into();
+        send::queue_draft(&Outbox::new(root), acct, &d, 0, crate::time::now(), &crate::today::today_string()).unwrap()
+    }
+
+    /// A view whose SMTP factory counts the connections it is asked for (and refuses them).
+    fn counting_view(root: &std::path::Path) -> (MailView, Arc<std::sync::atomic::AtomicUsize>) {
+        let connects = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut v = MailView::new(root.to_path_buf());
+        v.watch.enabled = false;
+        let c = connects.clone();
+        v.smtp_factory = Arc::new(move |_, _| {
+            c.fetch_add(1, Ordering::SeqCst);
+            Err("no SMTP server in this test".to_string())
+        });
+        (v, connects)
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out the `else { self.look_for_away_mail(); }` branch in `tick`: nothing marks the mail in the first run (no account, the tab never open), and in the second
+    // run, with the account back, the mail is sent (the connection counter is not 0).
+    // Take out `self.hold_away_mail();` in `tick_local`: the same.
+    #[test]
+    fn mail_255_an_account_that_was_away_for_a_whole_run_without_the_mail_tab_sends_nothing_when_it_is_back() {
+        let root = temp("away-no-tab");
+        let acct = smtp_account("mail1");
+        let item = queue_due(&root, &acct, "Waited for weeks");
+        let on_disk = |state: State| Outbox::new(&root).get("mail1", &item.id).is_some_and(|i| i.state == state);
+        // run 1: no account in the settings, the mail tab is never open
+        let none = Config { mail_sync_minutes: 0, ..Config::default() };
+        let (mut v, connects) = counting_view(&root);
+        pump(&mut v, &none, false, "the mail is marked", |_| on_disk(State::Failed));
+        assert!(matches!(v.store, StoreState::Closed), "the store was not opened for it");
+        let names: Vec<String> = std::fs::read_dir(root.to_path_buf()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(names.iter().all(|n| ["drafts", "outbox", ".trash"].contains(&n.as_str())), "no store and no other folder was made: {names:?}");
+        assert_eq!(Outbox::new(&root).get("mail1", &item.id).unwrap().error.as_deref(), Some(AWAY_MARK_WHY));
+        assert!(v.notices.iter().any(|n| n.contains("1 mail for an account that is not in Shale's settings was not sent")), "{:?}", v.notices);
+        assert_eq!(v.notices.iter().filter(|n| n.contains("not in Shale's settings")).count(), 1, "one notice");
+        assert_eq!(connects.load(Ordering::SeqCst), 0);
+        drop(v);
+        // run 2: the account is back
+        let (mut v, connects) = counting_view(&root);
+        let back = Config { mail_accounts: vec![acct], mail_sync_minutes: 0, ..Config::default() };
+        pump(&mut v, &back, false, "the start-up check is done", |v| v.recovered && v.ready_store().is_some());
+        for _ in 0..200 {
+            v.tick(&back, false);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(connects.load(Ordering::SeqCst), 0, "nothing was sent, not even a connection was tried");
+        assert!(on_disk(State::Failed));
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out the `insert` line of `Outbox::hold_for_person`: with the account back the mail is sent (the connection counter is not 0).
+    // Replace the `!ob.is_held(…)` in the `due` of `tick_local` by `true`: a send job starts every frame (it begins nothing); the counter stays 0, so the line to take out for this
+    // test is the `is_held` check of `Outbox::begin_send`.
+    #[test]
+    fn mail_255_when_the_mark_cannot_be_written_nothing_is_sent_in_this_run_and_one_problem_says_so() {
+        let root = temp("away-mark-fails");
+        let acct = smtp_account("mail1");
+        let item = queue_due(&root, &acct, "Cannot be marked");
+        let entry = root.join("outbox").join("mail1").join(format!("{}.json", item.id));
+        let bytes = std::fs::read(&entry).unwrap();
+        // every write of this view's outbox fails
+        let crashing = Outbox::new(&root);
+        crashing.crash_at_step(0);
+        let (mut v, connects) = counting_view(&root);
+        v.outbox = Some(Arc::new(crashing));
+        let away = Config { mail_sync_minutes: 0, ..Config::default() };
+        pump(&mut v, &away, true, "the mark was tried", |v| !v.problems.is_empty());
+        // the account is back in this run
+        let back = Config { mail_accounts: vec![acct], mail_sync_minutes: 0, ..Config::default() };
+        for _ in 0..300 {
+            v.tick(&back, true);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(connects.load(Ordering::SeqCst), 0, "not sent in this run, not even a connection");
+        assert_eq!(v.problems.len(), 1, "one line, not one per frame: {:?}", v.problems);
+        assert!(v.problems[0].contains("could not be marked"), "{:?}", v.problems);
+        assert_eq!(std::fs::read(&entry).unwrap(), bytes, "nothing was written");
+        assert!(v.waits_for_person(&v.local_items[0]), "the list and the strip say it waits");
+    }
+
+    // spec: MAIL-255, #1510
+    // Make `hold_away_mail` go over the mails of away accounts only (filter `held` by `is_away`): after the account is back the mark is not written again, the entry
+    // stays Queued on disk, and the next run (the second view) sends it.
+    #[test]
+    fn mail_255_a_mark_that_failed_while_the_account_was_away_is_written_when_the_account_is_back_and_a_new_run_sends_nothing() {
+        let root = temp("away-mark-later");
+        let acct = smtp_account("mail1");
+        let item = queue_due(&root, &acct, "Marked later");
+        let on_disk = |state: State| Outbox::new(&root).get("mail1", &item.id).is_some_and(|i| i.state == state);
+        let crashing = Outbox::new(&root);
+        crashing.crash_at_step(0);
+        let (mut v, connects) = counting_view(&root);
+        v.outbox = Some(Arc::new(crashing));
+        let away = Config { mail_sync_minutes: 0, ..Config::default() };
+        pump(&mut v, &away, true, "the mark was tried", |v| !v.problems.is_empty());
+        let back = Config { mail_accounts: vec![acct.clone()], mail_sync_minutes: 0, ..Config::default() };
+        for _ in 0..50 {
+            v.tick(&back, true);
+        }
+        assert!(on_disk(State::Queued), "still not written");
+        // the write works again; the pause before the next try is ended by the test
+        v.outbox.as_ref().unwrap().no_crash();
+        v.hold_retry = None;
+        pump(&mut v, &back, true, "the mark is written although the account is back", |_| on_disk(State::Failed));
+        for _ in 0..100 {
+            v.tick(&back, true);
+        }
+        assert_eq!(connects.load(Ordering::SeqCst), 0, "not sent in this run");
+        drop(v);
+        // a new run: nothing is sent
+        let (mut v, connects) = counting_view(&root);
+        pump(&mut v, &back, false, "the check is done", |v| v.recovered && v.ready_store().is_some());
+        for _ in 0..200 {
+            v.tick(&back, false);
+        }
+        assert_eq!(connects.load(Ordering::SeqCst), 0);
+        assert!(on_disk(State::Failed));
+    }
+
+    // spec: MAIL-255, #1510
+    // Take out the `live_throughout` loop in `on_recovered` (or make `tick` start the set only when a check starts): the account was away in the first frame and is back
+    // when the check ends, nothing holds the mail, and the connection counter is not 0.
+    // Which events can be taken in when: the first tick (no account, `wanted` false) only starts the look (`AwayMail`, a job); its answer and then the answer of the check
+    // (`Recovered`) are taken in by the later ticks, in which the account is back. The mail is in `local_items` only after `on_recovered`, so `hold_back_away` never sees it while
+    // the account is away; only `live_throughout` can hold it.
+    #[test]
+    fn mail_255_an_account_that_was_away_in_the_first_frame_and_is_back_when_the_start_up_check_ends_holds_its_mail() {
+        let root = temp("away-first-frame");
+        let acct = smtp_account("mail1");
+        let item = queue_due(&root, &acct, "Away at the start");
+        let on_disk = |state: State| Outbox::new(&root).get("mail1", &item.id).is_some_and(|i| i.state == state);
+        let (mut v, connects) = counting_view(&root);
+        let away = Config { mail_sync_minutes: 0, ..Config::default() };
+        let back = Config { mail_accounts: vec![acct], mail_sync_minutes: 0, ..Config::default() };
+        v.tick(&away, false);
+        assert!(v.local_items.is_empty() && !v.recovered, "nothing has been taken in with the account away");
+        pump(&mut v, &back, true, "the mail is marked", |_| on_disk(State::Failed));
+        for _ in 0..200 {
+            v.tick(&back, true);
+        }
+        assert_eq!(connects.load(Ordering::SeqCst), 0, "nothing was sent");
+        assert!(on_disk(State::Failed));
+    }
+
+    // spec: MAIL-255, #1510
+    // Put `self.live_throughout = Some(…)` back into `start_recovery` (the second start overwrites the set with one that has the account): the mail is not held and `is_held` fails.
+    // Take out the `live_throughout.take()` in `on_recovered`'s loop: the same.
+    #[test]
+    fn mail_255_two_starts_of_the_check_do_not_reset_the_accounts_that_were_away() {
+        let root = temp("away-two-starts");
+        let acct = smtp_account("mail1");
+        let item = queue_due(&root, &acct, "Away, then back");
+        let (mut v, _connects) = counting_view(&root);
+        let away = Config { mail_sync_minutes: 0, ..Config::default() };
+        let back = Config { mail_accounts: vec![acct], mail_sync_minutes: 0, ..Config::default() };
+        // the first frame has no account; then the account is back, the store opens and the check starts a second time; the answer of the first one arrives
+        v.tick(&away, false);
+        v.live_accounts = Some(back.mail_accounts.iter().map(|a| a.id.clone()).collect());
+        v.start_recovery();
+        v.start_recovery();
+        // the answers are taken in by hand, with no tick in between that could hold the mail back by itself
+        let ob = v.outbox.clone().unwrap();
+        v.on_recovered(Ok(Recovery::default()));
+        assert_eq!(v.local_items.len(), 1);
+        assert!(ob.is_held("mail1", &item.id), "held although the account is back");
+        // a second answer finds nothing to take and changes nothing
+        v.on_recovered(Ok(Recovery::default()));
+        assert!(ob.is_held("mail1", &item.id));
+        assert!(ob.begin_send("mail1", &item.id, crate::time::now() + 1).is_err());
     }
 }

@@ -1455,6 +1455,15 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
   ![An outbox mail that was not sent](userguide/z_media/screenshots/outbox-failed.webp)
   ![An outbox mail that may have been sent](userguide/z_media/screenshots/outbox-unsure.webp)
 
+- **An account that is not in the settings** (edited out, damaged, rolled back, synced) keeps its drafts and
+  outbox on disk. They are shown below the accounts as **Not in the settings: …** with the same Drafts and
+  Outbox. A queued mail of that account is never sent by itself, whatever the time away: it is marked as not
+  sent with the reason, also when the account comes back, and only **Retry** sends it. Retry and Send again
+  are off while the account is missing (an account added again in the settings is a new one; to send now, **Edit** the
+  mail and pick another account in From); open, edit, copy and discard work. A new account never takes the
+  id of an old one that still has drafts or an outbox. Removing an account that has drafts or unsent mails asks first and
+  counts them; they stay and nothing is sent from them.
+
 - **Questions before sending**: with no subject, with no text, and when the text says "attached" /
   "attachment" / "angehängt" / "anbei" / "Anhang" but nothing is attached. Bcc recipients get the mail
   but are never written into it; no read receipt is requested; the `User-Agent` header is off unless
