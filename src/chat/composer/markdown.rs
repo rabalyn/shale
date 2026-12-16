@@ -910,6 +910,20 @@ mod tests {
         }
     }
 
+    // spec: CHAT-570, #1485
+    #[test]
+    fn chat_570_a_percent_comment_that_holds_an_opener_nothing_closes_is_not_converted_by_any_path_and_a_lone_arrow_is_text() {
+        for text in ["%% a <!-- b %% SECRET -->", "ok\n%% a\n<!-- b\n%% SECRET -->"] {
+            assert_eq!(convert(text), None, "{text:?}");
+            assert_eq!(shale_only(text), None, "{text:?}");
+            assert!(link_spans(&format!("{text} [[A.txt]]")).is_empty(), "{text:?}: a text in doubt offers no file");
+        }
+        // a lone end is prose, sent as typed
+        assert_eq!(convert("a --> b").unwrap().body, "a --> b");
+        // a closed comment inside a `%%` comment is fine
+        assert_eq!(convert("ok %% x <!-- y --> z %%").unwrap().body, "ok");
+    }
+
     // spec: CHAT-524, CHAT-570
     #[test]
     fn chat_524_a_link_in_a_comment_or_reaching_into_one_is_no_link_and_a_live_link_keeps_its_range() {

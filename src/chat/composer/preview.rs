@@ -57,6 +57,17 @@ mod tests {
         assert_eq!(preview(&format!("%% {}", "x".repeat(LONG))), Preview::TooLong);
     }
 
+    // spec: CHAT-570, #1485
+    #[test]
+    fn chat_570_a_percent_comment_that_holds_an_opener_nothing_closes_has_no_preview() {
+        for text in ["%% a <!-- b %% SECRET -->", "ok\n%% a\n<!-- b\n%% SECRET -->"] {
+            assert_eq!(preview(text), Preview::Doubt, "{text:?}");
+        }
+        for text in ["%% a <!-- x --> b %% ok", "a --> b"] {
+            assert!(matches!(preview(text), Preview::Html(_)), "{text:?}");
+        }
+    }
+
     // spec: CHAT-507
     #[test]
     fn chat_507_the_preview_is_the_converted_html_not_the_notes_own_rendering() {

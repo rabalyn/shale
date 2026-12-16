@@ -72,19 +72,12 @@ enum Refusal {
     NoMark,
 }
 
-/// The start of the first comment of `text` (as `find` reads it) that holds a `<!--` with no `-->` behind it inside the same comment: an HTML comment ends at its first `-->`,
-/// so every `<!--` inside it is such a one, and `%% a <!-- b %% PRIVATE -->` leaves ` PRIVATE -->` as text. A `<!--` that is closed inside a `%%` comment (`%% a <!-- x --> b %%`)
-/// is fine. A marker of the program does not count as an exception: `<!-- a`, a thesis marker line, `PRIVATE -->` is such a comment too. `comments::notices` says the same
-/// of an export, which is only warned (#1461); a sink does not send what it cannot tell (#1460).
+/// The start of the first comment of `text` (as `find` reads it) that holds a `<!--` with no `-->` behind it inside the same comment
+/// ([`comments::opener_left`], which says why): `%% a <!-- b %% PRIVATE -->` leaves ` PRIVATE -->` as text. A marker of the program does not count as an exception: `<!-- a`,
+/// a thesis marker line, `PRIVATE -->` is such a comment too. `comments::notices` says the same of an export, which is only warned (#1461); a sink does not send what it
+/// cannot tell (#1460), and a chat message sends nothing of it either (`comments::in_message`, #1485).
 fn holds_opener(text: &str) -> Option<usize> {
-    crate::markdown::comments::find(text)
-        .into_iter()
-        .find(|r| {
-            let comment = &text[r.clone()];
-            let inner = comment.strip_prefix("%%").and_then(|i| i.strip_suffix("%%")).or_else(|| comment.strip_prefix("<!--").and_then(|i| i.strip_suffix("-->"))).unwrap_or("");
-            inner.match_indices("<!--").any(|(i, _)| !inner[i + 4..].contains("-->"))
-        })
-        .map(|r| r.start)
+    crate::markdown::comments::find(text).into_iter().find(|r| crate::markdown::comments::opener_left(&text[r.clone()]).is_some()).map(|r| r.start)
 }
 
 /// `text` without any comment: [`marked`], then rounds of `unclosed` (a sign that never closes refuses) and `strip`, **marking again after each strip**, until nothing changes.

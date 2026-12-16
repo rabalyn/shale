@@ -1,6 +1,6 @@
 //! The comments of a note (EDIT-154) and the shared pass before every export.
 
-use super::comments::{contains, find, in_message, is_marker, mask, notices, strip, unclosed};
+use super::comments::{contains, find, in_message, is_marker, mask, notices, opener_left, strip, unclosed};
 use super::export_prep::{begin, check_comments, prepare_for_export, quietly, take_comment_notices};
 use crate::block_cuts_tests::{soup, Rng};
 
@@ -663,4 +663,43 @@ fn chat_570_a_message_names_the_line_and_the_sign_of_the_first_doubt_of_any_kind
     let text = "é %%ü%% <!-- ö -->";
     let found = in_message(text).unwrap();
     assert_eq!(found.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(), ["%%ü%%", "<!-- ö -->"]);
+}
+
+// spec: CHAT-570, #1485
+#[test]
+fn chat_570_a_percent_comment_that_holds_an_opener_nothing_closes_is_a_doubt_with_the_line_of_the_opener() {
+    // the shape: the `%%` comment ends at its second `%%`, and ` SECRET -->` would be sent as text
+    assert_eq!(in_message("%% a <!-- b %% SECRET -->"), Err((1, "<!--")));
+    assert_eq!(in_message("x %% a <!-- b %% SECRET -->"), Err((1, "<!--")));
+    // over lines: the line of the `<!--`, not of the `%%`
+    assert_eq!(in_message("ok\n%% a\n<!-- b\n%% SECRET -->"), Err((3, "<!--")));
+    // the smaller line wins: the scan's doubt (an opener that nothing closes) is on line 2
+    assert_eq!(in_message("%% a <!-- b %% ok\nz <!-- unclosed"), Err((1, "<!--")));
+    // on a tie the scan's doubt comes first (the lone `%%` after the closed comment, line 1)
+    assert_eq!(in_message("%%a <!-- b%% c %% d"), Err((1, "%%")));
+    // a `<!--` that is closed inside the comment is fine
+    let text = "%% a <!-- x --> b %% ok";
+    let found = in_message(text).unwrap();
+    assert_eq!(found.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(), ["%% a <!-- x --> b %%"]);
+    // a lone `-->` in prose is no comment and no doubt
+    assert_eq!(in_message("a --> b"), Ok(vec![]));
+    assert_eq!(in_message("a --> b\n%%x%% -->").unwrap().len(), 1);
+}
+
+// spec: CHAT-570, #1485
+#[test]
+fn chat_570_opener_left_is_the_offset_of_the_first_opener_no_end_follows_inside_one_comment() {
+    assert_eq!(opener_left("%% a <!-- b %%"), Some(5));
+    assert_eq!(opener_left("%%<!--%%"), Some(2));
+    // an HTML comment ends at its first end, so an opener inside it has none behind it inside the comment
+    assert_eq!(opener_left("<!-- a <!-- b -->"), Some(7));
+    // (a text that is not one comment: the first `-->` is behind the opener)
+    assert_eq!(opener_left("<!-- a <!-- b --> c -->"), None);
+    assert_eq!(opener_left("%% a <!-- x --> b %%"), None);
+    assert_eq!(opener_left("%% a <!-- x --> <!-- y %%"), Some(16));
+    assert_eq!(opener_left("%% é <!-- b %%"), Some(6), "bytes");
+    assert_eq!(opener_left("%% plain %%"), None);
+    assert_eq!(opener_left("<!-- plain -->"), None);
+    // not a comment of either form: nothing to say
+    assert_eq!(opener_left("<!-- a"), None);
 }

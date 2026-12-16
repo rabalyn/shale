@@ -23,16 +23,31 @@ pub fn find(text: &str) -> Vec<Range<usize>> {
 
 /// The comments of a **chat message** (CHAT-570, #1480): its byte ranges, or the 1-based line and the opener (`%%` or `<!--`) of the first place
 /// that is in doubt, of any kind (an opener that no closer follows, a lone `%%` held back, a closed HTML comment that holds another `<!--`), in the
-/// order of the lines. A message is no note, so it is read as the text it is: no front matter (a message that starts with `---` is scanned from its first
+/// order of the lines (a `%%` comment that holds a `<!--` that nothing closes inside it, `%% a <!-- b %% SECRET -->`, is one too, #1485: a lone `-->` in prose is none). A message is no note, so it is read as the text it is: no front matter (a message that starts with `---` is scanned from its first
 /// line), no Excalidraw exception, and no HTML comment is a marker of the program (`<!-- shale-list -->` is a comment like any other). Code is as in
 /// [`find`]. The block form of the doubtful `%%` is read as an export reads it ([`strip`]). A caller that cannot tell what is private sends nothing.
 pub fn in_message(text: &str) -> Result<Vec<Range<usize>>, (usize, &'static str)> {
     let scanned = scan(text, Of::Message);
-    let first = scanned.doubts.iter().min_by_key(|d| d.line);
-    match first {
-        None => Ok(scanned.ranges),
-        Some(d) => Err((d.line, d.kind.sign())),
+    let scan_doubt = scanned.doubts.iter().min_by_key(|d| d.line).map(|d| (d.line, d.kind.sign()));
+    let left = scanned.ranges.iter().find_map(|r| opener_left(&text[r.clone()]).map(|at| (text[..r.start + at].matches('\n').count() + 1, "<!--")));
+    // the smaller line wins; on a tie the scan's doubt
+    match (scan_doubt, left) {
+        (None, None) => Ok(scanned.ranges),
+        (Some(d), None) | (None, Some(d)) => Err(d),
+        (Some(d), Some(l)) => Err(if l.0 < d.0 { l } else { d }),
     }
+}
+
+/// The byte offset, within `comment` (one comment as [`find`] gives it, delimiters included), of the first `<!--` inside it (its own marks aside) that has no `-->` behind it
+/// inside the same comment. An HTML comment ends at its first `-->`, so every `<!--` inside one is such a one, and `%% a <!-- b %% PRIVATE -->` would leave ` PRIVATE -->` as text
+/// of what the person meant as private. A `<!--` that is closed inside a `%%` comment (`%% a <!-- x --> b %%`) is fine. A marker of the program is no exception.
+/// The one place that says it, for the sinks (`sinks::stripped`, #1460) and the chat (`in_message`, #1485).
+pub fn opener_left(comment: &str) -> Option<usize> {
+    let (inner, start) = match comment.strip_prefix("%%").and_then(|i| i.strip_suffix("%%")) {
+        Some(i) => (i, 2),
+        None => (comment.strip_prefix("<!--").and_then(|i| i.strip_suffix("-->")).unwrap_or(""), 4),
+    };
+    inner.match_indices("<!--").find(|(i, _)| !inner[i + 4..].contains("-->")).map(|(i, _)| start + i)
 }
 
 /// What a scan reads: a note as the editor shows it, a note as an export reads it, or a chat message.
