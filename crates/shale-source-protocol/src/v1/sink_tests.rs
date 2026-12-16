@@ -414,15 +414,19 @@ fn ext_200_held_back_is_absent_when_empty_a_params_without_it_parses_an_older_re
         run: String,
     }
     assert_eq!(serde_json::from_value::<Old>(with).unwrap().run, "r1");
-    // the keys are plan keys: a path of the vault with `/`
-    for bad in ["", "/abs.pdf", "a//b.pdf", "../x.pdf", "a\\b.pdf"] {
+    // a key only has to be a name to compare: not empty, no NUL; a backslash is a file name on Linux and the plan takes it as an entry, so the push must not fail for it
+    for bad in ["", "x\0y"] {
         let mut worse = p.clone();
         worse.held_back[0].files = vec![bad.to_string()];
         assert!(worse.validate().is_err(), "{bad:?} is no file key");
     }
     let mut worse = p.clone();
-    worse.held_back[0].note = "../A.md".into();
+    worse.held_back[0].note = String::new();
     assert!(worse.validate().is_err(), "nor a note key");
+    // the break: use `check_plan_key` for the held keys again in `validate`: the push fails as a whole for a file called `a\\b.pdf`
+    worse = p.clone();
+    worse.held_back[0].files = vec!["a\\b.pdf".into(), "z_media/..x.pdf".into()];
+    assert!(worse.validate().is_ok(), "a backslash does not fail the push");
     // the counts: notes and files each have a cap, and the list is never cut by the host but refused
     let mut over = p.clone();
     over.held_back = (0..=MAX_HELD).map(|i| SinkHeld { note: format!("n{i}.md"), files: Vec::new() }).collect();
@@ -431,4 +435,30 @@ fn ext_200_held_back_is_absent_when_empty_a_params_without_it_parses_an_older_re
     assert!(over.validate().is_err(), "more files than a push takes");
     over.held_back[0].files.pop();
     assert!(over.validate().is_ok());
+}
+
+// spec: EXT-200
+#[test]
+fn ext_200_a_list_over_the_byte_budget_and_under_the_counts_is_refused_and_a_list_at_it_fits_the_line_with_a_full_outside_and_only() {
+    use crate::framing::{Message, MAX_LINE};
+    // 4000 files of 200 bytes are under both counts and over 512 KiB as JSON
+    let long: Vec<String> = (0..4000).map(|i| format!("{i:0>200}")).collect();
+    let mut p: SinkPush = serde_json::from_value(json!({"run": "r1", "sink": "xwiki/push", "input": "in"})).unwrap();
+    p.held_back = vec![SinkHeld { note: "A.md".into(), files: long }];
+    assert!(p.held_back[0].files.len() < MAX_HELD_FILES && held_json_len(&p.held_back) > MAX_HELD_BYTES);
+    // the break: leave the `held_json_len` check out of `validate`
+    assert_eq!(p.validate().unwrap_err().field, "held_back", "{:?}", p.validate());
+    // a list that is just under the budget, of ordinary keys, with a full `outside` and a full `only`, is one line a transport takes
+    let mut files: Vec<String> = Vec::new();
+    while held_json_len(&[SinkHeld { note: "A.md".into(), files: files.clone() }]) < MAX_HELD_BYTES - 200 && files.len() < MAX_HELD_FILES {
+        files.push(format!("z_media/2026/12/{:0>60}.pdf", files.len()));
+    }
+    p.held_back = vec![SinkHeld { note: "A.md".into(), files }];
+    p.outside = (0..MAX_OUTSIDE).map(|i| SinkOutside { key: format!("Elsewhere/Team/{i:0>60}.md"), sha256: HASH.into() }).collect();
+    p.only = Some((0..MAX_ONLY).map(|i| format!("Team/Notes/{i:0>60}.md")).collect());
+    p.settings = json!({"url": "https://wiki.example.org", "space": "Docs", "login": "basic", "user": "shale", "password": {"stored": true}});
+    assert!(held_json_len(&p.held_back) <= MAX_HELD_BYTES && p.validate().is_ok());
+    // the break: raise `MAX_HELD_BYTES` to 1 MiB: the line is then over `MAX_LINE` and this fails
+    let line = serde_json::to_vec(&Message::request(1, SINK_PUSH, &p).to_value()).unwrap();
+    assert!(line.len() <= MAX_LINE, "{} bytes", line.len());
 }

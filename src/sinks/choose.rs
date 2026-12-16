@@ -9,7 +9,7 @@ use super::{homes, outside};
 use crate::publish_rules::{choice, files, rules};
 use crate::vault::{rel_to_string, FileKind, Vault};
 use crate::vault_state::{PublishSettings, VaultSettings};
-use shale_source_protocol::{EntryKind, SinkChoose, SinkDecl, SinkEntry, SinkHeld, SinkRead, MAX_HELD, MAX_HELD_FILES};
+use shale_source_protocol::{held_json_len, EntryKind, SinkChoose, SinkDecl, SinkEntry, SinkHeld, SinkRead, MAX_HELD, MAX_HELD_BYTES, MAX_HELD_FILES};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -223,9 +223,9 @@ fn files_split(vault: &Vault, private: &BTreeSet<PathBuf>, shown: &HashMap<PathB
 /// What the files one note shows say of it when they are not sent (ADDON-044): the words, and the keys of the files that a private note links. Kept until the plan is made, so
 /// that a note the plan leaves out (too big) says nothing and holds nothing.
 #[derive(Default)]
-struct Refused {
-    words: Vec<String>,
-    held: BTreeSet<String>,
+pub(super) struct Refused {
+    pub(super) words: Vec<String>,
+    pub(super) held: BTreeSet<String>,
 }
 
 /// The `file` entries of the targets one note (`note`, its key) shows: each file once over the whole plan (`seen`). A file that is not sent is a word: the reason (ADDON-044, once for each
@@ -362,8 +362,8 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
     let counted = decl.choose != SinkChoose::All && file_kind;
     let published: HashSet<&Path> = sent.iter().map(PathBuf::as_path).collect();
     let private = if counted { rules::private_linked_files(vault, vault_settings, &published) } else { BTreeSet::new() };
-    let (files_sent, files_held) = files_split(vault, &private, &shown);
-    let (files_all, held_all) = if make_doc.is_some() { (files_sent, files_held) } else { (HashSet::new(), HashSet::new()) };
+    // only a tree names files: the Markdown form needs no answer, so no file is read for it here
+    let (files_all, held_all) = if make_doc.is_some() { files_split(vault, &private, &shown) } else { (HashSet::new(), HashSet::new()) };
     let mut items: Vec<PlanEntry> = Vec::new();
     let mut refused: Vec<LeftOut> = Vec::new();
     let mut files_seen: HashSet<PathBuf> = HashSet::new();
@@ -426,7 +426,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
 
 /// What the files said of the notes that are in the plan, and the files held back for them (EXT-200): a note that the size limit or the gate left out says nothing and is not told to the
 /// helper. A list that is over what a push takes is refused, never cut, since a helper that is not told of a file may delete it.
-fn settle_refused(plan: &Plan, by_note: BTreeMap<String, Refused>, warnings: &mut Vec<String>) -> Result<Vec<SinkHeld>, String> {
+pub(super) fn settle_refused(plan: &Plan, by_note: BTreeMap<String, Refused>, warnings: &mut Vec<String>) -> Result<Vec<SinkHeld>, String> {
     let mut held: Vec<SinkHeld> = Vec::new();
     for (note, said) in by_note.into_iter().filter(|(note, _)| plan.find(note, None).is_some_and(|(_, e)| e.entry.kind == EntryKind::Note)) {
         warnings.extend(said.words);
@@ -435,8 +435,13 @@ fn settle_refused(plan: &Plan, by_note: BTreeMap<String, Refused>, warnings: &mu
         }
     }
     let total: usize = held.iter().map(|h| h.files.len()).sum();
-    if held.len() > MAX_HELD || total > MAX_HELD_FILES {
-        return Err(format!("{total} files of {} notes are held back because a private note links them, more than one push takes: narrow the rules that choose the notes", held.len()));
+    let bytes = held_json_len(&held);
+    if held.len() > MAX_HELD || total > MAX_HELD_FILES || bytes > MAX_HELD_BYTES {
+        return Err(format!(
+            "{total} files of {} note(s) are held back because a private note that is not sent links them, more than one push can tell the add-on ({MAX_HELD_FILES} files, {MAX_HELD} notes, {} KB of names): send those private notes too, or narrow the rules that choose the notes",
+            held.len(),
+            MAX_HELD_BYTES / 1024
+        ));
     }
     Ok(held)
 }

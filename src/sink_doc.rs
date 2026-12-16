@@ -120,7 +120,6 @@ struct Ctx<'a> {
     diagrams: u32,
 }
 
-/// Pushes text, joining it to the text before it.
 /// What a held-back file is in a tree (ADDON-044): the formula's source for a formula picture, else the words the person gave it (the alt text), which may be none.
 fn held_inline(held: Held, alt: String) -> Inline {
     match held {
@@ -129,6 +128,7 @@ fn held_inline(held: Held, alt: String) -> Inline {
     }
 }
 
+/// Pushes text, joining it to the text before it.
 fn push_text(out: &mut Vec<Inline>, text: &str) {
     if text.is_empty() {
         return;

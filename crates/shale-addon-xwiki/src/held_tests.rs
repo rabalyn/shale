@@ -100,7 +100,7 @@ fn xwiki_191_the_kept_file_does_not_refuse_the_page_make_it_be_sent_again_or_sto
 
 // spec: XWIKI-191
 #[test]
-fn xwiki_191_a_name_matches_the_file_by_its_attachment_name_with_or_without_the_hash_in_front_and_a_doubt_is_no_match() {
+fn xwiki_191_a_name_matches_the_file_by_its_attachment_name_with_or_without_the_hash_in_front_and_a_doubtful_match_is_kept() {
     let list = held("N.md", &["z_media/plan.pdf", "x/a:b.pdf"]);
     for name in ["plan.pdf", "0a1b2c-plan.pdf", "ffffff-plan.pdf", "a_b.pdf"] {
         assert!(is_held(&list, "N.md", name), "{name}");
@@ -108,6 +108,8 @@ fn xwiki_191_a_name_matches_the_file_by_its_attachment_name_with_or_without_the_
     for name in ["other.pdf", "plan.pdf.bak", "XY12cd-plan.pdf", "abc-plan.pdf", "0a1b2c-xplan.pdf", "0a1b2c_plan.pdf", "0a1b2c3-plan.pdf", ""] {
         assert!(!is_held(&list, "N.md", name), "{name}");
     }
+    // a doubtful case: `0a1b2c-plan.pdf` may be the own name of another file of that name, but it is also what `free_name` makes of `plan.pdf`: it is kept, never deleted
+    assert!(is_held(&held("N.md", &["plan.pdf"]), "N.md", "0a1b2c-plan.pdf"));
     assert!(!is_held(&list, "M.md", "plan.pdf"), "another note's page");
     assert!(!is_held(&[], "N.md", "plan.pdf"));
 }

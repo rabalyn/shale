@@ -2,16 +2,16 @@
 //! a note, the list of files and `sink/open` ask one rule; the result names the file once for each note, without the private note; and the helper is told which files
 //! are held back, so that it never deletes one it sent earlier.
 
-use super::choose::{build_with, Built, Docs};
+use super::choose::{build_with, settle_refused, Built, Docs, Refused};
 use super::choose_tests::{decl, keys, no_render, rules, vault_of, with_values};
-use super::plan::HashCache;
+use super::plan::{memory_entry, HashCache, Plan};
 use super::settings::SinkSettings;
 use super::spool::Spool;
 use crate::vault::Vault;
 use crate::vault_state::VaultSettings;
 use serde_json::json;
 use shale_source_protocol::doc::Doc;
-use shale_source_protocol::{EntryKind, SinkHeld, SinkOpen};
+use shale_source_protocol::{EntryKind, SinkEntry, SinkHeld, SinkLimits, SinkOpen};
 use test_dir::TestDir;
 
 const FILE: &str = "z_media/plan.pdf";
@@ -222,4 +222,22 @@ fn addon_044_a_hidden_file_a_note_shows_is_said_in_the_same_words_and_is_no_entr
     assert_eq!(keys(&built), [("A.md".to_string(), EntryKind::Note)]);
     assert!(built.warnings.iter().any(|w| w == "A.md: m.eml is not sent: it is a hidden file, a conflict copy, debris or a mail original"), "{:?}", built.warnings);
     assert!(built.plan.held.is_empty(), "a hidden file is no private file: nothing is kept for it");
+}
+
+// spec: EXT-200, ADDON-044
+#[test]
+fn ext_200_a_list_over_the_byte_budget_is_refused_by_the_host_in_words_a_person_understands_and_a_list_under_it_is_told() {
+    let entry = SinkEntry { key: "A.md".into(), kind: EntryKind::Note, size: 0, sha256: String::new(), title: "A".into(), block: None, source_sha256: None, format: None };
+    let plan = Plan::build(vec![memory_entry(entry, b"x".to_vec())], &SinkLimits::default()).unwrap();
+    let said = |files: std::collections::BTreeSet<String>| {
+        let mut by = std::collections::BTreeMap::new();
+        by.insert("A.md".to_string(), Refused { words: Vec::new(), held: files });
+        settle_refused(&plan, by, &mut Vec::new())
+    };
+    // 4000 files of 200 bytes are under the count caps and over the budget of bytes
+    // the break: leave `|| bytes > MAX_HELD_BYTES` out of `settle_refused`: the list is told and the line of the push is too long
+    let err = said((0..4000).map(|i| format!("{i:0>200}")).collect()).unwrap_err();
+    assert!(err.contains("4000 files of 1 note(s) are held back") && err.contains("send those private notes too, or narrow the rules"), "{err}");
+    let held = said((0..1000).map(|i| format!("z_media/{i:0>40}.pdf")).collect()).unwrap();
+    assert_eq!(held.len(), 1);
 }
