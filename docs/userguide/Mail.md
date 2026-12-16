@@ -120,7 +120,7 @@ that folder or account is gone), without asking for anything. See [[Tabs]].
   and **From vault…** work as before (see above).
 - Set up sending in the account settings ("Sending (SMTP)": TLS 465 or STARTTLS 587, your name,
   address and signature). The wait before sending ("Undo send", 10 seconds) is set there too.
-- **Never lost, never twice.** Drafts are saved as you type. **Send** puts the mail into the
+- **Never lost, never twice.** Drafts are saved as you type: 1.5 seconds after your last change, or at the latest 5 seconds after the first change that is not saved yet, even if you do not pause. **Send** puts the mail into the
   Outbox with an **Undo send** bar. If the server refuses it stays there and you choose Retry,
   Edit or Discard; nothing is retried by itself.
 

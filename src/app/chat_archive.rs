@@ -56,7 +56,7 @@ impl NoteIo for AppIo<'_> {
         self.undo.of(rel).checkpoint(&doc.text);
         doc.text = new.into();
         doc.dirty = true;
-        doc.last_edit = Instant::now() - Duration::from_secs(10);
+        doc.last_edit = crate::scheduler::now() - Duration::from_secs(10);
         self.undo.of(rel).checkpoint(&doc.text);
         Ok(true)
     }

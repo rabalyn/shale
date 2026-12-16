@@ -116,16 +116,23 @@ impl ShaleApp {
         }
     }
 
-    /// Autosave: the text files whose edit has rested for `wait` are saved.
-    pub(crate) fn autosave_texts(&mut self, now: Instant, wait: Duration) {
-        let due: Vec<PathBuf> = self.text_tabs.iter().filter(|(_, t)| t.doc.as_ref().is_some_and(|d| d.dirty && now >= d.retry.due(d.last_edit, d.last_edit + wait))).map(|(r, _)| r.clone()).collect();
+    /// Autosave: the text files whose edit has rested for `wait`, or whose first edit that is not saved is `limit` ago, are saved.
+    pub(crate) fn autosave_texts(&mut self, now: Instant, wait: Duration, limit: Duration) {
+        let due: Vec<PathBuf> = self.text_tabs.iter().filter(|(_, t)| t.doc.as_ref().is_some_and(|d| d.dirty && now >= d.retry.due(d.last_edit, wait, limit))).map(|(r, _)| r.clone()).collect();
         for rel in due {
             self.save_text(&rel);
         }
     }
 
-    /// When the first text file that is not saved has rested long enough to be (PERF-021).
-    pub(crate) fn texts_due(&self, wait: Duration) -> Option<Instant> {
-        self.text_tabs.values().filter_map(|t| t.doc.as_ref()).filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, d.last_edit + wait)).min()
+    /// Every open text file says since when it has unsaved edits (see [`crate::scheduler::Retry::look`]).
+    pub(crate) fn look_at_texts(&mut self) {
+        for d in self.text_tabs.values_mut().filter_map(|t| t.doc.as_mut()) {
+            d.retry.look(d.dirty, d.last_edit);
+        }
+    }
+
+    /// When the first text file that is not saved is due (PERF-021).
+    pub(crate) fn texts_due(&self, wait: Duration, limit: Duration) -> Option<Instant> {
+        self.text_tabs.values().filter_map(|t| t.doc.as_ref()).filter(|d| d.dirty).map(|d| d.retry.due(d.last_edit, wait, limit)).min()
     }
 }
