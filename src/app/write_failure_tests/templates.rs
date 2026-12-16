@@ -223,3 +223,45 @@ fn data_035_the_example_templates_fail_in_the_middle_with_a_full_disk_and_a_seco
 fn data_035_the_example_templates_stop_as_a_crash_would_and_a_second_run_completes_them() {
     every_example_write_fails(Kind::Crash);
 }
+
+/// Every file and folder below `dir` with its bytes, sorted.
+fn tpl_tree(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, at: &Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+        for e in std::fs::read_dir(at).unwrap().flatten() {
+            let path = e.path();
+            let rel = path.strip_prefix(root).unwrap().to_path_buf();
+            if path.is_dir() {
+                out.push((rel, Vec::new()));
+                walk(root, &path, out);
+            } else {
+                out.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+// spec: SYNC-149, TPL-022
+#[test]
+fn sync_149_editing_a_shipped_template_while_the_files_are_busy_copies_nothing_and_a_copy_that_is_there_is_opened() {
+    let mut w = world("tpl-busy", &[("Other.md", b"x\n")]);
+    let before = tpl_tree(&w.dir);
+    let held = w.app.sync.tree.try_hold().expect("a new window has the lock free");
+    // the break: take the `try_hold_sync_tree` out of `edit_template`
+    w.app.edit_template(KEY);
+    assert_eq!(tpl_tree(&w.dir), before, "no copy and no folder was made");
+    assert_eq!(w.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    drop(held);
+    w.app.edit_template(KEY);
+    assert!(w.dir.join(copy_file()).is_file(), "made once, when the lock is free");
+    assert!(!w.app.sync.tree.is_held(), "the lock is let go");
+    // a template the vault has already is only opened: it needs no lock
+    let held = w.app.sync.tree.try_hold().expect("free");
+    let before = tpl_tree(&w.dir);
+    w.app.edit_template(KEY);
+    assert_eq!(tpl_tree(&w.dir), before);
+    drop(held);
+}

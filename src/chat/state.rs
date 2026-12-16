@@ -995,7 +995,15 @@ impl ChatState {
     /// chose where it goes and may share it).
     pub fn complete_save(&mut self, key: &str, dest: &std::path::Path, vault_root: Option<&std::path::Path>) {
         let Some(bytes) = self.saves.remove(key) else { return };
-        self.messages.push(match crate::vault::write_export(vault_root.unwrap_or(std::path::Path::new("")), dest, bytes.as_slice()) {
+        let root = vault_root.unwrap_or(std::path::Path::new(""));
+        // a file in the vault is written under the lock on its files, tried once and never waited for (SYNC-149): busy, nothing is written and the
+        // message says to save again; a place outside the vault asks for no lock
+        let tree = if crate::vault::ExportPlace::lies_in(root, dest) { crate::git::TreeLock::for_vault(root).try_hold() } else { None };
+        if tree.is_none() && crate::vault::ExportPlace::lies_in(root, dest) {
+            self.messages.push(format!("Could not save {}: {}", dest.display(), crate::i18n::tr("export-tree-busy")));
+            return;
+        }
+        self.messages.push(match crate::vault::ExportPlace::of(root, dest, tree.as_ref()).and_then(|place| crate::vault::write_export(root, place, bytes.as_slice())) {
             Ok(_) => format!("Saved {}", dest.display()),
             Err(e) => format!("Could not save {}: {e}", dest.display()),
         });
@@ -1272,6 +1280,30 @@ mod tests {
         assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
         assert_eq!(std::fs::read(&real).unwrap(), b"new", "the file behind the link is written");
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "and the link stays");
+    }
+
+    // spec: SYNC-149, CHAT-402
+    #[test]
+    fn sync_149_a_saved_chat_file_in_the_open_vault_is_not_written_while_its_files_are_busy_and_says_so() {
+        let dir = test_dir::TestDir::new("chat-state-save-busy");
+        let (mut st, _s) = state_with("ada");
+        let vault = dir.join("vault");
+        std::fs::create_dir(&vault).unwrap();
+        let (inside, outside) = (vault.join("sub").join("a.txt"), dir.join("b.txt"));
+        let held = crate::git::TreeLock::for_vault(&vault).hold();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        // the break: write the file without `try_hold` in `complete_save`
+        st.complete_save("k", &inside, Some(&vault));
+        assert!(st.messages[0].starts_with("Could not save ") && st.messages[0].contains(&crate::i18n::tr("export-tree-busy")), "{:?}", st.messages);
+        assert!(!vault.join("sub").exists(), "no folder was made");
+        // outside the vault it needs no lock
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &outside, Some(&vault));
+        assert!(st.messages[1].starts_with("Saved "), "{:?}", st.messages);
+        drop(held);
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &inside, Some(&vault));
+        assert_eq!(std::fs::read(&inside).unwrap(), b"new");
     }
 
     // spec: CHAT-402, SEC-047

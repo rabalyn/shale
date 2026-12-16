@@ -122,7 +122,15 @@ impl ShaleApp {
         if !clicked {
             return false;
         }
-        match examples::add_to_vault(&root, &mut self.vdata.settings, ticks[0] && writable, ticks[1] && writable) {
+        // the window only tries (SYNC-149): busy, nothing is made, the ticks stay and the message says why
+        let Some(tree) = self.try_hold_sync_tree() else {
+            self.toast(tr("templates-tree-busy"));
+            return false;
+        };
+        let added = examples::add_to_vault(&root, &mut self.vdata.settings, ticks[0] && writable, ticks[1] && writable);
+        // the settings are saved by the caller, which takes the lock itself: not while this hold is still there
+        drop(tree);
+        match added {
             Ok(a) => {
                 let numbers = [("files", a.files.to_string()), ("skipped", a.skipped.to_string()), ("rules", a.rules.to_string()), ("book", usize::from(a.book).to_string())];
                 let args: Vec<(&str, &str)> = numbers.iter().map(|(k, v)| (*k, v.as_str())).collect();

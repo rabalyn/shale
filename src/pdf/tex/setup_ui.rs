@@ -456,7 +456,14 @@ pub fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, acts: Vec<Act>) 
 fn save_failed_tex(st: &mut TexState) {
     let (Some(vault), Some(Outcome::Failed(f))) = (&st.sets.vault, &st.setup.outcome) else { return };
     let target = Path::new(&vault.root).join("exports").join("shale-test-page.pdf");
-    match save_tex(f, &target) {
+    // the folder is made in the vault, under the lock on its files, tried once (SYNC-149): busy, the page says so and nothing is made
+    let Some(tree) = vault.tree.try_hold() else {
+        st.setup.message = Some(Notice::new(crate::i18n::tr("export-tree-busy"), false));
+        return;
+    };
+    let saved = crate::vault::ExportPlace::of(&vault.root, &target, Some(&tree)).map_err(|e| e.to_string()).and_then(|place| save_tex(f, place));
+    drop(tree);
+    match saved {
         Ok(dir) => st.setup.saved_tex = Some(dir),
         Err(e) => st.setup.message = Some(Notice::new(e, false)),
     }

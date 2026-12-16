@@ -498,9 +498,10 @@ fn locked_set<'a>(sets_state: &'a SetsState, entries: &'a [SetEntry], set: &str)
     let (Some(vault), Some(info)) = (&sets_state.vault, entries.iter().find(|e| e.id == set).and_then(|e| e.info.as_ref().ok())) else {
         return Err(Notice::new("The set is not there any more.", false));
     };
-    match vault.tree.hold_for(std::time::Duration::from_secs(5)) {
+    // the window never waits for the lock (SYNC-149): busy, the page stays as it is and says so
+    match vault.tree.try_hold() {
         Some(lock) => Ok((vault, info, lock)),
-        None => Err(Notice::new("The sync is still changing files in the vault: try again in a moment.", false)),
+        None => Err(Notice::new("The files of the vault are in use by a sync or a save, so nothing was changed: try again in a moment.", false)),
     }
 }
 
