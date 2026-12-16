@@ -933,6 +933,8 @@ mod install_ui_tests;
 mod known_tests;
 #[cfg(test)]
 mod managed_tests;
+#[cfg(all(test, unix))]
+mod rewrite_race_tests;
 #[cfg(test)]
 mod scan_tests;
 #[cfg(test)]
