@@ -94,3 +94,23 @@ fn crash_008_when_the_copy_cannot_be_saved_the_tabs_are_kept() {
     assert!(w.app.drop_tabs_into(&root, &tmp.join("copies"), 5));
     assert_eq!(std::fs::read_dir(tmp.join("copies")).unwrap().count(), 1);
 }
+
+// spec: CRASH-006
+#[test]
+fn crash_006_the_notice_of_a_crash_and_the_notice_of_the_recovery_folder_do_not_cover_each_other() {
+    let mut w = W::new("crash-notices");
+    let tmp = test_dir::TestDir::new("crash-notices-reports");
+    let dir = tmp.join("crashes");
+    let report = crash_report::write_unseen(&dir, &report(300)).unwrap();
+    w.app.crash_notice = Some(report);
+    w.app.recovery.notice = vec![tmp.join("recovered")];
+    let recovery = "Some changes could not be saved when Shale was closed last time. They were put aside so nothing is lost.";
+    let crash = "Shale crashed last time, and the window that shows the reason could not open. The report is saved.";
+    let a = w.hl.labels(&mut w.app, recovery);
+    let b = w.hl.labels(&mut w.app, crash);
+    assert!(a.len() == 1 && b.len() == 1, "both notices are drawn: {a:?} {b:?}");
+    assert!(!a[0].intersects(b[0]), "the notices do not cover each other: {:?} {:?}", a[0], b[0]);
+    let links = w.hl.labels(&mut w.app, "Dismiss");
+    assert_eq!(links.len(), 2, "each has its own Dismiss");
+    assert!(!links[0].intersects(links[1]));
+}

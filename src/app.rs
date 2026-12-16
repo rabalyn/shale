@@ -279,6 +279,7 @@ mod importer;
 mod importer_tests;
 mod key_moves;
 mod key_overlay;
+pub(crate) mod notice_stack;
 mod program_end;
 #[cfg(test)]
 mod sink_cache_tests;

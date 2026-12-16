@@ -1,18 +1,27 @@
 //! A crash of the window: the report and the window that shows it (CRASH-001 to CRASH-008, CRASH-011, #1451).
 //!
 //! **Telling a fatal panic from one that Shale goes on from.** A panic hook runs before anything unwinds and cannot know where the panic will end, so the hook
-//! here only notes the place of a panic of the window's thread (the thread that called [`install`]) and prints what the hook before it printed. The report is
-//! written by [`guard`], which wraps the run of the event loop in one `catch_unwind` in `main.rs`: a panic that a `catch_unwind` further in catches (`jobs::catch`,
-//! the places that catch on this thread) never gets there, and the place that was noted is overwritten by the next panic. A panic of another thread never touches
-//! the note. A panic of a callback of the window reaches `guard` on every system: on Linux the event loop is run by `main.rs` on this thread; winit catches a panic
-//! of a callback of Windows and macOS where the system's own code must not unwind and resumes it from `run_app` on this thread (`runner.catch_unwind`,
-//! `stop_app_on_panic`). The window toolkit saves through `App::on_exit`, which it calls from winit's `exiting`, and a panic skips that: nothing is saved on the way
-//! (CRASH-001). A panic while the program is already unwinding (a destructor that panics) aborts the process at once and writes no report.
+//! here only notes the place of a panic of the window's thread (the thread that called [`install`]) and prints what the hook before it printed.
 //!
-//! Only the normal window takes part ([`takes_part`], CRASH-011): `main.rs` installs the hook and calls [`guard`] for it alone.
+//! The report is written where the window's thread has really failed, and **before anything is dropped**: [`border`] wraps each callback of the window
+//! ([`Reported`] around the app: its creation, `raw_input_hook`, `logic` and `ui`) in a `catch_unwind`. A panic that a `catch_unwind` further in catches
+//! (`jobs::catch` and the other places that catch on this thread) never gets there, and the place that was noted is overwritten by the next panic. A panic that gets
+//! there writes the one report, starts the crash window and **ends the process at once**: nothing is unwound further, so no destructor can block (`extension::host`
+//! joins a thread, the writer of the add-on services too, the reaper of `proc_run` waits for a child, the hand-over socket of `instance` waits for its thread) or panic
+//! (which aborts the process before a report exists), and nothing is saved on the way (CRASH-001). On every system the callbacks are Shale's own frames inside
+//! winit's, so the border is reached before winit's own handling of a panic (Windows: `runner.catch_unwind`, macOS: `stop_app_on_panic`).
 //!
-//! [`window`] is the other program: `shale --crash-window <report>`, started by [`Crashed::end`] through [`launch`]. It never installs the hook and never calls
-//! [`guard`], and its only way to start Shale is the button "Start again" (CRASH-006).
+//! The one exception is a lost X server (DATA-029): a panic of a callback when the display is gone is a session end and leaves no report, so [`border`] asks
+//! `session_end::display_gone` and lets the panic go on to the X11 watch.
+//!
+//! [`guard`] in `main.rs` is the net under it: a panic that is not in a callback of ours (winit itself, the creation of the window) unwinds to it and gets the same
+//! report there. That path drops what is dropped on the way; a destructor that panics then aborts the process without a report (documented in the tests).
+//!
+//! Only the normal window takes part ([`takes_part`], CRASH-011): `main.rs` installs the hook and calls [`guard`] for it alone; without the hook [`border`]
+//! lets everything through.
+//!
+//! [`window`] is the other program: `shale --crash-window <report>`, started through [`launch`]. It never installs the hook and never calls
+//! [`guard`] or [`border`], and its only way to start Shale is the button "Start again" (CRASH-006).
 
 pub mod launch;
 pub mod tabs;
@@ -24,6 +33,7 @@ mod tests;
 mod window_tests;
 
 use crate::crash_report::{self, Parts, Report};
+use eframe::egui;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::path::{Path, PathBuf};
@@ -38,6 +48,8 @@ pub const EXIT_CODE: i32 = 101;
 static WINDOW_THREAD: OnceLock<ThreadId> = OnceLock::new();
 /// When this run started, seconds since 1970.
 static STARTED: AtomicU64 = AtomicU64::new(0);
+/// How the crash window is started (`launch::start_window`; a test gives its own).
+static LAUNCH: OnceLock<fn(&Path) -> Result<(), String>> = OnceLock::new();
 /// The place of the last panic of the window's thread, which may have been caught since.
 static PLACE: Mutex<Option<String>> = Mutex::new(None);
 /// What the window noted of itself at its last frame.
@@ -66,12 +78,13 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// Install the panic hook and name the calling thread as the window's thread. Once per process; a second call does nothing. The hook keeps the output of the hook
-/// that was there (the message on stderr).
-pub fn install() {
+/// Install the panic hook and name the calling thread as the window's thread; `launch` starts the crash window for a report. Once per process; a second call does
+/// nothing. The hook keeps the output of the hook that was there (the message on stderr).
+pub fn install(launch: fn(&Path) -> Result<(), String>) {
     if WINDOW_THREAD.set(std::thread::current().id()).is_err() {
         return;
     }
+    let _ = LAUNCH.set(launch);
     STARTED.store(now_secs(), Ordering::SeqCst);
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
@@ -142,14 +155,13 @@ impl Crashed {
         self.report.as_deref()
     }
 
-    /// Show the report with `show` (it starts the crash window) and end the program with the exit code of a panic. When `show` fails the report gets the mark that
-    /// makes the next start of the normal window show it (CRASH-006), and the reason goes to stderr. The caller has let go of the instance lock before this, so
-    /// "Start again" finds it free.
+    /// Show the report with `show` (it starts the crash window) and end the program with the exit code of a panic. The report was written as one that was not
+    /// shown, and the crash window removes that mark when it has drawn (CRASH-006), so a window that cannot be started or never draws leaves it for the next start;
+    /// a start that fails also tells why on stderr. The caller has let go of the instance lock before this where it can.
     pub fn end(self, show: &dyn Fn(&Path) -> Result<(), String>) -> ! {
         if let Some(path) = &self.report {
             if let Err(why) = show(path) {
                 eprintln!("shale: the window with the reason could not be started ({why}); the report is {}", path.display());
-                let _ = crash_report::mark_unseen(path);
             }
         }
         std::process::exit(EXIT_CODE)
@@ -184,11 +196,62 @@ fn write_report(dir: &Path, message: &str) -> Crashed {
     let build = crate::config::build_stamp();
     let parts = Parts { version: env!("CARGO_PKG_VERSION"), build: &build, started: STARTED.load(Ordering::SeqCst), crashed: now_secs(), place: &place, view: &view, facts: &facts, message };
     let report = Report::new(&parts, crate::userdirs::home_dir().as_deref());
-    match crash_report::write(dir, &report) {
+    match crash_report::write_unseen(dir, &report) {
         Ok(path) => Crashed { report: Some(path) },
         Err(e) => {
             eprintln!("shale: the report of the crash could not be written ({e}). It would have said:\n{}", report.render(false));
             Crashed { report: None }
         }
+    }
+}
+
+/// Run `run`, a callback of the window (or the making of the app). A panic that reaches here, on the window's thread, is a crash: the report is written, the crash
+/// window is started and the process ends at once, before anything is dropped (see the module). Except when the display is gone: that panic goes on (DATA-029).
+/// Without the hook (a run of the testing aids, a command) and on any other thread `run` is simply called.
+pub fn border<R>(run: impl FnOnce() -> R) -> R {
+    if WINDOW_THREAD.get() != Some(&std::thread::current().id()) {
+        return run();
+    }
+    match panic::catch_unwind(AssertUnwindSafe(run)) {
+        Ok(done) => done,
+        Err(payload) if crate::session_end::display_gone() => panic::resume_unwind(payload),
+        Err(payload) => leave(&crash_report::default_dir(), &payload_text(&*payload)),
+    }
+}
+
+/// The crash at a border: the one report, the crash window, the end.
+fn leave(dir: &Path, message: &str) -> ! {
+    write_report(dir, message).end(&|report| match LAUNCH.get() {
+        Some(launch) => launch(report),
+        None => Err("no way to start the window".to_string()),
+    })
+}
+
+/// The app of the window with a [`border`] around the callbacks that run Shale's code every frame. `on_exit` is not one of them: it ends a window that was closed.
+pub struct Reported<A> {
+    inner: A,
+}
+
+impl<A> Reported<A> {
+    pub fn new(inner: A) -> Reported<A> {
+        Reported { inner }
+    }
+}
+
+impl<A: eframe::App> eframe::App for Reported<A> {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        border(|| self.inner.raw_input_hook(ctx, raw_input));
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        border(|| self.inner.logic(ctx, frame));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        border(|| self.inner.ui(ui, frame));
+    }
+
+    fn on_exit(&mut self) {
+        self.inner.on_exit();
     }
 }

@@ -230,39 +230,61 @@ fn crash_005_a_report_that_cannot_be_read_still_gets_a_window() {
 
 // spec: CRASH-006
 #[test]
-fn crash_006_a_window_that_cannot_open_marks_the_report_and_starts_no_other() {
+fn crash_006_a_window_that_cannot_open_only_tells_and_leaves_the_mark_of_the_report() {
     let secret = "TEXT OF A NOTE: hunter2";
     let tmp = test_dir::TestDir::new("crash-window-fail");
     let dir = tmp.join("crashes");
-    let file = crash_report::write(&dir, &report(100, 130, secret)).unwrap();
+    let file = crash_report::write_unseen(&dir, &report(100, 130, secret)).unwrap();
     let told: RefCell<Vec<[String; 3]>> = RefCell::new(vec![]);
     let tell = |title: &str, body: &str, details: &str| told.borrow_mut().push([title.to_string(), body.to_string(), details.to_string()]);
-    assert!(crash_report::unseen(&dir).is_empty(), "a report that was shown has no mark");
-    let code = fail(&dir, &file, "Failure { cause: Graphics }", &tell);
+    let code = fail(&file, "Failure { cause: Graphics }", &tell);
     assert_eq!(code, crate::window_error::EXIT_CODE, "the program ends with the exit code of a window that cannot open");
-    assert_eq!(crash_report::unseen(&dir), vec![file.clone()], "the next start of the normal window shows it");
+    assert_eq!(crash_report::unseen(&dir), vec![file.clone()], "the mark the crash wrote stays: the next start of the normal window shows the report");
     let told = told.into_inner();
     assert_eq!(told.len(), 1, "one text, to stderr and the desktop together");
     assert_eq!(told[0][0], "Shale crashed");
     assert!(told[0][1].contains(&file.display().to_string()), "it says where the report is: {}", told[0][1]);
     assert!(!told.iter().flatten().any(|t| t.contains("hunter2")), "the program's message is not told on the desktop");
-    // a report that is not in the folder of reports gets no mark beside it
+}
+
+// spec: CRASH-006
+#[test]
+fn crash_006_a_window_that_never_draws_leaves_the_mark_and_one_that_draws_removes_it() {
+    let tmp = test_dir::TestDir::new("crash-window-mark");
+    let dir = tmp.join("crashes");
+    let file = crash_report::write_unseen(&dir, &report(100, 130, "boom")).unwrap();
+    assert_eq!(crash_report::unseen(&dir), vec![file.clone()], "a crash writes the report as one that was not shown");
+    // a window that is made and never draws (the driver killed it before the first frame): the mark stays
+    let mut window = CrashWindow::open(&dir, &file);
+    assert_eq!(crash_report::unseen(&dir), vec![file.clone()]);
+    // the first frame is not proof that it was painted; the second one is
+    let mut screen = Screen::new();
+    screen.frame(&mut window, vec![]);
+    assert_eq!(crash_report::unseen(&dir), vec![file.clone()], "after the first frame the mark is still there");
+    screen.frame(&mut window, vec![]);
+    assert!(crash_report::unseen(&dir).is_empty(), "a window that has drawn removes it");
+    assert!(file.exists(), "the report stays");
+    // only a report inside the folder loses its mark: a file that the start named from outside does not, and nothing is made or removed beside it
     let outside = tmp.join(file.file_name().unwrap());
-    crate::fsutil::write_atomic(&outside, b"x").unwrap();
-    fail(&dir, &outside, "x", &|_, _, _| {});
-    assert!(!outside.with_extension("unseen").exists());
+    crate::fsutil::write_atomic(&outside, report(1, 2, "x").to_text().as_bytes()).unwrap();
+    crash_report::mark_unseen(&outside).unwrap();
+    let mut stranger = CrashWindow::open(&dir, &outside);
+    for _ in 0..3 {
+        screen.frame(&mut stranger, vec![]);
+    }
+    assert!(outside.with_extension("unseen").exists(), "a report outside the folder keeps the mark that is beside it");
 }
 
 // spec: CRASH-006
 #[test]
 fn crash_006_the_code_of_the_window_never_starts_a_crash_window() {
     let code: String = include_str!("window.rs").lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-    for forbidden in ["start_window", "crash::install", "guard(", "guard_in(", "set_hook", "Crashed"] {
+    for forbidden in ["start_window", "crash::install", "guard(", "guard_in(", "border(", "Reported", "set_hook", "Crashed"] {
         assert!(!code.contains(forbidden), "window.rs names `{forbidden}`: the crash window must have no way to start a crash window");
     }
     // the one start of a crash window: main.rs, after a panic of the normal window; the module of the hook gets the way to start it as an argument
     let main = include_str!("../main.rs").split("\nmod tests {").next().unwrap().to_string();
-    assert_eq!(main.matches("start_window").count(), 1, "only `main` starts the crash window");
+    assert_eq!(main.matches("start_window").count(), 2, "only `main` names the start of the crash window: to install the hook and to end a crash");
     let module: String = include_str!("mod.rs").lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
     assert!(!module.contains("start_window"));
 }

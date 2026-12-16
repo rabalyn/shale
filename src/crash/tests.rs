@@ -17,6 +17,10 @@ fn crash_011_only_a_normal_window_takes_part() {
     let went_on = std::panic::catch_unwind(|| guard_in(&dir, false, || -> u8 { panic!("not ours") }));
     assert!(went_on.is_err(), "the panic of an unguarded run reaches its caller");
     assert!(crash_report::list(&dir).is_empty() && !dir.exists());
+    // a callback that is not at a border of the window (no hook installed) is simply run: its value comes back and its panic goes on
+    assert_eq!(border(|| 4u8), 4);
+    assert!(std::panic::catch_unwind(|| border(|| -> u8 { panic!("not ours either") })).is_err());
+    assert!(!dir.exists(), "and no report was written");
     // a guarded run that returns gives its value and writes nothing
     assert!(matches!(guard_in(&dir, true, || 5), Guarded::Done(5)));
     assert!(!dir.exists());

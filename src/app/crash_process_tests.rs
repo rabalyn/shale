@@ -33,11 +33,27 @@ fn child() {
     let (Ok(case), Ok(dir)) = (std::env::var(CASE), std::env::var(DIR)) else { return };
     let dir = PathBuf::from(dir);
     match case.as_str() {
-        "fatal" | "show_fails" | "disabled" => child_window(&dir, &case),
+        "fatal" | "fatal_unwound" | "show_fails" | "disabled" => child_window(&dir, &case),
+        "drop_panics" | "drop_blocks" => child_bad_drop(&case),
         "caught" => child_caught(),
-        "double" => child_double(),
+        "stale" => child_stale(),
+        "double_unbordered" => child_double(),
+        #[cfg(target_os = "linux")]
+        "display_gone" => child_display_gone(),
         other => panic!("no case {other}"),
     }
+}
+
+/// How the child starts the crash window: it says so and does not start one.
+fn shown(report: &Path) -> Result<(), String> {
+    say(&format!("shown\t{}", report.display()));
+    Ok(())
+}
+
+/// A start that fails.
+fn not_shown(report: &Path) -> Result<(), String> {
+    say(&format!("shown\t{}", report.display()));
+    Err("the window could not be started".to_string())
 }
 
 /// The window of the app on a vault of the parent's folder, with text typed into a note that is not saved yet.
@@ -62,22 +78,30 @@ fn window_with_unsaved_text(dir: &Path) -> (ShaleApp, Headless, TestConfig, Path
     (app, hl, config, rel)
 }
 
-/// Tell the parent where everything is, then wait for its word to go on.
-fn ready_and_wait(vault: &Path, rel: &Path, recovery: &Path) {
-    say(&format!("ready\t{}\t{}\t{}\t{}", crash_report::default_dir().display(), vault.display(), rel.display(), recovery.display()));
+/// Tell the parent where everything is (and `extra`), then wait for its word to go on.
+fn ready_and_wait(vault: &Path, rel: &Path, recovery: &Path, extra: &str) {
+    say(&format!("ready\t{}\t{}\t{}\t{}\t{extra}", crash_report::default_dir().display(), vault.display(), rel.display(), recovery.display()));
     let mut line = String::new();
     let _ = std::io::stdin().read_line(&mut line);
 }
 
-/// `main` for the cases with a window: install the hook for a run that takes part, panic inside the guard with the window dropped by the unwinding, then show the report.
+/// `main` for the cases with a window: install the hook for a run that takes part and panic in a callback (`border`), as the app does. `fatal_unwound` panics outside
+/// every border, so that the window is dropped by the unwinding and the net (`guard`) writes the report.
 fn child_window(dir: &Path, case: &str) {
     let (app, hl, _config, rel) = window_with_unsaved_text(dir);
     let normal_window = case != "disabled";
     if crate::crash::takes_part(!normal_window, false) {
-        crate::crash::install();
+        crate::crash::install(if case == "show_fails" { not_shown } else { shown });
         crate::crash::note_facts("note", "empty", || r#"{"shale":"test"}"#.to_string());
     }
-    ready_and_wait(&dir.join("vault"), &rel, &dir.join("recovery"));
+    ready_and_wait(&dir.join("vault"), &rel, &dir.join("recovery"), "");
+    if case == "fatal" || case == "show_fails" {
+        // (the app is not dropped: the process ends at the border)
+        let _window = (app, hl);
+        crate::crash::border(|| -> u8 { panic!("the lamp broke") });
+        say("returned");
+        std::process::exit(3)
+    }
     let ran = crate::crash::guard(normal_window, move || -> u8 {
         // (the app is dropped while the panic unwinds, as it is when eframe's frames go)
         let _window = (app, hl);
@@ -87,40 +111,90 @@ fn child_window(dir: &Path, case: &str) {
         say("returned");
         std::process::exit(3)
     };
-    let fails = case == "show_fails";
-    crashed.end(&move |report| {
-        say(&format!("shown\t{}", report.display()));
-        if fails {
-            Err("the window could not be started".to_string())
-        } else {
-            Ok(())
+    crashed.end(&shown)
+}
+
+/// What owns the window and is dropped late: a destructor that panics, or one that never returns.
+struct BadDrop(bool);
+
+impl Drop for BadDrop {
+    fn drop(&mut self) {
+        if self.0 {
+            panic!("a destructor that panics");
         }
-    })
+        let mut line = String::new();
+        loop {
+            // (the parent keeps the pipe open and says nothing more: this never returns)
+            let _ = std::io::stdin().read_line(&mut line);
+            std::thread::park();
+        }
+    }
+}
+
+/// The panic is in a callback and the owner of the window has a bad destructor: the report is written and the process ends at the border, before the destructor runs.
+fn child_bad_drop(case: &str) {
+    crate::crash::install(shown);
+    let _owner = BadDrop(case == "drop_panics");
+    ready_and_wait(Path::new(""), Path::new(""), Path::new(""), "");
+    crate::crash::border(|| -> u8 { panic!("the lamp broke") });
+    say("returned");
 }
 
 /// Panics that Shale catches or that are of another thread: no report, and the run goes on.
 fn child_caught() {
-    crate::crash::install();
-    say(&format!("ready\t{}\t\t\t", crash_report::default_dir().display()));
-    let mut line = String::new();
-    let _ = std::io::stdin().read_line(&mut line);
+    crate::crash::install(shown);
+    ready_and_wait(Path::new(""), Path::new(""), Path::new(""), "");
     let caught = crate::jobs::catch(|| -> u8 { panic!("caught by a job") });
     assert!(caught.is_err());
     let caught_elsewhere = std::panic::catch_unwind(|| -> u8 { panic!("caught by another part") });
     assert!(caught_elsewhere.is_err());
     assert!(std::thread::spawn(|| -> u8 { panic!("a worker thread") }).join().is_err());
+    // (a border that nothing panics in gives the value back)
+    assert_eq!(crate::crash::border(|| 7u8), 7);
     let Guarded::Done(value) = crate::crash::guard(true, || 7u8) else { panic!("nothing ended the run") };
     assert_eq!(value, 7);
     say("done");
     std::process::exit(0);
 }
 
-/// A panic while the program is already unwinding: the process ends at once.
+/// The line of the caller.
+#[track_caller]
+fn here() -> u32 {
+    std::panic::Location::caller().line()
+}
+
+/// A panic at the line of the call.
+#[track_caller]
+fn boom(message: &str) -> u8 {
+    panic!("{message}")
+}
+
+/// A panic that is caught at one place, then a fatal one at another: the report names the second.
+fn child_stale() {
+    crate::crash::install(shown);
+    let first = here();
+    let _ = crate::jobs::catch(|| boom("old"));
+    ready_and_wait(Path::new(""), Path::new(""), Path::new(""), &(first + 1).to_string());
+    crate::crash::border(|| boom("new"));
+    say("returned");
+}
+
+/// The X server is gone: a panic of a callback is a session end (DATA-029), it is not reported and goes on to the watch.
+#[cfg(target_os = "linux")]
+fn child_display_gone() {
+    crate::crash::install(shown);
+    ready_and_wait(Path::new(""), Path::new(""), Path::new(""), "");
+    crate::session_end::process().lose_display();
+    let went_on = std::panic::catch_unwind(|| crate::crash::border(|| boom("the display is gone")));
+    assert!(went_on.is_err(), "the panic goes on to the X11 watch");
+    say("done");
+    std::process::exit(0);
+}
+
+/// A panic while the program is already unwinding outside every border: the process ends at once.
 fn child_double() {
-    crate::crash::install();
-    say(&format!("ready\t{}\t\t\t", crash_report::default_dir().display()));
-    let mut line = String::new();
-    let _ = std::io::stdin().read_line(&mut line);
+    crate::crash::install(shown);
+    ready_and_wait(Path::new(""), Path::new(""), Path::new(""), "");
     struct Bad;
     impl Drop for Bad {
         fn drop(&mut self) {
@@ -199,16 +273,14 @@ struct Ready {
     reports: PathBuf,
     vault: PathBuf,
     recovery: PathBuf,
+    extra: String,
 }
 
-/// The files of the vault (not the hidden folders, where the app keeps its own state), by name, with their bytes.
+/// Every file of the vault, `.shale/` with its state and its histories included, by name, with its bytes.
 fn files_of(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, root: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
-            if entry.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
             if path.is_dir() {
                 walk(&path, root, out);
             } else {
@@ -236,12 +308,12 @@ fn run(tag: &str, case: &str) -> Ran {
     let (kid, mut stdin, rx) = start(case, &dir);
     let line = line_with(&rx, "ready");
     let f: Vec<&str> = line.split('\t').collect();
-    let ready = Ready { reports: f[1].into(), vault: f[2].into(), recovery: f[4].into() };
+    let ready = Ready { reports: f[1].into(), vault: f[2].into(), recovery: f[4].into(), extra: f.get(5).copied().unwrap_or_default().to_string() };
     let before = if ready.vault.as_os_str().is_empty() { BTreeMap::new() } else { files_of(&ready.vault) };
     writeln!(stdin, "go").unwrap();
     stdin.flush().unwrap();
     let shown = match case {
-        "fatal" | "show_fails" => Some(PathBuf::from(line_with(&rx, "shown").split('\t').nth(1).unwrap())),
+        "fatal" | "fatal_unwound" | "show_fails" | "drop_panics" | "drop_blocks" | "stale" => Some(PathBuf::from(line_with(&rx, "shown").split('\t').nth(1).unwrap())),
         _ => None,
     };
     let status = kid.wait();
@@ -265,7 +337,7 @@ fn crash_002_a_panic_of_the_window_s_thread_writes_one_report_with_place_view_an
     assert_eq!(report.facts, r#"{"shale":"test"}"#);
     assert_eq!(report.version, env!("CARGO_PKG_VERSION"));
     assert!(report.started > 0 && report.crashed >= report.started);
-    assert!(crash_report::unseen(&ran.ready.reports).is_empty(), "the window was started: nothing is left for the next start");
+    assert_eq!(crash_report::unseen(&ran.ready.reports), files, "the window of the test never draws: the report stays marked as not shown");
     // the typed text is in no file of the report folder
     assert!(!std::fs::read_to_string(&files[0]).unwrap().contains(EDIT));
 }
@@ -273,13 +345,42 @@ fn crash_002_a_panic_of_the_window_s_thread_writes_one_report_with_place_view_an
 // spec: CRASH-001
 #[test]
 fn crash_001_a_panic_saves_no_note_and_changes_nothing_in_the_vault() {
-    let ran = run("crash-process-saves-nothing", "fatal");
-    assert!(ran.before.keys().any(|k| k.contains("Start here")), "the vault is read: {:?}", ran.before.keys().collect::<Vec<_>>());
-    assert!(!ran.before.values().any(|b| String::from_utf8_lossy(b).contains(EDIT)), "the text is not on disk before the panic");
-    assert_eq!(ran.after, ran.before, "no file of the vault changed, was added or went: the app was dropped by the unwinding and saved nothing");
-    assert!(!ran.after.values().any(|b| String::from_utf8_lossy(b).contains(EDIT)));
-    assert!(!ran.ready.recovery.exists(), "nothing was rescued either: the crash path writes nothing of the person's");
-    assert_eq!(ran.status.code(), Some(crate::crash::EXIT_CODE));
+    // at the border (the process ends there) and in the net (the window is dropped by the unwinding)
+    for (tag, case) in [("crash-process-saves-nothing", "fatal"), ("crash-process-saves-nothing-unwound", "fatal_unwound")] {
+        let ran = run(tag, case);
+        assert!(ran.before.keys().any(|k| k.contains("Start here")), "the vault is read: {:?}", ran.before.keys().collect::<Vec<_>>());
+        assert!(ran.before.keys().any(|k| k.starts_with(".shale")), "the files of `.shale/` are compared too: {:?}", ran.before.keys().collect::<Vec<_>>());
+        assert!(!ran.before.values().any(|b| String::from_utf8_lossy(b).contains(EDIT)), "{case}: the text is not on disk before the panic");
+        assert_eq!(ran.after, ran.before, "{case}: no file of the vault changed, was added or went: nothing was saved");
+        assert!(!ran.ready.recovery.exists(), "{case}: nothing was rescued either: the crash path writes nothing of the person's");
+        assert_eq!(ran.status.code(), Some(crate::crash::EXIT_CODE));
+    }
+}
+
+// spec: CRASH-002
+#[test]
+fn crash_002_a_destructor_that_panics_or_blocks_cannot_keep_the_report_from_being_written() {
+    for case in ["drop_panics", "drop_blocks"] {
+        let ran = run(&format!("crash-process-{case}"), case);
+        assert_eq!(ran.status.code(), Some(crate::crash::EXIT_CODE), "{case}: the process ends at the border, before the destructor runs: {:?}", ran.status);
+        let files = crash_report::list(&ran.ready.reports);
+        assert_eq!(files.len(), 1, "{case}: {files:?}");
+        assert_eq!(ran.shown.as_deref(), Some(files[0].as_path()), "{case}: and the crash window is started");
+        assert_eq!(crash_report::load(&ran.ready.reports, &files[0]).unwrap().message, "the lamp broke");
+    }
+}
+
+// spec: CRASH-002
+#[test]
+fn crash_002_a_caught_panic_at_one_place_then_a_fatal_one_at_another_names_the_second() {
+    let ran = run("crash-process-stale", "stale");
+    let files = crash_report::list(&ran.ready.reports);
+    assert_eq!(files.len(), 1, "one crash, one report");
+    let report = crash_report::load(&ran.ready.reports, &files[0]).unwrap();
+    assert_eq!(report.message, "new");
+    let first_line = &ran.ready.extra;
+    assert!(report.place.starts_with("src/app/crash_process_tests.rs:"), "{}", report.place);
+    assert!(!report.place.contains(&format!("crash_process_tests.rs:{first_line}:")), "the place of the panic that was caught is not the place of the crash: {}", report.place);
 }
 
 // spec: CRASH-002
@@ -293,9 +394,19 @@ fn crash_002_a_panic_that_is_caught_or_of_another_thread_writes_no_report() {
 // spec: CRASH-002
 #[test]
 fn crash_002_a_panic_in_a_destructor_during_unwinding_ends_the_process_without_a_report() {
-    let ran = run("crash-process-double", "double");
+    // outside every border: the net writes only after the unwinding, and a destructor that panics then aborts the process
+    let ran = run("crash-process-double", "double_unbordered");
     assert!(!ran.status.success() && ran.status.code() != Some(crate::crash::EXIT_CODE), "the process is aborted, not ended by a panic: {:?}", ran.status);
     assert!(crash_report::list(&ran.ready.reports).is_empty(), "there is no report: nothing runs after an abort");
+}
+
+// spec: CRASH-002
+#[cfg(target_os = "linux")]
+#[test]
+fn crash_002_a_panic_with_the_display_gone_is_a_session_end_and_leaves_no_report() {
+    let ran = run("crash-process-display-gone", "display_gone");
+    assert!(ran.status.success(), "the panic went on to the watch and the run went on: {:?}", ran.status);
+    assert!(crash_report::list(&ran.ready.reports).is_empty(), "no report: the session end saves instead (DATA-029)");
 }
 
 // spec: CRASH-011

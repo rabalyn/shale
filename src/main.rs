@@ -730,7 +730,7 @@ fn main() -> eframe::Result {
     // a panic of the normal window ends in a report and the crash window, never in a run of the testing aids (CRASH-011)
     let report_crashes = crash::takes_part(screenshot.is_some(), keys.is_some());
     if report_crashes {
-        crash::install();
+        crash::install(crash::launch::start_window);
         if without_tabs {
             crash::tabs::ask_without_tabs();
         }
@@ -912,7 +912,7 @@ fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Opt
         options,
         Box::new(move |cc| {
             window_error::window_is_open();
-            Ok(Box::new(new_app(cc, opts, handover, extras)))
+            Ok(Box::new(crash::Reported::new(crash::border(|| new_app(cc, opts, handover, extras)))))
         }),
         &event_loop,
     );
@@ -930,7 +930,7 @@ fn open_window(options: eframe::NativeOptions, opts: app::Options, handover: Opt
         options,
         Box::new(move |cc| {
             window_error::window_is_open();
-            Ok(Box::new(new_app(cc, opts, handover, extras)))
+            Ok(Box::new(crash::Reported::new(crash::border(|| new_app(cc, opts, handover, extras)))))
         }),
     );
     window_error::outcome(ran.map_err(|e| e.to_string()), None)

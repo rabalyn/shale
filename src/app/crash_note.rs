@@ -9,7 +9,7 @@ use super::events::view_kind;
 use super::ShaleApp;
 use crate::i18n::{tr, tr_args};
 use crate::theme;
-use eframe::egui::{self, CornerRadius, Pos2, Stroke};
+use eframe::egui;
 use std::path::Path;
 
 /// The line of facts for a report: the facts of DEV-131 as one line of JSON, without the settings that differ when the line would be too long for a report.
@@ -37,21 +37,14 @@ impl ShaleApp {
     /// The notice of a crash whose window could not be shown (CRASH-006): where the report is, a way to open the folder, and "Dismiss". It stays until it is dismissed.
     pub(crate) fn paint_crash_notice(&mut self, ui: &mut egui::Ui) {
         let Some(report) = self.crash_notice.clone() else { return };
-        let screen = ui.ctx().content_rect();
         let (mut open, mut dismissed) = (false, false);
-        egui::Area::new(egui::Id::unique("crash-notice")).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.min.x + 60.0, screen.max.y - 200.0)).show(ui.ctx(), |ui| {
-            egui::Frame::new().fill(theme::palette().banner_error_bg).stroke(Stroke::new(1.0, theme::palette().link_missing.gamma_multiply(0.7))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
-                ui,
-                |ui| {
-                    ui.set_max_width(420.0);
-                    ui.label(egui::RichText::new(tr("crash-notice")).color(theme::palette().text));
-                    ui.label(egui::RichText::new(report.display().to_string()).size(11.5).color(theme::palette().muted));
-                    ui.horizontal(|ui| {
-                        open = ui.link(tr("crash-notice-open")).clicked();
-                        dismissed = ui.link(tr("crash-notice-dismiss")).clicked();
-                    });
-                },
-            );
+        super::notice_stack::notice(&ui.ctx().clone(), "crash", |ui| {
+            ui.label(egui::RichText::new(tr("crash-notice")).color(theme::palette().text));
+            ui.label(egui::RichText::new(report.display().to_string()).size(11.5).color(theme::palette().muted));
+            ui.horizontal(|ui| {
+                open = ui.link(tr("crash-notice-open")).clicked();
+                dismissed = ui.link(tr("crash-notice-dismiss")).clicked();
+            });
         });
         if open {
             let folder = crate::crash_report::default_dir();

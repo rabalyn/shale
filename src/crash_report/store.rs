@@ -64,6 +64,33 @@ pub fn write(dir: &Path, report: &Report) -> io::Result<PathBuf> {
     Err(io::Error::other("too many reports of one second"))
 }
 
+/// [`write`] for a crash: the report is born as one that was not shown. The mark is made first and the report after it, so a crash window that never draws
+/// (a graphics driver that kills it, a hang) leaves the mark, and the next start of the normal window tells the person (CRASH-006). The crash window removes the
+/// mark when it has drawn its first frame ([`dismiss`]). A mark whose report could not be written is removed again.
+pub fn write_unseen(dir: &Path, report: &Report) -> io::Result<PathBuf> {
+    fsutil::ensure_private_dir(dir)?;
+    let bytes = report.to_text().into_bytes();
+    for n in 1..100 {
+        let path = dir.join(report_name(report.crashed, n));
+        if path.symlink_metadata().is_ok() {
+            continue;
+        }
+        mark_unseen(&path)?;
+        match fsutil::create_new_private(&path, &bytes) {
+            Ok(()) => {
+                prune(dir, KEEP);
+                return Ok(path);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                let _ = std::fs::remove_file(mark_of(&path));
+                return Err(e);
+            }
+        }
+    }
+    Err(io::Error::other("too many reports of one second"))
+}
+
 /// Remove the oldest reports (and their marks) so that `keep` are left.
 pub fn prune(dir: &Path, keep: usize) {
     let all = list(dir);

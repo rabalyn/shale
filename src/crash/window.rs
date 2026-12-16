@@ -47,6 +47,8 @@ pub struct CrashWindow {
     with_message: bool,
     /// the last thing a button did that the person should know
     status: Option<String>,
+    /// how many frames were drawn: the first is on the screen when the second starts
+    frames: u32,
 }
 
 impl CrashWindow {
@@ -54,7 +56,19 @@ impl CrashWindow {
     pub fn open(dir: &Path, file: &Path) -> CrashWindow {
         let report = crash_report::load(dir, file);
         let repeat = report.as_ref().is_ok_and(|r| crash_report::repeats(crash_report::previous_times(dir, file), r.times()));
-        CrashWindow { report, file: file.to_path_buf(), dir: dir.to_path_buf(), repeat, with_message: false, status: None }
+        CrashWindow { report, file: file.to_path_buf(), dir: dir.to_path_buf(), repeat, with_message: false, status: None, frames: 0 }
+    }
+
+    /// One more frame was drawn. The mark that the next start of the normal window shows the report (CRASH-006) is removed when the first frame has really been
+    /// painted: the second pass proves it, so a graphics driver that kills the window at the first paint leaves the mark. Only a report that is a file of the
+    /// folder of reports loses its mark, whatever the argument of the start named.
+    fn count_frame(&mut self, ctx: &egui::Context) {
+        self.frames = self.frames.saturating_add(1);
+        match self.frames {
+            1 => ctx.request_repaint(),
+            2 if crash_report::is_report_in(&self.dir, &self.file) => crash_report::dismiss(&self.file),
+            _ => {}
+        }
     }
 
     /// Is "Start without the open tabs" offered?
@@ -92,6 +106,7 @@ impl CrashWindow {
         if let Some(status) = &self.status {
             ui.label(status);
         }
+        self.count_frame(ui.ctx());
         action
     }
 
@@ -229,12 +244,9 @@ fn open_window(window: CrashWindow) -> Option<crate::window_error::Failure> {
     crate::window_error::outcome(ran.map_err(|e| e.to_string()), recorded)
 }
 
-/// The crash window could not be shown, or it panicked (CRASH-006): the report gets the mark that makes the next start of the normal window show it, and `tell`
-/// says it on stderr and on the desktop. The exit code. Only the report inside the folder of reports gets a mark, whatever the argument named.
-pub fn fail(dir: &Path, file: &Path, details: &str, tell: &dyn Fn(&str, &str, &str)) -> i32 {
-    if crash_report::is_report_in(dir, file) {
-        let _ = crash_report::mark_unseen(file);
-    }
+/// The crash window could not be shown, or it panicked (CRASH-006): `tell` says it on stderr and on the desktop, and the exit code. The mark that makes the next
+/// start of the normal window show the report is already there (the crash wrote it with the report) and stays, because this window never drew.
+pub fn fail(file: &Path, details: &str, tell: &dyn Fn(&str, &str, &str)) -> i32 {
     tell(&tr("crash-desk-title"), &tr_args("crash-desk-body", &[("path", &file.display().to_string())]), details);
     crate::window_error::EXIT_CODE
 }
@@ -246,7 +258,7 @@ pub fn run(file: &Path) -> i32 {
     let window = CrashWindow::open(&dir, file);
     match std::panic::catch_unwind(AssertUnwindSafe(|| open_window(window))) {
         Ok(None) => 0,
-        Ok(Some(failure)) => fail(&dir, file, &format!("{failure:?}"), &crate::window_error::tell),
-        Err(payload) => fail(&dir, file, &crate::crash::payload_text(&*payload), &crate::window_error::tell),
+        Ok(Some(failure)) => fail(file, &format!("{failure:?}"), &crate::window_error::tell),
+        Err(payload) => fail(file, &crate::crash::payload_text(&*payload), &crate::window_error::tell),
     }
 }

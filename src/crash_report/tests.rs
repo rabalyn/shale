@@ -225,3 +225,24 @@ fn crash_008_a_tab_copy_is_a_new_file_that_is_never_replaced() {
     assert_eq!(crate::fsutil::read_to_string(&a).unwrap(), "{\"tabs\":[1]}");
     assert_eq!(crate::fsutil::read_to_string(&b).unwrap(), "{\"tabs\":[2]}");
 }
+
+// spec: CRASH-006
+#[test]
+fn crash_006_a_crash_report_is_written_with_its_mark_and_a_second_one_of_the_same_second_gets_its_own() {
+    let tmp = test_dir::TestDir::new("crash-write-unseen");
+    let dir = tmp.join("crashes");
+    let a = write_unseen(&dir, &report(700)).unwrap();
+    let b = write_unseen(&dir, &report(700)).unwrap();
+    assert_ne!(a, b);
+    assert_eq!(unseen(&dir), vec![a.clone(), b.clone()], "each report has its mark");
+    assert_eq!(load(&dir, &a), Ok(report(700)));
+    dismiss(&a);
+    assert_eq!(unseen(&dir), vec![b]);
+    // a report that is pruned takes its mark along
+    for t in 701..720u64 {
+        write_unseen(&dir, &report(t)).unwrap();
+    }
+    assert_eq!(list(&dir).len(), KEEP);
+    assert!(unseen(&dir).len() <= KEEP);
+    assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| e.file_name().to_string_lossy().ends_with(".txt") || unseen(&dir).iter().any(|p| p.with_extension("unseen") == e.path())), "no mark without its report");
+}
