@@ -262,8 +262,10 @@ class Stacks:
             self.say(f"zammad copy: the compose project is copied from {os.path.basename(self.upstream)}, not cloned")
             shutil.copytree(self.upstream, os.path.join(outer, ".work", "upstream"), symlinks=True)
         self.copies[key] = copy
+        t0 = time.monotonic()
         try:
             copy["seed"] = self.up_steps(copy, now, extra, limit_s)
+            copy["seed_s"] = round(time.monotonic() - t0, 1)  # what making and seeding it took, for the estimate (DEV-220)
         except (StackFailed, StackSkipped) as e:
             self.failed[key] = str(e)
             self.release(copy)

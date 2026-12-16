@@ -24,8 +24,9 @@ TOP = {
     "outcome": str, "reason": str, "pss_ok": bool, "settled": (dict, type(None)), "peak": (dict, type(None)), "kernel_peaks": dict, "cpu": dict,
     "roles": dict, "profile_disk": dict, "durations": dict, "disturbances": list,
 }
+# `servers`: the real memory of the stack copies' containers at the end of an account run (DEV-220, so `[servers_mb]` can be replaced by measured values)
 # `cap`: the memory cap of a G point and what the kernel said (DEV-217); `kernel_only`: a run without a sampler, only the kernel's peaks at the end (H5, DEV-219)
-OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list, "cap": dict, "kernel_only": bool}
+OPTIONAL = {"phases": dict, "longer_than_s": (int, float), "attempt": dict, "harness": dict, "notes": list, "cap": dict, "kernel_only": bool, "servers": dict}
 SHALE_KEYS = ("version", "commit", "profile")
 MACHINE_KEYS = ("cpu", "cores", "memory_kb", "kernel", "renderer")
 # an absolute path in a text: a slash that starts the text or follows a space, a quote, `=`, `(` or `:` and is followed by a name; `~/`; a drive

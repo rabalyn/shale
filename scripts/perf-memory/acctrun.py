@@ -479,8 +479,23 @@ def execute(spec):
             import jointrun
 
             jointrun.cap_settle(env)  # before the container is taken away: the cgroup is read once more, and a kill that another exception came first of is still the result
+        record_servers(env)
         cleanup(env)
     return {"record": env.rec, "guard": env.guard}
+
+
+def record_servers(env):
+    """The real memory of the stack copies' containers (`checks.server_memory`), once, before the run's containers are taken away; never a reason to fail a run."""
+    copies = env.copies or ({env.p["kind"]: env.copy} if env.copy else {})
+    out = {}
+    try:
+        for kind, c in sorted(copies.items()):
+            if c and c.get("project"):
+                out[kind] = {"size": c.get("size"), **checks.server_memory(env.run, env.podman, c["project"])}
+    except Exception:  # noqa: BLE001  (a read of the machine's own state that failed: the record just has none)
+        pass
+    if out:
+        env.rec["servers"] = out
 
 
 def cleanup(env):

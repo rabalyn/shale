@@ -463,7 +463,7 @@ class Stage:
         if why:
             stub.update(outcome="failed", reason=memdata.scrub(why)[:300])
             return stub, None
-        return one_record(a, cfg, folders, p, n, vault_src, build, {"copy": copy, "keep": keep})
+        return self.with_seed_time(one_record(a, cfg, folders, p, n, vault_src, build, {"copy": copy, "keep": keep}), [copy])
 
     def keep_for(self, folders, p, n, vault_src, build, copy):
         """The kept profile of an acct-sync point: ({dir, save, cut_off}, None) or ({}, reason). Run 1 saves its profile. A restart whose kept profile is gone (a
@@ -498,6 +498,17 @@ class Stage:
         if rec["outcome"] not in ("ok", "longer-than", "did-not-settle") or not os.path.isdir(os.path.join(folder, "profile")):
             return {}, f"the profile of {src} could not be made ({rec['outcome']}: {rec['reason']})"
         return {"dir": folder, "save": False, "cut_off": rec["outcome"] == "longer-than"}, None
+
+    @staticmethod
+    def with_seed_time(result, copies):
+        """The seconds the copies of this point took to make and seed (once per copy: a copy kept for the next point counts for the point that made it) go into the record."""
+        rec, guard = result
+        secs = sum(c.get("seed_s", 0) for c in copies if not c.get("seed_counted"))
+        for c in copies:
+            c["seed_counted"] = True
+        if secs:
+            rec["durations"]["seed_s"] = round(secs, 1)
+        return rec, guard
 
     def gate(self, p):
         """The memory guard of the seeding of a joint point: before a server is started MemAvailable must hold the servers already up (it shows), this one's estimate and the floor of
@@ -545,7 +556,7 @@ class Stage:
         if why:
             stub.update(outcome="failed", reason=memdata.scrub(why)[:300])
             return stub, None
-        return one_record(self.a, cfg, folders, p, n, vault_src, build, {"copies": copies, "keep": keep})
+        return self.with_seed_time(one_record(self.a, cfg, folders, p, n, vault_src, build, {"copies": copies, "keep": keep}), list(copies.values()))
 
     def one(self, folders, p, n, vaults, build):
         a, cfg = self.a, self.cfg
@@ -666,6 +677,49 @@ def cmd_estimate(a):
     pts = select(cfg, a.points, a.stage)
     mins, seed = sum(p["minutes"] for p in pts), needs.seed_total(pts)  # a copy that the point before it stands on too is seeded once
     print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {mins + seed} min ({(mins + seed) / 60:.1f} h), of them {seed} min ({seed / 60:.1f} h) for making and seeding the stacks; the table's estimates until a stage has measured them")
+    if a.measured:
+        return print_measured(cfg, pts, a.data or os.path.join(state.state_dir(a.state_dir), "memory.jsonl"))
+    return 0
+
+
+def measured_rows(cfg, pts, records):
+    """Per finished point (the newest complete attempt, DEV-212): runs, estimated and measured minutes (the runs' own `run_s` summed), estimated and measured seeding minutes, and the servers' memory
+    per kind and size (the highest `peak_kb` over the runs, in MB) next to `[servers_mb]`. Pure: the records are given."""
+    good, _ = memdata.usable(records)
+    rows, servers = [], {}
+    for p in pts:
+        rs = [r for r in good if r["point"] == p["id"] and r["outcome"] != "skipped"]
+        if not rs:
+            continue
+        run_min = sum(r["durations"].get("run_s", 0) for r in rs) / 60
+        seed_min = sum(r["durations"].get("seed_s", 0) for r in rs) / 60
+        rows.append({"id": p["id"], "runs": f"{len(rs)}/{p['runs']}", "est_min": p["minutes"], "run_min": round(run_min, 1), "est_seed": p.get("seed_minutes", 0), "seed_min": round(seed_min, 1)})
+        for r in rs:
+            for kind, s in (r.get("servers") or {}).items():
+                if s.get("peak_kb"):
+                    key = (kind, s.get("size") or p.get("size"))
+                    servers[key] = max(servers.get(key, 0), s["peak_kb"])
+    return rows, {k: -(-v // 1024) for k, v in sorted(servers.items())}
+
+
+def print_measured(cfg, pts, path):
+    """The command that replaces the estimates after a stage: from the result file, per finished point the measured minutes and seeding minutes next to the table's, and the servers' memory
+    in the shape of `[servers_mb]` of points.toml (the peak of the containers' cgroups, which includes their seeding)."""
+    try:
+        records = memdata.load(path)
+    except (OSError, ValueError) as e:
+        print(f"memory.py: no result file to read ({e})")
+        return 1
+    rows, servers = measured_rows(cfg, pts, records)
+    print(f"{'point':14} {'runs':5} {'estimated min':>14} {'measured min':>13} {'est. seeding':>13} {'measured seeding':>17}")
+    for r in rows:
+        print(f"{r['id']:14} {r['runs']:5} {r['est_min']:>14} {r['run_min']:>13} {r['est_seed']:>13} {r['seed_min']:>17}")
+    print("\n[servers_mb] measured (MB, the highest peak of the containers of a copy; replace the estimates in points.toml):")
+    for (kind, size), mb in servers.items():
+        est = cfg["servers_mb"].get(kind, {}).get(size)
+        print(f"  servers_mb.{kind}.{size} = {mb}" + (f"   # estimate {est}" if est else ""))
+    if not servers:
+        print("  none recorded yet")
     return 0
 
 
@@ -772,6 +826,10 @@ def main(argv=None):
         s = sub.add_parser(name)
         s.add_argument("--stage", type=int)
         s.add_argument("--points")
+        if name == "estimate":
+            s.add_argument("--measured", action="store_true", help="read-only: per finished point of the result file the measured minutes, seeding minutes and the servers' memory next to the estimates")
+            s.add_argument("--data", help="the result file (default <state folder>/memory.jsonl)")
+            s.add_argument("--state-dir", default=state.default_state_dir())
     for name in ("run", "start", "dry-run"):
         s = sub.add_parser(name)
         add_run_args(s)

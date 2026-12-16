@@ -1179,3 +1179,83 @@ def a_just_started_root_is_waited_for_until_its_environment_can_be_read_and_the_
         pool.copies = {("mail", "small", ()): {}}
         pool.ensure_many([("mail", "small", ()), ("calendar", "small", ())], "d", {"mail": 1, "calendar": 1}, gate=lambda k, s: seen.append("gate " + k))
         assert seen == ["mail", "gate calendar", "calendar"]
+
+
+@test
+def the_servers_real_memory_is_read_from_the_containers_cgroups_of_our_copy_and_the_estimate_command_prints_measured_values_next_to_the_estimates():
+    """server_memory: per container of the copy's compose project memory.current and memory.peak (the parent's when its own has none), summed; record_servers puts it in the record and never fails a run; estimate --measured: measured minutes, seeding minutes and the highest server peak per kind and size as [servers_mb] lines"""
+    import json as js
+    import io
+    import contextlib
+
+    import checks
+    import memdata
+    from selftests import sample_record
+
+    with Tmp() as tmp:
+        proc, root = os.path.join(tmp, "p"), os.path.join(tmp, "cg")
+        infos = {}
+        for name, pid, service, cur, peak in (("c1", 61, "forgejo", 300 * 1024 * 1024, 500 * 1024 * 1024), ("c2", 62, "tls", 20 * 1024 * 1024, 30 * 1024 * 1024)):
+            os.makedirs(os.path.join(proc, str(pid)))
+            scope = os.path.join(root, f"{name}.scope")
+            os.makedirs(os.path.join(scope, "container"))
+            write(os.path.join(proc, str(pid)), "cgroup", f"0::/{name}.scope/container\n")
+            write(scope, "memory.current", str(cur))
+            write(scope, "memory.peak", str(peak))  # only the parent has the files
+            infos[name] = {"State": {"Pid": pid}, "Config": {"Labels": {"com.docker.compose.service": service}}}
+
+        def run(cmd, env=None, timeout=None):
+            if cmd[1] == "ps":
+                assert "label=com.docker.compose.project=shale-forgejo-mem-large" in cmd
+                return 0, "c1\nc2\n", ""
+            return 0, js.dumps([infos[cmd[-1]]]), ""
+
+        got = checks.server_memory(run, "podman", "shale-forgejo-mem-large", proc, root)
+        assert got == {"containers": {"forgejo": {"current_kb": 300 * 1024, "peak_kb": 500 * 1024}, "tls": {"current_kb": 20 * 1024, "peak_kb": 30 * 1024}}, "current_kb": 320 * 1024, "peak_kb": 530 * 1024}
+        assert checks.server_memory(lambda *a, **k: (1, "", ""), "podman", "x") == {"containers": {}, "current_kb": None, "peak_kb": None}
+        acctrun, env = acct_env(os.path.join(tmp, "e")) if os.makedirs(os.path.join(tmp, "e")) is None else (None, None)
+        env.copy, env.copies, env.run = {"project": "shale-forgejo-mem-large", "size": "large"}, None, run
+        env.p = {**env.p, "kind": "forgejo"}
+        real = checks.server_memory
+        checks.server_memory = lambda r, p, project: got
+        try:
+            acctrun.record_servers(env)
+            assert env.rec["servers"] == {"forgejo": {"size": "large", **got}}
+            checks.server_memory = lambda *a, **k: (_ for _ in ()).throw(OSError("x"))
+            env.rec.pop("servers")
+            acctrun.record_servers(env)  # never a reason to fail
+            assert "servers" not in env.rec
+        finally:
+            checks.server_memory = real
+        assert memdata.validate({**sample_record(), "servers": {"forgejo": {"size": "large"}}}, words=[]) == []
+    cfg = memory.load_cfg()
+    pts = [p for p in cfg["point"] if p["id"] in ("C6-large", "F1")]
+    recs = []
+    for run_no in (1, 2):
+        r = sample_record(point="C6-large", part="C", run=run_no)
+        r["attempt"], r["harness"] = {"id": "a", "runs": 2}, {"binary_sha256": "x", "addons_sha256": "", "now": "2026-12-01"}
+        r["durations"] = {"run_s": 600.0, "seed_s": 1200.0 if run_no == 1 else 0}
+        r["servers"] = {"forgejo": {"size": "large", "peak_kb": (600 + run_no * 100) * 1024, "current_kb": 1}}
+        r["params"] = {"driver": "acct-sync", "kind": "forgejo", "size": "large", "first_runs": 1}
+        recs.append(r)
+    rows, servers = memory.measured_rows(cfg, pts, recs)
+    assert rows == [{"id": "C6-large", "runs": "2/6", "est_min": 18, "run_min": 20.0, "est_seed": 5, "seed_min": 20.0}] and servers == {("forgejo", "large"): 800}
+    with Tmp() as tmp:
+        path = os.path.join(tmp, "m.jsonl")
+        for r in recs:
+            memdata.append(path, r)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert memory.print_measured(cfg, pts, path) == 0
+        text = out.getvalue()
+        assert "C6-large" in text and "servers_mb.forgejo.large = 800   # estimate 500" in text
+
+
+@test
+def the_seconds_of_making_a_copy_go_into_the_record_of_the_point_that_made_it_once():
+    """with_seed_time: the first record gets the seconds the new copies took, a copy that is kept for the next point is not counted twice"""
+    c1, c2 = {"seed_s": 100.0}, {"seed_s": 20.5}
+    rec = {"durations": {}}
+    assert memory.Stage.with_seed_time((rec, None), [c1, c2])[0]["durations"]["seed_s"] == 120.5
+    rec2 = {"durations": {}}
+    assert "seed_s" not in memory.Stage.with_seed_time((rec2, None), [c1, c2])[0]["durations"]

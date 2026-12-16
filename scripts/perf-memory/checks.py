@@ -209,3 +209,47 @@ class CapWatch:
         e = self.last["events"]
         return {"readable": True, "memory_events": {k: e[k] for k in sorted(e)}, "memory_peak_kb": self.last["peak_kb"], "last_current_kb": self.last["current_kb"], "swap_current_kb": self.last["swap_current_kb"],
                 "oom_kill": e.get("oom_kill", 0), "last_read_s": None if self.t_last is None else round(self.t_last, 1), "kill_seen_at_first_read": self.late}
+
+
+# ---------------------------------------------------------------- the memory of the servers (DEV-220)
+
+
+def _kb(text):
+    return int(text) // 1024 if text and text.isdigit() else None
+
+
+def container_memory(info, proc="/proc", root="/sys/fs/cgroup"):
+    """{service, current_kb, peak_kb} of one container from `podman inspect` (its first process's cgroup: `memory.current` and `memory.peak`, kernel 5.19 or newer; the parent folder when the
+    container's own has none). None values where the file is not readable. `peak` counts from the start of the container, so it includes its seeding."""
+    pid = (info.get("State") or {}).get("Pid")
+    line = next((x for x in (read_text(os.path.join(proc, str(pid), "cgroup")) or "").splitlines() if x.startswith("0::")), None)
+    out = {"service": (info.get("Config", {}).get("Labels") or {}).get("com.docker.compose.service", "?"), "current_kb": None, "peak_kb": None}
+    if not line:
+        return out
+    d = os.path.join(root, line[3:].lstrip("/"))
+    for folder in (d, os.path.dirname(d)):
+        cur, peak = _kb(read_text(os.path.join(folder, "memory.current"))), _kb(read_text(os.path.join(folder, "memory.peak")))
+        if cur is not None:
+            return {**out, "current_kb": cur, "peak_kb": peak}
+    return out
+
+
+def server_memory(run, podman, project, proc="/proc", root="/sys/fs/cgroup"):
+    """The real memory of the containers of one stack copy (found by the compose project label of OUR copy, read only): {"containers": {service: {current_kb, peak_kb}}, "current_kb", "peak_kb"}
+    (the sums). Read once at the end of a run, never in the sampler's loop. Empty when nothing can be read."""
+    import json
+
+    rc, out, _ = run([podman, "ps", "--filter", f"label=com.docker.compose.project={project}", "--format", "{{.Names}}"])
+    names = out.split() if rc == 0 else []
+    containers = {}
+    for name in names:
+        rc, text, _ = run([podman, "inspect", "--type", "container", name])
+        try:
+            info = json.loads(text)[0]
+        except (ValueError, IndexError):
+            continue
+        m = container_memory(info, proc, root)
+        containers[f"{m['service']}"] = {"current_kb": m["current_kb"], "peak_kb": m["peak_kb"]}
+    cur = [c["current_kb"] for c in containers.values() if c["current_kb"] is not None]
+    peak = [c["peak_kb"] for c in containers.values() if c["peak_kb"] is not None]
+    return {"containers": containers, "current_kb": sum(cur) if cur else None, "peak_kb": sum(peak) if peak else None}
