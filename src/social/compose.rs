@@ -22,12 +22,39 @@ pub enum Stage {
     Sending,
 }
 
+/// Who a box posts as, as it was when the box was opened or restored: the network (its key), the server and the handle of its account. The box keeps it so that the
+/// file and the notice of a parked post (SOC-085, #1511) know the account even when the account is not in the settings any more. Empty: not known.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Identity {
+    pub network: String,
+    pub server: String,
+    pub handle: String,
+}
+
+impl Identity {
+    pub fn of(a: &Account) -> Identity {
+        Identity { network: a.network.key().to_string(), server: a.server.clone(), handle: a.handle.clone() }
+    }
+
+    /// Is this the identity of `a` (no strings are made).
+    pub fn is(&self, a: &Account) -> bool {
+        self.network == a.network.key() && self.server == a.server && self.handle == a.handle
+    }
+
+    /// Is `a` another network or another server than the box was opened for? A box without a known identity cannot say, and says no.
+    pub fn other_server(&self, a: &Account) -> bool {
+        !self.network.is_empty() && (self.network != a.network.key() || self.server != a.server)
+    }
+}
+
 /// A post being written.
 #[derive(Clone, Debug)]
 pub struct Compose {
     /// the Feeds tab the box is shown in
     pub tab: u64,
     pub account: String,
+    /// who the account was when the box was opened (`Compose::posts_as`)
+    pub identity: Identity,
     /// the feed of that tab (the post is indexed with it)
     pub feed: String,
     pub reply: Option<Box<Post>>,
@@ -114,6 +141,7 @@ impl Compose {
         Compose {
             tab,
             account: account.to_string(),
+            identity: Identity::default(),
             feed: feed.to_string(),
             reply: None,
             quote: None,
@@ -137,6 +165,11 @@ impl Compose {
             answer_loading: false,
             focus: true,
         }
+    }
+
+    /// The box posts as `a`: its network, server and handle are remembered (a box that is opened or restored).
+    pub fn posts_as(&mut self, a: &Account) {
+        self.identity = Identity::of(a);
     }
 
     /// Whether anything is written (closing it would lose something).
@@ -445,6 +478,7 @@ impl SocialState {
         }
         self.ensure_info(ctx, e);
         let mut c = Compose::new(tab, &e.account.id, feed);
+        c.posts_as(&e.account);
         c.visibility = self.writes.last_visibility;
         c.language = e.account.post_language.clone().unwrap_or_else(|| self.post_language.clone());
         if let Some(p) = reply {

@@ -7,6 +7,9 @@
 //! It goes when the post is out, when the box is closed on purpose, or with Discard. At the next start nothing opens: a notice offers "Continue
 //! writing" and "Discard" (`draft_keep_ui.rs`), and the file stays until one is chosen.
 //!
+//! A box that loses its account or its tab while Shale runs is parked as a kept post of this run (`draft_park.rs`, #1511, #1525); unlike a post of an earlier run
+//! it may hold changes that are not written yet, so the keeper writes it at once, tries again when a write fails and writes it at the end of the program.
+//!
 //! What is read back is untrusted input: at most [`MAX_FILE`] bytes, a strict parse (unknown fields are ignored, a field of the wrong type is a
 //! damaged file), a damaged file is kept aside under a `.broken-` name and told, a file of a newer Shale is used as far as it is understood and
 //! never overwritten. No token or password is in it: the account is named by its id, server and handle.
@@ -14,7 +17,7 @@
 //! Only the Shale that holds the lock of the single instance keeps a post (`instance::is_owner`); a script or picture run keeps nothing.
 
 use super::actions::{InstanceInfo, Visibility};
-use super::compose::{video_alt_limit, Compose, Stage, ALT_CHARS};
+use super::compose::{video_alt_limit, Compose, Identity, Stage, ALT_CHARS};
 use super::poll::ComposePoll;
 use super::schedule::ScheduleInput;
 use super::state::SocialState;
@@ -185,15 +188,16 @@ pub fn worth(c: &Compose) -> bool {
 }
 
 impl Saved {
-    /// The box as the file keeps it. `accounts` names the account's server and handle (none: the account is gone from the settings).
+    /// The box as the file keeps it. `accounts` names the account's network, server and handle; when the account is not in the settings (any more) the box's own
+    /// identity from when it was opened or restored is used, so the file never loses it (#1511): a post that waits for its account can be continued when it is back.
     pub fn of(c: &Compose, accounts: &[SocialAccountEntry]) -> Saved {
-        let who = accounts.iter().find(|e| e.account.id == c.account).map(|e| &e.account);
+        let who = accounts.iter().find(|e| e.account.id == c.account).map(|e| Identity::of(&e.account)).unwrap_or_else(|| c.identity.clone());
         Saved {
             version: <Saved as Versioned>::CURRENT,
-            network: who.map(|a| a.network.key().to_string()).unwrap_or_default(),
+            network: who.network,
             account: c.account.clone(),
-            server: who.map(|a| a.server.clone()).unwrap_or_default(),
-            handle: who.map(|a| a.handle.clone()).unwrap_or_default(),
+            server: who.server,
+            handle: who.handle,
             feed: c.feed.clone(),
             kind: (if c.reply.is_some() {
                 "reply"
@@ -267,12 +271,31 @@ pub fn restored_visibility(s: &Saved) -> (Visibility, bool) {
     (parent.filter(|p| rank(*p) > rank(own)).unwrap_or(own), known.is_none())
 }
 
-/// A post that an earlier run kept and the person has not answered yet.
+/// Why a box was parked (#1511).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// its account is not in the settings any more, or is another network or server now
+    Account,
+    /// its Feeds tab was closed
+    Tab,
+}
+
+/// A box that was taken out of its place while the run goes on, and waits as a kept post: the live box stays here, so Continue brings back exactly what was there
+/// (pasted temporary files, the loaded answered post, "may be out already", the key of the draft), also in a run that keeps nothing on disk.
+#[derive(Clone, Debug)]
+pub struct Parked {
+    pub why: Why,
+    pub live: Box<Compose>,
+}
+
+/// A post that waits for its answer: one that an earlier run kept, or a box of this run that lost its place (`parked`, #1511).
 #[derive(Clone, Debug)]
 pub struct Kept {
     pub saved: Saved,
     /// why it cannot be put into a box although its account is the same (a file of a newer Shale that could not be set aside)
     pub blocked: Option<String>,
+    /// set for a box of this run that was parked; none for a post that came from the file of an earlier run (that file is not touched while it waits)
+    pub parked: Option<Parked>,
 }
 
 /// What can be done with a kept post now.
@@ -285,6 +308,11 @@ pub enum Status {
 }
 
 impl Kept {
+    /// A post that an earlier run kept.
+    pub fn from_file(saved: Saved) -> Kept {
+        Kept { saved, blocked: None, parked: None }
+    }
+
     pub fn status(&self, accounts: &[SocialAccountEntry]) -> Status {
         if let Some(why) = &self.blocked {
             return Status::TextOnly(why.clone());
@@ -301,6 +329,7 @@ impl Kept {
     pub fn restore(&self, e: &SocialAccountEntry, info: &InstanceInfo, tab: u64, dir: &Path, now: i64) -> Compose {
         let s = &self.saved;
         let mut c = Compose::new(tab, &e.account.id, &s.feed);
+        c.posts_as(&e.account);
         let mut notes: Vec<String> = vec![];
         c.text = s.text.clone();
         c.cw_on = s.cw_on;
@@ -556,6 +585,35 @@ impl Keeper {
         }
     }
 
+    /// A box was parked (#1511): its look is written at once, with the same retry when the write fails. It does not change any more, so one look is all there is.
+    pub fn park(&mut self, saved: Saved, now: Instant) -> Option<String> {
+        if self.dir.is_none() || !self.writable {
+            return None;
+        }
+        self.track(saved, now);
+        if self.dirty {
+            self.write_told(now)
+        } else {
+            None
+        }
+    }
+
+    /// Every pass of the window while a parked post waits: the write that failed is tried again when it is due.
+    pub fn retry(&mut self, now: Instant) -> Option<String> {
+        if self.dir.is_none() || !self.dirty || !self.writable || now < self.retry.due(self.last_edit, REST, LIMIT) {
+            return None;
+        }
+        self.write_told(now)
+    }
+
+    /// The end of the program with a parked post: what is not written yet is written now, a failure is the answer (the window rescues the text).
+    pub fn flush_parked(&mut self) -> Result<(), String> {
+        if self.dir.is_none() || !self.writable || !self.dirty {
+            return Ok(());
+        }
+        self.write()
+    }
+
     /// The end of the program: what is not written yet is written now, and a failure is the answer (the window rescues the text).
     pub fn flush(&mut self, c: Option<&Compose>, accounts: &[SocialAccountEntry], now: Instant) -> Result<(), String> {
         let Some(c) = c.filter(|c| self.dir.is_some() && self.writable && worth(c)) else { return Ok(()) };
@@ -730,28 +788,43 @@ impl SocialState {
     pub fn start_keeping(&mut self, dir: PathBuf) {
         self.keep = Keeper::at(dir);
         let (saved, problem) = self.keep.load();
-        self.kept = saved.map(|saved| Kept { saved, blocked: None });
+        self.kept = saved.map(Kept::from_file);
         self.messages.extend(problem);
     }
 
-    /// Every pass of the window: write the box when it is due. A kept post that waits for its answer is not touched.
+    /// Does a post of an earlier run wait (its file is not touched)? A parked box is of this run: its file is written and rewritten when a write failed.
+    fn file_waits_untouched(&self) -> bool {
+        self.kept.as_ref().is_some_and(|k| k.parked.is_none())
+    }
+
+    /// Every pass of the window: write the box when it is due. A post of an earlier run that waits for its answer is not touched; a parked box is written at once
+    /// when it is parked, and again here when that write failed.
     pub fn keep_tick(&mut self, accounts: &[SocialAccountEntry], now: Instant) {
-        if self.kept.is_none() {
-            let told = self.keep.tick(self.compose.as_ref(), accounts, now);
-            self.messages.extend(told);
-        }
+        let told = match &self.kept {
+            None => self.keep.tick(self.compose.as_ref(), accounts, now),
+            Some(k) if k.parked.is_some() => self.keep.retry(now),
+            Some(_) => None,
+        };
+        self.messages.extend(told);
     }
 
     pub fn keep_due(&self) -> Option<Instant> {
-        self.keep.due().filter(|_| self.kept.is_none())
+        self.keep.due().filter(|_| !self.file_waits_untouched())
     }
 
     /// The end of the program (it takes no lock and starts no program).
     pub fn keep_flush(&mut self, accounts: &[SocialAccountEntry]) -> Result<(), String> {
-        if self.kept.is_some() {
-            return Ok(());
+        match &self.kept {
+            None => self.keep.flush(self.compose.as_ref(), accounts, crate::scheduler::now()),
+            Some(k) if k.parked.is_some() => self.keep.flush_parked(),
+            Some(_) => Ok(()),
         }
-        self.keep.flush(self.compose.as_ref(), accounts, crate::scheduler::now())
+    }
+
+    /// The text of the post that is not written yet or could not be written, for the recovery folder at the end: the box, or the parked box.
+    pub fn unsent_text(&self) -> String {
+        let parked = self.kept.as_ref().and_then(|k| k.parked.as_ref()).map(|p| &*p.live);
+        parked.or(self.compose.as_ref()).map(rescue_text).unwrap_or_default()
     }
 
     /// The post is out or the box was closed on purpose.
@@ -762,37 +835,57 @@ impl SocialState {
 
     /// "Continue writing": the kept post becomes the box of the tab `tab`. Only for an account that is the same, and never while a box is open; nothing is sent. A file of
     /// a newer Shale is set aside first (the post is then kept in a fresh file); when that fails the post stays, with its text to copy. The post that is answered or quoted
-    /// is loaded in the background once the box is open.
+    /// is loaded in the background once the box is open. A parked box (#1511) comes back as it was, from memory: its pasted files, its loaded answered post, "may be out
+    /// already" and the key of its draft are the ones it had; it is a post of this run, so no file of a newer Shale is involved and no copy of a picture is pruned.
     pub fn continue_kept(&mut self, ctx: &eframe::egui::Context, e: &SocialAccountEntry, tab: u64) {
         if self.compose.is_some() || !self.kept.as_ref().is_some_and(|k| k.blocked.is_none() && same_account(&k.saved, e)) {
             return;
         }
-        match self.keep.release_newer() {
-            Ok(told) => self.messages.extend(told),
-            Err(why) => {
-                self.messages.push(why.clone());
-                if let Some(k) = self.kept.as_mut() {
-                    k.blocked = Some(why);
+        let parked = self.kept.as_ref().is_some_and(|k| k.parked.is_some());
+        if !parked {
+            match self.keep.release_newer() {
+                Ok(told) => self.messages.extend(told),
+                Err(why) => {
+                    self.messages.push(why.clone());
+                    if let Some(k) = self.kept.as_mut() {
+                        k.blocked = Some(why);
+                    }
+                    return;
                 }
-                return;
             }
         }
-        let Some(kept) = self.kept.take() else { return };
+        let Some(mut kept) = self.kept.take() else { return };
         self.ensure_info(ctx, e);
-        let info = self.info_for(&e.account);
-        let dir = self.keep.dir().map(Path::to_path_buf).unwrap_or_default();
-        let c = kept.restore(e, &info, tab, &dir, crate::time::now());
-        // a pasted copy whose picture could not be attached is not pruned while the box is open
-        let refused = kept.saved.pictures.iter().filter(|m| m.pasted).filter_map(|m| m.kept.clone()).filter(|n| !c.pictures.iter().any(|p| p.path.file_name().is_some_and(|f| f == std::ffi::OsStr::new(n)))).collect();
-        self.keep.protect(refused);
+        let c = match kept.parked.take() {
+            Some(p) => {
+                let mut c = *p.live;
+                c.tab = tab;
+                c.stage = Stage::Edit;
+                c.focus = true;
+                // an answer that arrived while the box was parked was dropped: it is loaded again
+                c.answer_loading = false;
+                c
+            }
+            None => {
+                let info = self.info_for(&e.account);
+                let dir = self.keep.dir().map(Path::to_path_buf).unwrap_or_default();
+                let c = kept.restore(e, &info, tab, &dir, crate::time::now());
+                // a pasted copy whose picture could not be attached is not pruned while the box is open
+                let refused = kept.saved.pictures.iter().filter(|m| m.pasted).filter_map(|m| m.kept.clone()).filter(|n| !c.pictures.iter().any(|p| p.path.file_name().is_some_and(|f| f == std::ffi::OsStr::new(n)))).collect();
+                self.keep.protect(refused);
+                c
+            }
+        };
         let role = if c.reply.is_some() { super::compose::Role::Reply } else { super::compose::Role::Quote };
         self.compose = Some(c);
         self.fetch_answer(ctx, e, role);
     }
 
-    /// "Discard": the kept post goes.
+    /// "Discard": the kept post goes, a parked box with its pasted temporary files.
     pub fn discard_kept(&mut self) {
-        self.kept = None;
+        if let Some(mut live) = self.kept.take().and_then(|k| k.parked).map(|p| p.live) {
+            live.forget_pasted();
+        }
         let told = self.keep.discard();
         self.messages.extend(told);
     }

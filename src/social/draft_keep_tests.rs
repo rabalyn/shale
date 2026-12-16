@@ -54,7 +54,7 @@ fn read_saved(dir: &Path) -> Saved {
 /// What a start finds: the file written by `k` read back by a keeper of the next run.
 fn next_start(dir: &Path) -> (Option<Kept>, Option<String>) {
     let (saved, problem) = Keeper::at(dir.to_path_buf()).load();
-    (saved.map(|saved| Kept { saved, blocked: None }), problem)
+    (saved.map(Kept::from_file), problem)
 }
 
 /// The box of a kept post as the next run restores it (the same account).
