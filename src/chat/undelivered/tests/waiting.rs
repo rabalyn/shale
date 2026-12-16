@@ -74,7 +74,7 @@ fn chat_575_an_account_that_drops_out_keeps_its_held_messages_in_the_file_at_onc
     assert!(file_bytes(&dir).is_none(), "an ordinary send writes nothing");
     // the settings lose the account a (edited, rolled back, synced...)
     st.sync_accounts(&[entry("b")]);
-    // Take out the call of `drop_out` in `sync_accounts` (or the `|| self.withheld() > 0` of `Undelivered::needs_file`) and nothing is written at once.
+    // Take out the call of `drop_out` in `sync_accounts` (or the `|| !self.restored.is_empty()` of `Undelivered::needs_file`) and nothing is written at once.
     let bytes = file_bytes(&dir).expect("written at once, there was no file before");
     assert!(has(&bytes, "a room message") && has(&bytes, "a reply") && has(&bytes, "in a thread") && has(&bytes, "new words"));
     assert!(!has(&bytes, "b one") && !has(&bytes, "b two"), "the other account's messages are still only held");
@@ -137,7 +137,7 @@ fn chat_575_nothing_is_written_for_an_ordinary_send_or_a_drop_out_with_nothing_w
     assert!(files_in(&dir).is_empty(), "held, undone, handed over and confirmed: no file");
     // a drop-out with nothing that waits (the one message was confirmed, the other was undone): nothing is written, nothing is said
     st.sync_accounts(&[]);
-    // Make `needs_file` true whenever an account drops out (drop the `withheld() > 0` test of `try_flush`) and this is a file.
+    // Make `needs_file` true whenever an account drops out (let `needs_file` be true without a restored entry) and this is a file.
     assert!(files_in(&dir).is_empty() && st.messages.is_empty(), "{:?}", st.messages);
     assert!(st.waiting_entries().is_empty());
 }
@@ -497,4 +497,33 @@ fn chat_575_a_box_of_an_account_that_is_being_signed_out_sends_nothing_and_keeps
     assert!(st.send_message(&chat_of("!a")));
     assert_eq!(st.hold.len(), 1);
     assert_eq!(st.composer.text(&chat_of("!a")), "");
+}
+
+// spec: CHAT-575
+#[test]
+fn chat_575_a_message_whose_write_failed_at_the_drop_out_is_written_when_the_account_returns_and_at_the_end() {
+    let dir = TestDir::new("chat-575-late");
+    let (sub, probe) = (dir.path().join("sub"), a_probe(&dir));
+    let place = sub.join(FILE_NAME);
+    let mut st = ChatState::new().with_undelivered(Undelivered::new(place.clone()));
+    st.attach(entry("a"), Ok(Box::new(probe.clone())));
+    probe.push(ChatUpdate::Rooms(vec![the_room("!a", Encryption::Encrypted)]));
+    st.poll();
+    // a FILE where the folder of the file should be: the write fails (also for root), and works when it is removed
+    std::fs::write(&sub, b"in the way").unwrap();
+    send(&mut st, "!a", "kept late");
+    st.sync_accounts(&[]);
+    assert!(said(&st, "kept only until Shale is closed") && !place.exists(), "told, and not written: {:?}", st.messages);
+    std::fs::remove_file(&sub).unwrap();
+    bring_back_a(&mut st, &dir, &[entry("a")]);
+    assert!(said(&st, "was not sent because the account was not in the settings"), "the notice cleared `withheld`: {:?}", st.messages);
+    // Use `|| self.withheld() > 0` instead of `|| !self.restored.is_empty()` in `Undelivered::needs_file` and nothing asks for a file any more: it is lost at the end.
+    st.finish_undelivered();
+    assert!(has(&std::fs::read(&place).expect("the file"), "kept late"), "the box still holds it, so the file keeps it");
+    // the box is emptied before the end: no file is left, and asking again creates none and fails with none
+    st.composer.draft(&chat_of("!a")).text.clear();
+    st.finish_undelivered();
+    assert!(!place.exists());
+    st.finish_undelivered();
+    assert!(!place.exists() && !sub.exists());
 }
