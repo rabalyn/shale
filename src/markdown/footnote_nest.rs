@@ -2,8 +2,8 @@
 //!
 //! `a[^1]`, `[^1]: x[^2] end`, `[^2]: inner words` is written `x (inner words) end` in the one footnote. An inner footnote is written **once
 //! per outer footnote**: a further mark of it, or a mark that leads back to a footnote that is being written (a circle), is taken out, because
-//! its words are there already. The work is bounded: at most [`MAX_DEPTH`] footnotes inside one another and [`MAX_BYTES`] of inner text for
-//! one outer footnote; a mark beyond that, and a mark of a footnote that holds a block (code, a list, a table), stays as characters and the
+//! its words are there already. The work is bounded: at most [`MAX_DEPTH`] footnotes inside one another, [`MAX_BYTES`] of inner text for
+//! one outer footnote and [`MAX_TOTAL`] for all of a text; a mark beyond that, and a mark of a footnote that holds a block (code, a list, a table), stays as characters and the
 //! export warns ([`warnings`]). Never the words of a note.
 //!
 //! [`nested_texts`] is for the writers that write a footnote where its mark stands (LaTeX, Typst; the lines of a definition joined by spaces, as
@@ -19,10 +19,13 @@ pub const MAX_DEPTH: usize = 16;
 /// How many bytes of inner footnotes one outer footnote takes in.
 pub const MAX_BYTES: usize = 64 * 1024;
 
+/// How many bytes of inner footnotes all footnotes of a text take in together: many outer ones that use the same long inner one copy it each time.
+pub const MAX_TOTAL: usize = 4 * 1024 * 1024;
+
 /// Why a mark could not be written into the footnote it stands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Held {
-    /// beyond [`MAX_DEPTH`] or [`MAX_BYTES`]
+    /// beyond [`MAX_DEPTH`], [`MAX_BYTES`] or [`MAX_TOTAL`]
     TooMuch,
     /// the footnote holds a block (fenced code, a list, a table, a quote), which does not go on one line
     Block,
@@ -51,6 +54,16 @@ pub struct Nested {
     pub left: Vec<Left>,
 }
 
+/// The footnote marks of a line that are not in a formula: what looks like one there (`$x[^2]$`) is TeX.
+pub(super) fn marks_in_line(line: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut marks = footnote_refs_in_line(line);
+    if !marks.is_empty() && line.contains('$') {
+        let math = super::find_math(line);
+        marks.retain(|(r, _)| !math.iter().any(|m| m.range.contains(&r.start)));
+    }
+    marks
+}
+
 /// The state of the writing of one outer footnote.
 struct Run<'a> {
     defs: &'a Defs,
@@ -59,19 +72,21 @@ struct Run<'a> {
     seen: HashSet<String>,
     /// how many bytes of inner text were taken in
     added: usize,
+    /// how many bytes the footnotes of the text may still take in together
+    budget: &'a mut usize,
     /// a mark that stays is written so that pandoc reads it as text (`\[^1]`)
     escape: bool,
     left: Vec<Left>,
 }
 
 impl<'a> Run<'a> {
-    fn new(defs: &'a Defs, outer: &str, escape: bool) -> Run<'a> {
-        Run { defs, outer: outer.to_string(), seen: HashSet::from([outer.to_string()]), added: 0, escape, left: Vec::new() }
+    fn new(defs: &'a Defs, outer: &str, budget: &'a mut usize, escape: bool) -> Run<'a> {
+        Run { defs, outer: outer.to_string(), seen: HashSet::from([outer.to_string()]), added: 0, budget, escape, left: Vec::new() }
     }
 
     /// `text` with every mark written as the text of its footnote, in parentheses; `depth` footnotes are being written around it.
     fn fill(&mut self, text: &str, depth: usize) -> String {
-        let marks = footnote_refs_in_line(text);
+        let marks = marks_in_line(text);
         if marks.is_empty() {
             return text.to_string();
         }
@@ -98,7 +113,7 @@ impl<'a> Run<'a> {
         }
         let why = if defs.blocks.contains(label) {
             Some(Held::Block)
-        } else if depth + 1 > MAX_DEPTH || self.added + inner.len() > MAX_BYTES {
+        } else if depth + 1 > MAX_DEPTH || self.added + inner.len() > MAX_BYTES || inner.len() > *self.budget {
             Some(Held::TooMuch)
         } else {
             None
@@ -109,6 +124,7 @@ impl<'a> Run<'a> {
         }
         self.seen.insert(label.to_string());
         self.added += inner.len();
+        *self.budget -= inner.len();
         let text = self.fill(inner, depth + 1);
         let text = text.trim();
         if text.is_empty() {
@@ -150,8 +166,12 @@ pub fn nested_texts(text: &str) -> Nested {
 
 fn nested_of(defs: &Defs) -> Nested {
     let mut out = Nested::default();
-    for (label, raw) in &defs.texts {
-        let mut run = Run::new(defs, label, false);
+    let mut budget = MAX_TOTAL;
+    // (in the order of the labels, so that the same text gives the same output when the budget is used up)
+    let mut all: Vec<(&String, &String)> = defs.texts.iter().collect();
+    all.sort();
+    for (label, raw) in all {
+        let mut run = Run::new(defs, label, &mut budget, false);
         out.texts.insert(label.clone(), run.fill(raw, 0).trim().to_string());
         out.left.append(&mut run.left);
     }
@@ -187,6 +207,9 @@ fn starts_block(line: &str) -> bool {
         || t.starts_with(['#', '>', '|'])
         || t.starts_with("```")
         || t.starts_with("~~~")
+        // the end (or the start) of a callout as pandoc's fenced div, and a comment line that the Word export keeps for its lists
+        || t.starts_with(":::")
+        || t.starts_with("<!--")
         || t.starts_with("- ")
         || t.starts_with("* ")
         || t.starts_with("+ ")
@@ -198,7 +221,7 @@ fn starts_block(line: &str) -> bool {
 
 /// Where the text of a definition starts in its first line: after up to three spaces, quote marks and a list marker, and then the `[^label]:`.
 /// The label, the byte where its text starts, and whether anything stood before the marker (a quote or a list: its lines are not indented the same way).
-fn definition_start(line: &str) -> Option<(String, usize, bool)> {
+pub(super) fn definition_start(line: &str) -> Option<(String, usize, bool)> {
     let mut p = line.len() - line.trim_start_matches(' ').len();
     if p > 3 {
         return None;
@@ -333,8 +356,9 @@ pub fn rewrite_for_pandoc(text: &str, name: &str) -> (String, Vec<String>) {
     }
     let mut new: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
     let mut left = Vec::new();
+    let mut budget = MAX_TOTAL;
     for d in &found {
-        let mut run = Run::new(&defs, &d.label, true);
+        let mut run = Run::new(&defs, &d.label, &mut budget, true);
         for (n, s) in d.lines.clone().zip(&d.starts) {
             let line = lines[n];
             let cut = (*s).min(line.len());

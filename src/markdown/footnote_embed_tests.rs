@@ -43,3 +43,12 @@ fn edit_320_a_section_brings_the_definitions_it_uses_also_through_other_definiti
     let out = for_embed(whole, "## A\nx[^a]\n\n[^a]: one [^b]\n\n[^b]: two [^a]", true, 2);
     assert_eq!(out.matches("]: ").count(), 2, "{out}");
 }
+
+// spec: EDIT-320
+#[test]
+fn edit_320_a_definition_in_a_quote_keeps_its_mark_and_a_formula_stays() {
+    // (a mark without the `^` would make a link reference of `> [1]: words`, which Word and the website do not print)
+    let whole = "> q[^1]\n>\n> [^1]: See\n\n$x[^2]$\n\n$$\n[^2]\n$$\n";
+    let out = for_embed(whole, whole, false, 3);
+    assert_eq!(out, "> q[^1-3]\n>\n> [^1-3]: See\n\n$x[^2]$\n\n$$\n[^2]\n$$\n");
+}

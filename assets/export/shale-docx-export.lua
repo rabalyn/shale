@@ -831,21 +831,6 @@ local function source_definitions()
   return definitions
 end
 
--- The text of the definition of the footnote `label`. Word has no footnote in a footnote, and pandoc's reader makes a mark inside a
--- definition an empty text, so the text of a footnote that another one uses is written into the definition of that one, in parentheses
--- (a label that is being written, a cycle, stays as it is).
-local function note_text(defs, label, active)
-  local def = defs.notes[label]
-  active[label] = true
-  local text = def:gsub('%[%^([^%]%s]+)%]', function(inner)
-    if active[inner] or not defs.notes[inner] then return nil end
-    local body = note_text(defs, inner, active):gsub('^%[%^[^%]%s]+%]:%s*', ''):gsub('%s+', ' ')
-    return ' (' .. body .. ')'
-  end, 1000)
-  active[label] = nil
-  return text
-end
-
 -- `s` with the definitions of the footnotes and link references that it uses after it, to be read with it; a mark with no definition
 -- is a warning
 local function with_definitions(s)
@@ -856,7 +841,8 @@ local function with_definitions(s)
     if not seen_notes[label] then
       seen_notes[label] = true
       if defs.notes[label] then
-        extra[#extra + 1] = note_text(defs, label, {})
+        -- (a footnote inside it is in its text already, EDIT-318: `footnote_nest::rewrite_for_pandoc`)
+        extra[#extra + 1] = defs.notes[label]
       elseif not s:find('[^' .. label .. ']:', 1, true) then
         warn('footnote')
       end

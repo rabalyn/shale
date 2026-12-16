@@ -1,8 +1,8 @@
 //! Footnote definitions that nothing uses (EDIT-319, #1472): Word, LaTeX, Typst and the website write a definition only where a mark leads to it, so
 //! one that no mark reaches is not in the output. This finds them, with their lines, for the notices of the exports ([`super::export_prep::check_footnotes`]).
 //!
-//! "Used" means reachable from the text outside the definitions: a definition that only an unused one uses is unused too. A mark in code, in a comment
-//! or in the front matter does not count (`find_footnotes` reads none), a mark inside an inline footnote `^[text]` does. A label that a note defines twice
+//! "Used" means reachable from the text outside the definitions: a definition that only an unused one uses is unused too. A mark in code
+//! or in the front matter does not count (`find_footnotes` reads none), nor one in a comment (the callers take the comments out first), a mark inside an inline footnote `^[text]` does. A label that a note defines twice
 //! has its first definition counted by every export (pandoc and Goldmark were run by hand to check it): the others are unused.
 
 use super::{find_footnotes, footnote_refs_in_line, lines_with_offsets};

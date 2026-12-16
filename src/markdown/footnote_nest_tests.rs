@@ -116,3 +116,28 @@ fn edit_318_word_leaves_code_spans_and_fenced_code_alone() {
     let (out, _) = rewrite_for_pandoc(text, "N.md");
     assert_eq!(out, text);
 }
+
+// spec: EDIT-318
+#[test]
+fn edit_318_many_footnotes_that_use_one_long_footnote_stay_in_the_limit_of_the_text() {
+    let long = MAX_BYTES - 100;
+    let outer = MAX_TOTAL / long + 20;
+    let mut text = format!("[^z]: {}\n\n", "x".repeat(long));
+    for i in 0..outer {
+        text.push_str(&format!("[^k{i}]: a[^z]\n\n"));
+    }
+    let n = nested_texts(&text);
+    assert_eq!(n.left.len(), outer - MAX_TOTAL / long);
+    assert!(n.texts.values().map(String::len).sum::<usize>() < MAX_TOTAL + long + 16 * outer);
+    assert_eq!(nested_texts(&text), n, "the same text gives the same output");
+    let (out, said) = rewrite_for_pandoc(&text, "N.md");
+    assert!(out.len() < text.len() + MAX_TOTAL + 16 * outer && said.len() == outer - MAX_TOTAL / long);
+}
+
+// spec: EDIT-318
+#[test]
+fn edit_318_word_ends_a_definition_at_the_end_of_a_callout_and_at_a_comment_line_and_a_formula_stays() {
+    let (out, said) = rewrite_for_pandoc("[^1]: x[^2] y[^3] $a[^2]$\n\n::: {.callout}\n[^2]: in\n:::\n\n[^3]: three\n<!-- list: x -->\n- item\n", "N.md");
+    assert!(out.starts_with("[^1]: x (in) y (three) $a[^2]$\n"), "{out}");
+    assert!(said.is_empty(), "{said:?}");
+}

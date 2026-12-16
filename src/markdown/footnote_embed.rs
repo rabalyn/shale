@@ -5,7 +5,8 @@
 //! with them the definitions that the section uses, also through other definitions, and that stand outside it. Marks in code stay as they are.
 //! [`super::footnote_mark_text`] shows a label without the prefix, so the built-in PDF prints `1` for `shale-embed-3-1`.
 
-use super::{fenced_code_lines, find_footnotes, footnote_def_marker, footnote_refs_in_line, front_matter_lines, lines_with_offsets, Footnotes};
+use super::footnote_nest::{definition_start, marks_in_line};
+use super::{fenced_code_lines, find_footnotes, find_math, footnote_def_marker, front_matter_lines, lines_with_offsets, Footnotes};
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -29,7 +30,7 @@ fn marks_of(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (i, (_, line)) in lines_with_offsets(text).into_iter().enumerate() {
         if i >= front && !fenced.get(i).copied().unwrap_or(false) {
-            out.extend(footnote_refs_in_line(line).into_iter().map(|(_, label)| label));
+            out.extend(marks_in_line(line).into_iter().map(|(_, label)| label));
         }
     }
     out
@@ -70,14 +71,27 @@ fn prefixed(label: &str, n: usize) -> String {
     }
 }
 
-/// One line with its definition marker and its marks renamed.
-fn rename_line(line: &str, defined: &HashSet<String>, n: usize) -> String {
+/// The labels that only a definition in a quote, in a list or behind a space has. Shale reads none there (LaTeX, Typst and the built-in PDF print it as characters),
+/// pandoc and Goldmark do (Word, the website).
+fn quoted_definitions(text: &str, fenced: &[bool], front: usize, defined: &HashSet<String>) -> HashSet<String> {
+    let found = text.split('\n').enumerate().filter(|(i, line)| *i >= front && !fenced.get(*i).copied().unwrap_or(false) && line.contains("]:"));
+    found.filter_map(|(_, line)| definition_start(line)).map(|(label, _, _)| label).filter(|l| !defined.contains(l)).collect()
+}
+
+/// One line with its definition marker and its marks renamed. A label of `quoted` gets only the number after it (`1-3`), because some exports print it.
+fn rename_line(line: &str, defined: &HashSet<String>, quoted: &HashSet<String>, n: usize) -> String {
     let mut changes: Vec<(Range<usize>, String)> = Vec::new();
     if let Some((label, range)) = footnote_def_marker(line) {
         changes.push((range, format!("[^{}]:", prefixed(&label, n))));
     }
-    for (range, label) in footnote_refs_in_line(line) {
-        let new = if embed_label_parts(&label).is_some() || defined.contains(&label) { format!("[^{}]", prefixed(&label, n)) } else { format!("[{label}]") };
+    for (range, label) in marks_in_line(line) {
+        let new = if embed_label_parts(&label).is_some() || defined.contains(&label) {
+            format!("[^{}]", prefixed(&label, n))
+        } else if quoted.contains(&label) {
+            format!("[^{label}-{n}]")
+        } else {
+            format!("[{label}]")
+        };
         changes.push((range, new));
     }
     changes.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
@@ -99,6 +113,12 @@ pub fn for_embed(whole: &str, shown: &str, section: bool, n: usize) -> String {
     let text = if section { with_outside_definitions(whole, &note, shown) } else { shown.to_string() };
     let fenced = fenced_code_lines(&text);
     let front = front_matter_lines(&text);
-    let lines: Vec<String> = text.split('\n').enumerate().map(|(i, line)| if i < front || fenced.get(i).copied().unwrap_or(false) || !line.contains("[^") { line.to_string() } else { rename_line(line, &defined, n) }).collect();
+    let quoted = quoted_definitions(&text, &fenced, front, &defined);
+    // the lines inside a formula of several lines are TeX
+    let starts = lines_with_offsets(&text);
+    let math = if text.contains("$$") { find_math(&text) } else { Vec::new() };
+    let in_math = |i: usize| starts.get(i).is_some_and(|(at, _)| math.iter().any(|m| m.range.start < *at && *at < m.range.end));
+    let stays = |i: usize, line: &str| i < front || fenced.get(i).copied().unwrap_or(false) || !line.contains("[^") || in_math(i);
+    let lines: Vec<String> = text.split('\n').enumerate().map(|(i, line)| if stays(i, line) { line.to_string() } else { rename_line(line, &defined, &quoted, n) }).collect();
     lines.join("\n")
 }

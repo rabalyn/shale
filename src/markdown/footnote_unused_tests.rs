@@ -106,3 +106,11 @@ fn edit_319_the_line_is_left_out_when_the_person_s_versions_were_taken_out_and_t
     check_footnotes("plain\n", "Plain.md");
     assert!(take_footnote_notices().is_empty());
 }
+
+// spec: EDIT-319
+#[test]
+fn edit_319_a_mark_in_a_comment_uses_nothing_and_a_definition_in_one_is_not_named() {
+    begin();
+    check_footnotes("a\n\n<!-- x[^3]\n[^4]: hidden -->\n%%[^3]%%\n\n[^3]: words\n", "Note.md");
+    assert_eq!(take_footnote_notices(), ["“Note.md”: footnote “3” (line 7) is not used and is left out"]);
+}

@@ -79,7 +79,8 @@ pub fn check_footnotes(text: &str, name: &str) {
 pub fn footnote_notices(text: &str, name: &str, skip: &dyn Fn(usize) -> bool) -> Vec<String> {
     let own = quietly(|| private_out(text, "").into_owned());
     let same_lines = own.matches('\n').count() == text.matches('\n').count();
-    super::footnote_unused::unused_where(&own, skip)
+    // (a mark in a comment uses nothing, and a definition in one is not written anyway; the lines stay)
+    super::footnote_unused::unused_where(&super::comments::strip(&own), skip)
         .into_iter()
         .map(|u| {
             let at = if same_lines { format!(" (line {})", u.line + 1) } else { String::new() };
