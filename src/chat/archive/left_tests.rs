@@ -2,7 +2,7 @@
 //! folders that cannot be read, and copies that cannot be written back are named in the lasting report of the purge.
 
 use super::auto::{sync_room, Room};
-use super::follow::{apply, redact_block, Redacted};
+use super::follow::{apply, delete_first, redact_block, Acct, Follow, Redacted, Standing};
 use super::open;
 use super::purge::{after_deletion, scrub_trash_with, Left};
 use super::render::anchor;
@@ -290,7 +290,8 @@ fn chat_578_a_deletion_that_failed_once_through_the_room_sync_leaves_the_old_not
     deleted[0] = gone(&events[0]);
     io.fail.set(true);
     let err = sync_room(&mut io, &room, &deleted).unwrap_err();
-    assert!(err.contains("was not written"), "{err}");
+    assert!(err.to_string().contains("was not written"), "{err}");
+    assert!(err.written.is_empty() && err.ran, "the room was looked at: {err:?}");
     assert_eq!(read(&io.v, &crate::vault::rel_to_string(&note)), before, "the note is as it was: not a byte of it was written");
     assert!(pending(&store(&io.v)).is_empty(), "nothing is queued while the note holds the text");
     assert_eq!(open::read(&store(&io.v)).unwrap().len(), 1, "the deletion waits to be tried again");
@@ -380,4 +381,159 @@ fn chat_578_the_list_of_open_deletions_is_read_like_the_questions_an_unreadable_
     assert_eq!(open::damaged(&d).len(), 1, "what was damaged is kept");
     std::fs::create_dir(d.join("open-deletions.json")).unwrap();
     assert!(open::read(&d).is_err() && open::add(&d, Path::new("B.md"), "$f:x", 1).is_err() && open::count(&d).is_none(), "a file that cannot be read is an error, nothing is written over it");
+}
+
+/// The vault of the test again, as it is on the disk now: a note that was written as UTF-16 is one that cannot be read.
+fn reopened(v: &Vault) -> Vault {
+    Vault::open(&v.root).unwrap()
+}
+
+// spec: CHAT-578
+#[test]
+fn chat_578_the_retry_keeps_an_entry_while_a_note_that_cannot_be_read_may_hold_the_message_and_ends_when_it_does_not() {
+    // the break: in `open::retry_one` remove the entry although `holders.unknown` (the note is then never looked at again), or in `purge::find_holders` pass over a note that cannot be decoded
+    let (mut v, _d, note, _text, event) = archived("left-retry-unknown");
+    assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::Changed);
+    let dir = store(&v);
+    assert!(open::read(&dir).unwrap().is_empty());
+    // an entry of the list, and a note that cannot be read and may hold the message
+    open::add(&dir, &note, &event.event_id, 1).unwrap();
+    write(&v, "Wide.md", &utf16(&format!("a copy ^{}\n", anchor(&event.event_id)), true));
+    open::retry(&mut v).unwrap();
+    assert_eq!(open::read(&dir).unwrap().len(), 1, "it is not known that nothing holds the message");
+    // the note is gone: nothing holds it, what follows the change is done once more and the entry goes
+    std::fs::remove_file(v.root.join("Wide.md")).unwrap();
+    open::retry(&mut v).unwrap();
+    assert!(open::read(&dir).unwrap().is_empty());
+    assert_eq!(pending(&dir).len(), 1);
+}
+
+// spec: CHAT-578
+#[test]
+fn chat_578_a_message_that_moved_to_another_note_is_cleaned_there_and_the_old_note_is_not_touched() {
+    // the break: in `open::retry_one` take `Unchanged` of the note of the entry for "done" (the note that now holds the message is then never cleaned)
+    let (mut v, _d, note, text, event) = archived("left-retry-moved");
+    let rel = crate::vault::rel_to_string(&note);
+    write(&v, &rel, &utf16(&text, true));
+    assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::NotClean);
+    // the old note is a plain note now; the message is in another one
+    write(&v, &rel, b"just a note\n");
+    write(&v, "Moved/Copy.md", text.as_bytes());
+    let dir = store(&v);
+    open::retry(&mut v).unwrap();
+    let moved = String::from_utf8(read(&v, "Moved/Copy.md")).unwrap();
+    assert!(moved.contains("*Message deleted*") && !moved.contains("Back from lunch"), "{moved}");
+    assert_eq!(read(&v, &rel), b"just a note\n", "the old note is as it was");
+    assert!(open::read(&dir).unwrap().is_empty());
+    assert!(pending(&dir).iter().any(|r| r.note == "Moved/Copy.md"));
+}
+
+// spec: CHAT-578
+#[test]
+fn chat_578_a_retry_over_a_block_that_reads_deleted_ends_and_queues_the_history_once() {
+    // the break: in `purge::find_holders` count a note as holding the message because it has the block id (a deleted block has it): the retry then never ends
+    let (mut v, _d, note, _text, event) = archived("left-retry-deleted");
+    assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::Changed);
+    let dir = store(&v);
+    open::add(&dir, &note, &event.event_id, 1).unwrap();
+    open::retry(&mut v).unwrap();
+    assert!(open::read(&dir).unwrap().is_empty(), "nothing holds the message undeleted");
+    assert_eq!(pending(&dir).len(), 1, "the deletion is queued once");
+    open::retry(&mut v).unwrap();
+    assert!(open::read(&dir).unwrap().is_empty() && pending(&dir).len() == 1);
+}
+
+// spec: CHAT-578
+#[test]
+fn chat_578_a_queue_that_failed_after_the_note_was_changed_is_made_by_the_retry() {
+    // the break: in `follow::redact_block` write the entry of the list after the change of the note, or remove it before `after_deletion` has returned
+    let (mut v, _d, note, _text, event) = archived("left-retry-queue");
+    let dir = store(&v);
+    // a queue that cannot be written: a folder where its file is
+    std::fs::create_dir_all(dir.join("pending.json")).unwrap();
+    assert!(redact_block(&mut v, &note, &event.event_id).is_err(), "the queue could not be written");
+    let now = String::from_utf8(read(&v, &crate::vault::rel_to_string(&note))).unwrap();
+    assert!(now.contains("*Message deleted*"), "the note was changed");
+    assert_eq!(open::read(&dir).unwrap().len(), 1, "the deletion stays in the list");
+    assert!(pending(&dir).is_empty());
+    std::fs::remove_dir(dir.join("pending.json")).unwrap();
+    open::retry(&mut v).unwrap();
+    assert!(open::read(&dir).unwrap().is_empty());
+    assert_eq!(pending(&dir).len(), 1, "the retry queued it");
+}
+
+// spec: CHAT-578
+#[test]
+fn chat_578_two_deletions_in_one_note_that_cannot_be_read_give_two_entries_and_one_line_of_the_report() {
+    // the break: in `follow::delete_first` leave the loop after the first deleted message of a note that cannot be read
+    let (v, _d, note, text, first) = archived("left-two");
+    let second = said(&demo_events("Back from lunch", "Merged")[1], "Grüße vom Büro");
+    write(&v, &crate::vault::rel_to_string(&note), &utf16(&text, false));
+    let mut v = reopened(&v);
+    let events = [gone(&first), gone(&second)];
+    let refs: Vec<&EventItem> = events.iter().collect();
+    assert_eq!(delete_first(&mut v, &note, &refs).unwrap(), Standing::NotClean);
+    let mut ids: Vec<String> = open::read(&store(&v)).unwrap().into_iter().map(|e| e.event_id).collect();
+    ids.sort();
+    let mut want = vec![first.event_id.clone(), second.event_id.clone()];
+    want.sort();
+    assert_eq!(ids, want);
+    assert_eq!(read_report(&store(&v)).unwrap().remains.len(), 1, "one line for the note");
+}
+
+// spec: CHAT-578, CHAT-438
+#[test]
+fn chat_578_a_touched_event_whose_note_is_utf16_is_asked_for_and_named_and_the_catch_up_looks_for_its_block_id() {
+    // the break: in `Follow::collect` keep only the touched events that `index.in_archive` knows, or leave the block ids of the unreadable notes out of the anchors of the catch-up
+    let (v, _d, note, text, event) = archived("left-follow");
+    write(&v, &crate::vault::rel_to_string(&note), &utf16(&text, true));
+    let mut v = reopened(&v);
+    let mut entry = consenting();
+    entry.auto_archive.push(super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
+    let mut follow = Follow::default();
+    follow.touched(&entry.id, DEV, vec![event.event_id.clone()]);
+    let accounts = [Acct { entry: &entry, ready: true }];
+    let plan = follow.plan(&v, &accounts, std::time::Instant::now());
+    assert!(plan.iter().any(|(_, c)| matches!(c, crate::chat::ChatCommand::ArchiveRefresh { events, .. } if events.contains(&event.event_id))), "{plan:?}");
+    follow.answered(&entry.id, vec![]);
+    let plan = follow.plan(&v, &accounts, std::time::Instant::now());
+    assert!(plan.iter().any(|(_, c)| matches!(c, crate::chat::ChatCommand::ArchiveCatchUp { anchors, .. } if anchors.contains(&anchor(&event.event_id)))), "{plan:?}");
+    // the answer: the note is named, not changed
+    assert!(apply(&mut v, &entry, &[gone(&event)]).unwrap().is_empty());
+    assert_eq!(read(&v, &crate::vault::rel_to_string(&note)), utf16(&text, true));
+    assert_eq!(open::read(&store(&v)).unwrap().len(), 1);
+    assert_eq!(read_report(&store(&v)).unwrap().remains.len(), 1);
+}
+
+// spec: CHAT-578
+#[test]
+fn chat_578_a_stuck_day_does_not_stop_the_others_what_was_written_is_returned_and_the_failure_reads_the_same_each_time() {
+    // the break: in `auto::sync_room` return the first error with `?` (the days after it are not written and `written` is lost), or put the time or a count into the message
+    let e0 = said(&demo_events("Back from lunch", "Merged")[0], "Back from lunch");
+    let mut e1 = said(&demo_events("Back from lunch", "Merged")[1], "Second day");
+    e1.ts = e0.ts + 2 * 86_400;
+    let mut e2 = said(&e1, "Third day");
+    e2.event_id = "$third:x".into();
+    e2.ts = e0.ts + 4 * 86_400;
+    let (v, _d) = vault("left-stuck-day");
+    let mut entry = consenting();
+    entry.auto_archive.push(super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
+    let room = Room { entry: &entry, room_id: DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
+    let mut io = v;
+    let first = sync_room(&mut io, &room, &[e0.clone(), e1.clone()]).unwrap();
+    // the note of the first day cannot be read any more
+    let first_day = first.iter().map(|w| w.path.clone()).min().unwrap();
+    let text_of_first = std::fs::read_to_string(io.root.join(&first_day)).unwrap();
+    write(&io, &crate::vault::rel_to_string(&first_day), &utf16(&text_of_first, true));
+    let mut io = reopened(&io);
+    let events = [gone(&e0), e1.clone(), e2.clone()];
+    let told = |io: &mut Vault| sync_room(io, &room, &events).unwrap_err();
+    let p = told(&mut io);
+    assert!(p.ran && p.written.iter().any(|w| w.created), "the third day was written: {p:?}");
+    assert_eq!(p.failed.len(), 1, "{p:?}");
+    assert!(p.failed[0].contains("was not written"), "{p:?}");
+    assert_eq!(read(&io, &crate::vault::rel_to_string(&first_day)), utf16(&text_of_first, true), "the stuck note is as it was");
+    // (the same failure reads the same: the window tells it once)
+    let again = told(&mut io);
+    assert_eq!(again.failed, p.failed);
 }

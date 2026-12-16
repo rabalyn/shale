@@ -445,14 +445,17 @@ impl ShaleApp {
             for (account, events) in self.chat.archive.follow.take_answers() {
                 let (Some(entry), Some(vault)) = (self.cfg.chat_accounts.iter().find(|e| e.id == account).cloned(), self.vault.as_mut()) else { continue };
                 let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-                match follow::apply(&mut io, &entry, &events) {
-                    Ok(written) => {
-                        let left = written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
-                        if left > 0 {
-                            self.toast(format!("{left} chat notes were left as they are: a newer Shale wrote their check line. Update Shale."));
-                        }
-                    }
-                    Err(e) => self.toast(e),
+                // what was written is told as a whole result is, and what failed besides it (CHAT-578)
+                let (written, failed) = match follow::apply(&mut io, &entry, &events) {
+                    Ok(written) => (written, vec![]),
+                    Err(partial) => (partial.written, partial.failed),
+                };
+                let left = written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
+                if left > 0 {
+                    self.toast(format!("{left} chat notes were left as they are: a newer Shale wrote their check line. Update Shale."));
+                }
+                for e in failed {
+                    self.toast(e);
                 }
             }
         }
@@ -556,22 +559,31 @@ impl ShaleApp {
             let Some(vault) = self.vault.as_mut() else { return };
             let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
             let room = Room { entry: &entry, room_id: &chat.room, room_name: &room_name, folder: &folder, since };
-            match auto::sync_room(&mut io, &room, &events) {
-                Ok(written) => {
-                    // notes of a newer Shale are left as they are; that is said once, with their number, not for each note (OWN-003)
-                    left += written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
-                    // one line for the notes of the days this round made (a new room has several)
-                    let made: Vec<_> = written.iter().filter(|w| w.created).collect();
-                    if let Some(first) = made.first() {
-                        let room_dir = first.path.parent().and_then(Path::parent).unwrap_or(&first.path);
-                        let days = if made.len() > 1 { format!(" ({} days)", made.len()) } else { String::new() };
-                        told.push(format!("Archiving “{room_name}” into {}{days}", crate::vault::rel_to_string(room_dir)));
-                    }
-                    if consent::attachments(&entry, &chat.room, self.cfg.chat_archive_attachments) {
-                        self.chat.archive.files.enqueue(files::wanted(&io, &entry, &chat, since, limit, &events));
-                    }
+            // a day that cannot be written stops no other (CHAT-578): what was written is handled as a whole result is, and what failed is told once for each message (a note that is stuck
+            // would say the same with every new message of the room)
+            let (written, failed, ran) = match auto::sync_room(&mut io, &room, &events) {
+                Ok(written) => (written, vec![], true),
+                Err(partial) => (partial.written, partial.failed, partial.ran),
+            };
+            for e in failed {
+                if self.chat.archive.stuck_told.insert(e.clone()) {
+                    told.push(e);
                 }
-                Err(e) => told.push(e),
+            }
+            if !ran {
+                continue;
+            }
+            // notes of a newer Shale are left as they are; that is said once, with their number, not for each note (OWN-003)
+            left += written.iter().filter(|w| w.left && self.chat.archive.left_alone.insert(w.path.clone())).count();
+            // one line for the notes of the days this round made (a new room has several)
+            let made: Vec<_> = written.iter().filter(|w| w.created).collect();
+            if let Some(first) = made.first() {
+                let room_dir = first.path.parent().and_then(Path::parent).unwrap_or(&first.path);
+                let days = if made.len() > 1 { format!(" ({} days)", made.len()) } else { String::new() };
+                told.push(format!("Archiving “{room_name}” into {}{days}", crate::vault::rel_to_string(room_dir)));
+            }
+            if consent::attachments(&entry, &chat.room, self.cfg.chat_archive_attachments) {
+                self.chat.archive.files.enqueue(files::wanted(&io, &entry, &chat, since, limit, &events));
             }
         }
         if left > 0 {

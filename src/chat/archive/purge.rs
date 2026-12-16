@@ -81,21 +81,48 @@ pub fn note_not_cleaned(io: &dyn NoteIo, rel: &Path, event_id: &str, e: &io::Err
         .map_err(|re| io::Error::other(format!("{}: {e}; it could not be kept in the report of the purge either ({re})", crate::vault::rel_to_string(rel))))
 }
 
-/// Queue the deletion of `event_id` in `rel` for the history alone (nothing live is left to change in the note).
-pub fn queue_deletion(io: &dyn NoteIo, rel: &Path, event_id: &str) -> io::Result<()> {
-    io.purge_store().and_then(|dir| purge::queue(&dir, Redaction { note: names::key(rel), event_id: event_id.to_string(), also: vec![], files: vec![], blocks_of: None, blocks: vec![], answered: 0, block_ids: vec![] }))
+/// Who holds the message of `event_id` **undeleted** now (CHAT-578): the notes outside the trash that a deletion would still change (`follow::redact_keeping` finds the block, a quote
+/// with its text or its value in a check line: a block that reads "Message deleted" holds nothing, though it has the block id), and whether it is not known for some note or folder
+/// (it cannot be read as text or at all, or a folder cannot be listed).
+pub struct Holders {
+    pub found: Vec<PathBuf>,
+    pub unknown: bool,
 }
 
-/// The note outside the trash that holds the message `anchor` now, read like [`scrub_notes_holding`] reads them (the first in the order of the paths): where a note that was moved went.
-pub fn find_holder(io: &dyn NoteIo, anchor: &str) -> Option<PathBuf> {
+/// [`Holders`] of the message `event_id`; `also` is a note that is looked at even when the walk does not list it (a note of a hidden folder).
+pub fn find_holders(io: &dyn NoteIo, event_id: &str, also: Option<&Path>) -> Holders {
     let root = &io.vault().root;
-    let key = format!("^{anchor}");
+    let key = format!("^{}", anchor(event_id));
     let (mut notes, mut unlisted) = (vec![], vec![]);
     holding::notes_below_checked(root, Path::new(""), &mut notes, &mut unlisted);
-    notes.into_iter().find(|n| match io.open_text(n) {
-        Some(t) => t.contains(&key),
-        None => matches!(seen_in(root, n, &key), Seen::Holds),
-    })
+    if let Some(x) = also.filter(|x| !notes.iter().any(|n| n == x)) {
+        notes.push(x.to_path_buf());
+    }
+    let mut holders = Holders { found: vec![], unknown: !unlisted.is_empty() };
+    for n in notes {
+        let text = match io.open_text(&n) {
+            Some(t) => t.to_string(),
+            None => match crate::fsutil::read(root.join(&n)) {
+                Ok(bytes) if !crate::vault::bytes_may_hold(&bytes, &key) => continue,
+                Ok(bytes) => match crate::vault::decode_note(bytes) {
+                    Ok((t, _)) => t,
+                    Err(_) => {
+                        holders.unknown = true;
+                        continue;
+                    }
+                },
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    holders.unknown = true;
+                    continue;
+                }
+            },
+        };
+        if super::follow::redact_keeping(&text, event_id).is_some() {
+            holders.found.push(n);
+        }
+    }
+    holders
 }
 
 /// Remove what Shale kept of the text of a deleted message. A step that fails does not stop the others; **what could not be cleaned is named in the lasting report** (CHAT-578) and the
@@ -165,7 +192,7 @@ enum Seen {
 }
 
 /// The note `rel` of the vault `root`, which is not open in a tab, as far as the block id `key` goes: its bytes are read, so a note in a single-byte encoding is looked at as text, and one that
-/// cannot be decoded is said only when its bytes may hold the id (also as UTF-16 with a byte order mark); one that cannot be read at all is said.
+/// cannot be decoded is said only when its bytes may hold the id (also as UTF-16, with a byte order mark or without); one that cannot be read at all is said.
 fn seen_in(root: &Path, rel: &Path, key: &str) -> Seen {
     let bytes = match crate::fsutil::read(root.join(rel)) {
         Ok(b) => b,
@@ -247,7 +274,7 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let name_encoded = name.replace(' ', "%20");
     let names = |t: &str| t.contains(&plain) || t.contains(&encoded) || (!name.is_empty() && (t.contains(&name) || t.contains(&name_encoded)));
-    // (a note that cannot be decoded still names the file when its bytes hold the name, as UTF-8 or as UTF-16 with a mark)
+    // (a note that cannot be decoded still names the file when its bytes hold the name, as UTF-8 or as UTF-16, with a mark or without)
     let raw_names = |b: &[u8]| [&plain, &encoded, &name, &name_encoded].iter().any(|n| !n.is_empty() && crate::vault::bytes_may_hold(b, n));
     let v = io.vault();
     let (mut notes, mut unlisted) = (vec![], vec![]);

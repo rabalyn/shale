@@ -14,7 +14,7 @@
 //! [`NoteIo`] like every write of the archive (CHAT-411), as a rewrite of one block that keeps what the answer does not
 //! know (the quote of a reply, the reactions, the file). Nothing here sends anything to a server but reads.
 
-use super::auto::Written;
+use super::auto::{Partial, Written};
 use super::index::Index;
 use super::notes::{self, Kind};
 use super::owned;
@@ -23,7 +23,7 @@ use super::{consent, purge, transcript, NoteIo};
 use crate::chat::{ChatAccountEntry, ChatCommand, Content, EventItem};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -159,8 +159,10 @@ impl Follow {
             touched.push(t.clone());
             false
         });
+        // the notes that cannot be read as text are read once for this look: a message that no readable note holds may be in one of them (CHAT-578)
+        let unreadable = if first || touched.iter().any(|t| !index.in_archive(user, &t.event)) { unreadable_notes(io) } else { vec![] };
         let queue = self.queue.entry(id.to_string()).or_default();
-        for t in touched.into_iter().rev().filter(|t| index.in_archive(user, &t.event)) {
+        for t in touched.into_iter().rev().filter(|t| index.in_archive(user, &t.event) || unreadable.iter().any(|(_, bytes)| may_hold(bytes, &anchor(&t.event)))) {
             if !queue.iter().any(|q| q.1 == t.event) {
                 queue.push_front((t.room, t.event));
             }
@@ -188,7 +190,10 @@ impl Follow {
                     queue.push_back((room.clone(), event.clone()));
                 }
             }
-            let anchors = Arc::new(index.archive_anchors(user));
+            // (the block ids that a note which cannot be read holds are looked for too, so that a deletion in it is asked for at the start)
+            let mut all = index.archive_anchors(user);
+            all.extend(unreadable.iter().filter_map(|(_, bytes)| bytes.as_deref()).flat_map(block_ids_in));
+            let anchors = Arc::new(all);
             if !anchors.is_empty() {
                 self.catch_up.entry(id.to_string()).or_default().extend(entry.auto_archive.iter().map(|r| (r.room.clone(), anchors.clone())));
             }
@@ -222,9 +227,9 @@ impl Follow {
 
 /// Write what the source answered: each event the archive holds gets its block rewritten where it is (a message of the
 /// notes of saved messages is not followed, CHAT-410). The consent is checked here (CHAT-400).
-pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]) -> Result<Vec<Written>, String> {
+pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]) -> Result<Vec<Written>, Partial> {
     if !consent::given(entry) {
-        return Err(super::save::NEEDS_CONSENT.into());
+        return Err(super::save::NEEDS_CONSENT.to_string().into());
     }
     let index = Index::read(&*io);
     let mut written: Vec<Written> = vec![];
@@ -279,27 +284,63 @@ pub fn apply(io: &mut dyn NoteIo, entry: &ChatAccountEntry, events: &[EventItem]
     if failed.is_empty() {
         Ok(written)
     } else {
-        Err(failed.join("; "))
+        // (what was written is returned with what failed: "a newer Shale wrote their check line" and the like are told all the same, CHAT-578)
+        Err(Partial { written, failed, ran: true })
     }
 }
 
-/// The notes of the vault that could not be read as text and whose bytes may hold the block id of one of the deleted messages `events` (the block id and the event id; also as UTF-16 with
-/// a mark), and those that cannot be read at all: each is named in the lasting report and kept in the list of the open deletions ([`purge::note_not_cleaned`]). What could not be put
-/// there is returned.
-fn name_unreadable(io: &dyn NoteIo, events: &[(String, String)]) -> Vec<String> {
+/// The notes of the vault that could not be read as text, each with its bytes (`None` when they cannot be read at all). Read once for a whole batch (a note that is gone is left out).
+fn unreadable_notes(io: &dyn NoteIo) -> Vec<(PathBuf, Option<Vec<u8>>)> {
     let root = &io.vault().root;
-    let mut unreadable: Vec<&Path> = io.vault().notes.iter().filter(|(_, n)| n.unreadable.is_some()).map(|(p, _)| p.as_path()).collect();
-    unreadable.sort();
+    let mut paths: Vec<&Path> = io.vault().notes.iter().filter(|(rel, n)| n.unreadable.is_some() && io.open_text(rel).is_none()).map(|(p, _)| p.as_path()).collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter_map(|rel| match crate::fsutil::read(root.join(rel)) {
+            Ok(bytes) => Some((rel.to_path_buf(), Some(bytes))),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => Some((rel.to_path_buf(), None)),
+        })
+        .collect()
+}
+
+/// Whether a note of the vault cannot be read as text (it is in no buffer, and the vault could not read it or does not know it): what it holds is not known.
+fn cannot_read(io: &dyn NoteIo, rel: &Path) -> bool {
+    io.open_text(rel).is_none() && io.vault().notes.get(rel).is_none_or(|n| n.unreadable.is_some())
+}
+
+/// The block ids `m-` and 16 hex digits in some bytes, as UTF-8 and as UTF-16 in either byte order and at either offset (what an unreadable note may hold).
+fn block_ids_in(bytes: &[u8]) -> Vec<String> {
+    let mut found: Vec<String> = vec![];
+    let views: Vec<Vec<u8>> = std::iter::once(bytes.to_vec()).chain(crate::git::purge::utf16_views(bytes)).collect();
+    for view in &views {
+        let mut from = 0;
+        while let Some(p) = view[from..].windows(2).position(|w| w == b"m-") {
+            let at = from + p;
+            if let Some(id) = view.get(at..at + 18).and_then(|b| std::str::from_utf8(b).ok()).filter(|id| id[2..].bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
+                if !found.iter().any(|f| f == id) {
+                    found.push(id.to_string());
+                }
+            }
+            from = at + 1;
+        }
+    }
+    found
+}
+
+/// Whether the bytes of an unreadable note may hold the block id `anchor` (as UTF-8 or UTF-16); `None` (not read at all) may hold anything.
+fn may_hold(bytes: &Option<Vec<u8>>, anchor: &str) -> bool {
+    bytes.as_ref().is_none_or(|b| crate::vault::bytes_may_hold(b, anchor))
+}
+
+/// The notes of the vault that could not be read as text and may hold one of the deleted messages `events` (the block id and the event id): each is named in the lasting report and kept in
+/// the list of the open deletions, **for every message it may hold** ([`purge::note_not_cleaned`]). What could not be put there is returned.
+fn name_unreadable(io: &dyn NoteIo, events: &[(String, String)]) -> Vec<String> {
     let mut failed = vec![];
-    for rel in unreadable {
-        let (hit, why) = match crate::fsutil::read(root.join(rel)) {
-            Ok(bytes) => (events.iter().find(|(a, _)| crate::vault::bytes_may_hold(&bytes, a)), io::Error::other("it could not be read as text")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            // (a note that cannot be read at all may hold any of the messages)
-            Err(e) => (events.first(), e),
-        };
-        if let Some((_, event)) = hit {
-            if let Err(e) = purge::note_not_cleaned(io, rel, event, &why) {
+    for (rel, bytes) in unreadable_notes(io) {
+        let why = io::Error::other("it could not be read as text");
+        for (_, event) in events.iter().filter(|(a, _)| may_hold(&bytes, a)) {
+            if let Err(e) = purge::note_not_cleaned(io, &rel, event, &why) {
                 failed.push(e.to_string());
             }
         }
@@ -330,16 +371,22 @@ fn rewrite_block(io: &mut dyn NoteIo, rel: &Path, e: &EventItem) -> io::Result<b
 pub fn delete_first(io: &mut dyn NoteIo, rel: &Path, events: &[&EventItem]) -> io::Result<Standing> {
     let mut failed: Vec<String> = vec![];
     let mut standing = Standing::Clean;
-    for e in events.iter().filter(|e| matches!(e.content, Content::Redacted)) {
-        let id = anchor(&e.event_id);
-        let Some(text) = super::save::text_of(&*io, rel) else {
-            // a note that cannot be read cannot be told to hold the message: it is named and is not written (CHAT-578)
+    let redacted: Vec<&&EventItem> = events.iter().filter(|e| matches!(e.content, Content::Redacted)).collect();
+    // a note that cannot be read cannot be told to hold the message: **every** deleted message of the batch is named for it, and it is not written (CHAT-578)
+    let text = if cannot_read(io, rel) { None } else { super::save::text_of(&*io, rel) };
+    let Some(text) = text else {
+        for e in redacted {
             standing = Standing::NotClean;
             if let Err(err) = purge::note_not_cleaned(io, rel, &e.event_id, &io::Error::other("it could not be read")) {
                 failed.push(err.to_string());
             }
-            break;
-        };
+        }
+        return if failed.is_empty() { Ok(standing) } else { Err(io::Error::other(failed.join("; "))) };
+    };
+    // (the first deletion changes the note, so the text is read again for each)
+    let mut text = text;
+    for e in redacted {
+        let id = anchor(&e.event_id);
         if transcript::parse(&text).msgs.iter().any(|m| m.anchor == id && m.body != render::DELETED) {
             // (one that fails does not stop the next: what could not be cleaned is in the lasting report and in the list of the open deletions)
             match redact_block(io, rel, &e.event_id) {
@@ -350,6 +397,7 @@ pub fn delete_first(io: &mut dyn NoteIo, rel: &Path, events: &[&EventItem]) -> i
                     failed.push(err.to_string());
                 }
             }
+            text = super::save::text_of(&*io, rel).unwrap_or(text);
         }
     }
     if failed.is_empty() {
@@ -385,6 +433,12 @@ pub enum Standing {
 /// cannot be changed is [`Redacted::NotClean`]. An error only for what could not be put in the report or the list either.
 pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Result<Redacted> {
     let before = purge::block_of(io, rel, event_id);
+    // **the deletion is kept in the list of the open deletions before the note is changed** and leaves it only when everything that follows was done (CHAT-578): a crash or a queue that
+    // cannot be written after the change cannot leave a note that reads "Message deleted" and a history that nobody is to clean. When it cannot be kept, the note is not changed.
+    let kept = io.purge_store().and_then(|d| super::open::add(&d, rel, event_id, crate::time::now()));
+    if let Err(e) = kept {
+        return Err(io::Error::other(format!("{}: the deletion could not be kept in the list of the open deletions ({e}); the note was not changed", crate::vault::rel_to_string(rel))));
+    }
     // what the person wrote under the message may stay as a block, and then they are asked (OWN-016): the question is written down first, so that a crash between this and the
     // change of the note cannot lose it; a record whose note shows no block is dropped later
     if before.is_some() {
@@ -401,6 +455,8 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
     if let (true, Some(old)) = (changed, before) {
         purge::after_deletion(io, rel, event_id, &old)?;
     }
+    // everything was done: the deletion leaves the list (one that stays is only tried again, which does nothing twice)
+    let _ = io.purge_store().and_then(|d| super::open::remove_for(&d, rel, event_id));
     Ok(if changed { Redacted::Changed } else { Redacted::Unchanged })
 }
 

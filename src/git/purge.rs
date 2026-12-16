@@ -44,6 +44,7 @@ pub(crate) use recovery::wait_past;
 pub use recovery::{finish_stopped, note_pending, recover, release_note};
 use recovery::{guard_staged, head_old, recovery_file, stands, still_there, write_recovery, Recovery};
 pub use report::{dismiss as dismiss_report, merge_remains, read as read_report, write as write_report, Reason, Remain, Report};
+pub(crate) use search::utf16_views;
 #[cfg(test)]
 pub(crate) use search::HELD;
 #[cfg(test)]

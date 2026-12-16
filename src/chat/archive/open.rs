@@ -11,7 +11,6 @@
 //! `open-deletions.json.broken-N` and the person is told ([`damaged`]).
 
 use super::follow::{self, Redacted};
-use super::render::anchor;
 use super::{purge, NoteIo};
 use crate::git::names;
 use serde::{Deserialize, Serialize};
@@ -97,6 +96,19 @@ fn remove(dir: &Path, gone: &Entry) -> io::Result<()> {
     write(dir, all)
 }
 
+/// The deletion of `event_id` in the note `rel` is done: it leaves the list (whatever time it was kept at).
+pub fn remove_for(dir: &Path, rel: &Path, event_id: &str) -> io::Result<()> {
+    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let key = names::key(rel);
+    let mut all = read(dir)?;
+    let before = all.len();
+    all.retain(|e| !(e.note == key && e.event_id == event_id));
+    if all.len() == before {
+        return Ok(());
+    }
+    write(dir, all)
+}
+
 /// Try every entry again: the note is cleaned as at first and the history is queued; the entry goes when that worked, when the note shows nothing of the message any more, and when
 /// nothing in the vault holds the message. A note that still cannot be changed keeps its entry (a note that moved gets its new path). The first error that is not a failure of the note
 /// itself (the list, the report or the queue cannot be written) is returned after the others were tried.
@@ -112,23 +124,35 @@ pub fn retry(io: &mut dyn NoteIo) -> io::Result<()> {
 }
 
 fn retry_one(io: &mut dyn NoteIo, dir: &Path, entry: &Entry) -> io::Result<()> {
-    // a key that names nothing cannot be opened
-    let Some(rel) = names::path_of_key(&entry.note) else { return remove(dir, entry) };
-    let here = std::fs::symlink_metadata(io.vault().root.join(&rel)).is_ok_and(|m| m.is_file());
-    let target = if here { Some(rel) } else { purge::find_holder(io, &anchor(&entry.event_id)) };
-    let Some(target) = target else { return remove(dir, entry) };
-    match follow::redact_block(io, &target, &entry.event_id)? {
-        Redacted::NotClean => {
-            // (a note that moved: its new place has an entry now, the old one goes)
-            if names::key(&target) != entry.note {
-                remove(dir, entry)?;
-            }
-            Ok(())
-        }
-        Redacted::Changed | Redacted::Unchanged => {
-            // the history is queued for the note in any case: the note itself, or only a quote in it, was changed
-            purge::queue_deletion(io, &target, &entry.event_id)?;
-            remove(dir, entry)
+    let rel = names::path_of_key(&entry.note);
+    // only a note that is not there is gone; any other error says nothing about it
+    let mut unknown = false;
+    if let Some(rel) = &rel {
+        match std::fs::symlink_metadata(io.vault().root.join(rel)) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => unknown = true,
         }
     }
+    // **every** note that holds the undeleted message is cleaned, the note of the entry or another one (it was moved, copied or saved again)
+    let holders = purge::find_holders(io, &entry.event_id, rel.as_deref());
+    unknown |= holders.unknown;
+    let (mut blocked, mut cleaned) = (vec![], vec![]);
+    for holder in &holders.found {
+        match follow::redact_block(io, holder, &entry.event_id)? {
+            Redacted::NotClean => blocked.push(holder.clone()),
+            Redacted::Changed => cleaned.push(holder.clone()),
+            Redacted::Unchanged => {}
+        }
+    }
+    // the entry stays while something that may hold the message is not known, and while its own note is not clean (a note that is not clean has its entry from `redact_block`)
+    if unknown || blocked.iter().any(|b| names::key(b) == entry.note) {
+        return Ok(());
+    }
+    // it goes when nobody holds the message undeleted: what follows the change of the note is done once more, without the old text (a crash or a failed queue after the change leaves
+    // the note clean and the rest undone): the copies, the trash, the undo steps and the queue; the saved file of the message is not found again
+    if let Some(rel) = rel.as_deref().or(holders.found.first().map(PathBuf::as_path)).filter(|r| !cleaned.iter().any(|c| c == r)) {
+        purge::after_deletion(io, rel, &entry.event_id, "")?;
+    }
+    remove(dir, entry)
 }

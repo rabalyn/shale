@@ -86,7 +86,7 @@ pub(super) fn contains(hay: &[u8], needle: &[u8]) -> bool {
 /// The ASCII letters of `raw` read as UTF-16, one byte for each unit (a unit that is no ASCII letter becomes `?`), in both byte orders and at both offsets (a file with a mark, one
 /// without, and one that is cut at the front): what `mentions` looks through, so that a block id in a UTF-16 note is found. Only for bytes that hold a NUL byte (a text has none); none
 /// otherwise.
-fn utf16_views(raw: &[u8]) -> Vec<Vec<u8>> {
+pub(crate) fn utf16_views(raw: &[u8]) -> Vec<Vec<u8>> {
     if !raw.contains(&0) {
         return vec![];
     }
