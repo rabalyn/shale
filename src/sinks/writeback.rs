@@ -45,6 +45,12 @@ pub fn settle_state(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// The bytes of the state file as a run is given it (after [`settle_state`]): `None` when there is none. The run remembers them, and [`take`] replaces the file only if
+/// it still holds them at the end (#1433).
+pub fn given_state(path: &Path) -> Option<Vec<u8>> {
+    crate::fsutil::read(path).ok()
+}
+
 /// The status of a sink, per vault, beside its state: `.shale/sinks/<addon-id>/<id>.status.json` (EXT-138).
 pub fn status_path(vault: &Path, addon: &str, sink: &str) -> PathBuf {
     vault.join(".shale").join("sinks").join(addon).join(format!("{sink}.status.json"))
@@ -71,6 +77,9 @@ pub struct Scope<'a> {
     pub only: Option<&'a [String]>,
     /// The sink's secret fields: no key of the state is named like one.
     pub secret_fields: &'a [String],
+    /// The bytes of the state file when the run was given it ([`given_state`]; `None`: there was none): the state of the run replaces the file only if it still holds
+    /// these; else the version that is there (a sync brought it while the push ran) is kept beside as a conflict copy first (#1433).
+    pub given: Option<&'a [u8]>,
 }
 
 /// Takes `state.json` and `status.json` of `out` into the vault's `.shale/sinks/`. A file that is not there is not an error (a dry run
@@ -79,8 +88,11 @@ pub fn take(out: &Path, scope: &Scope) -> Taken {
     let mut taken = Taken::default();
     match read_checked(out, STATE_NAME, MAX_STATE) {
         Ok(Some(bytes)) => match check_state(&bytes, scope.secret_fields) {
-            Ok(()) => match write(&state_path(scope.vault, scope.addon, scope.sink), &bytes) {
-                Ok(()) => taken.state = true,
+            Ok(()) => match write_state(scope, &bytes) {
+                Ok(line) => {
+                    taken.state = true;
+                    taken.lines.extend(line);
+                }
                 Err(e) => taken.lines.push(e),
             },
             Err(e) => taken.lines.push(format!("the state of the sink was not kept: {e}")),
@@ -121,11 +133,44 @@ fn read_checked(out: &Path, name: &str, limit: u64) -> Result<Option<Vec<u8>>, S
     crate::fsutil::read(&path).map(Some).map_err(|e| e.to_string())
 }
 
-fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Write the state of this run (#1433). The state file may have changed while the push ran (a sync, another program): it is replaced only if it still holds the bytes the run
+/// was given ([`Scope::given`]). When it holds others, they are kept beside it as a conflict copy first (a version the run has not seen), then the state of this run, which
+/// knows the pages just pushed, is written over exactly the bytes that were copied; the answer names the copy. No copy, no write, and an error that says so. A file that was
+/// deleted meanwhile is written anew. When another program saves it between the look and the replace the look is made again, at most `NOTE_TRIES` times in all.
+fn write_state(scope: &Scope, bytes: &[u8]) -> Result<Option<String>, String> {
+    let path = state_path(scope.vault, scope.addon, scope.sink);
+    let rel = path.strip_prefix(scope.vault).map_err(|_| format!("{} is not in the vault", path.display()))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
     }
-    crate::fsutil::write_atomic(path, bytes).map_err(|e| format!("{} could not be written ({e})", path.display()))
+    let mut copies: Vec<PathBuf> = Vec::new();
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let now = match crate::fsutil::read(&path) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("the state file {} could not be read ({e}): the state of this run was not written", path.display())),
+        };
+        if let Some(other) = now.as_deref().filter(|n| Some(*n) != scope.given) {
+            let copy = crate::vault::write_conflict_copy(scope.vault, rel, other)
+                .map_err(|e| format!("the state file {} was changed while the push ran and its other version could not be kept ({e}): the state of this run was not written", path.display()))?;
+            copies.push(copy);
+        }
+        match crate::vault::write_file_bytes(scope.vault, rel, now.as_deref(), bytes) {
+            Ok(crate::vault::BytesWrite::Written) => {
+                return Ok((!copies.is_empty()).then(|| {
+                    format!(
+                        "the state file was changed while the push ran (by a sync?): the other version is kept as {}; the state of this run was written",
+                        copies.iter().map(|c| scope.vault.join(c).display().to_string()).collect::<Vec<_>>().join(", ")
+                    )
+                }));
+            }
+            Ok(crate::vault::BytesWrite::Changed { .. }) => {}
+            // deleted meanwhile: nothing of anyone's is there, the state of this run is written at the next look
+            Err(e) if now.is_some() && e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} could not be written ({e})", path.display())),
+        }
+    }
+    Err(format!("the state file {} was changed again and again while it was written: the state of this run was not written", path.display()))
 }
 
 /// The state is a JSON object with no key, at any depth, named like a secret field of the sink (EXT-138).
