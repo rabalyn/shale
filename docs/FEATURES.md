@@ -433,7 +433,7 @@ section of Settings → Keybindings that holds them.
   `folder-note: true`) introduces a folder, the reading order is its `order:` list, else the order of its
   links, then the rest by name with numbers by value. The dialog has a folded **Reading order** to check the
   tree, which can be reordered by drag and drop or Alt+Up/Down and saved as the folder note's `order:` (BOOK-037, BOOK-038), and
-  warns about a note with book properties that is not its folder's note or a missing `.bib` file (BOOK-034, BOOK-035); the export is a background job with Cancel.
+  warns about a note with book properties that is not its folder's note (a PDF of the whole folder would not read them) or a missing `.bib` file (BOOK-034, BOOK-035); the export is a background job with Cancel.
   `shale export pdf <folder> -o <file.pdf>` does it without a window, and `scripts/userguide-pdf.sh` makes the PDF of this
   user guide (BOOK-001 to BOOK-012, BOOK-019), which every release has as `shale-userguide-<version>.pdf`. A subfolder whose folder
   note has `bibliography:`, `thesis-part:` or `latex-template:` is a book of its own: the enclosing book leaves it out unless the dialog's box
