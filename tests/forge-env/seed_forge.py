@@ -9,7 +9,7 @@ argument, never in the environment and never printed. Python 3 standard library 
 `seed` makes five repositories (owner `shale`, a user on Forgejo and Gitea and a group on GitLab; `shale-org` is an organisation or a group):
 
   shale/forge-lab      what the contract cases read and never change: 150 issues with bodies of 0.2 to 60 KB (one in three closed), 37 with comments (#10 and #20 with 35),
-                       the 4 hostile issues (#3 to #6), 8 labels, 61 commits (56 on main, one on each of 5 branches), 5 pull requests, and commit statuses on the newest 20.
+                       the 4 hostile issues (#3 to #6), 8 labels, 61 commits (56 on main, one on each of 5 branches), 5 pull requests (each head has a `lab/pr` status), and commit statuses on the newest 20.
                        Issue 42 has the word `needlewort` in its title: the one hit of the search case.
   shale/sync-lab       30 issues (10 closed), 2 pull requests, 12 commits on main: the index sync reads it and the cases comment on two of its issues for the second run.
   shale/write-lab      6 open issues, the 8 labels and one commit: the write cases change it.
@@ -186,6 +186,9 @@ class Gitea:
         rows = self.api.call("GET", "/repos/%s/%s/commits?limit=%d&stat=false&verification=false&files=false" % (owner, name, count))
         return [row["sha"] for row in rows]
 
+    def branch_head(self, owner, name, branch):
+        return self.api.call("GET", "/repos/%s/%s/branches/%s" % (owner, name, branch))["commit"]["id"]
+
     def status(self, owner, name, sha, state, context, description):
         self.api.call("POST", "/repos/%s/%s/statuses/%s" % (owner, name, sha), {"state": state, "context": context, "description": description})
 
@@ -267,6 +270,9 @@ class Gitlab:
         rows = self.api.call("GET", "/projects/%d/repository/commits?per_page=%d&ref_name=main" % (self.project_id(owner, name), count))
         return [row["id"] for row in rows]
 
+    def branch_head(self, owner, name, branch):
+        return self.api.call("GET", "/projects/%d/repository/branches/%s" % (self.project_id(owner, name), urllib.parse.quote(branch, safe="")))["commit"]["id"]
+
     def status(self, owner, name, sha, state, context, description):
         word = {"success": "success", "failure": "failed", "pending": "running"}[state]
         self.api.call("POST", "/projects/%d/statuses/%s" % (self.project_id(owner, name), sha), {"state": word, "name": context, "description": description})
@@ -315,6 +321,8 @@ def seed_branches(forge, owner, name, count):
 def seed_pulls(forge, owner, name, rng, count):
     for b in range(1, count + 1):
         forge.pull(owner, name, "feature-%d" % b, "Feature %d: %s" % (b, para(rng, 4)[:-1]), body_of(rng, 200 + b))
+        # the check of the pull request's head: the odd ones passed, the even ones failed (`head_sha` and `forge/statuses` of the cases)
+        forge.status(owner, name, forge.branch_head(owner, name, "feature-%d" % b), "success" if b % 2 else "failure", "lab/pr", "pull request %d" % b)
 
 
 def seed_statuses(forge, owner, name, count):

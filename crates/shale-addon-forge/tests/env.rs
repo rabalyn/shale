@@ -432,6 +432,62 @@ fn case_statuses(f: &Forge) {
     r.finish();
 }
 
+/// The sha a branch is at, asked of the forge itself (past the helper): the commit the seed pushed.
+fn branch_sha(r: &Rig, f: &Forge, repo: &str, branch: &str) -> String {
+    let url = if r.gitlab() { format!("{}/api/v4/projects/{}/repository/branches/{branch}", f.url, repo.replace('/', "%2F")) } else { format!("{}/api/v1/repos/{repo}/branches/{branch}", f.url) };
+    let request = HttpRequest { account: ACCOUNT.into(), method: "GET".into(), url, headers: vec![], body: None, follow: true, to_blob: false, from_input: None, from_output: None };
+    let answer = r.dyn_net.http(&request).unwrap_or_else(|e| panic!("{}: the branch {branch}: {e:?}", f.name));
+    let body = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, answer.body_base64.as_bytes()).expect("a base64 body");
+    let json: Value = serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{}: the branch {branch} is no JSON: {e}", f.name));
+    let id = json["commit"]["id"].as_str().unwrap_or_else(|| panic!("{}: the branch {branch} has no commit id", f.name));
+    id.to_string()
+}
+
+/// FRG-221, #1337: the head of a pull request is the commit the seed pushed (`head_sha`), and the statuses of that sha are the one the seed posted for it (`lab/pr`: passed for the
+/// odd pull requests, failed for the even).
+fn case_pull_heads(f: &Forge) {
+    let r = rig(f, false, false, &[], Duration::ZERO);
+    let (pulls, _) = all_items(&r, LAB, ForgeItemKind::Pull, ForgeStateFilter::All);
+    assert_eq!(pulls.len(), 5, "{}: five pull requests", f.name);
+    for pull in &pulls {
+        let head = pull.head.clone().unwrap_or_else(|| panic!("{}: pull {} has no head branch", f.name, pull.id));
+        let want = branch_sha(&r, f, LAB, &head);
+        assert_eq!(pull.head_sha.as_deref(), Some(want.as_str()), "{}: the head commit of {head}", f.name);
+        let number: u32 = head.rsplit('-').next().and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{}: {head} is not feature-N", f.name));
+        let answer = r.engine.statuses(&r.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha: want }).unwrap_or_else(|e| panic!("{}: statuses of {head}: {e}", f.name));
+        let ci = if number % 2 == 1 { ForgeCiState::Success } else { ForgeCiState::Failure };
+        assert_eq!(answer.statuses.iter().map(|s| (s.context.as_str(), s.ci)).collect::<Vec<_>>(), [("lab/pr", ci)], "{}: the status of {head}", f.name);
+        assert_eq!(answer.state, ci, "{}: the combined state of {head}", f.name);
+    }
+    r.finish();
+}
+
+/// FRG-221, #1337: `forge/run`. A run cannot be made on a Forgejo or Gitea of this stack: Actions are off and there is no runner, so the seed has none and none is faked: their list of
+/// runs is empty and a run asked for by number is NotFound (the Forgejo 15 fall-back of the jobs to the statuses of the commit is therefore not run here). GitLab turns the
+/// statuses of the seed into pipelines with an external job each: the newest run comes with its jobs, and they are the contexts of the statuses of its commit. A run is no `forge/item`.
+fn case_run(f: &Forge) {
+    let r = rig(f, false, false, &[], Duration::ZERO);
+    let asked = |id: &str| r.engine.run(&r.dyn_net, ForgeRunParams { account: ACCOUNT.into(), repo: LAB.into(), id: id.into() });
+    let as_item = r.engine.item(&r.dyn_net, item_params(LAB, ForgeItemKind::Run, "1"));
+    assert!(matches!(as_item, Err(ForgeError::NotBuilt(_))), "{}: a run is opened with forge/run, not forge/item: {as_item:?}", f.name);
+    if r.gitlab() {
+        let runs = r.engine.runs(&r.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: None, page: 1 }).unwrap_or_else(|e| panic!("{}: runs: {e}", f.name));
+        let newest = runs.runs.first().unwrap_or_else(|| panic!("{}: the statuses of the seed made no pipeline", f.name));
+        let answer = asked(&newest.id).unwrap_or_else(|e| panic!("{}: run {}: {e}", f.name, newest.id));
+        assert_eq!(answer.run.id, newest.id, "{}: the run asked for", f.name);
+        assert!(!answer.run.sha.is_empty() && !answer.run.jobs.is_empty(), "{}: a run has its commit and its jobs: {:?}", f.name, answer.run);
+        let statuses = r.engine.statuses(&r.dyn_net, ForgeStatusesParams { account: ACCOUNT.into(), repo: LAB.into(), sha: answer.run.sha.clone() }).unwrap_or_else(|e| panic!("{}: statuses: {e}", f.name));
+        let contexts: BTreeSet<&str> = statuses.statuses.iter().map(|s| s.context.as_str()).collect();
+        assert!(answer.run.jobs.iter().all(|j| contexts.contains(j.name.as_str())), "{}: the jobs {:?} are statuses of the commit {contexts:?}", f.name, answer.run.jobs);
+    } else {
+        let runs = r.engine.runs(&r.dyn_net, ForgeRunsParams { account: ACCOUNT.into(), repo: LAB.into(), branch: None, page: 1 }).unwrap_or_else(|e| panic!("{}: runs: {e}", f.name));
+        assert!(runs.runs.is_empty(), "{}: no runner, so no run", f.name);
+        let missing = asked("1");
+        assert!(matches!(missing, Err(ForgeError::NotFound(_))), "{}: a run that is not there is NotFound: {missing:?}", f.name);
+    }
+    r.finish();
+}
+
 // ---- the index sync ----
 
 fn updated_ms(item: &Item) -> u64 {
@@ -805,6 +861,8 @@ macro_rules! contract_tests {
             each!($forges, frg_221_second_read_by_304_or_since, case_refresh);
             each!($forges, frg_221_runs_view_is_empty_not_an_error, case_runs);
             each!($forges, frg_221_statuses, case_statuses);
+            each!($forges, frg_221_pull_request_heads_and_their_statuses, case_pull_heads);
+            each!($forges, frg_221_run_with_jobs, case_run);
             each!($forges, frg_221_index_sync_with_cursor, case_sync);
             each!($forges, frg_221_write_comment_and_reaction_on_it, case_write_comment);
             each!($forges, frg_221_write_state, case_write_state);

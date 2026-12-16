@@ -47,7 +47,7 @@ data is the same on every Python and every forge. A forge that is seeded is left
 
 | Repository | What | Who uses it |
 |---|---|---|
-| `shale/forge-lab` | 150 issues (bodies 0.2 to 60 KB, every third one closed, 8 labels), 39 of them with comments (#10 and #20 with 35), the 4 hostile ones (#3 raw HTML, #4 vault links and a file link, #5 bidi and zero-width characters and a BEL, #6 a body of 60 KB), `needlewort` in the title of #42, 56 commits on `main` and 5 branches of one commit each (61), 5 pull requests, statuses (`lab/build`, `lab/lint`) on the newest 20 commits | the read cases; nothing changes it |
+| `shale/forge-lab` | 150 issues (bodies 0.2 to 60 KB, every third one closed, 8 labels), 39 of them with comments (#10 and #20 with 35), the 4 hostile ones (#3 raw HTML, #4 vault links and a file link, #5 bidi and zero-width characters and a BEL, #6 a body of 60 KB), `needlewort` in the title of #42, 56 commits on `main` and 5 branches of one commit each (61), 5 pull requests, statuses (`lab/build`, `lab/lint`) on the newest 20 commits and `lab/pr` on the head of each pull request | the read cases; nothing changes it |
 | `shale/sync-lab` | 30 issues (10 closed), 12 commits on `main`, 2 pull requests | the index sync; the case comments on #1 and #2 for its second run |
 | `shale/write-lab` | 6 open issues, the 8 labels | the write cases; every run adds an issue, a pull request, comments |
 | `shale-org/org-lab` | 55 labels of the repository, one label of the organisation (`org-wide`), 2 issues | label paging and organisation labels |
@@ -63,7 +63,7 @@ helper writes no branch. On the Gitea family a pull request takes the next numbe
 one in the latency case. The module `forge_env` holds the cases for the three small forges, `forge_gitlab_env` the same for GitLab (`macro_rules! contract_tests`); both are `#[ignore]`.
 
 The cases: the repositories, the account check, the list pages of issues in each state, pull requests and commits to the end, one issue, pull request and commit, 35 comments over the pages, the search, the hostile
-items, the second read of a stale list (the Gitea family sends no `ETag`: one probe with `since`, no list again; GitLab answers 304), the empty runs view, the commit statuses, the index sync with its cursor
+items, the second read of a stale list (the Gitea family sends no `ETag`: one probe with `since`, no list again; GitLab answers 304), the empty runs view and `forge/run` (GitLab's pipelines with their jobs; Forgejo and Gitea have no runner here, so no run is faked and the jobs fall-back of Forgejo 15 is not run), the commit statuses, the head commit of each pull request, the index sync with its cursor
 and a second run, the writes (comment, state, labels, reactions, an issue and a pull request with an unusual title, a draft pull request), a write without permission, a renamed repository and the browsing
 script of ADR-0081 with the simulated delay. The four tests of the stand-in itself (`frg_221_the_stand_in_*`) need no stack.
 
