@@ -568,6 +568,20 @@ pub enum ChatCommand {
     /// a person whose device or identity stopped a send: stop trusting them, or trust their new identity (CHAT-516),
     /// after the person confirmed it in a dialog that names them
     ResolveIdentity { user: String, action: IdentityAction },
+    /// ask the source which of these message IDs the account's add-on has stored, and tell it which it may forget (EXT-328, #1545). The source answers **every** such command
+    /// with one [`ChatUpdate::StoredIds`], one request at a time for the account. It reads no server. With nothing to ask the answer is still given (the window ignores it).
+    StoredIds { ask: Vec<String>, forget: Vec<String> },
+}
+
+/// The answer of a source to a question about stored IDs (EXT-328).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredAnswer {
+    /// the IDs of the question that the account's store knows
+    Stored(Vec<String>),
+    /// not known now: the account is not open, the add-on did not answer in time, its store could not be read. The window asks again until its limit.
+    NotNow,
+    /// the connection that is open has no `chat-stored`: it will never tell; the path of an unanswered message follows at once. Only a connection that is open says it.
+    Never,
 }
 
 /// A file to send (CHAT-528): its name (never its path, CHAT-527), its type and its bytes, which were read after the
@@ -752,6 +766,47 @@ pub enum ChatUpdate {
         held_messages: usize,
         held_files: usize,
     },
+    /// The outcome inside it (`Queued`, `NotSent`, `NotSentIn`, `FileQueued`, `FileNotSent` or `EditNotSent`) is about exactly the message, edit or file that was given with
+    /// this `send_id` (EXT-328, #1545): the add-on returned the ID Shale made. It is **innermost**: `Earlier` and `Unanswered` go outside it, always in this order
+    /// (`Earlier(Unanswered(Identified(..)))`); [`ChatUpdate::open_outcome`] opens them, so no reader depends on the nesting. A source that did not send an ID never makes it.
+    Identified {
+        send_id: String,
+        update: Box<ChatUpdate>,
+    },
+    /// The answer to a [`ChatCommand::StoredIds`]: the IDs that were asked, and what is known of them.
+    StoredIds {
+        ask: Vec<String>,
+        answer: StoredAnswer,
+    },
+}
+
+/// An outcome with its wrappers opened ([`ChatUpdate::open_outcome`]).
+pub struct OpenedOutcome {
+    /// it came from an earlier connection (`Earlier`)
+    pub earlier: bool,
+    /// the add-on stopped before it answered (`Unanswered`)
+    pub unanswered: bool,
+    /// the ID of the message, edit or file it is about
+    pub send_id: Option<String>,
+    pub update: ChatUpdate,
+}
+
+impl ChatUpdate {
+    /// Opens `Earlier`, `Unanswered` and `Identified` (in this order, each at most once) and gives what is inside.
+    pub fn open_outcome(self) -> OpenedOutcome {
+        let (earlier, u) = match self {
+            ChatUpdate::Earlier(inner) => (true, *inner),
+            u => (false, u),
+        };
+        let (unanswered, u) = match u {
+            ChatUpdate::Unanswered(inner) => (true, *inner),
+            u => (false, u),
+        };
+        match u {
+            ChatUpdate::Identified { send_id, update } => OpenedOutcome { earlier, unanswered, send_id: Some(send_id), update: *update },
+            update => OpenedOutcome { earlier, unanswered, send_id: None, update },
+        }
+    }
 }
 
 /// A connection to one account. Both methods return at once (CHAT-101): the window calls them on
@@ -759,6 +814,15 @@ pub enum ChatUpdate {
 /// what that thread sent back; it calls the [`Waker`] it was made with when it has something.
 pub trait ChatSource: Send {
     fn command(&mut self, cmd: ChatCommand);
+    /// A message, reply, thread message, edit or file with the random ID Shale made for it (EXT-328, #1545). A source whose add-on knows the ID gives it on and returns it on
+    /// the outcome as [`ChatUpdate::Identified`]. The default hands the command on **without** the ID, so a source that does not know it behaves as before.
+    fn command_with_id(&mut self, cmd: ChatCommand, _send_id: String) {
+        self.command(cmd);
+    }
+    /// Whether this source gives the ID on and returns it (EXT-328): the window makes IDs only for such a source and waits for the answer about them. False by default.
+    fn takes_ids(&self) -> bool {
+        false
+    }
     /// What arrived since the last call, in order.
     fn poll(&mut self) -> Vec<ChatUpdate>;
 }
@@ -795,6 +859,8 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::EditNotSent { timeline, item, message, why } => f.debug_struct("EditNotSent").field("timeline", timeline).field("item", item).field("message", message).field("why", why).finish(),
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
+            ChatUpdate::Identified { send_id, update } => f.debug_struct("Identified").field("send_id", send_id).field("update", update).finish(),
+            ChatUpdate::StoredIds { ask, answer } => f.debug_struct("StoredIds").field("ask", &ask.len()).field("answer", answer).finish(),
             ChatUpdate::Earlier(u) => f.debug_tuple("Earlier").field(u).finish(),
             ChatUpdate::Unanswered(u) => f.debug_tuple("Unanswered").field(u).finish(),
             ChatUpdate::ConnectionOver { held_messages, held_files } => f.debug_struct("ConnectionOver").field("held_messages", held_messages).field("held_files", held_files).finish(),

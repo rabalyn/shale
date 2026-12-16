@@ -51,6 +51,11 @@ pub fn strips(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(Stri
     for (id, text) in st.offered_in(b) {
         offer(ui, st, id, &text, rects);
     }
+    // while Shale waits for the add-on's answer about a message or a file of this box (EXT-328): a line that does not block typing or sending
+    for line in st.checking_lines(b) {
+        let l = ui.label(RichText::new(line).color(theme::palette().muted));
+        rects.push(("doubt-checking".into(), l.rect));
+    }
     if st.doubt_mark(b) {
         let l = ui.label(RichText::new(format!("⚠ {MARK}")).color(theme::palette().warn));
         rects.push(("doubt-mark".into(), l.rect));

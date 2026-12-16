@@ -476,7 +476,11 @@ impl ChatState {
                 let file = file.clone();
                 let sent = match self.accounts.iter_mut().find(|a| a.entry.id == u.chat.account) {
                     Some(a) if a.problem.is_none() && a.has_source() => {
-                        a.send(ChatCommand::SendFile { room: u.chat.room.clone(), file });
+                        let send_id = a.takes_ids().then(|| crate::random::random_hex(16));
+                        if let Some(id) = &send_id {
+                            self.unconfirmed.gave_file(id, &u.chat, &u.name);
+                        }
+                        a.send_with_id(ChatCommand::SendFile { room: u.chat.room.clone(), file }, send_id);
                         a.in_flight += 1;
                         true
                     }

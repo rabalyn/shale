@@ -133,6 +133,7 @@ impl ChatState {
         self.composer.forget_account(account);
         self.files.forget_account(account);
         self.waiting.forget(account);
+        self.unconfirmed.forget_account(account);
         if !self.undelivered.is_kept() {
             self.undelivered.forget_account(account);
             return;
@@ -164,11 +165,16 @@ impl ChatState {
     /// signed in again, CHAT-575). A message that has no such account waits, unplaced.
     pub(super) fn restore_undelivered(&mut self) {
         self.take_loaded_in();
+        self.register_restored_waits();
         self.end_marks();
         let clock = self.clock;
         let mut list = std::mem::take(&mut self.undelivered.restored);
         let mut changed = false;
         for r in &mut list {
+            // (an entry that waits for the add-on's answer about its ID is neither placed nor told: it may be stored, and then it is gone, EXT-328)
+            if r.entry.send_id.as_deref().is_some_and(|id| self.unconfirmed.waits(id)) {
+                continue;
+            }
             let Some(i) = self.home_of(&r.entry) else { continue };
             let a = &self.accounts[i];
             if r.entry.account != a.entry.id {
