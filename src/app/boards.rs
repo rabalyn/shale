@@ -15,7 +15,6 @@ use crate::link_preview::{clamp_size, size_of};
 use crate::note_props;
 use eframe::egui::{self, Pos2, Rect, Ui, Vec2};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 /// The name of the lane that "Add lane" makes; it is renamed right away.
 const NEW_LANE: &str = "New lane";
@@ -398,7 +397,7 @@ impl ShaleApp {
             self.undo.of(rel).checkpoint(&doc.text);
             doc.text = new.into();
             doc.dirty = true;
-            doc.last_edit = Instant::now();
+            doc.last_edit = crate::scheduler::now();
             let text = doc.text.clone();
             if let Some(v) = self.vault.as_mut() {
                 v.set_note_text(rel, &text);
@@ -531,7 +530,7 @@ impl ShaleApp {
         if out.changed {
             if let Some(doc) = self.notes.get_mut(&rel) {
                 doc.dirty = true;
-                doc.last_edit = Instant::now();
+                doc.last_edit = crate::scheduler::now();
                 let text = doc.text.clone();
                 if let Some(v) = self.vault.as_mut() {
                     v.set_note_text(&rel, &text);

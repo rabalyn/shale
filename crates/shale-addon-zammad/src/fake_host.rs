@@ -45,8 +45,7 @@ pub enum Damage {
 const OWN_METHODS: [&str; 5] = [methods::HTTP_REQUEST, methods::HTTP_READ, methods::VAULT_LIST, methods::VAULT_PROPOSE, methods::VAULT_RETIRE];
 
 /// The host as the add-on's tests and the host-side suite see it. It derefs to the SDK's fake host, which holds `calls`, `refuse`,
-/// `cancelled`, `cancel_at_step`, `waits`, `progress` and `state`. (`cancel_after` of the SDK's fake host is not looked at for the
-/// methods listed in `OWN_METHODS`: no test of this add-on cancels by a count.)
+/// `cancelled`, `cancel_after`, `cancel_at_step`, `waits`, `progress` and `state`.
 pub struct FakeHost {
     base: SdkHost,
     /// the pretend server that answers `http/request`
@@ -372,6 +371,10 @@ impl Host for FakeHost {
             return self.base.call(method, params);
         }
         self.base.calls.push((method.to_string(), params.clone()));
+        // (the SDK's fake host looks at `cancel_after` for the calls it answers itself)
+        if self.base.cancel_after.as_ref().is_some_and(|(m, n)| self.base.count(m) >= *n) {
+            self.base.cancelled = true;
+        }
         match self.base.refuse.get(method) {
             Some(e) => Err(e.clone()),
             None => self.answer(method, params),
