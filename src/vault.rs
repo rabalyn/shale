@@ -206,7 +206,7 @@ pub struct BaseIndex {
 /// what it loaded or saved last; a different stamp on disk at save time means another program
 /// changed the file (DATA-003). Content, not the modification time, so a sync tool that only
 /// touches a file causes no conflict, and a change within the same clock tick is still seen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Stamp {
     len: u64,
     hash: u64,
