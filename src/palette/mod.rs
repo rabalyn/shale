@@ -16,6 +16,8 @@ mod builtin_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]
+mod forge_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod ui_tests;

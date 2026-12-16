@@ -5,7 +5,7 @@
 use serde_json::Value;
 use shale_addon_sdk::threaded::Outbox;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
-use shale_source_protocol::{methods, HttpRequest, HttpResponse};
+use shale_source_protocol::{methods, HttpRequest, HttpResponse, VaultPropose, VaultProposed};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +15,12 @@ pub trait Net: Send + Sync {
 
     /// A notification to the host (`forge/changed`).
     fn notify(&self, method: &str, params: Value);
+
+    /// `vault/propose` (FRG-203): a note the person asked for with a click. The host checks the proposal, holds it for the grant and writes it through its layout merge; the
+    /// answer says that it was taken, not that it was written. A pretend host that takes none says so.
+    fn propose(&self, _proposal: &VaultPropose) -> Result<VaultProposed, RpcError> {
+        Err(RpcError::new(INTERNAL_ERROR, "this host takes no proposal of a note"))
+    }
 
     /// Waits between two tries of a request. The real one sleeps; a fake one records the wait.
     fn wait(&self, duration: Duration);
@@ -31,6 +37,11 @@ impl Net for OutboxNet {
 
     fn notify(&self, method: &str, params: Value) {
         self.0.notify(method, params);
+    }
+
+    fn propose(&self, proposal: &VaultPropose) -> Result<VaultProposed, RpcError> {
+        let answer = self.0.request(methods::VAULT_PROPOSE, proposal)?;
+        serde_json::from_value(answer).map_err(|e| RpcError::new(INTERNAL_ERROR, format!("the host's answer to a proposal is not one ({e})")))
     }
 
     fn wait(&self, duration: Duration) {

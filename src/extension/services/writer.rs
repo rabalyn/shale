@@ -200,6 +200,8 @@ pub struct Snapshot {
     pub scratch: PathBuf,
     /// The proposals accepted and not written yet (EXT-289): a note that was written leaves it, a refused one stays.
     pub ledger: Option<Arc<Ledger>>,
+    /// The texts that Shale's reading failed on (DATA-034): a note that holds one is refused, and the proposal stays in the ledger.
+    pub failed: crate::vault::FailedTexts,
 }
 
 /// The thread that writes the layout notes of one add-on in one vault; dropping it stops the thread after the note it is writing.
@@ -401,7 +403,7 @@ fn write_once(shared: &Shared, snap: &Snapshot, epoch: u64, grant: &Grant, index
         }
         Ok(guard)
     };
-    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan), hold: &hold, scratch: &snap.scratch };
+    let ctx = layout_write::Ctx { layout, account: &folder, fetch: support.fetch.as_deref(), max_file_bytes: support.max_file_bytes, item, rescan: Some(&rescan), hold: &hold, scratch: &snap.scratch, failed: &snap.failed };
     match layout_write::write(&snap.root, &ctx, index, parts) {
         Ok(w) => Finished {
             outcome: Outcome::Layout { account: p.account.clone(), family: layout.family_name().to_string(), id: p.id.clone(), path: w.path, change: w.change, conflicts: w.conflicts, files_skipped: w.files_skipped },

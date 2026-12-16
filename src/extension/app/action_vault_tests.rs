@@ -80,6 +80,12 @@ struct Rig {
 }
 
 fn rig(tag: &str) -> Rig {
+    rig_with(tag, Duration::from_millis(20), |_| waker())
+}
+
+/// [`rig`] whose add-on is started again `backoff` after it ended (the longest pause is ten times that), and whose host wakes the window with the waker that
+/// `make_waker` makes of the services.
+fn rig_with(tag: &str, backoff: Duration, make_waker: impl FnOnce(&Arc<Services>) -> crate::chat::Waker) -> Rig {
     let (a, b) = (TestDir::new(&format!("{tag}-a")), TestDir::new(&format!("{tag}-b")));
     let s = services(&a);
     s.bind(Some(&a), "addons");
@@ -88,9 +94,9 @@ fn rig(tag: &str) -> Rig {
     let (outcomes_tx, outcomes) = channel();
     let proposal = json!({"account": "Work", "id": "7", "layout": item(7, "Printer")});
     let launcher = pretend_addon(proposal, has_it_tx, steps_rx, outcomes_tx);
-    let mut config = Config::new("zammad", waker());
+    let mut config = Config::new("zammad", make_waker(&s));
     // (the add-on is not pinged while the test holds it, and it is started again quickly after it died)
-    config.timing = Timing { heartbeat: Duration::from_secs(600), heartbeat_timeout: Duration::from_secs(600), backoff_base: Duration::from_millis(20), backoff_max: Duration::from_millis(200), ..Timing::default() };
+    config.timing = Timing { heartbeat: Duration::from_secs(600), heartbeat_timeout: Duration::from_secs(600), backoff_base: backoff, backoff_max: backoff * 10, ..Timing::default() };
     config.services = Some(Arc::clone(&s) as Arc<dyn ServiceHandler>);
     config.features = vec![feature::VAULT_LAYOUT.to_string()];
     let host = Host::new(config, Box::new(launcher)).expect("the host starts its thread");
@@ -196,4 +202,74 @@ fn ext_411_an_action_whose_request_is_too_long_is_answered_at_once_with_the_host
     let mut vb = Vault::open(&r.b).unwrap();
     assert_eq!(r.s.apply(&mut vb, grant()).len(), 1);
     assert!(notes_in(&r.b).len() == 1 && notes_in(&r.a).is_empty(), "one note in B, none in A");
+}
+
+/// What the window was woken with: for each wake, whether the services still remembered a request of the host at that moment (the services are unbound, so every open
+/// request counts as an earlier one, `Services::earlier_open`).
+type Wakes = Arc<Mutex<Vec<bool>>>;
+
+fn wakes_seeing_open_requests(log: &Wakes) -> impl FnOnce(&Arc<Services>) -> crate::chat::Waker {
+    let log = Arc::clone(log);
+    move |s| {
+        let s = Arc::clone(s);
+        Arc::new(move || log.lock().unwrap().push(s.earlier_open()))
+    }
+}
+
+/// The window was woken at last when no request of the host was open any more.
+fn wait_for_a_wake_after_the_requests_are_forgotten(log: &Wakes) {
+    wait_for("a wake after the host forgot the open requests", || log.lock().unwrap().last() == Some(&false));
+}
+
+// spec: EXT-412, EXT-411
+#[test]
+fn ext_412_the_window_is_woken_after_the_open_requests_of_an_add_on_that_ended_are_forgotten() {
+    let log = Wakes::default();
+    // (the pause after the end is long: no later wake can stand in for a missing one)
+    let r = rig_with("wake-died", Duration::from_secs(3600), wakes_seeing_open_requests(&log));
+    let pending = r.start();
+    // another vault is bound while the add-on holds the action: its request is an earlier one
+    r.s.bind(Some(&r.b), "addons");
+    assert!(r.s.earlier_open());
+    log.lock().unwrap().clear();
+    r.steps.send(Step::Die).expect("the add-on is there");
+    assert!(pending.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "the add-on stopped");
+    // the break: in `answer_open` (host.rs) take out the wake after the requests were answered: the wake of the failure's status comes before them
+    wait_for_a_wake_after_the_requests_are_forgotten(&log);
+    assert!(!r.s.earlier_open());
+}
+
+// spec: EXT-412, EXT-411
+#[test]
+fn ext_412_the_window_is_woken_after_a_request_that_is_refused_in_the_pause_after_a_crash_is_forgotten() {
+    let log = Wakes::default();
+    let r = rig_with("wake-pause", Duration::from_secs(3600), wakes_seeing_open_requests(&log));
+    let pending = r.start();
+    // (another vault is bound, so the action's request is an earlier one while it is open)
+    r.s.bind(Some(&r.b), "addons");
+    r.steps.send(Step::Die).expect("the add-on is there");
+    assert!(pending.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "the add-on stopped");
+    wait_for("the add-on to be in its pause", || matches!(r.host.status(), Status::Restarting { .. }));
+    // (the wake that goes with the end of the add-on's request is in the log before it is cleared, or it could be taken for the one of the refusal)
+    wait_for_a_wake_after_the_requests_are_forgotten(&log);
+    // the services are unbound: every open request is an earlier one for them, and the only one is the one that is refused now
+    r.s.bind(None, "addons");
+    log.lock().unwrap().clear();
+    let refused = r.host.request(methods::INVOKE, json!({"account": "Work"}));
+    assert!(refused.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "refused: the add-on is restarting");
+    // the break: in `on_request` (host.rs) answer the request of the `Phase::Waiting` arm with `reply.answer(..)` and no wake: nothing wakes the window in the pause
+    wait_for_a_wake_after_the_requests_are_forgotten(&log);
+}
+
+// spec: EXT-412, EXT-411, EXT-201
+#[test]
+fn ext_412_the_window_is_woken_after_a_request_that_could_not_be_sent_is_forgotten() {
+    let log = Wakes::default();
+    let r = rig_with("wake-too-long", Duration::from_millis(20), wakes_seeing_open_requests(&log));
+    // the services are unbound: the one open request is the one that is too long
+    r.s.bind(None, "addons");
+    let too_long = r.host.request(methods::INVOKE, json!({"account": "Work", "pad": "x".repeat(MAX_LINE)}));
+    assert_eq!(too_long.wait(Duration::from_secs(60)).expect("an answer in time").unwrap_err().code, MESSAGE_TOO_LONG);
+    // the break: in the `Unsent::TooLong` arm of `send_request` (host.rs) answer with `reply.answer(..)` and no wake: the wakes of the add-on's start saw the request open
+    wait_for_a_wake_after_the_requests_are_forgotten(&log);
 }

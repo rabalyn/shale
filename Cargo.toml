@@ -145,6 +145,8 @@ shale-addon-caldav = { path = "crates/shale-addon-caldav", features = ["fake"] }
 shale-addon-dokuwiki = { path = "crates/shale-addon-dokuwiki" }
 # the XWiki add-on, run in process by the host-side suites of the sink point (EXT-141), with its pretend XWiki; the add-on never depends on `shale`
 shale-addon-xwiki = { path = "crates/shale-addon-xwiki", features = ["fake"] }
+# the forge add-on, run in process with its pretend GitHub behind the window's own host by `addon_forge` (#1467); the add-on never depends on `shale`
+shale-addon-forge = { path = "crates/shale-addon-forge", features = ["fake"] }
 # the time zone database that Windows builds bundle (below): the tests read it on every system
 jiff-tzdb = "1"
 # the patched oauth2 of `[patch.crates-io]` (jiff instead of chrono, BUILD-061, #853), the same copy matrix-sdk uses; tests/oauth2_jiff.rs

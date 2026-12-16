@@ -23,7 +23,7 @@ fn batch(root: &Path) -> Batch {
     let change = Change { group: person("Team A"), removed: vec![person("Anna")], ..Change::default() };
     let resolve: HashMap<String, PathBuf> = ["Team A", "Anna", "Ben"].iter().map(|n| (n.to_string(), person(n))).collect();
     let plan = update::NotePlan { rel: PathBuf::from("Meeting.md"), changes: vec![change], resolve, links: HashMap::new() };
-    Batch { root: root.to_path_buf(), plans: vec![plan], date: "2026-12-14".into(), words: Words { removed: "removed".into(), added: "added".into(), changed: "changed".into() } }
+    Batch { root: root.to_path_buf(), failed: Default::default(), plans: vec![plan], date: "2026-12-14".into(), words: Words { removed: "removed".into(), added: "added".into(), changed: "changed".into() } }
 }
 
 fn dir(tag: &str) -> test_dir::TestDir {

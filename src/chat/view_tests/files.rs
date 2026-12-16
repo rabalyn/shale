@@ -526,6 +526,64 @@ fn chat_529_an_error_has_words_and_names_no_text_or_content() {
     assert!(!shown.contains("hunter2") && shown.contains("22 bytes"), "{shown}");
 }
 
+/// A contact (`type: person`) and a note that names her, for the tests of the contacts in the check (CHAT-526, SITE-100).
+const ANNA: &[u8] = b"---\ntype: person\nname: Anna Schmidt\n---\n";
+
+// spec: CHAT-526, SITE-100
+#[test]
+fn chat_526_a_note_that_names_a_contact_shows_the_finding_and_needs_open_the_note_first() {
+    let (mut h, s) = attaching("chat-526-contact", Encryption::Encrypted, &[("Team/Anna.md", ANNA), ("Notes/Plan.md", b"lunch with Anna Schmidt tomorrow\n")], "[[Plan]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Plan.md");
+    assert!(h.has_part("name or address of a known contact") && h.has_part("Anna Schmidt"), "the finding: {:?}", h.text);
+    assert!(!h.has_part("nothing found") && h.has("Send anyway (I checked)") && h.rect("file-open").is_some(), "{:?}", h.text);
+    h.click("file-confirm");
+    assert!(h.st.files.front().is_some() && sent_files(&s).is_empty(), "the button is off until the note was opened");
+    h.click("file-open");
+    assert_eq!(h.opened, ["Notes/Plan.md"]);
+    h.settle("the question again", |h| h.has_part("You opened it") && h.rect("file-confirm").is_some() && !h.has_part("Checking "));
+    still(&mut h);
+    h.click("file-confirm");
+    h.settle("the note", |_| sent_files(&s).len() == 1);
+    assert_eq!(sent_files(&s).remove(0).2, b"lunch with Anna Schmidt tomorrow\n", "the bytes are the note as it is on disk");
+}
+
+// spec: CHAT-526, SITE-100
+#[test]
+fn chat_526_a_list_of_contacts_that_was_cut_is_said_in_words_and_the_note_is_not_checked() {
+    let (mut h, _s) = attaching("chat-526-cut", Encryption::Encrypted, &[("Team/Anna.md", ANNA), ("Team/Bernd.md", b"---\ntype: person\nname: Bernd Vogel\n---\n"), ("Notes/Clean.md", b"nothing about anybody\n")], "[[Clean]]");
+    h.contact_limit = Some(1);
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Clean.md");
+    assert!(h.has_part("The list of your contacts is too long to be checked to the end"), "{:?}", h.text);
+    assert!(!h.has_part("nothing found") && !h.has_part("(address books)"), "{:?}", h.text);
+    assert!(h.has("Send anyway (I checked)") && h.rect("file-open").is_some());
+}
+
+// spec: CHAT-526
+#[test]
+fn chat_526_the_notes_of_the_vault_are_taken_once_per_check_and_on_no_other_frame() {
+    let (mut h, _s) = attaching("chat-526-snapshots", Encryption::Encrypted, &[("Team/Anna.md", ANNA), ("Notes/Plan.md", b"nothing\n")], "[[Plan]]");
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.snapshots, 0, "no file waits for its check");
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Plan.md");
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.snapshots, 1, "one for the check, none while the dialog is shown");
+    h.click("file-cancel");
+    for _ in 0..10 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.snapshots, 1, "and none after it");
+    h.click("composer-send");
+    dialog_ready(&mut h, "Notes/Plan.md");
+    assert_eq!(h.snapshots, 2, "the next check takes its own");
+}
+
 /// A note whose comments and own version hold SECRET.
 const PRIVATE_NOTE: &[u8] = b"# Plan\nhello %%SECRET%% and <!-- SECRET -->\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n";
 

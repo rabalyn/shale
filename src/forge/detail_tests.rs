@@ -40,9 +40,9 @@ fn frg_135_a_pull_request_has_one_ci_chip_per_check_in_words_and_its_branch() {
     assert!(h.has("Branch fix/topic-3") && h.has("● open"), "{:?}", h.text);
 }
 
-// spec: FRG-135
+// spec: FRG-135, FRG-203
 #[test]
-fn frg_135_the_buttons_open_in_the_browser_copy_the_link_and_copy_a_markdown_link_and_there_is_no_follow_yet() {
+fn frg_135_the_buttons_open_in_the_browser_copy_the_link_and_copy_a_markdown_link_and_follow_asks_for_the_note_only_after_a_click() {
     let mut h = open(ItemKind::Issue, "1");
     assert_eq!(h.click("forge:open-browser"), [Ask::OpenUrl(URL_1.into())], "the address passed check_url");
     h.click("forge:copy-link");
@@ -50,8 +50,33 @@ fn frg_135_the_buttons_open_in_the_browser_copy_the_link_and_copy_a_markdown_lin
     h.click("forge:copy-md-link");
     // the fake's title of item 1 is TITLES[1 % 6]; the link is that of the open item (the address is URL_1 too)
     assert_eq!(h.copied.as_deref(), Some(format!("[ada/shale#1 Held writes survive a restart (1)]({URL_1})").as_str()));
-    // decision: Follow is hidden until #1336 delivers the note per item (FRG-203): no button, no toast
-    assert!(h.rect("forge:follow").is_none() && !h.has("Follow"), "{:?}", h.text);
+    // FRG-203 reverses the decision that Follow stays hidden until the note is there: the button is drawn, it is off while no vault is open, and nothing is asked before a click
+    assert!(h.rect("forge:follow").is_some() && h.has("Follow"), "{:?}", h.text);
+    let follows = |h: &H| h.commands().iter().filter(|c| matches!(c, ForgeCommand::Follow { .. })).count();
+    assert!(h.click("forge:follow").is_empty() && follows(&h) == 0, "no vault: the button is off and nothing is asked");
+    h.st.follow.vault_open = true;
+    h.frame(vec![]);
+    assert_eq!(follows(&h), 0, "nothing is asked until the person clicks");
+    h.click("forge:follow");
+    let asked: Vec<ForgeCommand> = h.commands().into_iter().filter(|c| matches!(c, ForgeCommand::Follow { .. })).collect();
+    assert!(matches!(asked.as_slice(), [ForgeCommand::Follow { key, update: false, .. }] if key.id == "1"), "{asked:?}");
+    h.settle("the note on its way", |h| h.has("Note on its way"));
+    h.click("forge:follow");
+    assert_eq!(follows(&h), 1, "a button that waits for the note asks nothing more");
+    assert!(h.st.messages.iter().any(|m| m.contains("is on its way into your vault")), "{:?}", h.st.messages);
+}
+
+// spec: FRG-135, FRG-203
+#[test]
+fn frg_203_an_item_that_has_its_note_in_the_vault_says_open_the_note_and_opens_it() {
+    let mut h = open(ItemKind::Issue, "1");
+    h.st.follow.vault_open = true;
+    let r = h.r.clone().unwrap();
+    h.st.follow.set_notes(std::collections::HashMap::from([((r.account.clone(), format!("{}#1", r.repo)), crate::forge::follow::FoundNote { path: std::path::PathBuf::from("Forges/1.md"), updated: None })]));
+    h.frame(vec![]);
+    assert!(h.has("Open the note") && !h.has("Follow"), "{:?}", h.text);
+    assert_eq!(h.click("forge:follow"), [Ask::OpenNote(std::path::PathBuf::from("Forges/1.md"))]);
+    assert!(h.commands().iter().all(|c| !matches!(c, ForgeCommand::Follow { .. })), "opening a note asks the forge for nothing");
 }
 
 // spec: FRG-136
@@ -74,7 +99,7 @@ fn frg_013_a_hostile_body_is_shown_as_text_and_nothing_in_it_reorders_the_pane_o
     let h = open(ItemKind::Issue, HOSTILE);
     assert!(h.has_part("<script>alert(1)</script>"), "raw HTML is text: {:?}", h.text);
     assert!(h.has_part("<b>code stays text</b>"));
-    assert!(h.has_part("Private note") && h.has_part("picture: tracking"), "a vault link is text and a picture is a link");
+    assert!(h.has_part("Private note") && h.has_part("the image “tracking” from tracker.example.test"), "a vault link is text and a picture alone on its line is a box to click, as the setting for pictures from the web is off");
     assert!(h.has_part("Evilgnp.exe second line"), "the title lost its control and direction characters");
     let bad = |c: char| (c.is_control() && c != '\n') || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}'..='\u{200F}');
     assert!(h.text.iter().all(|t| !t.chars().any(bad)), "no painted text can reorder the pane: {:?}", h.text);
@@ -114,4 +139,27 @@ fn frg_135_the_close_button_of_the_split_closes_the_detail_and_a_missing_item_sa
     assert_eq!(items(&h), sent, "a request that failed is not repeated by every frame");
     h.click("forge:retry");
     assert_eq!(items(&h), sent + 1, "Try again asks once more");
+}
+
+// spec: FRG-231, FRG-232
+#[test]
+fn frg_231_the_detail_of_a_run_says_what_started_it_the_branch_and_how_long_and_lists_its_jobs_and_one_that_is_going_on_is_asked_again_every_10_seconds() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let h = open(ItemKind::Run, "9002");
+    assert!(h.has_part("schedule on main · 2m 55s"), "{:?}", h.text);
+    for job in ["compile · ✓ passed", "test · ✓ passed"] {
+        assert!(h.has(job), "{job}: {:?}", h.text);
+    }
+    let mut h = open(ItemKind::Run, "9001");
+    assert!(h.has("test · ● running") && h.has_part("pull_request on main"), "{:?}", h.text);
+    assert!(!h.has_part("pull_request on main ·"), "a run that is going on has no duration: {:?}", h.text);
+    let items = |h: &H| h.commands().iter().filter(|c| matches!(c, ForgeCommand::Item(k) if k.id == "9001")).count();
+    assert_eq!((items(&h), h.st.wake_in), (1, Some(crate::forge::ci::POLL_EVERY)), "asked once, and the window wakes when the next is due");
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(items(&h), 1, "frames in between ask nothing");
+    crate::scheduler::advance(crate::forge::ci::POLL_EVERY);
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert_eq!(items(&h), 2, "10 seconds after its answer it is asked again");
 }

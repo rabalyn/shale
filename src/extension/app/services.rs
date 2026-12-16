@@ -15,6 +15,7 @@ use crate::addons::layout_note::Families;
 use crate::extension::chat::services::ChatServices;
 use crate::extension::net::NetService;
 use crate::extension::services::binding::{Asked, Binding, Works};
+use crate::extension::services::clicks::Clicks;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::ledger::Ledger;
 use crate::extension::services::net::NetFetch;
@@ -93,6 +94,8 @@ pub struct Services {
     chat: Mutex<Option<Arc<ChatServices>>>,
     /// The vault's lock of the window (SYNC-013), which the writes of the notes hold; the window sets it once, before it writes anything.
     tree: Mutex<TreeLock>,
+    /// Set for an add-on whose new notes come only from a click (EXT-324): a proposal that makes a note is taken only in the vault of its click.
+    clicks: Mutex<Option<Arc<Clicks>>>,
     /// The source folders are being moved (ADDON-028): nothing is written or retired until it goes on.
     paused: AtomicBool,
 }
@@ -120,6 +123,7 @@ impl Services {
             works: Arc::new(Works::default()),
             chat: Mutex::new(None),
             tree: Mutex::new(TreeLock::unbound()),
+            clicks: Mutex::new(None),
             paused: AtomicBool::new(false),
         })
     }
@@ -163,6 +167,11 @@ impl Services {
     /// The add-on is a chat add-on: its session and run-time host requests are answered by `chat` (EXT-171, EXT-172).
     pub fn set_chat(&self, chat: Arc<ChatServices>) {
         *lock(&self.chat) = Some(chat);
+    }
+
+    /// The add-on makes a note only after a click: `clicks` knows them, and a proposal of a new note that no click in the bound vault asked for is refused (EXT-324).
+    pub fn set_clicks(&self, clicks: Arc<Clicks>) {
+        *lock(&self.clicks) = Some(clicks);
     }
 
     /// The features of protocol 1.1 the host serves this add-on beyond the accounts' (EXT-094, EXT-101 to EXT-103): the add-on's `hello`
@@ -267,6 +276,13 @@ impl Services {
     pub fn left(&self) -> Vec<String> {
         let now = lock(&self.bound).as_ref().map(|b| b.binding.number());
         self.works.left(now)
+    }
+
+    /// A request of the host that was sent under an earlier binding than the bound one is still open (EXT-411): the vault requests of the add-on are refused
+    /// with `STALE_ACTION` meanwhile, so a sync or a retention in the vault that is bound now waits until it has ended (EXT-412). A request of the bound binding is no reason.
+    pub fn earlier_open(&self) -> bool {
+        let now = lock(&self.bound).as_ref().map(|b| b.binding.number());
+        self.works.other_open(now)
     }
 
     /// The run of `account` is over, `clean` when it ended well, had no more pages, was not cancelled and had no error (EXT-289): the entries it was told to
@@ -410,9 +426,17 @@ impl ServiceHandler for Services {
                 None => Err(RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, format!("the host does not offer {} to this add-on", request.method))),
             };
         }
-        let dispatch = lock(&self.bound).as_ref().map(|b| Arc::clone(&b.dispatch));
-        match dispatch {
-            Some(d) => d.handle(request, accounts, features),
+        // (the vault is looked at together with what serves it: a vault that is bound after this line gets nothing of this request)
+        let bound = lock(&self.bound).as_ref().map(|b| (b.root.clone(), Arc::clone(&b.dispatch)));
+        match bound {
+            Some((root, d)) => {
+                if request.method == methods::VAULT_PROPOSE {
+                    if let Some(clicks) = lock(&self.clicks).as_ref() {
+                        clicks.check(&root, &request.params)?;
+                    }
+                }
+                d.handle(request, accounts, features)
+            }
             None => Err(RpcError::new(INTERNAL_ERROR, "no vault is open: the notes of an add-on have nowhere to go")),
         }
     }
@@ -518,6 +542,41 @@ mod tests {
         let p = VaultPropose { account: "Work".into(), id: "9".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(item(9, "Scanner")), family: None };
         let refused = s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[]));
         assert_eq!(refused.unwrap_err().code, METHOD_NOT_FOUND);
+    }
+
+    // spec: EXT-312
+    #[test]
+    fn ext_312_an_update_proposal_makes_no_note_and_a_note_that_the_person_deleted_stays_deleted() {
+        use shale_source_protocol::LayoutProposal;
+        let d = TestDir::new("services-update-only");
+        let s = services(&d, true);
+        s.bind(Some(&d), "addons");
+        let grant = Grant { folders: vec!["addons".into()] };
+        let send = |update: bool| {
+            let layout = LayoutProposal { update_only: update, ..item(5, "Printer") };
+            let p = VaultPropose { account: "Work".into(), id: "5".into(), title: String::new(), text: String::new(), tags: vec![], time: None, folder: None, layout: Some(layout), family: None };
+            s.handle(&request(methods::VAULT_PROPOSE, serde_json::to_value(p).unwrap()), &work(), &features(&[feature::VAULT_LAYOUT])).unwrap();
+        };
+        let mut v = Vault::open(&d).unwrap();
+        // an update of a note that was never made makes none, and says so
+        send(true);
+        let out = s.apply(&mut v, grant.clone());
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("an update does not make it")), "{out:?}");
+        // a proposal that is no update makes it (the click of Follow), and an update then changes it where it is
+        send(false);
+        let out = s.apply(&mut v, grant.clone());
+        let [Outcome::Layout { path, .. }] = &out[..] else { panic!("one note: {out:?}") };
+        let file = d.join(path);
+        assert!(file.is_file());
+        send(true);
+        let out = s.apply(&mut v, grant.clone());
+        assert!(matches!(&out[..], [Outcome::Layout { .. }]), "{out:?}");
+        // the person deletes the note: the next update does not make it again
+        std::fs::remove_file(&file).unwrap();
+        send(true);
+        let out = s.apply(&mut v, grant);
+        assert!(matches!(&out[..], [Outcome::Refused { why, .. }] if why.contains("not there any more")), "{out:?}");
+        assert!(!file.exists(), "nothing was written");
     }
 
     // spec: EXT-118

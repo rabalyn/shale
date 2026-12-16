@@ -420,6 +420,19 @@ fn own_020_a_note_with_a_version_of_the_person_goes_to_a_sink_without_it_in_both
     assert!(!built.plan.page(0).entries.iter().any(|e| e.key == "C.md"));
 }
 
+// spec: DATA-034, EXT-134
+#[test]
+fn data_034_a_note_that_could_not_be_read_stops_the_plan_because_a_page_made_from_it_would_look_deleted() {
+    let dir = TestDir::new("sinks-choose-read-failed");
+    let sink = rules(|r| r.all_notes = true);
+    let fine = vault_of(&dir, &[("A.md", "# A\n")]);
+    assert_eq!(note_keys(&build(&fine, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut HashCache::default()).unwrap()), ["A.md"]);
+    drop(fine);
+    let vault = vault_of(&dir, &[("A.md", "# A\n"), ("Bad.md", &format!("{}\n", crate::vault::PANIC_MARKER))]);
+    let said = build(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, &mut HashCache::default()).err().expect("nothing is pushed");
+    assert!(said.contains("Bad.md") && said.contains("error in Shale") && said.contains("deleted"), "{said}");
+}
+
 /// Every byte a plan holds, entry by entry: (key, kind, title, the bytes a helper would be given).
 fn plan_bytes(built: &Built) -> Vec<(String, EntryKind, String, Vec<u8>)> {
     let mut out = Vec::new();

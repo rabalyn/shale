@@ -474,6 +474,7 @@ impl Propose {
                     tree: self.tree(),
                     scratch: lock(&self.scratch).clone(),
                     ledger: self.ledger(),
+                    failed: vault.failed_texts(),
                 };
                 s.writer = Some(Writer::start(&self.shared, snapshot));
             }

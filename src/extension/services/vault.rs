@@ -111,7 +111,10 @@ impl VaultService {
     pub fn list(&self, params: &Value) -> Result<VaultListed, RpcError> {
         let l: VaultList = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
         l.validate().map_err(|e| invalid(e.to_string()))?;
-        self.with_retirer(&l.account, l.family.as_deref(), |r| r.list(&l))?.map_err(failed)
+        // an error in Shale while the notes are read is an error for the whole list, never a list without that note, which the add-on would take as deleted (DATA-034);
+        // the message of the panic is not passed on, it can hold text of a note
+        let listed = self.with_retirer(&l.account, l.family.as_deref(), |r| crate::jobs::catch_job(crate::job_failure::Job::ReadNote, || r.list(&l)))?;
+        listed.map_err(|_| failed("a note could not be read because of an error in Shale, so the list is not given"))?.map_err(failed)
     }
 
     /// A retirement. Its vault is the one of the binding it was asked of: a binding that is closed refuses it at once, and [`VaultService::retire_at`]
@@ -148,7 +151,7 @@ mod tests {
     use super::*;
     use crate::addons::layout_note::zammad_fixture::item;
     use crate::addons::layout_note::zammad_layout;
-    use crate::extension::services::propose::{Grant, Propose};
+    use crate::extension::services::propose::{Grant, Outcome, Propose};
     use crate::vault::Vault;
     use serde_json::json;
 
@@ -195,6 +198,35 @@ mod tests {
         assert_eq!(retire(&json!({"account": "Work", "id": "7", "mode": "trash"})).unwrap(), json!({"found": true}));
         assert_eq!(retire(&json!({"account": "Work", "id": "7", "mode": "trash"})).unwrap(), json!({"found": false}));
         assert_eq!(list(&json!({"account": "Work"})).unwrap()["notes"], json!([]));
+    }
+
+    // spec: DATA-034, EXT-102
+    #[test]
+    fn data_034_a_panic_while_one_note_is_read_is_an_error_for_the_whole_list_and_never_a_list_without_it() {
+        let (s, d) = service("panic");
+        let mut v = Vault::open(&d).unwrap();
+        let propose = Propose::with_layout("zammad", "Zammad", zammad_layout(), None, 1000).unwrap();
+        propose.set_grant(Grant { folders: vec!["addons".into()] });
+        for id in [7, 8] {
+            propose.propose(&json!({"account": "Work", "id": id.to_string(), "layout": item(id, "Printer")})).unwrap();
+        }
+        let out = propose.apply(&mut v, "addons");
+        let Outcome::Layout { path, .. } = &out[0] else { panic!("{out:?}") };
+        let all = || s.list(&json!({"account": "Work"})).map(|l| l.notes.len());
+        assert_eq!(all().unwrap(), 2);
+        // the front matter of one note makes the reading fail; the text of the panic holds the text of the note
+        let good = std::fs::read_to_string(d.join(path)).unwrap();
+        let bad = good.replacen("---\n", &format!("---\nremark: \"SECRET {}\"\n", crate::vault::PANIC_MARKER), 1);
+        assert_ne!(good, bad);
+        std::fs::write(d.join(path), &bad).unwrap();
+        // the break: in `list` call `r.list(&l)` without `catch_job`: the panic goes through the handler of the request
+        let refused = all().unwrap_err();
+        assert_eq!(refused.code, INTERNAL_ERROR);
+        assert!(refused.message.contains("error in Shale") && !refused.message.contains("SECRET"), "{refused:?}");
+        assert_eq!(std::fs::read_to_string(d.join(path)).unwrap(), bad);
+        // the same service lists again when the note reads
+        std::fs::write(d.join(path), &good).unwrap();
+        assert_eq!(all().unwrap(), 2);
     }
 
     // spec: ADDON-028, ADDON-040
