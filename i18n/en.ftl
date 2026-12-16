@@ -994,6 +994,14 @@ keep-name-post = Unsent post
 keep-name-forge = Unsent forge texts
 keep-name-forge-text = Unsent text for { $target }
 keep-name-check = Open texts
+close-hold-wait-title = A chat save is not finished
+close-hold-wait-body = Shale closes by itself when it is saved. If you close without it now, it is not saved.
+close-hold-wait-hint = What still waits is saved as soon as it can be.
+keep-name-chat = Chat messages of “{ $room }”
+keep-name-chat-step = Chat saves
+keep-why-chat-sync = waits for the sync to finish
+keep-why-chat-files = waits for its files
+keep-why-chat-thread = waits for the messages of the thread
 
 job-failed-search = The search failed because of an error in Shale.
 job-failed-chat-accounts = A command for a chat account failed because of an error in Shale.

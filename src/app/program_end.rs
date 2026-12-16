@@ -26,8 +26,8 @@ pub(crate) enum Leave {
     SessionEnd,
 }
 
-/// The longest the end of a session waits for the lock of the vault's files, each of the three times it needs it (the open files, the settings of the
-/// vault, the group lists in closed notes):
+/// The longest the end of a session waits for the lock of the vault's files, each of the four times it can need it (the chat saves that wait, the open files,
+/// the settings of the vault, the group lists in closed notes):
 /// a sync that holds it is usually a quick merge. What cannot be saved by then goes to the recovery folder, which needs no lock (DATA-028).
 const SESSION_TREE_WAIT: Duration = Duration::from_secs(2);
 
@@ -74,6 +74,11 @@ impl ProgramEnd {
     /// Did the end of a session do its work? From then on the window draws nothing and saves nothing (the hold of the end is kept until the process ends).
     pub(crate) fn ended_by_system(&self) -> bool {
         self.done == Some(Leave::SessionEnd)
+    }
+
+    /// Does the end of the program run (or has it run)? A step of `keep_texts` that could go on waiting in a window that stays must then finish (CHAT-581).
+    pub(crate) fn ending(&self) -> bool {
+        self.running.is_some()
     }
 
     /// For a wait of the window's thread (the lock of the vault's files): is the system's request a reason to stop waiting? Not for the work of a session end itself.
@@ -180,7 +185,7 @@ impl ShaleApp {
         self.step("the log of a developer run", ShaleApp::finish_dev_log);
         // text the person sent goes first, whatever time is left: handing it over never blocks (CHAT-101), and it is no file that a lock could hold back
         self.step("the held chat messages", ShaleApp::hand_over_chat);
-        // every text that was typed: the open files, the settings tab, what could not be saved (the recovery folder takes no lock, DATA-011), the text of the open
+        // every text of the person: the chat saves that wait (CHAT-581), the open files, the settings tab, what could not be saved (the recovery folder takes no lock, DATA-011), the text of the open
         // dialog (DATA-033), the mail draft, the unsent post and the unsent forge texts. The window's check of a close runs the same function (DATA-037); the end cannot ask, so what
         // is kept nowhere is told on stderr by the steps and is not listed here
         let wait = self.keep_wait(how, budget);
@@ -209,6 +214,8 @@ impl ShaleApp {
     fn keep_wait(&self, how: Leave, budget: &Budget) -> Duration {
         let normal = self.tree_wait_now(budget, budget.tree);
         match how {
+            // (a chat save that still waits here was neither given up nor copied: it gets the wait a close always had)
+            Leave::Closed if self.archive_needs_wait() => normal,
             Leave::Closed => self.keep_lock_wait(false, normal),
             Leave::SessionEnd => normal,
         }

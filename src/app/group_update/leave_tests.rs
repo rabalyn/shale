@@ -365,6 +365,27 @@ fn ppl_057_a_vault_that_has_loaded_is_not_taken_in_while_the_update_of_the_old_o
     assert_marked(&w);
 }
 
+// spec: PPL-057, CHAT-581
+#[test]
+fn ppl_057_an_update_that_the_save_of_an_open_group_note_makes_when_the_other_vault_has_arrived_is_finished_first() {
+    let mut w = W::new("arrived");
+    let (a, other) = (root_of(&w), other_vault("arrived"));
+    w.app.open_vault_in_background(&other, After::Nothing);
+    assert!(w.app.vault_load.is_loading(), "nothing waits: the load starts at once");
+    // the group note is changed in its buffer while the other vault is read: the save before the switch makes the batch
+    w.dirty_edit(Path::new("Adressbuch/Team A.md"), swapped);
+    let ctx = egui::Context::default();
+    crate::ui_test_support::poll_until("the other vault has arrived", || {
+        w.app.vault_load_tick(&ctx);
+        w.app.history.groups.running() || is_open(&w.app, &other)
+    });
+    // break: in `arrival_waits_for_text` (vault_load.rs) answer `false` after the buffers were saved
+    assert_eq!(root_of(&w), a, "the loaded vault waits for the update");
+    assert!(w.app.vault_load.is_loading());
+    frames_until(&mut w, "the other vault is open", |app| is_open(app, &other));
+    assert_marked(&w);
+}
+
 // spec: PPL-046, PPL-057
 #[test]
 fn ppl_046_an_open_note_gets_its_markers_in_the_same_flush_that_saves_the_group_note() {

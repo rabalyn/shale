@@ -236,22 +236,27 @@ fn perf_027_a_window_with_nothing_to_save_is_not_woken_by_a_sync() {
     drop(held);
 }
 
-// spec: PERF-027, SYNC-013, OWN-016
+// spec: PERF-027, SYNC-013, OWN-016, OWN-029
 #[test]
-fn perf_027_the_look_at_the_chat_notes_does_not_stop_the_window_while_the_tree_is_held_and_is_made_at_the_release() {
+fn perf_027_the_look_at_the_chat_notes_runs_off_the_window_and_its_take_in_waits_for_the_tree_and_is_made_at_the_release() {
     let mut w = window("questions");
     // a wait for the tree inside a frame would end at once and say that the sync is still changing files
     w.app.sync.tree_wait = Some(Duration::ZERO);
     let held = w.app.sync.tree.try_hold().expect("the tree is free");
     w.app.chat.archive.questions_show = true;
     w.app.toasts.clear();
-    w.hl.frames(&mut w.app, 3);
-    assert!(w.app.chat.archive.questions_show, "a sync holds the tree: the look waits");
+    // the look itself needs no lock: it runs on a thread of its own and its result waits for the tree
+    crate::ui_test_support::poll_until("the look is done and its result waits", || {
+        w.hl.frames(&mut w.app, 1);
+        w.app.chat.archive.look_done.is_some()
+    });
+    assert!(w.app.chat.archive.questions_show, "a sync holds the tree: the result is not taken in");
     assert!(!w.app.toasts.iter().any(|(t, _)| t.contains("still changing")), "the frame did not wait for the tree: {:?}", w.app.toasts);
     assert!(w.app.sync.tree.wakes_on_release(), "the release will wake the window");
     w.hl.take_wakes();
     drop(held);
     assert!(w.hl.take_wakes() > 0, "the release asked the window for a frame");
     w.hl.frames(&mut w.app, 1);
-    assert!(!w.app.chat.archive.questions_show, "looked at by the first frame after the release");
+    assert!(!w.app.chat.archive.questions_show, "taken in by the first frame after the release");
+    assert!(w.app.chat.archive.look_done.is_none() && w.app.chat.archive.look.is_none());
 }

@@ -10,7 +10,7 @@ use crate::chat::archive::auto::{self, Room};
 use crate::chat::archive::files;
 use crate::chat::archive::follow;
 use crate::chat::archive::save::{self, Job};
-use crate::chat::archive::state::{self, Pending, Prompt, Request, Step, Then, What};
+use crate::chat::archive::state::{self, Prompt, Request, Then, What};
 use crate::chat::archive::{consent, NoteIo};
 use crate::chat::{Attachment, ChatRef};
 use crate::vault::Vault;
@@ -79,9 +79,10 @@ impl NoteIo for AppIo<'_> {
     }
 }
 
-/// The record of the questions that were answered, for a scan: empty without a folder of the queue (nothing was answered, #1508). A record that cannot be read
+/// The record of the questions that were answered, for the result of a look: empty without a folder of the queue (nothing was answered, #1508). A record that cannot be read
 /// asks nothing now and says so once; a damaged one was set aside and says so once; a Delete that was interrupted is finished first (the purge of the history
-/// must not be lost). `Err` when nothing is asked now (what was told is in `told`).
+/// must not be lost); when that changed the notes, the result of the look is not used and they are looked at again. `Err` when nothing is asked now (what was
+/// told is in `told`).
 fn question_records(io: &mut AppIo, st: &mut crate::chat::archive::state::ArchiveState, dir: Option<&std::path::Path>, now: i64, told: &mut Vec<String>) -> Result<Vec<crate::chat::archive::questions::Record>, ()> {
     use crate::chat::archive::questions;
     let Some(dir) = dir else { return Ok(vec![]) };
@@ -101,8 +102,15 @@ fn question_records(io: &mut AppIo, st: &mut crate::chat::archive::state::Archiv
         st.questions_damaged_told = true;
         told.push("The record of the questions about deleted messages was damaged and was set aside as questions.json.broken-… beside the purge queue; what you answered Keep is asked again.".to_string());
     }
-    if records.iter().any(|r| r.deleting && !r.deleted) && questions::finish(io, dir, now).is_err() {
-        told.push("Taking your text out of the copies of a note was not finished; Shale tries again.".to_string());
+    if records.iter().any(|r| r.deleting && !r.deleted) {
+        match questions::finish(io, dir, now) {
+            Ok(n) if n > 0 => {
+                st.questions_key = None;
+                return Err(());
+            }
+            Ok(_) => {}
+            Err(_) => told.push("Taking your text out of the copies of a note was not finished; Shale tries again.".to_string()),
+        }
     }
     Ok(questions::read(dir).unwrap_or(records))
 }
@@ -160,6 +168,46 @@ fn do_answers(
     waiting
 }
 
+/// Take in the result of the look (OWN-029), under the lock: the records are read now (an answer Keep given while the look ran counts), a Delete that was interrupted is
+/// finished (the notes changed then, so the result is dropped and the notes are looked at again), the records are brought in line with the notes, and the window opens or
+/// follows. Nothing is done when there is no result of the state of now.
+fn take_in_look(io: &mut AppIo, st: &mut crate::chat::archive::state::ArchiveState, dir: Option<&Path>, typing: bool, now: i64, told: &mut Vec<String>) {
+    use crate::chat::archive::questions;
+    let Some((key, mut all)) = st.look_done.take() else { return };
+    st.questions_key = Some(key);
+    let Ok(records) = question_records(io, st, dir, now, told) else { return };
+    questions::mark_kept(&mut all, &records);
+    if let Some(dir) = dir {
+        let _ = questions::reconcile(dir, &records, &all);
+    }
+    st.questions_total = all.len();
+    let unanswered: Vec<_> = all.iter().filter(|q| !q.kept).cloned().collect();
+    let fresh = unanswered.iter().any(|q| !st.questions_later.contains(&(q.note.clone(), q.anchor.clone())));
+    if st.questions_show {
+        // asked for from the settings: everything, what was kept too, and what was put off
+        st.questions_show = false;
+        st.questions = all;
+        st.questions_open = !st.questions.is_empty();
+    } else if !st.questions_open && fresh {
+        if typing {
+            // (not while the person types: the result of this look is kept and shown when they stop)
+            st.questions_ready = unanswered.clone();
+            if !st.questions_told {
+                st.questions_told = true;
+                told.push(format!("{} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings, Matrix.", unanswered.len()));
+            }
+        } else {
+            st.questions = unanswered;
+            st.questions_open = true;
+            st.questions_told = false;
+        }
+    } else if st.questions_open {
+        // the list shown follows the notes: what was answered or changed elsewhere goes, what is new comes
+        st.questions = unanswered;
+        st.questions_open = !st.questions.is_empty();
+    }
+}
+
 impl ShaleApp {
     /// The lock on the vault's files for what the archive does in a frame by itself: taken when it is free right now. While a sync or a move has
     /// it nothing is done, what was to be done stays where it is, and the release wakes the window (PERF-027). The window never waits for the lock
@@ -180,7 +228,8 @@ impl ShaleApp {
             .map_err(|e| format!("The folder for saved chats is not usable ({e}). Change it in Settings → Matrix."))
     }
 
-    /// A click on a message or the room's menu asked to save: ask for the consent first when it was not given (CHAT-400).
+    /// A click on a message or the room's menu asked to save: ask for the consent first when it was not given (CHAT-400). The request is then queued and tried at once
+    /// (`archive_queue`): it is written in this frame when the lock on the vault's files is free, else it waits with a line above the timeline (CHAT-580).
     pub fn archive_request(&mut self, req: Request) {
         let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == req.chat.account) else { return };
         if self.vault.is_none() {
@@ -192,59 +241,53 @@ impl ShaleApp {
             return;
         }
         if !self.chat.archive.pending.iter().any(|p| p.req == req) {
-            self.archive_step(req, Instant::now());
+            self.archive_queue(req);
         }
     }
 
-    /// One step of a request: it goes on to the save, waits for a timeline or a file, or says why not.
-    fn archive_step(&mut self, req: Request, since: Instant) {
-        match state::prepare(&mut self.chat, &req, since.elapsed() > state::FILE_WAIT) {
-            Step::Wait => self.chat.archive.pending.push(Pending { req, since }),
-            Step::Fail(why) => self.toast(why),
-            Step::Ready(p) => self.archive_save(&req, p),
+    /// Write the messages of a request that is ready, with the newest version of each that is loaded now (CHAT-580). The caller holds the lock on the vault's files.
+    /// What is told or written is the same as for any note (CHAT-411); a refusal is returned in words, and nothing is toasted here.
+    pub(super) fn archive_save(&mut self, req: &Request, p: &mut state::Prepared) -> Result<(), String> {
+        let entry = self.cfg.chat_accounts.iter().find(|e| e.id == req.chat.account).cloned().ok_or("The account of these chat messages is not here any more, so nothing was saved.")?;
+        if !consent::given(&entry) {
+            return Err("The consent for saving chats was withdrawn, so nothing was saved.".into());
         }
-    }
-
-    fn archive_save(&mut self, req: &Request, p: state::Prepared) {
-        let Some(entry) = self.cfg.chat_accounts.iter().find(|e| e.id == req.chat.account).cloned() else { return };
-        let folder = match self.archive_folder() {
-            Ok(f) => f,
-            Err(e) => return self.toast(e),
-        };
+        let folder = self.archive_folder()?;
         let room_name = self.chat.account(&req.chat.account).and_then(|a| a.rooms.get(&req.chat.room)).map(|r| r.name.clone()).unwrap_or_else(|| req.chat.room.clone());
-        let Some(_tree) = self.hold_sync_tree() else { return };
-        let Some(vault) = self.vault.as_mut() else { return };
+        // an edit or a deletion that came while the save waited counts: each message is written as it is now; one that is not loaded any more is written as it was
+        let unloaded = state::refresh_events(&mut p.events, &state::loaded_events(&self.chat, &req.chat));
+        let Some(vault) = self.vault.as_mut() else { return Err("Open a vault first: chats are saved into it".into()) };
         let bytes = |a: &Attachment| p.files.get(&a.source).cloned();
         let job = Job { entry: &entry, room_id: &req.chat.room, room_name: &room_name, folder: &folder, scope: p.scope, thread_root: p.thread_root.as_deref(), events: &p.events, bytes: &bytes };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-        let result = save::save(&mut io, &job);
+        let o = save::save(&mut io, &job)?;
         // "Save to vault and copy link" (CHAT-437): the link to the message where it is written
-        let link = match (&req.what, &self.chat.archive.link_after_save) {
-            (What::Range { from, to }, Some(event)) if from == to && from == event && result.is_ok() => crate::chat::archive::index::Index::read(&io).link(&entry.user_id, event),
+        let link = match &req.what {
+            What::Range { from, to } if from == to && self.chat.archive.link_after_save.as_ref() == Some(from) => crate::chat::archive::index::Index::read(&io).link(&entry.user_id, from),
             _ => None,
         };
         if link.is_some() {
             self.chat.archive.link_after_save = None;
             self.chat.archive.copy = link;
         }
-        match result {
-            Ok(o) => {
-                let mut msg = o.message();
-                for problem in &p.problems {
-                    msg.push_str(&format!(". {problem}"));
-                }
-                self.toast(msg.clone());
-                if let Some(note) = o.note {
-                    self.chat.archive.saved = Some((note, msg));
-                }
-                if let What::Range { from, to } = &req.what {
-                    if self.chat.archive.selection.get(&req.chat).is_some_and(|s| s.from == *from && s.to.as_deref() == Some(to.as_str())) {
-                        self.chat.archive.selection.remove(&req.chat);
-                    }
-                }
-            }
-            Err(e) => self.toast(e),
+        let mut msg = o.message();
+        for problem in &p.problems {
+            msg.push_str(&format!(". {problem}"));
         }
+        self.toast(msg.clone());
+        if let Some(note) = o.note {
+            self.chat.archive.saved = Some((note, msg));
+        }
+        if let What::Range { from, to } = &req.what {
+            if self.chat.archive.selection.get(&req.chat).is_some_and(|s| s.from == *from && s.to.as_deref() == Some(to.as_str())) {
+                self.chat.archive.selection.remove(&req.chat);
+            }
+        }
+        // a message that is not loaded any more may have been deleted or edited since: the server is asked, and the note follows the answer (CHAT-438)
+        if !unloaded.is_empty() {
+            self.chat.archive.follow.touched(&req.chat.account, &req.chat.room, unloaded);
+        }
+        Ok(())
     }
 
     /// The consent was typed in the prompt (CHAT-400): keep it and go on with what asked for it.
@@ -320,9 +363,10 @@ impl ShaleApp {
 
     /// Every frame: the saves that wait, and the rooms that have news for the automatic archive.
     pub fn archive_tick(&mut self, ctx: &eframe::egui::Context) {
-        for p in std::mem::take(&mut self.chat.archive.pending) {
-            self.archive_step(p.req, p.since);
-        }
+        // the saves that wait (CHAT-580); while the question of a close is open it follows them (`archive_follow_question`, CHAT-581)
+        let now = Instant::now();
+        self.archive_run(Some(ctx), now);
+        self.archive_pending_repaint(ctx, now);
         // the rooms to archive are loaded even when no tab shows them
         let rooms: Vec<(String, String)> = self.cfg.chat_accounts.iter().filter(|e| consent::given(e)).flat_map(|e| e.auto_archive.iter().map(|r| (e.id.clone(), r.room.clone()))).collect();
         for (account, room) in &rooms {
@@ -343,50 +387,88 @@ impl ShaleApp {
         self.archive_room_dir();
     }
 
-    /// The question about the text below deleted messages (OWN-016): the notes are scanned when the vault or an open buffer has changed and stayed so for a moment, the window
-    /// opens when there is something to ask that was not put off and the person is not typing (until then they are told once), and what was answered is done: Keep is remembered,
-    /// Delete takes exactly the blocks that were shown out of the note and its copies. Nothing is written while a sync changes the files: the answers wait in the state until it is
-    /// done, and none is dropped. It runs with the frames the window has anyway, and with the one that the end of the sync asks for.
+    /// The question about the text below deleted messages (OWN-016, OWN-029): the notes are looked at, on a thread of its own, when the vault or an open buffer has changed and
+    /// stayed so for a moment; the window opens when there is something to ask that was not put off and the person is not typing (until then they are told once), and what
+    /// was answered is done: Keep is remembered, Delete takes exactly the blocks that were shown out of the note and its copies. Nothing is written while a sync changes the
+    /// files: the answers and the result of the look wait in the state until it is done, and none is dropped. It runs with the frames the window has anyway, and with the one
+    /// that the end of the sync or of the look asks for.
     fn archive_questions(&mut self, ctx: &eframe::egui::Context) {
-        use crate::chat::archive::questions::{self, Answer};
         if self.vault.is_none() {
             return;
         }
-        let now = crate::time::now();
+        self.questions_replies(ctx);
+        let key = self.questions_key_now();
+        self.questions_look(ctx, key);
+        self.questions_write(ctx, key);
+    }
+
+    /// What the window's answers asked for: one answer for a note and a block id, the last one wins.
+    fn questions_replies(&mut self, ctx: &eframe::egui::Context) {
+        use crate::chat::archive::questions::Answer;
         let replies = crate::chat::archive::ui::questions_window(ctx, &mut self.chat.archive);
         for (note, anchor, reply) in replies {
             if let Some(question) = self.chat.archive.questions.iter().find(|q| q.note == note && q.anchor == anchor).cloned() {
-                // one answer for a note and a block id: the last one wins
                 self.chat.archive.answers.retain(|a| !(a.question.note == note && a.question.anchor == anchor));
                 self.chat.archive.answers.push(Answer { question, reply });
                 self.chat.archive.answers_retry = None;
             }
         }
-        // has the vault, or a note that is open, changed since the notes were looked at?
-        let key = self.vault.as_ref().map(|v| (v.generation, self.notes.values().fold(0u64, |a, d| a.wrapping_add(d.text.rev())))).unwrap_or_default();
+    }
+
+    /// The state of the notes that a look is for: the vault (its uid, so that the result of another vault is never taken in), its generation, and the sum of the revisions of
+    /// the open buffers.
+    pub(super) fn questions_key_now(&self) -> state::LookKey {
+        self.vault.as_ref().map(|v| (v.uid, v.generation, self.notes.values().fold(0u64, |a, d| a.wrapping_add(d.text.rev())))).unwrap_or_default()
+    }
+
+    /// Start the look when the state of the notes settled (or the settings asked), and take in what a look sent. One look at a time; the window only takes handles on the notes
+    /// (`questions::handles`), the reading is on the thread, which wakes the window when it is done.
+    fn questions_look(&mut self, ctx: &eframe::egui::Context, key: state::LookKey) {
         let st = &mut self.chat.archive;
         if st.questions_seen.as_ref().map(|s| s.0) != Some(key) {
             st.questions_seen = Some((key, Instant::now()));
         }
         let settled = st.questions_seen.as_ref().is_some_and(|s| s.1.elapsed() > Duration::from_secs(1));
-        let scan = st.questions_show || (settled && st.questions_key != Some(key));
-        // the questions that waited for the person to stop typing are shown as soon as they have (no scan for that)
+        // the questions that waited for the person to stop typing are shown as soon as they have (no look for that)
         if !st.questions_ready.is_empty() && !ctx.egui_wants_keyboard_input() && !st.questions_open {
             st.questions = std::mem::take(&mut st.questions_ready);
             st.questions_open = true;
             st.questions_told = false;
         }
-        // answers that failed are tried again after a while or when the notes changed, not every frame
-        let retry = st.answers_retry.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) || st.questions_key != Some(key);
+        st.poll_look();
+        // a result of a state that is not the state of now is dropped: a new look is made when the notes have settled
+        if st.look_done.as_ref().is_some_and(|(k, _)| *k != key) {
+            st.look_done = None;
+        }
+        let wanted = st.questions_show || (settled && st.questions_key != Some(key));
+        if !wanted || st.look.is_some() || st.look_done.is_some() {
+            return;
+        }
+        let Some(vault) = self.vault.as_mut() else { return };
+        let io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
+        let notes = crate::chat::archive::questions::handles(&io);
+        let wake = ctx.clone();
+        let rx = crate::jobs::spawn(move || crate::chat::archive::questions::scan_handles(&notes), move || wake.request_repaint());
+        self.chat.archive.look = Some(state::Look { key, rx });
+    }
+
+    /// What needs the lock on the vault's files: the answers, and the result of the look. Neither waits for it in the frame: they stay where they are and the release wakes
+    /// the window (PERF-027). An answer that is done changes the notes, so the result that was waiting is dropped and the notes are looked at again.
+    fn questions_write(&mut self, ctx: &eframe::egui::Context, key: state::LookKey) {
+        let now = crate::time::now();
+        let st = &mut self.chat.archive;
+        let take = st.look_done.as_ref().is_some_and(|(k, _)| *k == key);
+        // answers that failed are tried again once for each change of the notes, or after a while, not every frame
+        let retry = st.answers_retry.is_none_or(|t| t.elapsed() > Duration::from_secs(30)) || st.answers_key != Some(key);
         let answering = !st.answers.is_empty() && retry;
-        if !scan && !answering {
+        if !take && !answering {
             return;
         }
         // writing waits for the sync to be done, the window does not
         let Some(_tree) = self.archive_tree(ctx) else { return };
         let Some(vault) = self.vault.as_mut() else { return };
         let mut io = AppIo { vault, notes: &mut self.notes, undo: &mut self.undo };
-        // The folder of the queue has the ID of the vault, and an ID is written into the vault: only an answer that is carried out makes it. A scan looks at the
+        // The folder of the queue has the ID of the vault, and an ID is written into the vault: only an answer that is carried out makes it. The result of a look is compared with the
         // folder that is there; a vault without an ID has none, nothing was ever queued, and opening it writes nothing (#1508). An answer stays in the state when the
         // folder cannot be made.
         let dir = if answering {
@@ -396,58 +478,26 @@ impl ShaleApp {
             crate::git::purge::existing_store(&io.vault.root)
         };
         let mut told = vec![];
-        let answers = if answering { std::mem::take(&mut self.chat.archive.answers) } else { vec![] };
-        let waiting = match &dir {
-            Some(dir) => do_answers(&mut io, &mut self.chat.archive, dir, answers, now, &mut told),
-            None => vec![],
-        };
-        if !waiting.is_empty() {
-            self.chat.archive.answers_retry = Some(Instant::now());
-        }
-        // (what is waiting was not tried now: it stays, with what failed)
-        let mut kept: Vec<Answer> = std::mem::take(&mut self.chat.archive.answers);
-        kept.extend(waiting);
-        self.chat.archive.answers = kept;
-        if scan || !told.is_empty() {
+        if let Some(dir) = dir.as_deref().filter(|_| answering) {
+            let answers = std::mem::take(&mut self.chat.archive.answers);
+            let before = answers.len();
+            let mut waiting = do_answers(&mut io, &mut self.chat.archive, dir, answers, now, &mut told);
             let st = &mut self.chat.archive;
-            st.questions_key = Some(key);
-            let Ok(records) = question_records(&mut io, st, dir.as_deref(), now, &mut told) else {
-                for t in told {
-                    self.toast(t);
-                }
-                return;
-            };
-            let all = questions::scan(&io, &records);
-            if let Some(dir) = &dir {
-                let _ = questions::reconcile(dir, &records, &all);
+            st.answers_key = Some(key);
+            if !waiting.is_empty() {
+                st.answers_retry = Some(Instant::now());
             }
-            st.questions_total = all.len();
-            let unanswered: Vec<_> = all.iter().filter(|q| !q.kept).cloned().collect();
-            let fresh = unanswered.iter().any(|q| !st.questions_later.contains(&(q.note.clone(), q.anchor.clone())));
-            if st.questions_show {
-                // asked for from the settings: everything, what was kept too, and what was put off
-                st.questions_show = false;
-                st.questions = all;
-                st.questions_open = !st.questions.is_empty();
-            } else if !st.questions_open && fresh {
-                if ctx.egui_wants_keyboard_input() {
-                    // (not while the person types: the result of this scan is kept and shown when they stop)
-                    st.questions_ready = unanswered.clone();
-                    if !st.questions_told {
-                        st.questions_told = true;
-                        told.push(format!("{} deleted messages have text of yours below them. Shale asks when you stop typing, or from Settings, Matrix.", unanswered.len()));
-                    }
-                } else {
-                    st.questions = unanswered;
-                    st.questions_open = true;
-                    st.questions_told = false;
-                }
-            } else if st.questions_open {
-                // the list shown follows the notes: what was answered or changed elsewhere goes, what is new comes
-                st.questions = unanswered;
-                st.questions_open = !st.questions.is_empty();
+            // (what is waiting was not done now: it stays, with what was asked since)
+            waiting.append(&mut st.answers);
+            st.answers = waiting;
+            // something was done: the notes are not what the look saw
+            if st.answers.len() < before {
+                st.look_done = None;
+                st.questions_key = None;
             }
         }
+        let typing = ctx.egui_wants_keyboard_input();
+        take_in_look(&mut io, &mut self.chat.archive, dir.as_deref(), typing, now, &mut told);
         for t in told {
             self.toast(t);
         }

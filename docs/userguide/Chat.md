@@ -384,6 +384,11 @@ already written stay. Nothing is written before the consent.
   and choose **Select up to here** (or Shift-click both). A bar above the timeline says how many messages
   are selected: **Save to vault** or **Clear**.
 - After a save, a line above the timeline names the note and **Open** shows it.
+- A save never stops the window. When the files of the vault are busy (a sync is running) or a file of a message is still on its way, the save **waits**: a line above the
+  timeline says what for ("Saving 3 messages waits for the sync to finish"), with **Cancel**. It is written as soon as it can be, with the messages as they are then.
+  Leaving the vault waits for it, and the vault stays open when the save cannot be made. When you close Shale while a save still waits, Shale asks: it lists the save and what it
+  waits for, and closes by itself when it is written. **Try again** tries it now, **Save a copy elsewhere…** writes the messages into a folder you choose, **Close without them**
+  (it asks once more) gives the save up, and **Cancel** keeps Shale open and the save waiting. A save that cannot be written when Shale closes goes into the recovery folder.
 - A message is written **once**: saving it again does nothing, and a range that overlaps a saved one
   adds only the new messages to the note that has the others. The note's front matter has `type`
   (`chat-messages`, `chat-thread`, `chat-archive`), `network: matrix`, `account`, `room`, `room-id`,
