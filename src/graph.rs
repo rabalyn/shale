@@ -8,6 +8,7 @@ mod filter_ui;
 mod follow;
 pub(crate) mod left_out;
 mod menu;
+mod people;
 pub(crate) mod rings;
 mod rings_draw;
 mod rings_labels;
@@ -26,7 +27,7 @@ use crate::note_types::Registry;
 use crate::search_all::SearchWorker;
 use crate::search_sources::Prefixes;
 use crate::theme;
-use crate::vault::{FileKind, GraphNode, Vault};
+use crate::vault::{GraphNode, Vault};
 use crate::vault_state::{GraphFilter, VaultSettings};
 use build::{Wanted, DEFAULT_LIMIT};
 use eframe::egui::{self, Align2, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
@@ -169,6 +170,8 @@ pub struct GraphView {
     types: Registry,
     /// how the notes are filled, and the fills (LINK-051 to LINK-053): the mode is the view's own, saved in its file
     colouring: colours::Colouring,
+    /// the colour surface of each node that is a person with a colour, by its place in the list (PPL-018): looked up once for each build of the graph
+    people: people::People,
     /// the links the year rings leave out (LINK-036): one flag for each link, none when the layout or the settings leave none out
     hidden_edges: Vec<bool>,
     hidden_links: usize,
@@ -294,6 +297,7 @@ impl GraphView {
             facts: Default::default(),
             types: Registry::new(&[]),
             colouring: Default::default(),
+            people: Default::default(),
             hidden_edges: vec![],
             hidden_links: 0,
             center: None,
@@ -333,6 +337,7 @@ impl GraphView {
         self.rings = None;
         self.built = None;
         self.nodes.clear();
+        self.people.forget();
         self.pos.clear();
         self.note_count = 0;
         self.link_count = 0;
@@ -547,6 +552,7 @@ impl GraphView {
             self.focus_key = self.focus.clone();
             self.built = None;
             self.nodes.clear();
+            self.people.forget();
             self.pos.clear();
         }
         if self.depth_key != self.depth {
@@ -693,6 +699,7 @@ impl GraphView {
         let held = self.dragging.and_then(|i| self.nodes.get(i)).map(|h| h.key.clone());
         self.dragging = held.and_then(|key| nodes.iter().position(|n| n.key == key));
         self.nodes = nodes;
+        self.people.forget();
         self.edges = edges;
         kept
     }
@@ -824,6 +831,8 @@ impl GraphView {
             rings_draw::draw(&painter, cam, a, lit, &self.labels);
         }
         self.draw_edges(&painter, cam, highlight);
+        // the colours of the people: looked up again only when the theme, the person colours or the nodes changed (PPL-018)
+        self.people.refresh(&self.nodes);
         self.draw_nodes(&painter, cam, highlight, current_key.as_deref(), compact);
         self.draw_legend(&painter, rect, compact);
         rings_draw::draw_years(&painter, &plates, lit.map(|(y, _)| y));
@@ -1218,24 +1227,9 @@ impl GraphView {
             let r = self.dot(i) * zoom.clamp(0.5, 2.0);
             let is_current = current_key == Some(n.key.as_str());
             let dim = highlight.is_some() && highlight != Some(i) && !neighbours.contains(&i);
-            // the colour mode on gives the fill (LINK-051); off, the colours of the kinds of file
-            let tag = self.tag_fill(i);
-            let mut col = tag.or_else(|| self.node_fill(i)).unwrap_or_else(|| match (n.rel.is_some(), n.kind) {
-                (false, _) => theme::palette().link_missing.gamma_multiply(0.7),
-                (true, FileKind::Drawing) => theme::palette().graph_node_drawing,
-                _ => theme::palette().graph_node,
-            });
-            if is_current || highlight == Some(i) {
-                col = theme::palette().accent;
-            }
-            if dim {
-                col = col.gamma_multiply(0.35);
-            }
-            match tag {
-                // a tag is a rounded square, a note a circle (LINK-069)
-                Some(_) => painter.rect_filled(Rect::from_center_size(p, Vec2::splat(r * 1.8)), 3.0, col),
-                None => painter.circle_filled(p, r, col),
-            };
+            // the fill of a person, else of a tag, the colour mode or the kind of file, and the ring that marks the open note (LINK-051, PPL-018)
+            // a tag is a rounded square, a note a circle (LINK-069)
+            self.look_of(i, is_current || highlight == Some(i), dim).paint(painter, p, r, tags::is_tag(n));
             // a hit of the term has a ring, a note the depth brought has none (LINK-081)
             if self.is_hit(i) {
                 painter.circle_stroke(p, r + 3.0, Stroke::new(1.5, theme::palette().accent));
@@ -1417,6 +1411,7 @@ fn place_new(pos: &mut [Option<Vec2>], edges: &[(usize, usize)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::FileKind;
 
     fn vault(n: usize) -> (Vault, test_dir::TestDir) {
         let dir = test_dir::TestDir::new(&format!("graph-{n}"));
@@ -2236,6 +2231,7 @@ mod tests {
     mod follow_tests;
     mod label_tests;
     mod left_out_tests;
+    mod people_tests;
     mod rings_tests;
     mod search_tests;
     mod spread_tests;
