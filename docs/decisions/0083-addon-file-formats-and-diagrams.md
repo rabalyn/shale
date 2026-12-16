@@ -62,6 +62,15 @@ engine (EXT-222, EXT-224).
 - `diagram/relink {file, renames, now}` gives the handle of the new file. It is only for files that are not open (decision 7).
 - `diagram/close {session}`.
 
+**Amended (#1435):** the first four methods are built as protocol types (`crates/shale-source-protocol/src/v1/diagram.rs`); `diagram/edit`, `diagram/save` and
+`diagram/relink` come with the editing. The params name the folders, as an engine does, and `session` is an id the host gives:
+
+- `diagram/open {session, format, in_dir, file, out_dir}` gives `{pages: [{id, name}], read_only, notes, revision}`; `file` is a plain name inside `in_dir`.
+  The `new` flag comes with the editing.
+- `diagram/page {session, page}` gives `{file, bytes}`: the display list is the JSON file `file` in `out_dir`, at most 64 MiB, not a field of the message.
+- `diagram/index {format, in_dir, files}` gives `{files: [{file, pages: [{id, name, texts, links}], error?}]}`.
+- `diagram/close {session}` has no answer field.
+
 ### 3. The display list: what the add-on returns to be painted
 
 The display list is **pure data** in the protocol crate, with no I/O (EXT-073). It holds, per page: id, name, size, background and
@@ -73,6 +82,12 @@ layers (id, name, visible, locked), and the items in paint order.
   a tooltip, the style values it allows to change, and what may be done with it (move, resize, connect, edit text).
 - An **edge** has both ends (an item and a port, or a free point), waypoints, the route to paint and the arrowheads.
 - A colour is a value or a **theme role** (text, line, surface), so a diagram with default colours follows dark mode.
+
+**Amended (#1435):** the display list is `crates/shale-source-protocol/src/v1/display_list.rs` (`DisplayPage`, `DisplayLayer`, `DisplayItem`; `Item` was taken). Units
+are page units (one unit is one point at zoom 1) with y down and rotation in degrees. `opacity` is of the item alone, `parent` carries no transform (the add-on resolves
+nesting), and an item is painted as paths, picture, texts. A text may have a `rotation` and a `background` behind the text only; a picture may have a `rect`. A path command is `{"M":[x,y]}`, `{"L":[x,y]}`, `{"Q":[..4]}`, `{"C":[..6]}` or `"Z"`. A free end of an edge has no
+`from` or `to` and is the first or last point of its paths. The style values an item allows to change and what may be done with it are not in the list yet; they come with
+the editing.
 - **Text is plain runs.** The add-on reduces HTML labels; markup never reaches the host. The host lays the text out.
 - What the add-on cannot draw is a `placeholder` (a dashed box with its label). It stays in the file untouched, as an unknown
   element does in DRAW-001.

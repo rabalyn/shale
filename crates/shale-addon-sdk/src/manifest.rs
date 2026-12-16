@@ -106,7 +106,12 @@ pub fn check(manifest: &Manifest, hello: &Hello) -> Vec<String> {
         }
     }
     let announced = |name: &str| hello.features.iter().any(|f| f == name);
-    for (present, name, what) in [(!manifest.sinks.is_empty(), feature::SINKS, "sinks"), (!manifest.engines.is_empty(), feature::ENGINES, "engines"), (!manifest.importers.is_empty(), feature::IMPORTERS, "importers")] {
+    for (present, name, what) in [
+        (!manifest.sinks.is_empty(), feature::SINKS, "sinks"),
+        (!manifest.engines.is_empty(), feature::ENGINES, "engines"),
+        (!manifest.file_formats.is_empty(), feature::DIAGRAMS, "file_formats"),
+        (!manifest.importers.is_empty(), feature::IMPORTERS, "importers"),
+    ] {
         if present && !announced(name) {
             problems.push(format!("the manifest declares {what} but the hello does not list the feature {name:?}"));
         }
@@ -151,5 +156,14 @@ mod tests {
         let sinks = ManifestBuilder::new("demo", "1.0.0").target("t").field("sinks", json!([{"id": "s", "name": "S", "push_label": "Push"}])).build().expect("a manifest with a sink");
         assert!(check(&sinks, &hello("demo", "1.0.0", "", &V1_1, &[])).iter().any(|p| p.contains("sinks")));
         assert!(check(&sinks, &hello("demo", "1.0.0", "", &V1_1, &[feature::SINKS])).iter().all(|p| !p.contains("sinks")));
+    }
+
+    // spec: EXT-343
+    #[test]
+    fn ext_343_a_manifest_with_file_formats_must_announce_the_feature_diagrams() {
+        let format = json!([{"id": "f", "name": "F", "kind": "diagram", "suffixes": [".fdia"], "limits": {"max_bytes": 1000, "max_pages": 1, "max_items": 10}}]);
+        let m = ManifestBuilder::new("demo", "1.0.0").target("t").field("file_formats", format).build().expect("a manifest with a file format");
+        assert!(check(&m, &hello("demo", "1.0.0", "", &V1_1, &[])).iter().any(|p| p.contains("file_formats")));
+        assert!(check(&m, &hello("demo", "1.0.0", "", &V1_1, &[feature::DIAGRAMS])).iter().all(|p| !p.contains("file_formats")));
     }
 }

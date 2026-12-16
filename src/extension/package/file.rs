@@ -145,6 +145,8 @@ fn unpack(exp: &Expected, bytes: &[u8], ctx: &Context, dest: &Path) -> Result<Un
     shale_source_protocol::check_importers(&manifest.importers).map_err(|e| format!("manifest.toml: {e}"))?;
     // and the engines (EXT-220): an unknown output, a limit above its ceiling or an id twice is not installed
     shale_source_protocol::check_engines(&manifest.engines).map_err(|e| format!("manifest.toml: {e}"))?;
+    // and the file formats (EXT-340, EXT-342): a bad suffix, a suffix Shale owns, a limit above its ceiling or an id twice is not installed
+    shale_source_protocol::check_file_formats(&manifest.file_formats).map_err(|e| format!("manifest.toml: {e}"))?;
     let helper = dest.join(exp.target.helper_name(exp.id));
     match std::fs::symlink_metadata(&helper) {
         Ok(m) if m.is_file() => {}
