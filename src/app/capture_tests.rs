@@ -463,9 +463,9 @@ fn data_033_a_text_handed_in_is_held_while_only_the_differing_properties_are_ask
     assert_eq!(holds(&app).as_deref(), Some("handed-in-1509"));
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_a_capture_handed_in_from_outside_does_not_replace_a_dialog_that_holds_text_and_records_nothing() {
+fn data_036_a_capture_handed_in_from_outside_does_not_replace_a_dialog_that_holds_text_and_records_nothing() {
     let root = vault_with_three_captures("capture-handed-over-dialog");
     let mut app = app_on(&root);
     let mut held = Window::new("Todo".to_string(), Dest::NewNote { folder: PathBuf::new(), name: "Idea".to_string(), prefix: false }, "start".to_string(), 0, Back { pane: 0, tab: 0, note: None, cursor: None });
@@ -482,9 +482,9 @@ fn data_035_a_capture_handed_in_from_outside_does_not_replace_a_dialog_that_hold
     assert!(app.capture_start(template, Some("handed-in-1509".to_string())).is_ok(), "the same capture works when the dialog is gone");
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_a_capture_handed_in_does_not_take_over_the_box_of_the_palette_that_asks_with_typed_text() {
+fn data_036_a_capture_handed_in_does_not_take_over_the_box_of_the_palette_that_asks_with_typed_text() {
     let root = vault_with_three_captures("capture-handed-over-palette");
     let mut app = app_on(&root);
     let ctx = egui::Context::default();

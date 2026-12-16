@@ -294,7 +294,7 @@ fn typed_capture() -> Modal {
     Modal::Capture(Box::new(window))
 }
 
-// spec: KEY-038, DATA-035
+// spec: KEY-038, DATA-036
 #[test]
 fn key_038_f1_does_not_close_a_dialog_that_holds_text_and_opens_no_guide() {
     let mut w = W::new("f1-held");
@@ -314,7 +314,7 @@ fn key_038_f1_does_not_close_a_dialog_that_holds_text_and_opens_no_guide() {
     assert_eq!(w.vault_root(), vault);
 }
 
-// spec: KEY-038, DATA-035
+// spec: KEY-038, DATA-036
 #[test]
 fn key_038_f1_closes_a_capture_window_that_is_as_it_opened_and_opens_the_guide() {
     use crate::templates::capture::{Back, Dest, Window};

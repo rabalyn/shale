@@ -565,9 +565,9 @@ fn openers() -> Vec<(&'static str, Opener)> {
     ]
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_a_dialog_with_text_is_not_replaced_by_a_click_a_command_or_an_action_and_the_same_request_works_when_it_is_gone() {
+fn data_036_a_dialog_with_text_is_not_replaced_by_a_click_a_command_or_an_action_and_the_same_request_works_when_it_is_gone() {
     let ctx = egui::Context::default();
     for (name, open) in openers() {
         let mut w = with_capture("replaced");
@@ -587,9 +587,9 @@ fn data_035_a_dialog_with_text_is_not_replaced_by_a_click_a_command_or_an_action
     }
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_a_dialog_that_is_as_it_opened_is_replaced_as_before() {
+fn data_036_a_dialog_that_is_as_it_opened_is_replaced_as_before() {
     let ctx = egui::Context::default();
     for (name, open) in openers() {
         let mut w = with_capture("untouched-replaced");
@@ -600,9 +600,9 @@ fn data_035_a_dialog_that_is_as_it_opened_is_replaced_as_before() {
     }
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_dropped_files_are_refused_with_a_message_that_nothing_was_imported_and_an_import_dialog_that_is_open_takes_more() {
+fn data_036_dropped_files_are_refused_with_a_message_that_nothing_was_imported_and_an_import_dialog_that_is_open_takes_more() {
     let mut w = with_capture("import");
     let files = test_dir::TestDir::new("dialog-text-import-files");
     for name in ["one.md", "two.md"] {
@@ -628,9 +628,9 @@ fn data_035_dropped_files_are_refused_with_a_message_that_nothing_was_imported_a
     assert_eq!(told(&w.app, "so nothing was imported"), 1, "no new message: {:?}", w.app.toasts);
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_a_paste_that_asks_a_question_is_refused_with_a_message_that_nothing_was_pasted() {
+fn data_036_a_paste_that_asks_a_question_is_refused_with_a_message_that_nothing_was_pasted() {
     let mut w = with_capture("paste");
     w.app.actions.push(Action::AskLiftHeadings("## pasted".to_string()));
     w.app.actions.push(Action::AskOutsideFiles("file:///x".to_string()));
@@ -644,9 +644,9 @@ fn data_035_a_paste_that_asks_a_question_is_refused_with_a_message_that_nothing_
     assert!(matches!(&w.app.modal, Some(Modal::LiftPaste { text }) if text == "## pasted"));
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_the_end_of_modals_keeps_the_dialog_that_was_taken_out_when_another_one_was_shown_in_the_frame() {
+fn data_036_the_end_of_modals_keeps_the_dialog_that_was_taken_out_when_another_one_was_shown_in_the_frame() {
     let mut w = with_capture("put-back");
     let held = w.app.modal.take().unwrap();
     // something showed a dialog while the capture window was drawn
@@ -664,9 +664,26 @@ fn data_035_the_end_of_modals_keeps_the_dialog_that_was_taken_out_when_another_o
     assert_eq!(told(&w.app, BUSY), 1);
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_the_button_of_an_add_on_link_in_the_import_dialog_closes_it_and_opens_the_page() {
+fn data_036_a_palette_that_the_end_of_modals_drops_is_closed_and_opens_afresh_later() {
+    let ctx = egui::Context::default();
+    let mut w = with_capture("put-back-palette");
+    let held = w.app.modal.take().unwrap();
+    // the capture window is out for its frame, so the palette opens with a question
+    w.app.new_note_flow(&ctx);
+    assert!(w.app.palette.is_open() && matches!(w.app.modal, Some(Modal::Palette)));
+    // break: in `put_back_modal` (dialog_text.rs) take out the call of `palette.close`
+    w.app.put_back_modal(held, true);
+    assert!(capture_kept(&w.app) && !w.app.palette.is_open() && w.app.palette.flow.is_none(), "the box is shut with its dialog");
+    w.app.modal = None;
+    w.app.open_palette(&ctx);
+    assert!(w.app.palette.open.as_ref().is_some_and(|o| o.step.is_none()), "the list of commands, not the old question");
+}
+
+// spec: DATA-036
+#[test]
+fn data_036_the_button_of_an_add_on_link_in_the_import_dialog_closes_it_and_opens_the_page() {
     let mut w = W::new("import-link");
     w.app.open_import(vec![], vec![], None);
     let mut d = w.app.take_import_dialog().expect("the Import dialog is open");
@@ -678,9 +695,9 @@ fn data_035_the_button_of_an_add_on_link_in_the_import_dialog_closes_it_and_open
     assert_eq!(told(&w.app, BUSY), 0, "{:?}", w.app.toasts);
 }
 
-// spec: DATA-035
+// spec: DATA-036
 #[test]
-fn data_035_a_question_that_waits_for_a_free_window_waits_silently_while_a_dialog_holds_text() {
+fn data_036_a_question_that_waits_for_a_free_window_waits_silently_while_a_dialog_holds_text() {
     let mut w = with_capture("waits");
     let ask = Ask { request: Request { rel: PathBuf::from("Meeting.md"), abs: w.dir.join("Meeting.md"), local: None }, stage: Stage::Consent { details: false } };
     w.app.dms.asks.push(ask);

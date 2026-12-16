@@ -1,6 +1,6 @@
 //! Text typed in an open dialog (DATA-033, VAULT-036, VAULT-037, #1509): what a dialog holds that the person would lose when the vault is left or Shale ends.
 //!
-//! The gate (#1519, DATA-035): [`ShaleApp::open_modal`] is the one way to show a dialog, and it refuses while the open one holds something; `put_back_modal` is the end of `modals()`.
+//! The gate (#1519, DATA-036): [`ShaleApp::open_modal`] is the one way to show a dialog, and it refuses while the open one holds something; `put_back_modal` is the end of `modals()`.
 //!
 //! [`ShaleApp::open_dialog_text`] says, for the dialog that is open, which of three things it holds ([`DialogText`]). Leaving a vault ([`ShaleApp::leave_ready`], the
 //! vault that has loaded in `vault_load_tick`) is refused while a dialog holds `Text` or `Unwritten`; the end of the program puts the `Text` into the recovery folder
@@ -175,12 +175,6 @@ impl ShaleApp {
         self.tell_open_dialog(|dialog| tr_args("dialog-text-load", &[("dialog", dialog)]))
     }
 
-    /// Is a dialog open that holds text or input that is not written (#1519)? Things that come by themselves (a result in the background, a read that ended) wait
-    /// while it is, without a word, and are not asked again each frame.
-    pub(crate) fn dialog_in_the_way(&self) -> bool {
-        self.open_dialog_text().dialog().is_some()
-    }
-
     /// A request of the person (a click, a command, a file opened) for another dialog: refused with a message that names the open dialog when it holds something (#1519).
     /// True: refused, nothing was changed by the caller yet; a caller that changes state before it opens its dialog asks this first.
     pub(crate) fn refuse_for_dialog(&mut self) -> bool {
@@ -255,6 +249,11 @@ impl ShaleApp {
         let held = self.dialog_text_of(&modal);
         if let Some(dialog) = held.dialog() {
             let told = tr_args("dialog-text-busy", &[("dialog", dialog)]);
+            // the box of the palette lives outside `modal`: dropped here, it must not stay open unseen (the next one would show its old question)
+            if matches!(self.modal, Some(Modal::Palette)) {
+                let ctx = self.ctx.clone().unwrap_or_default();
+                self.palette.close(&ctx);
+            }
             self.modal = Some(modal);
             self.toast(told);
         }
