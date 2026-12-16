@@ -176,7 +176,7 @@ pub(super) fn parse_present(out: &[u8], asked: &[String]) -> Result<Vec<bool>, S
     Ok(there)
 }
 
-/// The old blobs of `blobs` (id, name) that are still in the repository and that the history does not hold: a blob that a commit of a branch, a tag or a remote-tracking branch
+/// The old blobs of `blobs` (id, name) that are still in the repository and that the history does not hold: a blob that a commit of a branch, a tag, a remote-tracking branch or a staged ref
 /// reaches is held rightly (a commit that was not rewritten may have the same bytes under another name). What a stash, an annotated tag or a pack that is kept holds is not.
 pub(super) fn still_there(repo: &Repo, blobs: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
     if blobs.is_empty() {

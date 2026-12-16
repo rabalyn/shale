@@ -2,14 +2,14 @@
 //!
 //! [`build`] makes the new blobs, trees and commits from what the search found; nothing points at them yet, and no ref is touched, so it needs no lock. [`move_refs`] moves
 //! refs in **one transaction** (`git update-ref --stdin -z`: all or none). The temporary refs `refs/shale/purge/<n>` keep the new objects while no branch holds them: they are
-//! outside `refs/heads`, `refs/tags` and `refs/remotes`, which is all that the search, the push and the fetch of Shale look at.
+//! outside `refs/heads`, `refs/tags`, `refs/remotes` and `refs/shale/staged` (`purge::REF_PREFIXES`), which is all that the search, the push and the fetch of Shale look at.
 
 use super::control::check_cancel;
 use super::{exec_ok, fix_key, os, text_of, Remain, Repo, Scan, Seen};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
-/// The folder of the temporary refs (below `refs/`, outside the branches, the tags and the remotes).
+/// The folder of the temporary refs (below `refs/`, outside the branches, the tags, the remotes and the staged refs).
 pub(super) const TEMP: &str = "refs/shale/purge";
 
 /// A history that was built for the refs as they stood: nothing reaches it yet.

@@ -504,9 +504,19 @@ fn text_of(o: &Out) -> String {
     o.text()
 }
 
-/// The commits that refs point at: `(ref, commit)` of the branches, the tags and the remote-tracking branches.
+/// The refs that hold commits the purge looks at, rewrites, puts back and forgets the reflogs of: the branches, the tags, the remote-tracking branches and the commits that keep a version
+/// that only git's staging area held (`refs/shale/staged/<time>`, #1528). **Never `refs/shale/` as a whole**: below it the purge keeps its own temporary refs (`refs/shale/purge/<n>`,
+/// `build::TEMP`). A staged ref is no remote-tracking branch: it is never pushed and never makes a history one that a remote has.
+pub(super) const REF_PREFIXES: [&str; 4] = ["refs/heads", "refs/tags", "refs/remotes", STAGED];
+
+/// The folder of the refs that keep a version that only the staging area held (#1528).
+pub(super) const STAGED: &str = "refs/shale/staged";
+
+/// The commits that refs point at: `(ref, commit)` of the refs in [`REF_PREFIXES`].
 fn commit_refs(repo: &Repo) -> Result<Vec<(String, String)>, String> {
-    let o = repo.ok(&os(&["for-each-ref", "--format=%(refname)%09%(objectname)%09%(objecttype)", "refs/heads", "refs/tags", "refs/remotes"]))?;
+    let mut args = os(&["for-each-ref", "--format=%(refname)%09%(objectname)%09%(objecttype)"]);
+    args.extend(REF_PREFIXES.iter().map(OsString::from));
+    let o = repo.ok(&args)?;
     let text = String::from_utf8_lossy(&o.stdout).into_owned();
     Ok(text
         .lines()
@@ -794,14 +804,16 @@ fn meta_of(repo: &Repo, sha: &str) -> Result<Meta, String> {
 /// Rewrite every ref so that no commit holds the text or the files of the deletions. Nothing is changed when no
 /// commit does. The refs are moved at the end; the old ones are returned for [`restore`].
 pub fn rewrite(repo: &Repo, reds: &[Redaction]) -> Result<Rewritten, String> {
-    rewrite_in(repo, reds, None)
+    rewrite_in(repo, reds, None, None)
 }
 
 /// [`rewrite`] with what the search knows of the deletions' notes given (`adopt` makes it before anything of the remote is merged) and the commits of the remote, which are
 /// never rewritten (the two histories would part again); None: this device's own queue.
-fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<(&search::Scope, &HashSet<String>)>) -> Result<Rewritten, String> {
+fn rewrite_in(repo: &Repo, reds: &[Redaction], adopt: Option<(&search::Scope, &HashSet<String>)>, only: Option<&str>) -> Result<Rewritten, String> {
     let t = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault));
-    let refs = commit_refs(repo)?;
+    let mut refs = commit_refs(repo)?;
+    // (`only`: the refs below this folder: what `adopt` cleans when no branch needs a change, the staged refs)
+    refs.retain(|(name, _)| only.is_none_or(|prefix| name.starts_with(prefix)));
     let own;
     let frozen = adopt.map(|a| a.1);
     let scope = match adopt.map(|a| a.0) {
@@ -838,7 +850,7 @@ pub fn restore(repo: &Repo, done: &Rewritten) -> Result<(), String> {
     Ok(())
 }
 
-/// Forget the old commits: the reflogs of the branches, the remote-tracking branches, the tags and `HEAD` expired, leftovers of operations
+/// Forget the old commits: the reflogs of the branches, the remote-tracking branches, the tags, the staged refs and `HEAD` expired, leftovers of operations
 /// removed, the repository collected. **Nothing else of the repository is touched** (#1383): the stashes live in the reflog
 /// of `refs/stash`, so `reflog expire --all` and a collection with the default reflog expiry would drop them; the reflogs of
 /// other refs stay as they are. A stash whose commits still hold the deleted text keeps those objects alive: see [`stashes_holding`].
@@ -848,12 +860,14 @@ pub fn collect(repo: &Repo, done: &Rewritten) -> Result<(), String> {
     gc(repo, "now")
 }
 
-/// The reflogs of the branches, the remote-tracking branches, the tags and `HEAD` (and of `names`, but never `refs/stash`) expired, and `ORIG_HEAD`, `FETCH_HEAD` and `MERGE_HEAD` removed:
+/// The reflogs of the branches, the remote-tracking branches, the tags, the staged refs and `HEAD` (and of `names`, but never `refs/stash`) expired, and `ORIG_HEAD`, `FETCH_HEAD` and `MERGE_HEAD` removed:
 /// what still names an old commit, short of the repository's own collection.
 pub(super) fn forget_old(repo: &Repo, names: &[String]) -> Result<(), String> {
-    // the refs that were rewritten, every branch, remote-tracking branch and tag (a fetch moved one of them past an old commit: its reflog
+    // the refs that were rewritten, every branch, remote-tracking branch, tag and staged ref (a fetch moved one of them past an old commit: its reflog
     // still names it) and `HEAD`; never `refs/stash`
-    let all = repo.ok(&os(&["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"]))?;
+    let mut list = os(&["for-each-ref", "--format=%(refname)"]);
+    list.extend(REF_PREFIXES.iter().map(OsString::from));
+    let all = repo.ok(&list)?;
     let mut names: Vec<String> = String::from_utf8_lossy(&all.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).chain(names.iter().filter(|n| *n != "refs/stash").cloned()).collect();
     names.push("HEAD".into());
     names.sort();
@@ -1441,7 +1455,11 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
         // nothing is committed on top of the remote's branch (that recorded every file of the others as deleted): the
         // device's own history is only scrubbed of the text, here, so the merge that follows cannot bring it back, and
         // the normal merge of the sync (conflict copies, no lost side) takes the rest in.
-        rewritten = rewrite_in(repo, &reds, Some((&scope, &frozen)))?;
+        rewritten = rewrite_in(repo, &reds, Some((&scope, &frozen)), None)?;
+    } else {
+        // no branch needs a change (this device's own history is part of the remote's), but a ref that keeps a staged version may hang on commits that hold the text: it is cleaned by the
+        // same local rewrite, and never moved to the remote's commits (#1528)
+        rewritten = rewrite_in(repo, &reds, Some((&scope, &frozen)), Some(STAGED))?;
     }
     // what the search of the remote's history left, and what the rewrite's search of this device's own left
     merge_remains(&mut adopted.remains, &theirs_remains);
@@ -1450,7 +1468,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     for e in &fresh {
         repo.ok(&os(&["config", "--add", APPLIED, &e.id]))?;
     }
-    if diverged {
+    if diverged || rewritten.commits > 0 {
         collect(repo, &rewritten)?;
     }
     adopted.stashes = stashes_holding(repo, &reds)?;

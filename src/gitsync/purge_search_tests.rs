@@ -655,3 +655,93 @@ fn chat_571_a_sync_that_takes_a_rewrite_in_with_remains_writes_the_report_and_th
     let saved = read_report(&store_dir(&d.b).unwrap()).expect("the report is on this device");
     assert!(saved.remains.iter().any(|r| r.note == "Other.md" && r.reason == Reason::OtherIdentity), "{saved:?}");
 }
+
+const SECOND: &str = "a second file of the person's\n";
+
+/// A commit that no branch holds, kept under `refs/shale/staged/1` as the sync keeps a version that only the staging area held (#1528): the tree of `base` with the note `note` and a second file.
+fn stage(lab: &Lab, base: &str, note: &str) -> String {
+    let back = lab.env.git(&lab.vault, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    lab.env.git(&lab.vault, &["checkout", "-q", "--detach", base]);
+    lab.put(&now_name(), note);
+    lab.put(b"Second.md", SECOND);
+    lab.commit("staged");
+    let sha = lab.env.git(&lab.vault, &["rev-parse", "HEAD"]);
+    lab.env.git(&lab.vault, &["update-ref", "refs/shale/staged/1", &sha]);
+    lab.env.git(&lab.vault, &["checkout", "-q", &back]);
+    sha
+}
+
+/// The staged ref is there, has been moved from `old`, holds no text of the deletion, and its second file is the same.
+fn staged_is_clean(lab: &Lab, old: &str) {
+    let now = lab.env.git(&lab.vault, &["rev-parse", "--verify", "refs/shale/staged/1"]);
+    assert_ne!(now, old, "the staged commit was rewritten");
+    assert!(!lab.all().contains(SECRET), "no object holds the text, the old commits the staged ref hung on included");
+    let second = lab.blob_at("refs/shale/staged/1", b"Second.md").expect("the second file is in the staged commit");
+    assert_eq!(lab.content(&second), SECOND, "the second file is the same");
+}
+
+// spec: CHAT-446, #1528
+#[test]
+fn chat_446_a_ref_that_keeps_a_staged_version_is_rewritten_like_a_branch_and_put_back_with_it() {
+    // the break: leave `STAGED` out of `purge::REF_PREFIXES` (the ref is not looked at: its commit keeps the text, and the old commits stay reachable through it)
+    let lab = Lab::new("ps-staged-run");
+    let now = now_name();
+    lab.put(&now, head());
+    lab.commit("one");
+    let base = lab.env.git(&lab.vault, &["rev-parse", "HEAD"]);
+    let staged = stage(&lab, &base, &secret_note());
+    assert!(lab.all().contains(SECRET));
+    let out = lab.run(&[red(&now)]);
+    assert!(matches!(out, Outcome::Purged { pushed: false, .. }), "a staged ref never makes a history one that a remote has: {out:?}");
+    staged_is_clean(&lab, &staged);
+    // the ref goes back like a branch (what a cut-off or failed synced rewrite does): the refs of the rewrite are put back, the staged one too
+    let lab = Lab::new("ps-staged-restore");
+    lab.put(&now, head());
+    lab.commit("one");
+    let base = lab.env.git(&lab.vault, &["rev-parse", "HEAD"]);
+    let staged = stage(&lab, &base, &secret_note());
+    let done = rewrite(&lab.repo, &[red(&now)]).unwrap();
+    assert_ne!(lab.env.git(&lab.vault, &["rev-parse", "refs/shale/staged/1"]), staged);
+    restore(&lab.repo, &done).unwrap();
+    assert_eq!(lab.env.git(&lab.vault, &["rev-parse", "refs/shale/staged/1"]), staged, "the staged ref is back at its old commit");
+}
+
+// spec: CHAT-449, CHAT-446, #1528
+#[test]
+fn chat_449_a_device_that_takes_a_rewrite_in_cleans_its_staged_ref_by_the_local_rewrite_whether_or_not_a_branch_needs_a_change() {
+    // the break: leave `STAGED` out of `purge::REF_PREFIXES`, or leave the `else` branch of `adopt` out (no branch changes, so the staged ref keeps the old commits)
+    let now = now_name();
+    // (1) no branch needs a change: this device's history is a part of the remote's
+    let lab = Lab::new("ps-staged-adopt-plain");
+    lab.put(&now, head());
+    lab.commit("one");
+    let base = lab.env.git(&lab.vault, &["rev-parse", "HEAD"]);
+    let staged = stage(&lab, &base, &secret_note());
+    let back = lab.env.git(&lab.vault, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    lab.env.git(&lab.vault, &["checkout", "-q", "-b", "theirs", &base]);
+    let theirs = marker_on_top(&lab, &[red(&now)]);
+    lab.env.git(&lab.vault, &["checkout", "-q", &back]);
+    let (took, _) = taken_in(&lab, None, &theirs);
+    assert!(took);
+    staged_is_clean(&lab, &staged);
+    // (2) the device has commits of its own that the rewrite did not know: its history is rewritten, and the staged ref with it, never moved to the remote's commits
+    let lab = Lab::new("ps-staged-adopt-diverged");
+    lab.put(&now, head());
+    lab.commit("one");
+    let first = lab.env.git(&lab.vault, &["rev-parse", "HEAD"]);
+    lab.put(&now, &secret_note());
+    lab.commit("two");
+    let own = lab.env.git(&lab.vault, &["rev-parse", "HEAD"]);
+    let staged = stage(&lab, &own, &secret_note());
+    let back = lab.env.git(&lab.vault, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let tree = lab.env.git(&lab.vault, &["rev-parse", &format!("{first}^{{tree}}")]);
+    let rewritten = lab.env.git(&lab.vault, &["-c", "user.name=t", "-c", "user.email=t@x", "commit-tree", &tree, "-m", "rewritten"]);
+    lab.env.git(&lab.vault, &["checkout", "-q", "-b", "theirs", &rewritten]);
+    let theirs = marker_on_top(&lab, &[red(&now)]);
+    lab.env.git(&lab.vault, &["checkout", "-q", &back]);
+    let (took, _) = taken_in(&lab, None, &theirs);
+    assert!(took);
+    staged_is_clean(&lab, &staged);
+    let parents = lab.env.git(&lab.vault, &["rev-list", "--parents", "-n", "1", "refs/shale/staged/1"]);
+    assert!(!parents.contains(&theirs) && !parents.contains(&rewritten), "the staged commit is not moved onto the commits of the remote: {parents}");
+}
