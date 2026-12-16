@@ -458,6 +458,30 @@ fn chat_565_a_message_the_source_still_holds_when_the_connection_ends_is_release
     assert_eq!(texts, ["x"], "in doubt, the entry stays: only the one the next connection confirmed leaves");
 }
 
+// spec: CHAT-565, EXT-308, #1532
+#[test]
+fn chat_565_a_late_confirmation_while_the_connection_is_over_leaves_the_held_message_in_the_file_until_its_own() {
+    let dir = TestDir::new("chat-565-over-late");
+    let (mut st, probe) = start(&dir);
+    probe.push(ChatUpdate::ConnectionOver { held_messages: 0, held_files: 0 });
+    st.poll();
+    // `x` is given to the source, which holds it for the next connection; the process that died tells a late `Queued`, which the source delivers as `Earlier`
+    send(&mut st, "!a", "x");
+    st.clock = 100.0;
+    st.tick_hold();
+    probe.push(ChatUpdate::Earlier(Box::new(ChatUpdate::Queued { room: "!a".into() })));
+    st.poll();
+    // (let `ChatState::outcome` count an `Earlier` notice: `x` leaves the file and the count falls, though no connection has it)
+    assert_eq!(st.in_flight(), 1);
+    st.answer_quit(QuitAnswer::SendNow);
+    assert!(kept(&dir).unwrap().iter().any(|e| e.text == "x"), "still in the file");
+    probe.push(ChatUpdate::Queued { room: "!a".into() });
+    st.poll();
+    st.finish_undelivered();
+    assert_eq!(st.in_flight(), 0);
+    assert!(kept(&dir).unwrap().is_empty(), "the new connection's own confirmation released it");
+}
+
 // spec: CHAT-565
 #[test]
 fn chat_565_the_writer_keeps_the_newest_messages_that_the_reader_accepts() {

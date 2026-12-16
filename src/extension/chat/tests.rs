@@ -459,6 +459,18 @@ fn ext_308_an_upload_that_the_add_on_died_on_is_refused_as_an_earlier_one_and_it
 
 // spec: EXT-308, CHAT-565, #1532
 #[test]
+fn ext_308_a_notice_with_the_number_of_a_connection_that_is_over_is_earlier() {
+    // To fail: drop the `live &&` of the `Some` arm of `ChatInbox::is_late`.
+    let rig = Rig::new("over-number");
+    let mut source = opened(&rig, "m1");
+    rig.inbox.over("m1");
+    push_outcome(&rig, "m1", ChatNotice::Queued { room: "!r:x".into() }, Some(source.connection()));
+    let got = collect(&rig, &mut source, "the notice", |u| u.contains(&earlier_queued()));
+    assert!(!got.contains(&queued()), "{got:?}");
+}
+
+// spec: EXT-308, CHAT-565, #1532
+#[test]
 fn ext_308_a_late_notice_with_no_number_is_not_the_own_of_a_new_source_that_is_not_open_yet() {
     // To fail: drop the `== Some(&current)` of the `None` rule in `ChatInbox::is_late`. (The first poll of the new source may already open it, which makes a second
     // connection; then the notice is late anyway, so this cannot fail by itself, it only misses the bug.)

@@ -112,16 +112,17 @@ impl ChatInbox {
     }
 
     /// Is the outcome notice of `account` with this number (none: the add-on returned none) not of the connection `current` (0: none opened yet)? The one rule (#1532):
-    /// another number, and one that was never given out, is late; no number is late as soon as the account had more than one connection in this run, or its one is over (an add-on that
-    /// does not return the number: in doubt), and with a single connection that is still live and is `current` (so never for 0) it is the connection's own, as it was before the number. Decided by the
-    /// orchestrator, owner to confirm (#1532). The count is the inbox's, by account id, and is never set back in a run.
+    /// a notice is the connection's own only when the account's **live** connection is `current` and the notice carries that number, or carries none and the account had
+    /// exactly one connection in this run (an add-on that does not return the number: in doubt otherwise, as it was before the number for one connection). Everything else is
+    /// late: another or an unknown number, any notice after the connection is over (the source keeps its number until its next open, but a notice of the process that just
+    /// died is not a confirmation of what the source only holds), and any notice for `current` 0. Decided by the orchestrator, owner to confirm (#1532). The count is the
+    /// inbox's, by account id, and is never set back in a run.
     pub fn is_late(&self, account: &str, notice: Option<u64>, current: u64) -> bool {
+        let queues = lock(&self.queues);
+        let live = queues.live.get(account) == Some(&current);
         match notice {
-            Some(number) => number != current,
-            None => {
-                let queues = lock(&self.queues);
-                !(queues.connections.get(account) == Some(&1) && queues.live.get(account) == Some(&current))
-            }
+            Some(number) => !(live && number == current),
+            None => !(live && queues.connections.get(account) == Some(&1)),
         }
     }
 
@@ -191,6 +192,8 @@ mod tests {
         assert!(!inbox.is_late("a", Some(first), first));
         inbox.over("a");
         assert!(inbox.is_late("a", None, first), "the only connection is over: in doubt");
+        // to fail: drop the `live &&` of the `Some` arm of `is_late` (a notice of the process that just died is taken for the own of the source that still has its number)
+        assert!(inbox.is_late("a", Some(first), first), "a connection that is over confirms nothing, though the source still has its number");
         let second = inbox.connect("a");
         let other = inbox.connect("b");
         assert!(first != second && second != other && [first, second, other].iter().all(|n| *n != 0));
