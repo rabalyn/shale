@@ -47,7 +47,7 @@ decide for itself with a property, which wins over every rule: `publish: true` o
 
 A private note (mail, event, post, chat, contact, ticket, or a note in the people folder) is published only by its own
 `publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
-it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning.
+it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning. The push to an XWiki asks the same rule (see below).
 
 A note that Shale cannot read (damaged text) is not published. The result says so in one line, naming the notes that the
 rules would have chosen; what such a note says about itself (`publish: false`) cannot be known.
@@ -400,6 +400,14 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   that went is deleted like any picture; a changed one keeps its name and is replaced. **Dry run** lists what would be deleted and the
   push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
   Only files listed in `.shale/sinks/xwiki/push.json` can be cleaned up, so attachments left by an older Shale stay.
+- **A file that a private note links is not sent, and one sent earlier is kept** (the same rule as for the website, see above): if a note that goes to the XWiki shows a picture or file that a private note (a mail, a ticket, a
+  contact…) that does not go to the XWiki links too, the file is not attached and the page is written without it; the
+  result says `Note.md: z_media/plan.pdf is not sent: a private note links it`, once for each note and file, and never names the
+  private note. The private note goes with its files when it goes to the XWiki itself (its kind is ticked and it lies in a home
+  folder). A file that was sent earlier **stays in the XWiki** and is not deleted: the result lists it as "not deleted" and says that
+  the note still shows it but a private note links it too, that the XWiki still has the version sent earlier, and that you can delete
+  it there if nobody should see it there, or publish the private note too. Shale does not delete it for you. A sink that is set to send
+  the whole vault sends every file as before.
   Before a delete Shale asks the XWiki's search which other pages show the file and keeps a file that one of them shows. The search
   index is filled a moment after a page is saved, and it lists only pages you may see, so a link that somebody made seconds ago, or on a page
   you cannot read, is not seen (the recycle bin below is the safety). If the XWiki has no search at all, the
