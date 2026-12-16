@@ -896,11 +896,22 @@ EOF
     elsewhere="$root/.forgejo/scripts/env-tests-elsewhere.txt"
     [ -f "$elsewhere" ] || elsewhere=/dev/null
     rc=0
-    out=$(git -C "$root" ls-files -- 'src/*.rs' 'crates/*.rs' 'tests/*.rs' | (cd "$root" && awk -v suites="$all_suites tex_install tex_import" -v exc="$elsewhere" '
+    list=$(mktemp)
+    trap 'rm -f "$list" "$list.err"' EXIT
+    if ! git -C "$root" ls-files -- 'src/*.rs' 'crates/*.rs' 'tests/*.rs' > "$list" 2> "$list.err"; then
+      echo "check-covered failed (DEV-173): git could not list the tracked files of $root: $(cat "$list.err")" >&2
+      echo "Run it in a git checkout that this user may read (CI: check the owner of the folder, git config safe.directory, and that .git was not left out of the archive)." >&2
+      exit 1
+    fi
+    if [ ! -s "$list" ]; then
+      echo "check-covered failed (DEV-173): git lists no tracked .rs file below src/, crates/ or tests/ of $root, so nothing was checked: run it in the root of the checkout." >&2
+      exit 1
+    fi
+    out=$( (cd "$root" && awk -v suites="$all_suites tex_install tex_import" -v exc="$elsewhere" '
       function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
       function bad(m) { print m; nbad++ }
       BEGIN {
-        ns = split(suites, S, " ")
+        ns = split(suites, S, " "); nt = 0
         # the default members of the root Cargo.toml (the list may stand on several lines)
         while ((getline line < "Cargo.toml") > 0) {
           if (line ~ /^default-members/) inb = 1
@@ -924,6 +935,8 @@ EOF
       }
       {
         f = $0; pend = 0; ln = 0
+        if ((getline junk < f) < 0) { bad(f ": tracked by git but cannot be read: restore the file (git checkout -- " f ") or fix its permissions, then run again"); next }
+        close(f)
         while ((getline l < f) > 0) {
           ln++
           sub(/^[ \t]+/, "", l)
@@ -965,9 +978,10 @@ EOF
       }
       END {
         for (k = 1; k <= ne; k++) if (!hit[k]) bad(".forgejo/scripts/env-tests-elsewhere.txt line " el[k] ": " ef[k] "::" en[k] (ep[k] ? "*" : "") " matches no ignored test any more: remove the line, or fix the file or the name")
+        if (nt == 0) bad("no #[ignore]d test was found in any tracked file, but this repository has some: the check read nothing useful, run it in the root of a complete checkout")
         print "checked " nt " ignored tests"
         exit (nbad > 0)
-      }')) || rc=$?
+      }' < "$list")) || rc=$?
     printf '%s\n' "$out" | tail -n 1 >&2
     if [ "$rc" != 0 ]; then
       echo "check-covered failed (DEV-173):" >&2

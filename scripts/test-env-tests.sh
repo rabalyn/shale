@@ -1141,6 +1141,21 @@ cc_run
 cc_check "check-covered: a suite name in the module path of the file or in an integration test's fn name matches" 1 "tests/some.rs:5: the ignored test mail_x (mail_x) is run by no suite"
 if ! printf '%s\n' "$OUT" | grep -Fq "addon_zammad"; then echo "ok - dev_173: check-covered: addon_zammad/env_tests/cases.rs matches zammad::env_tests by its path"; else echo "not ok - dev_173: check-covered: a path match was missed: $OUT"; FAILED=1; fi
 
+# a guard that reads nothing must fail, never pass (DEV-173): no git repository, no ignored test, a tracked file missing on disk
+cc_tree nogit
+OUT=$(sh "$SCRIPT" check-covered "$CC" 2>&1); CODE=$?
+cc_check "check-covered: a folder that is no git repository fails and says what could not be read" 1 "git could not list the tracked files"
+cc_tree noignored
+rm -f "$CC/crates/ok/src/lib.rs" "$CC/src/mail/env_tests.rs"
+printf 'fn plain() {}\n' > "$CC/src/plain.rs"
+cc_run
+cc_check "check-covered: a git tree with no ignored test fails (0 found)" 1 "no #[ignore]d test was found"
+cc_tree missing
+git -C "$CC" init -q 2>/dev/null; git -C "$CC" add -A
+rm -f "$CC/src/mail/env_tests.rs"
+OUT=$(sh "$SCRIPT" check-covered "$CC" 2>&1); CODE=$?
+cc_check "check-covered: a tracked file that is missing on disk fails and names it" 1 "src/mail/env_tests.rs: tracked by git but cannot be read"
+
 # the real tree: every ignored test of this checkout is run by a suite or listed in env-tests-elsewhere.txt
 OUT=$(cd "$(dirname "$SCRIPT")/../.." && sh "$SCRIPT" check-covered 2>&1)
 CODE=$?
