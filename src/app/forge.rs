@@ -129,9 +129,10 @@ impl ShaleApp {
         let on = self.addons_app.index(ADDON).is_some() && !entries.is_empty();
         sync_state(on, entries);
         let setting = |key: &str| self.cfg.addons.get(ADDON).and_then(|v| v.get(key)).and_then(|v| v.as_str()).map(str::to_string);
-        sync_sources(&Wanted { on, prefix: declared, chosen: setting("link_prefix"), label: setting("link_label").unwrap_or_default() });
+        let chosen = setting("link_prefix");
+        sync_sources(&Wanted { on, prefix: declared, chosen: chosen.clone(), label: setting("link_label").unwrap_or_default() });
         self.tell_link_clash();
-        self.tell_link_prefix(setting("link_prefix").as_deref());
+        self.tell_link_prefix(chosen.as_deref());
         if on {
             let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
             let now = crate::scheduler::now();
