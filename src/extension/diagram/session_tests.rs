@@ -433,3 +433,22 @@ fn ext_345_a_picture_is_read_from_the_output_folder_only_on_request_by_a_plain_n
     poll_until("closed", || !out.exists());
     assert!(!closed.is_empty());
 }
+
+// spec: EXT-359
+#[test]
+fn ext_359_the_service_of_this_system_makes_its_helpers_with_the_launchers_of_the_engines_and_a_helper_that_cannot_start_is_an_error_that_leaves_nothing() {
+    let dir = TestDir::new("diagram-session-system");
+    let diagrams = Diagrams::system(&dir.join("data"), Arc::new(|| {}));
+    // the helper program of the format does not exist: the launcher cannot start it, on every system
+    let formats = Formats::from_formats(vec![format(&[])]);
+    let path = dir.join("a.boxes");
+    crate::fsutil::write_atomic(&path, b"x").unwrap();
+    let found = formats.format_for(&path).unwrap();
+    match wait("open", diagrams.open(found, Source::Path(path.clone())).reply) {
+        Err(DiagramError::Start(why)) => assert!(!why.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    let runs = dir.join("data").join("shale").join("diagrams");
+    poll_until("no folder of a run is left", || std::fs::read_dir(&runs).map(|mut d| d.next().is_none()).unwrap_or(true));
+    assert_eq!(std::fs::read(&path).unwrap(), b"x");
+}
