@@ -685,10 +685,12 @@ fn underline_sub_and_superscript_are_written_as_commands_around_bold_and_italic(
 #[test]
 fn a_footnote_reference_is_the_definitions_text_and_the_definition_is_not_written_where_it_stands() {
     let b = body_of(&doc(NEW_FORMATS, "pub")).to_string();
-    assert!(b.contains("\\footnote{The \\textit{note} with \\(x^2\\) goes on with [\\textasciicircum{}2] here.}"), "the definition with its continuation, nested reference as text: {b}");
+    // the footnote in the footnote is written into the outer one in parentheses (EDIT-318)
+    assert!(b.contains("\\footnote{The \\textit{note} with \\(x^2\\) goes on with (Second.) here.}"), "the definition with its continuation, the nested one in parentheses: {b}");
     assert!(b.contains("[\\textasciicircum{}nope]"), "a reference without a definition stays text: {b}");
     assert_eq!(b.matches("\\footnote{").count(), 1, "{b}");
-    assert!(!b.contains("Second") && !b.contains("]:") && !b.contains("\\textsuperscript{1}"), "the definitions and the mark text are not written: {b}");
+    assert_eq!(b.matches("Second").count(), 1, "the second definition is written once, in the first: {b}");
+    assert!(!b.contains("]:") && !b.contains("\\textsuperscript{1}"), "the definitions and the mark text are not written: {b}");
     assert!(b.contains("After."), "{b}");
 }
 
@@ -1468,4 +1470,32 @@ fn edit_177_an_align_environment_is_written_as_aligned_with_its_tag_and_no_nonum
     assert!(b.contains("\\begin{aligned}") && b.contains("\\end{aligned}"), "{b}");
     assert!(!b.contains("align*") && !b.contains("gather") && !b.contains("\\nonumber") && !b.contains("\\tag"), "{b}");
     assert!(b.contains("\\qquad\\text{(1)}"), "{b}");
+}
+
+// spec: EDIT-318
+#[test]
+fn edit_318_a_footnote_inside_a_footnote_is_in_parentheses_once_and_a_circle_is_taken_out() {
+    let b = body_of(&doc("a[^1] b[^2]\n\n[^1]: x[^2] end\n\n[^2]: inner words[^1]\n", "pub")).to_string();
+    assert!(b.contains("\\footnote{x (inner words) end}"), "{b}");
+    assert!(b.contains("\\footnote{inner words (x end)}"), "{b}");
+    assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
+}
+
+// spec: EDIT-320
+#[test]
+fn edit_320_a_footnote_of_an_embedded_note_has_its_own_text_in_latex_also_with_the_same_label() {
+    let host = "host[^1]\n\n![[E]]\n\n[^1]: words of the host\n";
+    let tex = doc_with(host, "pub", &ExportOptions::for_note(), &[("author", "Ada")], &[("E.md", &b"embedded[^1]\n\n[^1]: words of E\n"[..])]).unwrap_or_else(|e| panic!("{e}")).tex;
+    let b = body_of(&tex);
+    assert!(b.contains("host\\footnote{words of the host}") && b.contains("embedded\\footnote{words of E}"), "{b}");
+    assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
+}
+
+// spec: EDIT-319
+#[test]
+fn edit_319_the_latex_export_names_a_definition_that_nothing_uses_and_the_built_in_pdf_does_not() {
+    let text = "a[^1]\n\n[^1]: used\n\n[^9]: SECRETWORDS\n";
+    let out = doc_with(text, "pub", &ExportOptions::for_note(), &[("author", "Ada")], &[]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.warnings.contains(&"“Plan.md”: footnote “9” (line 5) is not used and is left out".to_string()), "{:?}", out.warnings);
+    assert!(!out.tex.contains("SECRETWORDS") && out.warnings.iter().all(|w| !w.contains("SECRETWORDS")), "{}", out.tex);
 }

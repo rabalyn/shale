@@ -42,6 +42,7 @@ pub fn expand_with<'a>(vault: &Vault, rel: &Path, text: &'a str, prep: Prep) -> 
     let name = crate::vault::rel_to_string(rel);
     // the comments of the note as it is stored: a comment that holds another `<!--` or is never closed is said in the export's warnings (#1461)
     super::export_prep::check_comments(text, &name);
+    super::export_prep::check_footnotes(text, &name);
     // **first of all** the check line and the person's versions of the host note go (OWN-020): nothing below reads a picture address, an embed or a heading of a block
     let own = super::export_prep::private_out(text, &name);
     let alone = comments_out(&own, prep);
@@ -74,12 +75,17 @@ pub(crate) fn comments_out<'t>(text: &'t str, prep: Prep) -> Cow<'t, str> {
     }
 }
 
-/// `text` with every picture and PDF embed whose file is still a Git LFS pointer written as a line of words ("“x.png” is not
+/// Whether `s` may hold an embed: `![` of a wiki or Markdown embed, or the `<img` of an HTML tag (DOCX-027, in any case).
+fn has_embed_start(s: &str) -> bool {
+    s.contains("![") || s.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"<img"))
+}
+
+/// `text` with every picture and PDF embed (also an `<img>` tag of the vault, DOCX-027) whose file is still a Git LFS pointer written as a line of words ("“x.png” is not
 /// downloaded (4 MB): download it in Shale first; it is left out"), and those words once each as the warnings (SYNC-099). For
 /// the exports whose program reads the files itself (pandoc): it would make a picture of the pointer's text, or fail on it.
 pub fn leave_out_pointers<'a>(vault: &Vault, rel: &Path, text: &'a str) -> (Cow<'a, str>, Vec<String>) {
     let mut warnings: Vec<String> = Vec::new();
-    if !text.contains("![") {
+    if !has_embed_start(text) {
         return (Cow::Borrowed(text), warnings);
     }
     let fenced = super::fenced_code_lines(text);
@@ -88,7 +94,7 @@ pub fn leave_out_pointers<'a>(vault: &Vault, rel: &Path, text: &'a str) -> (Cow<
         .split('\n')
         .enumerate()
         .map(|(n, line)| {
-            if fenced.get(n).copied().unwrap_or(false) || !line.contains("![") {
+            if fenced.get(n).copied().unwrap_or(false) || !has_embed_start(line) {
                 return line.to_string();
             }
             let mut out = line.to_string();
@@ -121,7 +127,9 @@ fn expand_embeds<'a>(vault: &Vault, rel: &Path, text: &'a str, prep: Prep) -> Co
     }
     let mut open = vec![rel.to_path_buf()];
     // a carousel is written out first, so a slide that is a note is an embed on a line of its own (PDF-047)
-    let out = expand_in(vault, &crate::carousel::flatten(text), &mut open, prep);
+    // (the number of the embed that is written next: the labels of the footnotes of each embedded note are its own, EDIT-320)
+    let mut count = 0;
+    let out = expand_in(vault, &crate::carousel::flatten(text), &mut open, &mut count, prep);
     if out == text {
         Cow::Borrowed(text)
     } else {
@@ -130,7 +138,7 @@ fn expand_embeds<'a>(vault: &Vault, rel: &Path, text: &'a str, prep: Prep) -> Co
 }
 
 /// `text` as the note at the end of `open` (the notes being written out, the host first) holds it.
-fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>, prep: Prep) -> String {
+fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>, count: &mut usize, prep: Prep) -> String {
     let fenced = super::fenced_code_lines(text);
     let lines = lines_with_offsets(text);
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -138,7 +146,7 @@ fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>, prep: Prep) -> 
         let trimmed = line.trim();
         let links = if fenced.get(n).copied().unwrap_or(false) || !trimmed.starts_with("![") { Vec::new() } else { find_links(line) };
         match links.as_slice() {
-            [l] if l.embed && trimmed.len() == l.range.len() => match written(vault, l, open, prep) {
+            [l] if l.embed && trimmed.len() == l.range.len() => match written(vault, l, open, count, prep) {
                 // blank lines around it: it is a block of its own, as the reading view draws it
                 Some(inner) => out.push(format!("\n{inner}\n")),
                 None => out.push(line.to_string()),
@@ -150,7 +158,7 @@ fn expand_in(vault: &Vault, text: &str, open: &mut Vec<PathBuf>, prep: Prep) -> 
 }
 
 /// The text the embed `l` is written as; none when it is no note (a picture, a sound, a PDF, a drawing: it stays).
-fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>, prep: Prep) -> Option<String> {
+fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>, count: &mut usize, prep: Prep) -> Option<String> {
     let host = open.last()?.clone();
     // a text file: a fenced code block (PDF-046)
     if let Some(code) = crate::text_view::export::written(vault, &host, l) {
@@ -177,6 +185,7 @@ fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>, prep: Pr
     }
     if let Some(n) = vault.notes.get(&rel) {
         super::export_prep::check_comments(&n.text, &crate::vault::rel_to_string(&rel));
+        super::export_prep::check_footnotes(&n.text, &crate::vault::rel_to_string(&rel));
     }
     // the embedded note without its versions of the person's, before a heading or a block is cut out of it (OWN-020)
     let text = super::export_prep::note_text(vault, &rel);
@@ -186,8 +195,11 @@ fn written(vault: &Vault, l: &super::LinkSpan, open: &mut Vec<PathBuf>, prep: Pr
         let what = if part.is_some_and(|p| p.trim_start().starts_with('^')) { "block" } else { "heading" };
         return Some(format!("*No {what} “{}” in “{}”*", part.unwrap_or_default().trim(), l.target.trim()));
     };
+    // its footnotes are its own: their labels are renamed, and a section brings the definitions it uses (EDIT-320)
+    *count += 1;
+    let shown = super::footnote_embed::for_embed(&text, &shown, part.is_some_and(|p| !p.trim().is_empty()), *count);
     open.push(rel);
-    let inner = expand_in(vault, &crate::carousel::flatten(&shown), open, prep);
+    let inner = expand_in(vault, &crate::carousel::flatten(&shown), open, count, prep);
     open.pop();
     Some(inner)
 }

@@ -162,10 +162,15 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         let embedded = markdown::export_embeds::expand(vault, rel, raw_of(rel));
         // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
         let web = crate::web_images::for_export(&embedded, web_images || settings.publish.web_images, None);
+        // (the lines of the note are those of its text when no note was written into it and none was taken out, so a warning can name a line, SITE-103)
+        let own_lines = web.text.matches('\n').count() == raw_of(rel).matches('\n').count();
         st.warnings.extend(web.warnings.into_iter().map(|w| format!("{}: {w}", rel_to_string(rel))));
         let embedded = web.text;
         let prepared = markdown::export_prep::prepare_with_block_marks(&embedded, &|id| format!("<a id=\"{}\"></a>", anchor::block_id(id)));
         st.warnings.extend(markdown::export_prep::notices(&rel_to_string(rel)));
+        // the definitions that no mark uses, and those that only a mark inside an HTML block uses (EDIT-319)
+        st.warnings.extend(markdown::export_prep::take_footnote_notices());
+        st.warnings.extend(super::footnote_notes::lost_in_html(raw_of(rel), &rel_to_string(rel)));
         let text = &*prepared;
         let place = &layout.notes[rel];
         let lastmod = crate::note_props::modified(text, secs(vault.file(rel).and_then(|f| f.modified))).map(crate::note_props::format_timestamp);
@@ -183,6 +188,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
             super::thesis::apply(view, text)
         });
         st.lang = crate::thesis::Lang::property(text).unwrap_or_default();
+        st.source = (own_lines && marked.is_none() && !is_board).then(|| (markdown::front_matter_lines(text), raw_of(rel).to_string()));
         let converted = body::convert(&env, &mut st, rel, if is_board { &intro } else { body_of(marked.as_deref().unwrap_or(text)) });
         if is_board {
             let (snap, warnings) = boards::snapshot(&env, rel);

@@ -109,3 +109,34 @@ fn edit_316_the_comments_of_each_note_are_read_in_its_own_text_before_notes_are_
     assert_eq!(met.len(), 1, "{said:?}");
     assert!(met[0].starts_with("“Meet.md”") && !met[0].contains("tail") && !met[0].contains("line"), "{met:?}");
 }
+
+// spec: EDIT-320
+#[test]
+fn edit_320_the_footnotes_of_an_embedded_note_never_take_the_text_of_the_hosts_with_the_same_label() {
+    let host = "host[^1]\n\n![[E]]\n\n![[E]]\n\n[^1]: words of the host\n";
+    let notes = [("E.md", "embedded[^1] and [^lost]\n\n[^1]: words of E\n"), ("Host.md", host)];
+    let (v, _d) = vault("embeds-320", &notes);
+    let out = expand(&v, Path::new("Host.md"), host);
+    assert!(out.contains("host[^1]") && out.contains("\n[^1]: words of the host"), "{out}");
+    // each embed has labels of its own, also the second one of the same note
+    assert!(out.contains("embedded[^shale-embed-1-1] and [lost]") && out.contains("\n[^shale-embed-1-1]: words of E"), "{out}");
+    assert!(out.contains("embedded[^shale-embed-2-1]") && out.contains("\n[^shale-embed-2-1]: words of E"), "{out}");
+    assert_eq!(out.matches("]: words of E").count(), 2, "{out}");
+    assert_eq!(out.matches('\n').count(), host.replace("![[E]]", "embedded[^1] and [^lost]\n\n[^1]: words of E").matches('\n').count() + 4, "the lines of the host stay: {out}");
+}
+
+// spec: EDIT-320
+#[test]
+fn edit_320_a_section_or_a_block_takes_its_definitions_along_and_nested_embeds_keep_their_own_labels() {
+    let e2 = "# Top\nintro[^k] ^i1\n\n## Part A\nalpha[^a] text\n\n## Part B\nbeta[^b]\n\n[^a]: words a [^c]\n\n[^b]: words b\n\n[^c]: words c\n\n[^k]: words k\n";
+    let notes = [("E2.md", e2), ("A.md", "a[^1]\n\n![[B]]\n\n[^1]: A words\n"), ("B.md", "b[^1]\n\n[^1]: B words\n")];
+    let (v, _d) = vault("embeds-320-section", &notes);
+    let out = expand(&v, Path::new("Host.md"), "![[E2#Part A]]\n\n![[E2#^i1]]\n\n![[A]]\n");
+    assert!(out.contains("alpha[^shale-embed-1-a] text\n\n[^shale-embed-1-a]: words a [^shale-embed-1-c]\n\n[^shale-embed-1-c]: words c"), "{out}");
+    assert!(!out.contains("words b"), "{out}");
+    assert!(out.contains("[^shale-embed-2-k]") && out.contains("[^shale-embed-2-k]: words k"), "a block brings its definition: {out}");
+    // nested: the note A has the number 3 and B inside it the number 4, and B's labels are not renamed again
+    assert!(out.contains("a[^shale-embed-3-1]") && out.contains("[^shale-embed-3-1]: A words"), "{out}");
+    assert!(out.contains("b[^shale-embed-4-1]") && out.contains("[^shale-embed-4-1]: B words"), "{out}");
+    assert!(!out.contains("shale-embed-3-shale-embed") && !out.contains("embed-4-shale"), "{out}");
+}
