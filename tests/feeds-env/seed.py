@@ -125,6 +125,8 @@ def iso(ago_hours):
 
 
 def post(token, text, ago, **extra):
+    """`ago` hours in the past, or None: now. GoToSocial back-dates no reply to somebody else, no mention and no poll;
+    a back-dated post and a reply without a mention notify nobody."""
     body = {"status": text, "visibility": "public", "language": "en", **extra}
     if ago and not os.environ.get("SHALE_FEEDS_NO_BACKDATE"):  # passed in by feeds-env.sh (exec -e)
         body["scheduled_at"] = iso(ago)
@@ -150,7 +152,8 @@ def seed():
         raise SystemExit("an earlier seeding stopped half way: run feeds-env.sh reset, then up")
     ids = {u: api(tokens[u], "GET", "/api/v1/accounts/verify_credentials")["id"] for u in USERS}
     for u, name in USERS.items():
-        soft("profile of " + u, tokens[u], "PATCH", "/api/v1/accounts/update_credentials", {"display_name": name, "note": "An invented person of the Shale feeds test stack."})
+        # a new account of GoToSocial is locked: a follow would wait for an approval
+        api(tokens[u], "PATCH", "/api/v1/accounts/update_credentials", {"display_name": name, "note": "An invented person of the Shale feeds test stack.", "locked": False})
     for who, subs in {"tom": ["anna", "grace"], "grace": ["anna"]}.items():
         for s in subs:
             api(tokens[who], "POST", "/api/v1/accounts/%s/follow" % ids[s], {})
@@ -167,19 +170,19 @@ def seed():
     alts = ["The restored ferry board with brass hands, seen from the quay", "A close view of the painted Sunday boat after cleaning", "Two volunteers holding the old key to the harbour office"]
     media = [upload(tokens["tom"], media_gen.png(800, 500, 60 + i * 70), "harbour-%d.png" % i, "image/png", alts[i]) for i in range(3)]
     pics = post(tokens["tom"], "Three pictures from Saturday's open day at the harbour office.", 20, media_ids=media)
-    clip = os.path.join(HERE, "clip.mp4")
+    clip = os.environ.get("FEEDS_CLIP", "")
     video = None
     if os.path.exists(clip):
         with open(clip, "rb") as f:
             vid = upload(tokens["tom"], f.read(), "ferry.mp4", "video/mp4", "The ferry leaving the quay in morning light")
         video = post(tokens["tom"], "A short clip of the ferry leaving the quay.", 18, media_ids=[vid])
     book = post(tokens["anna"], "The library book club chose a very long novel again. Who has finished it?", 14)
-    r1 = post(tokens["tom"], "Not me. I stopped at chapter nine and no regrets.", 13, in_reply_to_id=book["id"])
-    post(tokens["grace"], "I finished it on the ferry. Worth the weight.", 12, in_reply_to_id=r1["id"])
+    r1 = post(tokens["tom"], "@anna Not me. I stopped at chapter nine and no regrets.", None, in_reply_to_id=book["id"])
+    post(tokens["grace"], "@tom @anna I finished it on the ferry. Worth the weight.", None, in_reply_to_id=r1["id"])
     post(tokens["grace"], "The captain did it, and the cat knew all along.", 11, spoiler_text="Book club spoilers", sensitive=True)
-    post(tokens["tom"], "Exactly this: small boards, small libraries, small joys.", 10, quoted_status_id=book["id"])
-    post(tokens["grace"], "Sourdough at the quay market on Saturday: bring your own jar. @anna, I saved you a loaf.", 6)
-    poll = post(tokens["anna"], "Which evening for the harbour clean-up?", 5, poll={"options": ["Friday", "Saturday", "Sunday"], "expires_in": 604800, "multiple": False, "hide_totals": False})
+    post(tokens["tom"], "Exactly this: small boards, small libraries, small joys.", None, quoted_status_id=book["id"])
+    post(tokens["grace"], "Sourdough at the quay market on Saturday: bring your own jar. @anna, I saved you a loaf.", None)
+    poll = post(tokens["anna"], "Which evening for the harbour clean-up?", None, poll={"options": ["Friday", "Saturday", "Sunday"], "expires_in": 604800, "multiple": False, "hide_totals": False})
     api(tokens["tom"], "POST", "/api/v1/polls/%s/votes" % poll["poll"]["id"], {"choices": [1]})
     api(tokens["grace"], "POST", "/api/v1/polls/%s/votes" % poll["poll"]["id"], {"choices": [1]})
     short = post(tokens["anna"], "Quick one: tea or coffee at the quay market?", None, poll={"options": ["Tea", "Coffee"], "expires_in": 300, "multiple": False, "hide_totals": False})

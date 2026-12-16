@@ -43,11 +43,13 @@ services:
       FEEDS_KEY: /certs/tls.key
       FEEDS_CA: /certs/ca.crt
       FEEDS_GAPS: /app/gaps.json
+      FEEDS_CLIP: /clip/clip.mp4
     extra_hosts:
       - "social.shale.test:127.0.0.1"
     volumes:
       - ./:/app:ro
-      - ../../src/testdata/media/clip.mp4:/app/clip.mp4:ro
+      # not below /app: that mount is read-only, so no mount point can be made in it
+      - ../../src/testdata/media/clip.mp4:/clip/clip.mp4:ro
       - ${SHALE_FEEDS_ENV_DIR:?set by feeds-env.sh}/certs:/certs:ro
       - ${SHALE_FEEDS_ENV_DIR:?set by feeds-env.sh}/state:/state
     depends_on:
