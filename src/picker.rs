@@ -427,7 +427,9 @@ pub fn show(ctx: &Context, p: &mut Picker, data: &Ctx, worker: &mut SearchWorker
                     pick = Some(i);
                 }
             }
-            if p.results.hits().is_empty() && p.results.is_made() {
+            if p.results.failed() {
+                ui.label(RichText::new(crate::i18n::tr("search-failed-list")).color(theme::palette().link_missing).size(12.5));
+            } else if p.results.hits().is_empty() && p.results.is_made() {
                 ui.label(RichText::new("Nothing found").color(theme::palette().muted).size(12.5));
             }
             out.pick = pick.map(|i| p.results.take(i));

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::chat::accounts_ui::{self, Action};
-use crate::chat::backend::{AccountCmd, AccountEvent, AccountRow};
+use crate::chat::backend::{AccountCmd, AccountCommand, AccountEvent, AccountRow};
 use crate::chat::composer::edit::EditOf;
 use crate::chat::composer::BoxRef;
 use crate::chat::state::testing::FakeBackend;
@@ -74,7 +74,7 @@ fn chat_575_an_account_that_drops_out_keeps_its_held_messages_in_the_file_at_onc
     assert!(file_bytes(&dir).is_none(), "an ordinary send writes nothing");
     // the settings lose the account a (edited, rolled back, synced...)
     st.sync_accounts(&[entry("b")]);
-    // Take out the call of `drop_out` in `sync_accounts` (or the `|| self.withheld() > 0` of `Undelivered::needs_file`) and nothing is written at once.
+    // Take out the call of `drop_out` in `sync_accounts` (or the `|| !self.restored.is_empty()` of `Undelivered::needs_file`) and nothing is written at once.
     let bytes = file_bytes(&dir).expect("written at once, there was no file before");
     assert!(has(&bytes, "a room message") && has(&bytes, "a reply") && has(&bytes, "in a thread") && has(&bytes, "new words"));
     assert!(!has(&bytes, "b one") && !has(&bytes, "b two"), "the other account's messages are still only held");
@@ -137,7 +137,7 @@ fn chat_575_nothing_is_written_for_an_ordinary_send_or_a_drop_out_with_nothing_w
     assert!(files_in(&dir).is_empty(), "held, undone, handed over and confirmed: no file");
     // a drop-out with nothing that waits (the one message was confirmed, the other was undone): nothing is written, nothing is said
     st.sync_accounts(&[]);
-    // Make `needs_file` true whenever an account drops out (drop the `withheld() > 0` test of `try_flush`) and this is a file.
+    // Make `needs_file` true whenever an account drops out (let `needs_file` be true without a restored entry) and this is a file.
     assert!(files_in(&dir).is_empty() && st.messages.is_empty(), "{:?}", st.messages);
     assert!(st.waiting_entries().is_empty());
 }
@@ -379,7 +379,7 @@ fn chat_575_a_sign_out_asks_with_the_counts_and_deletes_only_after_the_client_su
     st.clock = 1000.0;
     st.tick_hold();
     // the client could not sign out: the account is still there, the texts are in their boxes and in the file
-    assert!(st.signin.handle(AccountEvent::Failed { command: "sign out".into(), message: "The server could not end this sign-in".into() }).is_empty());
+    assert!(st.signin.handle(AccountEvent::Failed { command: AccountCommand::SignOut, message: "The server could not end this sign-in".into() }).is_empty());
     assert!(has(&file_bytes(&dir).unwrap(), "of account a") && st.composer.text(typed_box.clone()) == "typed only");
     // the second try works: the client says so, and only now is it deleted, with the typed text and the file's entry of this account only
     assert!(!accounts_ui::act(&mut list, &mut st, Action::SignOut(id.clone()), true));
@@ -461,8 +461,8 @@ fn chat_575_sign_in_again_keeps_everything_and_after_a_failed_forget_a_real_sign
     assert_eq!((st.composer.text(&at("!a")), st.composer.text(&at("!b"))), ("kept by sign in again", "typed in a box"));
     // "Sign in again" once more: the forget fails and the sign-in is cancelled; the person then clicks Sign out of that account, and that deletes
     accounts_ui::act(&mut list, &mut st, Action::SignInAgain(fresh.id.clone()), false);
-    st.signin.handle(AccountEvent::Failed { command: "forget locally".into(), message: "no".into() });
-    st.signin.handle(AccountEvent::Failed { command: "sign in".into(), message: "The sign-in was cancelled.".into() });
+    st.signin.handle(AccountEvent::Failed { command: AccountCommand::ForgetLocally, message: "no".into() });
+    st.signin.handle(AccountEvent::Failed { command: AccountCommand::SignIn, message: "The sign-in was cancelled.".into() });
     assert!(!accounts_ui::act(&mut list, &mut st, Action::SignOut(fresh.id.clone()), false), "it asks: a message waits in its box");
     assert!(!accounts_ui::act(&mut list, &mut st, Action::SignOut(fresh.id.clone()), true));
     let change = st.signin.handle(AccountEvent::SignedOut(fresh.clone())).remove(0);
@@ -491,10 +491,41 @@ fn chat_575_a_box_of_an_account_that_is_being_signed_out_sends_nothing_and_keeps
     assert!(!st.send_box(&chat_of("!a")));
     assert_eq!(st.composer.text(&chat_of("!a")), "typed while signing out");
     // the client could not sign out: `ending` is clear, and the same send works
-    assert!(st.signin.handle(AccountEvent::Failed { command: "sign out".into(), message: "no".into() }).is_empty());
+    assert!(st.signin.handle(AccountEvent::Failed { command: AccountCommand::SignOut, message: "no".into() }).is_empty());
     assert!(!st.signin.busy(&id));
     // Keep `ending` set after a failure and this send is still refused.
     assert!(st.send_message(&chat_of("!a")));
     assert_eq!(st.hold.len(), 1);
     assert_eq!(st.composer.text(&chat_of("!a")), "");
+}
+
+// spec: CHAT-575
+#[test]
+fn chat_575_a_message_whose_write_failed_at_the_drop_out_is_written_when_the_account_returns_and_at_the_end() {
+    let dir = TestDir::new("chat-575-late");
+    let (sub, probe) = (dir.path().join("sub"), a_probe(&dir));
+    let place = sub.join(FILE_NAME);
+    let mut st = ChatState::new().with_undelivered(Undelivered::new(place.clone()));
+    st.attach(entry("a"), Ok(Box::new(probe.clone())));
+    probe.push(ChatUpdate::Rooms(vec![the_room("!a", Encryption::Encrypted)]));
+    st.poll();
+    // a FILE where the folder of the file should be: the write fails (also for root), and works when it is removed
+    std::fs::write(&sub, b"in the way").unwrap();
+    send(&mut st, "!a", "kept late");
+    st.sync_accounts(&[]);
+    assert!(said(&st, "kept only until Shale is closed") && !place.exists(), "told, and not written: {:?}", st.messages);
+    std::fs::remove_file(&sub).unwrap();
+    bring_back_a(&mut st, &dir, &[entry("a")]);
+    assert!(said(&st, "was not sent because the account was not in the settings"), "the notice cleared `withheld`: {:?}", st.messages);
+    // Use `|| self.withheld() > 0` instead of `|| !self.restored.is_empty()` in `Undelivered::needs_file` and nothing asks for a file any more: it is lost at the end.
+    st.finish_undelivered();
+    assert!(has(&std::fs::read(&place).expect("the file"), "kept late"), "the box still holds it, so the file keeps it");
+    // the box is emptied before the end: no file is left, and asking again creates none and fails with none
+    st.composer.draft(&chat_of("!a")).text.clear();
+    st.finish_undelivered();
+    assert!(!place.exists());
+    // the folder that the write made is empty now: asking again with nothing to keep creates nothing, and does not fail
+    std::fs::remove_dir(&sub).unwrap();
+    st.finish_undelivered();
+    assert!(!place.exists() && !sub.exists(), "writing an empty list creates neither the file nor its folder");
 }

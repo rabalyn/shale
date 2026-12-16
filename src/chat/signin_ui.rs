@@ -2,8 +2,9 @@
 //! the accounts on this computer and the ones that need a new sign-in. A state machine over the plain
 //! [`AccountEvent`]s of the client (`backend`), so it is tested with events that a test makes up.
 
-use super::backend::{AccountCmd, AccountEvent, AccountRow, SignInStep};
+use super::backend::{AccountCmd, AccountCommand, AccountEvent, AccountRow, SignInStep};
 use super::ChatAccountEntry;
+use crate::job_failure::Job;
 use std::collections::{HashMap, HashSet};
 
 /// Whether a sign-in is going on.
@@ -166,9 +167,16 @@ impl SignInState {
                 vec![]
             }
             AccountEvent::MediaCacheCleared { account, result } => vec![Change::MediaCleared { account, result }],
+            AccountEvent::Panicked { command, account } => {
+                let message = Job::ChatAccounts.sentence();
+                match (command, account) {
+                    (AccountCommand::ClearMedia, Some(account)) => vec![Change::MediaCleared { account, result: Err(message) }],
+                    (command, _) => self.handle(AccountEvent::Failed { command, message }),
+                }
+            }
             AccountEvent::Failed { command, message } => {
-                match command.as_str() {
-                    "sign in" => {
+                match command {
+                    AccountCommand::SignIn => {
                         self.phase = Phase::Idle;
                         // "cancelled" is the person's own doing
                         if message.to_lowercase().contains("cancel") {
@@ -176,11 +184,13 @@ impl SignInState {
                         }
                         self.error = Some(message);
                     }
-                    "sign out" | "forget locally" => {
+                    // (a failed sign-out or forgetting ends the wait of its buttons, whoever sent the name: `ForgetLocally` is the only name of the second)
+                    AccountCommand::SignOut | AccountCommand::ForgetLocally => {
                         self.ending.clear();
                         self.again.clear();
                         self.error = Some(message);
                     }
+                    // (any other command, and a name of a newer add-on: the problem is told, no wait of ours depends on it)
                     _ => self.error = Some(message),
                 }
                 vec![]
@@ -222,12 +232,12 @@ mod tests {
     fn a_failed_sign_in_says_why_and_a_cancelled_one_is_only_a_notice() {
         let mut s = SignInState { target: "x.org".into(), ..Default::default() };
         s.start();
-        let out = s.handle(AccountEvent::Failed { command: "sign in".into(), message: "Could not reach a Matrix server at “x.org”".into() });
+        let out = s.handle(AccountEvent::Failed { command: AccountCommand::SignIn, message: "Could not reach a Matrix server at “x.org”".into() });
         assert!(out.is_empty() && !s.running());
         assert_eq!(s.error.as_deref(), Some("Could not reach a Matrix server at “x.org”"));
         s.start();
         assert!(s.error.is_none(), "a new try clears the old problem");
-        let out = s.handle(AccountEvent::Failed { command: "sign in".into(), message: "The sign-in was cancelled.".into() });
+        let out = s.handle(AccountEvent::Failed { command: AccountCommand::SignIn, message: "The sign-in was cancelled.".into() });
         assert_eq!(out, [Change::Notice("Sign-in cancelled".into())]);
         assert!(s.error.is_none() && !s.running());
         // a step that arrives after the end does not start a sign-in
@@ -269,16 +279,20 @@ mod tests {
         s.handle(AccountEvent::Accounts(vec![row("ada")]));
         assert_eq!(s.end("id-ada", false), AccountCmd::SignOut { account: "id-ada".into() });
         assert!(s.busy("id-ada"));
-        let out = s.handle(AccountEvent::Failed { command: "sign out".into(), message: "The server could not end this sign-in".into() });
+        let out = s.handle(AccountEvent::Failed { command: AccountCommand::SignOut, message: "The server could not end this sign-in".into() });
         assert!(out.is_empty() && !s.busy("id-ada"), "nothing was removed: the buttons are back");
         assert_eq!(s.error.as_deref(), Some("The server could not end this sign-in"));
         assert_eq!(s.end("id-ada", true), AccountCmd::ForgetLocally { account: "id-ada".into() });
+        // spec: CRASH-012 (#1464): a forgetting that failed gives the buttons back, with the name the backend really uses
+        s.handle(AccountEvent::Failed { command: AccountCommand::ForgetLocally, message: "no".into() });
+        assert!(!s.busy("id-ada"), "the buttons of an account whose forgetting failed are not kept off");
+        s.end("id-ada", true);
         let out = s.handle(AccountEvent::Forgotten(row("ada")));
         assert_eq!(out, [Change::Remove { account: "id-ada".into(), by_person: true }]);
         assert!(!s.known("id-ada"));
         let out = s.handle(AccountEvent::SignedOut(row("ada")));
         assert_eq!(out, [Change::Remove { account: "id-ada".into(), by_person: false }], "idempotent, and an end that nobody asked for is no act of the person");
-        s.handle(AccountEvent::Failed { command: "restore".into(), message: "x".into() });
+        s.handle(AccountEvent::Failed { command: AccountCommand::Restore, message: "x".into() });
         assert_eq!(s.error.as_deref(), Some("x"));
     }
 
@@ -293,9 +307,9 @@ mod tests {
         // the forget failed: the buttons are back, and a later Sign out of the same account is the person's act
         s.handle(AccountEvent::SignedIn { account: row("ada"), restored: false });
         s.start_again("@ada:x.org", "id-ada");
-        s.handle(AccountEvent::Failed { command: "forget locally".into(), message: "no".into() });
+        s.handle(AccountEvent::Failed { command: AccountCommand::ForgetLocally, message: "no".into() });
         assert!(!s.busy("id-ada"));
-        s.handle(AccountEvent::Failed { command: "sign in".into(), message: "The sign-in was cancelled.".into() });
+        s.handle(AccountEvent::Failed { command: AccountCommand::SignIn, message: "The sign-in was cancelled.".into() });
         // Take out `self.again.clear()` of the failed forget (or the `again.remove` in `end`) and this removal is taken for a step of "Sign in again" and deletes nothing.
         assert_eq!(s.end("id-ada", false), AccountCmd::SignOut { account: "id-ada".into() });
         assert_eq!(s.handle(AccountEvent::SignedOut(row("ada"))), [Change::Remove { account: "id-ada".into(), by_person: true }]);

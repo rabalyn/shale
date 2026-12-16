@@ -342,8 +342,12 @@ impl NetService {
         }
         let me = Arc::clone(self);
         let reply = out.clone();
+        let answer_id = id.clone();
         let spawned = std::thread::Builder::new().name("extension-net".into()).spawn(move || {
-            me.handle(&request, &reply);
+            // (a panic still answers the add-on, and the request is no longer counted as running, CRASH-012)
+            if crate::jobs::catch_job(crate::job_failure::Job::AddonNetwork, || me.handle(&request, &reply)).is_err() {
+                let _ = reply.send(Message::err(answer_id, failed("the request stopped because of an error in Shale")));
+            }
             me.active.fetch_sub(1, Ordering::SeqCst);
         });
         if let Err(e) = spawned {

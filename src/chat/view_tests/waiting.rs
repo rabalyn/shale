@@ -167,7 +167,7 @@ fn chat_575_the_box_of_an_account_that_is_being_signed_out_is_drawn_off_with_the
     let chat = h.chat.clone().unwrap();
     assert_eq!(h.st.composer.text(&chat), "text in the box", "the text is not touched, and the off box has no field to type in");
     // the sign-out failed: the box works again
-    h.st.signin.handle(crate::chat::backend::AccountEvent::Failed { command: "sign out".into(), message: "no".into() });
+    h.st.signin.handle(crate::chat::backend::AccountEvent::Failed { command: crate::chat::backend::AccountCommand::SignOut, message: "no".into() });
     h.frame(vec![]);
     h.settle_box();
     assert!(h.rect("composer-off").is_none() && h.rect("composer-send").is_some());

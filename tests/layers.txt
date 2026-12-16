@@ -112,6 +112,7 @@ import feature
 importers shell
 insert_assist shared
 instance base
+job_failure base
 jobs base
 key_badges shared
 key_overlay shared

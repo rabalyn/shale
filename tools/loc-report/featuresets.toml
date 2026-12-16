@@ -69,7 +69,7 @@ features = [
 
 [[set]]
 name = "Background jobs & platform"
-features = ["main", "busy", "jobs", "scheduler", "program", "sandbox", "instance", "autostart", "update", "release_notes", "notify", "registry", "opener", "remote_text", "limits", "finder_path", "console", "session_end", "cli", "actions", "digest", "encoding", "random", "today", "time", "oauth_loopback", "media_download", "image_cache", "html_markdown", "connect", "connlog", "broker", "eyeballs", "netlimits", "proc_run", "work_dir", "exe_paths", "window_error", "crash", "crash_report", "notice_stack", "run_mark", "kept_file"]
+features = ["main", "busy", "jobs", "job_failure", "scheduler", "program", "sandbox", "instance", "autostart", "update", "release_notes", "notify", "registry", "opener", "remote_text", "limits", "finder_path", "console", "session_end", "cli", "actions", "digest", "encoding", "random", "today", "time", "oauth_loopback", "media_download", "image_cache", "html_markdown", "connect", "connlog", "broker", "eyeballs", "netlimits", "proc_run", "work_dir", "exe_paths", "window_error", "crash", "crash_report", "notice_stack", "run_mark", "kept_file"]
 
 [[set]]
 name = "Add-on platform"

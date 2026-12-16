@@ -378,9 +378,10 @@ impl Undelivered {
         self.restored.iter().filter(|r| r.entry.withheld).count()
     }
 
-    /// Does a file have to be looked after: it is there, the end wrote it, or a message is withheld that has no file yet?
+    /// Does a file have to be looked after: it is there, the end wrote it, or a message is kept in memory that has no file (the write at a drop-out failed, and the
+    /// notice of its return cleared `withheld`, so that flag cannot tell)? Writing an empty list with no file there removes nothing and creates nothing.
     pub fn needs_file(&self) -> bool {
-        self.has_file() || self.withheld() > 0
+        self.has_file() || !self.restored.is_empty()
     }
 
     /// The person deleted one waiting message (CHAT-575): exactly this one, by its id. The entry, when it was still there.
