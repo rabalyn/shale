@@ -2734,8 +2734,25 @@ impl MailView {
         }
     }
 
+    /// The titles (as the panes show them) of the accounts the open draft is or was saved under, by id: what the words about its old copies use.
+    fn compose_titles(&self) -> HashMap<String, String> {
+        let Some(c) = self.compose.as_ref() else { return HashMap::new() };
+        let mut ids = c.old_accounts("");
+        if !ids.contains(&c.draft.account) {
+            ids.push(c.draft.account.clone());
+        }
+        ids.into_iter()
+            .map(|id| {
+                let title = self.account_title(&id);
+                (id, title)
+            })
+            .collect()
+    }
+
     /// Save the draft now. Returns false if that failed (the window stays open and says so).
     pub fn compose_save(&mut self) -> bool {
+        // the titles of the accounts for the words of the window, taken before the window is borrowed
+        let titles = self.compose_titles();
         let (Some(ob), Some(c)) = (self.outbox.clone(), self.compose.as_mut()) else { return false };
         if !c.has_content() && c.saved_rev.is_none() {
             return true; // nothing typed that anyone would miss: no draft file
@@ -2747,7 +2764,7 @@ impl MailView {
                 // again at every save until it is (MAIL-256)
                 let account = c.draft.account.clone();
                 c.saved_under(&account);
-                c.settle_old_copies(&ob, &crate::today::today_string());
+                c.settle_old_copies(&ob, &crate::today::today_string(), &titles);
                 c.saved_rev = Some(c.rev);
                 c.saved_at = Some(now);
                 self.local_dirty = true;
@@ -2941,13 +2958,14 @@ impl MailView {
             (Some(ob), _) => ob.list(Some(&item.account)).into_iter().find(|i| i.id == item.id).map(|i| i.state),
             _ => None,
         };
+        let titles = self.compose_titles();
         let (Some(ob), Some(c)) = (ob, self.compose.as_mut()) else { return };
         match state {
             Some(State::Undone) => {
                 // the draft that undo wrote is the one the window had when it was sent; the window keeps its own, and the folder of an older account is cleaned as `finish_queued` does
                 // (the draft that undo wrote is whole: it was read back, or undo failed)
                 c.saved_under(&item.account);
-                c.settle_old_copies(&ob, &date);
+                c.settle_old_copies(&ob, &date, &titles);
                 if undone.is_some_and(|u| u.is_err()) {
                     // undo failed after it marked the entry: the draft may not be written, so the window counts as changed and autosave writes it
                     c.touch();
@@ -2977,7 +2995,8 @@ impl MailView {
             for old in c.old_accounts(&item.account) {
                 if let Err(e) = ob.discard_draft(&old, &item.id, &date) {
                     told.push(format!(
-                        "The mail was queued, but its old draft under the account “{old}” could not be moved to the trash ({e}). The text is still in Drafts there, in {}: do not send it again.",
+                        "The mail was queued, but its old draft under “{}” could not be moved to the trash ({e}). It, or a part of it, may still be in the folder {}: do not send it again.",
+                        self.account_title(&old),
                         ob.drafts_folder(&old).display()
                     ));
                 }

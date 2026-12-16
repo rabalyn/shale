@@ -265,11 +265,13 @@ impl Compose {
 
     /// Look at the old copies again (MAIL-256): each one is put away when the draft under `saved_account` is whole, checked on disk. One that is not put away
     /// stays, and the window says why once (a line in `notes`, as long as the reason is the same); the line goes when the copy does. Cheap when no copy waits.
-    pub fn settle_old_copies(&mut self, ob: &crate::mail::outbox::Outbox, date: &str) {
+    /// `titles` holds the names of the accounts that the words use (the account id when one is not in it); the state keeps the ids.
+    pub fn settle_old_copies(&mut self, ob: &crate::mail::outbox::Outbox, date: &str, titles: &std::collections::HashMap<String, String>) {
         if self.old_copies.is_empty() {
             return;
         }
         let Some(here) = self.saved_account.clone() else { return };
+        let title = |id: &str| titles.get(id).cloned().unwrap_or_else(|| id.to_string());
         let id = self.draft.id.clone();
         let mut waiting = vec![];
         for mut o in std::mem::take(&mut self.old_copies) {
@@ -278,11 +280,16 @@ impl Compose {
                 Ok(crate::mail::outbox::Retired::Kept(names)) => {
                     let list = names.iter().map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", ");
                     Some(format!(
-                        "The attachment {list} could not be read, so it is not in the saved draft under the account “{here}”. The old draft, with the file, is still under the account “{}”. Attach the file again or remove it, and the old draft is put away.",
-                        o.account
+                        "The attachment {list} could not be read, so it is not in the saved draft under “{}”. The old draft stays as it is under “{}”. Attach the file again or remove it, and the old draft is put away.",
+                        title(&here),
+                        title(&o.account)
                     ))
                 }
-                Err(e) => Some(format!("The old draft under the account “{}” could not be moved to the trash: {e}. Shale tries again at the next save; until then it is still in Drafts there.", o.account)),
+                Err(e) => Some(format!(
+                    "The old draft under “{}” could not be moved to the trash: {e}. Shale tries again at the next save. Until then it, or a part of it, may still be in the folder {}.",
+                    title(&o.account),
+                    ob.drafts_folder(&o.account).display()
+                )),
             };
             if o.note != words {
                 if let Some(n) = o.note.take() {

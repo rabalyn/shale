@@ -2323,4 +2323,27 @@ pub mod tests {
         ob.discard("acct1", &d.id, DATE).unwrap();
         assert!(!ob.is_held("acct1", &d.id), "put away: released");
     }
+
+    // spec: MAIL-256, #1526
+    // In `draft_gaps` let the `Found::Absent` and `Found::Unreadable` arms return `Ok(vec![])`: `retire_draft` puts the old copy away although the new draft is gone or
+    // cannot be read, and the first assertion (an `Err` and every file as before) fails.
+    #[test]
+    fn mail_256_when_the_draft_under_the_new_account_is_gone_or_cannot_be_read_the_old_copy_stays_byte_for_byte() {
+        for how in ["gone", "damaged"] {
+            let root = temp(&format!("retire-{how}"));
+            let ob = Outbox::new(&root);
+            let mut d = draft("acct1", "S", "old text");
+            d.attachments.push(Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"hello".to_vec()), file: String::new(), choice: None });
+            ob.save_draft(&d, NOW).unwrap();
+            if how == "damaged" {
+                let mut n = d.clone();
+                n.account = "acct2".into();
+                ob.save_draft(&n, NOW).unwrap();
+                std::fs::write(root.join("drafts").join("acct2").join(format!("{}.json", d.id)), b"{ not json").unwrap();
+            }
+            let before = snap(&root);
+            assert!(ob.retire_draft("acct1", "acct2", &d.id, DATE).is_err(), "{how}");
+            assert_eq!(snap(&root), before, "{how}: nothing moved, nothing written");
+        }
+    }
 }

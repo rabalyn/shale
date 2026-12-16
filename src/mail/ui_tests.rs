@@ -5631,6 +5631,13 @@ fn attach_again(w: &mut W) {
     c.touch();
 }
 
+/// The accounts have titles that are not their ids, as the panes show them: the words of the window use the titles.
+fn title_accounts(w: &mut W) {
+    w.app.mail.account_names.insert(FROM_OLD.into(), "Work mail".into());
+    w.app.mail.account_names.insert(FROM_NEW.into(), "Private mail".into());
+    w.app.mail.account_names.insert(FROM_THIRD.into(), "Club mail".into());
+}
+
 fn change_from(w: &mut W, account: &str) {
     let c = w.app.mail.compose.as_mut().unwrap();
     c.draft.account = account.into();
@@ -5655,6 +5662,7 @@ fn mail_256_changing_from_with_an_attachment_that_was_not_read_keeps_the_old_dra
     for how in ["removed", "attached again"] {
         let (mut w, _smtp, id) = open_saved_draft(&format!("from-keep-{}", how.len()));
         let ob = w.app.mail.outbox.clone().unwrap();
+        title_accounts(&mut w);
         let old_dir = drafts_dir(&w, FROM_OLD);
         let before = tree(&old_dir);
         assert!(before.iter().any(|f| f.0.ends_with("a.txt") && f.1 == b"hello"), "the old draft holds the file: {:?}", before.iter().map(|f| &f.0).collect::<Vec<_>>());
@@ -5668,7 +5676,8 @@ fn mail_256_changing_from_with_an_attachment_that_was_not_read_keeps_the_old_dra
         assert!(drafts_dir(&w, FROM_NEW).join(format!("{id}.json")).is_file(), "{how}: the new draft is saved");
         let c = compose_of(&w);
         assert_eq!(c.notes.len(), 1, "{how}: told once over three saves: {:?}", c.notes);
-        assert!(c.notes[0].contains("a.txt") && c.notes[0].contains(FROM_OLD) && c.notes[0].contains(FROM_NEW), "{how}: {:?}", c.notes);
+        assert!(c.notes[0].contains("a.txt") && c.notes[0].contains("Work mail") && c.notes[0].contains("Private mail"), "{how}: the titles: {:?}", c.notes);
+        assert!(!c.notes[0].contains(FROM_OLD) && !c.notes[0].contains(FROM_NEW), "{how}: no account id: {:?}", c.notes);
         assert_eq!(w.app.mail.problems.len(), problems, "{how}: no problem line, the window says it");
         assert!(trash_names(&w).is_empty(), "{how}: nothing in the trash");
         // the person removes the attachment, or attaches the file again: the next save puts the old copy away
@@ -5696,6 +5705,9 @@ fn mail_256_changing_from_with_an_attachment_that_was_not_read_keeps_the_old_dra
 #[test]
 fn mail_256_a_discard_of_the_old_copy_that_fails_is_told_once_and_done_at_the_next_save_that_works() {
     let (mut w, _smtp, id) = open_saved_draft("from-fail");
+    // the day of the trash folder does not change while the test runs
+    let _clock = crate::time::pin_now(crate::time::now());
+    title_accounts(&mut w);
     let old_dir = drafts_dir(&w, FROM_OLD);
     let before = tree(&old_dir);
     let block = block_trash(&w);
@@ -5706,7 +5718,8 @@ fn mail_256_a_discard_of_the_old_copy_that_fails_is_told_once_and_done_at_the_ne
     assert_eq!(tree(&old_dir), before, "nothing of the old copy moved");
     let c = compose_of(&w);
     assert_eq!(c.notes.len(), 1, "told once: {:?}", c.notes);
-    assert!(c.notes[0].contains("could not be moved to the trash") && c.notes[0].contains(FROM_OLD), "{:?}", c.notes);
+    assert!(c.notes[0].contains("could not be moved to the trash") && c.notes[0].contains("Work mail") && c.notes[0].contains(&old_dir.display().to_string()), "{:?}", c.notes);
+    assert!(!c.notes[0].contains("still in Drafts"), "it is not promised that the text is listed: {:?}", c.notes);
     std::fs::remove_file(block).unwrap();
     assert!(w.app.mail.compose_save());
     assert!(!old_dir.join(format!("{id}.json")).exists(), "tried again at the next save: gone");
@@ -5784,6 +5797,8 @@ fn mail_256_with_every_attachment_readable_the_old_copy_goes_at_once() {
 #[test]
 fn mail_256_a_queued_mail_whose_old_copy_cannot_be_put_away_gives_a_problem_line_naming_the_folder() {
     let (mut w, _smtp, id) = open_saved_draft("from-queued");
+    let _clock = crate::time::pin_now(crate::time::now());
+    title_accounts(&mut w);
     let ob = w.app.mail.outbox.clone().unwrap();
     let old_dir = drafts_dir(&w, FROM_OLD);
     let before = tree(&old_dir);
@@ -5798,8 +5813,9 @@ fn mail_256_a_queued_mail_whose_old_copy_cannot_be_put_away_gives_a_problem_line
     assert!(!w.compose_open(), "the window is done");
     assert_eq!(w.app.mail.problems.len(), problems + 1, "{:?}", w.app.mail.problems);
     let line = w.app.mail.problems.last().unwrap();
-    assert!(line.contains(&old_dir.display().to_string()) && line.contains("do not send it again") && line.contains(FROM_OLD), "{line}");
-    assert_eq!(tree(&old_dir), before, "the text is still in Drafts of the old account");
+    assert!(line.contains(&old_dir.display().to_string()) && line.contains("do not send it again") && line.contains("Work mail"), "{line}");
+    assert!(!line.contains("still in Drafts"), "{line}");
+    assert_eq!(tree(&old_dir), before, "the old draft is as it was");
     assert!(old_dir.join(format!("{id}.json")).is_file());
 }
 
@@ -6011,4 +6027,27 @@ fn mail_254_a_folder_that_cannot_be_read_is_shown_with_its_path_and_asks_before_
     w.settle();
     assert_eq!(w.app.cfg.mail_accounts.len(), 1);
     assert_eq!(mail_files(&root), before, "the files in the way are as they were");
+}
+
+// spec: MAIL-256, #1526
+// Take out the `c.settle_old_copies(&ob, &date, &titles);` in the `Undone` arm of `MailView::queued_ok`: the old copy stays in Drafts of the old account after the undo.
+#[test]
+fn mail_256_a_mail_taken_back_after_files_arrived_puts_the_old_copy_away_when_the_draft_under_the_new_account_is_whole() {
+    let (mut w, _smtp, id) = open_saved_draft("from-undone");
+    let ob = w.app.mail.outbox.clone().unwrap();
+    change_from(&mut w, FROM_NEW);
+    let d = compose_of(&w).draft.clone();
+    let now = crate::time::now();
+    let built = crate::mail::compose::build(&d, &crate::mail::compose::BuildOptions { now, ..Default::default() }).unwrap();
+    let item = ob.queue(&d, &built, now, now + 600, &crate::today::today_string()).unwrap();
+    assert!(drafts_dir(&w, FROM_OLD).join(format!("{id}.json")).is_file(), "the old copy is there before the undo");
+    w.app.mail.compose.as_mut().unwrap().stopped_by_files = true;
+    w.app.mail.queued_ok(item);
+    assert!(w.compose_open(), "the window stays");
+    let (back, problems) = ob.load_draft(FROM_NEW, &id).unwrap();
+    assert!(problems.is_empty() && back.attachments[0].data.as_slice() == b"hello", "the undone draft under the new account is whole: {problems:?}");
+    assert!(!drafts_dir(&w, FROM_OLD).join(format!("{id}.json")).exists(), "the old copy is gone from Drafts");
+    assert!(trashed(&w, FROM_OLD, &id), "{:?}", trash_names(&w));
+    let c = compose_of(&w);
+    assert!(c.old_copies.is_empty() && c.saved_account.as_deref() == Some(FROM_NEW));
 }
