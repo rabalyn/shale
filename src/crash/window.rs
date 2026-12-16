@@ -47,8 +47,10 @@ pub struct CrashWindow {
     with_message: bool,
     /// the last thing a button did that the person should know
     status: Option<String>,
-    /// how many frames were drawn: the first is on the screen when the second starts
-    frames: u32,
+    /// the number of the frame of the first call of the ui: that frame is on the screen when a later frame starts
+    first_frame: Option<u64>,
+    /// the mark of the report was removed
+    cleared: bool,
 }
 
 impl CrashWindow {
@@ -56,17 +58,26 @@ impl CrashWindow {
     pub fn open(dir: &Path, file: &Path) -> CrashWindow {
         let report = crash_report::load(dir, file);
         let repeat = report.as_ref().is_ok_and(|r| crash_report::repeats(crash_report::previous_times(dir, file), r.times()));
-        CrashWindow { report, file: file.to_path_buf(), dir: dir.to_path_buf(), repeat, with_message: false, status: None, frames: 0 }
+        CrashWindow { report, file: file.to_path_buf(), dir: dir.to_path_buf(), repeat, with_message: false, status: None, first_frame: None, cleared: false }
     }
 
     /// One more frame was drawn. The mark that the next start of the normal window shows the report (CRASH-006) is removed when the first frame has really been
-    /// painted: the second pass proves it, so a graphics driver that kills the window at the first paint leaves the mark. Only a report that is a file of the
+    /// painted: a later frame proves it, so a graphics driver that kills the window at the first paint leaves the mark. Only a report that is a file of the
     /// folder of reports loses its mark, whatever the argument of the start named.
     fn count_frame(&mut self, ctx: &egui::Context) {
-        self.frames = self.frames.saturating_add(1);
-        match self.frames {
-            1 => ctx.request_repaint(),
-            2 if crash_report::is_report_in(&self.dir, &self.file) => crash_report::dismiss(&self.file),
+        // (egui may run the ui more than once in one frame, a discarded pass: only a higher number of the frame proves that the first was painted)
+        let now = ctx.cumulative_frame_nr();
+        match self.first_frame {
+            None => {
+                self.first_frame = Some(now);
+                ctx.request_repaint();
+            }
+            Some(first) if now > first && !self.cleared => {
+                self.cleared = true;
+                if crash_report::is_report_in(&self.dir, &self.file) {
+                    crash_report::dismiss(&self.file);
+                }
+            }
             _ => {}
         }
     }

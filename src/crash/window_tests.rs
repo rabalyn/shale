@@ -288,3 +288,32 @@ fn crash_006_the_code_of_the_window_never_starts_a_crash_window() {
     let module: String = include_str!("mod.rs").lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
     assert!(!module.contains("start_window"));
 }
+
+// spec: CRASH-006
+#[test]
+fn crash_006_a_discarded_pass_of_the_first_frame_does_not_count_as_a_frame_that_was_painted() {
+    let tmp = test_dir::TestDir::new("crash-window-discard");
+    let dir = tmp.join("crashes");
+    let file = crash_report::write_unseen(&dir, &report(100, 130, "boom")).unwrap();
+    let mut window = CrashWindow::open(&dir, &file);
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+    // one frame; `discard` asks for a second pass in it: the ui runs twice in one `run_ui`. The number of times the ui ran.
+    let mut frame = |window: &mut CrashWindow, discard: bool| {
+        time += 0.05;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 700.0))), time: Some(time), ..Default::default() };
+        let mut runs = 0;
+        ctx.run_ui(raw, |ui| {
+            runs += 1;
+            window.show(ui);
+            if discard && runs == 1 {
+                ui.ctx().request_discard("a test asks for a second pass");
+            }
+        });
+        runs
+    };
+    assert_eq!(frame(&mut window, true), 2, "the ui of the first frame ran twice");
+    assert_eq!(crash_report::unseen(&dir), vec![file.clone()], "nothing was painted yet: the mark stays");
+    assert_eq!(frame(&mut window, false), 1);
+    assert!(crash_report::unseen(&dir).is_empty(), "the next frame proves it: the mark is removed");
+}
