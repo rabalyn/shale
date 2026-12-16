@@ -12,7 +12,7 @@ use super::services::ServiceHandler;
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use crate::chat::Waker;
 use serde_json::Value;
-use shale_source_protocol::framing::{message_line, FrameError, Id, LineError, Message, RpcError, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG, METHOD_NOT_FOUND};
+use shale_source_protocol::framing::{message_line, FrameError, Id, LineError, Message, RpcError, ANSWER_MISSING, INTERNAL_ERROR, MAX_LINE, MESSAGE_TOO_LONG, METHOD_NOT_FOUND};
 use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::{feature, methods, negotiate, Hello, Negotiated, ProtocolVersion};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -113,8 +113,14 @@ pub enum Status {
 /// notifications are there to drain.
 pub struct Pending(Receiver<Result<Value, RpcError>>);
 
+/// The request never went to the add-on: it is certain that the add-on did nothing with it.
 fn stopped() -> RpcError {
     RpcError::new(INTERNAL_ERROR, "the add-on stopped")
+}
+
+/// The request was handed to the link's writer (or its answer's sender is gone) and has no answer: it is **not known** whether the add-on took it (#1541, EXT-325).
+fn unanswered() -> RpcError {
+    RpcError::new(ANSWER_MISSING, "the add-on stopped before it answered")
 }
 
 impl Pending {
@@ -129,7 +135,7 @@ impl Pending {
         match self.0.recv_timeout(timeout) {
             Ok(r) => Some(r),
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => Some(Err(stopped())),
+            Err(RecvTimeoutError::Disconnected) => Some(Err(unanswered())),
         }
     }
 }
@@ -687,8 +693,9 @@ impl Supervisor {
     fn answer_open(&mut self) {
         // (every request that is open ends here, with its guard: after a stop nothing of the old link is remembered, EXT-411)
         for (_, reply) in self.pending.drain() {
-            reply.answer(Err(stopped()));
+            reply.answer(Err(unanswered()));
         }
+        // (a queued request never went to the add-on: certain)
         for (_, _, reply) in self.queued.drain(..) {
             reply.answer(Err(stopped()));
         }
@@ -814,8 +821,8 @@ impl Supervisor {
                     self.last_activity = now;
                     // (what the add-on sent before this answer was handled before it, on this thread: a `vault/propose` of the action found its request still
                     // remembered, EXT-411; from here on it is gone)
-                    // `MESSAGE_TOO_LONG` is the host's own and never comes over the wire: an add-on that sends it is not believed (EXT-201)
-                    reply.answer(r.outcome.map_err(|e| if e.code == MESSAGE_TOO_LONG { RpcError { code: INTERNAL_ERROR, ..e } } else { e }));
+                    // `MESSAGE_TOO_LONG` and `ANSWER_MISSING` are the host's own and never come over the wire: an add-on that sends them is not believed (EXT-201, EXT-325)
+                    reply.answer(r.outcome.map_err(|e| if e.code == MESSAGE_TOO_LONG || e.code == ANSWER_MISSING { RpcError { code: INTERNAL_ERROR, ..e } } else { e }));
                     (self.shared.wake)();
                 } else {
                     self.drop_message("an answer to a request nobody made");

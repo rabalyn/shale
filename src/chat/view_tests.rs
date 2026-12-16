@@ -2247,6 +2247,8 @@ mod box_layout;
 #[cfg(test)]
 mod changes;
 #[cfg(test)]
+mod doubt;
+#[cfg(test)]
 mod files;
 #[cfg(test)]
 mod links;
