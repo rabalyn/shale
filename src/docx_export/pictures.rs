@@ -12,6 +12,10 @@ use std::path::Path;
 /// What a path must not hold to be written in `![[…]]` (DOCX-003): the characters that end a target or the link.
 pub const UNWRITABLE: [char; 4] = ['#', '|', '[', ']'];
 
+/// The extensions (lower case) of the picture files that count: the types of the filter's `PICTURES` list
+/// (`assets/export/shale-docx-export.lua`, which a test keeps the same) and `webp`, which `webp::as_png` makes PNG (DOCX-025).
+pub const PICTURE_TYPES: [&str; 11] = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "svg", "emf", "wmf", "webp"];
+
 /// What becomes of one picture.
 enum Fate {
     /// not a matter of this module
@@ -22,32 +26,45 @@ enum Fate {
     Warn(String),
 }
 
+/// Whether `target` names a picture file by its extension, in any case.
+fn is_picture(target: &str) -> bool {
+    Path::new(target).extension().and_then(|e| e.to_str()).is_some_and(|e| PICTURE_TYPES.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Whether the filter would take `path` (a vault path) for an address: it starts with letters and a colon (`Project: X/p.png`),
+/// which `inside_vault` of the filter refuses (DOCX-023). Such a picture cannot be in the Word file.
+fn looks_like_address(path: &str) -> bool {
+    let mut chars = path.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.find(|c| !(c.is_ascii_alphanumeric() || matches!(*c, '+' | '.' | '-'))) == Some(':')
+}
+
 /// The bytes of the front matter, which the export takes off.
 fn front_matter_len(text: &str) -> usize {
     text.split_inclusive('\n').take(crate::markdown::front_matter_lines(text)).map(str::len).sum()
 }
 
 /// What happens to the picture `target` of the note `rel`; `wiki`: written `![[target]]`, which `prepare_text_with` writes itself,
-/// so that only a path it cannot write is a matter here.
+/// so that only a path it cannot write is a matter here. A formula SVG of a wiki embed is math, no picture.
 fn fate(vault: &Vault, rel: &Path, target: &str, wiki: bool, formula: &dyn Fn(&str) -> Option<String>) -> Fate {
-    let picture = crate::media::is_image(Path::new(target));
-    if !(picture || crate::math::svg::is_svg_target(target)) || (target.contains("://") && !crate::media::outside::is_file_link(target)) {
+    if !is_picture(target) || (target.contains("://") && !crate::media::outside::is_file_link(target)) || (wiki && formula(target).is_some()) {
         return Fate::Leave;
     }
     match vault.resolve_media(target, Some(rel)) {
-        Shown::Vault(p) if wiki => {
+        Shown::Vault(p) => {
             let path = rel_to_string(&p);
-            if picture && formula(target).is_none() && path.contains(UNWRITABLE) {
+            if looks_like_address(&path) {
+                Fate::Warn(format!("“{path}” starts with a word and a colon, which the Word export takes for an address and does not read; rename the folder; it is not in the Word file"))
+            } else if wiki && path.contains(UNWRITABLE) {
                 Fate::Warn(format!("“{path}” has a character in its path that a [[link]] cannot hold (# | [ ]); write the picture as ![](…) or rename the folder; it is not in the Word file"))
-            } else {
+            } else if wiki {
                 Fate::Leave
+            } else {
+                Fate::Write(crate::encoding::percent_path(&path))
             }
         }
-        Shown::Vault(p) => Fate::Write(crate::encoding::percent_path(&rel_to_string(&p))),
-        Shown::Outside(_) if picture => Fate::Warn(format!("“{target}” is outside the vault; only pictures of the vault are put in the Word file, so it is left out")),
-        Shown::Outside(_) | Shown::Checking { .. } => Fate::Leave,
-        Shown::Nothing if picture => Fate::Warn(format!("“{target}” was not found in the vault; it is not in the Word file")),
-        Shown::Nothing => Fate::Leave,
+        Shown::Outside(_) => Fate::Warn(format!("“{target}” is outside the vault; only pictures of the vault are put in the Word file, so it is left out")),
+        Shown::Nothing => Fate::Warn(format!("“{target}” was not found in the vault; it is not in the Word file")),
+        Shown::Checking { .. } => Fate::Leave,
     }
 }
 

@@ -1,6 +1,6 @@
 //! DOCX-026: a Markdown picture is found like every other picture of the vault, and one that is not in the Word file is a warning.
 
-use super::vault_paths;
+use super::{is_picture, looks_like_address, vault_paths, PICTURE_TYPES};
 use crate::docx_export::{export, Job};
 use crate::vault::Vault;
 use std::path::Path;
@@ -54,19 +54,34 @@ fn docx_026_names_with_a_space_a_hash_a_percent_parentheses_and_an_umlaut_are_pe
 
 // spec: DOCX-026
 #[test]
-fn docx_026_every_picture_type_is_written_png_jpg_gif_bmp_webp_and_a_formula_svg() {
-    let (_dir, vault) = vault_with("docx026-types", &["N.md", "p/a.png", "p/b.jpg", "p/c.jpeg", "p/d.gif", "p/e.bmp", "p/f.WEBP", "p/g.svg"]);
-    let text = "![](a.png) ![](b.jpg) ![](c.jpeg) ![](d.gif) ![](e.bmp) ![](f.WEBP) ![](g.svg)\n";
+fn docx_026_every_picture_type_is_written_png_jpg_gif_bmp_webp_tif_emf_wmf_and_svg() {
+    let (_dir, vault) = vault_with("docx026-types", &["N.md", "p/a.png", "p/b.jpg", "p/c.jpeg", "p/d.gif", "p/e.bmp", "p/f.WEBP", "p/g.svg", "p/h.tif", "p/i.TIFF", "p/j.emf", "p/k.wmf"]);
+    let text = "![](a.png) ![](b.jpg) ![](c.jpeg) ![](d.gif) ![](e.bmp) ![](f.WEBP) ![](g.svg) ![](h.tif) ![](i.TIFF) ![](j.emf) ![](k.wmf)\n";
     let (out, warnings) = run(&vault, "N.md", text);
-    assert_eq!(out, "![](p/a.png) ![](p/b.jpg) ![](p/c.jpeg) ![](p/d.gif) ![](p/e.bmp) ![](p/f.WEBP) ![](p/g.svg)\n");
+    assert_eq!(out, "![](p/a.png) ![](p/b.jpg) ![](p/c.jpeg) ![](p/d.gif) ![](p/e.bmp) ![](p/f.WEBP) ![](p/g.svg) ![](p/h.tif) ![](p/i.TIFF) ![](p/j.emf) ![](p/k.wmf)\n");
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 // spec: DOCX-026
 #[test]
+fn docx_026_the_picture_types_are_those_of_the_filters_list_and_webp() {
+    let line = crate::docx_export::FILTER.lines().find(|l| l.starts_with("local PICTURES = {")).expect("the filter has its list of picture types");
+    let inner = &line[line.find('{').unwrap() + 1..line.rfind('}').unwrap()];
+    let mut filter: Vec<&str> = inner.split(',').map(|e| e.split('=').next().unwrap().trim()).filter(|e| !e.is_empty()).collect();
+    filter.push("webp");
+    filter.sort_unstable();
+    let mut ours = PICTURE_TYPES.to_vec();
+    ours.sort_unstable();
+    assert_eq!(ours, filter);
+    assert!(is_picture("A/b.TIF") && !is_picture("a.pdf") && !is_picture("png"));
+}
+
+// spec: DOCX-026
+#[test]
 fn docx_026_a_name_that_two_files_share_is_the_file_the_other_exports_pick() {
-    let (_dir, vault) = vault_with("docx026-twice", &["Notes/A.md", "Notes/dup.png", "a/dup.png", "b/B.md"]);
-    for (note, picked) in [("Notes/A.md", "Notes/dup.png"), ("b/B.md", "a/dup.png")] {
+    let (_dir, vault) = vault_with("docx026-twice", &["Notes/A.md", "Notes/dup.png", "b/dup.png", "b/B.md", "C.md"]);
+    // the nearest: the note's own folder, else the fewest parts, else the path as text ("Notes" before "b")
+    for (note, picked) in [("Notes/A.md", "Notes/dup.png"), ("b/B.md", "b/dup.png"), ("C.md", "Notes/dup.png")] {
         let shown = vault.resolve_media("dup.png", Some(Path::new(note)));
         assert_eq!(shown, crate::vault::Shown::Vault(picked.into()), "what the other exports pick");
         let (out, warnings) = run(&vault, note, "![](dup.png)");
@@ -95,6 +110,32 @@ fn docx_026_a_picture_that_is_not_in_the_vault_is_one_warning_for_each_target_in
     assert_eq!(warnings.len(), 3, "{warnings:?}");
     for name in ["gone.png", "gone.webp", "other/gone.jpg"] {
         assert_eq!(warnings.iter().filter(|w| w.contains(name) && w.contains("not found")).count(), 1, "{name}: {warnings:?}");
+    }
+}
+
+// spec: DOCX-026
+#[test]
+fn docx_026_a_missing_svg_or_tif_is_a_warning_in_both_syntaxes_but_a_formula_svg_is_not() {
+    let (_dir, vault) = vault_with("docx026-missing-types", &["N.md", "a#b/f.svg"]);
+    let text = "![[gone.svg]] ![](gone.svg) ![[gone.tif]] ![](gone.TIFF)\n";
+    let (out, warnings) = run(&vault, "N.md", text);
+    assert_eq!(out, text);
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    // a formula SVG is math, whatever its path holds
+    let (_, told) = vault_paths(&vault, Path::new("N.md"), "![[f.svg]]\n", &|t| (t == "f.svg").then(|| "x^2".to_string()));
+    assert!(told.is_empty(), "{told:?}");
+    let (_, told) = run(&vault, "N.md", "![[f.svg]]\n");
+    assert_eq!(told.len(), 1, "an SVG that is no formula is a picture: {told:?}");
+}
+
+// spec: DOCX-026
+#[test]
+fn docx_026_a_path_that_starts_with_a_word_and_a_colon_is_taken_for_an_address() {
+    for path in ["Project: X/p.png", "a:b.png", "Z9+.-:/p.png"] {
+        assert!(looks_like_address(path), "{path}");
+    }
+    for path in ["p.png", "Project/x: y.png", "9a:b.png", ":a.png", "a b:c.png", "dir/a:b.png", ""] {
+        assert!(!looks_like_address(path), "{path}");
     }
 }
 
