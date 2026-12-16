@@ -21,6 +21,14 @@ fn after_the_second(w: &mut W) {
     w.hl.frames(&mut w.app, 2);
 }
 
+/// A window that keeps no file history and a vault that has no ID: with the history on (the default) the window's own job that saves a version of the changed
+/// notes writes the ID (`history::locate`, SYNC-031), and the first frames of a window do that.
+fn without_history(w: &mut W) {
+    w.app.cfg.history.enabled = false;
+    let _ = std::fs::remove_file(w.dir.join(".shale").join("history-id"));
+    w.quiet();
+}
+
 fn id_of(w: &W) -> Option<String> {
     crate::git::history::vault_id(&w.dir)
 }
@@ -44,6 +52,7 @@ fn deleted_message_below_a_line(w: &mut W) -> (std::path::PathBuf, String) {
 #[test]
 fn own_016_a_scan_of_the_notes_writes_no_id_into_a_vault_that_has_none() {
     let mut w = W::new("questions-no-id");
+    without_history(&mut w);
     assert_eq!(id_of(&w), None, "the vault starts without an ID");
     after_the_second(&mut w);
     // the scan ran (the key of what it looked at is set), and made no ID
@@ -57,6 +66,7 @@ fn own_016_a_scan_of_the_notes_writes_no_id_into_a_vault_that_has_none() {
 #[test]
 fn own_016_a_question_is_asked_without_an_id_and_the_answer_keep_makes_the_id_and_the_record() {
     let mut w = W::new("questions-keep");
+    without_history(&mut w);
     let (note, id) = deleted_message_below_a_line(&mut w);
     assert_eq!(id_of(&w), None);
     after_the_second(&mut w);
