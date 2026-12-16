@@ -166,7 +166,7 @@ pub fn found(vault: &Vault, it: &Item) -> Option<PathBuf> {
         Source::Social { saved, .. } => saved.thread.iter().any(|p| crate::social::note::note_has_post(text, &p.id)),
         _ => marker.as_ref().is_some_and(|m| front_lines(text).any(|l| l.trim() == m)),
     };
-    let held = it.already.as_ref().filter(|p| !crate::addons::layout_note::find::is_conflict_copy(p) && crate::fsutil::read_to_string(vault.abs(p)).is_ok_and(|t| says(&t)));
+    let held = it.already.as_ref().filter(|p| !crate::addons::layout_note::find::is_conflict_copy(p) && crate::vault::read_note_file(&vault.abs(p)).is_ok_and(|(t, _)| says(&t)));
     // the first by path, whatever order the index has (two notes that say they are the item: the second is the person's)
     let all = vault.notes.iter().filter(|(p, n)| !crate::addons::layout_note::find::is_conflict_copy(p) && says(&n.text)).map(|(p, _)| p.clone()).min();
     match (held, all) {
@@ -185,8 +185,8 @@ pub fn set_link(text: &str, key: &str, link: &str) -> Option<String> {
 /// holds posts of a thread that the import does not have (a shorter thread never replaces a longer one: the posts may be gone at the source). None: it may be written.
 pub fn refuse(vault: &Vault, rel: &std::path::Path, it: &Item) -> Option<String> {
     let name = crate::vault::rel_to_string(rel);
-    let text = match crate::fsutil::read_to_string(vault.abs(rel)) {
-        Ok(t) => t,
+    let text = match crate::vault::read_note_file(&vault.abs(rel)) {
+        Ok((t, _)) => t,
         Err(e) => return Some(format!("{name} could not be read and is left as it is: {e}")),
     };
     if line::take(&unix(&text), &is_start).state == State::Foreign {
@@ -234,19 +234,23 @@ pub fn link_neighbours(vault: &mut Vault, note: &std::path::Path, neighbours: Ve
 pub fn replace(vault: &mut Vault, rel: &std::path::Path, made: &str) -> std::io::Result<bool> {
     let (root, note) = (vault.root.clone(), vault.abs(rel));
     let mut failed: Option<String> = None;
-    let changed = vault.edit_note(rel, |old| match again(old, made) {
-        Err(Foreign) => {
-            failed = Some(format!("{} was written by a newer Shale and is left as it is: update Shale", crate::vault::rel_to_string(rel)));
-            None
-        }
-        Ok(m) => {
-            if m.copy {
-                if let Err(e) = crate::addons::layout_note::write::keep_copy(&root, &note, old) {
-                    failed = Some(e);
-                    return None;
-                }
+    let changed = vault.edit_note(rel, |old| {
+        // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
+        failed = None;
+        match again(old, made) {
+            Err(Foreign) => {
+                failed = Some(format!("{} was written by a newer Shale and is left as it is: update Shale", crate::vault::rel_to_string(rel)));
+                None
             }
-            Some(m.text)
+            Ok(m) => {
+                if m.copy {
+                    if let Err(e) = crate::addons::layout_note::write::keep_copy(&root, &note, old) {
+                        failed = Some(e);
+                        return None;
+                    }
+                }
+                Some(m.text)
+            }
         }
     });
     match failed {

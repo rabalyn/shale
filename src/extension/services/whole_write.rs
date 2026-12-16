@@ -98,7 +98,10 @@ fn entered(source_abs: &Path, extension: &str, id: &str, note: PathBuf) {
 pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), String> {
     let Job { root, source, notes, addons_folder, extension, p, utc, known } = job;
     let tags: Vec<String> = p.tags.iter().map(|t| clean_tag(t)).filter(|t| !t.is_empty()).collect();
-    let version = Version { title: &p.title, text: &p.text, tags: &tags };
+    // a NUL of the add-on's words becomes U+FFFD before anything is made of them, so the check line, the hash that is kept and the note all come from the
+    // same text (#1487)
+    let (title_words, body_words) = (crate::vault::replace_nul(&p.title), crate::vault::replace_nul(&p.text));
+    let version = Version { title: &title_words, text: &body_words, tags: &tags };
     let front = import::front(&[("imported", day_text(crate::time::now())), ("source", import::yaml(extension)), ("source_id", import::yaml(&p.id))], &tags);
     // the person may have moved or renamed it: it is found by what it says; the person may have deleted it: then it is made again
     // (the note the host wrote at that path is trusted only while it says it is this note: the person may have moved it and put another file there)
@@ -110,6 +113,8 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
         let (mut why, mut foreign) = (None, false);
         let mut left: Option<String> = None;
         let changed = vault.edit_note(&rel, |old| {
+            // the edit runs again when another program saved the note meanwhile (#1430): what an earlier run left is not this run's answer
+            (foreign, why, left) = (false, None, None);
             // the host kept the hash of what it left in it: for a note **without** a line, nobody edited it since (OWN-017 b); a value in the line always wins
             let proven = mine.as_deref() == Some(crate::digest::sha256_hex(old.as_bytes()).as_str());
             match whole::merge(old, &version, proven) {
@@ -140,7 +145,7 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
         let hash = left.map(|t| crate::digest::sha256_hex(t.as_bytes())).unwrap_or_default();
         return Ok((rel, true, hash));
     }
-    let title = import::safe_title(&format!("{} {}", day_text(utc), p.title.trim()));
+    let title = import::safe_title(&format!("{} {}", day_text(utc), title_words.trim()));
     let text = whole::new_note(&front, &version);
     let item = Item { source: Source::Markdown { name: format!("{title}.md"), text, lift: false }, include: true, title, att_on: vec![], already: None, people: vec![], continues: None };
     let options = Options { folder: notes, addons_folder: addons_folder.to_string(), ..Default::default() };
@@ -152,5 +157,67 @@ pub fn write(vault: &mut Vault, job: Job) -> Result<(PathBuf, bool, String), Str
             Ok((path, false, String::new()))
         }
         None => Err(done.errors.join("; ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shale_fsio::fault::{self, Fault, Step};
+    use std::fs;
+
+    fn proposal(text: &str) -> VaultPropose {
+        VaultPropose { account: "a".into(), id: "t1".into(), title: "One".into(), text: text.into(), tags: vec![], time: None, folder: None, layout: None, family: None }
+    }
+
+    fn job<'a>(root: &'a Path, p: &'a VaultPropose) -> Job<'a> {
+        Job { root, source: Path::new("addons"), notes: PathBuf::from("addons").join("zammad"), addons_folder: "addons", extension: "zammad", p, utc: 0, known: None }
+    }
+
+    // spec: EXT-057, OWN-009, DATA-003
+    #[test]
+    fn ext_057_a_whole_note_that_the_person_saved_between_the_read_and_the_replace_is_merged_again_and_keeps_both_texts() {
+        let d = test_dir::TestDir::new("whole-race");
+        if !shale_fsio::exchange_supported(&d) {
+            return;
+        }
+        let root: &Path = &d;
+        let mut v = Vault::open(root).unwrap();
+        let (rel, replaced, _) = write(&mut v, job(root, &proposal("first"))).unwrap();
+        assert!(!replaced);
+        let abs = d.join(&rel);
+        let mut typed = fs::read_to_string(&abs).unwrap();
+        typed.push_str("\nTyped by the person.\n");
+        fs::write(&abs, &typed).unwrap();
+        v.rescan();
+        // the person saves again in the moment between the read of `edit_note` and its replace
+        let more = format!("{typed}Typed meanwhile.\n");
+        let at = abs.clone();
+        // the break: in `Vault::edit_note` write with `fsutil::write_atomic_in` (the unchecked write): "Typed meanwhile." is gone
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&at, &more).unwrap())));
+        let (rel2, replaced, hash) = write(&mut v, job(root, &proposal("second"))).unwrap();
+        drop(armed);
+        assert!(replaced && rel2 == rel);
+        let now = fs::read_to_string(&abs).unwrap();
+        assert!(now.contains("second") && !now.contains("first") && now.contains("Typed by the person.") && now.contains("Typed meanwhile."), "{now}");
+        assert_eq!(hash, crate::digest::sha256_hex(now.as_bytes()), "the hash is of the text of the run that was written, not of the first one");
+    }
+
+    // spec: EXT-057, DATA-008, #1487
+    #[test]
+    fn data_008_a_whole_note_with_a_nul_in_the_words_of_the_add_on_is_written_with_the_replacement_character_and_its_hash_is_of_that_text() {
+        let d = test_dir::TestDir::new("whole-nul");
+        let root: &Path = &d;
+        let mut v = Vault::open(root).unwrap();
+        // the break: in `write` build the `Version` from `p.text` instead of `body_words`: the new note and the replace are refused, and `unwrap` fails
+        let (rel, replaced, _) = write(&mut v, job(root, &proposal("one\0two"))).unwrap();
+        assert!(!replaced);
+        let abs = d.join(&rel);
+        assert!(fs::read_to_string(&abs).unwrap().contains("one\u{fffd}two"));
+        let (rel2, replaced, hash) = write(&mut v, job(root, &proposal("one\0three"))).unwrap();
+        assert!(replaced && rel2 == rel);
+        let bytes = fs::read(&abs).unwrap();
+        assert!(!bytes.contains(&0) && String::from_utf8_lossy(&bytes).contains("one\u{fffd}three"));
+        assert_eq!(hash, crate::digest::sha256_hex(&bytes), "the hash is of the text that was written, with the replacement character");
     }
 }

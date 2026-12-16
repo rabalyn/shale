@@ -1,4 +1,4 @@
-//! The system ends the session (DATA-026, DATA-027, #1456): a logout, a shutdown, `kill`, a closed terminal.
+//! The system ends the session (DATA-038, DATA-027, #1456): a logout, a shutdown, `kill`, a closed terminal.
 //!
 //! Linux and macOS tell the program with a signal (SIGTERM, SIGHUP, SIGINT, [`unix`]); Windows sends `WM_QUERYENDSESSION` and
 //! `WM_ENDSESSION` to every top-level window ([`windows`]). Neither is handled by the window toolkit, so without this module

@@ -3,7 +3,7 @@
 use crate::git::tests::{write, Env};
 use crate::git::*;
 use crate::gitsync::{connect, sync, Report};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn opts(env: &Env) -> Options {
     Options { private_folders: vec!["Adressbuch".into()], ..env.opts("test") }
@@ -241,7 +241,7 @@ fn the_list_of_checked_files_is_read_back_and_a_broken_one_is_empty() {
     assert!(!guard::Checked::load(&v).has("A/b.md", "abc"));
     write(&v, guard::CHECKED, "not json");
     assert!(!guard::Checked::load(&v).has("A/b.md", "abc"));
-    let f = guard::Finding { path: "A/b.md".into(), blob: "abc".into(), why: guard::Why::Folder("A".into()), committed: false };
+    let f = guard::Finding { path: "A/b.md".into(), at: "A/b.md".into(), blob: "abc".into(), why: guard::Why::Folder("A".into()), committed: false };
     guard::approve(&v, std::slice::from_ref(&f)).unwrap();
     let c = guard::Checked::load(&v);
     assert!(c.has("A/b.md", "abc") && !c.has("A/b.md", "abd") && !c.has("A/c.md", "abc"));
@@ -373,8 +373,309 @@ fn sync_102_a_vault_that_cannot_be_opened_holds_the_files_instead_of_letting_the
     // a file where the vault should be: it cannot be opened, so the contacts are not known
     let not_a_vault = dir.join("blocker");
     crate::fsutil::write_atomic(&not_a_vault, b"x").unwrap();
-    let files = [("Note.md".to_string(), "0".repeat(40)), ("Docs/picture.png".to_string(), "1".repeat(40))];
+    let files = [(PathBuf::from("Note.md"), "0".repeat(40), false), (PathBuf::from("Docs/picture.png"), "1".repeat(40), false)];
     let held = guard::findings(&env.git, &not_a_vault, &[], &files, false);
     assert_eq!(held.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Note.md", guard::Why::Found(Kind::Unread, 0)), ("Docs/picture.png", guard::Why::Found(Kind::Unread, 0))]);
     assert!(guard::Why::Found(Kind::Unread, 0).words().contains("could not finish"));
+}
+
+// spec: SYNC-092, DATA-026
+#[test]
+fn data_026_a_marked_mail_and_a_marked_saved_chat_are_held_back_and_a_marked_committed_note_is_checked_as_pushed() {
+    let env = Env::new("guard-mark");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write(&v, "Mail/Re Offer.md", "\u{feff}---\ntype: email\n---\nHello\n");
+    write(&v, "Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", "\u{feff}---\ntype: chat-archive\n---\nprivate\n");
+    write(&v, "Plain.md", "\u{feff}---\ntype: note\n---\nHello\n");
+    let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
+    // the break: in `note_types::type_value` take out `crate::vault::without_mark`: `private_type` and `chat_type` see no type in the raw bytes and both notes pass (the fallback scan of `ScanFile::text` skips `ImportedNote`, so nothing else stops them)
+    let r = sync_with(&env, &v, &o);
+    let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
+    why.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(why, vec![("Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md".to_string(), guard::Why::Kind("chat-archive".into())), ("Mail/Re Offer.md".to_string(), guard::Why::Kind("email".into()))]);
+    assert!(!r.pushed);
+    assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Plain.md"]);
+    // a marked note that is already committed: the blob is what is checked
+    let env = Env::new("guard-mark-blob");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Mail/Offer.md", "\u{feff}---\ntype: email\n---\nHello\n");
+    assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
+    std::fs::remove_file(v.join("Mail/Offer.md")).unwrap();
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.len() == 1 && r.blocked[0].committed && r.blocked[0].why == guard::Why::Kind("email".into()), "{r:?}");
+    assert!(!r.pushed && remote_files(&env, &remote).is_empty());
+}
+
+/// A file with these bytes (the `write` of the helpers takes text, and these tests need bytes that are no text).
+fn write_bytes(vault: &Path, rel: &str, bytes: &[u8]) {
+    let p = vault.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    crate::fsutil::write_atomic(&p, bytes).unwrap();
+}
+
+fn utf16(text: &str, le: bool, bom: bool) -> Vec<u8> {
+    crate::encoding::Charset::encode_utf16(text, le, bom)
+}
+
+/// A name with an umlaut is a known contact (a note of type `contact`, UTF-8): "Hans Müller".
+fn known_hans(v: &Path) {
+    write(v, "People/Hans Müller.md", "---\ntype: contact\nname: Hans Müller\n---\nFriend\n");
+}
+
+// spec: SYNC-092, SYNC-102, SYNC-141, #1487
+#[test]
+fn sync_141_a_known_name_with_an_umlaut_is_found_in_a_windows_1252_note_and_text_file_staged_and_committed() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-1252");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    known_hans(&v);
+    // the break: in `classify` read the text with `String::from_utf8_lossy` again: the 0xFC is U+FFFD, the name is not found and both files go through
+    write_bytes(&v, "Brief.md", b"Hans M\xfcller called.\n");
+    write_bytes(&v, "Docs/list.csv", b"name,mail\nHans M\xfcller,x\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    let why = |r: &Report, p: &str| r.blocked.iter().find(|f| f.path == p).map(|f| (f.why.clone(), f.committed));
+    assert_eq!(why(&r, "Brief.md"), Some((guard::Why::Found(Kind::KnownContact, 1), false)));
+    assert_eq!(why(&r, "Docs/list.csv"), Some((guard::Why::Found(Kind::KnownContact, 2), false)));
+    assert!(!env.git(&v, &["ls-files"]).contains("Brief.md"), "held back, not committed");
+    // the same files in a commit that is not pushed yet: the blob is read
+    let env = Env::new("guard-1252-blob");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write_bytes(&v, "Brief.md", b"Hans M\xfcller called.\n");
+    write_bytes(&v, "Docs/list.csv", b"name,mail\nHans M\xfcller,x\n");
+    assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 2);
+    known_hans(&v);
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    assert_eq!(why(&r, "Brief.md"), Some((guard::Why::Found(Kind::KnownContact, 1), true)));
+    assert_eq!(why(&r, "Docs/list.csv"), Some((guard::Why::Found(Kind::KnownContact, 2), true)));
+}
+
+// spec: SYNC-092, SYNC-102, SYNC-141, #1487
+#[test]
+fn sync_141_a_file_that_cannot_be_read_as_text_is_held_named_allowed_for_that_blob_and_asked_again_when_it_changes() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-unread");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let text = "Beispielstra\u{df}e 12\n";
+    let damaged = b"Gr\xc3\xbc\xc3\x9fe aus K\xc3\xb6ln, ein \xff Byte\n".to_vec();
+    let files: [(&str, Vec<u8>); 6] = [
+        ("Le.md", utf16(text, true, true)),
+        ("LeNoMark.md", utf16(text, true, false)),
+        ("Be.md", utf16(text, false, true)),
+        ("BeNoMark.md", utf16(text, false, false)),
+        ("Damaged.md", damaged.clone()),
+        ("Docs/damaged.csv", damaged.clone()),
+    ];
+    for (name, bytes) in &files {
+        write_bytes(&v, name, bytes);
+    }
+    write(&v, "Plain.md", "nothing here\n");
+    // the break: in `classify` turn the `Err` of `personal_data::file_text` into "nothing found": the files go through unchecked
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(!r.pushed);
+    let mut held: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
+    held.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want: Vec<String> = files.iter().map(|(n, _)| n.to_string()).collect();
+    want.sort();
+    assert_eq!(held.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), want);
+    assert!(held.iter().all(|(_, w)| *w == guard::Why::Found(Kind::Unread, 0)), "{held:?}");
+    let words = guard::Why::Found(Kind::Unread, 0).words();
+    assert!(words.contains("cannot be read as text") && words.contains("UTF-16") && words.contains("damaged UTF-8"), "{words}");
+    // the usual way out: "push anyway (I checked)" is for this version of each file (its blob) only
+    guard::approve(&v, &r.blocked).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.is_empty() && r.pushed, "{:?}", r.blocked);
+    assert!(remote_files(&env, &remote).contains(&"Damaged.md".to_string()));
+    // a changed file (another blob, the same length) is asked again
+    let mut other = damaged.clone();
+    let at = other.iter().position(|b| *b == 0xff).unwrap();
+    other[at] = 0xfe;
+    write_bytes(&v, "Damaged.md", &other);
+    let r = sync_with(&env, &v, &opts(&env));
+    assert_eq!(r.blocked.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Damaged.md", guard::Why::Found(Kind::Unread, 0))]);
+    assert!(!r.pushed);
+    // the same, in a commit that is not pushed yet
+    let env = Env::new("guard-unread-blob");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write_bytes(&v, "Le.md", &utf16(text, true, true));
+    assert_eq!(sync_with(&env, &v, &opts(&env)).committed, 1);
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &opts(&env));
+    assert!(r.blocked.len() == 1 && r.blocked[0].committed && r.blocked[0].why == guard::Why::Found(Kind::Unread, 0), "{r:?}");
+    assert!(!r.pushed && remote_files(&env, &remote).is_empty());
+}
+
+// spec: SYNC-102, SYNC-141, #1487
+#[test]
+fn sync_141_a_file_or_a_blob_that_cannot_be_read_is_held_and_never_let_through() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-readfail");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    // the break: in `classify` turn the failed `open_read` or `cat-file` back into `.ok()?` (nothing found): both are then let through
+    let missing = [(PathBuf::from("Gone.md"), "0".repeat(40), false), (PathBuf::from("Gone.csv"), "1".repeat(40), false)];
+    let held = guard::findings(&env.git, &v, &[], &missing, false);
+    assert_eq!(held.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Gone.md", guard::Why::Found(Kind::Unread, 0)), ("Gone.csv", guard::Why::Found(Kind::Unread, 0))]);
+    let held = guard::findings(&env.git, &v, &[], &missing, true);
+    assert_eq!(held.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Gone.md", guard::Why::Found(Kind::Unread, 0)), ("Gone.csv", guard::Why::Found(Kind::Unread, 0))]);
+}
+
+// spec: SYNC-092, SYNC-141, #1487
+#[test]
+fn sync_141_a_note_bigger_than_4_kib_keeps_its_type_in_the_front_matter_and_a_nul_byte_holds_the_note() {
+    use crate::personal_data::Kind;
+    let env = Env::new("guard-big");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    // the type is read from the decoded text and not only from the first 4 KiB: a front matter with a long first key
+    write(&v, "Mail/Long.md", &format!("---\nnote: {}\ntype: email\n---\nHello\n", "x".repeat(6000)));
+    // needs `decode_note` to refuse every NUL (#1487)
+    write_bytes(&v, "Nul.md", b"valid\0utf8\n");
+    let r = sync_with(&env, &v, &opts(&env));
+    let why = |p: &str| r.blocked.iter().find(|f| f.path == p).map(|f| f.why.clone());
+    assert_eq!(why("Mail/Long.md"), Some(guard::Why::Kind("email".into())));
+    assert_eq!(why("Nul.md"), Some(guard::Why::Found(Kind::Unread, 0)));
+}
+
+const DAMAGED: &[u8] = b"Gr\xc3\xbc\xc3\x9fe aus K\xc3\xb6ln, ein \xff Byte\n";
+
+fn private_opts(env: &Env) -> Options {
+    Options { private_folders: vec!["addons".into()], ..env.opts("test") }
+}
+
+/// (path, why) of what a sync held, sorted.
+fn held(r: &Report) -> Vec<(String, guard::Why)> {
+    let mut v: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+// spec: SYNC-141, #1487
+#[test]
+fn sync_141_a_new_unlinked_picture_is_held_while_a_private_note_cannot_be_read_and_approve_lets_exactly_that_blob_through() {
+    let env = Env::new("guard-links-unknown");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let o = private_opts(&env);
+    write_bytes(&v, "addons/Zammad/Bad.md", DAMAGED);
+    // a readable ordinary note links one picture; a readable private note links another (Linked wins)
+    write(&v, "Note.md", "see ![[z_media/linked.png]]\n");
+    write(&v, "addons/Zammad/Ticket.md", "![[z_media/private.png]]\n");
+    for f in ["z_media/linked.png", "z_media/private.png", "z_media/new.png"] {
+        write(&v, f, &format!("picture {f}"));
+    }
+    // a new file of the sync's own (a dot file, a file below a dot folder) is never held by this rule
+    write(&v, ".gitattributes", "# attributes\n");
+    write(&v, ".hidden/pic.png", "picture");
+    // the break: in `findings` take out `.or_else(|| maybe_linked(p, *new))`: the new picture goes through
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.pushed);
+    let got = held(&r);
+    let why = |p: &str| got.iter().find(|(f, _)| f == p).map(|(_, w)| w.clone());
+    assert_eq!(why("z_media/new.png"), Some(guard::Why::LinkedUnknown("addons/Zammad/Bad.md".into())));
+    assert_eq!(why("z_media/private.png"), Some(guard::Why::Linked));
+    // the break: in `maybe_linked` take out the `dotted` test: the dot files are held too
+    assert_eq!((why(".gitattributes"), why(".hidden/pic.png")), (None, None));
+    // the break: in `maybe_linked` drop the `readable.contains` test: a picture that a readable ordinary note links is held too
+    assert_eq!(why("z_media/linked.png"), None);
+    assert_eq!(why("Note.md"), None);
+    let words = guard::Why::LinkedUnknown("addons/Zammad/Bad.md".into()).words();
+    assert!(words.contains("“addons/Zammad/Bad.md”") && words.contains("cannot be read") && words.contains("cannot tell whether it links this file"), "{words}");
+    assert!(!env.git(&v, &["ls-files"]).contains("new.png"), "held back, not committed");
+    // exclude works like for a linked file
+    assert!(guard::excludable(r.blocked.iter().find(|f| f.path == "z_media/new.png").unwrap()));
+    // push anyway for this blob only
+    let one: Vec<guard::Finding> = r.blocked.iter().filter(|f| f.path == "z_media/new.png").cloned().collect();
+    guard::approve(&v, &one).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert!(!held(&r).iter().any(|(p, _)| p == "z_media/new.png"), "{:?}", held(&r));
+    assert!(!r.pushed, "the note and the private picture still wait");
+    // another version of the picture is another blob: it is held again, now at the push (the addition is in an unpushed commit)
+    write(&v, "z_media/new.png", "picture changed");
+    let r = sync_with(&env, &v, &o);
+    let f = r.blocked.iter().find(|f| f.path == "z_media/new.png").expect("held again");
+    assert!(f.committed && f.why == guard::Why::LinkedUnknown("addons/Zammad/Bad.md".into()), "{f:?}");
+}
+
+// spec: SYNC-141, #1487
+#[test]
+fn sync_141_a_committed_new_picture_is_held_and_it_passes_once_the_note_is_readable_or_when_no_private_note_is_unreadable() {
+    let env = Env::new("guard-links-committed");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write_bytes(&v, "addons/Zammad/Bad.md", DAMAGED);
+    write(&v, "z_media/new.png", "picture");
+    write(&v, "z_media/gone.png", "picture");
+    let o = private_opts(&env);
+    assert!(sync_with(&env, &v, &o).committed >= 3, "no remote: everything is committed");
+    // a picture that was committed and then deleted is not in the index, and is still held (the test is not "in the index")
+    std::fs::remove_file(v.join("z_media/gone.png")).unwrap();
+    let remote = env.bare();
+    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
+    let r = sync_with(&env, &v, &o);
+    assert!(r.blocked.iter().any(|f| f.path == "z_media/gone.png" && f.committed && matches!(f.why, guard::Why::LinkedUnknown(_))), "{:?}", held(&r));
+    let f = r.blocked.iter().find(|f| f.path == "z_media/new.png").expect("held");
+    assert!(f.committed && f.why == guard::Why::LinkedUnknown("addons/Zammad/Bad.md".into()), "{f:?}");
+    // the note becomes readable and does not link the picture: the picture passes (the note itself is held by its folder)
+    write(&v, "addons/Zammad/Bad.md", "readable now\n");
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.blocked.iter().any(|f| f.path == "z_media/new.png"), "{:?}", held(&r));
+}
+
+// spec: SYNC-141, #1487
+#[test]
+fn sync_141_a_picture_the_remote_has_and_an_unreadable_note_outside_the_private_folders_hold_no_picture() {
+    let env = Env::new("guard-links-pass");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    let o = private_opts(&env);
+    write(&v, "z_media/old.png", "picture");
+    assert!(sync_with(&env, &v, &o).pushed);
+    // a private note that cannot be read, and a changed picture that the remote has: status M, not held by this rule
+    write_bytes(&v, "addons/Bad.md", DAMAGED);
+    write(&v, "z_media/old.png", "picture changed");
+    // the break: in `maybe_linked` drop `!new`: the changed picture is held
+    let r = sync_with(&env, &v, &o);
+    assert!(!r.blocked.iter().any(|f| f.path == "z_media/old.png"), "{:?}", held(&r));
+    // an unreadable note outside the private folders does not trigger the rule (the note itself is held)
+    let env = Env::new("guard-links-outside");
+    let remote = env.bare();
+    let v = env.vault("vault", &remote);
+    write_bytes(&v, "Garden/Bad.md", DAMAGED);
+    write(&v, "z_media/new.png", "picture");
+    let r = sync_with(&env, &v, &private_opts(&env));
+    assert_eq!(held(&r), vec![("Garden/Bad.md".to_string(), guard::Why::Found(crate::personal_data::Kind::Unread, 0))]);
+}
+
+// spec: SYNC-141, #1487
+#[test]
+fn sync_141_a_picture_added_in_one_unpushed_commit_and_changed_in_a_later_one_is_new_in_every_version() {
+    let env = Env::new("guard-links-two");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    let o = private_opts(&env);
+    write_bytes(&v, "addons/Zammad/Bad.md", DAMAGED);
+    write(&v, "z_media/new.png", "first");
+    sync_with(&env, &v, &o);
+    write(&v, "z_media/new.png", "second");
+    sync_with(&env, &v, &o);
+    // the break: in `unpushed` take out the loop that sets `new` from `added`: the second version (status M) is not held
+    let files = guard::unpushed(&env.git, &v, None).unwrap();
+    let pics: Vec<&guard::Changed> = files.iter().filter(|(p, _, _)| p == Path::new("z_media/new.png")).collect();
+    assert_eq!(pics.len(), 2);
+    assert!(pics.iter().all(|(_, _, new)| *new));
+    let held = guard::findings(&env.git, &v, &o.private_folders, &files, true);
+    assert_eq!(held.iter().filter(|f| f.path == "z_media/new.png" && matches!(f.why, guard::Why::LinkedUnknown(_))).count(), 2);
 }

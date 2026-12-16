@@ -1,4 +1,4 @@
-//! Linux and macOS: SIGTERM, SIGHUP and SIGINT mean that the session ends (DATA-026, #1456): `kill`, a shutdown or logout (systemd, launchd),
+//! Linux and macOS: SIGTERM, SIGHUP and SIGINT mean that the session ends (DATA-038, #1456): `kill`, a shutdown or logout (systemd, launchd),
 //! a closed terminal, Ctrl+C.
 //!
 //! What a signal handler may do is very little. Ours stores an atomic and writes one byte to a pipe, nothing else (no allocation, no lock,

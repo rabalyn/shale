@@ -175,8 +175,12 @@ that you know who can read it.
 - What only Shale knows is **not passed on as if it rendered**: a callout (`> [!note] Title`) becomes a quote with its
   title in bold, `[[a note]]` is its name (or its alias), never its path or content (but a link to exactly one file of your vault
   attaches that file, see **Files as attachments** below), an embed `![[note]]` is just the
-  name (the note or picture is not inlined; an embed of one file of your vault attaches it like a link), `%%comments%%` are dropped, and `$math$`, `==highlights==` and `#tags` stay the
+  name (the note or picture is not inlined; an embed of one file of your vault attaches it like a link), comments (`%%comments%%` and `<!-- comments -->`, also over several lines) and your own versions are dropped (a quiet line under the buttons says how many stay in the box), and `$math$`, `==highlights==` and `#tags` stay the
   text you typed.
+- **When Shale cannot tell what is private, nothing is sent.** A `%%` or a `<!--` that has no clear partner (`50 %% x` on one line
+  and `%%a private note%%` on the next, an unclosed `<!--`, a comment inside a comment) could pair the wrong marks, so Send is off,
+  the send key does nothing, no file dialog opens, the text stays where it is, and a line under the buttons names the line. Close the
+  comment, or write the sign in code (`%%`), and it can go. Code, in backticks or a fenced block, keeps its signs.
 - **Preview** (a toggle below the box, on by default): shows what other clients will show, as it will be sent, with
   every keystroke; a text over 20,000 characters says "Preview off for long text". Switch the default off with
   **Settings → Matrix → Sending → Show a preview below the box**.
@@ -331,12 +335,15 @@ that you know who can read it.
   send: nothing was sent, and the text and the chips stay in the box. Only after the last **Send file** does the text go (through the undo
   window above) and the files after it. A file larger than the server takes, or larger than the 25 MB that Shale sends at most, is refused, naming the file and the limit. If a file changed after you
   answered, it is **not** sent: the question comes again with the file as it is now.
+  A note goes as the file is on disk, so its comments (`%%…%%`, `<!-- … -->`) and your own versions go along. The question says so in the
+  warning colour ("This note holds 2 comments and 1 version of your own. They are sent with the file."): how many, never what they say.
+  It is a warning, **Send file** still works, and the file is not changed.
 - **The personal-data check**: for a note the question runs the same check as publishing a site (see [[Publishing a vault]]) before
   its button is enabled, on this computer and offline. When it finds something (an address, a phone number, an IBAN…) it lists
   what, where and a preview, and **Send anyway (I checked)** works only after you used **Open the note** (it opens in a tab) and the
   question was asked again. Notes of the chat archive (below your chat folder, `type: chat-messages`) and guarded data (address books,
   the ticket folder, imported mail and tickets) always need this step, finding or not. A choice that publishing remembers is not used
-  here. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
+  here. A note is read the way the vault reads it, so a note in Windows-1252 is checked with its umlauts; one that cannot be read as text (for example UTF-16 or damaged text) is **not sent** and the question says why. If the check cannot run, fails or takes too long, the note is **not sent** and the question says why; there is no switch that
   skips it. A picture, a PDF or an archive is not read for personal data ("Not checked for personal data (a picture)"); it is only
   checked by where it lies.
 - **While it uploads**: the file is a task in the **corner indicator** ("Sending *name*… (40 %)") with **Cancel**, and the timeline

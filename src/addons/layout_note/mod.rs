@@ -46,6 +46,8 @@ mod golden;
 mod merge_tests;
 #[cfg(test)]
 mod owned_tests;
+#[cfg(all(test, unix))]
+mod write_race_tests;
 #[cfg(test)]
 pub mod zammad_fixture;
 

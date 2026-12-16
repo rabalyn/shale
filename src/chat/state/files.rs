@@ -623,7 +623,7 @@ mod tests {
     // spec: CHAT-525, CHAT-526
     #[test]
     fn chat_525_what_blocks_the_confirmation_is_said_in_words() {
-        let ready = |needs: bool, size: u64| Stage::Ready(Prepared { size, hash: 0, findings: vec![], guarded: needs.then(|| "it is in the folder of your saved chats".to_string()), scanned: true });
+        let ready = |needs: bool, size: u64| Stage::Ready(Prepared { size, hash: 0, findings: vec![], guarded: needs.then(|| "it is in the folder of your saved chats".to_string()), scanned: true, private: Default::default() });
         let mut pending = Pending::for_test(note("N.md"), Stage::Checking, false);
         let p = &mut pending;
         assert_eq!(p.blocked(None).as_deref(), Some("Checking…"));

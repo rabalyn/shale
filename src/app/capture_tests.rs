@@ -55,6 +55,46 @@ fn data_018_a_capture_into_a_note_that_cannot_be_read_is_an_error() {
     assert!(app.capture_write(&window(rel, "x")).is_err());
 }
 
+/// The bytes of `Tasks.md` of `root`: one byte order mark at the start and not a second one, and the text after it.
+fn marked_text_of_tasks(root: &Path) -> String {
+    let bytes = std::fs::read(root.join("Tasks.md")).unwrap();
+    assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark at the start: {:?}", String::from_utf8_lossy(&bytes));
+    String::from_utf8(bytes[3..].to_vec()).unwrap()
+}
+
+// spec: DATA-018, DATA-026
+#[test]
+fn data_026_a_capture_into_a_closed_note_with_a_byte_order_mark_adds_the_text_and_keeps_the_mark_once() {
+    let root = test_dir::TestDir::new("capture-mark-closed");
+    // (the window opens `Welcome.md` at its start, so `Tasks.md` stays closed)
+    crate::fsutil::write_atomic(&root.join("Welcome.md"), b"# Welcome\n").unwrap();
+    crate::fsutil::write_atomic(&root.join("Tasks.md"), "\u{feff}# Inbox\n- old\n".as_bytes()).unwrap();
+    let mut app = app_on(&root);
+    let rel = Path::new("Tasks.md");
+    assert!(!app.notes.contains_key(rel), "the test needs a note that is not open");
+    // the break: in `capture_into` (closed note) let `edit_note` write with the form `None` (`vault.rs`, `edit_note`: `read.form` replaced), the mark is lost; or read the text with `fsutil::read_to_string`: the heading is not found at its place
+    app.capture_write(&window(rel, "buy milk")).unwrap();
+    let text = marked_text_of_tasks(&root);
+    assert!(text.contains("# Inbox\n") && text.contains("buy milk") && text.contains("- old\n"), "{text:?}");
+}
+
+// spec: DATA-018, DATA-026
+#[test]
+fn data_026_a_capture_into_an_open_note_with_a_byte_order_mark_adds_the_text_and_the_saved_file_keeps_the_mark_once() {
+    let root = test_dir::TestDir::new("capture-mark-open");
+    crate::fsutil::write_atomic(&root.join("Tasks.md"), "\u{feff}# Inbox\n- old\n".as_bytes()).unwrap();
+    let mut app = app_on(&root);
+    let rel = Path::new("Tasks.md");
+    app.open(rel, false);
+    assert!(!app.notes[rel].text.contains('\u{feff}'), "the buffer holds no mark");
+    // the break: the save of the buffer (`save_checked`, `write_form`) uses no mark: the saved file has none
+    app.capture_write(&window(rel, "buy milk")).unwrap();
+    app.flush_all();
+    assert!(app.notes[rel].text.contains("buy milk") && !app.notes[rel].dirty);
+    let text = marked_text_of_tasks(&root);
+    assert!(text.contains("# Inbox\n") && text.contains("buy milk") && text.contains("- old\n"), "{text:?}");
+}
+
 /// A vault with a note `Welcome.md`, which the window opens at its start, and the note `Index.md`, which stays closed.
 fn vault_with_a_closed_note(tag: &str) -> (test_dir::TestDir, ShaleApp) {
     let root = test_dir::TestDir::new(tag);

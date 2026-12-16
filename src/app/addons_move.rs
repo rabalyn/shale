@@ -206,7 +206,7 @@ pub(crate) struct MoveGates {
 /// How the job of [`ShaleApp::addons_move_test_job_ending`] ends.
 #[cfg(test)]
 pub(crate) enum TestEnd {
-    Done(Report),
+    Done(Box<Report>),
     Error(String),
     Panic,
 }
@@ -635,7 +635,7 @@ impl ShaleApp {
     /// lets go of it, says so on `ended` and returns `report` as its result. The test moves the files itself, as the job would (DEV-130).
     #[cfg(test)]
     pub(crate) fn addons_move_test_job(&mut self, report: Report) -> MoveGates {
-        self.addons_move_test_job_ending(TestEnd::Done(report))
+        self.addons_move_test_job_ending(TestEnd::Done(Box::new(report)))
     }
 
     /// [`Self::addons_move_test_job`] that ends as `end` says: with a result, with an error, or with a panic (after it let go of the lock).
@@ -658,7 +658,7 @@ impl ShaleApp {
                 drop(held);
                 let _ = ended.send(());
                 match end {
-                    TestEnd::Done(report) => Ok(Done { report, snapshot: Ok(None) }),
+                    TestEnd::Done(report) => Ok(Done { report: *report, snapshot: Ok(None) }),
                     TestEnd::Error(why) => Err(why),
                     TestEnd::Panic => panic!("the test job dies"),
                 }

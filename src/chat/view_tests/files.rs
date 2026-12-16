@@ -509,3 +509,66 @@ fn chat_529_an_error_has_words_and_names_no_text_or_content() {
     let shown = format!("{:?}", ChatCommand::SendFile { room: "!a".into(), file: FileOut { name: "Salary.txt".into(), mime: "text/plain".into(), bytes: std::sync::Arc::new(b"my password is hunter2".to_vec()) } });
     assert!(!shown.contains("hunter2") && shown.contains("22 bytes"), "{shown}");
 }
+
+/// A note whose comments and own version hold SECRET.
+const PRIVATE_NOTE: &[u8] = b"# Plan\nhello %%SECRET%% and <!-- SECRET -->\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n";
+
+// spec: CHAT-525, #1482
+#[test]
+fn chat_525_the_dialog_of_a_note_says_how_many_comments_and_versions_go_along_and_the_bytes_are_the_disk() {
+    let (mut h, s) = attaching("chat-525-private", Encryption::Encrypted, &[("Plan.md", PRIVATE_NOTE)], "[[Plan]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "Plan.md");
+    assert!(h.has("This note holds 2 comments and 1 version of your own. They are sent with the file."), "{:?}", h.text);
+    assert!(h.rect("file-private").is_some());
+    // the text of the note is never painted
+    assert!(!h.has_part("SECRET"), "{:?}", h.text);
+    // it is a warning only: Send file is there and answers
+    assert!(h.has("Send file") && h.rect("file-confirm").is_some() && h.st.files.front().is_some_and(|p| p.blocked(None).is_none()));
+    h.click("file-confirm");
+    h.settle("the note", |_| sent_files(&s).len() == 1);
+    let (name, _, bytes) = sent_files(&s).remove(0);
+    assert_eq!(name, "Plan.md");
+    assert_eq!(bytes, PRIVATE_NOTE, "the bytes of the disk, nothing taken out");
+    assert!(String::from_utf8(bytes).unwrap().contains("SECRET"));
+}
+
+// spec: CHAT-525, #1482
+#[test]
+fn chat_525_each_note_has_its_own_count_and_a_note_without_comments_shows_no_line() {
+    let (mut h, s) = attaching(
+        "chat-525-private-each",
+        Encryption::Encrypted,
+        &[("A.md", b"one %%SECRET%%\n"), ("B.md", b"%%SECRET%% two <!-- SECRET -->\n<!-- shale: mine -->\nSECRET\n<!-- /shale: mine -->\n"), ("C.md", b"nothing private here\n")],
+        "[[A]] [[B]] [[C]]",
+    );
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.md");
+    assert!(h.has("This note holds 1 comment. It is sent with the file.") && !h.has_part("of your own"), "{:?}", h.text);
+    h.click("file-confirm");
+    dialog_ready(&mut h, "B.md");
+    assert!(h.has("This note holds 2 comments and 1 version of your own. They are sent with the file."), "{:?}", h.text);
+    assert!(!h.has("This note holds 1 comment. It is sent with the file."));
+    h.click("file-confirm");
+    dialog_ready(&mut h, "C.md");
+    assert!(h.rect("file-private").is_none() && !h.has_part("This note holds"), "{:?}", h.text);
+    assert!(h.has("Send file") && !h.has_part("SECRET"));
+    h.click("file-confirm");
+    h.settle("the notes", |_| sent_files(&s).len() == 3);
+    assert_eq!(sent_files(&s)[0].2, b"one %%SECRET%%\n");
+}
+
+// spec: CHAT-525, #1482
+#[test]
+fn chat_525_a_note_that_changed_on_disk_is_counted_again_when_the_dialog_asks_again() {
+    let (mut h, s) = attaching("chat-525-private-changed", Encryption::Encrypted, &[("A.md", b"one %%SECRET%%\n")], "[[A]]");
+    h.click("composer-send");
+    dialog_ready(&mut h, "A.md");
+    assert!(h.has("This note holds 1 comment. It is sent with the file."), "{:?}", h.text);
+    std::fs::write(h.dir.path().join("vault/A.md"), b"%%SECRET%% %%SECRET%% and more\n").unwrap();
+    h.click("file-confirm");
+    h.settle("the question again", |h| h.has_part("changed after you confirmed it") && h.rect("file-confirm").is_some() && !h.has_part("Checking "));
+    still(&mut h);
+    assert!(sent_files(&s).is_empty());
+    assert!(h.has("This note holds 2 comments. They are sent with the file."), "{:?}", h.text);
+}

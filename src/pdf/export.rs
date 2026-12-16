@@ -2141,11 +2141,13 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
     markdown::export_prep::begin();
     // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
     // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
-    let embedded = markdown::export_embeds::expand(vault, rel, text);
+    let embedded = markdown::export_embeds::expand(vault, rel, text, crate::markdown::export_scope::Scope::All);
     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
     let web = crate::web_images::for_export(&embedded, opts.web_images, None);
     let embedded = web.text;
     let flat = markdown::export_prep::prepare_for_export(&embedded);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let flat = markdown::export_prep::raw_html_out(&flat, &crate::vault::rel_to_string(rel), text);
     // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
     let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
     let text = stripped.as_str();
@@ -2873,6 +2875,79 @@ pub(crate) mod tests {
         for kept in ["VisibleOne", "kept", "CODESPAN", "CODEFENCE", "VisibleTwo", "UNCLOSED"] {
             assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
         }
+    }
+
+    // spec: PDF-051
+    #[test]
+    fn pdf_051_a_raw_tag_with_an_address_is_not_printed_in_the_pdf_but_its_words_are_and_the_warning_names_the_line() {
+        use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+        let (v, _d) = vault();
+        // (taking `markdown::export_prep::raw_html_out` out of `export_note_in_shale` prints every address)
+        let made = export_note_until(&v, Path::new("Start here.md"), NOTE, &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        for bit in PRIVATE_BITS {
+            assert!(!c.contains(&hex(bit)), "{bit} is in the PDF");
+        }
+        for word in KEPT {
+            assert!(c.contains(&hex(word)), "{word} is not in the PDF");
+        }
+        let said: Vec<&String> = made.warnings.iter().filter(|w| w.contains("not a web address")).collect();
+        assert!(said.len() == 1 && said[0].contains("lines 3, 5, 7, 9"), "{:?}", made.warnings);
+        assert!(made.warnings.iter().all(|w| !w.contains("Private") && !w.contains("anna")), "{:?}", made.warnings);
+        // other tags print as they did
+        let (_, c) = export_text(&v, "A <mark>markedword</mark> and <span title=\"Private/Plan.md\">spanword</span>\n");
+        assert!(c.contains(&hex("markedword")) && c.contains(&hex("mark")), "an unknown tag is still shown");
+        // a word in angle brackets is no tag: it is printed, and nothing is said
+        let made = export_note_until(&v, Path::new("Start here.md"), "Type cp <source> <dest> here\n", &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("source")) && c.contains(&hex("dest")), "the words in angle brackets are not in the PDF");
+        assert!(made.warnings.iter().all(|w| !w.contains("HTML tag")), "{:?}", made.warnings);
+    }
+
+    // spec: EDIT-317
+    #[test]
+    fn edit_317_the_built_in_pdf_says_the_doubtful_comments_of_a_note_and_of_an_embedded_note_once() {
+        let d = test_dir::TestDir::new("export317");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        std::fs::write(d.join("Emb.md"), "---\ntitle: Emb\n---\nEmbedded 50 %% PRIVATEEMB\n").unwrap();
+        let v = Vault::open(&d).unwrap();
+        // line 5 opens a comment that the `-->` of line 9 closes (it holds the other `<!--`); the embedded note is read twice
+        let note = "# Doc\n\nLine %%PRIVATEONE%% ok\n\na <!-- LOSTWORDS\n\nmore text\n\n<!-- other -->\n\n![[Emb]]\n\n![[Emb]]\n";
+        let made = export_note_until(&v, Path::new("Start here.md"), note, &ExportOptions::for_note(), None).unwrap();
+        let said: Vec<&String> = made.warnings.iter().filter(|w| w.contains(", line ")).collect();
+        assert_eq!(said.len(), 2, "{:?}", made.warnings);
+        assert!(said.iter().any(|w| w.starts_with("“Start here.md”, line 5") && w.contains("holds another")), "{said:?}");
+        assert!(said.iter().any(|w| w.starts_with("“Emb.md”, line 4") && w.contains("never closed")), "{said:?}");
+        assert!(made.warnings.iter().all(|w| !w.contains("PRIVATE") && !w.contains("LOSTWORDS")), "{:?}", made.warnings);
+        assert!(!contents(&made.bytes).contains(&hex("PRIVATEONE")), "the comment is out");
+    }
+
+    // spec: EDIT-172
+    #[test]
+    fn edit_172_a_persons_comment_with_a_marker_word_is_in_no_pdf_and_the_markers_still_work() {
+        let (v, _d) = vault();
+        let note = "Intro\n\n<!-- shale is too slow here, ask TOMWORDS -->\n\n<!-- shale-table TOMTABLE is slow -->\n\n<!-- shale-table cols=100,300 -->\n| A | B |\n|---|---|\n| 1 | 2 |\n\nEnd\n";
+        let (_, c) = export_text(&v, note);
+        for gone in ["TOMWORDS", "TOMTABLE", "shale-table"] {
+            assert!(!c.contains(&hex(gone)), "{gone} is in the PDF");
+        }
+        for kept in ["Intro", "End"] {
+            assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
+        }
+    }
+
+    // spec: EDIT-316
+    #[test]
+    fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_built_in_pdf() {
+        use crate::block_cuts_tests::cross_note::*;
+        let d = test_dir::TestDir::new("export316");
+        for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)] {
+            std::fs::write(d.join(name), text).unwrap();
+        }
+        let v = Vault::open(&d).unwrap();
+        let text_of = |rel: &str, text: &str| contents(&export_note_until(&v, Path::new(rel), text, &ExportOptions::for_note(), None).unwrap().bytes);
+        let (one, two) = (text_of("H1.md", HOST_ONE), text_of("H2.md", HOST_TWO));
+        check("the built-in PDF", &|w| one.contains(&hex(w)), &|w| two.contains(&hex(w)));
     }
 
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.

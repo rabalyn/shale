@@ -2251,6 +2251,8 @@ mod files;
 #[cfg(test)]
 mod links;
 #[cfg(test)]
+mod private;
+#[cfg(test)]
 mod waiting;
 /// The timeline of `written`'s room with an own message, one of somebody else's and an own one that is a file.
 fn with_own_messages(tag: &str, typed: &str) -> (H, Script) {

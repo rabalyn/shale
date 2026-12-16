@@ -982,6 +982,8 @@ fn run_query(repo: &Repo, q: &Query) -> Result<Answer, String> {
     })
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod history_non_utf8_tests;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]

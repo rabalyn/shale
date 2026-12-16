@@ -202,6 +202,15 @@ pub struct ChatState {
     arrivals: Vec<Arrival>,
 }
 
+/// The strip of the message `id` that an answer was for: from the timeline when it is loaded there, else without its text.
+fn answered_message(timeline: Option<&TimelineState>, id: String) -> super::composer::reply::ReplyOf {
+    let found = timeline.into_iter().flat_map(|t| t.items.iter()).find_map(|i| match i {
+        TimelineItem::Event(e) if e.event_id == id => super::composer::reply::reply_to(e),
+        _ => None,
+    });
+    found.unwrap_or(super::composer::reply::ReplyOf { event: id, sender: "a message".into(), preview: String::new() })
+}
+
 impl ChatState {
     /// The window's context is not known yet: `set_ctx` gives it, and the sources' waker repaints it.
     pub fn new() -> ChatState {
@@ -488,7 +497,7 @@ impl ChatState {
         self.accounts.iter().map(|a| a.in_flight).sum()
     }
 
-    /// Every held message and every file has been given to the client and the client has put it in its stored send queue: what the end of a session waits for (DATA-026).
+    /// Every held message and every file has been given to the client and the client has put it in its stored send queue: what the end of a session waits for (DATA-038).
     pub fn all_handed_over(&self) -> bool {
         self.hold.is_empty() && self.in_flight() == 0 && self.files.unqueued() == 0
     }
@@ -805,11 +814,16 @@ impl ChatState {
         for (n, u) in outcomes {
             self.outcome(n, u);
         }
+        self.after_updates();
+        any
+    }
+
+    /// What follows the updates of the clients: the jumps that can be done now, and the messages that could not leave: what a client confirmed or refused goes
+    /// to their file, and the file of the last run goes back to its boxes (CHAT-565).
+    fn after_updates(&mut self) {
         self.resolve_jumps();
-        // (what the client confirmed or refused goes to the file, and the file of the last run goes back to its boxes, CHAT-565)
         self.flush_undelivered();
         self.restore_undelivered();
-        any
     }
 
     /// What became of a message, an edit or a file given to the source of the account at place `n` (CHAT-509, CHAT-510, CHAT-528, CHAT-533): the notice of **this** connection
@@ -867,13 +881,7 @@ impl ChatState {
             ChatUpdate::NotSentIn { timeline, reply, message, why } => {
                 if back(&mut self.undelivered, &timeline.room, &message.body) {
                     let b = super::composer::BoxRef { chat: ChatRef { account, room: timeline.room.clone() }, thread: timeline.thread.clone() };
-                    let known = reply.map(|id| {
-                        let found = self.accounts[n].timelines.get(&timeline).into_iter().flat_map(|t| t.items.iter()).find_map(|i| match i {
-                            TimelineItem::Event(e) if e.event_id == id => super::composer::reply::reply_to(e),
-                            _ => None,
-                        });
-                        found.unwrap_or(super::composer::reply::ReplyOf { event: id, sender: "a message".into(), preview: String::new() })
-                    });
+                    let known = reply.map(|id| answered_message(self.accounts[n].timelines.get(&timeline), id));
                     match known {
                         Some(of) => self.composer.put_back_reply(&b, of, &message.body),
                         None => self.composer.put_back(&b, &message.body),

@@ -103,6 +103,8 @@ fn ext_139_the_hello_names_the_add_on_lists_the_sinks_feature_and_a_host_that_sp
     let theirs: Hello = serde_json::from_value(w.call(methods::HELLO, serde_json::to_value(&ours).unwrap()).unwrap()).unwrap();
     assert_eq!(theirs.extension.as_ref().map(|e| e.id.as_str()), Some("xwiki"));
     assert!(theirs.features.iter().any(|f| f == feature::SINKS), "{:?}", theirs.features);
+    // spec: EXT-200 (the helper keeps a held-back file, XWIKI-191, and says so)
+    assert!(theirs.features.iter().any(|f| f == feature::SINK_HELD_BACK), "{:?}", theirs.features);
     assert_eq!(theirs.extension.unwrap().manifest_hash.len(), 64);
     assert_eq!(w.call(methods::PING, json!({})).unwrap(), json!({}));
     // a method the add-on does not have

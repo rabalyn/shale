@@ -140,11 +140,10 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
     }
 }
 
-fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, env: Env<'_>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
-    let network = entry.account.network;
-    let sending = c.stage == Stage::Sending;
+/// What stands above the box: that the post may be out, that it cannot be kept, and the post it answers or why that is not loaded.
+fn notes_above(ui: &mut Ui, c: &Compose, unsaved: Option<&str>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
     maybe_out_note(ui, c, rects);
-    unsaved_note(ui, env.unsaved, rects);
+    unsaved_note(ui, unsaved, rects);
     if c.unloaded {
         answer_note(ui, c, rects, out);
     }
@@ -152,6 +151,12 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
         ui.add(egui::Label::new(muted(format!("Replying to @{}: {}", r.author.handle, short(&crate::html_markdown::plain_text(&r.text_markdown), 120)))).wrap());
         ui.add_space(4.0);
     }
+}
+
+fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, env: Env<'_>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
+    let network = entry.account.network;
+    let sending = c.stage == Stage::Sending;
+    notes_above(ui, c, env.unsaved, rects, out);
     if let Some(q) = c.quote.as_ref().filter(|_| !c.unloaded) {
         inset(ui, |ui| {
             ui.label(muted(format!("Quoting {} @{}", q.author.name(), q.author.handle)));
