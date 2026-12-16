@@ -79,6 +79,16 @@ pub fn after_write<T>(read: Result<T, ForgeError>, what: &str) -> Wrote<T> {
     read.map_err(|e| unsure(format!("{what}: {e} The write was probably made.")))
 }
 
+/// The 404 to the `DELETE` that takes a reaction back, after the caller read the reactions again: the host may have sent the `DELETE` twice (EXT-084), the first having worked,
+/// so a 404 with the reaction gone is done; with it still there it is the refusal with the forge's words; when the reading fails it is not known.
+pub fn after_404(refusal: Fail, still_there: Result<bool, ForgeError>) -> Wrote<()> {
+    match still_there {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(refusal),
+        Err(e) => Err(unsure(format!("The forge answered 404 to taking the reaction back and the reactions could not be read afterwards: {e} It may have been taken back."))),
+    }
+}
+
 /// An answer of the forge to a write that cannot be read: the forge took the request, so the write may be made.
 pub fn unreadable<T>(read: Result<T, String>, what: &str) -> Wrote<T> {
     read.map_err(|e| unsure(format!("The forge accepted {what}, but its answer cannot be read ({e}). The write may have been made.")))

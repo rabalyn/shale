@@ -463,3 +463,34 @@ fn frg_184_the_helper_checks_the_permission_again_and_a_forged_request_cannot_wr
         assert!(matches!(act(&r, &comment_on(1, "now")), ForgeActResult::Comment { .. }), "{flavour:?}");
     }
 }
+
+// spec: FRG-183, FRG-188
+#[test]
+fn frg_183_a_404_to_taking_a_reaction_back_is_read_again_because_the_host_may_have_sent_the_delete_twice() {
+    // the host repeats a DELETE whose connection was lost (EXT-084): if the first worked, the second gets a 404, which is no "nothing was written"
+    let remove = ForgeAction::React { repo: REPO.into(), target: ForgeTarget::Item { kind: ForgeItemKind::Issue, number: 1 }, content: "+1".into(), remove: true };
+    for flavour in FLAVOURS {
+        let which = format!("{flavour:?}");
+        // the 404 and the reaction is gone: done, with the reactions as they are now
+        let r = seeded(flavour);
+        r.fake.seed_reaction(1, "+1", OWN);
+        r.fake.fail_next_write(Fault::StoredThen(404));
+        let result = act(&r, &remove);
+        assert!(matches!(&result, ForgeActResult::Reactions { reactions } if reactions.is_empty()), "{which}: {result:?}");
+        assert_eq!(r.fake.writes().len(), 1, "{which}: the helper made one request");
+        // the 404 and the reaction is still there: refused, with the forge's words
+        let r = seeded(flavour);
+        r.fake.seed_reaction(1, "+1", OWN);
+        r.fake.fail_next_write(Fault::Status(404));
+        let result = act(&r, &remove);
+        assert!(matches!(&result, ForgeActResult::Refused { message } if message.contains("refused by the pretend forge") && message.contains("Nothing was written")), "{which}: {result:?}");
+        // the 404 and the reactions cannot be read again: not known
+        let r = seeded(flavour);
+        r.fake.seed_reaction(1, "+1", OWN);
+        r.fake.fail_next_write(Fault::StoredThen(404));
+        r.fake.fail_reads_after(2, 500);
+        let result = act(&r, &remove);
+        assert!(matches!(&result, ForgeActResult::Unsure { message } if message.contains("may have been taken back")), "{which}: {result:?}");
+        assert_eq!(r.fake.writes().len(), 1, "{which}");
+    }
+}

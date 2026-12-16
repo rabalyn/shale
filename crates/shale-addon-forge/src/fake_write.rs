@@ -630,6 +630,17 @@ impl WriteFake {
             Some(Fault::LostAnswer(why)) => Err(RpcError::new(INTERNAL_ERROR, why)),
             Some(Fault::StoredThen(code)) => Ok(reply(code, &json!({"message": "the pretend forge failed after it stored the write"}).to_string(), vec![])),
             Some(Fault::Garbled) => Ok(reply(201, "<html>not json</html>", vec![])),
+            _ if req.method == "GET" && status == 200 => {
+                // an `ETag` on every read and a 304 for the same one back, like the forges do (the refresh of a cached entry asks with it)
+                let text = value.to_string();
+                let etag = format!("W/\"{:016x}\"", text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)));
+                if req.headers.iter().any(|h| h.name.eq_ignore_ascii_case("if-none-match") && h.value == etag) {
+                    return Ok(reply(304, "", vec![Header { name: "ETag".into(), value: etag }]));
+                }
+                let mut headers = headers;
+                headers.push(Header { name: "ETag".into(), value: etag });
+                Ok(reply(status, &text, headers))
+            }
             _ => Ok(reply(status, &if value.is_null() { String::new() } else { value.to_string() }, headers)),
         }
     }

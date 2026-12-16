@@ -12,7 +12,7 @@ use crate::backend::Cx;
 use crate::error::ForgeError;
 use crate::page::next_page;
 use crate::parse::text;
-use crate::write::{after_write, all_pages, before_write, comment_id, is_user, number, refused, repo_ok, result_of, sent_json, unreadable, NewPull, Page, Wrote};
+use crate::write::{after_404, after_write, all_pages, before_write, comment_id, is_user, number, refused, repo_ok, result_of, sent_json, unreadable, NewPull, Page, Wrote};
 use serde_json::{json, Value};
 use shale_source_protocol::{ForgeActResult, ForgeAction, ForgeItemKind, ForgeOpenState, ForgeReaction, ForgeTarget, FORGE_REACTIONS};
 
@@ -142,10 +142,15 @@ fn comment(cx: &Cx, repo: &str, n: u64, body: &str) -> Wrote<ForgeActResult> {
 fn take_back(cx: &Cx, d: Dialect, base: &str, content: &str, login: &str) -> Wrote<()> {
     let list = before_write(reaction_list(cx, d, base), "The reactions could not be read")?;
     let Some(own) = list.iter().find(|r| text(r, "content") == content && is_user(r, "user", "login", login)) else { return Ok(()) };
-    match (d, own.get("id").and_then(Value::as_u64)) {
-        (Dialect::Gitea, _) => cx.send("DELETE", &format!("{base}/reactions"), Some(&json!({ "content": content }))).map(|_| ()),
-        (Dialect::Github, Some(id)) => cx.send("DELETE", &format!("{base}/reactions/{id}"), None).map(|_| ()),
-        (Dialect::Github, None) => Err(refused("The reaction has no id on the forge, so it cannot be taken back. Nothing was written.")),
+    let sent = match (d, own.get("id").and_then(Value::as_u64)) {
+        (Dialect::Gitea, _) => cx.send_delete(&format!("{base}/reactions"), Some(&json!({ "content": content })))?,
+        (Dialect::Github, Some(id)) => cx.send_delete(&format!("{base}/reactions/{id}"), None)?,
+        (Dialect::Github, None) => return Err(refused("The reaction has no id on the forge, so it cannot be taken back. Nothing was written.")),
+    };
+    // a 404: the host may have sent the DELETE twice and the first have worked, so look at what is there now
+    match sent {
+        Ok(_) => Ok(()),
+        Err(refusal) => after_404(refusal, reaction_list(cx, d, base).map(|list| list.iter().any(|r| text(r, "content") == content && is_user(r, "user", "login", login)))),
     }
 }
 

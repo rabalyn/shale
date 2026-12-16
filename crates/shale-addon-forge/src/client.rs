@@ -1,6 +1,6 @@
 //! One request to a forge (FRG-008, FRG-011, FRG-018, FRG-020, FRG-023, FRG-183): built here, sent by the host as `http/request` (the host adds `Authorization: Bearer` for the
 //! account's server and the add-on never sees the token), the answer decoded and sorted into done, final or "try again". A read is a `GET` ([`Client::get`], with the
-//! retries below); a write is [`Client::send`], which sends exactly one request and never tries again (FRG-183), after the account's write permission was checked (`act`).
+//! retries below); a write is [`Client::send`], which makes one `http/request` and never tries again (FRG-183; the host may repeat a `DELETE` whose connection was lost, which is why a 404 of one is looked at, `send_delete`), after the account's write permission was checked (`act`).
 //!
 //! Retries: 429, 5xx, a secondary rate limit (403 with `Retry-After`) and a network error are tried again up to 3 times after the wait the forge names in `Retry-After`
 //! (at most 300 s) or a back-off of 1 s, 2 s, 4 s, through [`Net::wait`], so a test records the waits and never waits. A used-up quota (`x-ratelimit-remaining: 0`, which the
@@ -12,7 +12,7 @@ use crate::clock::{rfc3339, Clock};
 use crate::error::ForgeError;
 use crate::net::Net;
 use crate::parse;
-use crate::write::{refused, unsure, Wrote};
+use crate::write::{refused, unsure, Fail, Wrote};
 use base64::Engine as _;
 use serde_json::Value;
 use shale_addon_sdk::retry::{Retry, RetryPolicy};
@@ -135,6 +135,10 @@ const BEFORE_SENDING: [&str; 15] = [
 ];
 
 /// Whether the error of the host's `http/request` is certain to have come before anything went to the forge (FRG-183).
+///
+/// **The phrases of [`BEFORE_SENDING`] are the words of the host's own errors** (`src/http_curl.rs` `curl_failure`, `src/http_redirect.rs`, `src/grant.rs`,
+/// `src/connect/http.rs`), copied here; the helper cannot see that code. When the host changes such a word, the phrase stops matching and a refusal becomes "not sure": that is
+/// the only thing a stale phrase can do, never the other way round. (A comment at `curl_failure` names this list.)
 ///
 /// The host's errors are of two kinds. A request it refuses to make: its params are wrong (`INVALID_PARAMS`: an unknown account, a header or an address that is not allowed),
 /// the account may not connect to the address (the grant), the name of the server cannot be found, the connection cannot be made (nothing is listening, a firewall, the
@@ -271,11 +275,23 @@ impl Client {
         }
     }
 
-    /// One write to the account's API: `method` is `POST`, `PATCH`, `PUT` or `DELETE`, the body (when there is one) JSON. **Exactly one request goes out, never a second one:
-    /// no [`Retry`], not after a 429, a 5xx or a network error** (FRG-183; a write is not idempotent), and a redirect is not followed. The result is typed (FRG-188): the
-    /// reply of a 2xx; [`crate::write::Fail::Refused`] when the forge certainly changed nothing (a quota that is used up, an error of the host that came before the request
-    /// left, see [`left_before_sending`], a redirect, a 4xx); [`crate::write::Fail::Unsure`] for every other network error, a 5xx and an answer that cannot be read.
+    /// One write to the account's API: `method` is `POST`, `PATCH`, `PUT` or `DELETE`, the body (when there is one) JSON. **The helper makes exactly one `http/request`, never a
+    /// second one:** no [`Retry`], not after a 429, a 5xx or a network error (FRG-183; a write is not idempotent), and a redirect is not followed. (The host may send a `DELETE`
+    /// whose connection was lost without an answer once more, EXT-084: that is harmless for the helper only because the second finds the thing gone, so a `DELETE` is sent
+    /// with [`Client::send_delete`], which hands a 404 to the caller to check.) The result is typed (FRG-188): the reply of a 2xx; [`crate::write::Fail::Refused`] when the
+    /// forge certainly changed nothing (a quota that is used up, an error of the host that came before the request left, see [`left_before_sending`], a redirect, a 4xx);
+    /// [`crate::write::Fail::Unsure`] for every other network error, a 5xx and an answer that cannot be read.
     pub fn send(&self, net: &dyn Net, account: &AccountConfig, method: &str, target: &str, body: Option<&Value>) -> Wrote<Reply> {
+        self.send_once(net, account, method, target, body, false).and_then(|answer| answer)
+    }
+
+    /// A `DELETE` (taking something back). The host may have sent it twice (EXT-084), the first having worked and its answer lost, so a **404 is not "nothing was written"**:
+    /// it comes back as the inner `Err` (the refusal with the forge's words) for the caller to look at what is there now. Every other failure is the outer `Err`.
+    pub fn send_delete(&self, net: &dyn Net, account: &AccountConfig, target: &str, body: Option<&Value>) -> Wrote<Result<Reply, Fail>> {
+        self.send_once(net, account, "DELETE", target, body, true)
+    }
+
+    fn send_once(&self, net: &dyn Net, account: &AccountConfig, method: &str, target: &str, body: Option<&Value>, gone_ok: bool) -> Wrote<Result<Reply, Fail>> {
         if !WRITE_METHODS.contains(&method) {
             return Err(refused("This kind of request is not one Shale sends to a forge."));
         }
@@ -296,7 +312,10 @@ impl Client {
         };
         let reply = decode(response).map_err(|e| unsure(format!("The forge answered, but the answer cannot be read ({e}). The write may have been made.")))?;
         self.note_quota(&account.id, &reply);
-        self.write_verdict(account, reply)
+        if gone_ok && reply.status == 404 {
+            return Ok(self.write_verdict(account, reply));
+        }
+        self.write_verdict(account, reply).map(Ok)
     }
 }
 

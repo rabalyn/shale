@@ -322,3 +322,16 @@ fn frg_183_an_error_of_the_host_is_refused_only_when_it_came_before_the_request_
         assert!(matches!(try_with(code, message), Fail::Unsure(m) if m.contains("may have reached the forge") && m.contains("not known")), "{message}");
     }
 }
+
+// spec: FRG-183, FRG-188
+#[test]
+fn frg_183_every_phrase_of_before_sending_is_still_a_word_of_the_hosts_own_errors() {
+    // the phrases are copied from the host's errors; when the host changes one, this fails and the list is brought up to date (a phrase that no longer matches would only turn
+    // a refusal into "not sure", but the message to the person gets worse)
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let host: String =
+        ["src/http_curl.rs", "src/http_redirect.rs", "src/grant.rs", "src/connect/http.rs"].iter().map(|f| std::fs::read_to_string(root.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"))).collect::<Vec<_>>().join("\n").to_lowercase();
+    for phrase in BEFORE_SENDING {
+        assert!(host.contains(phrase), "the host no longer says {phrase:?}: bring BEFORE_SENDING (client.rs) up to date");
+    }
+}

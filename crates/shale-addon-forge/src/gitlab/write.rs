@@ -9,7 +9,7 @@ use crate::backend::Cx;
 use crate::error::ForgeError;
 use crate::page::next_page;
 use crate::parse::text;
-use crate::write::{after_write, all_pages, before_write, comment_id, is_user, number, refused, repo_ok, result_of, sent_json, unreadable, NewPull, Page, Wrote};
+use crate::write::{after_404, after_write, all_pages, before_write, comment_id, is_user, number, refused, repo_ok, result_of, sent_json, unreadable, NewPull, Page, Wrote};
 use serde_json::{json, Value};
 use shale_source_protocol::{ForgeActResult, ForgeAction, ForgeItemKind, ForgeOpenState, ForgeTarget};
 
@@ -113,7 +113,11 @@ fn react(cx: &Cx, repo: &str, target: &ForgeTarget, content: &str, remove: bool)
         let list = before_write(award_list(cx, &base), "The reactions could not be read")?;
         let own = list.iter().find(|a| text(a, "name") == name && is_user(a, "user", "username", &login)).and_then(|a| a.get("id")).and_then(Value::as_u64);
         if let Some(id) = own {
-            cx.send("DELETE", &format!("{base}/award_emoji/{id}"), None)?;
+            // a 404: the host may have sent the DELETE twice and the first have worked, so look at what is there now
+            if let Err(refusal) = cx.send_delete(&format!("{base}/award_emoji/{id}"), None)? {
+                let there = |list: Vec<Value>| list.iter().any(|a| text(a, "name") == name && is_user(a, "user", "username", &login));
+                after_404(refusal, award_list(cx, &base).map(there))?;
+            }
         }
     } else {
         cx.send("POST", &format!("{base}/award_emoji"), Some(&json!({ "name": name })))?;

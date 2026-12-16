@@ -10,7 +10,7 @@ use crate::account::{AccountConfig, Checked};
 use crate::client::{Client, Reply};
 use crate::error::ForgeError;
 use crate::net::Net;
-use crate::write::Wrote;
+use crate::write::{Fail, Wrote};
 use serde_json::Value;
 use shale_source_protocol::{
     ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItemDetail, ForgeItemParams, ForgeKind, ForgeListAnswer, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunsAnswer, ForgeRunsParams,
@@ -34,6 +34,11 @@ impl Cx<'_> {
     /// One write to the account's API, sent once and never again (see [`Client::send`]).
     pub fn send(&self, method: &str, target: &str, body: Option<&Value>) -> Wrote<Reply> {
         self.client.send(self.net, self.account, method, target, body)
+    }
+
+    /// A `DELETE` whose 404 is handed back to look at (see [`Client::send_delete`]).
+    pub fn send_delete(&self, target: &str, body: Option<&Value>) -> Wrote<Result<Reply, Fail>> {
+        self.client.send_delete(self.net, self.account, target, body)
     }
 }
 

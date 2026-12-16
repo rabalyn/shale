@@ -66,16 +66,17 @@ pub struct WriteRig {
     pub engine: Arc<Engine>,
     pub fake: Arc<WriteFake>,
     pub net: Arc<dyn Net>,
+    pub clock: ManualClock,
 }
 
 pub fn write_rig(flavour: Flavour, may_write: bool) -> WriteRig {
     let clock = ManualClock::new(START_MS);
-    let engine = Engine::new(Config { clock: Arc::new(clock), exec: Exec::manual(), limits: Limits::default() });
+    let engine = Engine::new(Config { clock: Arc::new(clock.clone()), exec: Exec::manual(), limits: Limits::default() });
     let (url, kind) = flavour.site();
     let mut account = AccountConfig::from_record(ACCOUNT, &record(url, kind)).expect("an account");
     account.write = may_write;
     engine.set_account(account);
     let fake = WriteFake::new(flavour);
     let net: Arc<dyn Net> = fake.clone();
-    WriteRig { engine, fake, net }
+    WriteRig { engine, fake, net, clock }
 }

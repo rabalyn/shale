@@ -152,17 +152,25 @@ impl Engine {
         })
     }
 
-    /// Keeps a fetched answer, and the details its page held (they are as fresh as the page).
-    fn store(&self, req: &Req, got: Got, now: u64) -> Served {
+    /// What `drop`s of the account's entries there were so far: a fetch notes it before its request leaves (see [`Cache::generation`]).
+    fn seen(&self, req: &Req) -> u64 {
+        lock(&self.cache).generation(&req.key())
+    }
+
+    /// Keeps a fetched answer, and the details its page held (they are as fresh as the page), **unless entries of the account were dropped since `seen`** (a write, a changed
+    /// account, FRG-104): the answer was asked before and shows the state from before; it goes to its caller and nowhere else. The check and every put are under one lock.
+    /// Whether it was kept.
+    fn store(&self, req: &Req, got: Got, now: u64, seen: u64) -> (Served, bool) {
         let mut cache = lock(&self.cache);
+        let mut kept = true;
         for detail in got.seeds {
             let key = detail.item.key();
             let entry = Entry::new(Payload::Detail(Box::new(detail)), None, now, DETAIL_TTL_MS, key.clone());
-            cache.put(&key, entry);
+            kept &= cache.put_since(&key, entry, seen);
         }
         let payload = got.payload.clone();
-        cache.put(&req.key(), Entry::new(got.payload, got.etag, now, req.ttl_ms(), req.public_key()));
-        Served { payload, stale: false, fetched_ms: now }
+        kept &= cache.put_since(&req.key(), Entry::new(got.payload, got.etag, now, req.ttl_ms(), req.public_key()), seen);
+        (Served { payload, stale: false, fetched_ms: now }, kept)
     }
 
     /// The answer to a read: from the cache when it is there (a stale one at once, with a refresh queued), else from the forge.
@@ -177,8 +185,9 @@ impl Engine {
             }
             return Ok(Served { payload: entry.payload.clone(), stale: !fresh, fetched_ms: entry.fetched_ms });
         }
+        let seen = self.seen(req);
         let got = self.fetch(&**net, req, None)?.ok_or_else(|| ForgeError::Parse("the forge answered 304 to a request without an ETag".into()))?;
-        Ok(self.store(req, got, now))
+        Ok(self.store(req, got, now, seen).0)
     }
 
     /// Queues the refresh or prefetch of `req`; nothing when it is queued already.
@@ -200,17 +209,25 @@ impl Engine {
             return;
         }
         let etag = old.as_ref().and_then(|e| e.etag.clone());
+        let seen = self.seen(req);
+        let told = ForgeChanged { account: req.account().to_string(), keys: vec![req.public_key()] };
+        let tell = || net.notify(FORGE_CHANGED, serde_json::to_value(&told).unwrap_or_else(|_| json!({})));
         match self.fetch(&**net, req, etag.as_deref()) {
-            Ok(None) => lock(&self.cache).renew(&key, self.clock.now_ms()),
-            Ok(Some(fetched)) => {
-                let changed = old.as_ref().is_some_and(|o| o.payload != fetched.payload);
-                self.store(req, fetched, self.clock.now_ms());
-                if changed {
-                    let told = ForgeChanged { account: req.account().to_string(), keys: vec![req.public_key()] };
-                    net.notify(FORGE_CHANGED, serde_json::to_value(&told).unwrap_or_else(|_| json!({})));
+            Ok(None) => {
+                // a 304: the entry is as old as now again, unless a drop came meanwhile; then the view asks again (the forge's state is what the entry would not show)
+                if !lock(&self.cache).renew_since(&key, self.clock.now_ms(), seen) {
+                    tell();
                 }
             }
-            Err(_) => lock(&self.cache).defer(&key, self.clock.now_ms(), RETRY_AFTER_ERROR_MS),
+            Ok(Some(fetched)) => {
+                let changed = old.as_ref().is_some_and(|o| o.payload != fetched.payload);
+                let (_, kept) = self.store(req, fetched, self.clock.now_ms(), seen);
+                // an answer that was not kept was asked before a write or a change of the account: the view that is told asks again and gets the forge's state
+                if changed || !kept {
+                    tell();
+                }
+            }
+            Err(_) => lock(&self.cache).defer_since(&key, self.clock.now_ms(), RETRY_AFTER_ERROR_MS, seen),
         }
     }
 
@@ -334,6 +351,9 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+#[path = "stale_tests.rs"]
+mod stale_tests;
 #[cfg(test)]
 #[path = "engine_tests.rs"]
 mod tests;
