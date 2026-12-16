@@ -60,7 +60,11 @@ pub fn read_front(path: &Path) -> Option<Vec<(String, Vec<String>)>> {
 
 /// The front matter of a note with, per key, whether its value was written as one plain value and not as a list.
 pub fn read_entries(path: &Path) -> Option<Vec<(String, Vec<String>, bool)>> {
-    read_head(path).map(|h| crate::markdown::front_matter_entries(&h))
+    let head = read_head(path)?;
+    // (under test, a text that holds the marker fails as an error in the parser would, DATA-034)
+    #[cfg(test)]
+    assert!(!head.contains(crate::vault::PANIC_MARKER), "the reader of the note {head} fails");
+    Some(crate::markdown::front_matter_entries(&head))
 }
 
 fn first_of(values: &[(String, Vec<String>)], key: &str) -> Option<String> {

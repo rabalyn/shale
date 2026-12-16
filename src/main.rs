@@ -589,6 +589,13 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             },
         }
     }
+    check_together(&cli)?;
+    script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
+    Ok(Parsed::Run(Box::new(cli)))
+}
+
+/// The options that do not go together, or go only with another one.
+fn check_together(cli: &Cli) -> Result<(), String> {
     if cli.screenshot.is_some() && cli.record.is_some() {
         return Err("--screenshot and --record are two modes; use one of them".into());
     }
@@ -613,8 +620,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
     if cli.dev && (cli.screenshot.is_some() || cli.record.is_some()) {
         return Err("--dev is for a normal window, not --screenshot or --record (--events writes the log of a script run)".into());
     }
-    script::parse(cli.keys.as_deref().unwrap_or("")).map_err(|e| format!("--keys: {e}"))?;
-    Ok(Parsed::Run(Box::new(cli)))
+    Ok(())
 }
 
 /// What a run adds to the app besides its options: the files and switches of the testing aids and of `--dev`.

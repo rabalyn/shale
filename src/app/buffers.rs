@@ -94,7 +94,9 @@ impl ShaleApp {
             match kind {
                 BufferKind::Note => {
                     if let (Some(doc), Some(n)) = (self.notes.get_mut(rel), self.vault.as_ref().and_then(|v| v.notes.get(rel))) {
-                        doc.reload_clean(n.text.clone(), n.unreadable.clone());
+                        if !doc.holds_failed_text(n) {
+                            doc.reload_clean(n.text.clone(), n.unreadable.clone());
+                        }
                     }
                 }
                 BufferKind::Drawing => {
@@ -189,7 +191,8 @@ impl ShaleApp {
 
     /// What of the unsaved buffers goes to the recovery folder at exit (DATA-011): the bytes of each, by path, and what could not even be turned
     /// into bytes (a drawing that cannot be written: its path and the message), which is reported, held in the list of the texts that are kept nowhere
-    /// (DATA-037) and never dropped silently.
+    /// (DATA-037) and never dropped silently. A buffer of a note that could not be read holds nothing that was typed (it is not editable, and its `text` is empty), so it is
+    /// left out; a text of the person that Shale's reading fails on is in a buffer like any other (`unreadable` is none there) and goes along (DATA-034).
     pub(crate) fn buffers_to_rescue(&self) -> (Vec<(PathBuf, Vec<u8>)>, Vec<(PathBuf, String)>) {
         let (mut out, mut problems) = (Vec::new(), Vec::new());
         for kind in BufferKind::ALL {

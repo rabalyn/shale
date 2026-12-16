@@ -154,6 +154,15 @@ pub struct Docs<'a> {
     pub render_version: &'a str,
 }
 
+/// A note that Shale could not read (an error in Shale) has no text here and is left out of every plan: the helper cannot be told "it is there, but not readable", and a page it
+/// made before would look gone, so nothing is pushed until the note reads again (DATA-034, #1506).
+fn refuse_unread(vault: &Vault) -> Result<(), String> {
+    match vault.read_failed_notes().first() {
+        Some(first) => Err(format!("“{}” could not be read because of an error in Shale, so nothing is pushed: it would look as if the note had been deleted", rel_to_string(first))),
+        None => Ok(()),
+    }
+}
+
 /// The files each of the notes `chosen` shows, as targets: those of the text a sink may read, not of the raw note (EXT-159). A link or an embed that the gate takes out (in a
 /// comment, behind a backtick that hid the comment, in a version of the person's, in a marker-like comment) shows nothing, and a note the gate refuses shows nothing. A text the gate
 /// leaves as it is has the targets the index holds; any other is read for links the way the index does it. Only the targets are kept, never the gated texts. The second answer is the
@@ -311,6 +320,7 @@ pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings,
 /// once the plan is made, so when a note it leaves out was counted as sent and taking it out makes more files private, the plan is made again without it; the notes taken out
 /// only grow, so this ends.
 pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, docs: Docs, cache: &mut HashCache) -> Result<Built, String> {
+    refuse_unread(vault)?;
     let inputs = Inputs { vault, vault_settings, sink, decl, render, docs };
     let mut too_big: HashSet<PathBuf> = HashSet::new();
     loop {
@@ -358,8 +368,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
     // a note that cannot be read is not sent, and the result says so (#1488)
     built.warnings.extend(chosen.unreadable_words(vault));
     let (notes, file_kind) = (wants(decl, &SinkRead::Notes), wants(decl, &SinkRead::Files));
-    let blocks_form = decl.note_form == shale_source_protocol::NoteForm::Blocks;
-    let (make_doc, render_version) = (docs.make.filter(|_| blocks_form), docs.render_version);
+    let (make_doc, render_version) = (docs.make.filter(|_| decl.note_form == shale_source_protocol::NoteForm::Blocks), docs.render_version);
     // a tree may name only what is in the plan: the keys of the chosen notes and of the files they show that may leave the vault
     let notes_all: HashSet<String> = chosen.chosen.iter().map(|r| rel_to_string(r)).collect();
     let (shown, gated_out) = if file_kind { shown_by(vault, &chosen.chosen, make_doc.is_some()) } else { (HashMap::new(), HashSet::new()) };

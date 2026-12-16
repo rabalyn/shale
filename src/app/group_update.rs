@@ -38,6 +38,8 @@ struct Saved {
 struct Batch {
     /// the vault the notes are in, set when the batch is made: the job uses only this folder, so a batch never writes into another vault (#1431)
     root: PathBuf,
+    /// the texts of that vault that Shale's reading failed on, shared with it: a note that holds one is not written over, whoever runs the batch (DATA-034)
+    failed: crate::vault::FailedTexts,
     plans: Vec<update::NotePlan>,
     date: String,
     words: Words,
@@ -143,6 +145,8 @@ fn run_batch(tree: &TreeLock, wait: Duration, batch: &Batch, gate: &Gate, until:
             return Err(STOPPED.to_string());
         }
         let note = crate::vault::read_note_bytes(&root.join(rel)).map_err(|e| e.to_string())?;
+        // a note that Shale's reading failed on is not written over (DATA-034): it is told as failed, and the other notes of the batch go on
+        batch.failed.refuse(&rel_to_string(rel), &note.text)?;
         reads.borrow_mut().insert(rel.to_path_buf(), (note.bytes, note.form));
         Ok(note.text)
     };
@@ -211,18 +215,19 @@ impl ShaleApp {
     /// Update the blocks for `changes` (PPL-045, PPL-046): the open notes now, in their buffers, the closed ones by the job.
     pub(crate) fn groups_update(&mut self, changes: &[Change]) {
         let Some(v) = self.vault.as_ref() else { return };
-        let plans = update::plan(v, changes);
+        // a note that Shale could not read (an error in Shale) is not written by the update of the lists: its file is not changed (DATA-034)
+        let plans: Vec<_> = update::plan(v, changes).into_iter().filter(|p| !v.read_failed(&p.rel)).collect();
         if plans.is_empty() {
             return;
         }
-        let root = v.root.clone();
+        let (root, failed) = (v.root.clone(), v.failed_texts());
         let (date, words) = (crate::today::today_string(), Words::current());
         let (open, closed): (Vec<_>, Vec<_>) = plans.into_iter().partition(|p| self.notes.contains_key(&p.rel));
         for plan in &open {
             self.groups_edit_buffer(plan, &date, &words);
         }
         if !closed.is_empty() {
-            self.history.groups.waiting.push_back(Batch { root, plans: closed, date, words });
+            self.history.groups.waiting.push_back(Batch { root, failed, plans: closed, date, words });
         }
     }
 
@@ -429,3 +434,31 @@ impl ShaleApp {
 mod leave_tests;
 #[cfg(test)]
 mod race_tests;
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    // spec: DATA-034, PPL-046
+    #[test]
+    fn data_034_the_job_refuses_a_note_whose_text_failed_to_read_and_goes_on_with_the_others() {
+        let dir = test_dir::TestDir::new("group-batch-read-failed");
+        let bad = format!("{}\n", crate::vault::PANIC_MARKER);
+        std::fs::write(dir.join("Bad.md"), &bad).unwrap();
+        std::fs::write(dir.join("Good.md"), "good\n").unwrap();
+        let mut vault = crate::vault::Vault::open(&dir).unwrap();
+        assert!(vault.read_failed(Path::new("Bad.md")));
+        let plans = ["Bad.md", "Good.md"].map(|rel| update::NotePlan { rel: PathBuf::from(rel), ..update::NotePlan::default() }).to_vec();
+        let batch = Batch { root: dir.to_path_buf(), failed: vault.failed_texts(), plans, date: "2026-01-01".into(), words: Words::current() };
+        let done = run_batch(&TreeLock::default(), TREE_WAIT, &batch, &Gate::default(), None).unwrap();
+        assert_eq!(done.read, 1, "the good note was read, the bad one was not");
+        assert_eq!(done.failed.len(), 1);
+        assert_eq!(done.failed[0].0, PathBuf::from("Bad.md"));
+        assert!(done.failed[0].1.contains("error in Shale"), "{:?}", done.failed);
+        assert_eq!(std::fs::read_to_string(dir.join("Bad.md")).unwrap(), bad);
+        // a text that reads is read again
+        std::fs::write(dir.join("Bad.md"), "fixed\n").unwrap();
+        vault.rescan();
+        let done = run_batch(&TreeLock::default(), TREE_WAIT, &batch, &Gate::default(), None).unwrap();
+        assert_eq!((done.read, done.failed.len()), (2, 0));
+    }
+}
