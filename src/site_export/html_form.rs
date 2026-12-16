@@ -31,7 +31,7 @@ pub enum Html {
     Short(String),
 }
 
-/// `s` as the text of an HTML element or an attribute value in double quotes.
+/// `s` as the text of an HTML element or an attribute value, in quotes of either kind.
 pub fn html_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -40,6 +40,7 @@ pub fn html_text(s: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
             c => out.push(c),
         }
     }
@@ -138,8 +139,9 @@ impl ImgAttrs {
 }
 
 /// What a note's text holds that is put in after the text is made safe against shortcodes: a shortcode of the theme, or the
-/// Markdown of an embed whose place is not known until the HTML blocks are. A marker stands for it in the text, a private-use
-/// character that is not in the note, with the number of the item between two of them.
+/// Markdown of an embed whose place is not known until the HTML blocks are. A marker stands for it in the text, a character that
+/// Unicode keeps out of all text (a noncharacter, U+FDD0 and up) and that is not in the note, with the number of the item between two
+/// of them. What is written into the text from elsewhere (the title of another note) goes through [`Late::clean`] first.
 pub struct Late {
     mark: char,
     items: Vec<Item>,
@@ -154,8 +156,17 @@ impl Late {
     /// A store for the text `text`: the marker is a character `text` does not have.
     pub fn new(text: &str) -> Late {
         let used: BTreeSet<char> = text.chars().filter(|c| *c >= '\u{E000}').collect();
-        let mark = ('\u{E000}'..).find(|c| !used.contains(c)).unwrap_or('\u{E000}');
+        let mark = ('\u{FDD0}'..='\u{FDEF}').chain('\u{E000}'..='\u{F8FF}').find(|c| !used.contains(c)).unwrap_or('\u{FDD0}');
         Late { mark, items: Vec::new() }
+    }
+
+    /// `text` without the marker character, for text that is not of the note: one marker too many would shift all that follow.
+    pub fn clean(&self, text: String) -> String {
+        if text.contains(self.mark) {
+            text.replace(self.mark, "")
+        } else {
+            text
+        }
     }
 
     fn put(&mut self, item: Item) -> String {
@@ -217,15 +228,18 @@ pub enum Form {
     Markdown,
     /// HTML: Goldmark reads no Markdown here
     Html,
-    /// as it is: a tag, a comment, the text of `<script>`, `<style>` or `<textarea>`, a `<pre>`
+    /// the words of the link alone (its alias, else its target), where nothing can be a link: in a tag, a comment, the text of
+    /// `<script>`, `<style>` or `<textarea>`. Never the link as typed: the target of `[[Private/Plan|the plan]]` is not to be published.
+    Words,
+    /// as it is: a picture tag in such a place
     Leave,
 }
 
 /// The form a link at `at` is written in. A picture tag (`img_tag`) is replaced as a whole wherever it is a tag of its own, in
-/// the form of the place; any other link is left alone inside a tag or a text-only place (an address, a title, a script).
+/// the form of the place; any other link is its words inside a tag or a text-only place (a title, a script).
 pub fn form_at(raw: &Raw, at: usize, img_tag: bool) -> Form {
     if raw.in_literal(at) {
-        return Form::Leave;
+        return if img_tag { Form::Leave } else { Form::Words };
     }
     let in_block = raw.block_at(at).is_some();
     if img_tag {
@@ -235,8 +249,8 @@ pub fn form_at(raw: &Raw, at: usize, img_tag: bool) -> Form {
             _ => Form::Markdown,
         };
     }
-    if raw.tag_at(at).is_some() || raw.in_pre(at) {
-        Form::Leave
+    if raw.tag_at(at).is_some() {
+        Form::Words
     } else if in_block {
         Form::Html
     } else {

@@ -72,23 +72,26 @@ fn site_104_a_picture_or_link_in_an_html_block_is_a_shortcode_and_in_a_paragraph
 
 // spec: SITE-104
 #[test]
-fn site_104_what_is_in_a_tag_a_script_a_style_a_textarea_or_a_pre_is_left_as_it_was_written() {
+fn site_104_a_link_in_a_tag_a_script_a_style_or_a_textarea_is_its_words_and_never_its_target() {
     let note = "<script>\nvar a = \"[[Other]] ![[pic.png]] <img src='pic.png'>\";\n</script>\n\n<style>\n/* [[Other]] */\n</style>\n\n<textarea>[[Other]] <img src=\"pic.png\"></textarea>\n\n\
-        <pre>\n[[Other]] [t](Other.md) <img src=\"pic.png\" alt=\"P\">\n</pre>\n\n<a href=\"Other.md\" title=\"[[Other]] <img src='pic.png'>\">t [[Other]]</a>\n\ntext <span title=\"[[Other]]\">x</span> [[Other]]\n";
-    let f = vault("s104b", &[("N.md", note), ("Other.md", OTHER)]);
+        <pre>\n[[Secret/Plan|the plan]] [[Other]] <img src=\"pic.png\" alt=\"P\">\n</pre>\n\n<a href=\"Other.md\" title=\"[[Other]] <img src='pic.png'>\">t [[Other]]</a>\n\ntext <span title=\"[[Other]]\">x</span> [[Other]]\n\n<textarea>[[Secret/Plan|Tom's plan]]</textarea> <b title=\"[[Secret/Plan|it]]\">y</b>\n";
+    let f = vault("s104b", &[("N.md", note), ("Other.md", OTHER), ("Secret/Plan.md", "---\npublish: false\n---\nx\n")]);
     let b = body(&page(&f.export(), "n.md"));
     for same in [
-        "var a = \"[[Other]] ![[pic.png]] <img src='pic.png'>\";",
-        "/* [[Other]] */",
-        "<textarea>[[Other]] <img src=\"pic.png\"></textarea>",
-        "<pre>\n[[Other]] [t](Other.md) {{< shale-html \"",
-        // (a paragraph that starts with a tag: the link between two tags is Markdown, the one in an attribute is not touched)
-        "<a href=\"Other.md\" title=\"[[Other]] <img src='pic.png'>\">t [Other](/other/)</a>",
-        "text <span title=\"[[Other]]\">x</span> [Other](/other/)",
+        "var a = \"Other pic.png <img src='pic.png'>\";",
+        "/* Other */",
+        "<textarea>Other <img src=\"pic.png\"></textarea>",
+        "<textarea>Tom&#39;s plan</textarea> <b title=\"it\">y</b>",
+        // (a pre is an HTML block like any other: a link in it is a link, and a note that is not published is its shown text)
+        "<pre>\nthe plan {{< shale-html \"",
+        // (a paragraph that starts with a tag: the link between two tags is Markdown, the one in an attribute is its words)
+        "<a href=\"Other.md\" title=\"Other <img src='pic.png'>\">t [Other](/other/)</a>",
+        "text <span title=\"Other\">x</span> [Other](/other/)",
     ] {
-        assert!(b.contains(same), "{same} is changed: {b}");
+        assert!(b.contains(same), "{same} is missing: {b}");
     }
-    assert_eq!(shortcodes(&b).len(), 1, "the picture tag of the pre is the only one: {b}");
+    assert!(!b.contains("Secret"), "the place of a note that is not published is nowhere: {b}");
+    assert_eq!(shortcodes(&b).len(), 2, "the link and the picture tag of the pre are the only ones: {b}");
 }
 
 // spec: SITE-103

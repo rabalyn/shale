@@ -94,11 +94,11 @@ fn site_104_an_attribute_that_could_load_or_run_something_is_dropped() {
 // spec: SITE-104
 #[test]
 fn site_104_the_markers_of_late_text_are_not_in_the_note_and_text_that_looks_like_a_shortcode_is_made_text() {
-    let note = "a \u{E000} b {{< shale-html \"e30=\" >}} {{% x %}} {{<";
+    let note = "a \u{FDD0} b {{< shale-html \"e30=\" >}} {{% x %}} {{<";
     let mut late = Late::new(note);
     let one = late.done("{{< shale-html \"e30=\" >}}".to_string());
     let two = late.embed(Piece::Embed { alt: "d".into(), url: "/media/diagrams/d.svg".into(), parts: vec!["diagram=1x1".into()] });
-    assert!(!note.contains(&one[..3]) && !one.contains('\u{E000}'), "the marker is a character the note does not have: {one:?}");
+    assert!(!note.contains(&one[..3]) && !one.contains('\u{FDD0}'), "the marker is a character the note does not have: {one:?}");
     let text = format!("{note} [{one}] <{two}>");
     // an embed in an HTML block is a shortcode, anywhere else Markdown
     late.resolve(&text, &|at| at > note.len() + 5 && text[at..].starts_with(&two));
@@ -107,6 +107,8 @@ fn site_104_the_markers_of_late_text_are_not_in_the_note_and_text_that_looks_lik
     assert!(out.contains(" [{{< shale-html \"e30=\" >}}] <"), "the one that was put in is put in as it is: {out}");
     assert!(out.contains("{{< shale-html \""), "{out}");
     assert_eq!(out.matches("{{< shale-html").count(), 2, "{out}");
+    // a title of another note that holds the character shifts nothing
+    assert_eq!(late.clean(format!("a{}b", &one[..3])), "ab");
     // and the same embed outside a block is Markdown, neutralised
     let mut late = Late::new("x");
     let marker = late.embed(Piece::Embed { alt: "{{< x >}}".into(), url: "/m.svg".into(), parts: vec![] });
@@ -124,16 +126,16 @@ fn site_104_the_form_of_a_link_depends_on_where_it_stands() {
     assert_eq!(form("[[p]]", false), Form::Markdown);
     assert_eq!(form("[[b]]", false), Form::Html);
     assert_eq!(form("<img src=\"x.png\">", true), Form::Html, "a picture tag of an HTML block");
-    assert_eq!(form("[[t]]", false), Form::Leave, "an attribute");
+    assert_eq!(form("[[t]]", false), Form::Words, "an attribute");
     assert_eq!(form("<img src='y.png'>", true), Form::Leave, "a picture tag in an attribute is not a tag");
     assert_eq!(form("[[i]]", false), Form::Html);
-    assert_eq!(form("[[s]]", false), Form::Leave);
+    assert_eq!(form("[[s]]", false), Form::Words);
     assert_eq!(form("<img src=\"z.png\">", true), Form::Leave, "the text of a script");
-    assert_eq!(form("[[r]]", false), Form::Leave, "a pre keeps the text as typed");
+    assert_eq!(form("[[r]]", false), Form::Html, "a pre is a block like any other");
     assert_eq!(form("<img src=\"w.png\">", true), Form::Html, "a picture tag of a pre is a tag");
-    assert_eq!(form("[[c]]", false), Form::Leave);
+    assert_eq!(form("[[c]]", false), Form::Words);
     assert_eq!(form("<img src=\"v.png\">", true), Form::Leave, "a comment");
-    assert_eq!(form("[[a]]", false), Form::Leave);
+    assert_eq!(form("[[a]]", false), Form::Words);
     assert_eq!(form("[[q]]", false), Form::Markdown, "text between two inline tags of a paragraph");
     assert_eq!(form("<img src=\"u.png\">", true), Form::Markdown);
 }

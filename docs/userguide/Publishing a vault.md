@@ -86,10 +86,10 @@ Changing a rule changes no note. Shale reads the rules and your notes and never 
   and `[text](Note.md)` become links, `![[sea.png]]` and `<img src="sea.png">` become pictures at the address of the site (also
   when the site lives below a path), and the text of a link is the text as you typed it. An `<img>` keeps its alt text, title,
   width, height, class, alignment and a simple `style`; its other attributes (`onerror` and the like, `srcset`) are left out, as
-  they always were. Nothing is changed inside a tag, a `<script>`, `<style>` or `<textarea>`, or in a `<pre>` (a link there stays as
-  you typed it). `<source srcset>` and `<a href="Note.md">` are raw HTML and stay as written, so their addresses are relative to
+  they always were. Inside a tag, a `<script>`, `<style>` or `<textarea>` nothing can be a link, so a link there is only its
+  text, never the place of the note. `<source srcset>` and `<a href="Note.md">` are raw HTML and stay as written, so their addresses are relative to
   the page, not to the vault.
-- **A tag that is never closed** (`<script>`, `<style>`, `<textarea>`, `<title>`, `<svg>`, `<video>`, `<!--`, a `<div class="…` with no
+- **A tag that is never closed** (`<script>`, `<style>`, `<textarea>`, `<title>`, `<svg>`, `<video>`, `<details>`, `<!--`, a `<div class="…` with no
   `>`, and the like) would take the rest of the page for its content in a browser, so the words below it would be gone. The export
   writes such a tag as text, so you see the characters and the rest of the page is the page, and the summary of the export names the
   note, the tag and the line (the line as it is stored in the note, when the export can tell it). Close the tag, or take it out, to

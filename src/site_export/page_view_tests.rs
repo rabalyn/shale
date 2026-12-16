@@ -9,7 +9,7 @@
 const RAW_TEXT: &[&str] = &["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"];
 
 /// Elements whose content is not shown (a visitor sees what comes after their end tag).
-const NOT_SHOWN: &[&str] = &["template", "select", "object", "video", "audio", "canvas", "svg", "math"];
+const NOT_SHOWN: &[&str] = &["template", "select", "datalist", "object", "video", "audio", "canvas", "progress", "meter", "dialog", "details", "svg", "math"];
 
 /// The end of the tag that starts at `at` (after its `>`), and its name, whether it is an end tag, whether it ends with `/>`; `None` when it
 /// has no end (the rest of the page is inside it).

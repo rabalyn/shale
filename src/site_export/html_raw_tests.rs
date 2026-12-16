@@ -31,6 +31,11 @@ const OPENERS: &[&str] = &[
     "<svg>",
     "<math>",
     "<plaintext>",
+    "<details>",
+    "<dialog>",
+    "<datalist>",
+    "<progress>",
+    "<meter>",
 ];
 
 // spec: SITE-103
@@ -133,8 +138,8 @@ fn site_103_an_opener_in_the_middle_of_a_paragraph_is_text_too() {
 #[test]
 fn site_103_what_is_closed_stays_as_it_is_in_any_case_and_inside_text() {
     let text = "<!-- c -->\n\n<script>a</script>\n\n<style>b</style>\n\n<textarea>t</textarea>\n\n<svg><path d=\"M0 0\"/></svg>\n\n<svg/>\n\n<video><source src=a></video>\n\n\
-        text <title>t</title> <iframe src=x></iframe> <noscript>n</noscript> <template><p>x</p></template> <select><option>o</option></select> <object data=x></object> <audio></audio> <canvas></canvas> <math></math> <script>x</SCRIPT> <STYLE>s</Style>\n\n\
-        <script>\nvar a = \"<!-- not a comment of the page\";\n</script>\n\n<div class=\"a\"\n  title='b'>\ntext\n</div>\n\n<pre>\n  code\n</pre>\n\n<!DOCTYPE html>\n\n<?php x ?>\n\n<![CDATA[x]]>\n\n<p>a < b and c > d</p>\n";
+        text <title>t</title> <iframe src=x></iframe> <noscript>n</noscript> <template><p>x</p></template> <select><option>o</option></select> <object data=x></object> <audio></audio> <canvas></canvas> <math></math> <meter></meter> <progress></progress> <script>x</SCRIPT> <STYLE>s</Style>\n\n\
+        <script>\nvar a = \"<!-- not a comment of the page\";\n</script>\n\n<div class=\"a\"\n  title='b'>\ntext\n</div>\n\n<pre>\n  code\n</pre>\n\n<details>\n<summary>s</summary>\n\nx\n\n</details>\n\n<!DOCTYPE html>\n\n<?php x ?>\n\n<![CDATA[x]]>\n\n<p>a < b and c > d</p>\n";
     let fixed = fix_unclosed(text, &[]);
     assert_eq!(fixed.text, text);
     assert!(fixed.problems.is_empty(), "{:?}", fixed.problems);
@@ -251,13 +256,13 @@ fn site_103_a_note_of_twenty_thousand_openers_is_read_in_a_few_rounds_and_in_wor
 
 // spec: SITE-103
 #[test]
-fn site_103_the_places_where_markdown_is_not_read_are_the_tags_the_text_of_script_and_the_pre_content() {
+fn site_103_the_places_where_markdown_is_not_read_are_the_blocks_the_tags_and_the_text_of_script() {
     let text = "<div title=\"[[a]]\">[[b]]</div>\n\n<script>\n[[c]]\n</script>\n\n<pre>\n[[d]]\n</pre>\n\n<!-- [[e]] -->\n\n<textarea>[[f]]</textarea>\n\nand [[g]] and <span title=\"[[h]]\">[[i]]</span>\n";
     let raw = analyse(text, &[]);
     let at = |s: &str| text.find(s).unwrap();
     assert!(raw.tag_at(at("[[a]]")).is_some() && raw.tag_at(at("[[b]]")).is_none(), "an attribute is in a tag");
     assert!(raw.block_at(at("[[b]]")).is_some());
-    assert!(raw.in_literal(at("[[c]]")) && raw.in_pre(at("[[d]]")) && raw.in_literal(at("[[e]]")) && raw.in_literal(at("[[f]]")));
+    assert!(raw.in_literal(at("[[c]]")) && !raw.in_literal(at("[[d]]")) && raw.block_at(at("[[d]]")).is_some() && raw.in_literal(at("[[e]]")) && raw.in_literal(at("[[f]]")));
     assert!(raw.block_at(at("[[g]]")).is_none() && !raw.is_raw(at("[[g]]")), "text of a paragraph");
     assert!(raw.tag_at(at("[[h]]")).is_some() && !raw.is_raw(at("[[i]]")));
 }

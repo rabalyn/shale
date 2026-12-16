@@ -7,7 +7,7 @@
 //! Markdown, is written as HTML by the theme's shortcode (`html_form`).
 
 use super::anchor::{self, Anchor};
-use super::html_form::{form_at, img_attrs, Form, Html, Late, Piece};
+use super::html_form::{form_at, html_text, img_attrs, Form, Html, Late, Piece};
 use super::html_raw::{self, Raw};
 use super::slug::{encode_url, Layout};
 use super::svg;
@@ -521,8 +521,8 @@ fn say_openers(st: &mut State, from: &Path, found: &[&html_raw::Problem], line_o
     }
 }
 
-/// The links of `body` as edits: a link in a paragraph is Markdown, one in an HTML block is HTML, one in a tag or in the text of a
-/// `<script>` is left as it is (SITE-104). The ranges of the links are given back, so no `$` of them is changed.
+/// The links of `body` as edits: a link in a paragraph is Markdown, one in an HTML block is HTML, of one in a tag or in the text of a
+/// `<script>` only the words stay (SITE-104). The ranges of the links are given back, so no `$` of them is changed.
 fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, math: &[Range<usize>], late: &mut Late) -> (Vec<(Range<usize>, String)>, Vec<Range<usize>>) {
     let (mut edits, mut kept) = (Vec::new(), Vec::new());
     for l in markdown::find_links(body) {
@@ -531,16 +531,18 @@ fn link_edits(env: &Env, st: &mut State, from: &Path, body: &str, raw: &Raw, mat
         }
         let tag = body[l.range.clone()].starts_with('<').then(|| &body[l.range.clone()]);
         let form = form_at(raw, l.range.start, tag.is_some());
-        if form != Form::Leave {
+        if form == Form::Words {
+            edits.push((l.range.clone(), late.clean(html_text(&l.display()))));
+        } else if form != Form::Leave {
             let in_line = crate::reader::embed_is_in_a_line(body, &l.range);
             let piece = render_link(env, st, from, &l, in_line);
             let written = if form == Form::Html {
                 match piece.html(tag.map(img_attrs).as_ref()) {
-                    Html::Text(text) => text,
+                    Html::Text(text) => late.clean(text),
                     Html::Short(code) => late.done(code),
                 }
             } else {
-                piece.markdown()
+                late.clean(piece.markdown())
             };
             edits.push((l.range.clone(), written));
         }

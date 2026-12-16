@@ -37,6 +37,11 @@ const OPENERS: &[&str] = &[
     "<svg>",
     "<math>",
     "<plaintext>",
+    "<details>",
+    "<dialog>",
+    "<datalist>",
+    "<progress>",
+    "<meter>",
     "<div class=\"never",
     "<table",
 ];

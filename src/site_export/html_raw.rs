@@ -35,9 +35,10 @@ const STEPS_PER_BYTE: usize = 16;
 const TEXT_ELEMENTS: &[&str] = &["script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "plaintext"];
 
 /// Elements whose content is parsed, but is not shown (or is shown as something else) while the element is open, so a start
-/// tag without an end tag hides what follows: the fallback of a `<video>`, `<audio>`, `<canvas>` and `<object>`, the inert content
-/// of a `<template>`, the text that a `<select>` does not show, and the text directly in an `<svg>` or `<math>`.
-const CONTAINERS: &[&str] = &["template", "select", "object", "video", "audio", "canvas", "svg", "math"];
+/// tag without an end tag hides what follows: the fallback of a `<video>`, `<audio>`, `<canvas>`, `<object>`, `<progress>` and `<meter>`,
+/// the inert content of a `<template>`, the text that a `<select>` or `<datalist>` does not show, a `<dialog>` that is not open, a
+/// `<details>` that is folded, and the text directly in an `<svg>` or `<math>`.
+const CONTAINERS: &[&str] = &["template", "select", "datalist", "object", "video", "audio", "canvas", "progress", "meter", "dialog", "details", "svg", "math"];
 
 /// The names of the HTML blocks of type 6 (CommonMark 0.31.2).
 const TYPE_6: &[&str] = &[
@@ -135,8 +136,6 @@ pub struct Raw {
     pub tags: Vec<Range<usize>>,
     /// text that is not Markdown and not page: the content of `<script>`, `<style>`, `<textarea>`... up to their end tag, comments and the other declarations; nothing of a note is changed there
     pub literal: Vec<Range<usize>>,
-    /// the content of `<pre>`: a link of Markdown is left as typed there, a picture tag is not
-    pub pre: Vec<Range<usize>>,
     /// code (a span, a fence, an indented block): an opener there is characters already
     pub code: Vec<Range<usize>>,
     /// what would hide the text below it
@@ -168,13 +167,9 @@ impl Raw {
         in_ranges(&self.literal, pos)
     }
 
-    pub fn in_pre(&self, pos: usize) -> bool {
-        in_ranges(&self.pre, pos)
-    }
-
     /// Whether `pos` is in raw HTML where no Markdown is read: an HTML block, a tag, or a text-only place.
     pub fn is_raw(&self, pos: usize) -> bool {
-        self.block_at(pos).is_some() || self.tag_at(pos).is_some() || self.in_literal(pos) || self.in_pre(pos)
+        self.block_at(pos).is_some() || self.tag_at(pos).is_some() || self.in_literal(pos)
     }
 }
 
@@ -437,21 +432,18 @@ struct Scanner<'a> {
     /// no `-->` is left in the segment from here on
     comment_dead: bool,
     containers: HashMap<String, Vec<usize>>,
-    pre_from: Option<usize>,
     budget: usize,
     found: Raw,
 }
 
 /// Look at the tags of `segs` (the raw HTML of a text, in order) as a browser reads them.
 fn scan_tags(segs: &[Seg], text_len: usize) -> Raw {
-    let mut s = Scanner { segs, text_len, dead: HashSet::new(), comment_dead: false, containers: HashMap::new(), pre_from: None, budget: STEPS_PER_BYTE * text_len + 1024, found: Raw::default() };
+    let mut s = Scanner { segs, text_len, dead: HashSet::new(), comment_dead: false, containers: HashMap::new(), budget: STEPS_PER_BYTE * text_len + 1024, found: Raw::default() };
     let mut from = (0, 0);
     while let Some(again) = s.pass(from) {
         from = again;
     }
-    let (open, pre_from, end) = (std::mem::take(&mut s.containers), s.pre_from.take(), s.text_len);
-    s.found.pre.extend(pre_from.map(|p| p..end));
-    for (name, places) in open {
+    for (name, places) in std::mem::take(&mut s.containers) {
         s.found.problems.extend(places.into_iter().map(|at| Problem { at, tag: format!("<{name}>") }));
     }
     #[cfg(test)]
@@ -528,7 +520,10 @@ impl Scanner<'_> {
             Tagged::Tag { name, end, closing, self_closing } => {
                 self.found.tags.push(seg.span(at..end));
                 if closing {
-                    self.end_tag(si, at, &name);
+                    // (an end tag with no start tag before it closes nothing)
+                    if let Some(open) = self.containers.get_mut(&name) {
+                        open.pop();
+                    }
                 } else {
                     self.start_tag(si, (at, end), name, self_closing, swallowing);
                 }
@@ -542,9 +537,7 @@ impl Scanner<'_> {
         let seg = &segs[si];
         let (at, end) = (seg.at(tag.0), seg.at(tag.1 - 1) + 1);
         let (text_element, container) = (TEXT_ELEMENTS.contains(&name.as_str()), CONTAINERS.contains(&name.as_str()));
-        if name == "pre" {
-            self.pre_from.get_or_insert(end);
-        } else if name == "plaintext" {
+        if name == "plaintext" {
             self.found.problems.push(Problem { at, tag: "<plaintext>".into() });
         } else if text_element {
             if self.dead.contains(&name) {
@@ -554,15 +547,6 @@ impl Scanner<'_> {
             }
         } else if container && !(self_closing && (name == "svg" || name == "math")) {
             self.containers.entry(name).or_default().push(at);
-        }
-    }
-
-    fn end_tag(&mut self, si: usize, at: usize, name: &str) {
-        let place = self.segs[si].at(at);
-        if name == "pre" {
-            self.found.pre.extend(self.pre_from.take().map(|from| from..place));
-        } else if let Some(places) = self.containers.get_mut(name) {
-            places.pop();
         }
     }
 }
@@ -608,7 +592,6 @@ pub fn analyse(text: &str, math: &[Range<usize>]) -> Raw {
     // (tags that touch are not joined: a picture tag is told from the tag before it by where it starts)
     raw.tags.sort_by_key(|r| (r.start, r.end));
     raw.literal = merged(std::mem::take(&mut raw.literal));
-    raw.pre = merged(std::mem::take(&mut raw.pre));
     raw.code = merged(code);
     raw.blocks = blocks;
     raw
