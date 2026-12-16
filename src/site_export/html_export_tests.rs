@@ -64,8 +64,8 @@ fn site_104_a_picture_or_link_in_an_html_block_is_a_shortcode_and_in_a_paragraph
     assert_eq!(codes[3], serde_json::json!({"k": "a", "dest": "/other/#head", "text": "the head"}));
     assert_eq!(codes[4], serde_json::json!({"k": "a", "dest": "/other/", "text": "a_b"}), "the label of a Markdown link is plain text in an HTML block");
     assert_eq!(codes[5], img("/media/files/pic.png", "Cap", "width=200"));
-    // a note that is not published, and one that does not exist, are their text; so is a file that is not there
-    assert!(b.contains("and Hidden and ") && b.contains(" and Nope and missing.png\n"), "{b}");
+    // a note that is not published, and one that does not exist, are their text; an embed of a file that is not there is the words of a file that is not available, never its name (SITE-106)
+    assert!(b.contains("and Hidden and ") && b.contains(" and Nope and Embedded file not available\n"), "{b}");
     assert!(b.contains("<source srcset=\"pic.png\">"), "what is not a picture tag stays as it was written");
     assert!(unclosed(&e).is_empty(), "{:?}", e.warnings);
 }

@@ -11,6 +11,7 @@
 use super::expr::{self, Expr, Op};
 use super::Base;
 use crate::markdown;
+use crate::markdown::export_scope::Scope;
 use crate::properties::{infer, is_date, is_datetime, PropType};
 use crate::vault::Vault;
 use std::cmp::Ordering;
@@ -62,6 +63,8 @@ pub struct Ctx<'a> {
     pub formulas: &'a [(String, String)],
     /// now, in milliseconds since 1970
     pub now_ms: i64,
+    /// which notes a value may name (SITE-106): in the website the published ones only; a list of links, the backlinks, a file made from a link and a link made from text hold no other
+    pub scope: Scope<'a>,
 }
 
 const DAY_MS: i64 = 86_400_000;
@@ -626,6 +629,19 @@ impl Run<'_, '_> {
         out
     }
 
+    /// Whether a link that resolves to `to` may be listed: in the website only a link to a published note (a link to a note that is not there, or to a file, could be the name of a note that is not published).
+    fn names(&self, to: Option<&Path>) -> bool {
+        matches!(self.ctx.scope, Scope::All) || to.is_some_and(|r| self.ctx.scope.note(r))
+    }
+
+    /// The value of `link(target, text)`: in the website a link to a note that is not published has no target, and no text of its own is its null.
+    fn made_link(&self, target: String, text: Option<String>) -> Value {
+        if matches!(self.ctx.scope, Scope::All) || self.ctx.vault.resolve(&target, Some(self.ctx.file)).is_some_and(|r| self.ctx.scope.note(&r)) {
+            return Value::Link { target, text };
+        }
+        text.map_or(Value::Null, |text| Value::Link { target: String::new(), text: Some(text) })
+    }
+
     fn file_value(&self, rel: &Path, name: &str) -> Value {
         let vault = self.ctx.vault;
         let Some(file) = vault.file(rel) else { return Value::Null };
@@ -640,8 +656,8 @@ impl Run<'_, '_> {
             "ctime" => stamp(file.created.or(file.modified)),
             "mtime" => stamp(file.modified),
             "tags" => Value::List(vault.notes.get(rel).map(|n| n.tags.iter().map(|t| Value::Str(t.trim_start_matches('#').to_string())).collect()).unwrap_or_default()),
-            "links" => Value::List(vault.notes.get(rel).map(|n| n.links.iter().map(|l| link(&l.target)).collect()).unwrap_or_default()),
-            "backlinks" => Value::List(vault.backlinks(rel).into_iter().map(|(from, _)| Value::Link { target: crate::query_block::target_of(&from), text: None }).collect()),
+            "links" => Value::List(vault.notes.get(rel).map(|n| n.links.iter().zip(&n.resolved).filter(|(_, to)| self.names(to.as_deref())).map(|(l, _)| link(&l.target)).collect()).unwrap_or_default()),
+            "backlinks" => Value::List(vault.backlinks(rel).into_iter().filter(|(from, _)| self.ctx.scope.note(from)).map(|(from, _)| Value::Link { target: crate::query_block::target_of(&from), text: None }).collect()),
             "embeds" => Value::List(Vec::new()),
             "properties" => Value::Object(
                 vault
@@ -825,8 +841,8 @@ impl Run<'_, '_> {
                     }
                     ("list", [List(l)]) => Ok(List(l.clone())),
                     ("list", [x]) => Ok(List(vec![x.clone()])),
-                    ("link", [t]) => Ok(Link { target: show(t), text: None }),
-                    ("link", [t, d]) => Ok(Link { target: show(t), text: Some(show(d)) }),
+                    ("link", [t]) => Ok(self.made_link(show(t), None)),
+                    ("link", [t, d]) => Ok(self.made_link(show(t), Some(show(d)))),
                     ("image", [t]) => Ok(Image(show(t))),
                     _ => Err(format!("{name} is called with the wrong arguments")),
                 }
@@ -990,7 +1006,7 @@ impl Run<'_, '_> {
                 Ok(Bool(links.iter().any(|t| self.ctx.vault.resolve(t, Some(rel)).as_deref() == Some(want.as_path()))))
             }
             // links
-            ("asFile", Link { target, .. }, []) => Ok(self.ctx.vault.resolve(target, Some(self.ctx.file)).map(File).unwrap_or(Null)),
+            ("asFile", Link { target, .. }, []) => Ok(self.ctx.vault.resolve(target, Some(self.ctx.file)).filter(|r| self.ctx.scope.note(r)).map(File).unwrap_or(Null)),
             ("linksTo", Link { target, .. }, [other]) => {
                 let from = self.ctx.vault.resolve(target, Some(self.ctx.file));
                 let (Some(from), Some(want)) = (from.clone(), from.as_ref().and_then(|f| self.as_rel(other, f))) else { return Ok(Bool(false)) };

@@ -137,14 +137,14 @@ fn query_034_the_entries_are_ordered_by_the_sort_cut_at_the_limit_and_leave_out_
 fn query_037_an_export_writes_the_notes_as_a_list_or_a_table_and_an_error_as_one_line() {
     let (v, _d) = deck();
     let text = "before\n\n```shale-query\nstatus:doing\nsort: due asc\n```\n\n```shale-query\nquery: status:doing\nshow: table\ncolumns: due, status\nsort: title desc\n```\n\n```shale-query\nquery: status:(\n```\n\n```shale-query\nboard: Nowhere\nlane: X\n```\n\nafter\n";
-    let out = super::export::expand(&v, Path::new("Host.md"), text);
+    let out = super::export::expand(&v, Path::new("Host.md"), text, crate::markdown::export_scope::Scope::All);
     assert!(out.contains("\n- Beta\n- Alpha\n"), "{out}");
     assert!(out.contains("| Note | due | status |\n|---|---|---|\n| Beta | 2026-12-01 | doing |\n| Alpha | 2026-12-03 | doing |\n"), "{out}");
     assert!(out.contains("*No board “Nowhere”*"), "{out}");
     assert!(!out.contains("shale-query") && out.starts_with("before\n") && out.ends_with("after\n"), "{out}");
     assert!(!out.contains("Host"), "the note is none of its entries: {out}");
     // a text with no block is the same text, and not copied
-    assert!(matches!(super::export::expand(&v, Path::new("Host.md"), "plain\n"), std::borrow::Cow::Borrowed(_)));
+    assert!(matches!(super::export::expand(&v, Path::new("Host.md"), "plain\n", crate::markdown::export_scope::Scope::All), std::borrow::Cow::Borrowed(_)));
 }
 
 // spec: EDIT-316
@@ -155,7 +155,7 @@ fn edit_316_a_matching_line_of_a_query_block_never_shows_a_comment_of_its_note()
     let (v, _d) = vault("query-comments", &notes);
     let text = "before\n\n```query\nneedle\n```\n\nafter\n";
     crate::markdown::export_prep::begin();
-    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), text);
+    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), text, crate::markdown::export_scope::Scope::All);
     assert!(!out.contains("PRIVATE"), "{out}");
     assert!(out.contains("  - needle open\n") && out.contains("  - needle kept  tail\n"), "{out}");
     // two lone marks of two notes meet: what the last step takes out is said, never in silence
@@ -168,7 +168,7 @@ fn edit_316_a_matching_line_of_a_query_block_never_shows_a_comment_of_its_note()
 fn query_037_the_pdf_of_a_note_has_the_block_written_out_with_the_embeds() {
     let (v, _d) = deck();
     let text = "Intro\n\n```shale-query\nstatus:done\n```\n";
-    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), text);
+    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), text, crate::markdown::export_scope::Scope::All);
     assert!(out.contains("- Gamma"), "{out}");
     let bytes = crate::pdf::export::export_note(&v, Path::new("Host.md"), text, &crate::pdf::export::ExportOptions::for_note()).unwrap();
     let all = crate::pdf::export::tests::contents(&bytes);
@@ -227,7 +227,7 @@ fn query_047_groups_summaries_and_error_cells_are_written_out_in_the_table() {
     let base =
         "formulas:\n  bad: nope(due)\nviews:\n  - type: table\n    name: G\n    order:\n      - file.name\n      - price\n      - formula.bad\n    groupBy:\n      property: kind\n      direction: ASC\n    summaries:\n      price: Sum\n";
     let (v, _d) = vault("base-groups-export", &[("A.md", "---\nkind: x\nprice: 2\n---\n"), ("B.md", "---\nkind: y\nprice: 3\n---\n"), ("G.base", base), ("Host.md", "host\n")]);
-    let out = super::export::expand(&v, Path::new("Host.md"), "![[G.base]]\n");
+    let out = super::export::expand(&v, Path::new("Host.md"), "![[G.base]]\n", crate::markdown::export_scope::Scope::All);
     assert!(out.contains("| Note | Group | price | bad |\n|---|---|---|---|\n| A | x | 2 | error: There is no function “nope” |\n| B | y | 3 | error: There is no function “nope” |\n| *Summary* | | 5 |  |"), "{out}");
 }
 
@@ -246,7 +246,7 @@ fn query_046_a_base_is_written_out_as_a_table() {
         ],
     );
     let text = "before\n\n![[Open.base#Open]]\n\n```base\nviews:\n  - type: list\n```\n\n![[Nowhere.base]]\n\nafter\n";
-    let out = super::export::expand(&v, Path::new("Host.md"), text);
+    let out = super::export::expand(&v, Path::new("Host.md"), text, crate::markdown::export_scope::Scope::All);
     assert!(out.contains("| Note | due | Urgency |\n|---|---|---|\n| Alpha | 2026-12-03 | high |\n| Beta | 2026-12-01 | low |\n"), "{out}");
     assert!(!out.contains("| Gamma"), "the filter of the base: {out}");
     assert!(out.contains("*A list view is not supported yet*"), "{out}");

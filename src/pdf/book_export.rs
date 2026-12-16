@@ -133,7 +133,7 @@ fn sections(vault: &Vault, plan: &Plan, numbered: bool, web_images: bool, warnin
         // the comments are gone (BOOK-023), a carousel shows every image (PDF-040); the class of a heading (`{.abstract}`) is not text, a chapter of a book says what it is by `thesis-part:` (PDF-033)
         Some(n) => {
             // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #804)
-            let web = crate::web_images::for_export(&markdown::export_embeds::expand(vault, rel, &n.text), web_images, None);
+            let web = crate::web_images::for_export(&markdown::export_embeds::expand(vault, rel, &n.text, crate::markdown::export_scope::Scope::All), web_images, None);
             for w in web.warnings {
                 if !web_warnings.borrow().contains(&w) {
                     web_warnings.borrow_mut().push(w);
@@ -447,7 +447,7 @@ pub fn export_book_made(vault: &Vault, dir: &Path, opts: &ExportOptions, progres
 /// The blocks with an ID of the note `rel` as it is exported (its embeds written out); what the search of the blocks reads is no export of the person's versions, so
 /// it is not counted (OWN-020).
 fn note_block_ids(vault: &Vault, rel: &Path) -> Vec<markdown::blocks::BlockId> {
-    vault.notes.get(rel).map(|n| markdown::export_prep::quietly(|| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text)))).unwrap_or_default()
+    vault.notes.get(rel).map(|n| markdown::export_prep::quietly(|| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text, crate::markdown::export_scope::Scope::All)))).unwrap_or_default()
 }
 
 /// The PDF of `plan`, the book of a folder or of a board (BOARD-030): with a `board`, its landscape

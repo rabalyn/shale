@@ -33,7 +33,7 @@ fn link_019_the_embed_of_a_note_that_cannot_be_read_is_words_with_no_path_or_tex
     let (v, d) = vault("embed", &[("Bad.md", DAMAGED), ("Host.md", host.as_bytes())]);
     begin();
     // (removing the check before `check_comments` in `export_embeds::written` leaves the embeds empty and the warning out)
-    let out = expand(&v, Path::new("Host.md"), host);
+    let out = expand(&v, Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All);
     assert_eq!(out.matches("*Note “Bad” could not be read*").count(), 3, "{out}");
     assert!(out.contains("after") && !out.contains("![["), "{out}");
     assert!(!out.contains("SECRETTEXT") && !out.contains("nderungen") && !out.contains(&*d.to_string_lossy()), "{out}");

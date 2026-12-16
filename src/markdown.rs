@@ -19,6 +19,7 @@ pub mod export_embeds;
 #[cfg(test)]
 mod export_embeds_tests;
 pub mod export_prep;
+pub mod export_scope;
 #[cfg(test)]
 pub(crate) mod export_unreadable_tests;
 pub mod footnote_embed;

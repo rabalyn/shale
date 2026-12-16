@@ -12,10 +12,11 @@ use super::html_raw::{self, Raw};
 use super::slug::{encode_url, Layout};
 use super::svg;
 use crate::drawing::{self, ElementLink, Scene};
+use crate::markdown::export_scope::{FILE_NOT_AVAILABLE, NOT_AVAILABLE};
 use crate::markdown::{self, LinkSpan};
 use crate::media::outside::{self, Outside};
 use crate::media::{media_kind, Kind};
-use crate::publish_rules::files::{active_content, file_allowed};
+use crate::publish_rules::files::{active_content, file_allowed, privacy_refusal};
 use crate::vault::{FileKind, Shown, Vault};
 use aws_lc_rs::digest;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -154,8 +155,8 @@ fn resolve_target(env: &Env, st: &mut State, from: &Path, l: &LinkSpan) -> Targe
                     return Target::Plain;
                 }
                 // a file that a private note links counts as private, also when a published note links it too (ADDON-036)
-                if env.private_files.contains(&rel) {
-                    st.warnings.push(format!("{}: {} is not published: a private note links it", crate::vault::rel_to_string(from), l.target));
+                if let Some(why) = privacy_refusal(env.private_files, &rel) {
+                    st.warnings.push(format!("{}: {} is not published: {why}", crate::vault::rel_to_string(from), l.target));
                     return Target::Plain;
                 }
                 st.vault_media.insert(rel);
@@ -348,9 +349,10 @@ fn render_link(env: &Env, st: &mut State, from: &Path, l: &LinkSpan, in_line: bo
         }
         Target::Plain => {
             st.plain += 1;
+            // an embed that is not written, with no words of the author's own, never shows its target: it could be the name and folder of a note that is not published (SITE-106)
             let text = if l.embed {
                 if alt.is_empty() {
-                    l.target.clone()
+                    (if markdown::transclusion::names_a_note(&l.target) { NOT_AVAILABLE } else { FILE_NOT_AVAILABLE }).to_string()
                 } else {
                     alt
                 }

@@ -36,6 +36,8 @@ pub struct Export {
     pub notes: Vec<(String, String)>,
     /// the media files that are written (their paths in the tree)
     pub media: Vec<String>,
+    /// the text files of the vault whose text is written into pages as code blocks (PDF-046, SITE-106): the personal-data check reads them too
+    pub text_files: Vec<PathBuf>,
     /// links written as links, and links written as plain text (SITE-015)
     pub links: usize,
     pub plain: usize,
@@ -88,7 +90,7 @@ fn empty_site(why: String, address: Option<&str>, warnings: Vec<String>) -> Expo
     }
     files.push(OutFile { path: "content/_index.md".into(), content: Content::Text(hello_page(crate::time::now())) });
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Export { files, notes: vec![], media: vec![], links: 0, plain: 0, warnings, empty_because: Some(why) }
+    Export { files, notes: vec![], media: vec![], text_files: vec![], links: 0, plain: 0, warnings, empty_because: Some(why) }
 }
 
 /// The notes of `vault` the publishing rules choose and those they hold back (SITE-002, SITE-056).
@@ -149,6 +151,9 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     let chosen: std::collections::HashSet<&Path> = published.iter().map(PathBuf::as_path).collect();
     let private_files = rules::private_linked_files(vault, &settings, &chosen);
     let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files };
+    // the notes the expansion may write into a page: the published ones, and no other (SITE-106)
+    let judge = super::scope::Site(&env);
+    let shown = markdown::export_scope::Published::new(&judge);
     let mut st = State::default();
     st.warnings.extend(refused);
     let mut files: Vec<OutFile> = Vec::new();
@@ -159,7 +164,8 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
         // the comments are gone, a carousel of images shows every image, with its caption (SITE-085, SITE-083)
         // (a block that has an ID gets an anchor where the marker was, LINK-009)
         // the embedded notes are written out first (LINK-019, #766)
-        let embedded = markdown::export_embeds::expand(vault, rel, raw_of(rel));
+        let embedded = markdown::export_embeds::expand(vault, rel, raw_of(rel), markdown::export_scope::Scope::Only(&shown));
+        st.warnings.extend(shown.take_warnings());
         // the images from the web are fetched into the cache and published with the site, or stay links (EDIT-186, #793)
         let web = crate::web_images::for_export(&embedded, web_images || settings.publish.web_images, None);
         // (the lines of the note are those of its text when no note was written into it and none was taken out, so a warning can name a line, SITE-103)
@@ -238,7 +244,7 @@ pub fn build_with(vault: &Vault, web_images: bool) -> Result<Export, String> {
     }
     files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(Export { files, notes, media, links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
+    Ok(Export { files, notes, media, text_files: shown.files(), links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
 }
 
 /// `data/backlinks.json` and `data/graph.json` (SITE-039, SITE-040): the published notes only.

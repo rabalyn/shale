@@ -136,7 +136,7 @@ impl Sections<'_> {
             // (the comments and the ID markers are not text, EDIT-154, LINK-009)
             None => match rel.as_deref().and_then(|r| self.vault.notes.get(r)) {
                 Some(n) => {
-                    let embedded = markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text);
+                    let embedded = markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text, crate::markdown::export_scope::Scope::All);
                     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #804)
                     let web = crate::web_images::for_export(&embedded, self.web_images, None);
                     for w in web.warnings {
@@ -154,7 +154,9 @@ impl Sections<'_> {
         };
         let anchor = format!("shale-{}", self.out.len() + 1);
         let found = match (drawing, rel.as_deref().and_then(|r| self.vault.notes.get(r))) {
-            (None, Some(n)) => super::inline::block_anchors(&markdown::export_prep::quietly(|| markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text)), &anchor),
+            (None, Some(n)) => {
+                super::inline::block_anchors(&markdown::export_prep::quietly(|| markdown::export_embeds::expand(self.vault, rel.as_deref().unwrap_or(std::path::Path::new("")), &n.text, crate::markdown::export_scope::Scope::All)), &anchor)
+            }
             _ => Vec::new(),
         };
         let lines: HashMap<usize, String> = found.iter().map(|(line, _, name)| (*line, name.clone())).collect();

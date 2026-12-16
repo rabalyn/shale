@@ -23,6 +23,7 @@ pub(crate) mod personal;
 pub(crate) mod personal_ui;
 pub(crate) mod plan;
 pub(crate) mod publish;
+pub(crate) mod scope;
 pub(crate) mod slug;
 pub(crate) mod svg;
 pub(crate) mod theme;
@@ -57,6 +58,8 @@ mod hugo_sitemap_tests;
 mod hugo_tests;
 #[cfg(test)]
 mod page_view_tests;
+#[cfg(test)]
+mod scope_tests;
 #[cfg(test)]
 mod svg_check_tests;
 #[cfg(test)]

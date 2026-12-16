@@ -333,7 +333,7 @@ fn own_020_the_source_of_a_typst_note_is_made_from_the_note_without_its_versions
     // the first steps of the export of a note (`export::export_note`), then the writer
     let rel = std::path::Path::new("B.md");
     crate::markdown::export_prep::begin();
-    let embedded = crate::markdown::export_embeds::expand(&vault, rel, &vault.notes[rel].text);
+    let embedded = crate::markdown::export_embeds::expand(&vault, rel, &vault.notes[rel].text, crate::markdown::export_scope::Scope::All);
     let flat = crate::markdown::export_prep::prepare_for_export(&embedded);
     let out = typst(&flat, &template::THESIS, None);
     assert!(!out.source.contains("SECRET") && !out.source.contains("web.png") && out.source.contains("text of a"), "{}", out.source);
@@ -352,7 +352,7 @@ fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_typst_export_before_th
     let v = crate::vault::Vault::open(&d).unwrap();
     let source_of = |rel: &str, text: &str| {
         // what `export_note` hands to the writer: the note with its embeds written out, then the one pass of every export
-        let embedded = crate::markdown::export_embeds::expand(&v, std::path::Path::new(rel), text);
+        let embedded = crate::markdown::export_embeds::expand(&v, std::path::Path::new(rel), text, crate::markdown::export_scope::Scope::All);
         let flat = crate::markdown::export_prep::prepare_for_export(&embedded).into_owned();
         typst(&flat, template::named("thesis").unwrap(), None).source
     };
@@ -393,7 +393,7 @@ fn edit_320_a_footnote_of_an_embedded_note_has_its_own_text_in_typst_also_with_t
     std::fs::write(d.join("E.md"), "embedded[^1]\n\n[^1]: words of E\n").unwrap();
     std::fs::write(d.join("Host.md"), host).unwrap();
     let vault = crate::vault::Vault::open(&d).unwrap();
-    let expanded = crate::markdown::export_embeds::expand(&vault, std::path::Path::new("Host.md"), host);
+    let expanded = crate::markdown::export_embeds::expand(&vault, std::path::Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All);
     let flat = crate::markdown::export_prep::prepare_for_export(&expanded);
     let o = typst(&flat, &template::THESIS, None);
     let b = body(&o);

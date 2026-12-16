@@ -81,7 +81,7 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, 
     markdown::export_prep::begin();
     let id = opts.typst.unwrap_or("thesis");
     let template = template::named(id).ok_or_else(|| format!("There is no Typst template “{id}”: thesis, pub or beamer"))?;
-    let embedded = markdown::export_embeds::expand(vault, rel, text);
+    let embedded = markdown::export_embeds::expand(vault, rel, text, crate::markdown::export_scope::Scope::All);
     let web = crate::web_images::for_export(&embedded, opts.web_images, None);
     let flat = markdown::export_prep::prepare_for_export(&web.text);
     let mut warnings = web.warnings;

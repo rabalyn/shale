@@ -83,7 +83,7 @@ impl Walk<'_> {
             (Some(r), _) => format!("![[{}]]", r.to_string_lossy()),
             // the embedded notes, the images from the web and the comments are read as every export reads them (LINK-019, EDIT-186, EDIT-154)
             (None, Some((r, text))) => {
-                let embedded = markdown::export_embeds::expand(self.vault, r, text);
+                let embedded = markdown::export_embeds::expand(self.vault, r, text, crate::markdown::export_scope::Scope::All);
                 let web = crate::web_images::for_export(&embedded, self.web_images, None);
                 self.web_files.extend(web.files);
                 for w in web.warnings {

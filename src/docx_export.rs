@@ -298,7 +298,7 @@ impl Job {
         // the embedded notes are written out first (LINK-019, #766)
         crate::markdown::export_prep::begin();
         // (the list markers are kept in the text of each note before its comments are taken out)
-        let embedded = crate::markdown::export_embeds::expand_with(vault, rel, text, &list_markers_prep);
+        let embedded = crate::markdown::export_embeds::expand_with(vault, rel, text, &list_markers_prep, crate::markdown::export_scope::Scope::All);
         // a picture or PDF that is still an LFS pointer is left out, with a warning: pandoc would read the pointer's text (SYNC-099)
         let (embedded, pointers) = crate::markdown::export_embeds::leave_out_pointers(vault, rel, &embedded);
         let text = &*crate::markdown::export_prep::prepare_for_export(&embedded);

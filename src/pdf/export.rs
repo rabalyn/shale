@@ -2141,7 +2141,7 @@ fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOpti
     markdown::export_prep::begin();
     // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
     // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
-    let embedded = markdown::export_embeds::expand(vault, rel, text);
+    let embedded = markdown::export_embeds::expand(vault, rel, text, crate::markdown::export_scope::Scope::All);
     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
     let web = crate::web_images::for_export(&embedded, opts.web_images, None);
     let embedded = web.text;

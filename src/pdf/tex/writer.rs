@@ -378,7 +378,7 @@ fn drop_page_breaks(blocks: &mut Vec<Block>, family: Family) {
 fn write_in_shale(req: &Request) -> Result<Document, String> {
     // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
     // the embedded notes are written out first (LINK-019, #766)
-    let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text);
+    let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text, crate::markdown::export_scope::Scope::All);
     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
     let web = crate::web_images::for_export(&embedded, req.opts.web_images, None);
     let embedded = web.text;

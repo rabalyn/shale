@@ -66,7 +66,7 @@ fn edit_319_the_notice_names_note_label_and_line_once_per_note_and_never_the_wor
     let e = "e\n\n[^5]: more SECRETWORDS\n";
     let (v, _d) = vault_with("fn-319-notice", &[("Host.md", host), ("E.md", e)]);
     begin();
-    expand(&v, Path::new("Host.md"), host);
+    expand(&v, Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All);
     let said = take_footnote_notices();
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said.contains(&"“Host.md”: footnote “9” (line 9) is not used and is left out".to_string()), "{said:?}");
@@ -76,13 +76,13 @@ fn edit_319_the_notice_names_note_label_and_line_once_per_note_and_never_the_wor
     assert!(take_footnote_notices().is_empty(), "taken once");
     // a quiet reading says nothing, and `begin` clears what an export left behind
     begin();
-    quietly(|| expand(&v, Path::new("Host.md"), host));
+    quietly(|| expand(&v, Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All));
     assert!(take_footnote_notices().is_empty());
-    expand(&v, Path::new("Host.md"), host);
+    expand(&v, Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All);
     begin();
     assert!(take_footnote_notices().is_empty(), "never reaches the next export");
     // the built-in PDF and the channel of the other notices never show it
-    expand(&v, Path::new("Host.md"), host);
+    expand(&v, Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All);
     let mut warnings = Vec::new();
     finish(&mut warnings).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
