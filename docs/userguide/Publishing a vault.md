@@ -408,6 +408,11 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   the note still shows it but a private note links it too, that the XWiki still has the version sent earlier, and that you can delete
   it there if nobody should see it there, or publish the private note too. Shale does not delete it for you. A sink that is set to send
   the whole vault sends every file as before.
+  A note may also **write the name** of such a file itself, where no link is read: in a front-matter property (`cover: z_media/plan.pdf`), in
+  HTML (`<a href="z_media/plan.pdf">`), or anywhere in a note that Shale has to send whole because it cannot map it. The note is sent as
+  you wrote it, and the result says `A.md: the page still holds the name of plan.pdf, which is not sent, in the property “cover”` (or `in HTML`,
+  or `in the text of the note, which is sent as it is written`) once for each note, file and place, so that you can take the name out.
+  If the XWiki add-on is older than Shale and cannot keep such a file, nothing is sent and the result says `Nothing was sent: this add-on is too old`: update the add-on, then push again.
   Before a delete Shale asks the XWiki's search which other pages show the file and keeps a file that one of them shows. The search
   index is filled a moment after a page is saved, and it lists only pages you may see, so a link that somebody made seconds ago, or on a page
   you cannot read, is not seen (the recycle bin below is the safety). If the XWiki has no search at all, the
