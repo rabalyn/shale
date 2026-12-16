@@ -40,7 +40,7 @@ pub struct Ctx<'a> {
 }
 
 /// How often the note is read and planned again when it changed, or needs a file that was not fetched, between the fetch and the write.
-const ROUNDS: usize = 3;
+pub const ROUNDS: usize = 3;
 
 /// A lock that is free, for the tests that write without a window (a test that wants a held lock builds its own).
 #[cfg(test)]

@@ -4,7 +4,7 @@
 //! [`crate::vault::Vault::restore`]); the Trash view is in `app/trash_ui.rs`.
 
 use crate::fsutil;
-use crate::git::{TreeGuard, TreeLock};
+use crate::git::TreeLock;
 use crate::time::{civil_from_days, days_from_civil, days_in_month};
 use crate::vault::rel_to_string;
 use crate::vault::{trash_origin, TRASH_DIR};
@@ -12,8 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
 
 /// Days a date folder of the trash is kept by default (VAULT-058).
 pub const DEFAULT_KEEP_DAYS: u32 = 30;
@@ -282,21 +281,6 @@ pub fn empty_all(root: &Path, tree: &TreeLock, left: &AtomicBool) -> Emptied {
     empty_days(root, tree, left, |_| true)
 }
 
-/// How long the job waits for the lock at a time, so that it sees that the vault was left.
-const HOLD_STEP: Duration = Duration::from_millis(250);
-
-/// The lock on the vault's files, waited for in steps: none when the vault was left meanwhile.
-fn hold_in_steps(tree: &TreeLock, left: &AtomicBool) -> Option<TreeGuard> {
-    loop {
-        if left.load(Ordering::SeqCst) {
-            return None;
-        }
-        if let Some(guard) = tree.hold_for(HOLD_STEP) {
-            return Some(guard);
-        }
-    }
-}
-
 /// Remove the date folders whose day number `due` accepts, with everything in them, each under the lock on the vault's files.
 fn empty_days(root: &Path, tree: &TreeLock, left: &AtomicBool, due: impl Fn(i64) -> bool) -> Emptied {
     let mut done = Emptied::default();
@@ -304,7 +288,7 @@ fn empty_days(root: &Path, tree: &TreeLock, left: &AtomicBool, due: impl Fn(i64)
         if !due(day) {
             continue;
         }
-        let Some(held) = hold_in_steps(tree, left) else {
+        let Some(held) = tree.hold_in_steps(left) else {
             done.error.get_or_insert_with(|| "the vault was left before it was done; what is left is still in the trash".to_string());
             break;
         };

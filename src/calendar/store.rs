@@ -167,8 +167,15 @@ fn in_vault(file: &std::path::Path, vault: Option<&std::path::Path>) -> bool {
 /// Change the events of a local calendar file under its locks (CAL-053): the vault's tree lock when the file is in the vault, then the file's own. `change` gets the events
 /// as the file holds them now and says what to write (None: nothing). The file is read again under the lock, so a change that another program or a sync made since the
 /// window loaded it is seen by `change`, which refuses or keeps a copy.
-fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: &crate::git::TreeLock, name: &str, change: impl FnOnce(Vec<Event>) -> Result<Option<Vec<Event>>, String>) -> Result<(), String> {
-    let _tree = if in_vault(file, vault) { Some(tree.hold_for(Duration::from_secs(30)).ok_or("the sync is still changing files in the vault; try again in a moment")?) } else { None };
+///
+/// `noted` is the count of moves of the vault's lock ([`crate::git::TreeLock::moves`]) when the path of the file was worked out. A file in the vault that is not there any more
+/// under the lock, with another count, was moved or renamed (or its folder was) since: nothing is written and the folder is never made again at the old place (SYNC-145). A file that
+/// never was there (a new calendar) still makes its folder.
+fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: &crate::git::TreeLock, noted: u64, name: &str, change: impl FnOnce(Vec<Event>) -> Result<Option<Vec<Event>>, String>) -> Result<(), String> {
+    let held = if in_vault(file, vault) { Some(tree.hold_for(Duration::from_secs(30)).ok_or("the sync is still changing files in the vault; try again in a moment")?) } else { None };
+    if held.as_ref().is_some_and(|h| h.moves() != noted) && !file.exists() {
+        return Err(FILE_MOVED.to_string());
+    }
     let lock = file_lock(file);
     let _one = lock.lock().unwrap_or_else(|e| e.into_inner());
     match change(local_read_all(file)?)? {
@@ -176,6 +183,9 @@ fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: &
         None => Ok(()),
     }
 }
+
+/// What a person is told when the file of a local calendar in the vault was moved or renamed while they edited (SYNC-145): nothing was saved, and the event stays in the dialog.
+pub(crate) const FILE_MOVED: &str = "the calendar file was moved or renamed meanwhile, so nothing was saved; choose the calendar again and save once more";
 
 /// What a person is told when an event in a local calendar file is not the one that was loaded (CAL-053).
 pub(crate) const CHANGED_IN_FILE: &str = "the event was changed in the calendar file meanwhile; refresh the calendar and try again";
@@ -680,7 +690,7 @@ impl CalendarStore {
     /// The backend of a calendar (EXT-195): made on the window's thread, used on a job's. An error says in words why the calendar cannot be reached now.
     fn backend_of(&self, s: &CalendarSource) -> Result<Target, String> {
         Ok(match &s.kind {
-            SourceKind::Local { file } => Arc::new(backend::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone(), tree: self.tree.clone() }),
+            SourceKind::Local { file } => Arc::new(backend::Local { file: file.clone(), name: s.name.clone(), vault: self.vault_root.clone(), tree: self.tree.clone(), noted: self.tree.moves() }),
             SourceKind::Caldav { .. } => return Err(self.unavailable(&s.id).map_or_else(|| tr("calendar-caldav-not-moved"), |u| u.note)),
             SourceKind::Addon { addon, account, collection } => backend::of_addon(self.link.as_ref(), addon, account, collection)?,
         })
@@ -894,7 +904,7 @@ impl CalendarStore {
         let sample = sample_events(t::today());
         let n = sample.len();
         let tree = self.tree.clone();
-        local_update(file, self.vault_root.as_deref(), &tree, &s.name, |mut now| {
+        local_update(file, self.vault_root.as_deref(), &tree, tree.moves(), &s.name, |mut now| {
             if reschedule::content(&now) != loaded {
                 return Err(CHANGED_IN_FILE.to_string());
             }
@@ -1371,11 +1381,33 @@ pub(crate) mod tests {
         let tree = crate::git::TreeLock::default();
         let held = tree.try_hold().unwrap();
         let (file, root, t2) = (inside.clone(), vault.to_path_buf(), tree.clone());
-        let writer = std::thread::spawn(move || local_update(&file, Some(&root), &t2, "A", |_| Ok(Some(vec![]))));
+        let writer = std::thread::spawn(move || local_update(&file, Some(&root), &t2, t2.moves(), "A", |_| Ok(Some(vec![]))));
         drop(held);
         writer.join().unwrap().unwrap();
         assert!(inside.exists());
         assert!(tree.try_hold().is_some(), "the lock is given back");
+    }
+
+    // spec: SYNC-145, CAL-053
+    #[test]
+    fn sync_145_a_calendar_file_in_the_vault_that_was_moved_since_its_path_was_worked_out_is_not_made_again_at_the_old_place() {
+        let vault = tmp("s145-vault");
+        let (dir, tree) = (vault.join("cal"), crate::git::TreeLock::for_vault(&vault));
+        let file = dir.join("a.ics");
+        local_update(&file, Some(&*vault), &tree, tree.moves(), "A", |_| Ok(Some(vec![]))).unwrap();
+        assert!(file.exists());
+        let noted = tree.moves();
+        // the folder of the calendar is moved while the person edits an event
+        std::fs::rename(&dir, vault.join("moved")).unwrap();
+        tree.hold().moved();
+        // the break: leave out the comparison of the count in `local_update`
+        let err = local_update(&file, Some(&*vault), &tree, noted, "A", |_| Ok(Some(vec![]))).unwrap_err();
+        assert_eq!(err, FILE_MOVED);
+        assert!(!dir.exists(), "no folder was made at the old place");
+        // a calendar that never was there is made, and so is its folder
+        let fresh = vault.join("new").join("b.ics");
+        local_update(&fresh, Some(&*vault), &tree, tree.moves(), "B", |_| Ok(Some(vec![]))).unwrap();
+        assert!(fresh.exists());
     }
 
     // spec: CAL-053
@@ -1389,7 +1421,7 @@ pub(crate) mod tests {
         }
         text.push_str("END:VCALENDAR\r\n");
         crate::fsutil::write_atomic(&file, text.as_bytes()).unwrap();
-        let err = local_update(&file, None, &crate::git::TreeLock::default(), "Big", |mut evs| {
+        let err = local_update(&file, None, &crate::git::TreeLock::default(), 0, "Big", |mut evs| {
             evs.push(Event { uid: "more".into(), ..Default::default() });
             Ok(Some(evs))
         })

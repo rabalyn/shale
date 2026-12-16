@@ -522,3 +522,30 @@ fn data_026_a_layout_note_that_starts_with_a_byte_order_mark_is_found_by_its_ide
     let notes = std::fs::read_dir(dir.join(old).parent().unwrap()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".md")).count();
     assert_eq!(notes, 1, "not doubled");
 }
+
+// spec: SYNC-145, EXT-118
+#[test]
+fn sync_145_a_note_whose_folder_was_renamed_while_the_writer_waited_for_the_lock_is_written_at_the_new_place_and_nothing_at_the_old_one() {
+    let (mut v, dir) = vault("moved-while-waiting");
+    let gate = Arc::new(Gate::default());
+    let (tree, folders) = (TreeLock::default(), AccountFolders::new("Zammad"));
+    let propose = Propose::with_tree("zammad", Arc::clone(&folders), vec![zammad_layout()], Some(gate.clone() as Arc<dyn Fetch>), 1_000_000, tree.clone()).unwrap();
+    propose.set_grant(grant());
+    let held = tree.hold();
+    propose.propose(&params_with_file(1)).unwrap();
+    propose.pump(&mut v, "addons");
+    assert!(gate.entered(1, LIMIT), "the download runs without the lock, with the folder as it was worked out");
+    // two answers: the note is worked out again after the move, and its file is asked for again
+    gate.release(2);
+    assert!(propose.wait_for_the_lock_or_a_note(LIMIT), "the writer waits for the lock that is held elsewhere");
+    // the person (or a move of the source folders) renames the folder of the account while the writer waits, and says so
+    folders.set(std::collections::HashMap::from([("Work".to_string(), "Tickets".to_string())]));
+    // the break: in `write_once` leave out the comparison `guard.moves() != tries.noted` (the note is then written into the folder that was worked out before)
+    held.moved();
+    drop(held);
+    let (out, _) = frames(&propose, &mut v);
+    let [Outcome::Layout { path, change: Change::New, .. }] = &out[..] else { panic!("{out:?}") };
+    assert!(path.starts_with("addons/Tickets"), "the note is at the new place: {path:?}");
+    assert!(dir.join(path).is_file());
+    assert!(!dir.join("addons/Zammad").exists(), "nothing was made at the old place");
+}

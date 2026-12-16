@@ -67,6 +67,8 @@ pub(super) struct Local {
     pub(super) vault: Option<PathBuf>,
     /// The vault's tree lock, held while a file in the vault is written (SYNC-013).
     pub(super) tree: crate::git::TreeLock,
+    /// The count of moves of that lock when the backend was made, with the path of the file (SYNC-145).
+    pub(super) noted: u64,
 }
 
 impl CalendarBackend for Local {
@@ -91,7 +93,7 @@ impl CalendarBackend for Local {
     /// says (CAL-020).
     fn write(&self, parts: &[Event], in_place: bool, before: &[Event]) -> Result<Written, String> {
         let Some(e) = parts.first() else { return Ok(None) };
-        local_update(&self.file, self.vault.as_deref(), &self.tree, &self.name, |mut evs| {
+        local_update(&self.file, self.vault.as_deref(), &self.tree, self.noted, &self.name, |mut evs| {
             let here: Vec<Event> = evs.iter().filter(|x| x.uid == e.uid).cloned().collect();
             if !here.is_empty() {
                 if !in_place {
@@ -110,7 +112,7 @@ impl CalendarBackend for Local {
 
     /// The event is removed only while the file still holds what was loaded of it (`series`); a change meanwhile is refused (CAL-053).
     fn remove(&self, e: &Event, series: &[Event]) -> Result<(), String> {
-        local_update(&self.file, self.vault.as_deref(), &self.tree, &self.name, |mut evs| {
+        local_update(&self.file, self.vault.as_deref(), &self.tree, self.noted, &self.name, |mut evs| {
             let here: Vec<Event> = evs.iter().filter(|x| x.uid == e.uid).cloned().collect();
             if !here.is_empty() && content(&here) != content(series) {
                 return Err(CHANGED_IN_FILE.to_string());

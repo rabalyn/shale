@@ -3,7 +3,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -47,6 +47,9 @@ struct TreeState {
     held: bool,
     wake: Option<Box<dyn FnOnce() + Send>>,
 }
+
+/// How long a job waits for the lock at a time before it looks at whether it is still wanted.
+const HOLD_STEP: Duration = Duration::from_millis(250);
 
 /// The locks of the vaults that are in use in this process; an entry lives as long as one clone of its lock does.
 static LOCKS: Mutex<Vec<(PathBuf, Weak<Shared>)>> = Mutex::new(Vec::new());
@@ -109,8 +112,7 @@ impl TreeLock {
     }
 
     /// How many moves were made under this lock so far (SYNC-145). A writer that worked a path out before it had the lock notes this, and compares it
-    /// with [`TreeGuard::moves`] once it has the lock (the writers of the next commits use it, a test now).
-    #[cfg(test)]
+    /// with [`TreeGuard::moves`] once it has the lock once the lock is held.
     pub fn moves(&self) -> u64 {
         self.0.moves.load(Ordering::SeqCst)
     }
@@ -215,6 +217,19 @@ impl TreeLock {
         Some(self.grant(&mut state))
     }
 
+    /// The lock for a background job, waited for in steps of a quarter of a second: none as soon as `stop` says that the job is not wanted any more (the vault
+    /// was left), so a job never keeps a vault that was closed waiting on a held lock (SYNC-146).
+    pub fn hold_in_steps(&self, stop: &AtomicBool) -> Option<TreeGuard> {
+        loop {
+            if stop.load(Ordering::SeqCst) {
+                return None;
+            }
+            if let Some(guard) = self.hold_for(HOLD_STEP) {
+                return Some(guard);
+            }
+        }
+    }
+
     /// Wait as long as it takes (the sync job, which has no window to keep alive).
     pub fn hold(&self) -> TreeGuard {
         loop {
@@ -235,9 +250,7 @@ impl TreeGuard {
         Err(io::Error::other(format!("Nothing was written: the files in {} are not the ones this lock is held for.", root.display())))
     }
 
-    /// How many moves were made under this lock so far; the count to compare with the one noted before the lock was taken (the writers of the next
-    /// commits use it, a test now).
-    #[cfg(test)]
+    /// How many moves were made under this lock so far; the count to compare with the one noted before the lock was taken.
     pub fn moves(&self) -> u64 {
         self.0.moves()
     }

@@ -603,6 +603,8 @@ impl ShaleApp {
             if let Some((w, result)) = self.chat.archive.files.poll_write() {
                 match result {
                     Ok(rel) => self.archive_link_file(&w, &rel),
+                    // a folder of the vault moved after the file's folder was worked out: nothing was written, and the file is asked for again (SYNC-145)
+                    Err(why) if why == files::FOLDER_MOVED => self.chat.archive.files.requeue(&w),
                     Err(why) => self.chat.archive.files.failed(&w, &format!("Could not save {}: {why}", w.name)),
                 }
             }
@@ -630,7 +632,10 @@ impl ShaleApp {
                 continue;
             };
             let (name, wake) = (w.name.clone(), ctx.clone());
-            let rx = crate::jobs::spawn(move || crate::media::in_folder::save_private(&root, &dir, &name, &bytes, true).map(|r| r.0).map_err(|e| e.to_string()), move || wake.request_repaint());
+            // the folder was worked out under the lock, which is let go before the job writes: the job takes the lock in steps and compares the count of moves with the one
+            // of now (SYNC-145)
+            let (tree, noted) = (self.sync.tree.clone(), _tree.moves());
+            let rx = crate::jobs::spawn(move || write_file(&tree, noted, &root, &dir, &name, &bytes), move || wake.request_repaint());
             self.chat.archive.files.begin_write(&w, rx);
             break;
         }
@@ -650,4 +655,16 @@ impl ShaleApp {
             Err(e) => self.chat.archive.files.failed(w, &e),
         }
     }
+}
+
+/// The write of a file of the archive, on a thread of its own: under the lock on the vault's files, taken in steps, and only when no folder was moved since `noted`
+/// (the count of moves when the folder `dir` was worked out). Otherwise nothing is written and the answer says so (`files::FOLDER_MOVED`).
+pub(super) fn write_file(tree: &crate::git::TreeLock, noted: u64, root: &Path, dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let held = tree.hold_in_steps(&never).ok_or("the vault's files could not be taken")?;
+    if held.moves() != noted {
+        return Err(files::FOLDER_MOVED.to_string());
+    }
+    held.covers(root).map_err(|e| e.to_string())?;
+    crate::media::in_folder::save_private(root, dir, name, bytes, true).map(|r| r.0).map_err(|e| e.to_string())
 }
