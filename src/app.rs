@@ -137,6 +137,9 @@ pub struct NoteDoc {
     pub base: crate::vault::Stamp,
     /// Why the file could not be read: the note is read-only and never written (DATA-008).
     pub unreadable: Option<String>,
+    /// The text the buffer held when the file stopped being readable (the person's unsaved edits too, which a conflict copy holds as well): shown read-only
+    /// below the reason so that it can be copied. `text` is empty then, so that nothing writes or indexes it (#1487).
+    pub kept: Option<String>,
     /// Why the last save failed; the buffer stays dirty and the tab is marked (DATA-009).
     pub save_error: Option<String>,
     /// How long the next try of the autosave waits after a failed save (PERF-025).
@@ -149,12 +152,19 @@ pub struct NoteDoc {
 
 impl NoteDoc {
     pub fn loaded(text: String, unreadable: Option<String>) -> NoteDoc {
-        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
+        NoteDoc { base: crate::vault::Stamp::of(&text), text: text.into(), dirty: false, last_edit: Instant::now(), unreadable, kept: None, save_error: None, retry: Default::default(), heading_bar: Default::default(), reloads: 0 }
     }
 
     /// Take the text now on disk and drop what the buffer held: its unsaved edits go with it. Only for a caller that has no edits to keep, or has put them
     /// somewhere else (a conflict copy that was written); for a file that Shale changed itself it is [`NoteDoc::reload_clean`] (#1372).
+    ///
+    /// A note that becomes unreadable keeps what the buffer held in `kept`, shown read-only; it is dropped when the file can be read again (#1487).
     pub fn reload_dropping_edits(&mut self, text: String, unreadable: Option<String>) {
+        match (&unreadable, self.unreadable.is_some()) {
+            (Some(_), false) => self.kept = Some((*self.text).clone()).filter(|t| !t.is_empty()),
+            (None, _) => self.kept = None,
+            (Some(_), true) => {}
+        }
         self.base = crate::vault::Stamp::of(&text);
         self.text = text.into();
         self.dirty = false;
@@ -4598,6 +4608,28 @@ impl ShaleApp {
     }
 }
 
+/// U+0000 in the text of a paste, typed text or a committed IME text becomes U+FFFD (CommonMark 2.3: it is shown, nothing is lost; a note with a
+/// NUL is not read, #1487). Whether a **paste** had one, so that the person is told once.
+fn replace_nul_in_input(events: &mut [egui::Event]) -> bool {
+    let mut pasted = false;
+    for event in events {
+        let (text, is_paste) = match event {
+            egui::Event::Paste(t) => (t, true),
+            egui::Event::Text(t) | egui::Event::Ime(egui::ImeEvent::Commit(t)) => (t, false),
+            _ => continue,
+        };
+        let fixed = match crate::vault::replace_nul(text.as_str()) {
+            std::borrow::Cow::Owned(new) => Some(new),
+            std::borrow::Cow::Borrowed(_) => None,
+        };
+        if let Some(new) = fixed {
+            *text = new;
+            pasted |= is_paste;
+        }
+    }
+    pasted
+}
+
 impl eframe::App for ShaleApp {
     /// Testing aid: feed scripted keys into the real window, one step every few frames.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -4611,6 +4643,11 @@ impl eframe::App for ShaleApp {
         }
         self.feed_script(raw);
         self.feed_replay(raw);
+        // the one place that sees pasted and IME text before any widget: the editor, table cells, Vim paste, capture and the answers of a template
+        // all get text without a NUL (#1487)
+        if replace_nul_in_input(&mut raw.events) {
+            self.toast("A NUL character in the pasted text was replaced by \u{fffd}.");
+        }
         self.events_frame(ctx, raw);
     }
 
