@@ -278,8 +278,77 @@ fn data_022_a_replace_of_a_note_with_a_third_writer_or_an_exchange_that_cannot_b
 #[test]
 fn data_003_a_replace_of_a_note_that_is_not_there_any_more_is_an_error_and_makes_nothing() {
     let (_v, d) = vault_with("missing", &[("Other.md", "o")]);
+    // the break: in `replace_note_file` call `fsutil::replace_if_unchanged_in(root, &abs, Some(read), &bytes)` (a file that is not there is then made, and `Done`)
     let err = replace_note_file(&d, Path::new("N.md"), b"aaaa", "bbbb", None).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::NotFound, "{err}");
     assert!(!d.join("N.md").exists());
     assert!(hidden_in(&d).is_empty());
+}
+
+/// The bytes of the files of the trash of the vault `d`.
+fn trash_files(d: &Path) -> Vec<Vec<u8>> {
+    fn walk(dir: &Path, out: &mut Vec<Vec<u8>>) {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.path().is_dir() {
+                walk(&e.path(), out);
+            } else {
+                out.push(fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(&d.join(TRASH_DIR), &mut out);
+    out
+}
+
+// spec: DATA-003, DATA-008, DATA-022
+#[test]
+fn data_003_convert_to_utf8_keeps_the_copy_in_the_trash_when_an_error_comes_after_the_exchange_and_says_where_it_is() {
+    let (mut v, d) = vault_with("convert-after", &[("N.md", "x")]);
+    if !shale_fsio::exchange_supported(&d) {
+        return;
+    }
+    let n = d.join("N.md");
+    let original = Charset::Windows1252.encode_single(CAFE).unwrap();
+    fs::write(&n, &original).unwrap();
+    v.rescan();
+    // the look at what came out of the exchange fails, and so does the exchange back: our text is at the path, the original is hidden, and the copy in the
+    // trash is what is visible of it
+    // the break: in `settle_trash_copy` remove the copy always (delete the `is_ok_and` test): the trash is then empty
+    let armed = fault::arm(Step::Verify, 0, Fault::Error);
+    fault::also(Step::Exchange, 1, Fault::Error);
+    let err = v.convert_note_to_utf8(Path::new("N.md"), "# Café converted\n", Stamp::of(CAFE)).unwrap_err();
+    drop(armed);
+    assert_eq!(trash_files(&d), [original], "the original is in the trash");
+    assert!(err.to_string().contains("kept in the trash as"), "{err}");
+}
+
+// spec: DATA-003, DATA-008, DATA-022
+#[test]
+fn data_003_a_save_that_keeps_the_original_in_the_trash_keeps_it_when_an_error_comes_after_the_exchange() {
+    let (mut v, d) = vault_with("keeping-after", &[("N.md", "old bytes")]);
+    if !shale_fsio::exchange_supported(&d) {
+        return;
+    }
+    // the break: in `save_bytes_keeping` remove the copy in the `Err` arm without `settle_trash_copy`
+    let armed = fault::arm(Step::Verify, 0, Fault::Error);
+    fault::also(Step::Exchange, 1, Fault::Error);
+    let err = v.save_bytes_keeping(Path::new("N.md"), b"new bytes", Stamp::of_bytes(b"old bytes"), Some("original")).unwrap_err();
+    drop(armed);
+    assert_eq!(trash_files(&d), [b"old bytes".to_vec()]);
+    assert!(err.to_string().contains("kept in the trash as"), "{err}");
+}
+
+// spec: DATA-003, DATA-008
+#[test]
+fn data_003_a_save_that_fails_before_anything_was_replaced_leaves_no_copy_in_the_trash() {
+    let (mut v, d) = vault_with("keeping-before", &[("N.md", "old bytes")]);
+    // the write fails when its temporary file is opened (the second one: the copy in the trash made the first): the note is untouched, so the copy that
+    // was just made is removed again
+    // the break: in `settle_trash_copy` keep the copy always (return the error with the place): the trash then holds the copy
+    let armed = fault::arm(Step::OpenTemp, 1, Fault::Error);
+    assert!(v.save_bytes_keeping(Path::new("N.md"), b"new bytes", Stamp::of_bytes(b"old bytes"), Some("original")).is_err());
+    drop(armed);
+    assert!(trash_files(&d).is_empty());
+    assert_eq!(fs::read(d.join("N.md")).unwrap(), b"old bytes");
 }

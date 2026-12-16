@@ -2468,13 +2468,14 @@ impl Vault {
         let kept = self.trash_bytes(rel, &format!("original, {}", set.name()), &bytes)?;
         // replaced only if the file still holds the bytes that were read (#1430); when it does not, or the write fails, the note is as it was and
         // the copy just put in the trash is not needed (a retry would make another)
-        let written = replace_note_file(&self.root, rel, &bytes, text, None);
-        if !matches!(written, Ok(NoteWrite::Written)) {
-            let _ = std::fs::remove_file(self.abs(&kept));
-        }
-        match written? {
-            NoteWrite::Written => {}
-            NoteWrite::Changed => return Err(io::Error::other("it was changed on disk since it was opened")),
+        match replace_note_file(&self.root, rel, &bytes, text, None) {
+            Ok(NoteWrite::Written) => {}
+            Ok(NoteWrite::Changed) => {
+                // their version is at the path, and the original was never replaced by us: the copy is not needed
+                let _ = std::fs::remove_file(self.abs(&kept));
+                return Err(io::Error::other("it was changed on disk since it was opened"));
+            }
+            Err(e) => return Err(self.settle_trash_copy(&kept, &abs, &bytes, e)),
         }
         if let Some(n) = self.notes.get_mut(rel).map(Arc::make_mut) {
             n.charset = None;
@@ -2518,15 +2519,27 @@ impl Vault {
                 return Ok((conflict, None));
             }
             Err(e) => {
-                // the write is atomic, so the original is still in place: the copy just made is not needed, and a retry would make another
-                if let Some(copy) = &kept {
-                    let _ = std::fs::remove_file(self.abs(copy));
-                }
-                return Err(e);
+                // the write is atomic before the exchange, so the original is then still in place: the copy just made is not needed, and a retry would
+                // make another. An error after the exchange (a look at what came out, the exchange back) leaves our text at the path: the copy stays
+                return Err(match (&kept, disk.as_deref()) {
+                    (Some(copy), Some(original)) => self.settle_trash_copy(copy, &abs, original, e),
+                    _ => e,
+                });
             }
         }
         self.index_written(rel, std::str::from_utf8(bytes).unwrap_or_default());
         Ok((Saved::Written(Stamp::of_bytes(bytes)), kept))
+    }
+
+    /// A write of the note at `abs` failed after the bytes `original` of it were copied to the trash as `kept`: the copy is removed only when the file
+    /// still reads as exactly `original` (nothing was replaced, a retry would make another copy). Else it stays, it may be the only visible original (an
+    /// error after the exchange leaves our text at the path), and the error says where it is.
+    fn settle_trash_copy(&self, kept: &Path, abs: &Path, original: &[u8], e: io::Error) -> io::Error {
+        if fsutil::read(abs).is_ok_and(|now| now == original) {
+            let _ = std::fs::remove_file(self.abs(kept));
+            return e;
+        }
+        io::Error::new(e.kind(), format!("{e}; the original is kept in the trash as {}", kept.display()))
     }
 
     /// The bytes of the file at `abs`, or `None` when it is not there.
