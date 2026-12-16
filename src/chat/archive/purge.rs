@@ -28,7 +28,17 @@ pub fn block_of(io: &dyn NoteIo, rel: &Path, event_id: &str) -> Option<String> {
         None => crate::vault::read_note_file(&io.vault().root.join(rel)).ok()?.0,
     };
     let id = anchor(event_id);
-    transcript::parse(&text).msgs.into_iter().find(|m| m.anchor == id).map(|m| m.body).filter(|b| b != render::DELETED)
+    // (a parser that fails on the text is an error in Shale, DATA-034: the message is not read, and the note is not changed for it)
+    crate::vault::guarded(&text, || transcript::parse(&text)).ok()?.msgs.into_iter().find(|m| m.anchor == id).map(|m| m.body).filter(|b| b != render::DELETED)
+}
+
+/// `f` on `text`, where a panic of the reading is caught as the vault catches it (DATA-034, #1506, [`crate::vault::guarded`]): a text it fails on changes nothing and `panicked` says
+/// that it was not read, so the note is named as one that was not cleaned (CHAT-578).
+pub fn caught(f: &dyn Fn(&str) -> Option<String>, panicked: &std::cell::Cell<bool>, text: &str) -> Option<String> {
+    crate::vault::guarded(text, || f(text)).unwrap_or_else(|_| {
+        panicked.set(true);
+        None
+    })
 }
 
 /// What a deletion could not clean (CHAT-578): the lines of the lasting report, and the notes of the vault (outside the trash) that are to be tried again.
@@ -36,6 +46,15 @@ pub fn block_of(io: &dyn NoteIo, rel: &Path, event_id: &str) -> Option<String> {
 pub(super) struct Left {
     pub remains: Vec<Remain>,
     pub open: Vec<PathBuf>,
+    /// The texts that Shale's own reading failed on (DATA-034): a copy that holds one is not written by the writers that have no `Vault` (the trash).
+    pub failed: crate::vault::FailedTexts,
+}
+
+impl Left {
+    /// An empty one that knows the texts the reading of `vault` failed on.
+    pub fn of(vault: &crate::vault::Vault) -> Left {
+        Left { failed: vault.failed_texts(), ..Left::default() }
+    }
 }
 
 /// Add the note, file or folder `path` to `left` with the reason (the same one twice is one entry).
@@ -52,8 +71,12 @@ fn leave_open(left: &mut Left, path: &Path, reason: Reason) {
     }
 }
 
-/// Why a change of the note `rel` failed with `e`: it cannot be read as text, the cleaned text cannot be written in its encoding, or it could not be changed.
-fn why_left(root: &Path, rel: &Path, e: &io::Error) -> Reason {
+/// Why a change of the note `rel` failed with `e`: Shale's own reading of it failed (`read_failed`, DATA-034: the writer refused it), it cannot be read as text, the cleaned text cannot
+/// be written in its encoding, or it could not be changed.
+fn why_left(root: &Path, rel: &Path, e: &io::Error, read_failed: bool) -> Reason {
+    if read_failed {
+        return Reason::ReadFailed;
+    }
     match crate::vault::read_note_bytes(&root.join(rel)) {
         Err(re) if re.kind() == io::ErrorKind::InvalidData => Reason::FileUndecodable,
         Err(_) => Reason::NotRead,
@@ -74,8 +97,13 @@ fn report(io: &dyn NoteIo, left: &[Remain]) -> io::Result<()> {
 /// and **nothing is queued for the history**: the note still holds the text, so a rewritten version would be made again by the next save and the purge would call it clean. An error only
 /// when the report or the list cannot be kept.
 pub fn note_not_cleaned(io: &dyn NoteIo, rel: &Path, event_id: &str, e: &io::Error) -> io::Result<()> {
+    note_not_cleaned_for(io, rel, event_id, e, false)
+}
+
+/// [`note_not_cleaned`] where Shale's own reading of the note failed in the purge itself (`panicked`, [`caught`]), or in the vault (DATA-034): the reason says so.
+pub fn note_not_cleaned_for(io: &dyn NoteIo, rel: &Path, event_id: &str, e: &io::Error, panicked: bool) -> io::Result<()> {
     let mut left = Left::default();
-    leave(&mut left, rel, why_left(&io.vault().root, rel, e));
+    leave(&mut left, rel, why_left(&io.vault().root, rel, e, panicked || io.vault().read_failed(rel)));
     report(io, &left.remains)
         .and_then(|()| io.purge_store().and_then(|dir| super::open::add(&dir, rel, event_id, crate::time::now())))
         .map_err(|re| io::Error::other(format!("{}: {e}; it could not be kept in the report of the purge either ({re})", crate::vault::rel_to_string(rel))))
@@ -118,8 +146,11 @@ pub fn find_holders(io: &dyn NoteIo, event_id: &str, also: Option<&Path>) -> Hol
                 }
             },
         };
-        if super::follow::redact_keeping(&text, event_id).is_some() {
-            holders.found.push(n);
+        // (a reading that fails on the text is not known to hold nothing: DATA-034)
+        match crate::vault::guarded(&text, || super::follow::redact_keeping(&text, event_id)) {
+            Ok(Some(_)) => holders.found.push(n),
+            Ok(None) => {}
+            Err(_) => holders.unknown = true,
         }
     }
     holders
@@ -130,7 +161,7 @@ pub fn find_holders(io: &dyn NoteIo, event_id: &str, also: Option<&Path>) -> Hol
 pub fn after_deletion(io: &mut dyn NoteIo, rel: &Path, event_id: &str, old_body: &str) -> io::Result<()> {
     let root = io.vault().root.clone();
     let mut errors: Vec<String> = vec![];
-    let mut left = Left::default();
+    let mut left = Left::of(io.vault());
     let mut files: Vec<String> = vec![];
     // only the file the archive saved for this message: its own line, never a link the sender's text holds (SEC-033)
     let media = crate::media::MediaFolder::load(&root);
@@ -232,9 +263,15 @@ pub(super) fn scrub_notes_holding(io: &mut dyn NoteIo, root: &Path, rel: &Path, 
                 }
             },
         }
-        match io.edit(n, f) {
+        // (a text that the reading fails on is not cleaned, and the note is named: DATA-034)
+        let panicked = std::cell::Cell::new(false);
+        match io.edit(n, &|text| caught(f, &panicked, text)) {
+            Ok(_) if panicked.get() => leave_open(left, n, Reason::ReadFailed),
             Ok(_) => also.push(names::key(n)),
-            Err(e) => leave_open(left, n, why_left(root, n, &e)),
+            Err(e) => {
+                let read_failed = io.vault().read_failed(n);
+                leave_open(left, n, why_left(root, n, &e, read_failed));
+            }
         }
     }
 }
@@ -286,11 +323,20 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
             [l.target.as_str(), decoded.as_str()].iter().any(|target| v.resolve(target, Some(n)).as_deref() == Some(file))
         })
     };
+    // (does the text name the file? `None`: the reading of Shale failed on it, which is doubt: DATA-034)
+    let names_it = |n: &Path, t: &str| -> Option<bool> {
+        if names(t) {
+            return Some(true);
+        }
+        crate::vault::guarded(t, || resolves(n, t)).ok()
+    };
     let mut doubt = !unlisted.is_empty();
     for n in &notes {
         if let Some(t) = io.open_text(n) {
-            if names(t) || resolves(n, t) {
-                return Link::Named;
+            match names_it(n, t) {
+                Some(true) => return Link::Named,
+                Some(false) => {}
+                None => doubt = true,
             }
             continue;
         }
@@ -298,11 +344,11 @@ fn linked_elsewhere(io: &dyn NoteIo, root: &Path, file: &Path) -> Link {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(_) => doubt = true,
             Ok(bytes) => match crate::vault::decode_note(bytes.clone()) {
-                Ok((t, _)) => {
-                    if names(&t) || resolves(n, &t) {
-                        return Link::Named;
-                    }
-                }
+                Ok((t, _)) => match names_it(n, &t) {
+                    Some(true) => return Link::Named,
+                    Some(false) => {}
+                    None => doubt = true,
+                },
                 Err(_) if raw_names(&bytes) => return Link::Named,
                 Err(_) => doubt = true,
             },
@@ -380,7 +426,7 @@ enum CopyState {
 
 /// The copy `rel` (vault-relative) of a note, cleaned by `f` and written back in its own encoding by the checked writer (`vault::replace_file_bytes`: a copy that another program
 /// saved meanwhile is read again, at most `NOTE_TRIES` times, never overwritten). A copy that cannot be decoded is `Left` when its bytes may hold the block id `key`.
-fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<String>, todo: &mut Vec<PathBuf>) -> io::Result<CopyState> {
+fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<String>, failed: &crate::vault::FailedTexts, todo: &mut Vec<PathBuf>) -> io::Result<CopyState> {
     for _ in 0..crate::vault::NOTE_TRIES {
         let bytes = match crate::fsutil::read(root.join(rel)) {
             Ok(b) => b,
@@ -392,7 +438,12 @@ fn clean_copy(root: &Path, rel: &Path, key: &str, f: &dyn Fn(&str) -> Option<Str
             Err(_) if crate::vault::bytes_may_hold(&bytes, key) => return Ok(CopyState::Left(Reason::FileUndecodable)),
             Err(_) => return Ok(CopyState::Clean),
         };
-        let Some(new) = f(&text) else { return Ok(CopyState::Clean) };
+        let panicked = std::cell::Cell::new(false);
+        let Some(new) = caught(f, &panicked, &text) else { return Ok(if panicked.get() { CopyState::Left(Reason::ReadFailed) } else { CopyState::Clean }) };
+        // a text that Shale's own reading failed on is not written by a writer that has no `Vault` (DATA-034: the vault shares the stamps of such texts)
+        if failed.holds(&text) {
+            return Ok(CopyState::Left(Reason::ReadFailed));
+        }
         // (the copy keeps its byte order mark or encoding, #1479; a text that its encoding cannot hold leaves it byte for byte)
         let Ok(new_bytes) = crate::vault::encode_note(&new, form) else { return Ok(CopyState::Left(Reason::FileUnencodable)) };
         match crate::vault::replace_file_bytes(root, rel, &bytes, &new_bytes) {
@@ -440,13 +491,13 @@ pub(super) fn scrub_trash_with(root: &Path, rel: &Path, anchor: &str, f: &dyn Fn
             // a conflict copy that a replace of a copy made holds the deleted text as well: it is scrubbed too, and listed (#1433)
             let mut todo = vec![in_day(&copy)];
             while let Some(copy_rel) = todo.pop() {
-                match clean_copy(root, &copy_rel, &key, f, &mut todo) {
+                match clean_copy(root, &copy_rel, &key, f, &left.failed, &mut todo) {
                     Ok(CopyState::Cleaned) => also.push(names::key(&copy_rel)),
                     Ok(CopyState::Clean) => {}
                     Ok(CopyState::Left(reason)) => leave(left, &copy_rel, reason),
                     Err(e) => {
                         // (a copy that was saved again and again, or could not be written, may hold the text in the history: it is listed all the same)
-                        leave(left, &copy_rel, why_left(root, &copy_rel, &e));
+                        leave(left, &copy_rel, why_left(root, &copy_rel, &e, false));
                         also.push(names::key(&copy_rel));
                         failure.get_or_insert(e);
                     }

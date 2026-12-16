@@ -321,7 +321,7 @@ fn finish_steps(io: &mut dyn NoteIo, dir: &Path, note: &Path, anchor: &str, valu
             failure.get_or_insert(e);
         }
     }
-    let (mut also, mut files, mut left) = (vec![], vec![], purge::Left::default());
+    let (mut also, mut files, mut left) = (vec![], vec![], purge::Left::of(io.vault()));
     if let Err(e) = purge::scrub_trash_with(&root, note, anchor, &drop, &mut files, &mut also, &mut left) {
         failure.get_or_insert(e);
     }

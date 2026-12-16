@@ -1234,18 +1234,18 @@ struct Entry {
 /// The text of the notes and the files of the deletions are taken out of the working tree. A path that is not a note
 /// of the vault or a file below the media folder, `.trash/` or the addons folder (SEC-032), or that goes through a symbolic link, is skipped.
 pub fn scrub_tree(vault: &Path, reds: &[Redaction]) -> io::Result<()> {
-    scrub_tree_report(vault, reds, &mut vec![])
+    scrub_tree_report(vault, reds, &mut vec![], &crate::vault::FailedTexts::default())
 }
 
 /// [`scrub_tree`] that also says which notes it could not clean (CHAT-571): a note that cannot be read as text, cannot be written back in its encoding or starts with two byte
 /// order marks, and holds the block id of the message, is left as it is and is added to `remains`.
-pub fn scrub_tree_report(vault: &Path, reds: &[Redaction], remains: &mut Vec<Remain>) -> io::Result<()> {
+pub fn scrub_tree_report(vault: &Path, reds: &[Redaction], remains: &mut Vec<Remain>, failed: &crate::vault::FailedTexts) -> io::Result<()> {
     let media = MediaFolder::load(vault);
     let addons = addons_of(vault);
     for r in reds {
         for p in r.note_paths() {
             let Some(rel) = note_path(p).filter(|rel| confined(vault, rel).is_some()) else { continue };
-            scrub_note(vault, rel, r, remains)?;
+            scrub_note(vault, rel, r, remains, failed)?;
         }
         for f in &r.files {
             let Some(abs) = file_path(f, &media, &addons).and_then(|rel| confined(vault, &rel)) else { continue };
@@ -1268,10 +1268,10 @@ pub fn scrub_tree_report(vault: &Path, reds: &[Redaction], remains: &mut Vec<Rem
 /// again: the marker is not applied yet). A third version that the replace kept as a conflict copy may hold the deleted text as well: it is scrubbed the same way. A note
 /// that is gone is fine; one that cannot be read as text, cannot be written back in its encoding or starts with two byte order marks is left as it is and said (`remains`); any
 /// other error is one. A note in a single-byte encoding or with a byte order mark is cleaned and written back the way it was (#1479, CHAT-571).
-fn scrub_note(vault: &Path, rel: PathBuf, r: &Redaction, remains: &mut Vec<Remain>) -> io::Result<()> {
+fn scrub_note(vault: &Path, rel: PathBuf, r: &Redaction, remains: &mut Vec<Remain>, failed: &crate::vault::FailedTexts) -> io::Result<()> {
     let mut todo = vec![rel];
     while let Some(rel) = todo.pop() {
-        if !scrub_once(vault, &rel, r, &mut todo, remains)? {
+        if !scrub_once(vault, &rel, r, &mut todo, remains, failed)? {
             return Err(io::Error::other(format!("“{}” was changed by another program again and again while the deleted text was taken out; it may still be in it", rel.display())));
         }
     }
@@ -1279,14 +1279,14 @@ fn scrub_note(vault: &Path, rel: PathBuf, r: &Redaction, remains: &mut Vec<Remai
 }
 
 /// The tries of [`scrub_note`] for one file: true when the file is settled, false when every try found it saved again. A conflict copy that a replace made goes to `todo`.
-fn scrub_once(vault: &Path, rel: &Path, r: &Redaction, todo: &mut Vec<PathBuf>, remains: &mut Vec<Remain>) -> io::Result<bool> {
+fn scrub_once(vault: &Path, rel: &Path, r: &Redaction, todo: &mut Vec<PathBuf>, remains: &mut Vec<Remain>, failed: &crate::vault::FailedTexts) -> io::Result<bool> {
     for _ in 0..crate::vault::NOTE_TRIES {
         let bytes = match crate::fsutil::read(vault.join(rel)) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
             Err(e) => return Err(e),
         };
-        let Some(new) = scrubbed(&bytes, rel, r, remains) else { return Ok(true) };
+        let Some(new) = scrubbed(&bytes, rel, r, remains, failed) else { return Ok(true) };
         match crate::vault::replace_file_bytes(vault, rel, &bytes, &new) {
             Ok(crate::vault::BytesWrite::Written) => return Ok(true),
             Ok(crate::vault::BytesWrite::Changed { copy }) => todo.extend(copy),
@@ -1299,7 +1299,7 @@ fn scrub_once(vault: &Path, rel: &Path, r: &Redaction, todo: &mut Vec<PathBuf>, 
 
 /// The bytes of a file of the working tree with the deletion `r` taken out, in the encoding the file has (`decode_note`, `encode_note`: a byte order mark and a single-byte set stay). None
 /// when nothing changes, or when the file cannot be cleaned and holds the block id of the message (then it is added to `remains` with the reason).
-fn scrubbed(bytes: &[u8], rel: &Path, r: &Redaction, remains: &mut Vec<Remain>) -> Option<Vec<u8>> {
+fn scrubbed(bytes: &[u8], rel: &Path, r: &Redaction, remains: &mut Vec<Remain>, failed: &crate::vault::FailedTexts) -> Option<Vec<u8>> {
     // (the id as UTF-8, or as UTF-16 when the file starts with a byte order mark of UTF-16: such a file cannot be read and is said, CHAT-571)
     let holds_id = ids_of(r).iter().any(|id| crate::vault::bytes_may_hold(bytes, id));
     let mut left = |reason: Reason| {
@@ -1312,7 +1312,15 @@ fn scrubbed(bytes: &[u8], rel: &Path, r: &Redaction, remains: &mut Vec<Remain>) 
         return left(Reason::TwoMarks);
     }
     let Ok((text, form)) = crate::vault::decode_note(bytes.to_vec()) else { return left(Reason::Undecodable) };
-    let new = redact_note(&text, r)?;
+    // a text that Shale's own reading failed on (DATA-034) is not written, and a parser that fails here is that too: it is said (`ReadFailed`), the file is as it was, and the deletion
+    // reaches the note again with the server's own news of it (`chat/archive/open.rs`); the marker is not what retries it
+    let new = match crate::vault::guarded(&text, || redact_note(&text, r)) {
+        Ok(new) => new?,
+        Err(_) => return left(Reason::ReadFailed),
+    };
+    if failed.holds(&text) {
+        return left(Reason::ReadFailed);
+    }
     match crate::vault::encode_note(&new, form) {
         Ok(b) => Some(b.into_owned()),
         Err(_) => left(Reason::Unencodable),
@@ -1385,7 +1393,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     // adopt commits everything first (`add -A`), which would replace a version that only the staging area holds: it stops instead, and the sync says why
     guard_staged(repo, None, stands::NOTHING_MOVED)?;
     let ident = repo.identity()?;
-    scrub_tree_report(&repo.vault, &reds, &mut adopted.remains).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
+    scrub_tree_report(&repo.vault, &reds, &mut adopted.remains, &opts.failed).map_err(|e| format!("could not take the deleted messages out of the files: {e}"))?;
     let head = repo.run(&os(&["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))?;
     let diverged = head.ok && !repo.run(&os(&["merge-base", "--is-ancestor", &head.text(), theirs]))?.ok;
     let mut rewritten = Rewritten { old_refs: vec![], commits: 0, remains: vec![], blobs: vec![] };

@@ -537,3 +537,88 @@ fn chat_578_a_stuck_day_does_not_stop_the_others_what_was_written_is_returned_an
     let again = told(&mut io);
     assert_eq!(again.failed, p.failed);
 }
+
+/// The text of a note with the marker that makes Shale's own reading of it fail under test (DATA-034, `vault::PANIC_MARKER`): its bytes decode well.
+fn failing(text: &str) -> String {
+    format!("{text}\n{}\n", crate::vault::PANIC_MARKER)
+}
+
+// spec: CHAT-578, DATA-034
+#[test]
+fn chat_578_a_note_that_shales_own_reading_failed_on_is_not_written_named_kept_in_the_list_and_cleaned_by_the_retry_when_it_reads_again() {
+    // the break: in `purge::why_left` leave out `read_failed` (the note is named as one that could not be changed), or in `follow::delete_first` take `text_of` of the index (an empty text) for a clean note, or write it in `redact_block` with a writer that has no `refuse_failed_read`
+    let (v, _d, note, text, event) = archived("left-read-failed");
+    let rel = crate::vault::rel_to_string(&note);
+    let bad = failing(&text);
+    write(&v, &rel, bad.as_bytes());
+    let mut v = reopened(&v);
+    assert!(v.read_failed(&note), "the reading of the vault failed on it");
+    let dir = store(&v);
+    assert_eq!(delete_first(&mut v, &note, &[&gone(&event)]).unwrap(), Standing::NotClean);
+    assert_eq!(read(&v, &rel), bad.as_bytes(), "byte for byte");
+    assert_eq!(read_report(&dir).unwrap().remains, vec![remain(&rel, Reason::ReadFailed)]);
+    assert_eq!(open::read(&dir).unwrap().len(), 1);
+    assert!(pending(&dir).is_empty(), "nothing is queued while the note holds the text");
+    // the same through `redact_block`: the writer of the vault refuses it
+    assert_eq!(redact_block(&mut v, &note, &event.event_id).unwrap(), Redacted::NotClean);
+    assert_eq!(read(&v, &rel), bad.as_bytes());
+    // it reads again (the marker is gone): the retry cleans it and queues the history
+    write(&v, &rel, text.as_bytes());
+    open::retry(&mut v).unwrap();
+    let now = String::from_utf8(read(&v, &rel)).unwrap();
+    assert!(now.contains("*Message deleted*") && !now.contains("Back from lunch"), "{now}");
+    assert!(open::read(&dir).unwrap().is_empty());
+    assert_eq!(pending(&dir).len(), 1);
+}
+
+// spec: CHAT-578, DATA-034
+#[test]
+fn chat_578_a_marker_from_another_device_does_not_write_a_note_that_the_reading_failed_on_and_says_so() {
+    // the break: in `purge::scrubbed` leave out the `failed.holds` refusal and the guarded `redact_note` (the note is written over, or the panic ends the run)
+    let (v, _d, note, text, event) = archived("left-marker-read-failed");
+    let rel = crate::vault::rel_to_string(&note);
+    let bad = failing(&text);
+    write(&v, &rel, bad.as_bytes());
+    let v = reopened(&v);
+    let red = crate::git::purge::Redaction { note: rel.clone(), event_id: event.event_id.clone(), ..Default::default() };
+    let mut remains = vec![];
+    crate::git::purge::scrub_tree_report(&v.root, std::slice::from_ref(&red), &mut remains, &v.failed_texts()).unwrap();
+    assert_eq!(read(&v, &rel), bad.as_bytes(), "the file is as it was");
+    assert_eq!(remains, vec![remain(&rel, Reason::ReadFailed)]);
+    // a text that reads again is cleaned as any note
+    write(&v, &rel, text.as_bytes());
+    let mut remains = vec![];
+    crate::git::purge::scrub_tree_report(&v.root, std::slice::from_ref(&red), &mut remains, &v.failed_texts()).unwrap();
+    assert!(remains.is_empty());
+    assert!(!String::from_utf8(read(&v, &rel)).unwrap().contains("Back from lunch"));
+}
+
+// spec: CHAT-578, DATA-034, SEC-033
+#[test]
+fn chat_578_an_attachment_that_only_a_note_that_the_reading_failed_on_may_name_stays_and_is_named() {
+    // the break: in `purge::linked_elsewhere` run `markdown::find_links` on the text without `vault::guarded` (the panic ends the run), or take a panic for "no link"
+    let marker = crate::vault::PANIC_MARKER;
+    let (stays, report, _) = attachment_case("left-link-failed-named", Some(("Mine.md", format!("{marker}\nsee pic.png\n").into_bytes())));
+    assert!(stays && report.is_none(), "it names the file in its text: it stays, without a word");
+    let (stays, report, _) = attachment_case("left-link-failed-doubt", Some(("Mine.md", format!("{marker}\nnothing here\n").into_bytes())));
+    assert!(stays, "a note whose reading fails may link it: in doubt it stays");
+    assert_eq!(report.unwrap().iter().map(|r| r.reason).collect::<Vec<_>>(), vec![Reason::FileKept]);
+}
+
+// spec: CHAT-578, DATA-034
+#[test]
+fn chat_578_a_touched_event_whose_note_the_reading_failed_on_is_asked_for_and_named_with_its_own_reason() {
+    // the break: in `follow::unreadable_notes` leave out the notes that have `unreadable` for the reading that failed, or in `Follow::collect` keep only the events that `index.in_archive` knows
+    let (v, _d, note, text, event) = archived("left-follow-failed");
+    write(&v, &crate::vault::rel_to_string(&note), failing(&text).as_bytes());
+    let mut v = reopened(&v);
+    let mut entry = consenting();
+    entry.auto_archive.push(super::AutoRoom { room: DEV.into(), since: 0, attachments: None });
+    let mut follow = Follow::default();
+    follow.touched(&entry.id, DEV, vec![event.event_id.clone()]);
+    let plan = follow.plan(&v, &[Acct { entry: &entry, ready: true }], std::time::Instant::now());
+    assert!(plan.iter().any(|(_, c)| matches!(c, crate::chat::ChatCommand::ArchiveRefresh { events, .. } if events.contains(&event.event_id))), "{plan:?}");
+    assert!(apply(&mut v, &entry, &[gone(&event)]).unwrap().is_empty());
+    assert_eq!(read_report(&store(&v)).unwrap().remains, vec![remain(&crate::vault::rel_to_string(&note), Reason::ReadFailed)]);
+    assert_eq!(open::read(&store(&v)).unwrap().len(), 1);
+}

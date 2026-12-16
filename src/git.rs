@@ -549,6 +549,8 @@ pub struct Options {
     /// The folders whose files may hold personal data (the folders of Shale's default ignore rules, SYNC-089): with a
     /// remote, a file in one of them that the person has not checked is not pushed (SYNC-092).
     pub private_folders: Vec<String>,
+    /// The texts that Shale's own reading of a note failed on (DATA-034): the purge of a rewrite taken in from another device does not write a note that holds one (CHAT-578).
+    pub failed: crate::vault::FailedTexts,
 }
 
 impl Options {

@@ -841,7 +841,7 @@ pub(crate) const PANIC_MARKER: &str = "[shale-test-reader-panic]";
 /// The stamps of the texts that Shale's reading failed on in this vault (DATA-034): a text is known by its stamp whatever its path, so a writer that has no `Vault` (the layout
 /// writer of an add-on, the update of group lists, both on threads of their own) can refuse to write over a note that holds one. Cloneable, shared; a stamp is never taken out
 /// while the vault is open (a stamp that is left over only matches that very text).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct FailedTexts(Arc<std::sync::Mutex<HashSet<Stamp>>>);
 
 impl FailedTexts {
@@ -865,7 +865,7 @@ impl FailedTexts {
 
 /// Run `read`, one reading of the text `text` of one note for the index, where a panic is caught (DATA-034, CRASH-012, #1506): `Err` says that Shale's reading failed.
 /// It is the reading of one note, so the other notes of the vault are read as before and a vault opens whatever one note's text does to the parser.
-fn guarded<T>(text: &str, read: impl FnOnce() -> T) -> Result<T, String> {
+pub(crate) fn guarded<T>(text: &str, read: impl FnOnce() -> T) -> Result<T, String> {
     crate::jobs::catch_job(crate::job_failure::Job::ReadNote, || {
         #[cfg(test)]
         if text.contains(PANIC_MARKER) {

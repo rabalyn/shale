@@ -387,7 +387,15 @@ pub fn delete_first(io: &mut dyn NoteIo, rel: &Path, events: &[&EventItem]) -> i
     let mut text = text;
     for e in redacted {
         let id = anchor(&e.event_id);
-        if transcript::parse(&text).msgs.iter().any(|m| m.anchor == id && m.body != render::DELETED) {
+        // (a parser that fails on the text: the note is not clean, it is named, and it is not written: DATA-034)
+        let Ok(holds) = crate::vault::guarded(&text, || transcript::parse(&text).msgs.iter().any(|m| m.anchor == id && m.body != render::DELETED)) else {
+            standing = Standing::NotClean;
+            if let Err(err) = purge::note_not_cleaned_for(io, rel, &e.event_id, &io::Error::other("Shale had an error while reading it"), true) {
+                failed.push(err.to_string());
+            }
+            continue;
+        };
+        if holds {
             // (one that fails does not stop the next: what could not be cleaned is in the lasting report and in the list of the open deletions)
             match redact_block(io, rel, &e.event_id) {
                 Ok(Redacted::NotClean) => standing = Standing::NotClean,
@@ -443,14 +451,16 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
     // change of the note cannot lose it; a record whose note shows no block is dropped later
     if before.is_some() {
         if let Err(e) = io.purge_store().and_then(|d| super::questions::record(&d, rel, &anchor(event_id), crate::time::now())) {
-            return not_clean(io, rel, event_id, &e);
+            return not_clean(io, rel, event_id, &e, false);
         }
     }
     // a note that cannot be changed (it cannot be read as text, cannot be written in its encoding, another program saved it meanwhile) is named in the lasting report and kept in the list of the
     // open deletions, and nothing is queued for the history: the note still holds the text, so a rewritten version would be made again by the next save and the purge would call it clean (CHAT-578)
-    let changed = match io.edit(rel, &|text| redact_keeping(text, event_id)) {
+    let panicked = std::cell::Cell::new(false);
+    let changed = match io.edit(rel, &|text| purge::caught(&|t| redact_keeping(t, event_id), &panicked, text)) {
+        Ok(_) if panicked.get() => return not_clean(io, rel, event_id, &io::Error::other("Shale had an error while reading it"), true),
         Ok(changed) => changed,
-        Err(e) => return not_clean(io, rel, event_id, &e),
+        Err(e) => return not_clean(io, rel, event_id, &e, false),
     };
     if let (true, Some(old)) = (changed, before) {
         purge::after_deletion(io, rel, event_id, &old)?;
@@ -460,8 +470,8 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
     Ok(if changed { Redacted::Changed } else { Redacted::Unchanged })
 }
 
-fn not_clean(io: &mut dyn NoteIo, rel: &Path, event_id: &str, e: &io::Error) -> io::Result<Redacted> {
-    purge::note_not_cleaned(io, rel, event_id, e)?;
+fn not_clean(io: &mut dyn NoteIo, rel: &Path, event_id: &str, e: &io::Error, panicked: bool) -> io::Result<Redacted> {
+    purge::note_not_cleaned_for(io, rel, event_id, e, panicked)?;
     Ok(Redacted::NotClean)
 }
 

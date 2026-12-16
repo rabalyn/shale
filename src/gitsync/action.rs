@@ -18,8 +18,15 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     let vdata = crate::vault_state::VaultData::load(&vault).0;
     let private_folders = git::ignore::Sources::of(&vdata, &ctx.env.config).folders();
     let settings = vdata.settings.sync.clone();
-    let opts =
-        git::Options { commit_prefix: settings.commit_prefix, commit_suffix: settings.commit_suffix, host: git::host_name(), stamp: git::stamp_now(), holding: git::holding::Holding::of_config(&vdata, &ctx.env.config), private_folders };
+    let opts = git::Options {
+        commit_prefix: settings.commit_prefix,
+        commit_suffix: settings.commit_suffix,
+        host: git::host_name(),
+        stamp: git::stamp_now(),
+        holding: git::holding::Holding::of_config(&vdata, &ctx.env.config),
+        private_folders,
+        failed: Default::default(),
+    };
     (ctx.say)(&format!("syncing {}", vault.display()));
     let report = super::sync(&ctx.env.git, &vault, &opts, &TreeLock::default()).map_err(Failure::failed)?;
     drop(lock);

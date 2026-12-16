@@ -65,6 +65,8 @@ pub enum Reason {
     FileUndecodable,
     /// a note of the vault of today whose cleaned text its encoding cannot hold (CHAT-578); not a version of the history
     FileUnencodable,
+    /// a note of the vault that Shale's own reading failed on (DATA-034): it was not changed, and is tried again (CHAT-578)
+    ReadFailed,
     /// the version keeps an older draft of the person's text below a deleted message, because no note that holds the message was found (CHAT-577)
     NoNoteFound,
 }
@@ -91,6 +93,7 @@ impl Reason {
             Reason::FileKept => "a note or file that cannot be read may use it, so it was kept",
             Reason::FileUndecodable => "it cannot be read as text and may hold the deleted text",
             Reason::FileUnencodable => "the cleaned text cannot be written in its encoding",
+            Reason::ReadFailed => "Shale had an error while reading it, so it was not changed",
             Reason::NoNoteFound => "no note that holds the message was found, so it is not known what you hold below it and an older draft of it was kept",
         }
     }
@@ -116,6 +119,7 @@ impl Remain {
             Reason::FolderUnlisted => format!("The folder “{n}” could not be listed, so the notes in it were not looked through"),
             Reason::FileKept => format!("The file “{n}” was kept because a note or drawing that cannot be read may use it"),
             Reason::FileUndecodable => format!("“{n}” cannot be read as text and may hold the deleted text; it was left as it is"),
+            Reason::ReadFailed => format!("“{n}” was not changed: Shale had an error while reading it (its file is as it was, and the deletion is tried again)"),
             Reason::FileUnencodable => format!("“{n}” was left as it is: the cleaned text cannot be written in its encoding"),
             _ => format!("{} version(s) of “{}” were not cleaned because {}", self.versions, n, self.reason.words()),
         }

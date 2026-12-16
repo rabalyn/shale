@@ -290,7 +290,7 @@ pub fn connect_repository(vault: &Path) -> Result<(), String> {
 }
 
 pub(super) fn sync_options() -> Options {
-    Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "bench".into(), stamp: "2026-11-18 1200".into(), holding: None, private_folders: vec![] }
+    Options { commit_prefix: String::new(), commit_suffix: String::new(), host: "bench".into(), stamp: "2026-11-18 1200".into(), holding: None, private_folders: vec![], failed: Default::default() }
 }
 
 fn sync(git: &Git, vault: &Path) -> gitsync::Report {
