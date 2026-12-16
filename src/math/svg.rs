@@ -231,6 +231,15 @@ pub fn read_file(abs: &Path) -> Option<FormulaSvg> {
     bytes.windows(needle.len()).any(|w| w == needle).then(|| read(&bytes)).flatten()
 }
 
+/// The formula SVG in the file at `abs` **with the bytes it was parsed from** (#1433): the checks of [`cached`] (a size limit, it is a formula SVG, its TeX typesets), made
+/// on one read, so that a writer that rewrites the file can replace it only if it still holds exactly these bytes. Not cached: the formula dialog reads once when it opens.
+pub fn open(abs: &Path) -> Option<(Arc<FormulaSvg>, Arc<Vec<u8>>)> {
+    std::fs::metadata(abs).ok().filter(|m| m.is_file() && m.len() <= MAX_BYTES as u64)?;
+    let bytes = crate::fsutil::read(abs).ok()?;
+    let svg = read(&bytes).filter(|f| super::typeset(&f.tex, SIZE, false).is_ok())?;
+    Some((Arc::new(svg), Arc::new(bytes)))
+}
+
 /// Whether a link target names an SVG file (by its extension, any case).
 pub fn is_svg_target(target: &str) -> bool {
     let t = target.trim();

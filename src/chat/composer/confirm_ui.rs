@@ -128,6 +128,10 @@ pub fn dialog(ctx: &egui::Context, st: &mut ChatState) -> Option<String> {
                 } else if p.findings.is_empty() {
                     put(ui, &mut named, "file-scanned", RichText::new("Checked for personal data: nothing found.").color(pal.muted));
                 }
+                // the comments and own versions that the bytes hold go along with the file: said, never what they say (#1482); a warning, it blocks nothing
+                if let Some(words) = p.private.words() {
+                    put(ui, &mut named, "file-private", RichText::new(words).color(pal.warn));
+                }
                 if opened {
                     put(ui, &mut named, "file-looked", RichText::new("You opened it, and it was looked at again. Send it only if everyone in the room may have it.").color(pal.muted));
                 }

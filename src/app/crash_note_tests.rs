@@ -52,7 +52,7 @@ fn crash_008_a_start_without_tabs_copies_the_tab_list_first_and_opens_no_tab() {
     let saved = saved_state(&root);
     assert!(saved["panes"][0]["tabs"].as_array().is_some_and(|t| t.len() >= 2), "the list is saved: {saved}");
     // a post that an earlier run kept (#1459) waits for its answer: the start without tabs does not touch it
-    w.app.social.kept = Some(crate::social::draft_keep::Kept { saved: Default::default(), blocked: None });
+    w.app.social.kept = Some(crate::social::draft_keep::Kept::from_file(Default::default()));
     // the start after a crash asks for no tabs: the vault is read again, as at a start
     crate::crash::tabs::ask_without_tabs();
     let vault = Vault::open(&root).unwrap();

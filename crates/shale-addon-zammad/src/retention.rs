@@ -31,6 +31,8 @@ pub const ANONYMIZED: &str = "zammad-anonymized";
 const SALT_KEY: &str = "salt";
 /// The id of the cache of the tickets in the host's data usage (EXT-058), which `usage/prune` and `usage/clear` name.
 pub const CACHE_ID: &str = "tickets";
+/// What the retention says when the host asked it to stop (`tasks/cancel` with the key of the account's sync, EXT-410): the vault it was started for was left.
+pub const CANCELLED: &str = "the retention was cancelled";
 
 /// The cache row of the data usage (EXT-016, EXT-058): what the add-on keeps, with the retention the host's cleanup drives.
 pub fn usage(dir: &Path) -> Vec<Usage> {
@@ -104,7 +106,8 @@ pub struct Prune<'a> {
 
 /// Run the retention of one account: every ticket note older than `months` is deleted (moved to the trash by the host) or anonymized
 /// as `action` says (ZAM-046 to ZAM-048); then the contact notes that no ticket from the horizon on names go to the trash with either
-/// action. The first error is kept after every note was tried.
+/// action. The first error is kept after every note was tried. The host's `tasks/cancel` stops it before the next note (EXT-410): what was retired stays
+/// retired and recorded, and the error says it was cancelled.
 pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, String> {
     if !matches!(job.action, PruneAction::Delete | PruneAction::Anonymize) {
         return Err(format!("{:?} is not something the retention does", job.action.as_str()));
@@ -122,11 +125,17 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
     let (mut retired, mut store) = (Retired::load(&retired_file), PeopleStore::load(&people_file));
     // the tickets the host retired: they name no one any more
     let mut done: BTreeSet<u64> = BTreeSet::new();
+    let mut stopped = false;
     if !due.is_empty() {
         let salt = if *job.action == PruneAction::Anonymize { vault_salt(host)? } else { String::new() };
         let mut asked: Option<Result<Client, String>> = None;
         let mut people = People::default();
         for c in due {
+            if host.cancelled() {
+                stopped = true;
+                fail(&mut out, CANCELLED.to_string());
+                break;
+            }
             let key = c.id.to_string();
             let params = match job.action {
                 PruneAction::Anonymize => {
@@ -170,7 +179,7 @@ pub fn prune(host: &mut dyn Host, dir: &Path, job: &Prune) -> Result<Pruned, Str
     }
     // the contacts come with the tickets (ZAM-048), from the people the tickets name as they are now
     let naming: Vec<&Candidate> = all.iter().filter(|c| !c.anonymized && !done.contains(&c.id)).collect();
-    if job.contacts {
+    if job.contacts && !stopped {
         prune_contacts(host, job.account, &naming, &store, &mut out);
     }
     // the tickets are retired: what is kept of their people goes
@@ -200,12 +209,18 @@ fn prune_contacts(host: &mut dyn Host, account: &str, naming: &[&Candidate], sto
             None => return,
         }
     }
+    if host.cancelled() {
+        return fail(out, CANCELLED.to_string());
+    }
     let listed = match list_family(host, account, Some(FAMILY)) {
         Ok(l) => l,
         Err(e) => return fail(out, format!("The contacts: {e}")),
     };
     let ids = user_ids(&listed);
     for id in ids.difference(&named) {
+        if host.cancelled() {
+            return fail(out, CANCELLED.to_string());
+        }
         let params = VaultRetire { account: account.to_string(), id: id.to_string(), family: Some(FAMILY.into()), mode: RetireMode::Trash, text: None, replace_pairs: vec![] };
         match request::<VaultRetired>(host, methods::VAULT_RETIRE, &params) {
             Ok(answer) => out.retired += u64::from(answer.found),

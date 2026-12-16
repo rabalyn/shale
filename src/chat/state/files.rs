@@ -504,6 +504,7 @@ impl ChatState {
                 let sent = match self.accounts.iter_mut().find(|a| a.entry.id == u.chat.account) {
                     Some(a) if a.problem.is_none() && a.has_source() => {
                         a.send(ChatCommand::SendFile { room: u.chat.room.clone(), file });
+                        a.in_flight += 1;
                         true
                     }
                     _ => false,
@@ -512,7 +513,6 @@ impl ChatState {
                     self.messages.push(format!("{} was not sent: this account is not connected.", u.name));
                     continue;
                 }
-                self.in_flight += 1;
                 u.stage = UploadStage::Given(now);
                 u.labeller.step("waiting for the server");
                 keep.push(u);
@@ -691,7 +691,7 @@ mod tests {
     // spec: CHAT-525, CHAT-526
     #[test]
     fn chat_525_what_blocks_the_confirmation_is_said_in_words() {
-        let ready = |needs: bool, size: u64| Stage::Ready(Prepared { size, hash: 0, findings: vec![], guarded: needs.then(|| "it is in the folder of your saved chats".to_string()), scanned: true });
+        let ready = |needs: bool, size: u64| Stage::Ready(Prepared { size, hash: 0, findings: vec![], guarded: needs.then(|| "it is in the folder of your saved chats".to_string()), scanned: true, private: Default::default() });
         let mut pending = Pending::for_test(note("N.md"), Stage::Checking, false);
         let p = &mut pending;
         assert_eq!(p.blocked(None).as_deref(), Some("Checking…"));

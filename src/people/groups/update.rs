@@ -5,7 +5,7 @@
 use super::block::{self, Block, Item};
 use super::change::Change;
 use super::markers::{self, Mark, Words};
-use crate::vault::Vault;
+use crate::vault::{Vault, NOTE_TRIES};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -26,46 +26,84 @@ fn line_of<'b>(b: &'b Block, person: &Path, ctx: &Ctx) -> Option<&'b Item> {
     b.items.iter().find(|i| (ctx.resolve)(&i.target).as_deref() == Some(person))
 }
 
+/// How strong a state is when one person is in two lists of one change: an added person stays added, a removed one is removed, and a
+/// changed one is changed only when nothing else is said of them.
+fn rank(mark: Mark) -> u8 {
+    match mark {
+        Mark::Added => 2,
+        Mark::Removed => 1,
+        Mark::Changed => 0,
+    }
+}
+
+/// The edit of the line `item` for `mark` (#1466): the bytes of the person's link, or of the marker Shale wrote around it, are replaced by the
+/// new marker followed by the text a person typed inside the old one; every other byte of the line stays. None when the link lies in a `~~`
+/// or `<mark` that is not Shale's exact marker: that line is left as it is.
+fn edit_of(text: &str, item: &Item, mark: Mark, ctx: &Ctx) -> Option<(Range<usize>, String)> {
+    let start = item.line.start;
+    let rel = item.link.start - start..item.link.end - start;
+    let (range, kept) = match markers::around(&text[item.line.clone()], rel, ctx.words) {
+        markers::Around::Plain => (item.link.clone(), String::new()),
+        markers::Around::Marker { range, kept } => (start + range.start..start + range.end, kept),
+        markers::Around::Foreign => return None,
+    };
+    let content = markers::content(mark, &text[item.link.clone()], ctx.date, ctx.words);
+    Some((range, format!("{content}{kept}")))
+}
+
+/// The edits of one block: the marked lines (a person once, whatever the lists they are in) and the line that ends the block with the
+/// added people who have none.
+fn block_edits<'b>(text: &str, b: &'b Block, change: &Change, ctx: &Ctx, eol: &str) -> Vec<(Range<usize>, String)> {
+    let mut chosen: BTreeMap<usize, (&'b Item, Mark)> = BTreeMap::new();
+    let mut pick = |item: &'b Item, mark: Mark| {
+        let entry = chosen.entry(item.link.start).or_insert((item, mark));
+        if rank(mark) > rank(entry.1) {
+            *entry = (item, mark);
+        }
+    };
+    for (people, mark) in [(&change.removed, Mark::Removed), (&change.changed, Mark::Changed)] {
+        for item in people.iter().filter_map(|p| line_of(b, p, ctx)) {
+            pick(item, mark);
+        }
+    }
+    let mut appended = String::new();
+    for p in &change.added {
+        match line_of(b, p, ctx) {
+            Some(item) => pick(item, Mark::Added),
+            None => {
+                if let Some(link) = (ctx.link_for)(p) {
+                    appended.push_str(&format!("{eol}> - {}", markers::content(Mark::Added, &link, ctx.date, ctx.words)));
+                }
+            }
+        }
+    }
+    let mut edits: Vec<_> = chosen.values().filter_map(|(item, mark)| edit_of(text, item, *mark, ctx)).collect();
+    if !appended.is_empty() {
+        edits.push((b.lines.end..b.lines.end, appended));
+    }
+    edits
+}
+
 /// `text` with the blocks of `change.group` updated (PPL-045), or None when nothing changes. A removed or changed person is marked
 /// on their line; an added person is marked on their line, or appended at the end of the block when they have none; a person who
-/// has no line is not written again unless they are added; every other byte stays.
+/// has no line is not written again unless they are added. Only the person's link and the marker Shale wrote around it are replaced
+/// (#1466); every other byte stays, and a line whose link lies in a marker that is not Shale's exact one is left as it is.
 pub fn apply(text: &str, change: &Change, ctx: &Ctx) -> Option<String> {
-    let mut edits: Vec<(Range<usize>, String)> = vec![];
     // an added line ends the block with the note's own line break
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    for b in block::find(text).iter().filter(|b| (ctx.resolve)(&b.group).as_deref() == Some(change.group.as_path())) {
-        let mut rewrite = |item: &Item, mark: Mark| {
-            let content = markers::content(mark, &text[item.link.clone()], ctx.date, ctx.words);
-            edits.push((item.line.clone(), format!("{}{content}", item.prefix)));
-        };
-        for (people, mark) in [(&change.removed, Mark::Removed), (&change.changed, Mark::Changed)] {
-            for p in people {
-                if let Some(item) = line_of(b, p, ctx) {
-                    rewrite(item, mark);
-                }
-            }
+    let mut edits: Vec<(Range<usize>, String)> = block::find(text).iter().filter(|b| (ctx.resolve)(&b.group).as_deref() == Some(change.group.as_path())).flat_map(|b| block_edits(text, b, change, ctx, eol)).collect();
+    // ranges never overlap: an edit that starts inside the one before is dropped, so a stale range cannot corrupt the text
+    edits.sort_by_key(|(r, _)| (r.start, r.end));
+    let mut end = 0;
+    edits.retain(|(r, _)| {
+        let keep = r.start >= end;
+        if keep {
+            end = r.end;
         }
-        let mut appended = String::new();
-        for p in &change.added {
-            match line_of(b, p, ctx) {
-                Some(item) => rewrite(item, Mark::Added),
-                None => {
-                    if let Some(link) = (ctx.link_for)(p) {
-                        appended.push_str(&format!("{eol}> - {}", markers::content(Mark::Added, &link, ctx.date, ctx.words)));
-                    }
-                }
-            }
-        }
-        if !appended.is_empty() {
-            edits.push((b.lines.end..b.lines.end, appended));
-        }
-    }
-    if edits.is_empty() {
-        return None;
-    }
-    edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        keep
+    });
     let mut out = text.to_string();
-    for (range, new) in edits {
+    for (range, new) in edits.into_iter().rev() {
         out.replace_range(range, &new);
     }
     (out != text).then_some(out)
@@ -134,24 +172,41 @@ pub struct Done {
     pub failed: Vec<(PathBuf, String)>,
 }
 
-/// Read each note of `plans` once, change it, and write it once when it changed (PPL-046). `read` and `write` are the vault's file
-/// access, so that a test counts them.
-pub fn run(plans: &[NotePlan], date: &str, words: &Words, read: &mut dyn FnMut(&Path) -> Result<String, String>, write: &mut dyn FnMut(&Path, &str) -> Result<(), String>) -> Done {
+/// What the write of one note answered ([`run`]).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Wrote {
+    /// the note holds the new text now
+    Done,
+    /// another program saved the note after it was read: nothing was written and `run` reads it again
+    Changed,
+}
+
+/// Read each note of `plans`, change it, and write it once when it changed (PPL-046). `read` and `write` are the vault's file access, so that a
+/// test counts them. When `write` answers [`Wrote::Changed`] (another program saved the note between the read and the write, whose version
+/// then stays untouched) the note is read again and the change is applied to the new text, at most [`NOTE_TRIES`] reads in all; then the note is
+/// reported as failed, with that reason, like a note that cannot be read or written (#1430). A note that was deleted meanwhile fails in the read
+/// or the write and is not made again.
+pub fn run(plans: &[NotePlan], date: &str, words: &Words, read: &mut dyn FnMut(&Path) -> Result<String, String>, write: &mut dyn FnMut(&Path, &str) -> Result<Wrote, String>) -> Done {
     let mut done = Done::default();
     for p in plans {
-        let text = match read(&p.rel) {
-            Ok(t) => t,
-            Err(e) => {
-                done.failed.push((p.rel.clone(), e));
-                continue;
-            }
-        };
-        done.read += 1;
-        let Some(new) = p.apply(&text, date, words) else { continue };
-        match write(&p.rel, &new) {
-            Ok(()) => done.written.push((p.rel.clone(), new)),
+        match update_note(p, date, words, read, write, &mut done.read) {
+            Ok(Some(new)) => done.written.push((p.rel.clone(), new)),
+            Ok(None) => {}
             Err(e) => done.failed.push((p.rel.clone(), e)),
         }
     }
     done
+}
+
+/// One note of [`run`]: the text written, or `None` when there is nothing to change. `reads` counts the reads that worked.
+fn update_note(p: &NotePlan, date: &str, words: &Words, read: &mut dyn FnMut(&Path) -> Result<String, String>, write: &mut dyn FnMut(&Path, &str) -> Result<Wrote, String>, reads: &mut usize) -> Result<Option<String>, String> {
+    for _ in 0..NOTE_TRIES {
+        let text = read(&p.rel)?;
+        *reads += 1;
+        let Some(new) = p.apply(&text, date, words) else { return Ok(None) };
+        if write(&p.rel, &new)? == Wrote::Done {
+            return Ok(Some(new));
+        }
+    }
+    Err("it was changed by another program meanwhile".to_string())
 }

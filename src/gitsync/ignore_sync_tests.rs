@@ -80,12 +80,12 @@ fn a_tracked_file_that_is_ignored_now_is_found_and_git_rm_cached_stops_tracking_
     assert!(ignore::tracked_but_ignored(&env.git, &v).unwrap().is_empty());
     // the rule comes later: git keeps tracking the file, and keeps syncing it
     write(&v, ignore::FILE, "/Adressbuch/\n");
-    assert_eq!(ignore::tracked_but_ignored(&env.git, &v).unwrap(), vec!["Adressbuch/Max.md"]);
+    assert_eq!(ignore::tracked_but_ignored(&env.git, &v).unwrap(), vec![std::path::PathBuf::from("Adressbuch/Max.md")]);
     write(&v, "Adressbuch/Max.md", "Max, changed\n");
     sync(&env.git, &v, &env.opts("test"), &TreeLock::default()).unwrap();
     assert_eq!(env.git(&remote, &["show", "main:Adressbuch/Max.md"]), "Max, changed", "an ignore rule does not stop a tracked file");
 
-    ignore::stop_tracking(&env.git, &v, &["Adressbuch/Max.md".to_string()]).unwrap();
+    assert_eq!(ignore::stop_tracking(&env.git, &v, &[std::path::PathBuf::from("Adressbuch/Max.md")]).unwrap(), 1);
     assert!(ignore::tracked_but_ignored(&env.git, &v).unwrap().is_empty());
     assert!(v.join("Adressbuch/Max.md").exists(), "the file stays in the vault");
     let r = sync(&env.git, &v, &env.opts("test"), &TreeLock::default()).unwrap();

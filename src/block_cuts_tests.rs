@@ -105,6 +105,65 @@ pub(crate) fn random_note(r: &mut Rng, pieces: usize, strays: bool) -> String {
     text
 }
 
+/// The pieces of the generated texts of the comment tests (#1461): the marks of comments and of what stands in their way, in any order,
+/// with blank lines, fences, backticks, formulas, wrappers, Shale's own markers, words and multi-byte text.
+const SOUP: &[&str] = &[
+    "%%",
+    "<!--",
+    "-->",
+    "<!-- shale: x -->",
+    "\n```\n",
+    "`",
+    "\n\n",
+    "$$",
+    "\n<div align=\"center\">\n",
+    "\n</div>\n",
+    "word",
+    "Größe",
+    "日本語",
+    "😀",
+    "\n",
+    "  ",
+    "- ",
+    "> ",
+    "%% a %%",
+    "<!-- c -->",
+    "``",
+    "<!-- shale: mine -->",
+    "<!-- shale-table cols=1 -->",
+    "<!-- shale is slow -->",
+];
+
+/// A text of `tokens` pieces of [`SOUP`], each followed by a space now and then. `percent`: false leaves out every piece with a `%%` in it.
+pub(crate) fn soup(r: &mut Rng, tokens: usize, percent: bool) -> String {
+    let pool: Vec<&str> = SOUP.iter().copied().filter(|t| percent || !t.contains("%%")).collect();
+    let mut out = String::new();
+    for _ in 0..tokens {
+        out.push_str(r.pick(&pool));
+        if r.chance(50) {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+/// The notes of the tests that no comment mark pairs across the notes of an export (#1461, EDIT-316): the same in every export that takes comments out. `E` holds a `%%` with no
+/// partner; the first host embeds it and has comments of its own below; the second host has an embed inside a comment, and `E2` has a comment of its own.
+pub(crate) mod cross_note {
+    pub const E: &str = "embedword 50 %% x\n";
+    pub const E2: &str = "%%x%% embedtwo\n";
+    pub const HOST_ONE: &str = "hostfirst\n\n![[E]]\n\n%%SECRET%%\n\n%%moreprivate%%\n";
+    pub const HOST_TWO: &str = "%%\n![[E2]]\nSECRET\n%%\n\nhostsecond\n";
+
+    /// What each export's output (`first`: of the first host, `second`: of the second; each says whether a word is in it) must and must not hold.
+    pub fn check(what: &str, first: &dyn Fn(&str) -> bool, second: &dyn Fn(&str) -> bool) {
+        assert!(first("hostfirst") && first("embedword"), "{what}: the words of the host and of the embedded note are in the first output");
+        assert!(!first("SECRET") && !first("moreprivate"), "{what}: the comments of the host are out of the first output");
+        assert!(second("hostsecond"), "{what}: the words of the second host are in the second output");
+        assert!(!second("SECRET") && !second("embedtwo"), "{what}: the comment that holds an embed is out of the second output, and so is the embed");
+    }
+}
+
 const FRAGMENTS: &[&str] = &["\n", "\n\n", "`", "```", "~~~", "$$", "$$\n", "%%", "<!--", "-->", "</div>", "<div align=\"left\">\n", "- ", "| a |", "---\n", "x", "ä", "😀", " ", "\n---\n", "\r\n", "[[a", "]]"];
 
 fn on_boundary(text: &str, mut at: usize) -> usize {
@@ -239,8 +298,8 @@ fn edit_230_nothing_that_is_carried_over_is_cut_and_a_closer_cuts_again() {
     assert_eq!(cut_lines("a\n\n$$\nb\n\nc\n\nd"), [2, 5, 7]);
     assert_eq!(cut_lines("a\n\n$$\nb\n\nc\n$$\n\nd"), [2, 8]);
     assert_eq!(cut_lines("a\n\n%%\nb\n\nc"), [2, 5]);
-    // and a comment that is never closed ends the reading of comments: a later one is text too
-    assert_eq!(cut_lines("a\n\n%%\nb\n\nc\n\n<!--\nd\n\ne\n-->\n\nf"), [2, 5, 7, 10, 13]);
+    // and the scan of the comments goes on behind a comment that is never closed (#1461, EDIT-316): the later one is a comment, nothing is cut inside it
+    assert_eq!(cut_lines("a\n\n%%\nb\n\nc\n\n<!--\nd\n\ne\n-->\n\nf"), [2, 5, 7, 13]);
     assert_eq!(cut_lines("a\n\n<div align=\"left\">\nb\n\n<div align=\"left\">\nc\n\n</div>\n\nd"), [2, 5, 10]);
     // the line after the opening `$$` cannot close it, and a `$$` with a label closes
     assert_eq!(cut_lines("a\n\n$$\n$$\n\nb"), [2, 5]);
@@ -290,4 +349,55 @@ fn edit_230_a_scan_resumed_at_a_cut_makes_the_cuts_that_follow_it() {
             }
         }
     }
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_the_cuts_and_the_comments_agree_for_every_generated_text_and_a_comment_opener_without_a_closer_cuts_nothing_off() {
+    let mut r = Rng::new(3161);
+    let (mut with_cuts, mut never_closed) = (0, 0);
+    for round in 0..600 {
+        let n = 5 + r.below(55);
+        let mut text = soup(&mut r, n, true);
+        if r.chance(20) {
+            text = text.replace('\n', "\r\n");
+        }
+        never_closed += usize::from(markdown::comments::unclosed(&text).is_some());
+        for min in [0, 1, 40] {
+            let (rule, ahead) = (rule_cuts(&text, min), looking_ahead_cuts(&text, min));
+            assert_eq!(rule, ahead, "round {round}, min {min}, text {text:?}");
+            with_cuts += usize::from(rule.len() > 2);
+        }
+    }
+    assert!(with_cuts > 150 && never_closed > 100, "{with_cuts} texts with cuts, {never_closed} with an opener that is never closed");
+    // a closer typed behind an opener turns it into a comment: nothing is cut inside, and what is behind it is cut again
+    let cut_lines = |text: &str| rule_cuts(text, 0).iter().skip(1).map(|c| text[..*c].matches('\n').count()).collect::<Vec<_>>();
+    assert_eq!(cut_lines("a\n\n<!-- one\n\nb\n\n<!-- two\n\nc\n\nd\n"), [2, 4, 6, 8, 10]);
+    assert_eq!(cut_lines("a\n\n<!-- one\n\nb\n\n<!-- two\n\nc\n\nd -->\n\ne"), [2, 12]);
+    // a `%%` that is the last one is text, and a comment behind it is a comment
+    assert_eq!(cut_lines("a\n\n%%\nb\n\n<!--\nc\n\nd\n-->\n\ne"), [2, 5, 11]);
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_many_openers_without_a_closer_make_the_look_ahead_read_the_text_once() {
+    let groups = 500;
+    let text = "a\n\n<!-- b\n\n".repeat(groups);
+    let (mut scan, mut ahead, mut offset) = (CutScan::new(0, text.len()), Lookahead::new(&text), 0);
+    let mut cuts = 0;
+    for line in text.split('\n') {
+        cuts += usize::from(scan.step(offset, line, false, &mut ahead));
+        offset += line.len() + 1;
+    }
+    let lines = text.matches('\n').count() + 1;
+    assert_eq!(cuts, 2 * groups - 1, "every opener is text: a cut before each `a` and each opener");
+    assert!(ahead.reads <= lines, "the text is read once for {groups} openers: {} lines read of {lines}", ahead.reads);
+    // twice as many openers, twice the lines
+    let twice = "a\n\n<!-- b\n\n".repeat(2 * groups);
+    let (mut scan, mut again, mut offset) = (CutScan::new(0, twice.len()), Lookahead::new(&twice), 0);
+    for line in twice.split('\n') {
+        scan.step(offset, line, false, &mut again);
+        offset += line.len() + 1;
+    }
+    assert!(again.reads <= twice.matches('\n').count() + 1 && again.reads <= 2 * ahead.reads + 8, "{} against {}", again.reads, ahead.reads);
 }

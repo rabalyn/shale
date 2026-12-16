@@ -11,7 +11,9 @@ fn keys(list: &[&str]) -> HashSet<String> {
 
 fn run(vault: &Path, out: &Path, plan: &HashSet<String>) -> super::writeback::Taken {
     let secrets = vec!["password".to_string(), "cookie".to_string()];
-    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: plan, only: None, secret_fields: &secrets })
+    // the state as the run was given it
+    let given = std::fs::read(state_path(vault, "xwiki", "push")).ok();
+    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: plan, only: None, secret_fields: &secrets, given: given.as_deref() })
 }
 
 fn setup(tag: &str) -> (test_dir::TestDir, std::path::PathBuf, std::path::PathBuf) {
@@ -195,7 +197,8 @@ fn ext_151_an_only_status_replaces_the_chosen_keys_and_keeps_the_marks_of_the_ot
     std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "failed", Some(&hash('x'))), ("B.md", "in_sync", Some(&hash('z'))), ("C.md", "in_sync", Some(&hash('c')))])).unwrap();
     let only = vec!["A.md".to_string(), "C.md".to_string()];
     let secrets: Vec<String> = Vec::new();
-    let taken = take(&out, &Scope { vault: &vault, addon: "xwiki", sink: "push", keys: &plan, only: Some(&only), secret_fields: &secrets });
+    let given = std::fs::read(state_path(&vault, "xwiki", "push")).ok();
+    let taken = take(&out, &Scope { vault: &vault, addon: "xwiki", sink: "push", keys: &plan, only: Some(&only), secret_fields: &secrets, given: given.as_deref() });
     assert!(taken.status, "{taken:?}");
     assert_eq!(taken.lines.len(), 1, "{:?}", taken.lines);
     let (read, _) = crate::push_status::model::read(&status_path(&vault, "xwiki", "push")).unwrap().unwrap();
@@ -225,4 +228,173 @@ fn ext_138_the_host_sets_a_damaged_state_aside_before_the_run_and_leaves_an_unre
     // a folder where the file should be: left alone, the push does not start
     std::fs::create_dir_all(&path).unwrap();
     assert!(super::writeback::settle_state(&path).unwrap_err().contains("nothing was pushed") && path.is_dir());
+}
+
+// ----- the state file changes while the push runs (DATA-032, EXT-138, #1433) -----
+
+/// The conflict copies of the state file in `vault`, by text.
+fn state_copies(vault: &Path) -> Vec<String> {
+    let dir = state_path(vault, "xwiki", "push").parent().unwrap().to_path_buf();
+    let mut texts: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains("(conflict ")).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    texts.sort();
+    texts
+}
+
+/// `take` with the state file as the run was given it: `given` (`None`: it was not there).
+fn take_given(vault: &Path, out: &Path, given: Option<&[u8]>) -> super::writeback::Taken {
+    let secrets: Vec<String> = Vec::new();
+    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: &keys(&[]), only: None, secret_fields: &secrets, given })
+}
+
+// spec: DATA-032, EXT-138
+#[test]
+fn data_032_a_state_that_a_sync_replaced_while_the_push_ran_is_kept_as_a_copy_and_the_state_of_the_run_is_written() {
+    let (_d, vault, out) = setup("sinks-wb-sync");
+    let path = state_path(&vault, "xwiki", "push");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, r#"{"pages": {"A": {"version": "1"}}}"#).unwrap();
+    let given = std::fs::read(&path).unwrap();
+    // a sync brings another device's state while the run is pushing (a plain edit, no fault needed)
+    std::fs::write(&path, r#"{"pages": {"A": {"version": "2"}}}"#).unwrap();
+    std::fs::write(out.join(STATE_NAME), r#"{"pages": {"A": {"version": "3"}}}"#).unwrap();
+    // the break: in `write_state` skip the `write_conflict_copy` call (the other version is overwritten and kept nowhere)
+    let taken = take_given(&vault, &out, Some(given.as_slice()));
+    assert!(taken.state, "{taken:?}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"pages": {"A": {"version": "3"}}}"#, "the state of this run");
+    assert_eq!(state_copies(&vault), [r#"{"pages": {"A": {"version": "2"}}}"#.to_string()], "the other version is kept");
+    assert!(taken.lines.len() == 1 && taken.lines[0].contains("(conflict "), "the line names the copy: {:?}", taken.lines);
+    // not changed: no copy, no line
+    let given = std::fs::read(&path).unwrap();
+    std::fs::write(out.join(STATE_NAME), r#"{"pages": {"A": {"version": "4"}}}"#).unwrap();
+    let taken = take_given(&vault, &out, Some(given.as_slice()));
+    assert!(taken.state && taken.lines.is_empty(), "{taken:?}");
+    assert_eq!(state_copies(&vault).len(), 1, "no new copy");
+    // a file that was not there when the run began and is there now is another version too
+    let (_d2, vault2, out2) = setup("sinks-wb-new");
+    let path2 = state_path(&vault2, "xwiki", "push");
+    std::fs::create_dir_all(path2.parent().unwrap()).unwrap();
+    std::fs::write(&path2, r#"{"pages": {}}"#).unwrap();
+    std::fs::write(out2.join(STATE_NAME), r#"{"pages": {"B": {}}}"#).unwrap();
+    let taken = take_given(&vault2, &out2, None);
+    assert!(taken.state && taken.lines.len() == 1, "{taken:?}");
+    assert_eq!(state_copies(&vault2), [r#"{"pages": {}}"#.to_string()]);
+    // deleted while the push ran: nothing of anyone's is there, the state is written without a copy
+    let (_d3, vault3, out3) = setup("sinks-wb-gone");
+    std::fs::write(out3.join(STATE_NAME), r#"{"pages": {"C": {}}}"#).unwrap();
+    let taken = take_given(&vault3, &out3, Some(&br#"{"pages": {}}"#[..]));
+    assert!(taken.state && taken.lines.is_empty(), "{taken:?}");
+    assert!(state_copies(&vault3).is_empty());
+}
+
+// spec: DATA-032, EXT-138
+#[test]
+fn data_032_a_state_saved_between_the_look_and_the_replace_is_kept_as_a_copy_too_and_nothing_is_left_hidden() {
+    use crate::vault::race_tests::{hidden_in, saves, their_moments};
+    for plain in [false, true] {
+        let (_d, vault, out) = setup(&format!("sinks-wb-race-{plain}"));
+        let path = state_path(&vault, "xwiki", "push");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if !plain && !shale_fsio::exchange_supported(path.parent().unwrap()) {
+            continue;
+        }
+        std::fs::write(&path, r#"{"pages": {"A": "1"}}"#).unwrap();
+        let given = std::fs::read(&path).unwrap();
+        std::fs::write(out.join(STATE_NAME), r#"{"pages": {"A": "3"}}"#).unwrap();
+        // the break: in `write_state` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic(&path, bytes)?` (answer `Written`, the unchecked write): "2" is gone
+        let armed = their_moments(&path, &[saves(r#"{"pages": {"A": "2"}}"#)], plain, 0);
+        let taken = take_given(&vault, &out, Some(given.as_slice()));
+        drop(armed);
+        assert!(taken.state, "{taken:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"pages": {"A": "3"}}"#, "plain {plain}");
+        assert_eq!(state_copies(&vault), [r#"{"pages": {"A": "2"}}"#.to_string()], "the version saved in that moment is kept, plain {plain}");
+        assert!(hidden_in(path.parent().unwrap()).is_empty());
+    }
+}
+
+/// `take` of a push of only the notes `only`, with no state in the run.
+fn take_only(vault: &Path, out: &Path, only: &[&str]) -> super::writeback::Taken {
+    let (secrets, only): (Vec<String>, Vec<String>) = (Vec::new(), only.iter().map(|k| k.to_string()).collect());
+    take(out, &Scope { vault, addon: "xwiki", sink: "push", keys: &keys(&["A.md", "B.md", "C.md"]), only: Some(&only), secret_fields: &secrets, given: None })
+}
+
+/// The names of the notes in the status of the sink, sorted.
+fn status_keys(vault: &Path) -> Vec<String> {
+    let (status, _) = crate::push_status::model::read(&status_path(vault, "xwiki", "push")).unwrap().unwrap();
+    let mut names: Vec<String> = status.entries.iter().map(|e| e.entry.clone()).collect();
+    names.sort();
+    names
+}
+
+/// The files beside the status file whose name holds `part`, by text.
+fn beside_status(vault: &Path, part: &str) -> Vec<String> {
+    let dir = status_path(vault, "xwiki", "push").parent().unwrap().to_path_buf();
+    let mut texts: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(part)).map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    texts.sort();
+    texts
+}
+
+// spec: DATA-032, EXT-151
+#[test]
+fn data_032_a_status_that_another_program_saves_between_the_read_and_the_replace_keeps_its_entries_and_gets_those_of_the_run() {
+    use crate::vault::race_tests::{hidden_in, saves, their_moments};
+    for plain in [false, true] {
+        let (_d, vault, out) = setup(&format!("sinks-wb-status-race-{plain}"));
+        let path = status_path(&vault, "xwiki", "push");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if !plain && !shale_fsio::exchange_supported(path.parent().unwrap()) {
+            continue;
+        }
+        std::fs::write(&path, status_json(&[("B.md", "refused", Some(&hash('b')))])).unwrap();
+        std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "in_sync", Some(&hash('a')))])).unwrap();
+        // the other program saves a status with the entry of C at the moment of the replace
+        // the break: in `write_status` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic(&path, &status.to_bytes())?` (answer `Written`, the unchecked write): C is gone
+        let armed = their_moments(&path, &[saves(&status_json(&[("B.md", "refused", Some(&hash('b'))), ("C.md", "in_sync", Some(&hash('c')))]))], plain, 0);
+        let taken = take_only(&vault, &out, &["A.md"]);
+        drop(armed);
+        assert!(taken.status, "{taken:?}");
+        assert_eq!(status_keys(&vault), ["A.md", "B.md", "C.md"], "their entry stays, ours is there, plain {plain}");
+        assert!(hidden_in(path.parent().unwrap()).is_empty());
+    }
+}
+
+// spec: DATA-032, EXT-151
+#[test]
+fn data_032_a_status_that_is_saved_at_every_try_is_left_as_saved_and_nothing_of_the_run_is_written() {
+    use crate::vault::race_tests::{saves, their_moments, Theirs};
+    let (_d, vault, out) = setup("sinks-wb-status-tries");
+    let path = status_path(&vault, "xwiki", "push");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    if !shale_fsio::exchange_supported(path.parent().unwrap()) {
+        return;
+    }
+    std::fs::write(&path, status_json(&[("B.md", "refused", Some(&hash('b')))])).unwrap();
+    std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "in_sync", Some(&hash('a')))])).unwrap();
+    let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&status_json(&[("C.md", "failed", None), ("B.md", "refused", Some(&hash(['b', 'd', 'e'][i % 3])))]))).collect();
+    // the break: in `write_status` read `for _ in 0..1` or end the function with `Ok(said)` after the loop (no line, and the tries are not the constant)
+    let armed = their_moments(&path, &theirs, false, 0);
+    let taken = take_only(&vault, &out, &["A.md"]);
+    drop(armed);
+    assert!(!taken.status && taken.lines.len() == 1 && taken.lines[0].contains("was not written"), "{taken:?}");
+    assert_eq!(status_keys(&vault), ["B.md", "C.md"], "the last version of the other program is there, A is not");
+}
+
+// spec: DATA-032, EXT-151
+#[test]
+fn data_032_a_status_that_cannot_be_read_is_kept_beside_and_a_new_one_is_started() {
+    let (_d, vault, out) = setup("sinks-wb-status-broken");
+    let path = status_path(&vault, "xwiki", "push");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "not a status {").unwrap();
+    std::fs::write(out.join(STATUS_NAME), status_json(&[("A.md", "in_sync", Some(&hash('a')))])).unwrap();
+    // the break: in `write_status` answer `Err(why)` of the parse with `now = None` alone, and remove the file instead of `set_status_aside(...)`: nothing is kept beside
+    let taken = take_only(&vault, &out, &["A.md"]);
+    assert!(taken.status && taken.lines.len() == 1 && taken.lines[0].contains(".broken-"), "{taken:?}");
+    assert_eq!(beside_status(&vault, ".broken-"), ["not a status {".to_string()], "the damaged file is kept");
+    assert_eq!(status_keys(&vault), ["A.md"]);
+    // a status over its limit is kept beside too, for a push of all notes as well
+    std::fs::write(&path, vec![b' '; MAX_FILE as usize + 1]).unwrap();
+    let again = run(&vault, &out, &keys(&["A.md"]));
+    assert!(again.status && again.lines.len() == 1, "{again:?}");
+    assert_eq!(beside_status(&vault, ".broken-").len(), 2, "the big file is kept beside");
+    assert_eq!(status_keys(&vault), ["A.md"]);
 }

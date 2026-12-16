@@ -7,6 +7,7 @@
 //! panics answers its request with an error instead of leaving the host waiting.
 
 use crate::error::internal;
+use crate::long;
 use serde_json::{json, Value};
 use shale_source_protocol::framing::{read_message, write_message, FrameError, Id, Message, Request, RpcError, INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::validate::Validate;
@@ -41,21 +42,31 @@ impl Outbox {
         Outbox { out: Mutex::new(writer), next_id: AtomicI64::new(1), pending: Mutex::new(HashMap::new()), cancelled: Mutex::new(BTreeSet::new()), negotiated: Mutex::new(None) }
     }
 
-    fn send(&self, message: &Message) {
-        // a host that is gone has nobody to tell
-        let _ = write_message(&mut *lock(&self.out), message);
+    /// One line to the host. The writer is locked for this write only.
+    fn send(&self, message: &Message) -> Result<(), FrameError> {
+        write_message(&mut *lock(&self.out), message)
     }
 
-    /// A notification to the host.
+    /// A notification to the host. One that is too long is dropped and said on stderr (EXT-202); a host that is gone has nobody to tell.
     pub fn notify(&self, method: &str, params: impl serde::Serialize) {
-        self.send(&Message::notification(method, params));
+        let message = Message::notification(method, params);
+        if let Err(FrameError::TooLong) = self.send(&message) {
+            long::note_dropped(&message);
+        }
     }
 
     /// A request to the host; `then` is called with its answer when the reader has routed it back, or with an error when the host closes first.
     pub fn request_with(&self, method: &str, params: impl serde::Serialize, then: impl FnOnce(Answer) + Send + 'static) {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         lock(&self.pending).insert(id, Box::new(then));
-        self.send(&Message::request(id, method, params));
+        let request = Message::request(id, method, params);
+        // a request that is too long fails its own callback and leaves nothing in `pending` (EXT-202). The callback is called on this thread, with no lock of the SDK held
+        if let Err(FrameError::TooLong) = self.send(&request) {
+            let waiting = lock(&self.pending).remove(&id);
+            if let Some(then) = waiting {
+                then(Err(long::request_not_sent(method, &request)));
+            }
+        }
     }
 
     /// [`Outbox::request_with`], waiting on this thread for the answer. Never call it on the reader's thread (the answer could not arrive).
@@ -69,10 +80,12 @@ impl Outbox {
 
     /// The answer to a request of the host. A handler that answered early ([`Handled::Replied`]) uses it.
     pub fn reply(&self, id: Id, outcome: Answer) {
-        self.send(&match outcome {
+        let message = match outcome {
             Ok(v) => Message::ok(id, v),
             Err(e) => Message::err(id, e),
-        });
+        };
+        // an answer that is too long (also an error that is) goes as an error answer with the same id (EXT-202); a host that is gone has nobody to tell
+        let _ = long::send_answer(&mut |m| self.send(m), &message);
     }
 
     /// The host's answer to one of our requests: whoever waits for it is told. An id that is not waiting is ignored.
@@ -83,6 +96,12 @@ impl Outbox {
                 then(outcome);
             }
         }
+    }
+
+    /// How many requests of ours wait for an answer (tests).
+    #[cfg(test)]
+    pub(crate) fn pending_count(&self) -> usize {
+        lock(&self.pending).len()
     }
 
     /// The host closed: everyone who waits for an answer is told so.

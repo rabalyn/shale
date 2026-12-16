@@ -44,6 +44,8 @@ pub mod supervise;
 #[cfg(test)]
 mod helper_log_tests;
 #[cfg(test)]
+mod host_long_tests;
+#[cfg(test)]
 mod host_tests;
 #[cfg(test)]
 mod jar_tests;

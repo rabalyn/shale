@@ -138,7 +138,7 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
         // a look at the first bytes only: the whole note is read when it is an archive note
         let mut head = Vec::new();
         let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 600), &mut head));
-        if looked.is_err() || !crate::chat::archive::index::looks_like_archive(&String::from_utf8_lossy(&head)) {
+        if looked.is_err() || !crate::chat::archive::index::looks_like_archive(crate::vault::without_mark(&String::from_utf8_lossy(&head))) {
             continue;
         }
         let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
@@ -196,7 +196,7 @@ fn typed_notes(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u
     for (rel, len) in notes {
         let mut head = Vec::new();
         let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 1200), &mut head));
-        if looked.is_err() || !has_type(&String::from_utf8_lossy(&head), ty) {
+        if looked.is_err() || !has_type(crate::vault::without_mark(&String::from_utf8_lossy(&head)), ty) {
             continue;
         }
         let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
@@ -227,7 +227,7 @@ fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)])
         if looked.is_err() {
             continue;
         }
-        let head = String::from_utf8_lossy(&head).into_owned();
+        let head = crate::vault::without_mark(&String::from_utf8_lossy(&head)).to_string();
         let values = crate::markdown::front_matter_values(&format!("{head}\n---\n"));
         let get = |k: &str| values.iter().find(|(key, _)| key == k).and_then(|(_, v)| v.first().cloned());
         if get("type").as_deref() != Some("zammad-ticket") {

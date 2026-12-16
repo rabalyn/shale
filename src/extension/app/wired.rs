@@ -28,6 +28,7 @@ use crate::busy::Busy;
 use crate::data_usage::caches::{addon_cache, register_live as register_cache, unregister_live as unregister_cache, AddonCache};
 use crate::data_usage::{CacheStats, Freed};
 use crate::extension::chat::inbox::{inbox_for, ChatInbox, Inbound};
+use crate::extension::chat::rooms_parts::RoomsParts;
 use crate::extension::check::Incoming;
 use crate::extension::host::{Host, Pending, Requester, Status};
 use crate::extension::services::index::Index;
@@ -298,6 +299,8 @@ pub(super) struct Wired {
     last_save: Option<Instant>,
     /// Where the chat notifications of this add-on wait for the source of their account (EXT-170).
     chat: Arc<ChatInbox>,
+    /// The parts of a room list wait here until the last one is there, before the inbox and the index see the list (EXT-309).
+    room_parts: RoomsParts,
 }
 
 impl Wired {
@@ -346,6 +349,7 @@ impl Wired {
             dirty: false,
             last_save: None,
             chat: inbox_for(id),
+            room_parts: RoomsParts::default(),
         };
         wired.sync_views();
         wired
@@ -435,7 +439,11 @@ impl Wired {
         match host {
             Some(host) => {
                 let status = host.status();
-                let incoming = host.drain();
+                // (a room list that came in parts is one message here, at its last part, for the chat and for the index alike, EXT-309)
+                let incoming = {
+                    let drained = host.drain();
+                    self.room_parts.feed(host.starts(), drained, host.take_dropped_rooms())
+                };
                 if !incoming.is_empty() {
                     self.tasks.absorb(&incoming, now);
                     let changed = incoming.iter().any(|i| matches!(i, Incoming::Changes(_) | Incoming::ChatRooms(_)));
@@ -474,6 +482,7 @@ impl Wired {
                 self.usage(host, status == Status::Running);
             }
             None => {
+                self.room_parts.clear();
                 if self.tasks.len() > 0 {
                     self.tasks.finish_all();
                 }

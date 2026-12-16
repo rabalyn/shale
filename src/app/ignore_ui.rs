@@ -9,7 +9,7 @@ use crate::git::{self, guard};
 use crate::theme;
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Looking at files with git (a preview, the tracked and ignored files, `git rm --cached`) as a task (JOB-003).
 pub(crate) const GIT_IGNORE: Key = Key::new("git-ignore");
@@ -17,7 +17,7 @@ pub(crate) const GIT_IGNORE: Key = Key::new("git-ignore");
 /// What a finished job brings.
 pub(crate) enum Done {
     Preview(Result<Preview, String>),
-    Tracked(Result<Vec<String>, String>),
+    Tracked(Result<Vec<PathBuf>, String>),
     Untracked(Result<usize, String>),
 }
 
@@ -28,12 +28,14 @@ pub struct IgnoreState {
     doc: Option<Doc>,
     /// The raw text while the expert's editor is open.
     raw: Option<String>,
+    /// The text of the file when the editor was opened: a save replaces the file only if it still holds this (#1433).
+    raw_opened: String,
     new_rule: String,
     /// The last thing the editor did or refused, in words.
     message: Option<(String, bool)>,
     preview: Option<Result<Preview, String>>,
     /// The files that are tracked and ignored; None: not looked up yet.
-    tracked: Option<Vec<String>>,
+    tracked: Option<Vec<PathBuf>>,
     confirm_untrack: bool,
     job: Option<busy::Job<Done>>,
 }
@@ -111,7 +113,11 @@ impl ShaleApp {
                 self.sync.ignore.tracked = None;
                 self.sync.ignore.message = Some((format!("{n} file(s) are not tracked any more; the next sync commits that. They stay in this vault, and in the history on the remote."), true));
             }
-            Ok(Done::Untracked(Err(e))) => self.sync.ignore.message = Some((e, false)),
+            // some files may have stopped being tracked before the others did not: the list is read again, so that it shows what git says now (#1484)
+            Ok(Done::Untracked(Err(e))) => {
+                self.sync.ignore.tracked = None;
+                self.sync.ignore.message = Some((e, false));
+            }
             Err(e) => self.sync.ignore.message = Some((e, false)),
         }
     }
@@ -132,15 +138,11 @@ impl ShaleApp {
         );
     }
 
-    /// Change the file: read it fresh (an edit by hand in between is kept), let `f` change it, write it, read it again.
-    fn ignore_edit(&mut self, f: impl FnOnce(&mut Doc) -> Result<Option<String>, String>) {
+    /// Change the file: read it fresh (an edit by hand in between is kept), let `f` change it, replace it only if it still holds what was read (`f` runs
+    /// again on a version that another program saved meanwhile, #1433).
+    fn ignore_edit(&mut self, f: impl FnMut(&mut Doc) -> Result<Option<String>, String>) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        let result = ignore::read(&root).and_then(|mut d| {
-            let said = f(&mut d)?;
-            ignore::write(&root, &d)?;
-            Ok(said)
-        });
-        match result {
+        match ignore::edit(&root, f) {
             Ok(said) => self.sync.ignore.message = said.map(|s| (s, true)),
             Err(e) => self.sync.ignore.message = Some((e, false)),
         }
@@ -345,7 +347,7 @@ impl ShaleApp {
         theme::paragraph(ui, format!("{} file(s) match a rule but git tracks them, so the rule does nothing for them: they stay in the history and are synced.", files.len()));
         egui::ScrollArea::vertical().id_salt("ignore-tracked").max_height(120.0).show(ui, |ui| {
             for f in files.iter().take(200) {
-                ui.label(egui::RichText::new(f).size(12.0));
+                ui.label(egui::RichText::new(git::names::show(f)).size(12.0));
             }
         });
         if self.sync.ignore.confirm_untrack {
@@ -393,11 +395,18 @@ impl ShaleApp {
                 Act::Untrack => {
                     self.sync.ignore.confirm_untrack = false;
                     let files = self.sync.ignore.tracked.clone().unwrap_or_default();
-                    self.ignore_job("Stopping git tracking the files…", move |git, root| Done::Untracked(ignore::stop_tracking(git, root, &files).map(|()| files.len())));
+                    self.ignore_job("Stopping git tracking the files…", move |git, root| Done::Untracked(ignore::stop_tracking(git, root, &files)));
                 }
-                Act::RawOpen => self.sync.ignore.raw = Some(ignore::read_raw(root).unwrap_or_default()),
+                // a file that cannot be read is not opened as an empty one: it could then be saved over (#1433)
+                Act::RawOpen => match ignore::read_raw(root) {
+                    Ok(text) => {
+                        self.sync.ignore.raw_opened = text.clone();
+                        self.sync.ignore.raw = Some(text);
+                    }
+                    Err(e) => self.sync.ignore.message = Some((e, false)),
+                },
                 Act::RawCancel => self.sync.ignore.raw = None,
-                Act::RawSave(text) => match ignore::write_raw(root, &text) {
+                Act::RawSave(text) => match ignore::write_raw(root, &self.sync.ignore.raw_opened, &text) {
                     Ok(()) => {
                         self.sync.ignore.raw = None;
                         self.sync.ignore.doc = None;
@@ -416,7 +425,7 @@ impl ShaleApp {
     /// "Exclude them": an ignore rule for every file that was held back (SYNC-092).
     fn exclude_blocked(&mut self) {
         let Some(blocked) = self.sync.last_report.as_ref().map(|r| r.blocked.clone()) else { return };
-        let held: Vec<_> = blocked.into_iter().filter(|f| !f.committed).collect();
+        let (held, stuck): (Vec<_>, Vec<_>) = blocked.into_iter().filter(|f| !f.committed).partition(guard::excludable);
         self.ignore_edit(|d| {
             for f in &held {
                 match &f.why {
@@ -427,7 +436,7 @@ impl ShaleApp {
                             d.add_own(&p)?;
                         }
                     }
-                    guard::Why::Kind(_) | guard::Why::Found(..) | guard::Why::Linked => {
+                    guard::Why::Kind(_) | guard::Why::Found(..) | guard::Why::Linked | guard::Why::LinkedUnknown(_) => {
                         let p = ignore::file_pattern(&f.path).ok_or("a file that cannot be a rule")?;
                         d.add_own(&p)?;
                     }
@@ -435,8 +444,14 @@ impl ShaleApp {
             }
             Ok(Some(format!("{} file(s) are excluded: they are not synced.", held.len())))
         });
+        // a file whose name is not text gets no rule (a rule is text and could match another note): it stays in the list; rename it, or push anyway
+        if !stuck.is_empty() {
+            let said = format!("{} file(s) have a name that is not text and cannot be excluded by a rule: rename them, or use “Push anyway (I checked)”.", stuck.len());
+            let note = self.sync.ignore.message.take().filter(|(_, ok)| *ok).map(|(m, _)| format!("{m} ")).unwrap_or_default();
+            self.sync.ignore.message = Some((format!("{note}{said}"), false));
+        }
         if let Some(r) = self.sync.last_report.as_mut() {
-            r.blocked.retain(|f| f.committed);
+            r.blocked.retain(|f| f.committed || !guard::excludable(f));
         }
         self.sync.last_start = None;
         self.start_sync();

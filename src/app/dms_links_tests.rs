@@ -241,3 +241,48 @@ fn dms_060_a_note_that_changed_since_the_plan_was_made_is_left_as_it_is() {
     assert!(std::fs::read_to_string(w._dir.join("B.md")).unwrap().contains("https://paperless.example/documents/3/details"), "B is rewritten");
     assert!(w.toasted("rewrote 2 links in 1 note; not rewritten because they changed meanwhile: 1 note"), "{:?}", w.app.toasts);
 }
+
+// spec: DMS-060, DATA-003, #1373
+#[test]
+fn dms_060_a_closed_note_that_another_program_saves_after_the_change_was_made_is_an_error_and_their_text_stays_whole() {
+    use crate::vault::race_tests::{saves, their_moments};
+    let mut w = moved("try-edit-race");
+    if !shale_fsio::exchange_supported(&w._dir) {
+        return;
+    }
+    let b = w._dir.join("B.md");
+    let seen = std::fs::read_to_string(&b).unwrap();
+    let theirs = format!("{seen}typed meanwhile\n");
+    // the break: in `try_edit_note_text` delete the line `Ok(_) if overtaken => Err(..)` (the retry finds other text, `f` is not called, and the answer is `Ok`)
+    let armed = their_moments(&b, &[saves(&theirs)], false, 0);
+    let r = w.app.try_edit_note_text(Path::new("B.md"), &seen, |t| Some(format!("{t}ours\n")));
+    drop(armed);
+    let why = r.expect_err("a change that was made and not written is no success");
+    assert!(why.contains("another program"), "{why}");
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), theirs, "their text stays whole");
+}
+
+// spec: DMS-060, DATA-003, #1373
+#[test]
+fn dms_060_a_note_that_another_program_saves_while_the_rewrite_is_written_is_skipped_and_not_counted() {
+    use crate::vault::race_tests::{saves, their_moments};
+    let mut w = moved("rewrite-race");
+    if !shale_fsio::exchange_supported(&w._dir) {
+        return;
+    }
+    w.app.dms_rewrite_open();
+    w.hl.frames(&mut w.app, 6);
+    w.click_label("The whole vault");
+    let mut d = w.app.dms.rewrite.take().expect("the dialog is open");
+    // only the closed note B: the open one is saved through the editor's way
+    d.plan.retain(|i| i.rel == Path::new("B.md"));
+    assert_eq!(d.plan.len(), 1);
+    let b = w._dir.join("B.md");
+    let theirs = format!("{}typed meanwhile\n", std::fs::read_to_string(&b).unwrap());
+    // the break: as for the test above (the later try is an `Ok`, and the note is counted as rewritten)
+    let armed = their_moments(&b, &[saves(&theirs)], false, 0);
+    w.app.dms_rewrite_apply(&d);
+    drop(armed);
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), theirs, "their text stays whole, with its old link");
+    assert!(w.toasted("rewrote 0 links in 0 notes; not rewritten because they changed meanwhile: 1 note"), "{:?}", w.app.toasts);
+}

@@ -12,7 +12,7 @@ pub use start::args_after_wait;
 pub use start::exec_again;
 #[cfg(target_os = "linux")]
 pub use start::go_on_after_wait;
-pub use start::{decide, run_started, wait_for_old, who_holds, Found, Start, Step, Waited, Who};
+pub use start::{decide, run_started, wait_for_old, who_holds, Found, Old, Start, Step, Waited, Who};
 
 use crate::actions::remote::{failure_of, outcome_of, reply_json, Call, Event, Request};
 use crate::actions::{Failure, Outcome};

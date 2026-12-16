@@ -97,15 +97,19 @@ impl ShaleApp {
         let replacement = pick::arrived(&crate::media::link_for(&saved.rel), &r.base, r.id, &r.title);
         let seen = self.notes.get(&r.note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(&r.note)).map(|n| n.text.clone())).unwrap_or_default();
         let mut replaced = false;
-        self.edit_note_text(&r.note, &seen, |t| {
-            replaced = t.contains(&r.link);
-            replaced.then(|| t.replacen(&r.link, &replacement, 1))
-        });
+        let failed = self
+            .try_edit_note_text(&r.note, &seen, |t| {
+                replaced = t.contains(&r.link);
+                replaced.then(|| t.replacen(&r.link, &replacement, 1))
+            })
+            .err();
         let file = crate::vault::rel_to_string(&saved.rel);
-        self.toast(match (saved.reused, replaced) {
-            (true, true) => format!("Paperless: “{name}” is in the vault already: {file}"),
-            (false, true) => format!("Paperless: saved “{name}” ({} KB) as {file}", len.div_ceil(1024)),
-            (_, false) => format!("Paperless: saved “{name}” as {file}; its link is not in the note any more"),
+        self.toast(match (failed, saved.reused, replaced) {
+            // the change was made for a text that is gone and was not written: the link is still the placeholder
+            (Some(why), _, _) => format!("Paperless: saved “{name}” as {file}; its link in the note was not replaced: {why}"),
+            (None, true, true) => format!("Paperless: “{name}” is in the vault already: {file}"),
+            (None, false, true) => format!("Paperless: saved “{name}” ({} KB) as {file}", len.div_ceil(1024)),
+            (None, _, false) => format!("Paperless: saved “{name}” as {file}; its link is not in the note any more"),
         });
     }
 }

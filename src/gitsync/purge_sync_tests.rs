@@ -985,3 +985,30 @@ fn a_commit_made_after_the_push_and_before_the_note_does_not_make_a_forged_marke
     assert!(!env.git.run(&a, &[OsStr::new("config"), OsStr::new("--get-all"), OsStr::new("shale.rewriteApplied")]).unwrap().ok, "no rewrite was taken in");
     assert!(r.pushed, "{r:?}");
 }
+
+// spec: CHAT-444, DATA-026
+#[test]
+fn data_026_the_text_of_a_deleted_message_is_taken_out_of_a_note_that_starts_with_a_byte_order_mark_and_the_mark_and_the_rest_stay() {
+    let env = Env::new("purge-mark");
+    let vault = env.folder("vault");
+    let other = |name: &str| format!("addons/Chat/ada-x/Dev/2026/11/{name}.md");
+    let legacy = format!("\u{feff}---\ntype: chat-archive\naccount: \"@ada:x\"\nroom-id: \"!r:x\"\nmonth: 2026-11\n---\n\n# Dev – 2026-11\n\n**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\n{SECRET}\n", anchor(EVENT));
+    let untouched = format!("\u{feff}{}", head());
+    let bare = format!("\u{feff}**Ada** · 2026-11-20 14:05 · @ada:x ^{}\n\n{SECRET}\n", anchor(EVENT));
+    write(&vault, &other("Bare"), &bare);
+    write(&vault, NOTE, &format!("\u{feff}{}", secret_note()));
+    write(&vault, &other("Legacy"), &legacy);
+    write(&vault, &other("Untouched"), &untouched);
+    let reds: Vec<Redaction> = [NOTE.to_string(), other("Legacy"), other("Bare"), other("Untouched")].into_iter().map(|note| Redaction { note, ..red() }).collect();
+    // the break: in `chat::archive::follow::redacted` call `redacted_bare` at once (no `behind_mark`): only the note saved by hand (`Bare`, first line a message head at byte 0) fails, its message is not found behind the mark and its text stays; the current and the legacy note keep their mark and lose their text without `behind_mark` too
+    scrub_tree(&vault, &reds).unwrap();
+    let bytes = |rel: &str| fs::read(vault.join(rel)).unwrap();
+    for rel in [NOTE.to_string(), other("Legacy"), other("Bare")] {
+        let b = bytes(&rel);
+        let text = String::from_utf8(b.clone()).unwrap();
+        assert!(b.starts_with("\u{feff}".as_bytes()) && !b[3..].starts_with("\u{feff}".as_bytes()), "{rel}: one mark");
+        assert!(!text.contains("hunter2"), "{rel}: {text}");
+    }
+    assert!(read(&vault, NOTE).contains("Message deleted") && read(&vault, NOTE).contains("hello"));
+    assert_eq!(bytes(&other("Untouched")), untouched.as_bytes(), "a note the deletion does not touch is not written");
+}

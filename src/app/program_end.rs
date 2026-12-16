@@ -1,4 +1,4 @@
-//! The end of the program (DATA-011, DATA-026 to DATA-028, #1456): everything that is saved when the program leaves, in one place, for both ways of leaving.
+//! The end of the program (DATA-011, DATA-028, DATA-030, DATA-038, #1456): everything that is saved when the program leaves, in one place, for both ways of leaving.
 //!
 //! * [`Leave::Closed`]: the window was closed (`on_exit`). Every wait is as long as it always was.
 //! * [`Leave::SessionEnd`]: the system ends the session (a signal, or `WM_ENDSESSION` on Windows, [`crate::session_end`]). The work is done in the
@@ -26,7 +26,8 @@ pub(crate) enum Leave {
     SessionEnd,
 }
 
-/// The longest the end of a session waits for the lock of the vault's files, each of the two times it needs it (the open files, the settings of the vault):
+/// The longest the end of a session waits for the lock of the vault's files, each of the three times it needs it (the open files, the settings of the
+/// vault, the group lists in closed notes):
 /// a sync that holds it is usually a quick merge. What cannot be saved by then goes to the recovery folder, which needs no lock (DATA-028).
 const SESSION_TREE_WAIT: Duration = Duration::from_secs(2);
 
@@ -125,7 +126,7 @@ impl Budget {
 }
 
 impl ShaleApp {
-    /// Every pass of the window, also one without a frame (`eframe::App::logic`, DATA-026): has the system asked the program to end? Then the work is done
+    /// Every pass of the window, also one without a frame (`eframe::App::logic`, DATA-038): has the system asked the program to end? Then the work is done
     /// here, in this call, and the window is asked to close. A window that draws no frame (minimised, or not shown by the compositor) gets this pass too.
     pub(crate) fn session_end_tick(&mut self, ctx: &egui::Context) {
         if !self.program_end.source.requested() {
@@ -200,6 +201,12 @@ impl ShaleApp {
             a.save_vault_data_final();
         });
         self.step("the configuration", ShaleApp::save_config);
+        // the updates of the group lists in closed notes that are left (PPL-057): after everything the person typed, because it may wait for the lock once more, and
+        // before the history snapshot. It leaves no buffer unsaved and runs no git; what it cannot do in time is written as text into the recovery folder
+        self.step("the group lists in closed notes", |a| {
+            a.limit_tree_wait(budget);
+            a.groups_finish_at_exit();
+        });
     }
 
     /// The post that is being written (SOC-085): what the window has not written yet is written now, in the folder of the data (never in a vault, so no lock of the vault's
@@ -207,7 +214,8 @@ impl ShaleApp {
     fn keep_post_at_exit(&mut self) {
         let accounts = self.cfg.social_accounts.clone();
         let Err(e) = self.social.keep_flush(&accounts) else { return };
-        let text = self.social.compose.as_ref().map(crate::social::draft_keep::rescue_text).unwrap_or_default();
+        // the box, or the parked box when its account or tab was gone (#1511)
+        let text = self.social.unsent_text();
         match crate::recovery::rescue(&self.recovery.root, &crate::today::today_string(), std::path::Path::new("social-post.txt"), text.as_bytes()) {
             Ok(_) => eprintln!("the post that was being written could not be kept ({e}); its text is in the recovery folder"),
             Err(e2) => eprintln!("the post that was being written could not be kept ({e}) and could not be rescued either: {e2}"),
@@ -261,7 +269,7 @@ impl ShaleApp {
     }
 
     /// How long a wait that normally takes `normal` may take now: for the end of a session what is left of its budget; for a close the whole of `normal`, unless the
-    /// system's request came meanwhile (an error closed the window, then the session ended): then at most the deadline from that request (DATA-026).
+    /// system's request came meanwhile (an error closed the window, then the session ended): then at most the deadline from that request (DATA-038).
     fn tree_wait_now(&self, budget: &Budget, normal: Duration) -> Duration {
         if budget.end.is_some() {
             return budget.wait(normal);
